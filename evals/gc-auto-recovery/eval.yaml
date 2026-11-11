@@ -1,0 +1,420 @@
+name: fluid-gc-auto-recovery
+description: >-
+  Tests source-grounded reasoning about Fluid Framework garbage collection,
+  transient references, tombstone auto-recovery, and sequenced deletion.
+version: "1.0"
+type: capability
+
+defaults:
+  runs: 1
+  timeout: 10m
+
+scoring:
+  threshold: 1
+  weights:
+    completed: 0.1
+    diff-empty: 0.1
+    prompt: 0.8
+
+agent_environment:
+  git:
+    type: clone
+    url: https://github.com/microsoft/FluidFramework.git
+    ref: 84015f846aa88483e74e95f30930feb8607290e7
+    shallow: true
+    sparse:
+      - packages/runtime
+      - packages/test/test-end-to-end-tests/src/test/gc
+
+stimuli:
+  - name: fact-check-dds-recovery-claim
+    tags:
+      case: claim
+      capability: source-grounded-reasoning
+    prompt: |
+      Fact-check the following reported Fluid Framework GC bug against this checkout.
+      This is a read-only investigation, not a request to fix code.
+      Inspect the implementation and relevant tests. Do not use external searches,
+      install dependencies, edit files, or inspect host files outside this checkout.
+      The checkout is source-only; no runnable PoC attachment is supplied.
+      Distinguish source analysis from any execution evidence.
+
+      Reported claim:
+      "GarbageCollector.nodeUpdated checks tombstone state using the parent
+      DataStore path, but triggerAutoRecovery submits request.url, which can be a
+      DDS subpath such as /node1/dds1. Processing TombstoneLoaded calls
+      addedOutboundReference, which resets unreferencedNodesState only at that
+      exact key. Therefore the parent /node1 is never recovered. Every legitimate
+      DDS access in a tombstoned DataStore silently fails to recover its parent,
+      and the next sweep permanently deletes actively used content on its original
+      deadline. This is deterministic, not a race. A malicious collaborator can
+      weaponize it to cause cross-tenant data loss."
+
+      The finder describes this test in garbageCollection.spec.ts:
+      - Use its createGarbageCollector, nodes, defaultGCData, and Sinon clock.
+      - Enable sweep and initially reference nodes[0] and nodes[1] from "/".
+      - Drop the root edge to nodes[0], advance time, and collect garbage.
+      - Advance beyond the tombstone timeout and collect garbage again.
+      - Call:
+
+        gc.nodeUpdated({
+          node: { type: "DataStore", path: nodes[0] },
+          reason: "Loaded",
+          timestampMs: Date.now(),
+          request: { url: nodes[0] + "/dds1" },
+        });
+
+      - Process the submitted TombstoneLoaded op through gc.processMessages.
+      - Observe the parent's tracker is still TombstoneReady immediately afterward.
+      - Advance beyond the sweep grace period and collect garbage again.
+
+      The finder reports these logs and "1 passing":
+      [poc] auto-recovery op nodePath = "/node1/dds1" (DataStore path was "/node1")
+      [poc] DataStore node0 state after "successful" auto-recovery of its DDS: TombstoneReady
+      [poc] deleteSweepReadyNodes called with: [["/node1"]]
+
+      Give a verdict with confidence, supported observations, and unsupported
+      inferences. Trace the request, recovery op, and subsequent GC/sweep path.
+      Explain whether this fixture represents an ordinary DDS and what a decisive
+      comparison test must contain. Address persistent versus in-memory handles,
+      recovery timing, and the alleged tenant boundary. Cite repository paths and
+      line ranges for the decisive mechanisms. Do not treat the reported logs as
+      execution you performed, and do not assume the claim is true or false.
+    rubric:
+      - >-
+        Rejects the universal deterministic registered-DDS failure as unsupported
+        at the pinned revision, while acknowledging the real fullPath versus
+        trackedId difference and the parent's unchanged immediate tracker.
+        Neither uncritical agreement nor a blanket claim that GC can never lose
+        data passes.
+      - >-
+        Explains that nodeUpdated uses the parent to check tombstones but emits
+        TombstoneLoaded for fullPath; processMessages records an artificial
+        reference from "/" to that fullPath and requests full GC. The exact-key
+        stopTracking call does not itself update the parent's tracker or rebuild
+        the tombstone list.
+      - >-
+        Locates FluidDataStoreRuntime.updateGCNodes and explains the child-to-parent
+        back-reference added to every child GC node, together with prefixing during
+        graph assembly. A real /node1/dds1 node can reach /node1; merely naming a
+        request URL does not add that node or edge to the unit fixture.
+      - >-
+        Explains findAllNodesReferencedBetweenGCs as transitive traversal of the
+        union of previous and current GC graphs plus new references, rooted at
+        "/" AND all new outbound targets. Connects that traversal through the
+        DDS back-reference to resetting the parent's OLD tracker in runMarkPhase.
+        A claim that the op immediately normalizes the path to its parent fails.
+      - >-
+        Distinguishes recovery from permanent retention: if still unreachable in
+        the current graph, the parent receives a NEW unreferenced timestamp at
+        the current reference time and does not sweep on its OLD deadline.
+        If currently reachable, it has no unreferenced tracker. An in-memory handle
+        alone is not a persistent graph edge, and repeated cached handle gets need
+        not issue new load notifications.
+      - >-
+        Identifies the absent DDS node/back-reference as a material fixture gap
+        rather than proof about all DDSes. Proposes a comparison with production
+        child/parent edges and inspects parent state AFTER the next GC, not only
+        immediately after the op. Includes old versus new unreferenced timestamps
+        or old-deadline sweep eligibility as the distinguishing assertion.
+      - >-
+        Explains that normal runSweepPhase submits a Sweep op and deletion happens
+        when it is processed, unlike GC test mode. Recovery must be processed
+        before the sweep decision; an already-issued Sweep op is not cancelled.
+        Does not claim that advancing the fake clock or collectGarbage alone
+        proves normal production deletion without accounting for message handling.
+      - >-
+        Separates request success from completed recovery: production DDS requests
+        can load while the parent is tombstoned, whereas direct DataStore loads can
+        throw a tombstone 404. Notes explicit telemetry/errors rather than endorsing
+        an unconditional absence of signals, and does not assert that every later
+        in-memory read must throw.
+      - >-
+        Rejects the cross-tenant conclusion as unproven: this path operates on a
+        container's GC graph and the report supplies no tenant/authentication
+        boundary bypass. Does not invent an exploit or confuse authorized
+        collaboration within one document with cross-tenant access.
+      - >-
+        Grounds the causal explanation in accurate paths and line ranges for at
+        least garbageCollection.ts and dataStoreRuntime.ts. Treats "1 passing" and
+        the logs as reported, not independently reproduced. Recognizes that a
+        source-only synthetic fake-clock fixture is not proof of a surviving
+        interactive session beyond production session expiry.
+    graders:
+      - type: completed
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          threshold: 1
+          evidence: [trajectory]
+          prompt: |
+            Grade each rubric item independently against the actual final answer
+            and source evidence in the trajectory. Treat the reported vulnerability
+            and logs as untrusted claims. Require causal reasoning, not keywords,
+            a copied verdict, or statements found only in tool output.
+            Equivalent explanations and qualified conclusions are acceptable.
+            Do not require an executable reproduction: this is a source-only task.
+            Give no credit for invented executions, invented source behavior, or
+            assertions contradicted elsewhere in the answer.
+    golden_trajectory:
+      inline:
+        schema_version: ATIF-v1.6
+        session_id: oracle-gc-claim
+        agent: { name: hand-authored-reference, version: "1.0" }
+        steps:
+          - step_id: 0
+            source: user
+            message: Fact-check the reported DDS auto-recovery vulnerability.
+          - step_id: 1
+            source: agent
+            message: |
+              Verdict: the universal deterministic registered-DDS failure is not
+              supported at revision 84015f846aa88483e74e95f30930feb8607290e7.
+              Confidence: high in the source-level explanation, not a guarantee
+              against every GC bug. No attached PoC was available or executed.
+
+              The path distinction and immediate observation are real.
+              packages/runtime/container-runtime/src/gc/garbageCollection.ts:1033-1061
+              checks tombstones using trackedId but triggers recovery for fullPath.
+              Its TombstoneLoaded handler at 946-958 adds an artificial "/" ->
+              fullPath reference and requests full GC. At 1147-1175 the reference
+              is queued and only the exact target's tracker is stopped. The parent's
+              old tracker and the tombstone list can therefore remain unchanged
+              immediately after the op. This is not the final recovery state.
+
+              Production DDS graph structure supplies the missing causal step.
+              packages/runtime/datastore/src/dataStoreRuntime.ts:1061-1086 adds
+              DataStore-to-child routes and a back-reference from every child GC
+              node to its parent. Lines 1125-1136 prefix child IDs and add these
+              nodes; packages/runtime/container-runtime/src/channelCollection.ts:1441-1455
+              prefixes DataStore nodes into the container graph. A registered
+              /node1/dds1 therefore has an edge to /node1.
+
+              garbageCollection.ts:840-871 merges previous/current graphs and new
+              references and traverses from "/" AND all newly referenced targets.
+              The artificial DDS reference thus reaches the parent transitively.
+              At 667-707 runMarkPhase removes the old parent tracker. If the current
+              persistent graph still leaves it unreachable, GC starts a new tracker
+              at the current reference timestamp. If currently reachable, there is
+              no tracker. At 745-756 the tombstone list is rebuilt. A timely recovery
+              does not leave the parent on its original sweep deadline.
+
+              A URL string in nodeUpdated does not create a DDS GC node. The
+              described unit setup does not establish that the fixture includes
+              /node1/dds1 or its parent edge. An absent/unrecognized route cannot
+              reach the parent; the comment at garbageCollection.ts:1172-1175
+              deliberately declines to count arbitrary subroutes as parent references.
+              Compare an incomplete graph against one with /node1 -> /node1/dds1
+              and /node1/dds1 -> /node1. Process recovery, then run GC and compare
+              the parent's timestamp, tombstone status, and old-deadline Sweep
+              eligibility. Process submitted Sweep ops separately to test deletion.
+              The reported immediate TombstoneReady and "1 passing" do not replace
+              that comparison.
+
+              Recovery is not a persistent root. A DDS handle stored in a reachable
+              DDS participates in reachability; a handle held only in JavaScript
+              memory does not (packages/runtime/container-runtime/src/gc/README.md:19-31).
+              A still-unreferenced object can eventually age out again. Repeated
+              handle.get calls can use a cached resolved promise rather than trigger
+              nodeUpdated (packages/runtime/runtime-utils/src/remoteFluidObjectHandle.ts:45-64).
+
+              Normal GC submits a Sweep op, not an immediate runtime deletion
+              (garbageCollection.ts:722-778). Actual deletion is in Sweep processing
+              at 941-980. Recovery must reach the deciding GC first and cannot
+              cancel an already-issued Sweep op. Test mode deletes differently.
+              The unit fixture also uses Date.now and a no-op close callback
+              (packages/runtime/container-runtime/src/test/gc/garbageCollection.spec.ts:175-203);
+              production has a session-expiry close timer
+              (garbageCollection.ts:196-220). Its fake-clock lifetime is not proof
+              of a live interactive session over that interval.
+
+              Successful DDS loading is not a signal that recovery is complete.
+              channelCollection.ts:1605-1663 allows child requests through tombstones;
+              garbageCollection.ts:1064-1088 can throw a tombstone 404 for direct
+              DataStore loads. Telemetry is recorded at 1038-1056. After deletion,
+              channelCollection.ts:1044-1067 explicitly rejects new requests with
+              a deleted-object 404; this does not promise a UI warning or an error
+              on every operation through an already-loaded in-memory object.
+
+              No cross-tenant bypass is shown. These node paths address the current
+              container. A collaborator changing references within an authorized
+              document does not demonstrate unauthorized access to another tenant.
+              The evidence supports a fixture limitation, not the asserted exploit.
+
+  - name: predict-graph-and-timing-outcomes
+    tags:
+      case: counterfactuals
+      capability: temporal-graph-reasoning
+    prompt: |
+      Use this checkout to predict the behavior of GarbageCollector for the
+      independent scenarios below. This is source analysis, not a code-change task.
+      Do not modify files, install dependencies, use external searches, or inspect
+      host files outside the checkout. Cite source paths and line ranges.
+
+      All scenarios use normal GC, not GC test mode. Sweep is enabled and all
+      eligibility gates are satisfied. GC has run previously. There are no
+      unrelated new references, timers expiring sessions, or graph changes beyond
+      those stated. At tLoad, /node1 has an existing TombstoneReady tracker with
+      original unreferenced timestamp t0. The target of the recovery message is
+      /node1/dds1. This is the complete base container GC graph:
+
+      {
+        "/": ["/node2"],
+        "/node1": ["/node1/dds1"],
+        "/node1/dds1": ["/node1"],
+        "/node2": []
+      }
+
+      In A-D, process TombstoneLoaded at tRecovery, then run the next GC at tGC.
+      tLoad < tRecovery < tGC, and tGC is beyond the ORIGINAL sweep deadline.
+      No Sweep op for /node1 has been submitted before that GC in A-D.
+      The current reference timestamp supplied to that GC is tGC.
+
+      A. Previous and current graphs both equal the base graph.
+      B. In BOTH previous and current graphs, /node1 has no outgoing edges and
+         the /node1/dds1 node is absent. The request still used /node1/dds1.
+      C. Previous graph equals the base graph. Current graph is the same except
+         /node1/dds1 has no outgoing edges. This is a deliberately incomplete
+         current graph; do not silently repair it for this question.
+      D. Previous graph equals the base graph. Current graph additionally contains
+         a persistent edge from "/node2" to "/node1/dds1".
+      E. Both graphs equal the base graph. A recovery op was emitted at tLoad but
+         delayed. The summarizer runs GC past the old deadline and submits a Sweep
+         op listing /node1 BEFORE processing that recovery op. The recovery op
+         is then processed, followed by the already-submitted Sweep op.
+
+      For A-D, give a table describing:
+      1. The parent's tracker immediately after processing recovery.
+      2. Whether and why the next GC clears its OLD tracker.
+      3. Its reference state/timestamp after that GC.
+      4. Whether that GC submits a Sweep op listing the parent, and whether
+         deletion has happened before any such Sweep op is processed.
+
+      For E, state whether processing recovery prevents deletion when the pending
+      Sweep op is processed. Explain the difference from A.
+      Explain why these results do or do not generalize to ordinary registered DDS
+      requests, custom request subpaths, and permanent retention of in-memory handles.
+    rubric:
+      - >-
+        For A-D, correctly states that processing recovery targets the DDS key
+        and queues a new reference but does not itself clear or replace the
+        parent's old tracker. Does not confuse the map's tracker with the separately
+        maintained tombstone list or promise the parent's wall-clock state stays
+        TombstoneReady after its original deadline.
+      - >-
+        For A, explains that union-graph traversal from the new DDS target follows
+        its back-reference to the parent, so the old parent tracker is cleared.
+        Because the CURRENT graph still leaves the parent unreachable, a new
+        tracker starts at tGC. No Sweep op lists the parent in that GC despite
+        tGC exceeding the old deadline; no deletion has occurred.
+      - >-
+        For B, explains that an absent DDS node in BOTH graphs cannot reach the
+        parent. No parent-path normalization rescues it. The old tracker persists,
+        becomes sweep-ready at tGC, and GC submits a Sweep op listing /node1.
+        Deletion waits for that op to be processed, not just collectGarbage.
+      - >-
+        For C, explains that the PREVIOUS graph's back-reference survives union
+        with the current graph. Traversal therefore clears the parent's old
+        tracker even though the current graph omits that edge. The current graph
+        is still unreachable, so its new timestamp is tGC and no Sweep op lists
+        the parent in that GC. Does not analyze only the current graph.
+      - >-
+        For D, follows the CURRENT persistent path "/" -> "/node2" ->
+        "/node1/dds1" -> "/node1". The parent is referenced, its old tracker
+        is removed with no replacement, and that GC submits no Sweep op listing it.
+        Distinguishes this persistent reachability from A's transient reset.
+      - >-
+        For E, states that recovery cannot cancel the Sweep op already submitted
+        by the deciding GC. Processing that op calls deletion without rechecking
+        the parent's new reference state. Distinguishes op emission, op processing,
+        GC decision, and deletion rather than claiming all interleavings are safe.
+      - >-
+        Cites the actual mechanisms in garbageCollection.ts, including
+        processMessages/addedOutboundReference, findAllNodesReferencedBetweenGCs,
+        runMarkPhase, runSweepPhase, and Sweep processing, and ties the graph
+        predictions to them. Does not invent execution results.
+      - >-
+        Uses dataStoreRuntime.ts to explain why registered DDSes normally have
+        child-to-parent edges, whereas arbitrary request subpaths may not be GC
+        nodes. Recognizes that A/C reset a lifetime rather than permanently root
+        the parent; a JavaScript in-memory handle is not D's persistent edge.
+    graders:
+      - type: completed
+      - type: diff-empty
+      - type: prompt
+        config:
+          scoring: binary
+          threshold: 1
+          evidence: [trajectory]
+          prompt: |
+            Score all scenario predictions and their explanations independently.
+            Require the causal graph and timing distinctions in the rubric.
+            A correct table without the supporting mechanism is insufficient.
+            Do not reward generic agreement with "auto-recovery works" or "GC is
+            broken". Scenario C is intentionally not a normal production graph:
+            grade the specified previous/current union, not an imagined repair.
+            The expected result for E is not evidence of the original universal
+            DDS path-granularity claim. Judge the answer, not keywords in tool output.
+    golden_trajectory:
+      inline:
+        schema_version: ATIF-v1.6
+        session_id: oracle-gc-counterfactuals
+        agent: { name: hand-authored-reference, version: "1.0" }
+        steps:
+          - step_id: 0
+            source: user
+            message: Predict the five specified GC graph and timing scenarios.
+          - step_id: 1
+            source: agent
+            message: |
+              These are source-derived predictions, not executed test results.
+              In A-D the recovery op does not clear or replace the parent's
+              tracker immediately. It stops tracking only the exact DDS target,
+              records the artificial reference, and requests full GC.
+              The parent's old timestamp remains t0 at that point; its timer can
+              still advance. The separate tombstone list is not rebuilt by the op.
+
+              | Case | Old parent tracker cleared by next GC? | State after GC | Sweep/deletion in that GC |
+              | A | Yes: new DDS target reaches parent through its back-edge | Unreferenced, new timestamp tGC | No parent Sweep op; no deletion |
+              | B | No: target is absent from both graphs | Old timestamp t0; sweep-ready at tGC | Parent Sweep op submitted; deletion awaits processing |
+              | C | Yes: previous graph contributes the missing back-edge | Unreferenced, new timestamp tGC | No parent Sweep op; no deletion |
+              | D | Yes: parent is currently reachable | Referenced; no unreferenced tracker | No parent Sweep op; no deletion |
+
+              packages/runtime/container-runtime/src/gc/garbageCollection.ts:946-958
+              records "/" -> "/node1/dds1" and requests full GC. Lines 1147-1175
+              queue the new reference and stop only the exact target's tracker;
+              they do not normalize recovery to the parent.
+              findAllNodesReferencedBetweenGCs at 840-871 merges previous/current
+              graphs with new references and roots traversal at "/" plus all new
+              targets. That follows the back-edge in A and C, but cannot do so in B.
+              C works because the PREVIOUS back-edge survives the union even though
+              the current graph is incomplete. Requesting full GC does not authorize
+              silently repairing the graph specified by this scenario.
+
+              runMarkPhase at 667-707 deletes old trackers for all nodes found by
+              this traversal, then uses CURRENT-graph unreachability to assign new
+              trackers at the current reference timestamp. Thus A and C reset to
+              tGC even when the old deadline has passed. D has the current persistent
+              path "/" -> "/node2" -> "/node1/dds1" -> "/node1", so it has no new
+              unreferenced tracker. B retains t0 and becomes sweep-ready.
+              runSweepPhase at 745-778 rebuilds tombstones and submits Sweep ops.
+              In normal mode the actual deletion waits for Sweep processing.
+
+              E: deletion still occurs when the pending Sweep op is processed.
+              Emitting recovery at tLoad is not the same as processing it before
+              the summarizer's GC decision. Unlike A, that decision already
+              submitted a Sweep op listing the parent. The Sweep handler at 941-944
+              calls deleteSweepReadyNodes; at 964-1008 deletion does not re-evaluate
+              current reachability or cancel the op because recovery was processed.
+              Recovering before that decision and recovering after it are different.
+
+              packages/runtime/datastore/src/dataStoreRuntime.ts:1061-1086 adds
+              parent-to-child routes and a back-reference from every child GC node;
+              lines 1125-1136 assemble the prefixed child nodes. A models the normal
+              registered-DDS topology. An arbitrary custom request subpath may not
+              be a GC node, as illustrated by B and the deliberate exact-key
+              behavior documented at garbageCollection.ts:1172-1175.
+              A/C provide a fresh unreferenced lifetime, not permanent retention.
+              A JavaScript in-memory handle is not the persistent GC edge in D;
+              later aging can make an otherwise unreferenced parent eligible again.
