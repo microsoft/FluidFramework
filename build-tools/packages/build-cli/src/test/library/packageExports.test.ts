@@ -11,7 +11,10 @@ import { assert } from "chai";
 import { describe, it } from "mocha";
 
 import type { ExportData, Node10CompatExportData } from "../../library/packageExports.js";
-import { queryTypesResolutionPathsFromPackageExports } from "../../library/packageExports.js";
+import {
+	queryResolutionPathsFromPackageExports,
+	queryTypesResolutionPathsFromPackageExports,
+} from "../../library/packageExports.js";
 
 const typeOnlyExportPackage: PackageJson = {
 	name: "@fluid-test/test-package-typeonly",
@@ -262,6 +265,56 @@ function assertEquivalentMaps<TKeys, TValues>(
 }
 
 describe("library/packageExports", () => {
+	it("finds all runtime and declaration targets with their custom conditions", () => {
+		assert.deepEqual(
+			queryResolutionPathsFromPackageExports(
+				{
+					exports: {
+						"./beta": {
+							browser: {
+								types: "./lib/browser/beta.d.ts",
+								default: "./lib/browser/beta.js",
+							},
+							custom: { types: "./lib/custom/beta.d.ts" },
+							default: "./lib/beta.js",
+						},
+					},
+				},
+				new Map([[/.+/, "beta"]]),
+			),
+			[
+				{
+					exportPath: "./beta",
+					relPath: "./lib/browser/beta.d.ts",
+					conditions: ["browser", "types"],
+					isTypeOnly: false,
+					outKey: "beta",
+				},
+				{
+					exportPath: "./beta",
+					relPath: "./lib/browser/beta.js",
+					conditions: ["browser"],
+					isTypeOnly: false,
+					outKey: "beta",
+				},
+				{
+					exportPath: "./beta",
+					relPath: "./lib/custom/beta.d.ts",
+					conditions: ["custom", "types"],
+					isTypeOnly: true,
+					outKey: "beta",
+				},
+				{
+					exportPath: "./beta",
+					relPath: "./lib/beta.js",
+					conditions: [],
+					isTypeOnly: false,
+					outKey: "beta",
+				},
+			],
+		);
+	});
+
 	describe("queryTypesResolutionPathsFromPackageExports", () => {
 		for (const [desc, path, condition] of [
 			["commonjs (dist path)", "dist", "require"],

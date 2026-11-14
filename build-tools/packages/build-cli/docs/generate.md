@@ -15,6 +15,7 @@ Generate commands are used to create/update code, docs, readmes, etc.
 * [`flub generate node10Entrypoints`](#flub-generate-node10entrypoints)
 * [`flub generate packlist`](#flub-generate-packlist)
 * [`flub generate releaseNotes`](#flub-generate-releasenotes)
+* [`flub generate sourceEntrypoints`](#flub-generate-sourceentrypoints)
 * [`flub generate typetests`](#flub-generate-typetests)
 * [`flub generate upcoming`](#flub-generate-upcoming)
 
@@ -550,6 +551,30 @@ EXAMPLES
 ```
 
 _See code: [src/commands/generate/releaseNotes.ts](https://github.com/microsoft/FluidFramework/blob/main/build-tools/packages/build-cli/src/commands/generate/releaseNotes.ts)_
+
+## `flub generate sourceEntrypoints`
+
+Generates TypeScript source entrypoints defined by package.json "exports", with contents determined by API tags.
+
+```
+USAGE
+  $ flub generate sourceEntrypoints [-v | --quiet] [--mainEntrypoint <value>] [--outDir <value>] [--tsconfig <value>]
+
+FLAGS
+  --mainEntrypoint=<value>  [default: ./src/index.ts] Main source file containing all untrimmed exports.
+  --outDir=<value>          [default: ./src/entrypoints] Directory containing the source entrypoints to generate.
+  --tsconfig=<value>        TypeScript configuration file for the entrypoints. Defaults to searching from outDir up for
+                            tsconfig.json.
+
+LOGGING FLAGS
+  -v, --verbose  Enable verbose logging.
+      --quiet    Disable all logging.
+
+DESCRIPTION
+  Generates TypeScript source entrypoints defined by package.json "exports", with contents determined by API tags.
+```
+
+_See code: [src/commands/generate/sourceEntrypoints.ts](https://github.com/microsoft/FluidFramework/blob/main/build-tools/packages/build-cli/src/commands/generate/sourceEntrypoints.ts)_
 
 ## `flub generate typetests`
 

@@ -82,23 +82,24 @@ const node10AllowedConditions = new Set([
 ]);
 
 /**
- * Performs a depth first search of exports conditions looking for "types" constrained
- * resolution paths (relative file path) matching keys in query map.
+ * Performs a depth first search for export targets matching keys in the query map.
  *
  * @param mapQueryPathToOutKey - map with match keys
  * @param exports - export conditions
- * @param onlyFirstMatch - when true, only the first match is returned
- * @param previous - accumulated conditions and sense of t
+ * @param options - Export traversal options.
+ * @param options.onlyFirstMatch - When true, returns only the first matching target.
+ * @param options.typesOnly - When true, restricts matches to targets under a "types" condition.
+ * @param previous - Accumulated conditions and type-only status.
  * @returns matching export data and matching query entry value as outKey property
  */
-function findTypesPathsMatching<TOutKey>(
+function findExportPathsMatching<TOutKey>(
 	mapQueryPathToOutKey: ReadonlyMap<string | RegExp, TOutKey | undefined>,
 	exports: Readonly<ExportsRecordValue>,
-	onlyFirstMatch: boolean,
+	options: Readonly<{ onlyFirstMatch?: boolean; typesOnly?: boolean }> = {},
 	previous: Readonly<{
 		conditions: readonly string[];
 		isTypeOnly?: boolean;
-	}>,
+	}> = { conditions: [] },
 ): (ExportData & { outKey: TOutKey | undefined })[] {
 	const results: (ExportData & { outKey: TOutKey | undefined })[] = [];
 	// All exports are type only if there was a previous condition where the only option
@@ -117,10 +118,8 @@ function findTypesPathsMatching<TOutKey>(
 		// expected to be a string (a relative file path).
 		if (typeof value === "string") {
 			const relPath = value;
-			// At the leaf level, look for "types" entries which either is the current
-			// condition (entry) or is an inherited condition, both of which have been
-			// combined into local conditions.
-			if (conditions.includes(typesExportCondition)) {
+			// The type-only query requires a current or inherited "types" condition.
+			if (!options.typesOnly || conditions.includes(typesExportCondition)) {
 				const queryResult = valueOfFirstKeyMatching(relPath, mapQueryPathToOutKey);
 				if (queryResult !== undefined) {
 					results.push({ outKey: queryResult.value, relPath, conditions, isTypeOnly });
@@ -132,7 +131,7 @@ function findTypesPathsMatching<TOutKey>(
 			if (Array.isArray(value)) {
 				continue;
 			}
-			const deepFind = findTypesPathsMatching(mapQueryPathToOutKey, value, onlyFirstMatch, {
+			const deepFind = findExportPathsMatching(mapQueryPathToOutKey, value, options, {
 				conditions,
 				isTypeOnly,
 			});
@@ -141,11 +140,42 @@ function findTypesPathsMatching<TOutKey>(
 			}
 		}
 
-		if (onlyFirstMatch && results.length > 0) {
+		if (options.onlyFirstMatch && results.length > 0) {
 			return results;
 		}
 	}
 
+	return results;
+}
+
+/**
+ * Finds all matching export targets, retaining their subpaths and conditions.
+ * Unlike module resolution, this visits every condition, including custom conditions.
+ * Paths are returned as written in package.json; no source paths are inferred.
+ */
+export function queryResolutionPathsFromPackageExports<TOutKey>(
+	packageJson: Pick<PackageJson, "exports">,
+	mapQueryPathToOutKey: ReadonlyMap<string | RegExp, TOutKey | undefined>,
+): (ExportData & { exportPath: string; outKey: TOutKey | undefined })[] {
+	const { exports } = packageJson;
+	if (typeof exports !== "object" || exports === null || Array.isArray(exports)) {
+		throw new Error('no valid "exports" map within package properties');
+	}
+
+	const results: (ExportData & { exportPath: string; outKey: TOutKey | undefined })[] = [];
+	const entries = Object.keys(exports).some((key) => key.startsWith("."))
+		? Object.entries(exports)
+		: [[".", exports] as const];
+	for (const [exportPath, value] of entries) {
+		if (value === null || Array.isArray(value)) {
+			continue;
+		}
+		const matches = findExportPathsMatching(
+			mapQueryPathToOutKey,
+			typeof value === "string" ? { default: value } : value,
+		);
+		results.push(...matches.map((match) => ({ ...match, exportPath })));
+	}
 	return results;
 }
 
@@ -220,14 +250,10 @@ export function queryTypesResolutionPathsFromPackageExports<TOutKey>(
 			continue;
 		}
 
-		const findResults = findTypesPathsMatching(
-			mapQueryPathToOutKey,
-			exportValue,
-			onlyFirstMatches,
-			{
-				conditions: [],
-			},
-		);
+		const findResults = findExportPathsMatching(mapQueryPathToOutKey, exportValue, {
+			onlyFirstMatch: onlyFirstMatches,
+			typesOnly: true,
+		});
 		for (const findResult of findResults) {
 			const { outKey, relPath, conditions, isTypeOnly } = findResult;
 

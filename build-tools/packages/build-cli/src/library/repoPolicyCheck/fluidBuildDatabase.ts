@@ -13,6 +13,7 @@ import { type Package, TscUtils } from "@fluidframework/build-tools";
 import type { TsConfigJson } from "type-fest";
 
 import { getGenerateEntrypointsOutput } from "../commands/generateEntrypoints.js";
+import { getGenerateSourceEntrypointsOutput } from "../commands/generateSourceEntrypoints.js";
 
 type PackageName = string;
 type Script = string;
@@ -54,6 +55,12 @@ function flubOutput(
 	pkg: Package,
 	commandLine: string,
 ): { files: AbsoluteFilePath[]; type: ModuleType | undefined } | undefined {
+	if (/^flub generate sourceEntrypoints(?:\s|$)/.test(commandLine)) {
+		return {
+			files: getGenerateSourceEntrypointsOutput(pkg.packageJson, commandLine, pkg.directory),
+			type: undefined,
+		};
+	}
 	if (!commandLine.startsWith("flub generate entrypoints")) {
 		// ignored - not recognized as build command
 		return undefined;

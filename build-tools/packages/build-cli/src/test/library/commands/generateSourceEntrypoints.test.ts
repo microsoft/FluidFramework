@@ -1,0 +1,432 @@
+/*!
+ * Copyright (c) Microsoft Corporation and contributors. All rights reserved.
+ * Licensed under the MIT License.
+ */
+
+import { strict as assert } from "node:assert";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { PackageJson } from "@fluidframework/build-tools";
+import { Package } from "@fluidframework/build-tools";
+import execa from "execa";
+import { afterEach, beforeEach, describe, it } from "mocha";
+import { Project } from "ts-morph";
+import {
+	generateSourceEntrypoints,
+	getGenerateSourceEntrypointsOutput,
+	getOutputConfiguration,
+} from "../../../library/commands/generateSourceEntrypoints.js";
+import { FluidBuildDatabase } from "../../../library/repoPolicyCheck/fluidBuildDatabase.js";
+import type { CommandLogger } from "../../../logging.js";
+
+const logger: CommandLogger = {
+	log: () => {},
+	logHr: () => {},
+	logIndent: () => {},
+	info: () => {},
+	verbose: () => {},
+	warning: () => {},
+	errorLog: () => {},
+};
+
+describe("generateSourceEntrypoints", () => {
+	let directory: string;
+	let packageJson: PackageJson;
+	beforeEach(async () => {
+		directory = await mkdtemp(path.join(process.cwd(), ".source-entrypoints-test-"));
+		await mkdir(path.join(directory, "config"));
+		await mkdir(path.join(directory, "source"));
+		await writeFile(
+			path.join(directory, "config/base.json"),
+			`{
+				// Paths are relative to the config that declares them.
+				"compilerOptions": {
+					"rootDir": "../source",
+					"outDir": "../output",
+					"declarationDir": "../declarations",
+					"declaration": true,
+				}
+			}`,
+		);
+		await writeFile(
+			path.join(directory, "tsconfig.json"),
+			JSON.stringify({ extends: "./config/base.json", include: ["source/**/*.ts"] }),
+		);
+		packageJson = {
+			name: "test-source-entrypoints",
+			version: "1.0.0",
+			type: "module",
+			scripts: {},
+			exports: {
+				".": {
+					browser: {
+						types: "./declarations/entrypoints/browser/public.d.ts",
+						default: "./output/entrypoints/browser/public.js",
+					},
+					node: {
+						types: "./declarations/entrypoints/public.d.ts",
+						default: "./output/entrypoints/public.js",
+					},
+				},
+				"./beta": { default: "./output/entrypoints/beta.js" },
+				"./alpha": { types: "./declarations/entrypoints/alpha.d.ts" },
+				"./internal": { default: "./output/index.js" },
+				"./package.json": "./package.json",
+			},
+		};
+		await writeFile(path.join(directory, "package.json"), JSON.stringify(packageJson));
+	});
+	afterEach(async () => {
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	it("maps all custom conditions using inherited directories without requiring existing output", () => {
+		const outputs = getOutputConfiguration(
+			packageJson,
+			{ outDir: "source/entrypoints" },
+			directory,
+		);
+		assert.deepEqual(
+			outputs,
+			new Set([
+				path.join(directory, "source/entrypoints/browser/public.ts"),
+				path.join(directory, "source/entrypoints/public.ts"),
+				path.join(directory, "source/entrypoints/beta.ts"),
+				path.join(directory, "source/entrypoints/alpha.ts"),
+			]),
+		);
+	});
+
+	it("uses an explicit tsconfig and declaration-only output, including .mts and .cts", async () => {
+		await writeFile(
+			path.join(directory, "config/entrypoints.json"),
+			JSON.stringify({
+				extends: "./base.json",
+				compilerOptions: { emitDeclarationOnly: true },
+				include: ["../source/**/*.ts"],
+			}),
+		);
+		packageJson.exports = {
+			".": { types: "./declarations/entrypoints/public.d.mts" },
+			"./legacy": { types: "./declarations/entrypoints/legacy.d.cts" },
+			"./beta": { default: "./output/entrypoints/beta.js" },
+		};
+		assert.deepEqual(
+			getGenerateSourceEntrypointsOutput(
+				packageJson,
+				`flub generate sourceEntrypoints --outDir="source/entrypoints" --tsconfig config/entrypoints.json`,
+				directory,
+			),
+			[
+				path.join(directory, "source/entrypoints/public.mts"),
+				path.join(directory, "source/entrypoints/legacy.cts"),
+			],
+		);
+	});
+
+	it("ignores exports outside the selected source directory and deduplicates shared files", () => {
+		packageJson.exports = {
+			".": "./output/index.js",
+			"./beta": "./output/entrypoints-other/beta.js",
+			"./alpha": null,
+		};
+		assert.equal(
+			getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory).size,
+			0,
+		);
+		packageJson.exports = {
+			".": "./output/entrypoints/shared.js",
+			"./beta": "./output/entrypoints/shared.js",
+		};
+		assert.deepEqual(
+			getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
+			new Set([path.join(directory, "source/entrypoints/shared.ts")]),
+		);
+	});
+
+	it("ignores declaration targets when the TypeScript config does not emit declarations", async () => {
+		await writeFile(
+			path.join(directory, "tsconfig.json"),
+			JSON.stringify({
+				extends: "./config/base.json",
+				compilerOptions: { declaration: false },
+				include: ["source/**/*.ts"],
+			}),
+		);
+		packageJson.exports = {
+			".": { types: "./declarations/entrypoints/public.d.ts" },
+			"./beta": { default: "./output/entrypoints/beta.js" },
+		};
+		assert.deepEqual(
+			getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
+			new Set([path.join(directory, "source/entrypoints/beta.ts")]),
+		);
+	});
+
+	it("infers source paths independently of existing compiler inputs", async () => {
+		await writeFile(
+			path.join(directory, "tsconfig.json"),
+			JSON.stringify({
+				extends: "./config/base.json",
+				compilerOptions: { jsx: "react" },
+				include: ["source/**/*"],
+			}),
+		);
+		const options = { outDir: "source/entrypoints" };
+		const before = getOutputConfiguration(packageJson, options, directory);
+		await mkdir(path.join(directory, "source/entrypoints"));
+		await writeFile(path.join(directory, "source/entrypoints/public.tsx"), "export {};");
+		await writeFile(path.join(directory, "source/entrypoints/beta.ts"), "export {};");
+		assert.deepEqual(getOutputConfiguration(packageJson, options, directory), before);
+	});
+
+	it("rejects bundled output without an individual source mapping", async () => {
+		await writeFile(
+			path.join(directory, "tsconfig.json"),
+			JSON.stringify({
+				extends: "./config/base.json",
+				compilerOptions: { outFile: "./output/entrypoints/public.js", module: "amd" },
+				include: ["source/**/*.ts"],
+			}),
+		);
+		assert.throws(
+			() => getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
+			/must not specify outFile: bundled output cannot be mapped to individual source entrypoints/,
+		);
+	});
+
+	it("records source generation as a build predecessor independently of the working directory", async () => {
+		packageJson.scripts = {
+			"generate:entrypoints": "flub generate sourceEntrypoints --outDir source/entrypoints",
+		};
+		const packageFile = path.join(directory, "package.json");
+		await writeFile(packageFile, JSON.stringify(packageJson));
+		const pkg = new Package(packageFile, "test");
+		const database = new FluidBuildDatabase();
+		const predecessors = database.getPredecessorTasks(new Map([[pkg.name, pkg]]), pkg.name, [
+			path.join(directory, "source/entrypoints/beta.ts"),
+		]);
+		assert.deepEqual(
+			[...predecessors].map((predecessor) => predecessor.script),
+			["generate:entrypoints"],
+		);
+	});
+
+	it("runs the CLI using inherited source-resolution options", async () => {
+		await writeFile(
+			path.join(directory, "config/base.json"),
+			JSON.stringify({
+				compilerOptions: {
+					rootDir: "../source",
+					outDir: "../output",
+					baseUrl: "../source",
+					paths: { "test-value": ["value.ts"] },
+					module: "Node16",
+				},
+			}),
+		);
+		await writeFile(
+			path.join(directory, "source/value.ts"),
+			"/** @public */\nexport const publicValue = 1;",
+		);
+		await writeFile(
+			path.join(directory, "source/index.ts"),
+			'export { publicValue } from "test-value";',
+		);
+		await execa(
+			process.execPath,
+			[
+				fileURLToPath(new URL("../../../../bin/run.js", import.meta.url)),
+				"generate",
+				"sourceEntrypoints",
+				"--mainEntrypoint",
+				"source/index.ts",
+				"--outDir",
+				"source/entrypoints",
+				"--tsconfig",
+				"tsconfig.json",
+			],
+			{ cwd: directory },
+		);
+		const source = await readFile(
+			path.join(directory, "source/entrypoints/public.ts"),
+			"utf8",
+		);
+		assert.match(source, /publicValue/);
+		assert.match(source, /\tpublicValue,\n\t\/\/ #endregion/);
+		assert.match(source, / \*\/\n+export {/);
+	});
+
+	it("generates nested sources with cumulative API levels and relative imports", async () => {
+		const main = path.join(directory, "source/index.ts");
+		await writeFile(
+			main,
+			`/** Package documentation. @packageDocumentation */
+/** @public */
+export const publicValue = 1;
+/** @public */
+export interface PublicType { value: number; }
+/** @beta */
+export const betaValue = 2;
+/** @alpha */
+export const alphaValue = 3;
+/** @beta @legacy */
+export const legacyValue = 4;
+/** @internal */
+export const internalValue = 5;
+`,
+		);
+		const outputs = getOutputConfiguration(
+			packageJson,
+			{ outDir: "source/entrypoints" },
+			directory,
+		);
+		for (const name of [
+			"legacy",
+			"legacy.public",
+			"legacy.beta",
+			"legacy.alpha",
+			"internal",
+		]) {
+			outputs.add(path.join(directory, `source/entrypoints/${name}.ts`));
+		}
+		await generateSourceEntrypoints(main, outputs, "flub generate sourceEntrypoints", logger);
+		const publicSource = await readFile(
+			path.join(directory, "source/entrypoints/browser/public.ts"),
+			"utf8",
+		);
+		assert.match(publicSource, /Package documentation/);
+		assert.match(publicSource, /from "..\/..\/index.js"/);
+		assert.match(publicSource, /publicValue/);
+		assert.match(publicSource, /type PublicType/);
+		assert.match(
+			publicSource,
+			/export {\n\t\/\/ #region @public APIs\n\ttype PublicType,\n\tpublicValue,\n\t\/\/ #endregion\n} from "..\/..\/index.js";\n$/,
+		);
+		assert.doesNotMatch(publicSource, /betaValue|alphaValue|legacyValue|internalValue/);
+		const alphaSource = await readFile(
+			path.join(directory, "source/entrypoints/alpha.ts"),
+			"utf8",
+		);
+		assert.match(alphaSource, /publicValue/);
+		assert.match(alphaSource, /betaValue/);
+		assert.match(alphaSource, /alphaValue/);
+		assert.doesNotMatch(alphaSource, /legacyValue|internalValue/);
+		const legacySource = await readFile(
+			path.join(directory, "source/entrypoints/legacy.ts"),
+			"utf8",
+		);
+		assert.match(legacySource, /publicValue/);
+		assert.match(legacySource, /betaValue/);
+		assert.match(legacySource, /legacyValue/);
+		assert.doesNotMatch(legacySource, /alphaValue|internalValue/);
+		const legacyPublicSource = await readFile(
+			path.join(directory, "source/entrypoints/legacy.public.ts"),
+			"utf8",
+		);
+		assert.match(legacyPublicSource, /publicValue/);
+		assert.doesNotMatch(legacyPublicSource, /betaValue|alphaValue|legacyValue|internalValue/);
+		assert.equal(
+			await readFile(path.join(directory, "source/entrypoints/legacy.beta.ts"), "utf8"),
+			legacySource,
+		);
+		const legacyAlphaSource = await readFile(
+			path.join(directory, "source/entrypoints/legacy.alpha.ts"),
+			"utf8",
+		);
+		assert.match(legacyAlphaSource, /alphaValue/);
+		assert.match(legacyAlphaSource, /legacyValue/);
+		assert.doesNotMatch(legacyAlphaSource, /internalValue/);
+		const internalSource = await readFile(
+			path.join(directory, "source/entrypoints/internal.ts"),
+			"utf8",
+		);
+		assert.ok(
+			internalSource.endsWith(`// This file provides one module of indirection from index.ts to control
+// TypeScript import spec generation in consumer packages' .d.ts output. Importantly,
+// if alpha / beta / public entrypoints need to search to import spec and those
+// reference index.js, then package exports should not also reference index.js,
+// or that path will be chosen.
+
+export * from "../index.js";
+`),
+		);
+		assert.doesNotMatch(internalSource, /#region|export {/);
+		for (const [source, levels] of [
+			[alphaSource, ["public", "beta", "alpha"]],
+			[legacySource, ["public", "beta", "legacyBeta"]],
+		] as const) {
+			assert.deepEqual(
+				[...source.matchAll(/\/\/ #region @(\w+) APIs/g)].map((match) => match[1]),
+				levels,
+			);
+			assert.equal((source.match(/\/\/ #endregion/g) ?? []).length, levels.length);
+			assert.match(source, /,\n\t\/\/ #endregion\n\n\t\/\/ #region/);
+			assert.doesNotMatch(source, /[\t ]+\n/);
+			assert.ok(source.endsWith('\t// #endregion\n} from "../index.js";\n'));
+			assert.match(source, /,\n\t\/\/ #endregion\n} from/);
+		}
+		const project = new Project({
+			tsConfigFilePath: path.join(directory, "tsconfig.json"),
+			compilerOptions: {
+				module: 100,
+				verbatimModuleSyntax: true,
+				skipLibCheck: true,
+				types: [],
+			},
+		});
+		assert.deepEqual(
+			project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+			[],
+		);
+	});
+
+	it("emits an empty module and does not overwrite the input", async () => {
+		const main = path.join(directory, "source/index.ts");
+		await writeFile(main, "/** @internal */\nexport const hidden = 1;\n");
+		const output = path.join(directory, "source/entrypoints/public.ts");
+		await generateSourceEntrypoints(main, new Set([output]), "test", logger);
+		assert.match(await readFile(output, "utf8"), /export {};/);
+		await assert.rejects(
+			generateSourceEntrypoints(main, new Set([main]), "test", logger),
+			/Cannot overwrite the main entrypoint/,
+		);
+	});
+
+	it("re-exports an empty main module from nested internal entrypoints", async () => {
+		const main = path.join(directory, "source/index.mts");
+		await writeFile(main, "export {};");
+		const output = path.join(directory, "source/entrypoints/nested/internal.ts");
+		await generateSourceEntrypoints(main, new Set([output]), "test", logger);
+		const source = await readFile(output, "utf8");
+		assert.match(source, /export \* from "..\/..\/index.mjs";\n$/);
+		assert.doesNotMatch(source, /#region|export {/);
+	});
+
+	it("rejects unrecognized filename tag combinations during generation, not discovery", async () => {
+		for (const name of ["custom", "public.beta", "legacyAlpha", "public.public"]) {
+			packageJson.exports = {
+				".": `./output/entrypoints/${name}.js`,
+			};
+			const outputs = getOutputConfiguration(
+				packageJson,
+				{ outDir: "source/entrypoints" },
+				directory,
+			);
+			assert.deepEqual(
+				outputs,
+				new Set([path.join(directory, `source/entrypoints/${name}.ts`)]),
+			);
+			await assert.rejects(
+				generateSourceEntrypoints(
+					path.join(directory, "source/index.ts"),
+					outputs,
+					"test",
+					logger,
+				),
+				/Unrecognized API tag combination/,
+			);
+		}
+	});
+});
