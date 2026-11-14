@@ -8,15 +8,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PackageJson } from "@fluidframework/build-tools";
-import { Package } from "@fluidframework/build-tools";
+import {
+	getGenerateSourceEntrypointsOutput,
+	getOutputConfiguration,
+	Package,
+} from "@fluidframework/build-tools";
 import execa from "execa";
 import { afterEach, beforeEach, describe, it } from "mocha";
 import { Project } from "ts-morph";
-import {
-	generateSourceEntrypoints,
-	getGenerateSourceEntrypointsOutput,
-	getOutputConfiguration,
-} from "../../../library/commands/generateSourceEntrypoints.js";
+import { generateSourceEntrypoints } from "../../../library/commands/generateSourceEntrypoints.js";
 import { FluidBuildDatabase } from "../../../library/repoPolicyCheck/fluidBuildDatabase.js";
 import type { CommandLogger } from "../../../logging.js";
 

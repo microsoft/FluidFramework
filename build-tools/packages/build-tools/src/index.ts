@@ -10,6 +10,15 @@ export {
 	Package,
 	type PackageJson,
 } from "./common/npmPackage.js";
+export {
+	getGenerateSourceEntrypointsOutput,
+	getOutputConfiguration,
+} from "./common/packageEntrypoints.js";
+export {
+	type ExportData,
+	findExportPathsMatching,
+	queryResolutionPathsFromPackageExports,
+} from "./common/packageExports.js";
 /**
  * Long term these types should move to build-cli as there is no use in build-tools.
  */

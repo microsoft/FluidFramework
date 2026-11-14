@@ -14,7 +14,11 @@ import {
 	updatePackageJsonFile,
 	updatePackageJsonFileAsync,
 } from "@fluid-tools/build-infrastructure";
-import { getApiExtractorConfigFilePath, type PackageJson } from "@fluidframework/build-tools";
+import {
+	getApiExtractorConfigFilePath,
+	type PackageJson,
+	queryResolutionPathsFromPackageExports,
+} from "@fluidframework/build-tools";
 import { writeJson } from "fs-extra/esm";
 import JSON5 from "json5";
 import { replaceInFileSync } from "replace-in-file";
@@ -25,7 +29,6 @@ import {
 	type ScriptRequirement,
 } from "../../config.js";
 import { Repository } from "../git.js";
-import { queryResolutionPathsFromPackageExports } from "../packageExports.js";
 import { type Handler, readFile, writeFile } from "./common.js";
 
 const require = createRequire(import.meta.url);

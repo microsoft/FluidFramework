@@ -15,6 +15,7 @@ import { BiomeTask } from "./leaf/biomeTasks.js";
 import { DeclarativeLeafTask } from "./leaf/declarativeTask.js";
 import { FlubCheckLayerTask, FlubCheckPolicyTask, FlubListTask } from "./leaf/flubTasks.js";
 import { GenerateEntrypointsTask } from "./leaf/generateEntrypointsTask.js";
+import { GenerateSourceEntrypointsTask } from "./leaf/generateSourceEntrypointsTask.js";
 import { type LeafTask, UnknownLeafTask } from "./leaf/leafTask.js";
 import { EsLintTask } from "./leaf/lintTasks.js";
 import {
@@ -53,6 +54,7 @@ const executableToLeafTask: {
 	"flub check layers": FlubCheckLayerTask,
 	"flub check policy": FlubCheckPolicyTask,
 	"flub generate entrypoints": GenerateEntrypointsTask,
+	"flub generate sourceEntrypoints": GenerateSourceEntrypointsTask,
 	"flub generate typetests": TypeValidationTask,
 	"fluid-type-test-generator": TypeValidationTask,
 	"depcruise": DepCruiseTask,
