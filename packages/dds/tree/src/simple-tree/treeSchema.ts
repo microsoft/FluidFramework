@@ -530,8 +530,32 @@ export function getSchemaUpgradeCandidate(
 			}
 		}
 
-		return { rootFieldSchema, nodeSchema, schemaVersion: viewSchema.schemaVersion };
+		return {
+			rootFieldSchema,
+			nodeSchema,
+			schemaVersion: composeSchemaVersions(
+				storedSchema.schemaVersion,
+				viewSchema.schemaVersion,
+			),
+		};
 	});
+}
+
+function composeSchemaVersions(
+	stored: SchemaVersions | undefined,
+	requested: SchemaVersions | undefined,
+): SchemaVersions | undefined {
+	if (stored === undefined) {
+		return requested;
+	}
+	if (requested === undefined) {
+		return stored;
+	}
+	const composed = new Map(stored);
+	for (const [identifier, version] of requested) {
+		composed.set(identifier, Math.max(composed.get(identifier) ?? version, version));
+	}
+	return composed;
 }
 
 /**

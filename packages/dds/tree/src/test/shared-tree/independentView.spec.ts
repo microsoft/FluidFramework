@@ -172,7 +172,9 @@ describe("independentView", () => {
 					view: new Map([["test", 1]]),
 					stored: new Map([["test", 2]]),
 				});
-				assert.equal(view.compatibility.canUpgrade, false);
+				assert.equal(view.compatibility.canUpgrade, true);
+				view.upgradeSchema();
+				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
 			} finally {
 				if (!branch.disposed) {
 					branch.dispose();
@@ -321,9 +323,13 @@ describe("independentView", () => {
 						schemaIdentity: identifySchema({ schemaVersion }),
 					}),
 				);
-				assert.equal(older.compatibility.canUpgrade, false);
-				assert.throws(() => older.upgradeSchema(), /cannot be upgraded/);
+				let olderChanges = 0;
+				older.events.on("schemaChanged", () => olderChanges++);
+				assert.equal(older.compatibility.canUpgrade, true);
+				older.upgradeSchema();
+				assert.equal(olderChanges, 0);
 				assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
+				older.dispose();
 			});
 		}
 

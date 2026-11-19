@@ -58,6 +58,56 @@ const nodeFileSystem = {
 };
 
 describe("snapshotCompatibilityChecker", () => {
+	it("allows rollback upgrades without composing versions into configuration snapshots", () => {
+		const document = new TreeViewConfigurationAlpha({
+			schema: SchemaFactory.number,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
+		});
+		const rollback = new TreeViewConfigurationAlpha({
+			schema: SchemaFactory.number,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 1 } }),
+		});
+		const snapshot = exportCompatibilitySchemaSnapshot(document);
+		const parsed = importCompatibilitySchemaSnapshot(snapshot);
+		const result = getCompatibility(rollback, parsed);
+		for (const direction of [
+			result.currentViewOfSnapshotDocument,
+			result.snapshotViewOfCurrentDocument,
+		]) {
+			assert.equal(direction.canView, true);
+			assert.equal(direction.canUpgrade, true);
+			assert.equal(direction.isEquivalent, false);
+		}
+		assert.equal(result.identicalCompatibility, false);
+		assert.equal(checkCompatibility(document, rollback).canUpgrade, true);
+		assert.deepEqual(exportCompatibilitySchemaSnapshot(document), snapshot);
+		assert.deepEqual(
+			importCompatibilitySchemaSnapshot(exportCompatibilitySchemaSnapshot(rollback))
+				.schemaIdentity?.schemaVersion,
+			new Map([["A", 1]]),
+		);
+	});
+
+	it("rejects stale non-monotonic upgrades when comparing versioned snapshots", () => {
+		const factory = new SchemaFactory("snapshotNonMonotonic");
+		const document = new TreeViewConfigurationAlpha({
+			schema: SchemaFactory.string,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
+		});
+		const stale = new TreeViewConfigurationAlpha({
+			schema: factory.identifier,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 1, B: 2 } }),
+		});
+		const parsed = importCompatibilitySchemaSnapshot(
+			exportCompatibilitySchemaSnapshot(document),
+		);
+		assert.equal(
+			getCompatibility(stale, parsed).currentViewOfSnapshotDocument.canUpgrade,
+			false,
+		);
+		assert.equal(checkCompatibility(document, stale).canUpgrade, false);
+	});
+
 	it("exports fresh snapshots without rediscovering a configured schema", () => {
 		const sf = new SchemaFactoryAlpha("snapshotReuse");
 		class Child extends sf.object("Child", { value: sf.stagedOptional(sf.number) }) {}

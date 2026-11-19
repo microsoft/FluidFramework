@@ -209,7 +209,7 @@ describe("getSchemaIncompatibilityDetails", () => {
 });
 
 describe("isSchemaUpgradeAllowed", () => {
-	it("does not retain newer stored versions to permit an older view's additive upgrade", () => {
+	it("retains newer stored versions to permit an older view's additive upgrade", () => {
 		const stored = toUpgradeSchema(factory.string, undefined, new Map([[testLibraryId, 2]]));
 		const schemaIdentity = identifySchema({ schemaVersion: { [testLibraryId]: 1 } });
 		const olderView = new TreeViewConfigurationAlpha({
@@ -228,10 +228,11 @@ describe("isSchemaUpgradeAllowed", () => {
 			StagedSchemaUpgradePolicy.restrictive,
 		);
 		assert.equal(allowsRepoSuperset(defaultSchemaPolicy, stored, candidate), true);
-		assert.deepEqual(candidate.schemaVersion, new Map([[testLibraryId, 1]]));
-		assert.equal(isSchemaUpgradeAllowed(additiveView, stored, candidate), false);
-		assert.equal(checkSchemaCompatibility(additiveView, stored).canUpgrade, false);
+		assert.deepEqual(candidate.schemaVersion, new Map([[testLibraryId, 2]]));
+		assert.equal(isSchemaUpgradeAllowed(additiveView, stored, candidate), true);
+		assert.equal(checkSchemaCompatibility(additiveView, stored).canUpgrade, true);
 		assert.deepEqual(stored.schemaVersion, new Map([[testLibraryId, 2]]));
+		assert.deepEqual(additiveView.schemaVersion, new Map([[testLibraryId, 1]]));
 	});
 
 	it("allows required string to identifier with an increased schema version", () => {
@@ -313,7 +314,7 @@ describe("isSchemaUpgradeAllowed", () => {
 				contentOnly: true,
 			},
 			{
-				// A decrease blocks even monotonic upgrades.
+				// A candidate cannot decrease persisted versions, even for monotonic upgrades.
 				name: "decreased version",
 				original: { library: 2 },
 				updated: { library: 1 },
@@ -403,9 +404,9 @@ describe("isSchemaUpgradeAllowed", () => {
 				};
 				const updatedMap =
 					updated === undefined ? undefined : new Map(Object.entries(updated));
-				for (const [schema, expected] of [
-					[factory.optional(factory.string), monotonic],
-					[factory.identifier, contentOnly],
+				for (const [schema, expected, composedExpected] of [
+					[factory.optional(factory.string), monotonic, true],
+					[factory.identifier, contentOnly, contentOnly],
 				] as const) {
 					const view = new TreeViewConfigurationAlpha({
 						schema,
@@ -416,11 +417,56 @@ describe("isSchemaUpgradeAllowed", () => {
 						schemaVersion: updatedMap,
 					};
 					assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), expected);
-					const compatibility = checkSchemaCompatibility(view, stored);
-					assert.equal(compatibility.canUpgrade, expected);
+					const composed = getSchemaUpgradeCandidate(
+						view,
+						stored,
+						StagedSchemaUpgradePolicy.restrictive,
+					);
+					assert.equal(isSchemaUpgradeAllowed(view, stored, composed), composedExpected);
+					assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, composedExpected);
 				}
 			});
 		}
+
+		it("does not borrow composed versions to authorize a non-monotonic change", () => {
+			const stored = toUpgradeSchema(
+				factory.string,
+				undefined,
+				new Map([
+					["A", 2],
+					["B", 1],
+				]),
+			);
+			const view = new TreeViewConfigurationAlpha({
+				schema: factory.identifier,
+				schemaIdentity: identifySchema({ schemaVersion: { A: 1, B: 2 } }),
+			});
+			const candidate = getSchemaUpgradeCandidate(
+				view,
+				stored,
+				StagedSchemaUpgradePolicy.restrictive,
+			);
+			assert.deepEqual(
+				candidate.schemaVersion,
+				new Map([
+					["A", 2],
+					["B", 2],
+				]),
+			);
+			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), false);
+			assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, false);
+		});
+
+		it("requires an actual persisted increase for a non-monotonic change", () => {
+			const versions = new Map([[testLibraryId, 1]]);
+			const stored = toUpgradeSchema(factory.string, undefined, versions);
+			const view = new TreeViewConfigurationAlpha({
+				schema: factory.identifier,
+				schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 2 } }),
+			});
+			const candidate = toUpgradeSchema(factory.identifier, undefined, versions);
+			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), false);
+		});
 
 		it("rejects content narrowing even with an increased version", () => {
 			const view = new TreeViewConfigurationAlpha({ schema: factory.string });

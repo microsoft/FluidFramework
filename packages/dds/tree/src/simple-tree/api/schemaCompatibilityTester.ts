@@ -75,10 +75,16 @@ export function isSchemaUpgradeAllowed(
 		return false;
 	}
 
+	// Inherited versions must not authorize non-monotonic changes from an older view.
+	const requestedComparison = compareSchemaVersions(
+		storedSchema.schemaVersion,
+		viewSchema.schemaVersion,
+	);
 	const comparisonMode =
 		comparison === SchemaVersionComparison.Increase &&
+		requestedComparison === SchemaVersionComparison.Increase &&
 		storedSchema.schemaVersion !== undefined &&
-		candidate.schemaVersion !== undefined
+		viewSchema.schemaVersion !== undefined
 			? SchemaComparisonMode.ContentOnly
 			: SchemaComparisonMode.Monotonic;
 	return (

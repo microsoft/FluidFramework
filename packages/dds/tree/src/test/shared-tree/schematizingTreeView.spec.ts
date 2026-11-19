@@ -13,7 +13,12 @@ import {
 import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha } from "../../api.js";
-import { CommitKind, type RevertibleAlpha, type TransactionLabels } from "../../core/index.js";
+import {
+	CommitKind,
+	type RevertibleAlpha,
+	type SchemaVersionMap,
+	type TransactionLabels,
+} from "../../core/index.js";
 import {
 	jsonableTreeFromFieldCursor,
 	MockNodeIdentifierManager,
@@ -53,6 +58,7 @@ import {
 	StagedSchemaUpgradePolicy,
 	computeSchemaHash,
 	identifySchemaWithHash,
+	identifySchema,
 	FieldKind,
 	isTreeNode,
 } from "../../simple-tree/index.js";
@@ -67,6 +73,7 @@ import {
 	fieldCursorFromInsertable,
 	getView,
 	jsonTreeFromCheckout,
+	SharedTreeTestFactory,
 	TestTreeProviderLite,
 	validateViewConsistency,
 	type TreeStoredContentStrict,
@@ -256,6 +263,227 @@ describe("SchematizingSimpleTreeView", () => {
 				);
 			});
 		});
+	});
+
+	describe("schema version composition", () => {
+		it("synchronizes composed versions without submitting repeated rollback upgrades", () => {
+			const provider = new TestTreeProviderLite(
+				2,
+				SharedTreeTestFactory.build(() => {}, undefined, {
+					allowPossiblyIncompatibleWriteVersionOverrides: true,
+					writeVersionOverrides: new Map([["Schema", "schemaVersion"]]),
+				}),
+			);
+			const [currentTree, rollbackTree] = provider.trees;
+			const current = currentTree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: schema.optional(schema.types([schema.number, schema.staged(schema.string)])),
+					schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
+				}),
+			);
+			current.initialize(1);
+			provider.synchronizeMessages();
+			const rollback = rollbackTree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: schema.optional([schema.number, schema.string]),
+					schemaIdentity: identifySchema({ schemaVersion: { A: 1, C: 0 } }),
+				}),
+			);
+			assert.equal(rollback.compatibility.canUpgrade, true);
+			rollback.upgradeSchema();
+			provider.synchronizeMessages();
+			const expected = new Map([
+				["A", 2],
+				["B", 1],
+				["C", 0],
+			]);
+			assert.deepEqual(asAlpha(current).schemaVersion.stored, expected);
+			assert.deepEqual(asAlpha(rollback).schemaVersion.stored, expected);
+			assert.equal(current.root, 1);
+			assert.equal(rollback.root, 1);
+			const sequenceNumber = provider.sequenceNumber;
+			rollback.upgradeSchema();
+			current.upgradeSchema();
+			provider.synchronizeMessages();
+			assert.equal(provider.sequenceNumber, sequenceNumber);
+			current.root = "enabled by rollback upgrade";
+			provider.synchronizeMessages();
+			assert.equal(rollback.root, "enabled by rollback upgrade");
+			current.dispose();
+			rollback.dispose();
+		});
+
+		const versionCases: {
+			name: string;
+			stored: number | SchemaVersionMap | undefined;
+			requested: number | SchemaVersionMap | undefined;
+			expected: ReadonlyMap<string, number> | undefined;
+		}[] = [
+			{
+				name: "numeric rollback",
+				stored: 2,
+				requested: 1,
+				expected: new Map([["schemaVersion", 2]]),
+			},
+			{
+				name: "independent named version changes",
+				stored: { A: 2, B: 1 },
+				requested: { A: 1, B: 2 },
+				expected: new Map([
+					["A", 2],
+					["B", 2],
+				]),
+			},
+			{
+				name: "omitted identifier",
+				stored: { A: 2, B: 1 },
+				requested: { A: 2 },
+				expected: new Map([
+					["A", 2],
+					["B", 1],
+				]),
+			},
+			{
+				name: "reused version for distinct additive schemas",
+				stored: 1,
+				requested: 1,
+				expected: new Map([["schemaVersion", 1]]),
+			},
+			{
+				name: "numeric to named versions",
+				stored: 2,
+				requested: { feature: 0 },
+				expected: new Map([
+					["schemaVersion", 2],
+					["feature", 0],
+				]),
+			},
+			{
+				name: "unversioned schemas",
+				stored: undefined,
+				requested: undefined,
+				expected: undefined,
+			},
+			{
+				name: "new empty version map",
+				stored: undefined,
+				requested: {},
+				expected: new Map(),
+			},
+			{
+				name: "omitted empty version map",
+				stored: {},
+				requested: undefined,
+				expected: new Map(),
+			},
+			{
+				name: "empty requested map",
+				stored: { A: 2 },
+				requested: {},
+				expected: new Map([["A", 2]]),
+			},
+			{
+				name: "omitted version map",
+				stored: { A: 2 },
+				requested: undefined,
+				expected: new Map([["A", 2]]),
+			},
+		];
+
+		for (const { name, stored, requested, expected } of versionCases) {
+			it(`composes additive upgrades after ${name}`, () => {
+				const storedConfig = new TreeViewConfigurationAlpha({
+					schema: [schema.number, schema.string],
+					schemaIdentity: identifySchema({ schemaVersion: stored }),
+				});
+				const checkout = checkoutWithContent({
+					schema: toInitialSchema(storedConfig.schema, undefined, storedConfig.schemaVersion),
+					initialTree: fieldCursorFromInsertable(storedConfig.schema, "retained string"),
+				});
+				const rollbackConfig = new TreeViewConfigurationAlpha({
+					schema: schema.optional(schema.types([schema.number, schema.staged(schema.string)])),
+					schemaIdentity: identifySchema({ schemaVersion: requested }),
+				});
+				const view = new SchematizingSimpleTreeView(
+					checkout,
+					rollbackConfig,
+					new MockNodeIdentifierManager(),
+				);
+				let changes = 0;
+				const unsubscribe = checkout.events.on("changed", () => {
+					changes++;
+				});
+				assert.equal(view.compatibility.canUpgrade, true);
+				view.upgradeSchema();
+				assert.equal(changes, 1);
+				assert.equal(view.root, "retained string");
+				assert.deepEqual(view.schemaVersion.stored, expected);
+				assert.deepEqual(view.schemaVersion.view, rollbackConfig.schemaVersion);
+				view.upgradeSchema();
+				assert.equal(changes, 1);
+				view.dispose();
+
+				const next = new SchematizingSimpleTreeView(
+					checkout,
+					new TreeViewConfigurationAlpha({
+						schema: schema.optional(
+							schema.types([schema.number, schema.staged(schema.string), schema.boolean]),
+						),
+						schemaIdentity: rollbackConfig.schemaIdentity,
+					}),
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(next.compatibility.canUpgrade, true);
+				next.upgradeSchema();
+				assert.equal(next.root, "retained string");
+				assert.deepEqual(next.schemaVersion.stored, expected);
+				assert.equal(changes, 2);
+				next.upgradeSchema();
+				assert.equal(changes, 2);
+				next.root = true;
+				assert.equal(next.root, true);
+				unsubscribe();
+				next.dispose();
+
+				const fresh = getView(rollbackConfig);
+				fresh.initialize(1);
+				assert.deepEqual(fresh.schemaVersion.stored, rollbackConfig.schemaVersion);
+				assert.throws(() => {
+					fresh.root = "not enabled in new documents";
+				});
+				fresh.dispose();
+			});
+		}
+
+		for (const requested of [2, { schemaVersion: 1, feature: 0 }]) {
+			it(`applies version-only changes once: ${JSON.stringify(requested)}`, () => {
+				const checkout = checkoutWithContent({
+					schema: toInitialSchema(schema.number, undefined, new Map([["schemaVersion", 1]])),
+					initialTree: fieldCursorFromInsertable(schema.number, 5),
+				});
+				const viewConfig = new TreeViewConfigurationAlpha({
+					schema: schema.number,
+					schemaIdentity: identifySchema({ schemaVersion: requested }),
+				});
+				const view = new SchematizingSimpleTreeView(
+					checkout,
+					viewConfig,
+					new MockNodeIdentifierManager(),
+				);
+				let changes = 0;
+				const unsubscribe = checkout.events.on("changed", () => {
+					changes++;
+				});
+				view.upgradeSchema();
+				assert.deepEqual(view.schemaVersion.stored, viewConfig.schemaVersion);
+				assert.equal(view.root, 5);
+				assert.equal(changes, 1);
+				view.upgradeSchema();
+				assert.equal(changes, 1);
+				unsubscribe();
+				view.dispose();
+			});
+		}
 	});
 
 	describe("schema hash telemetry", () => {
