@@ -108,8 +108,8 @@ export interface DetachedField {
 	 * The atomic ID that the `DetachedFieldIndex` uses to uniquely identify the first (and only) root in the field.
 	 * This ID is scoped to the specific `DetachedFieldIndex` from which this object was retrieved.
 	 *
-	 * The current implementation only supports a single root per field.
-	 * This will be changed in the future for performance reasons.
+	 * This legacy representation only supports a single root per field.
+	 * Use {@link DetachedFieldIndexRecord} for fields that contain multiple roots.
 	 */
 	readonly root: ForestRootId;
 	/**

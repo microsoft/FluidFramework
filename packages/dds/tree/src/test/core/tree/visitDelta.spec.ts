@@ -9,6 +9,7 @@ import { deepFreeze } from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	type DeltaDetachedNodeChanges,
+	type DeltaDetachedNodeId,
 	type DeltaDetachedNodeRename,
 	type DeltaFieldChanges,
 	type DeltaMark,
@@ -21,6 +22,7 @@ import {
 	combineVisitors,
 	createSourceValidationVisitor,
 	makeDetachedFieldIndex,
+	makeDetachedNodeId,
 	visitDelta,
 } from "../../../core/index.js";
 import { mapTreeFromCursor } from "../../../feature-libraries/index.js";
@@ -41,6 +43,19 @@ function visit(
 ): void {
 	deepFreeze(delta);
 	visitDelta(delta, visitor, detachedFieldIndex ?? makeDetachedFieldIndex(""), revision);
+}
+
+/**
+ * Creates separate singleton fields to match the visitor scripts in this suite.
+ */
+function createSingletonFields(
+	index: DetachedFieldIndex,
+	id: DeltaDetachedNodeId,
+	count: number,
+): void {
+	for (let offset = 0; offset < count; offset++) {
+		index.createRange(makeDetachedNodeId(id.major, id.minor + offset), undefined);
+	}
 }
 
 type CallSignatures<T> = {
@@ -173,7 +188,7 @@ describe("visitDelta", () => {
 	it("throws on build of existing tree", () => {
 		const index = makeDetachedFieldIndex("");
 		const node = { minor: 42 };
-		index.createEntry(node);
+		index.createRange(node, undefined);
 		const rootFieldDelta: DeltaFieldChanges = { marks: [{ count: 1, attach: node }] };
 		const delta: DeltaRoot = {
 			build: [{ id: node, trees: chunkX }],
@@ -349,6 +364,72 @@ describe("visitDelta", () => {
 			[{ id: { minor: 42 }, root: 0, index: 0, count: 1 }],
 		);
 	});
+	it("keeps a four-node detach as four singleton producer calls and fields", () => {
+		const index = makeDetachedFieldIndex("");
+		testTreeVisit(
+			{ marks: [{ count: 4, detach: { minor: 42 } }] },
+			[
+				["enterField", rootKey],
+				["detach", { start: 0, end: 1 }, field0, { minor: 42 }, false],
+				["detach", { start: 0, end: 1 }, field1, { minor: 43 }, false],
+				["detach", { start: 0, end: 1 }, field2, { minor: 44 }, false],
+				["detach", { start: 0, end: 1 }, field3, { minor: 45 }, false],
+				["exitField", rootKey],
+				["enterField", rootKey],
+				["exitField", rootKey],
+			],
+			{ detachedFieldIndex: index },
+		);
+		assert.deepEqual(
+			[...index.ranges()],
+			[
+				{ id: { minor: 42 }, root: 0, index: 0, count: 1 },
+				{ id: { minor: 43 }, root: 1, index: 0, count: 1 },
+				{ id: { minor: 44 }, root: 2, index: 0, count: 1 },
+				{ id: { minor: 45 }, root: 3, index: 0, count: 1 },
+			],
+		);
+	});
+
+	for (const operation of ["attach", "destroy"] as const) {
+		it(`re-resolves grouped input locations during scalar ${operation}`, () => {
+			const index = makeDetachedFieldIndex("");
+			const root = index.createRange({ minor: 10 }, undefined, 5);
+			const delta: DeltaRoot =
+				operation === "attach"
+					? {
+							fields: new Map([[rootKey, { marks: [{ count: 3, attach: { minor: 11 } }] }]]),
+						}
+					: { destroy: [{ id: { minor: 11 }, count: 3 }] };
+			const expected: VisitScript =
+				operation === "attach"
+					? [
+							["enterField", rootKey],
+							["exitField", rootKey],
+							["enterField", rootKey],
+							["attach", field0, { start: 1, end: 2 }, 0],
+							["attach", field0, { start: 1, end: 2 }, 1],
+							["attach", field0, { start: 1, end: 2 }, 2],
+							["exitField", rootKey],
+						]
+					: [
+							["destroy", field0, { start: 1, end: 2 }],
+							["destroy", field0, { start: 1, end: 2 }],
+							["destroy", field0, { start: 1, end: 2 }],
+						];
+			testDeltaVisit(delta, expected, index);
+			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 2 }), [
+				{ id: { minor: 10 }, count: 1 },
+				{ id: { minor: 14 }, count: 1 },
+			]);
+			assert.deepEqual(index.getLocation({ minor: 10 }), { root, index: 0 });
+			assert.deepEqual(index.getLocation({ minor: 14 }), { root, index: 1 });
+			for (const minor of [11, 12, 13]) {
+				assert.equal(index.tryGetLocation({ minor }), undefined);
+			}
+		});
+	}
+
 	it("changes under insert", () => {
 		const index = makeDetachedFieldIndex("");
 		const moveId = { minor: 1 };
@@ -541,7 +622,7 @@ describe("visitDelta", () => {
 	it("changes under destroy", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 42 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const moveId = { minor: 1 };
 		const moveOut: DeltaMark = {
 			count: 1,
@@ -582,7 +663,7 @@ describe("visitDelta", () => {
 	it("destroy (root level)", () => {
 		const index = makeDetachedFieldIndex("");
 		const id = { minor: 42 };
-		index.createEntry(id, undefined, 2);
+		createSingletonFields(index, id, 2);
 		const delta: DeltaRoot = {
 			destroy: [{ id, count: 2 }],
 		};
@@ -1133,7 +1214,7 @@ describe("visitDelta", () => {
 	it("restore", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 1 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const restore: DeltaMark = {
 			count: 1,
 			attach: node1,
@@ -1152,7 +1233,7 @@ describe("visitDelta", () => {
 	it("move removed node", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 1 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const moveId = { minor: 2 };
 		const rename: DeltaDetachedNodeRename = {
 			count: 1,
@@ -1180,7 +1261,7 @@ describe("visitDelta", () => {
 	it("changes under removed node", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 1 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const moveId = { minor: 2 };
 		const moveOut: DeltaMark = {
 			count: 1,
@@ -1271,7 +1352,7 @@ describe("visitDelta", () => {
 	it("transient restore", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 1 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const restore: DeltaDetachedNodeRename = {
 			count: 1,
 			oldId: node1,
@@ -1292,7 +1373,7 @@ describe("visitDelta", () => {
 	it("update detached node", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 1 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const buildId = { minor: 2 };
 		const detachId = { minor: 42 };
 		const renameOldNode: DeltaDetachedNodeRename = {
@@ -1446,7 +1527,7 @@ describe("visitDelta", () => {
 	it("creates refreshers and updates latest revision for root transfers", () => {
 		const index = makeDetachedFieldIndex("");
 		const node1 = { minor: 1 };
-		index.createEntry(node1);
+		index.createRange(node1, undefined);
 		const moveId = { minor: 2 };
 		const rename: DeltaDetachedNodeRename = {
 			count: 1,
@@ -1489,7 +1570,7 @@ describe("visitDelta", () => {
 		it("when applying changes to detached trees", () => {
 			const index = makeDetachedFieldIndex("");
 			const node1 = { minor: 1 };
-			index.createEntry(node1);
+			index.createRange(node1, undefined);
 			const moveId = { minor: 2 };
 			const moveOut: DeltaMark = {
 				count: 1,
@@ -1597,7 +1678,7 @@ describe("visitDelta", () => {
 		it("when the refreshed tree already exists in the forest", () => {
 			const index = makeDetachedFieldIndex("");
 			const node = { minor: 42 };
-			index.createEntry(node, undefined, 1);
+			index.createRange(node, undefined);
 			const rootFieldDelta: DeltaFieldChanges = { marks: [{ count: 1, attach: node }] };
 			const delta: DeltaRoot = {
 				refreshers: [{ id: node, trees: chunkX }],
@@ -1644,7 +1725,7 @@ describe("visitDelta", () => {
 				describe("1-step", () => {
 					it("Rename ordering: 1/1", () => {
 						const index = makeDetachedFieldIndex("");
-						index.createEntry(pointA);
+						index.createRange(pointA, undefined);
 						const rename: DeltaDetachedNodeRename = {
 							count: 1,
 							oldId: pointA,
@@ -1671,7 +1752,7 @@ describe("visitDelta", () => {
 					for (let ordering = 1; ordering <= 2; ordering++) {
 						it(`Rename ordering: ${ordering}/2`, () => {
 							const index = makeDetachedFieldIndex("");
-							index.createEntry(pointA);
+							index.createRange(pointA, undefined);
 							const pointB = { minor: 2 };
 							const rename1: DeltaDetachedNodeRename = {
 								count: 1,
@@ -1747,7 +1828,7 @@ describe("visitDelta", () => {
 								["exitField", field2],
 							];
 							const index = makeDetachedFieldIndex("");
-							index.createEntry(pointA);
+							index.createRange(pointA, undefined);
 							testDeltaVisit(delta, expected, index);
 							assert.deepEqual(
 								[...index.ranges()],

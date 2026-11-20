@@ -46,6 +46,7 @@ import {
 	combineVisitors,
 	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
+	offsetDetachId,
 	rebaseChange,
 	rootFieldKey,
 	tagChange,
@@ -1442,7 +1443,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		for (const innerChange of change.changes) {
 			if (innerChange.type === "data") {
 				const delta = intoDelta(tagChange(innerChange.innerChange, revision));
-				this.withCombinedVisitor((visitor) => {
+				this.#withCombinedVisitor((visitor) => {
 					visitDelta(delta, visitor, this.#removedRoots, revision);
 				});
 			} else if (innerChange.type === "schema") {
@@ -1489,29 +1490,38 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		// Commits without repair data (such as inserts) need no edit to the forest.
 		const hasRepairData = revisions.some(
 			(revision) =>
-				this.#removedRoots.getRootsLastTouchedByRevision(revision)[Symbol.iterator]().next()
+				this.#removedRoots.getRangesLastTouchedByRevision(revision)[Symbol.iterator]().next()
 					.done !== true,
 		);
 		if (!hasRepairData) {
 			return;
 		}
-		this.withCombinedVisitor((visitor) => {
+		this.#withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
-				// get all the roots last created or used by the revision
-				const roots = this.#removedRoots.getRootsLastTouchedByRevision(revision);
+				// Get all the ranges last created or used by the revision before deleting any of them.
+				const roots = [...this.#removedRoots.getRangesLastTouchedByRevision(revision)];
 
-				// get the detached field for the root and delete it from the removed roots
-				for (const root of roots) {
-					visitor.destroy(this.#removedRoots.toFieldKey(root), { start: 0, end: 1 });
+				// Get the detached fields for the ranges and delete them from the removed roots.
+				for (const { id, count } of roots) {
+					for (let offset = 0; offset < count; ) {
+						// Earlier deletions can shift surviving nodes within the same forest field.
+						const { value, length } = this.#removedRoots.getFirst(
+							offsetDetachId(id, offset),
+							1,
+						);
+						assert(value !== undefined, "Expected repair data for a trimmed revision");
+						const range = { start: value.index, end: value.index + length };
+						visitor.destroy(this.#removedRoots.toFieldKey(value.root), range);
+						this.#removedRoots.deleteRange(value.root, range);
+						offset += length;
+					}
 				}
-
-				this.#removedRoots.deleteRootsLastTouchedByRevision(revision);
 			}
 		});
 	};
 
 	@breakingMethod
-	private withCombinedVisitor(fn: (visitor: DeltaVisitor) => void): void {
+	#withCombinedVisitor(fn: (visitor: DeltaVisitor) => void): void {
 		const anchorVisitor = this.forest.anchors.acquireVisitor();
 		const combinedVisitor = combineVisitors([this.forest.acquireVisitor(), anchorVisitor]);
 		fn(combinedVisitor);
