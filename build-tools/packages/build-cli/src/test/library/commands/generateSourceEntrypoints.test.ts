@@ -382,6 +382,136 @@ export * from "../index.js";
 		);
 	});
 
+	it("preserves type-only class re-exports, aliases, and re-export chains", async () => {
+		// Setup
+		const main = path.join(directory, "source/index.ts");
+		const output = path.join(directory, "source/entrypoints/public.ts");
+		const tsconfigPath = path.join(directory, "tsconfig.json");
+		await writeFile(
+			path.join(directory, "source/value.ts"),
+			"/** @public */\nexport class PublicClass {}\n",
+		);
+		await writeFile(
+			path.join(directory, "source/types.ts"),
+			'export type { PublicClass as ChainedAlias } from "./value.js";\n',
+		);
+		await writeFile(path.join(directory, "source/barrel.ts"), 'export * from "./types.js";\n');
+		await writeFile(
+			main,
+			`export type { PublicClass } from "./value.js";
+export type { PublicClass as DeclarationAlias } from "./value.js";
+export { type PublicClass as SpecifierAlias, PublicClass as ValueAlias } from "./value.js";
+export * from "./barrel.js";
+`,
+		);
+		await writeFile(
+			tsconfigPath,
+			JSON.stringify({
+				extends: "./config/base.json",
+				compilerOptions: {
+					module: "NodeNext",
+					verbatimModuleSyntax: true,
+					types: [],
+					skipLibCheck: true,
+				},
+				include: ["source/**/*.ts"],
+			}),
+		);
+		assert.deepEqual(
+			new Project({ tsConfigFilePath: tsconfigPath })
+				.getPreEmitDiagnostics()
+				.map((diagnostic) => diagnostic.getMessageText()),
+			[],
+		);
+
+		// Act
+		await generateSourceEntrypoints(main, new Set([output]), "test", logger, tsconfigPath);
+
+		// Verify
+		const project = new Project({ tsConfigFilePath: tsconfigPath });
+		const generated = project.getSourceFileOrThrow(output);
+		// Verify that the generated entrypoint has the expected export declarations
+		assert.deepEqual(
+			generated
+				.getExportDeclarations()
+				.flatMap((declaration) =>
+					declaration
+						.getNamedExports()
+						.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
+				),
+			[
+				["ChainedAlias", true],
+				["DeclarationAlias", true],
+				["PublicClass", true],
+				["SpecifierAlias", true],
+				["ValueAlias", false],
+			],
+		);
+		// Verify that the generated entrypoint has no TypeScript errors
+		assert.deepEqual(
+			project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+			[],
+		);
+	});
+
+	it("preserves both type and value exports with the same name", async () => {
+		// Setup
+		const main = path.join(directory, "source/index.ts");
+		const output = path.join(directory, "source/entrypoints/public.ts");
+		await writeFile(
+			main,
+			`/** @public */
+export namespace foo {
+	export const value = false;
+}
+/** @public */
+type Foo = { bar: boolean };
+export type { Foo as foo };
+`,
+		);
+
+		// Act
+		await generateSourceEntrypoints(main, new Set([output]), "test", logger);
+
+		// Setup verification of usability of the generated entrypoint
+		await writeFile(
+			path.join(directory, "source/consumer.ts"),
+			`import { foo } from "./entrypoints/public.js";
+const record: foo = { bar: true };
+const literal: false = foo.value;
+`,
+		);
+		const project = new Project({
+			tsConfigFilePath: path.join(directory, "tsconfig.json"),
+			compilerOptions: {
+				module: 100,
+				// The merged symbol's type-only alias prevents value use in verbatim mode.
+				verbatimModuleSyntax: false,
+				skipLibCheck: true,
+				types: [],
+			},
+		});
+
+		// Verify that the generated entrypoint has the expected export declarations
+		assert.deepEqual(
+			project
+				.getSourceFileOrThrow(output)
+				.getExportDeclarations()
+				.flatMap((declaration) =>
+					declaration
+						.getNamedExports()
+						.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
+				),
+			[["foo", false]],
+		);
+
+		// Verify that the generated entrypoint and consumer.ts example use have no TypeScript errors
+		assert.deepEqual(
+			project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+			[],
+		);
+	});
+
 	it("emits an empty module and does not overwrite the input", async () => {
 		const main = path.join(directory, "source/index.ts");
 		await writeFile(main, "/** @internal */\nexport const hidden = 1;\n");

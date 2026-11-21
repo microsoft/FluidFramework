@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { getOutputConfiguration, TscUtils } from "@fluidframework/build-tools";
 import { Flags } from "@oclif/core";
-import type { ExportSpecifierStructure } from "ts-morph";
+import type { ExportSpecifierStructure, Symbol } from "ts-morph";
 import { IndentationText, ModuleKind, Node, Project } from "ts-morph";
 
 import type { CommandLogger } from "../../logging.js";
@@ -116,7 +116,30 @@ export async function generateSourceEntrypoints(
 	const mainSourceFile = project.addSourceFileAtPath(mainPath);
 	const exports = getApiExports(mainSourceFile, "throwForMissing", log);
 	const declarations = mainSourceFile.getExportedDeclarations();
+	const exportSymbols = new Map(
+		mainSourceFile.getExportSymbols().map((symbol) => [symbol.getName(), symbol]),
+	);
 	function isTypeOnly(name: string): boolean {
+		// Resolved declarations lose type-only export modifiers, including those on classes.
+		// Follow each alias separately so renamed and transitive re-exports retain them
+		// without making other exports of the same declaration type-only.
+		let symbol = exportSymbols.get(name);
+		const visited = new Set<Symbol>();
+		while (symbol !== undefined && !visited.has(symbol)) {
+			visited.add(symbol);
+			if (
+				symbol
+					.getDeclarations()
+					.every(
+						(declaration) =>
+							Node.isExportSpecifier(declaration) &&
+							(declaration.isTypeOnly() || declaration.getExportDeclaration().isTypeOnly()),
+					)
+			) {
+				return true;
+			}
+			symbol = symbol.isAlias() ? symbol.getImmediatelyAliasedSymbol() : undefined;
+		}
 		const exported = declarations.get(name);
 		return (
 			exported !== undefined &&
