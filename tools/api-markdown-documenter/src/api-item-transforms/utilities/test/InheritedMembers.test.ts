@@ -187,6 +187,9 @@ describe("InheritedMembers", () => {
 			entry.addMember(base);
 			entry.addMember(createInterface("Contract", { members: [createProperty("optional")] }));
 			entry.addMember(item);
+
+			// TODO: With static member inheritance, expect Base.shared here as well, while still
+			// excluding the unresolved computed key and the member from the implemented interface.
 			expect([...getInheritedMembers(item, config).keys()]).to.have.members([inherited]);
 		});
 

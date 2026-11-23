@@ -9,6 +9,7 @@ import {
 	type ApiItem,
 	ApiItemKind,
 	type ApiMethod,
+	type ApiMethodSignature,
 	type ApiPropertyItem,
 } from "@microsoft/api-extractor-model";
 
@@ -83,7 +84,7 @@ export function transformApiTypeLike(
 		const allProperties: ApiPropertyItem[] = [];
 		const callSignatures: ApiCallSignature[] = [];
 		const indexSignatures: ApiIndexSignature[] = [];
-		const allMethods: ApiMethod[] = [];
+		const allMethods: (ApiMethod | ApiMethodSignature)[] = [];
 		for (const child of declaredMembers) {
 			const childKind = getApiItemKind(child);
 			switch (childKind) {
@@ -107,7 +108,7 @@ export function transformApiTypeLike(
 				}
 				case ApiItemKind.Method:
 				case ApiItemKind.MethodSignature: {
-					allMethods.push(child as ApiMethod);
+					allMethods.push(child as ApiMethod | ApiMethodSignature);
 					break;
 				}
 				default: {
@@ -130,6 +131,8 @@ export function transformApiTypeLike(
 		const eventProperties = allProperties.filter((apiProperty) => apiProperty.isEventProperty);
 
 		// Further split event/standard properties into static and non-static
+		// TODO: For static member inheritance, build the Static Events, Properties, and Methods summaries from
+		// the full visible member set and give them declaring-type links. Keep details local to their declaring class.
 		const staticStandardProperties = standardProperties.filter((apiProperty) =>
 			isStatic(apiProperty),
 		);
@@ -240,7 +243,7 @@ export function transformApiTypeLike(
 				},
 				{
 					heading: { type: "sectionHeading", title: "Method Details" },
-					itemKind: ApiItemKind.MethodSignature,
+					itemKind: ApiItemKind.Method,
 					items: allMethods,
 				},
 				{

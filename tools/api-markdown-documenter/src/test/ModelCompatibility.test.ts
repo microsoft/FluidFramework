@@ -8,16 +8,16 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-import { ApiModel } from "@microsoft/api-extractor-model";
+import { type ApiInterface, ApiItemKind, ApiModel } from "@microsoft/api-extractor-model";
 import { expect } from "chai";
 
-import { transformApiModel, type Section } from "../index.js";
+import { HierarchyKind, MarkdownRenderer, type Section, transformApiModel } from "../index.js";
 
 import { testDataDirectoryPath } from "./EndToEndTestUtilities.js";
 
-// Callers of our APIs can supply a model built with their own versions of `@microsoft/api-extractor-model`.
-// Even at the same package version, two copies get different nominal typing.
-// The documenter must still recognize declared properties and events and, when requested, inherited ones.
+// A caller can supply a model built with a separate installation of `@microsoft/api-extractor-model`.
+// Even at the same version, the two copies have distinct JavaScript constructors and mixin symbols.
+// The documenter must still produce the same link destinations and summary data from the model's public fields.
 describe("caller-provided API models", () => {
 	let temporaryDirectory: string;
 	let model: ApiModel;
@@ -42,9 +42,29 @@ describe("caller-provided API models", () => {
 
 		// If Node reused the documenter's constructor, a regression to `instanceof` would still pass.
 		expect(model).not.to.be.instanceOf(ApiModel);
-		model.loadPackage(
+		const apiPackage = model.loadPackage(
 			path.join(testDataDirectoryPath, "simple-suite-test/test-suite-a.api.json"),
 		);
+
+		// Add the missing case to the extracted suite: overloads on the base that supplies inherited rows.
+		const base = apiPackage.entryPoints[0].findMembersByName(
+			"TestInterface",
+		)[0] as ApiInterface;
+		for (const overloadIndex of [1, 2]) {
+			base.addMember(
+				new foreign.ApiMethodSignature({
+					name: "read",
+					docComment: undefined,
+					excerptTokens: [],
+					isOptional: false,
+					releaseTag: foreign.ReleaseTag.Public,
+					overloadIndex,
+					parameters: [],
+					typeParameters: [],
+					returnTypeTokenRange: { startIndex: 0, endIndex: 0 },
+				}),
+			);
+		}
 	});
 	after(async () => {
 		if (temporaryDirectory !== undefined)
@@ -78,6 +98,78 @@ describe("caller-provided API models", () => {
 					"Properties",
 					"Events",
 				]);
+			}
+		});
+	}
+
+	it("preserves inherited property descriptions, defaults and modifiers", () => {
+		const documents = transformApiModel({ apiModel: model, includeInheritedMembers: true });
+		const derived = documents.find(
+			({ apiItem }) => apiItem.displayName === "TestInterfaceExtendingOtherInterfaces",
+		);
+		if (derived === undefined) {
+			throw new Error("Missing derived interface document.");
+		}
+		const page = MarkdownRenderer.renderDocument(derived, {}).contents;
+		const basePath = "/test-suite-a/testinterface-interface";
+		const ownerCell = `[TestInterface](${basePath})`;
+		expect(page).to.contain(
+			`| [testOptionalInterfaceProperty](${basePath}#testoptionalinterfaceproperty-propertysignature) | ${ownerCell} | \`optional\` | 0 | number | Test optional property |`,
+		);
+		expect(page).to.contain(
+			`| [getterProperty](${basePath}#getterproperty-property) | ${ownerCell} | \`readonly\` | | boolean | A test getter-only interface property. |`,
+		);
+
+		// A summary table does not exercise the separate code that renders the declaration's own summary.
+		const base = documents.find(({ apiItem }) => apiItem.displayName === "TestInterface");
+		if (base === undefined) {
+			throw new Error("Missing base interface document.");
+		}
+		expect(MarkdownRenderer.renderDocument(base, {}).contents).to.contain(
+			'id="testoptionalinterfaceproperty-propertysignature">testOptionalInterfaceProperty</h3>\n\nTest optional property',
+		);
+	});
+
+	for (const layout of [HierarchyKind.Section, HierarchyKind.Document] as const) {
+		it(`links inherited overloads to distinct declaring ${layout} targets`, () => {
+			const documents = transformApiModel({
+				apiModel: model,
+				includeInheritedMembers: true,
+				hierarchy: { [ApiItemKind.MethodSignature]: layout },
+				getHeadingTextForItem: (item) =>
+					item.displayName === "read" && "overloadIndex" in item
+						? `read overload ${item.overloadIndex}`
+						: item.displayName,
+			});
+			const base = documents.find(({ apiItem }) => apiItem.displayName === "TestInterface");
+			const derived = documents.find(
+				({ apiItem }) => apiItem.displayName === "TestInterfaceExtendingOtherInterfaces",
+			);
+			if (base === undefined || derived === undefined) {
+				throw new Error("Missing declaring or derived interface document.");
+			}
+			const basePage = MarkdownRenderer.renderDocument(base, {}).contents;
+			const derivedPage = MarkdownRenderer.renderDocument(derived, {}).contents;
+			for (const overloadIndex of [2, 1]) {
+				const stem = overloadIndex === 1 ? "read-methodsignature" : "read_1-methodsignature";
+				let destination: string;
+				if (layout === HierarchyKind.Section) {
+					expect(basePage).to.contain(`id="${stem}">read overload ${overloadIndex}</`);
+					destination = `/${base.documentPath}#${stem}`;
+				} else {
+					// Match the document by declaration, not merely a filename that either overload could own.
+					const overload = documents.find(
+						({ apiItem }) =>
+							apiItem.displayName === "read" &&
+							"overloadIndex" in apiItem &&
+							apiItem.overloadIndex === overloadIndex,
+					);
+					expect(overload?.documentPath).to.equal(`test-suite-a/testinterface-${stem}`);
+					destination = `/${overload?.documentPath}`;
+				}
+				expect(derivedPage).to.contain(
+					`| [read() - overload ${overloadIndex}](${destination}) | [TestInterface](/${base.documentPath}) |`,
+				);
 			}
 		});
 	}

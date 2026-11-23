@@ -10,7 +10,9 @@ import {
 	ApiItemKind,
 	type ApiMethod,
 	type ApiMethodSignature,
+	type ApiModel,
 	type ApiPropertyItem,
+	type ApiVariable,
 	type Excerpt,
 } from "@microsoft/api-extractor-model";
 
@@ -26,7 +28,7 @@ import {
 	type MemberType,
 	type TypeBindings,
 } from "./InheritedMemberTypes.js";
-import { getNamedBase } from "./TypeSyntax.js";
+import { getNamedBase, getTypeScript, parseType, referenceForName } from "./TypeSyntax.js";
 
 type InstanceMember = ApiPropertyItem | ApiMethod | ApiMethodSignature;
 
@@ -43,7 +45,7 @@ type InstanceMember = ApiPropertyItem | ApiMethod | ApiMethodSignature;
 interface MemberSet {
 	/**
 	 * Maps each declared or inherited member that has not been overridden to its declaration
-	 * and its type arguments in the current scope, using its canonical reference string as the key.
+	 * and its type arguments in the current scope, keyed by {@link getDeclarationKey}.
 	 *
 	 * @remarks
 	 * Members excluded from the documentation still participate in override resolution.
@@ -54,7 +56,7 @@ interface MemberSet {
 	>;
 
 	/**
-	 * Canonical reference strings of declarations replaced by a nearer declaration of the same name.
+	 * Keys of declarations replaced by a nearer declaration of the same member.
 	 *
 	 * @remarks
 	 * Tracking these across base types prevents another inheritance path from reintroducing an overridden member.
@@ -63,6 +65,7 @@ interface MemberSet {
 }
 
 function isInstanceMember(item: ApiItem): item is InstanceMember {
+	// TODO: Support static member inheritance along class extends edges without adding statics to interface instance types.
 	return (
 		(isPropertyItem(item) ||
 			item.kind === ApiItemKind.Method ||
@@ -78,7 +81,9 @@ function isInstanceMember(item: ApiItem): item is InstanceMember {
  * A symbol's display name is not its identity: two packages can each export a different `key`.
  * Use only a reference covering the whole expression between the name's brackets, never a reference in the member type.
  */
-function getOverrideKey(member: InstanceMember): string | undefined {
+function getOverrideKey(member: InstanceMember, model: ApiModel): string | undefined {
+	// TODO: For static member inheritance, distinguish static and instance slots for both named and symbol keys.
+	// A static declaration must not hide a same-named instance declaration, or vice versa.
 	if (!member.name.startsWith("[")) {
 		return `name:${member.name}`;
 	}
@@ -100,11 +105,80 @@ function getOverrideKey(member: InstanceMember): string | undefined {
 			break;
 		}
 		if (offset === start && token.text === key && token.canonicalReference !== undefined) {
-			return `reference:${token.canonicalReference.toString()}`;
+			return getSymbolKey(token.canonicalReference, model);
 		}
 		offset += token.text.length;
 	}
 	return undefined;
+}
+
+/**
+ * Returns a comparison key for a symbol used as a computed member name.
+ *
+ * @remarks
+ * A derived type can override a symbol member without spelling its name the same way as the base type.
+ * For example, if `alias` is declared as `typeof id` and `id` is a unique symbol, `[alias]` and `[id]` name the same property.
+ * Following the alias to `id` lets the resolver recognize the override instead of listing both properties.
+ * Comparing declaration references rather than display names also keeps unrelated symbols named `id` distinct.
+ *
+ * @param first - The declaration reference attached to the expression inside the member name's brackets.
+ * @param model - The API model used to look up the referenced variables and follow their `typeof` aliases.
+ * @returns A key based on the variable's canonical reference, or on the current reference if it does not resolve to a variable in the model.
+ * Returns `undefined` if the alias chain contains a cycle or a `typeof` target has no declaration reference.
+ */
+function getSymbolKey(
+	first: ApiItem["canonicalReference"],
+	model: ApiModel,
+): string | undefined {
+	let reference = first;
+
+	// TSDoc does not export the Meaning enum from its package root.
+	// Derive it from withMeaning and check the literal against its string values before casting it to the enum the method accepts.
+	type ReferenceMeaning = NonNullable<Parameters<typeof reference.withMeaning>[0]>;
+	const variableMeaning = "var" satisfies `${ReferenceMeaning}` as ReferenceMeaning;
+
+	const visited = new Set<string>();
+	for (;;) {
+		const key = reference.toString();
+		if (visited.has(key)) {
+			return undefined;
+		}
+		visited.add(key);
+
+		// Extractor may omit the value selector on a namespace-qualified key.
+		// Try the exact package-qualified variable, never a search by display name.
+		const variable = model.resolveDeclarationReference(
+			reference.symbol?.meaning === undefined
+				? reference.withMeaning(variableMeaning)
+				: reference,
+			undefined,
+		).resolvedApiItem;
+		if (variable?.kind !== ApiItemKind.Variable) {
+			return `reference:${key}`;
+		}
+		const typeExcerpt = (variable as ApiVariable).variableTypeExcerpt;
+		const type = parseType(typeExcerpt);
+		if (type === undefined || !getTypeScript().isTypeQueryNode(type)) {
+			return `reference:${variable.canonicalReference.toString()}`;
+		}
+		const target = referenceForName(typeExcerpt, type.exprName);
+		if (target === undefined) {
+			return undefined;
+		}
+		reference = target;
+	}
+}
+
+/**
+ * Identifies a declaration across inheritance paths.
+ *
+ * @remarks
+ * A class and its merged interface share a property slot, but number their method overloads independently.
+ * Keep method declarations from those two owners distinct even when their canonical strings match.
+ */
+function getDeclarationKey(member: InstanceMember): string {
+	const reference = member.canonicalReference.toString();
+	return isPropertyItem(member) ? reference : `${member.kind}:${reference}`;
 }
 
 function isInterface(item: ApiItem): item is ApiInterface {
@@ -238,7 +312,7 @@ class InheritanceResolver {
 				}
 				bases.push({
 					base,
-					bindings: bindBase(base, target.typeArguments, item),
+					bindings: bindBase(this.getParameterScope(base), target.typeArguments, item),
 				});
 			}
 		}
@@ -280,16 +354,12 @@ class InheritanceResolver {
 		const members: MemberSet["members"] = new Map();
 		const hidden = new Set<string>();
 		let complete = true;
-		const parts = this.getDeclarationParts(item);
-		const edges = parts.flatMap((part) => {
-			const edgesOfPart = this.getBases(part.base);
-			return part.base === item
-				? edgesOfPart
-				: edgesOfPart.map((edge) => ({
-						base: edge.base,
-						bindings: rebind(edge.bindings, part.bindings, undefined),
-					}));
-		});
+		const mergedInterfaces = this.getMergedInterfaces(item);
+		const parts = [
+			...mergedInterfaces.filter((part) => shouldItemBeIncluded(part, this.config)),
+			item,
+		];
+		const edges = parts.flatMap((part) => this.getBases(part));
 		for (const { base, bindings } of edges) {
 			// Only revisiting a type on this path is a cycle. Two branches may legitimately share a base.
 			if (active.has(base)) {
@@ -323,19 +393,29 @@ class InheritanceResolver {
 
 		// A class property and its merged interface signature can share a canonical reference.
 		// Insert the class's own members last so that its declaration wins when both use the same key.
-		const [own, ...mergedInterfaces] = parts;
-		const declared = [...mergedInterfaces, own].flatMap((part) =>
-			part.base.members.filter(isInstanceMember).flatMap((declaration) => {
-				const overrideKey = getOverrideKey(declaration);
-				return overrideKey === undefined
-					? []
-					: [{ declaration, bindings: part.bindings, overrideKey }];
-			}),
-		);
+		const declared = parts.flatMap((part) => {
+			const bindings = localBindings(part);
+			return part.members.filter(isInstanceMember).flatMap((declaration) => {
+				const overrideKey = getOverrideKey(declaration, this.config.apiModel);
+				return overrideKey === undefined ? [] : [{ declaration, bindings, overrideKey }];
+			});
+		});
 
 		// Check local names before filtering: even an excluded override must hide the base member.
 		// Also remove declarations already overridden on one branch but inherited unchanged on another.
 		const localNames = new Set(declared.map((member) => member.overrideKey));
+		for (const part of mergedInterfaces) {
+			if (!parts.includes(part)) {
+				// Exclusion removes the contribution, not its overrides. Reserve its direct names only;
+				// neither its declarations nor its base graph should enter the published result.
+				for (const declaration of part.members.filter(isInstanceMember)) {
+					const key = getOverrideKey(declaration, this.config.apiModel);
+					if (key !== undefined) {
+						localNames.add(key);
+					}
+				}
+			}
+		}
 		for (const [key, member] of members) {
 			if (localNames.has(member.overrideKey) || hidden.has(key)) {
 				members.delete(key);
@@ -344,7 +424,7 @@ class InheritanceResolver {
 		}
 
 		for (const member of declared) {
-			members.set(member.declaration.canonicalReference.toString(), member);
+			members.set(getDeclarationKey(member.declaration), member);
 		}
 		const result = { members, hidden };
 		if (complete) {
@@ -354,24 +434,35 @@ class InheritanceResolver {
 	}
 
 	/**
-	 * Collects the visible declarations that contribute to this instance type.
+	 * Gets the interface declarations merged into a class's instance type.
+	 */
+	private getMergedInterfaces(item: ApiTypeLike): ApiInterface[] {
+		return isClass(item) ? item.getMergedSiblings().filter(isInterface) : [];
+	}
+
+	/**
+	 * Gets the parameters and defaults accepted at a use of the merged type.
 	 *
 	 * @remarks
-	 * A merged interface contributes alongside the class, not as a more distant base.
-	 * Preserve the original owners for links and bind any additional defaulted interface parameters in order.
+	 * TypeScript permits a merged interface to add a default to an existing parameter or introduce a
+	 * trailing, defaulted parameter. Bind arguments against the combined list, not just the class's prefix.
 	 */
-	private getDeclarationParts(item: ApiTypeLike): BaseEdge[] {
-		const bindings = localBindings(item);
-		const parts: BaseEdge[] = [{ base: item, bindings }];
-		if (isClass(item)) {
-			const supplied = [...bindings.values()].filter((argument) => argument !== undefined);
-			for (const sibling of item.getMergedSiblings()) {
-				if (isInterface(sibling) && shouldItemBeIncluded(sibling, this.config)) {
-					parts.push({ base: sibling, bindings: bindBase(sibling, supplied, item) });
+	private getParameterScope(item: ApiTypeLike): Pick<ApiTypeLike, "typeParameters"> {
+		const parameters = [...item.typeParameters];
+		for (const sibling of this.getMergedInterfaces(item)) {
+			if (shouldItemBeIncluded(sibling, this.config)) {
+				for (const [index, parameter] of sibling.typeParameters.entries()) {
+					const existing = parameters[index];
+					if (
+						existing === undefined ||
+						(existing.defaultTypeExcerpt.isEmpty && !parameter.defaultTypeExcerpt.isEmpty)
+					) {
+						parameters[index] = parameter;
+					}
 				}
 			}
 		}
-		return parts;
+		return { typeParameters: parameters };
 	}
 }
 

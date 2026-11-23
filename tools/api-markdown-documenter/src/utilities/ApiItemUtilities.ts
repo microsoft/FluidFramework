@@ -19,11 +19,9 @@ import {
 	type ApiMethodSignature,
 	type ApiModel,
 	type ApiNamespace,
-	ApiOptionalMixin,
 	type ApiPackage,
 	type ApiPropertyItem,
-	ApiParameterListMixin,
-	ApiReadonlyMixin,
+	type ApiParameterListMixin,
 	type ApiReleaseTagMixin,
 	type ApiTypeAlias,
 	type Excerpt,
@@ -31,6 +29,7 @@ import {
 	ReleaseTag,
 } from "@microsoft/api-extractor-model";
 import {
+	type DocComment,
 	type DocDeclarationReference,
 	type DocSection,
 	StandardTags,
@@ -42,7 +41,14 @@ import type { Logger } from "../Logging.js";
 
 /**
  * This module contains general `ApiItem`-related types and utilities.
- * @remarks Note: the utilities here should not require any specific context or configuration.
+ *
+ * @remarks
+ * The utilities here should not require any specific context or configuration.
+ *
+ * A caller of this package's APIs can supply an API model built with a separate copy of `@microsoft/api-extractor-model`.
+ * Even at the same version, each copy creates its own JavaScript constructors and the symbols its mixin guards check.
+ * As a result, `instanceof` and mixin guards such as `ApiParameterListMixin.isBaseClassOf` can reject valid items from the caller's model.
+ * Prefer checking the item's `kind` or the public field the operation needs, such as `overloadIndex`, so those items are handled the same way as locally loaded ones.
  */
 
 /**
@@ -70,15 +76,18 @@ export function getApiItemKind(apiItem: ApiItem): ValidApiItemKind {
 
 /**
  * Identifies class properties and interface property signatures by their API model kind.
- *
- * @remarks
- * A caller may load an API model with another installation of API Extractor Model.
- * The serialized kind is shared between installations, but their JavaScript constructors are not.
  */
 export function isPropertyItem(apiItem: ApiItem): apiItem is ApiPropertyItem {
 	return (
 		apiItem.kind === ApiItemKind.Property || apiItem.kind === ApiItemKind.PropertySignature
 	);
+}
+
+/**
+ * Gets the item's documentation comment, if present.
+ */
+export function getDocumentComment(apiItem: ApiItem): DocComment | undefined {
+	return (apiItem as Partial<ApiDocumentedItem>).tsdocComment;
 }
 
 /**
@@ -208,12 +217,18 @@ export function getFilteredParent(apiItem: ApiItem): ApiItem | undefined {
 }
 
 /**
- * Gets a qualified representation of the API item's display name, accounting for function/method overloads
- * by adding a suffix (such as "myMethod_2") as needed to guarantee uniqueness.
+ * Identifies declarations with parameter lists by their overload index.
+ */
+function hasParameterList(apiItem: ApiItem): apiItem is ApiItem & ApiParameterListMixin {
+	return "overloadIndex" in apiItem && typeof apiItem.overloadIndex === "number";
+}
+
+/**
+ * Gets the item's display name with the legacy suffix for overloads after the first.
  */
 function getQualifiedDisplayName(apiItem: ApiItem): string {
 	let qualifiedName: string = apiItem.displayName;
-	if (ApiParameterListMixin.isBaseClassOf(apiItem) && apiItem.overloadIndex > 1) {
+	if (hasParameterList(apiItem) && apiItem.overloadIndex > 1) {
 		// Subtract one for compatibility with earlier releases of API Documenter.
 		// (This will get revamped when we fix GitHub issue #1308)
 		qualifiedName += `_${apiItem.overloadIndex - 1}`;
@@ -246,13 +261,45 @@ export function getFileSafeNameForApiItemName(apiItemName: string): string {
  * - Qualifies the API item's name, accounting for function/method overloads by adding a suffix (such as "myMethod_2")
  * as needed to guarantee uniqueness.
  *
+ * - Qualifies a static member when its instance counterpart would otherwise have the same target.
+ *
  * @param apiItem - The API item for which the qualified name is being queried.
  *
  * @public
  */
 export function getFileSafeNameForApiItem(apiItem: ApiItem): string {
 	const qualifiedDisplayName = getQualifiedDisplayName(apiItem);
-	return getFileSafeNameForApiItemName(qualifiedDisplayName);
+	const name = getFileSafeNameForApiItemName(qualifiedDisplayName);
+
+	// TODO: When adding static member inheritance, reuse the declaring class's disambiguated static target
+	// for inherited links; a derived class's own members must not change that destination.
+	if (
+		!isStatic(apiItem) ||
+		!apiItem
+			.getMergedSiblings()
+			.some(
+				(sibling) =>
+					sibling.kind === apiItem.kind &&
+					!isStatic(sibling) &&
+					getQualifiedDisplayName(sibling) === qualifiedDisplayName,
+			)
+	) {
+		return name;
+	}
+
+	// Preserve existing instance links and user-declared names such as "read-static".
+	// Compare sanitized names because this utility lowercases names and replaces special characters.
+	const occupiedNames = new Set(
+		apiItem.parent?.members.map((member) =>
+			getFileSafeNameForApiItemName(getQualifiedDisplayName(member)),
+		),
+	);
+	const staticName = `${name}-static`;
+	let candidate = staticName;
+	for (let suffix = 2; occupiedNames.has(candidate); suffix++) {
+		candidate = `${staticName}-${suffix}`;
+	}
+	return candidate;
 }
 
 /**
@@ -281,15 +328,14 @@ export function filterByKind(apiItems: readonly ApiItem[], kinds: ApiItemKind[])
 }
 
 /**
- * Gets the release tag associated with the provided API item, if the item's documentation contained one.
+ * Gets the release tag declared on the API item itself.
  *
  * @remarks
- * Note: getting the exact tag of an item is generally not useful.
- * Use `getEffectiveReleaseTag` instead to get the effective release level, accounting for inheritance.
+ * Use {@link getEffectiveReleaseLevel} when the release level of a containing declaration also matters.
  *
  * @param apiItem - The API item whose release tag is being queried.
  *
- * @returns The associated release tag, if it exists. Will return `None` if no tag is present.
+ * @returns The item's release tag, or `ReleaseTag.None` if no tag is present.
  */
 function getReleaseTag(apiItem: ApiItem): ReleaseTag {
 	return (apiItem as Partial<ApiReleaseTagMixin>).releaseTag ?? ReleaseTag.None;
@@ -399,11 +445,9 @@ export function getCustomBlockComments(
 	apiItem: ApiItem,
 ): ReadonlyMap<string, readonly DocSection[]> {
 	const customBlockComments = new Map<string, DocSection[]>();
-	if (
-		apiItem instanceof ApiDocumentedItem &&
-		apiItem.tsdocComment?.customBlocks !== undefined
-	) {
-		for (const block of apiItem.tsdocComment.customBlocks) {
+	const comment = getDocumentComment(apiItem);
+	if (comment !== undefined) {
+		for (const block of comment.customBlocks) {
 			let sections = customBlockComments.get(block.blockTag.tagName);
 			if (sections === undefined) {
 				sections = [];
@@ -590,10 +634,7 @@ export function isDeprecated(apiItem: ApiItem): boolean {
  * @public
  */
 export function isOptional(apiItem: ApiItem): boolean {
-	if (ApiOptionalMixin.isBaseClassOf(apiItem)) {
-		return apiItem.isOptional;
-	}
-	return false;
+	return "isOptional" in apiItem && apiItem.isOptional === true;
 }
 
 /**
@@ -603,10 +644,7 @@ export function isOptional(apiItem: ApiItem): boolean {
  * @public
  */
 export function isReadonly(apiItem: ApiItem): boolean {
-	if (ApiReadonlyMixin.isBaseClassOf(apiItem)) {
-		return apiItem.isReadonly;
-	}
-	return false;
+	return "isReadonly" in apiItem && apiItem.isReadonly === true;
 }
 
 /**
@@ -667,7 +705,7 @@ export function getModifiers(
  * Generates a concise signature for a function.  Example: "getArea(width, height)"
  */
 export function getConciseSignature(apiItem: ApiItem): string {
-	if (ApiParameterListMixin.isBaseClassOf(apiItem)) {
+	if (hasParameterList(apiItem)) {
 		return `${apiItem.displayName}(${apiItem.parameters.map((x) => x.name).join(", ")})`;
 	}
 	return apiItem.displayName;
