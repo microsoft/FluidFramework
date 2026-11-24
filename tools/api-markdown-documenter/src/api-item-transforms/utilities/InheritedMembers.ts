@@ -30,10 +30,10 @@ import {
 } from "./InheritedMemberTypes.js";
 import { getNamedBase, getTypeScript, parseType, referenceForName } from "./TypeSyntax.js";
 
-type InstanceMember = ApiPropertyItem | ApiMethod | ApiMethodSignature;
+type InheritableMember = ApiPropertyItem | ApiMethod | ApiMethodSignature;
 
 /**
- * Records which instance member declarations a type keeps and which it overrides when its base types are combined.
+ * Records the member declarations a type keeps and the declarations hidden by overrides.
  *
  * @remarks
  * The resolver applies overrides before deciding which members to document.
@@ -52,25 +52,32 @@ interface MemberSet {
 	 */
 	readonly members: Map<
 		string,
-		{ declaration: InstanceMember; bindings: TypeBindings; overrideKey: string }
+		{ declaration: InheritableMember; bindings: TypeBindings; overrideKey: string }
 	>;
 
 	/**
-	 * Keys of declarations replaced by a nearer declaration of the same member.
+	 * Declarations replaced by a nearer declaration of the same member, keyed by {@link getDeclarationKey}.
 	 *
 	 * @remarks
 	 * Tracking these across base types prevents another inheritance path from reintroducing an overridden member.
 	 */
-	readonly hidden: Set<string>;
+	readonly hidden: Map<string, InheritableMember>;
 }
 
-function isInstanceMember(item: ApiItem): item is InstanceMember {
-	// TODO: Support static member inheritance along class extends edges without adding statics to interface instance types.
+/**
+ * Identifies the properties and methods the inheritance resolver considers, including event properties and interface signatures.
+ *
+ * @remarks
+ * This guard accepts both static and instance members. The resolver checks the inheritance path separately:
+ * a subclass can inherit static members, but an interface or type alias that names the same class sees only its instance members.
+ *
+ * @param item - The API declaration to check.
+ */
+function isInheritableMember(item: ApiItem): item is InheritableMember {
 	return (
-		(isPropertyItem(item) ||
-			item.kind === ApiItemKind.Method ||
-			item.kind === ApiItemKind.MethodSignature) &&
-		!isStatic(item)
+		isPropertyItem(item) ||
+		item.kind === ApiItemKind.Method ||
+		item.kind === ApiItemKind.MethodSignature
 	);
 }
 
@@ -81,11 +88,11 @@ function isInstanceMember(item: ApiItem): item is InstanceMember {
  * A symbol's display name is not its identity: two packages can each export a different `key`.
  * Use only a reference covering the whole expression between the name's brackets, never a reference in the member type.
  */
-function getOverrideKey(member: InstanceMember, model: ApiModel): string | undefined {
-	// TODO: For static member inheritance, distinguish static and instance slots for both named and symbol keys.
-	// A static declaration must not hide a same-named instance declaration, or vice versa.
+function getOverrideKey(member: InheritableMember, model: ApiModel): string | undefined {
+	// A class constructor and its instances can each have a member with the same name or symbol.
+	const side = isStatic(member) ? "static" : "instance";
 	if (!member.name.startsWith("[")) {
-		return `name:${member.name}`;
+		return `${side}:name:${member.name}`;
 	}
 	const { text, spannedTokens } = member.excerpt;
 	const open = text.indexOf("[");
@@ -105,7 +112,8 @@ function getOverrideKey(member: InstanceMember, model: ApiModel): string | undef
 			break;
 		}
 		if (offset === start && token.text === key && token.canonicalReference !== undefined) {
-			return getSymbolKey(token.canonicalReference, model);
+			const symbol = getSymbolKey(token.canonicalReference, model);
+			return symbol === undefined ? undefined : `${side}:${symbol}`;
 		}
 		offset += token.text.length;
 	}
@@ -176,7 +184,7 @@ function getSymbolKey(
  * A class and its merged interface share a property slot, but number their method overloads independently.
  * Keep method declarations from those two owners distinct even when their canonical strings match.
  */
-function getDeclarationKey(member: InstanceMember): string {
+function getDeclarationKey(member: InheritableMember): string {
 	const reference = member.canonicalReference.toString();
 	return isPropertyItem(member) ? reference : `${member.kind}:${reference}`;
 }
@@ -212,6 +220,14 @@ function getBaseExcerpts(item: ApiTypeLike): readonly Excerpt[] {
  */
 interface BaseEdge {
 	/**
+	 * Whether this edge connects a derived class to its superclass constructor.
+	 *
+	 * @remarks
+	 * An alias or interface can refer to the same class, but inherits only its instance type.
+	 */
+	readonly inheritsStatics: boolean;
+
+	/**
 	 * The resolved declaration to inspect for members and further base types.
 	 */
 	readonly base: ApiTypeLike;
@@ -224,7 +240,7 @@ interface BaseEdge {
 }
 
 /**
- * Finds the instance members a class, interface, or type alias declares or inherits.
+ * Finds the members a class, interface, or type alias declares or inherits.
  *
  * @remarks
  * It follows base types and alias targets, applies overrides, and keeps each member's original declaration
@@ -312,6 +328,7 @@ class InheritanceResolver {
 				}
 				bases.push({
 					base,
+					inheritsStatics: isClass(item),
 					bindings: bindBase(this.getParameterScope(base), target.typeArguments, item),
 				});
 			}
@@ -323,7 +340,7 @@ class InheritanceResolver {
 	/**
 	 * Combines the members of the direct bases before applying the declarations on `item`.
 	 *
-	 * @param item - The type whose instance members are being resolved.
+	 * @param item - The type whose members are being resolved.
 	 * @param active - Types on the current recursion path. Start with an empty set for a top-level call.
 	 *
 	 * @returns The surviving declarations with their type arguments in the scope of `item`,
@@ -352,7 +369,7 @@ class InheritanceResolver {
 		}
 		active.add(item);
 		const members: MemberSet["members"] = new Map();
-		const hidden = new Set<string>();
+		const hidden: MemberSet["hidden"] = new Map();
 		let complete = true;
 		const mergedInterfaces = this.getMergedInterfaces(item);
 		const parts = [
@@ -360,7 +377,7 @@ class InheritanceResolver {
 			item,
 		];
 		const edges = parts.flatMap((part) => this.getBases(part));
-		for (const { base, bindings } of edges) {
+		for (const { base, bindings, inheritsStatics } of edges) {
 			// Only revisiting a type on this path is a cycle. Two branches may legitimately share a base.
 			if (active.has(base)) {
 				const edge = `${item.canonicalReference.toString()} -> ${base.canonicalReference.toString()}`;
@@ -380,13 +397,21 @@ class InheritanceResolver {
 			// Both paths to a shared declaration contribute to one entry. If their type arguments
 			// disagree, leave the binding unresolved rather than choosing a path by traversal order.
 			for (const [key, member] of inherited.members) {
+				if (!inheritsStatics && isStatic(member.declaration)) {
+					continue;
+				}
 				members.set(key, {
 					...member,
 					bindings: rebind(member.bindings, bindings, members.get(key)?.bindings),
 				});
 			}
-			for (const key of inherited.hidden) {
-				hidden.add(key);
+
+			// A merged interface contributes only its instance type. A static override on that
+			// branch must not hide a static member reached through the actual superclass chain.
+			for (const [key, declaration] of inherited.hidden) {
+				if (inheritsStatics || !isStatic(declaration)) {
+					hidden.set(key, declaration);
+				}
 			}
 		}
 		active.delete(item);
@@ -395,9 +420,20 @@ class InheritanceResolver {
 		// Insert the class's own members last so that its declaration wins when both use the same key.
 		const declared = parts.flatMap((part) => {
 			const bindings = localBindings(part);
-			return part.members.filter(isInstanceMember).flatMap((declaration) => {
+			return part.members.filter(isInheritableMember).flatMap((declaration) => {
 				const overrideKey = getOverrideKey(declaration, this.config.apiModel);
-				return overrideKey === undefined ? [] : [{ declaration, bindings, overrideKey }];
+				if (overrideKey === undefined) {
+					return [];
+				}
+
+				// Static declarations cannot use the enclosing class's type parameters.
+				return [
+					{
+						declaration,
+						bindings: isStatic(declaration) ? emptyBindings : bindings,
+						overrideKey,
+					},
+				];
 			});
 		});
 
@@ -408,7 +444,7 @@ class InheritanceResolver {
 			if (!parts.includes(part)) {
 				// Exclusion removes the contribution, not its overrides. Reserve its direct names only;
 				// neither its declarations nor its base graph should enter the published result.
-				for (const declaration of part.members.filter(isInstanceMember)) {
+				for (const declaration of part.members.filter(isInheritableMember)) {
 					const key = getOverrideKey(declaration, this.config.apiModel);
 					if (key !== undefined) {
 						localNames.add(key);
@@ -419,7 +455,7 @@ class InheritanceResolver {
 		for (const [key, member] of members) {
 			if (localNames.has(member.overrideKey) || hidden.has(key)) {
 				members.delete(key);
-				hidden.add(key);
+				hidden.set(key, member.declaration);
 			}
 		}
 
@@ -466,6 +502,23 @@ class InheritanceResolver {
 	}
 }
 
+/**
+ * Shared empty type bindings for static members.
+ *
+ * @remarks
+ * A static member cannot use its class's type parameters, so there are no class type arguments to substitute.
+ * A static method's own type parameters remain as declared.
+ */
+const emptyBindings: TypeBindings = new Map();
+
+/**
+ * Caches one inheritance resolver per transformation configuration.
+ *
+ * @remarks
+ * Types documented with the same configuration reuse the resolver's cached results.
+ * Keying by configuration keeps results from different API models or visibility rules separate.
+ * The weak keys let the cache release a resolver when its configuration is no longer in use.
+ */
 const resolvers = new WeakMap<ApiItemTransformationConfiguration, InheritanceResolver>();
 
 /**
@@ -481,7 +534,7 @@ const resolvers = new WeakMap<ApiItemTransformationConfiguration, InheritanceRes
 export function getInheritedMembers(
 	item: ApiTypeLike,
 	config: ApiItemTransformationConfiguration,
-): ReadonlyMap<InstanceMember, MemberType> {
+): ReadonlyMap<InheritableMember, MemberType> {
 	let resolver = resolvers.get(config);
 	if (resolver === undefined) {
 		resolver = new InheritanceResolver(config);

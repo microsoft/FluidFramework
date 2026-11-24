@@ -271,8 +271,7 @@ export function getFileSafeNameForApiItem(apiItem: ApiItem): string {
 	const qualifiedDisplayName = getQualifiedDisplayName(apiItem);
 	const name = getFileSafeNameForApiItemName(qualifiedDisplayName);
 
-	// TODO: When adding static member inheritance, reuse the declaring class's disambiguated static target
-	// for inherited links; a derived class's own members must not change that destination.
+	// Disambiguate at the declaring class so an inherited link uses the same target as the original row.
 	if (
 		!isStatic(apiItem) ||
 		!apiItem

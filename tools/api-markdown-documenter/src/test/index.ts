@@ -8,6 +8,7 @@ export {
 	type CreateMethodOptions,
 	type CreatePropertyOptions,
 	createTypeExcerpt,
+	createClass,
 	createInterface,
 	createMethod,
 	createPackage,

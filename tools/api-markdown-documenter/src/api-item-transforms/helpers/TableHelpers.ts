@@ -65,7 +65,7 @@ export interface MemberTableProperties {
  */
 export interface TableCreationOptions {
 	/**
-	 * The type whose instance members are being summarized, including inherited declarations.
+	 * The type whose members are being summarized, including inherited declarations.
 	 */
 	summaryOwner?: ApiItem;
 
@@ -593,30 +593,24 @@ function createDescriptionCell(
 }
 
 /**
- * Identifies methods eligible to appear in an inherited instance table.
+ * Identifies method declarations and interface method signatures.
  */
-function isInstanceMethod(item: ApiItem): item is ApiMethod | ApiMethodSignature {
-	// TODO: For static member inheritance, select methods of the table's static or instance kind
-	// in both overload checks below. Same-named methods on opposite sides are not overloads of each other.
-	return (
-		item.kind === ApiItemKind.MethodSignature ||
-		(item.kind === ApiItemKind.Method && !(item as ApiMethod).isStatic)
-	);
+function isMethod(item: ApiItem): item is ApiMethod | ApiMethodSignature {
+	return item.kind === ApiItemKind.MethodSignature || item.kind === ApiItemKind.Method;
 }
 
 /**
- * Chooses link text for a table that includes inherited instance methods.
+ * Chooses link text for a table that includes inherited methods.
  *
  * @remarks
  * Only visible overloads with identical configured text need an extra label.
  * The original declarations still supply the link targets, and local methods keep their ordinary link text.
  *
  * @param items - The visible function-like declarations in this table.
- * Only instance methods are compared for label collisions.
+ * Static and instance methods are summarized in separate tables, so their labels are compared independently.
  * @param config - The transformation configuration whose {@link DocumentationSuiteConfiguration.getLinkTextForItem} callback supplies each method's initial label.
- * @param summaryOwner - The type whose members the table summarizes.
- * If the method is inherited, this is the type that originally declared it.
- * `undefined` means that the method is not inherited, and the resulting link will point to the details for the local declaration.
+ * @param summaryOwner - The type whose members the table summarizes. Methods declared on another type are inherited here.
+ * Pass `undefined` to leave the configured link text unchanged.
  */
 function getMethodTableLabels(
 	items: readonly ApiFunctionLike[],
@@ -626,14 +620,14 @@ function getMethodTableLabels(
 	const labels = new Map<ApiItem, string>();
 	if (
 		summaryOwner === undefined ||
-		!items.some((item) => item.parent !== summaryOwner && isInstanceMethod(item))
+		!items.some((item) => item.parent !== summaryOwner && isMethod(item))
 	) {
 		return labels;
 	}
 
 	const groups = new Map<string, (ApiMethod | ApiMethodSignature)[]>();
 	for (const item of items) {
-		if (!isInstanceMethod(item)) {
+		if (!isMethod(item)) {
 			continue;
 		}
 		const text = config.getLinkTextForItem(item);

@@ -79,7 +79,7 @@ export function transformApiTypeLike(
 
 	const { members, declaredMembers, inheritedTypes } = getFilteredMembers(apiItem, config);
 	if (members.length > 0) {
-		// Only the declaring type owns the member details and static member tables.
+		// Only the declaring type owns the member details.
 		const constructors: ApiConstructorLike[] = [];
 		const allProperties: ApiPropertyItem[] = [];
 		const callSignatures: ApiCallSignature[] = [];
@@ -130,26 +130,16 @@ export function transformApiTypeLike(
 		);
 		const eventProperties = allProperties.filter((apiProperty) => apiProperty.isEventProperty);
 
-		// Further split event/standard properties into static and non-static
-		// TODO: For static member inheritance, build the Static Events, Properties, and Methods summaries from
-		// the full visible member set and give them declaring-type links. Keep details local to their declaring class.
-		const staticStandardProperties = standardProperties.filter((apiProperty) =>
-			isStatic(apiProperty),
-		);
-		const staticEventProperties = eventProperties.filter((apiProperty) =>
-			isStatic(apiProperty),
-		);
-		const staticMethods = allMethods.filter((apiMethod) => isStatic(apiMethod));
-
-		const instanceProperties = members.filter(
-			(member): member is ApiPropertyItem => isPropertyItem(member) && !isStatic(member),
-		);
-		const instanceMethods = members.filter(
+		// Partition the visible summary rows after inheritance resolution so both sides retain
+		// the same ordering and provenance without adding inherited declarations to the detail sections.
+		const properties = members.filter(isPropertyItem);
+		const staticProperties = properties.filter((member) => isStatic(member));
+		const instanceProperties = properties.filter((member) => !isStatic(member));
+		const methods = members.filter(
 			(member) =>
-				(member.kind === ApiItemKind.Method || member.kind === ApiItemKind.MethodSignature) &&
-				!isStatic(member),
+				member.kind === ApiItemKind.Method || member.kind === ApiItemKind.MethodSignature,
 		);
-		const instanceOptions = {
+		const memberOptions = {
 			modifiersToOmit: [ApiModifier.Static],
 			summaryOwner: apiItem,
 			inheritedTypes,
@@ -166,44 +156,38 @@ export function transformApiTypeLike(
 				{
 					headingTitle: "Static Events",
 					itemKind: ApiItemKind.Property,
-					items: staticEventProperties,
-					options: {
-						modifiersToOmit: [ApiModifier.Static],
-					},
+					items: staticProperties.filter((member) => member.isEventProperty),
+					options: memberOptions,
 				},
 				{
 					headingTitle: "Static Properties",
 					itemKind: ApiItemKind.Property,
-					items: staticStandardProperties,
-					options: {
-						modifiersToOmit: [ApiModifier.Static],
-					},
+					items: staticProperties.filter((member) => !member.isEventProperty),
+					options: memberOptions,
 				},
 				{
 					headingTitle: "Static Methods",
 					itemKind: ApiItemKind.Method,
-					items: staticMethods,
-					options: {
-						modifiersToOmit: [ApiModifier.Static],
-					},
+					items: methods.filter(isStatic),
+					options: memberOptions,
 				},
 				{
 					headingTitle: "Events",
 					itemKind: ApiItemKind.Property,
 					items: instanceProperties.filter((member) => member.isEventProperty),
-					options: instanceOptions,
+					options: memberOptions,
 				},
 				{
 					headingTitle: "Properties",
 					itemKind: ApiItemKind.Property,
 					items: instanceProperties.filter((member) => !member.isEventProperty),
-					options: instanceOptions,
+					options: memberOptions,
 				},
 				{
 					headingTitle: "Methods",
 					itemKind: ApiItemKind.Method,
-					items: instanceMethods,
-					options: instanceOptions,
+					items: methods.filter((member) => !isStatic(member)),
+					options: memberOptions,
 				},
 				{
 					headingTitle: "Call Signatures",

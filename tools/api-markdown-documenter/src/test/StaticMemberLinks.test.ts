@@ -140,10 +140,17 @@ describe("static and instance member link targets", () => {
 						);
 					}
 				}
-				// TODO: With static member inheritance, check that the derived instance and static tables
-				// link to destinations[0] and destinations[1] respectively in both hierarchy layouts.
-				expect(derivedPage).to.contain(`[read](${destinations[0]})`);
-				expect(derivedPage).not.to.contain(destinations[1]);
+
+				// Both inherited rows name the same member. Check the actual target in each table, not
+				// just the presence of both links somewhere on the derived page.
+				const tableTitle = kind === ApiItemKind.Method ? "Methods" : "Properties";
+				const tables = derivedPage.split(/^## /m);
+				expect(tables.find((section) => section.startsWith(`${tableTitle}\n`))).to.contain(
+					`[read](${destinations[0]})`,
+				);
+				expect(
+					tables.find((section) => section.startsWith(`Static ${tableTitle}\n`)),
+				).to.contain(`[static read](${destinations[1]})`);
 			});
 		}
 	}
