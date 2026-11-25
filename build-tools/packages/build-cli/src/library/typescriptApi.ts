@@ -312,7 +312,7 @@ export function getPackageDocumentationText(sourceFile: SourceFile): string {
 		for (const comment of comments) {
 			const jsDoc = comment.getText();
 			if (jsDoc.includes("@packageDocumentation")) {
-				return jsDoc;
+				return `${jsDoc}\n`;
 			}
 		}
 	}

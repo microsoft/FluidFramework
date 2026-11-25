@@ -297,6 +297,7 @@ export const internalValue = 5;
 			"utf8",
 		);
 		assert.match(publicSource, /Package documentation/);
+		assert.match(publicSource, /@packageDocumentation \*\/\n\nexport {/);
 		assert.match(publicSource, /from "..\/..\/index.js"/);
 		assert.match(publicSource, /publicValue/);
 		assert.match(publicSource, /type PublicType/);
