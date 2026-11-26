@@ -342,6 +342,16 @@ const apiLevels: readonly Exclude<ApiLevel, typeof ApiLevel.internal>[] = [
 	ApiLevel.legacyAlpha,
 ] as const;
 
+const apiLevelToTagSet = {
+	[ApiLevel.public]: "@public",
+	[ApiLevel.legacyPublic]: "@legacy @public",
+	[ApiLevel.beta]: "@beta",
+	[ApiLevel.legacyBeta]: "@legacy @beta",
+	[ApiLevel.alpha]: "@alpha",
+	[ApiLevel.legacyAlpha]: "@legacy @alpha",
+	[ApiLevel.internal]: "@internal",
+} as const;
+
 function getOutputConfiguration(
 	flags: Pick<Options, `out${string}` & keyof Options> & { node10TypeCompat: boolean },
 	packageJson: PackageJson,
@@ -585,12 +595,12 @@ async function generateEntrypoints(
 	}
 
 	log.verbose(`Generating entrypoints...`);
-	log.verbose(`- Public APIs: ${exports.public.length}`);
-	log.verbose(`- Beta APIs: ${exports.beta.length}`);
-	log.verbose(`- Alpha APIs: ${exports.alpha.length}`);
-	log.verbose(`- Legacy Public APIs: ${exports.legacyPublic.length}`);
-	log.verbose(`- Legacy Beta APIs: ${exports.legacyBeta.length}`);
-	log.verbose(`- Legacy Alpha APIs: ${exports.legacyAlpha.length}`);
+	log.verbose(`- Public APIs: ${exports["@public"].length}`);
+	log.verbose(`- Beta APIs: ${exports["@beta"].length}`);
+	log.verbose(`- Alpha APIs: ${exports["@alpha"].length}`);
+	log.verbose(`- Legacy Public APIs: ${exports["@legacy @public"].length}`);
+	log.verbose(`- Legacy Beta APIs: ${exports["@legacy @beta"].length}`);
+	log.verbose(`- Legacy Alpha APIs: ${exports["@legacy @alpha"].length}`);
 
 	const semVerExports = [...commonNamedExports];
 	const legacyExports = [...commonNamedExports];
@@ -601,7 +611,9 @@ async function generateEntrypoints(
 		const isLegacyRelease = isLegacy(apiLevel);
 
 		// Generate this level's additional (or only) exports sorted by ascending case-sensitive name
-		const levelExports = [...exports[apiLevel]].sort((a, b) => (a.name > b.name ? 1 : -1));
+		const levelExports = [...exports[apiLevelToTagSet[apiLevel]]].sort((a, b) =>
+			a.name > b.name ? 1 : -1,
+		);
 
 		const levelSectionExports: Omit<ExportSpecifierStructure, "kind">[] = [];
 		for (const levelExport of levelExports) {

@@ -12,8 +12,8 @@ import type { ExportSpecifierStructure, Symbol } from "ts-morph";
 import { IndentationText, ModuleKind, Node, Project } from "ts-morph";
 
 import type { CommandLogger } from "../../logging.js";
-import { ApiLevel, isLegacy } from "../apiLevel.js";
 import { readPackageJson } from "../package.js";
+import type { RecognizedApiTagSets } from "../typescriptApi.js";
 import { getApiExports, getPackageDocumentationText } from "../typescriptApi.js";
 import { BaseCommand } from "./base.js";
 
@@ -77,23 +77,24 @@ export async function generateSourceEntrypoints(
 ): Promise<void> {
 	const mainPath = path.resolve(mainEntrypoint);
 	// `outputs` file names are expected to composed of a set of tags.
-	const outputsByLevel = new Map<ApiLevel, Set<string>>();
-	const levelsByTags = new Map<string, ApiLevel>([
-		["public", ApiLevel.public],
-		["beta", ApiLevel.beta],
-		["alpha", ApiLevel.alpha],
-		["internal", ApiLevel.internal],
-		["legacy.public", ApiLevel.legacyPublic],
-		["beta.legacy", ApiLevel.legacyBeta],
-		["alpha.legacy", ApiLevel.legacyAlpha],
-		["legacy", ApiLevel.legacyBeta],
+	const outputsByLevel = new Map<RecognizedApiTagSets, Set<string>>();
+	const tagSetsBySortedTagNames = new Map<string, RecognizedApiTagSets>([
+		["public", "@public"],
+		["beta", "@beta"],
+		["alpha", "@alpha"],
+		["internal", "@internal"],
+		["legacy.public", "@legacy @public"],
+		["beta.legacy", "@legacy @beta"],
+		["alpha.legacy", "@legacy @alpha"],
+		// Just "legacy" in path implies beta
+		["legacy", "@legacy @beta"],
 	]);
 	for (const file of outputs) {
 		if (path.resolve(file) === mainPath) {
 			throw new Error(`Cannot overwrite the main entrypoint: ${mainPath}`);
 		}
 		const tags = path.basename(file, path.extname(file)).split(".").sort().join(".");
-		const level = levelsByTags.get(tags);
+		const level = tagSetsBySortedTagNames.get(tags);
 		if (level === undefined) {
 			throw new Error(`Unrecognized API tag combination in source entrypoint: ${file}`);
 		}
@@ -173,19 +174,19 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 	}
 	const semVerExports = [...common];
 	const legacyExports = [...common];
-	const apiLevels = [
-		ApiLevel.public,
-		ApiLevel.legacyPublic,
-		ApiLevel.beta,
-		ApiLevel.legacyBeta,
-		ApiLevel.alpha,
-		ApiLevel.legacyAlpha,
-		ApiLevel.internal,
+	const tagSets = [
+		"@public",
+		"@legacy @public",
+		"@beta",
+		"@legacy @beta",
+		"@alpha",
+		"@legacy @alpha",
+		"@internal",
 	] as const;
 	const saves: Promise<void>[] = [];
-	for (const level of apiLevels) {
+	for (const tagSet of tagSets) {
 		// Build named exports for the current API level
-		const additions = [...exports[level]]
+		const additions = [...exports[tagSet]]
 			.sort((a, b) => (a.name > b.name ? 1 : -1))
 			.map(
 				(entry): Omit<ExportSpecifierStructure, "kind"> => ({
@@ -195,21 +196,23 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 				}),
 			);
 		if (additions.length > 0) {
-			additions[0].leadingTrivia = `\n\t// #region @${level} APIs\n\t`;
+			additions[0].leadingTrivia = `\n\t// #region ${tagSet} APIs\n\t`;
 			additions[additions.length - 1].trailingTrivia = "\n\t// #endregion\n";
 		}
+
+		const isLegacyTagSet = tagSet.includes("@legacy");
 
 		// Accumulate exports for the current API level to all past levels
 		// Legacy exports accumulate all additions
 		legacyExports.push(...additions);
 		// SemVer exports only accumulate non-legacy additions
-		if (!isLegacy(level)) {
+		if (!isLegacyTagSet) {
 			semVerExports.push(...additions);
 		}
 
 		// Emit source files for the current API level, if any
-		const namedExports = isLegacy(level) ? legacyExports : semVerExports;
-		for (const outFile of outputsByLevel.get(level) ?? []) {
+		const namedExports = isLegacyTagSet ? legacyExports : semVerExports;
+		for (const outFile of outputsByLevel.get(tagSet) ?? []) {
 			await mkdir(path.dirname(outFile), { recursive: true });
 			const sourceFile = project.createSourceFile(outFile, "", { overwrite: true });
 			let moduleSpecifier = path
@@ -219,7 +222,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			if (!moduleSpecifier.startsWith(".")) {
 				moduleSpecifier = `./${moduleSpecifier}`;
 			}
-			if (level === ApiLevel.internal) {
+			if (tagSet === "@internal") {
 				// There are no named exports here. Instead `export *` will be emitted.
 				const mainFile = path.basename(mainEntrypoint);
 				const mainJsFile = mainFile.replace(/\.(?:d\.)?([cm]?)tsx?$/, ".$1js");
@@ -234,7 +237,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 `,
 				});
 			} else if (namedExports.length === 0) {
-				log.warning(`No exports for ${outFile} using API level ${level}`);
+				log.warning(`No exports for ${outFile} using API level ${tagSet}`);
 				sourceFile.addStatements("export {};");
 			} else {
 				const exportDeclaration = sourceFile.addExportDeclaration({

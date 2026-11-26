@@ -7,7 +7,6 @@ import type { ExportDeclaration, ExportedDeclarations, JSDoc, SourceFile } from 
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { CommandLogger } from "../logging.js";
-import type { ApiLevel } from "./apiLevel.js";
 import type { ReleaseLevel } from "./releaseLevel.js";
 import { isReleaseLevel } from "./releaseLevel.js";
 
@@ -16,13 +15,13 @@ interface ExportRecord {
 	isTypeOnly: boolean;
 }
 interface ExportRecords {
-	public: ExportRecord[];
-	beta: ExportRecord[];
-	alpha: ExportRecord[];
-	internal: ExportRecord[];
-	legacyPublic: ExportRecord[];
-	legacyBeta: ExportRecord[];
-	legacyAlpha: ExportRecord[];
+	"@public": ExportRecord[];
+	"@beta": ExportRecord[];
+	"@alpha": ExportRecord[];
+	"@internal": ExportRecord[];
+	"@legacy @public": ExportRecord[];
+	"@legacy @beta": ExportRecord[];
+	"@legacy @alpha": ExportRecord[];
 	/**
 	 * Entries here represent exports with unrecognized tags.
 	 * These may be errors or just concerns depending on context.
@@ -31,6 +30,8 @@ interface ExportRecords {
 	 */
 	unknown: Map<string, { exportedDecl: ExportedDeclarations; exportDecl?: ExportDeclaration }>;
 }
+
+export type RecognizedApiTagSets = Exclude<keyof ExportRecords, "unknown">;
 
 /**
  * This function is a placeholder for functionality that could
@@ -112,23 +113,23 @@ function getNodeSupportLevel(node: Node): ApiSupportLevelInfo | undefined {
 	return undefined;
 }
 
-function getApiLevelFromTags(tags: ApiSupportLevelInfo): ApiLevel {
+function getApiLevelFromTags(tags: ApiSupportLevelInfo): RecognizedApiTagSets {
 	const { releaseLevel: releaseTag, isLegacy } = tags;
 	switch (releaseTag) {
 		case "public": {
-			return isLegacy ? "legacyPublic" : "public";
+			return isLegacy ? "@legacy @public" : "@public";
 		}
 		case "beta": {
-			return isLegacy ? "legacyBeta" : "beta";
+			return isLegacy ? "@legacy @beta" : "@beta";
 		}
 		case "alpha": {
-			return isLegacy ? "legacyAlpha" : "alpha";
+			return isLegacy ? "@legacy @alpha" : "@alpha";
 		}
 		case "internal": {
 			if (isLegacy) {
 				throw new Error("@legacy + @internal is not supported. Use @internal only.");
 			}
-			return "internal";
+			return "@internal";
 		}
 		default: {
 			throw new Error(`Unknown release tag: ${releaseTag}`);
@@ -137,9 +138,9 @@ function getApiLevelFromTags(tags: ApiSupportLevelInfo): ApiLevel {
 }
 
 /**
- * Searches the given node's JSDocs for known release tags and returns the appropriate {@link ApiLevel | API support level} (if any).
+ * Searches the given node's JSDocs for known release tags and returns the appropriate {@link RecognizedApiTagSets | API support level} (if any).
  */
-function getNodeApiLevel(node: Node): ApiLevel | undefined {
+function getNodeApiLevel(node: Node): RecognizedApiTagSets | undefined {
 	const supportInfo = getNodeSupportLevel(node);
 	if (supportInfo === undefined) {
 		return undefined;
@@ -167,19 +168,19 @@ export function getApiExports(
 ): ExportRecords {
 	const exported = sourceFile.getExportedDeclarations();
 	const records: ExportRecords = {
-		public: [],
-		beta: [],
-		alpha: [],
-		legacyPublic: [],
-		legacyBeta: [],
-		legacyAlpha: [],
-		internal: [],
+		"@public": [],
+		"@beta": [],
+		"@alpha": [],
+		"@legacy @public": [],
+		"@legacy @beta": [],
+		"@legacy @alpha": [],
+		"@internal": [],
 		unknown: new Map(),
 	};
 	// We can't (don't know how to) distinguish duplication in exports
 	// from a type and a value export. We expect however that those will
 	// share the same tag. Track and throw if there are different tags.
-	const foundNameLevels = new Map<string, ApiLevel>();
+	const foundNameLevels = new Map<string, RecognizedApiTagSets>();
 	for (const [name, exportedDecls] of exported.entries()) {
 		// Watch for the case where we have no export declarations. This can happen
 		// for re-exports of the form `export { something } from "somewhere"` where

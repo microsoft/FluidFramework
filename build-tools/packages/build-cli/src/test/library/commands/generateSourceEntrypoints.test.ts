@@ -355,11 +355,11 @@ export * from "../index.js";
 		);
 		assert.doesNotMatch(internalSource, /#region|export {/);
 		for (const [source, levels] of [
-			[alphaSource, ["public", "beta", "alpha"]],
-			[legacySource, ["public", "beta", "legacyBeta"]],
+			[alphaSource, ["@public", "@beta", "@alpha"]],
+			[legacySource, ["@public", "@beta", "@legacy @beta"]],
 		] as const) {
 			assert.deepEqual(
-				[...source.matchAll(/\/\/ #region @(\w+) APIs/g)].map((match) => match[1]),
+				[...source.matchAll(/\/\/ #region (.+) APIs/g)].map((match) => match[1]),
 				levels,
 			);
 			assert.equal((source.match(/\/\/ #endregion/g) ?? []).length, levels.length);
