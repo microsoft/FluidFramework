@@ -374,8 +374,7 @@ export class ComposeQueue {
 				this.baseMarks,
 				baseMark,
 				(mark) =>
-					mark.changes === undefined &&
-					(baseMark === undefined || !areInputCellsEmpty(mark)),
+					mark.changes === undefined && (baseMark === undefined || !areInputCellsEmpty(mark)),
 			);
 		}
 		return undefined;
