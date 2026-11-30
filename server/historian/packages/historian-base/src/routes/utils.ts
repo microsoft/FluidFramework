@@ -803,6 +803,9 @@ export async function createGitServiceWithAccess(
 		simplifiedCustomData,
 		accessProof,
 		recoverDocumentStorage,
+		!postIsEphemeral && summaryAccessContext !== undefined
+			? String(summaryAccessContext.createTime)
+			: undefined,
 	);
 	return {
 		service,

@@ -83,6 +83,7 @@ export class RestGitService {
 		private readonly simplifiedCustomData?: string,
 		private readonly accessProof?: IDocumentAccessProof,
 		private readonly recoverDocumentStorage?: () => Promise<void>,
+		private readonly summaryCacheInvalidationVersion?: string,
 	) {
 		this.invalidationCache = cache;
 		// GitRest must validate durable content when there is no independent access proof.
@@ -339,7 +340,7 @@ export class RestGitService {
 			(this.maxCacheableSummarySize === undefined ||
 				JSON.stringify(summaryResponse).length <= this.maxCacheableSummarySize)
 		) {
-			this.invalidateProoflessSummaryCache(summaryParams.type);
+			await this.invalidateAlternateSummaryCaches(summaryParams.type);
 			// Cache the written summary for future retrieval. If this fails, next summary retrieval
 			// will receive an older version, but that is OK. Client will catch up with ops.
 			this.setCache<IWholeFlatSummary>(
@@ -354,7 +355,10 @@ export class RestGitService {
 			);
 		} else {
 			// Delete previous summary from cache so next summary retrieval is forced to go to the service.
-			this.invalidateSummaryCache(summaryParams.type);
+			const invalidation = this.invalidateSummaryCache(summaryParams.type);
+			if (this.isEphemeralContainer !== true) {
+				await invalidation;
+			}
 		}
 		return { id: summaryResponse.id };
 	}
@@ -364,11 +368,27 @@ export class RestGitService {
 
 		// First, delete any cached summary (including both types, "channel" and "container")
 		// from the Redis cache
-		this.invalidateSummaryCache("channel");
-		this.invalidateSummaryCache("container");
+		const invalidation = Promise.all([
+			this.invalidateSummaryCache("channel"),
+			this.invalidateSummaryCache("container"),
+		]);
+		if (this.isEphemeralContainer !== true) {
+			await invalidation;
+		}
 
 		// Finally, delete from storage.
-		return this.delete<boolean>(`/repos/${this.getRepoPath()}/git/summaries`, headers);
+		const deleted = await this.delete<boolean>(
+			`/repos/${this.getRepoPath()}/git/summaries`,
+			headers,
+		);
+		if (this.isEphemeralContainer !== true) {
+			// A reader may refill the cache while the storage deletion is in flight.
+			await Promise.all([
+				this.invalidateSummaryCache("channel"),
+				this.invalidateSummaryCache("container"),
+			]);
+		}
+		return deleted;
 	}
 
 	/**
@@ -681,30 +701,47 @@ export class RestGitService {
 		return value;
 	}
 
-	private invalidateProoflessSummaryCache(type: IWholeSummaryPayloadType): void {
-		if (this.isEphemeralContainer !== true && this.accessProof?.source === "alfred-fallback") {
-			this.deleteFromCache(this.getSummaryCacheKey(type), false);
-			this.deleteFromCache(this.getSummaryCacheKey(type, LatestSummaryShaKey), false);
+	private async invalidateAlternateSummaryCaches(type: IWholeSummaryPayloadType): Promise<void> {
+		if (this.isEphemeralContainer === true) {
+			return;
 		}
+		const lifecycleVersion =
+			this.accessProof === undefined ? this.summaryCacheInvalidationVersion : undefined;
+		if (this.accessProof === undefined && lifecycleVersion === undefined) {
+			return;
+		}
+		await Promise.all([
+			this.deleteFromCache(this.getSummaryCacheKey(type), false, lifecycleVersion),
+			this.deleteFromCache(
+				this.getSummaryCacheKey(type, LatestSummaryShaKey),
+				false,
+				lifecycleVersion,
+			),
+		]);
 	}
 
-	private invalidateSummaryCache(type: IWholeSummaryPayloadType): void {
-		this.deleteFromCache(this.getSummaryCacheKey(type));
-		this.invalidateProoflessSummaryCache(type);
-		if (this.cache === undefined) {
-			// A bypassed writer cannot refresh the latest-SHA pointer with the summary.
-			this.deleteFromCache(this.getSummaryCacheKey(type, LatestSummaryShaKey));
-		}
+	private async invalidateSummaryCache(type: IWholeSummaryPayloadType): Promise<void> {
+		await Promise.all([
+			this.deleteFromCache(this.getSummaryCacheKey(type)),
+			this.cache === undefined || this.isEphemeralContainer !== true
+				? this.deleteFromCache(this.getSummaryCacheKey(type, LatestSummaryShaKey))
+				: undefined,
+			this.invalidateAlternateSummaryCaches(type),
+		]);
 	}
 
 	/**
 	 * Deletes the given key from the cache. Will log any errors with the cache.
 	 */
-	private deleteFromCache(key: string, includeAccessProof = true): void {
+	private async deleteFromCache(
+		key: string,
+		includeAccessProof = true,
+		lifecycleVersion?: string,
+	): Promise<void> {
 		if (this.invalidationCache) {
-			const cacheKey = this.getNamespacedCacheKey(key, includeAccessProof);
+			const cacheKey = this.getNamespacedCacheKey(key, includeAccessProof, lifecycleVersion);
 			// Attempt to delete the key from Redis - log any errors but don't fail
-			this.invalidationCache.delete(cacheKey).catch((error) => {
+			await this.invalidationCache.delete(cacheKey).catch((error) => {
 				winston.error(`Error deleting key ${cacheKey} from Redis cache`, error);
 				Lumberjack.error(
 					`Error deleting key ${cacheKey} from Redis cache`,
@@ -733,7 +770,11 @@ export class RestGitService {
 		return fetch();
 	}
 
-	private getNamespacedCacheKey(key: string, includeAccessProof = true): string {
+	private getNamespacedCacheKey(
+		key: string,
+		includeAccessProof = true,
+		lifecycleVersion?: string,
+	): string {
 		const storageName = this.isEphemeralContainer === true ? undefined : this.storageName;
 		const accessProof = includeAccessProof ? this.accessProof : undefined;
 		return [
@@ -744,7 +785,7 @@ export class RestGitService {
 			encodeURIComponent(storageName ?? ""),
 			encodeURIComponent(accessProof?.physicalContainerName ?? ""),
 			encodeURIComponent(accessProof?.layoutVersion ?? ""),
-			encodeURIComponent(accessProof?.lifecycleVersion ?? ""),
+			encodeURIComponent(lifecycleVersion ?? accessProof?.lifecycleVersion ?? ""),
 			key,
 		].join(":");
 	}

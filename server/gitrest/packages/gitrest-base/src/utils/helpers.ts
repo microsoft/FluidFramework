@@ -414,6 +414,7 @@ export async function getRepoManagerFromWriteAPI(
 	repoManagerParams: IRepoManagerParams,
 	repoPerDocEnabled: boolean,
 	optimizeForInitialSummary?: boolean,
+	isInitialSummary = false,
 ) {
 	if (optimizeForInitialSummary) {
 		return repoManagerFactory.create({ ...repoManagerParams, optimizeForInitialSummary });
@@ -421,14 +422,15 @@ export async function getRepoManagerFromWriteAPI(
 	try {
 		return await repoManagerFactory.open(repoManagerParams);
 	} catch (error: any) {
-		// Per-document writes create repositories on demand. Providers may report
-		// either a missing repository (400) or its missing storage container (404).
+		// Preserve legacy missing-repository creation. Missing durable containers
+		// may only be created by the existing initial-summary flow.
 		if (
 			repoPerDocEnabled &&
 			error instanceof Error &&
 			error?.name === "NetworkError" &&
 			((error as NetworkError)?.code === 400 ||
 				((error as NetworkError)?.code === 404 &&
+					isInitialSummary &&
 					repoManagerParams.isEphemeralContainer !== true))
 		) {
 			return repoManagerFactory.create(repoManagerParams);

@@ -78,6 +78,13 @@ request and is cleared after legacy recovery; it is not a cross-request authoriz
 Cache misses still reach GitRest for ownership and soft-deletion checks.
 Validated durable writes and deletes also invalidate proofless summary entries and their
 latest-version pointer, so validation-disabled instances cannot keep serving old summaries.
+This applies to both metadata-backed and Alfred-backed access proofs.
+For reverse mixed-mode invalidation, FRS routes reuse the already resolved document creation
+time to clear the Alfred-backed namespace, without granting an access proof or adding a lookup.
+Durable mutations await their cache-cleanup attempts; deletion repeats cleanup after storage
+deletion to remove entries refilled while that operation was in flight. Cache failures remain
+logged and best-effort. This is not atomic invalidation across concurrent readers or arbitrary
+provider-specific namespaces.
 Other durable requests without an independent access proof do not use Historian's content
 cache. Blobs, commits, trees, headers, and full trees must reach GitRest; cache writes and
 cache-only background prefetches are also disabled for those requests.

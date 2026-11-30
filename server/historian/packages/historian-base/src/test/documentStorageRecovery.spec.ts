@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 
 import { ScopeType } from "@fluidframework/protocol-definitions";
 import {
+	BasicRestWrapper,
 	generateToken,
 	getAuthorizationTokenFromCredentials,
 	NetworkError,
@@ -531,6 +532,56 @@ describe("document storage recovery", () => {
 						(error: unknown) => error instanceof NetworkError && error.code === 404,
 					);
 				}
+			}
+		});
+	}
+
+	for (const refillDuringDelete of [false, true]) {
+		it(`invalidates enabled summary caches after a disabled soft delete, refillDuringDelete=${refillDuringDelete}`, async () => {
+			initialized = true;
+			config.set("restGitService:reuseCustomerAccessTokenForSummaryOwnership", true);
+			storageNameRetriever.getForRequest = async (_tenant, _document, read) => {
+				const document = await read();
+				assert.ok(document);
+				return document.storageName ?? storageName;
+			};
+			const app = createApp({ cache: new TestCache() });
+			await request(app)
+				.get(`/repos/${tenantId}/git/summaries/latest`)
+				.set("Authorization", authorization)
+				.expect(200, summary);
+
+			if (refillDuringDelete) {
+				sandbox.stub(BasicRestWrapper.prototype, "delete").callsFake(async () => {
+					config.set("restGitService:gitrestOwnershipValidation", true);
+					await request(app)
+						.get(`/repos/${tenantId}/git/summaries/latest`)
+						.set("Authorization", authorization)
+						.expect(200, summary);
+					config.set("restGitService:gitrestOwnershipValidation", false);
+					initialized = false;
+					failureStatus = 404;
+					return true;
+				});
+			}
+			config.set("restGitService:gitrestOwnershipValidation", false);
+			await request(app)
+				.delete(`/repos/${tenantId}/git/summaries`)
+				.set("Authorization", authorization)
+				.set("Soft-Delete", "true")
+				.expect(200);
+			assert.strictEqual(readDocument.callCount, refillDuringDelete ? 3 : 2);
+
+			config.set("restGitService:gitrestOwnershipValidation", true);
+			for (const version of ["latest", summary.id]) {
+				await request(app)
+					.get(`/repos/${tenantId}/git/summaries/${version}`)
+					.set("Authorization", authorization)
+					.expect(404);
+			}
+			assert.strictEqual(readDocument.callCount, refillDuringDelete ? 5 : 4);
+			for (const call of readDocument.getCalls()) {
+				assert.deepStrictEqual(call.args, [tenantId, documentId, { accessToken }]);
 			}
 		});
 	}

@@ -8,9 +8,13 @@ Noncanonical values are rejected with HTTP 400 by both the routes and the reposi
 ## Internal durable-storage operations
 
 Providers initialize new durable ownership in their existing repository factory `create`
-operation before writing content. A missing repository (HTTP 400) or storage container
-(HTTP 404, durable storage only) on a per-document write enters this existing create path.
-No separate initialization endpoint or client round trip is required.
+operation before writing content. Legacy missing-repository creation (HTTP 400) is unchanged.
+A missing durable storage container (HTTP 404) enters this create path only for an initial
+summary upload using the existing `initial=true` creation signal. Ordinary summary and object
+writes preserve the 404 instead of recreating deleted storage. This rule does not depend on
+the initial-summary optimization flag and adds no lookup or client round trip.
+The deployment's existing authenticated initial-upload flow is the creation boundary;
+this change adds no separate authorization protocol or initialization endpoint.
 
 Providers can implement the optional `IRepositoryManagerFactory.backfillDocumentStorage` hook.
 GitRest exposes it at `POST /repos/:owner/:repo/internal/document-storage/backfill`.
