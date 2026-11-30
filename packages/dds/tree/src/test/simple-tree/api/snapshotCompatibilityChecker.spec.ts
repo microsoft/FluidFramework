@@ -48,6 +48,7 @@ import {
 } from "../../../simple-tree/index.js";
 // eslint-disable-next-line import-x/no-internal-modules -- Count discovery rather than just comparing snapshot contents.
 import { getTreeNodeSchemaPrivateData } from "../../../simple-tree/core/index.js";
+import { isJsonObject } from "../../../util/index.js";
 import { testSchema } from "../../testTrees.js";
 import { testSrcPath } from "../../testSrcPath.cjs";
 import { expectSchemaEqual, inMemorySnapshotFileSystem } from "../../utils.js";
@@ -79,6 +80,13 @@ describe("snapshotCompatibilityChecker", () => {
 
 		// Snapshots must restore the historical read support, not turn it into a staged addition.
 		const snapshot = exportCompatibilitySchemaSnapshot(configV2);
+		assert(
+			isJsonObject(snapshot) && snapshot.root !== undefined && isJsonObject(snapshot.root),
+		);
+		assert.deepEqual(snapshot.root.simpleAllowedTypes, {
+			[stringSchema.identifier]: { isStaged: false },
+			[numberSchema.identifier]: { isDeprecated: true },
+		});
 		decodeSchemaCompatibilitySnapshot(snapshot, FormatValidatorBasic);
 		const restoredV2 = importCompatibilitySchemaSnapshot(snapshot);
 		assert.deepEqual(exportCompatibilitySchemaSnapshot(restoredV2), snapshot);

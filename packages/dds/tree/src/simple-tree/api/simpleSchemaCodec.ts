@@ -226,11 +226,7 @@ function encodeSimpleAllowedTypes(
 	const encodedAllowedTypes: Format.SimpleAllowedTypesFormat = {};
 	for (const [identifier, attributes] of simpleAllowedTypes) {
 		if (attributes.isDeprecated === true) {
-			// Set isStaged because the restrictive policy treats deprecated and staged types alike:
-			// the view supports them where already allowed, but does not add them to the stored schema.
-			// Also set isDeprecated so the decoder restores a deprecated entry rather than creating a token
-			// that could enable the type later.
-			encodedAllowedTypes[identifier] = { isStaged: true, isDeprecated: true };
+			encodedAllowedTypes[identifier] = { isDeprecated: true };
 			continue;
 		}
 		const isStaged = attributes.isStaged instanceof SchemaUpgrade ? true : attributes.isStaged;
@@ -432,8 +428,7 @@ function decodeSimpleAllowedTypes(
 	const simpleAllowedTypes = transformMapValues(
 		untypedMap,
 		(value): SimpleAllowedTypeAttributes => {
-			// A deprecated entry sets both flags in the snapshot, but in a view `isStaged` is a token or false.
-			// Restore false: creating a token here would let an upgrade introduce the deprecated type.
+			// A deprecated entry has no upgrade token, even if an older snapshot also marked it as staged.
 			if (value.isDeprecated === true) {
 				return { isStaged: false, isDeprecated: true };
 			}
