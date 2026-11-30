@@ -2084,5 +2084,8 @@ export const shortCodeMap = {
 	"0xe1c": "Conflicted schema changes should never be transmitted",
 	"0xe1d": "A blocked upgrade must have incompatibilities.",
 	"0xe1e": "A blocked upgrade must have incompatibilities.",
-	"0xe1f": "An unhydrated node must have its initial context"
+	"0xe1f": "An unhydrated node must have its initial context",
+	"0xe20": "Unsupported context implementation",
+	"0xe21": "Cannot apply change. Invalid serialized change format.",
+	"0xe22": "Cannot rewind to an unrecognized revision id."
 };

@@ -5,7 +5,7 @@
 | Stage | Planned measurement and safe adoption strategy |
 | --- | --- |
 | Infrastructure | Added `usageError: 0` to the existing config. Before adoption: zero parsed and gzip change across all 25 assets. Explicitly import `@fluidframework/test-runtime-utils/internal/usageErrorDiagnostics` and call `enableUsageErrorDiagnostics()` at debug startup, or dynamically import it later and call `lookupUsageError(code)`. The default runtime does neither. |
-| Pilot | Adopt static, interpolated and forwarded checkout errors. Verify code lookup, debug-only detail and production removal. Cherry-pick through this stage first. |
+| Pilot | Three checkout sites (static, interpolated, forwarded). The installed `flub generate assertTags --all` assigned `0xe20`–`0xe22` in the shared table. Versus baseline, SharedTree +24 parsed / +57 gzip, fluidFramework +24 / +59 and all-alpha +24 / +61; other assets unchanged. Three sites alone do not amortize the helper. Cherry-pick through this stage first. |
 | Broad adoption | Measure the rest separately. Before rollout, publish a version-matched catalog, review the static explanations for telemetry and migrate consumers matching prose. Do not change assertion output. |
 
 ## Follow-up: prioritize bundles, not package directories
