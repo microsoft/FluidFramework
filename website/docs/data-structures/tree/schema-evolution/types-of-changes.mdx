@@ -26,6 +26,9 @@ Snapshot checks use the currently installed runtime for every historical schema,
 All the examples below are modifying this schema:
 
 ```typescript
+import { SchemaFactory } from "@fluidframework/tree";
+
+const factory = new SchemaFactory("notes");
 class Note extends factory.object("Note", {
     id: factory.string,
     text: factory.string,
@@ -133,13 +136,16 @@ See [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) for details.
 ### Deprecating an Allowed Type
 
 Use <ApiLink package="fluid-framework" api="SchemaFactoryAlpha.deprecated">`deprecated()`</ApiLink> (alpha) when your application should stop producing a type but still needs to open documents that permit it.
-For example, to retire numeric colors, keep handling numbers in your code but use strings for new colors:
+For example, to retire numeric colors, keep handling numbers in your code but use strings for new colors.
+Use the same factory scope and node name so the updated schema still identifies the original `Note`:
 
 ```typescript
 import { SchemaFactoryAlpha } from "@fluidframework/tree/alpha";
 
 const factory = new SchemaFactoryAlpha("notes");
 class Note extends factory.object("Note", {
+    id: factory.string,
+    text: factory.string,
     color: factory.optional(factory.types([factory.string, factory.deprecated(factory.number)])),
 }) {}
 ```
