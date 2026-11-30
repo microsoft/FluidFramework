@@ -5,7 +5,7 @@
 
 import type { FluidIterableIterator, FluidReadonlyMap } from "@fluidframework/core-interfaces";
 import { assert, Lazy } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { MapNodeStoredSchema } from "../../../core/index.js";
 import {
@@ -577,7 +577,10 @@ function shallowCompatibilityTest(data: FactoryContent): CompatibilityLevel {
  */
 function mapToFlexContent(data: FactoryContent, schema: MapNodeSchema): FlexContent {
 	if (!(typeof data === "object" && data !== null)) {
-		throw new UsageError(`Input data is incompatible with Map schema: ${data}`);
+		throw usageError(
+			0xf0c /* Input data is incompatible with Map schema: {…} */,
+			() => `Input data is incompatible with Map schema: ${data}`,
+		);
 	}
 
 	const fieldsIterator = (

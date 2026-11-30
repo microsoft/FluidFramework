@@ -35,7 +35,7 @@ import {
 	createChildMonitoringContext,
 	extractTelemetryLoggerExt,
 	type MonitoringContext,
-	UsageError,
+	usageError,
 	type TelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
 import path from "path-browserify";
@@ -1166,7 +1166,7 @@ class SubDirectory extends TypedEventEmitter<IDirectoryEvents> implements IDirec
 
 	private throwIfDisposed(): void {
 		if (this._deleted) {
-			throw new UsageError("Cannot access Disposed subDirectory");
+			throw usageError(0xe24 /* Cannot access Disposed subDirectory */);
 		}
 	}
 

@@ -4,7 +4,7 @@
  */
 
 import { assert, fail } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type {
 	AnchorNode,
@@ -285,14 +285,18 @@ export function createTreeIndexWithDependencyScope<
 		const keyLocation = keyFieldSelectorFunction(schema);
 		if (keyLocation !== undefined) {
 			if (!(schema instanceof ObjectNodeSchema)) {
-				throw new UsageError(
-					`The property key "${keyLocation}" selected for schema "${schema.identifier}" cannot be used because the schema is not an object node schema.`,
+				throw usageError(
+					0xeea /* The property key "{…}" selected for schema "{…}" cannot be used because the schema is not an object node schema. */,
+					() =>
+						`The property key "${keyLocation}" selected for schema "${schema.identifier}" cannot be used because the schema is not an object node schema.`,
 				);
 			}
 			const fieldSchema = schema.fields.get(keyLocation);
 			if (fieldSchema === undefined) {
-				throw new UsageError(
-					`The property key "${keyLocation}" selected for schema "${schema.identifier}" does not exist.`,
+				throw usageError(
+					0xeeb /* The property key "{…}" selected for schema "{…}" does not exist. */,
+					() =>
+						`The property key "${keyLocation}" selected for schema "${schema.identifier}" does not exist.`,
 				);
 			}
 			const fieldKind =
@@ -301,13 +305,17 @@ export function createTreeIndexWithDependencyScope<
 			// Check multiplicity rather than the specific field kind so this includes required fields, identifier fields, and
 			// any future field kinds that always contain one value.
 			if (fieldKind.multiplicity !== Multiplicity.Single) {
-				throw new UsageError(
-					`The property key "${keyLocation}" selected for schema "${schema.identifier}" must refer to a field whose kind guarantees exactly one value, such as a required or identifier field.`,
+				throw usageError(
+					0xeec /* The property key "{…}" selected for schema "{…}" must refer to a field whose kind guarantees exactly one value, such as a required or identifier field. */,
+					() =>
+						`The property key "${keyLocation}" selected for schema "${schema.identifier}" must refer to a field whose kind guarantees exactly one value, such as a required or identifier field.`,
 				);
 			}
 			if ([...fieldSchema.allowedTypeSet].some((type) => type.kind !== NodeKind.Leaf)) {
-				throw new UsageError(
-					`The property key "${keyLocation}" selected for schema "${schema.identifier}" must refer to a field that only allows leaf values.`,
+				throw usageError(
+					0xeed /* The property key "{…}" selected for schema "{…}" must refer to a field that only allows leaf values. */,
+					() =>
+						`The property key "${keyLocation}" selected for schema "${schema.identifier}" must refer to a field that only allows leaf values.`,
 				);
 			}
 
@@ -376,8 +384,10 @@ function makeGenericKeyFinder<TKey extends TreeIndexKey>(
 			}
 
 			if (!isKeyValid(value)) {
-				throw new UsageError(
-					`The value in key field "${propertyKey}" selected for schema "${cursor.type}" was rejected by isKeyValid.`,
+				throw usageError(
+					0xeee /* The value in key field "{…}" selected for schema "{…}" was rejected by isKeyValid. */,
+					() =>
+						`The value in key field "${propertyKey}" selected for schema "${cursor.type}" was rejected by isKeyValid.`,
 				);
 			}
 			return value;

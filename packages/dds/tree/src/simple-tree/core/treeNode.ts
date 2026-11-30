@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { markEager } from "./flexList.js";
 import { tryGetTreeNodeSchema } from "./treeNodeKernel.js";
@@ -130,7 +130,9 @@ export abstract class TreeNode implements WithType {
 	 */
 	protected constructor(token: unknown) {
 		if (token !== privateToken) {
-			throw new UsageError("TreeNodes must extend schema classes created by SchemaFactory");
+			throw usageError(
+				0xef9 /* TreeNodes must extend schema classes created by SchemaFactory */,
+			);
 		}
 	}
 }

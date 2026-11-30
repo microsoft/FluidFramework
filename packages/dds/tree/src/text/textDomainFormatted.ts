@@ -11,7 +11,7 @@ import {
 	fail,
 	unreachableCase,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	EmptyKey,
@@ -121,7 +121,7 @@ export class StringTextAtomNode
 	public static fromCharacter(value: string): StringTextAtomNode {
 		const character = oneFromIterable(charactersFromString(value));
 		if (character === undefined) {
-			throw new UsageError("value must contain exactly one Unicode character.");
+			throw usageError(0xebc /* value must contain exactly one Unicode character. */);
 		}
 		return new StringTextAtomNode({ content: character });
 	}
@@ -539,8 +539,8 @@ export namespace FormattedText {
 				format: FormatUpdate<TreeNodeFromImplicitAllowedTypes<FormatSchema>>,
 			): void {
 				if (TreeStatic.is(format, SchemaFactory.leaves)) {
-					throw new UsageError(
-						"formatRange is for applying a subset of format properties: it is invalid to pass it a leaf node. Use `reformat` instead.",
+					throw usageError(
+						0xebd /* formatRange is for applying a subset of format properties: it is invalid to pass it a leaf node. Use `reformat` instead. */,
 					);
 				}
 
@@ -561,8 +561,10 @@ export namespace FormattedText {
 					switch (atomFormatSchema.kind) {
 						case NodeKind.Leaf:
 						case NodeKind.Array: {
-							throw new UsageError(
-								`formatRange encountered an existing \`${NodeKind[atomFormatSchema.kind]}\` format node: these are not supported. Consider using \`reformat\` instead.`,
+							throw usageError(
+								0xebe /* formatRange encountered an existing `{…}` format node: these are not supported. Consider using `reformat` instead. */,
+								() =>
+									`formatRange encountered an existing \`${NodeKind[atomFormatSchema.kind]}\` format node: these are not supported. Consider using \`reformat\` instead.`,
 							);
 						}
 						case NodeKind.Record: {
@@ -602,7 +604,10 @@ export namespace FormattedText {
 							// Check keys explicitly: unknown properties may not invoke a tree field setter.
 							for (const [key] of fieldFormats) {
 								if (!atomFormatSchema.fields.has(key)) {
-									throw new UsageError(`Unknown format key: ${key}`);
+									throw usageError(
+										0xebf /* Unknown format key: {…} */,
+										() => `Unknown format key: ${key}`,
+									);
 								}
 							}
 
@@ -840,7 +845,9 @@ export namespace FormattedText {
 			public getUniformRun(startIndex: number, endIndex: number = this.length): number {
 				validateIndexRange(startIndex, endIndex, this, "FormattedText.getUniformRun");
 				if (endIndex === startIndex) {
-					throw new UsageError("endIndex must be greater than startIndex for getUniformRun.");
+					throw usageError(
+						0xec0 /* endIndex must be greater than startIndex for getUniformRun. */,
+					);
 				}
 				const arrayLength = this.length;
 				return this.withBorrowedSequenceCursor((cursor) => {

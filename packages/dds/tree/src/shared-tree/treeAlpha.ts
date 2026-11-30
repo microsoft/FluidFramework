@@ -16,7 +16,7 @@ import {
 	SerializationVersion,
 } from "@fluidframework/id-compressor/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	FluidClientVersion,
@@ -739,15 +739,17 @@ class NodeSubscription {
 
 				if (!onlyOnce) {
 					// TODO: better APIS should be provided which make handling this case practical.
-					throw new UsageError("Observation tracking for parents is currently not supported.");
+					throw usageError(
+						0xe80 /* Observation tracking for parents is currently not supported. */,
+					);
 				}
 
 				const parent = withObservation(undefined, () => node.parentField.parent);
 
 				if (parent.parent === undefined) {
 					// TODO: better APIS should be provided which make handling this case practical.
-					throw new UsageError(
-						"Observation tracking for parents is currently not supported when parent is undefined.",
+					throw usageError(
+						0xe81 /* Observation tracking for parents is currently not supported when parent is undefined. */,
 					);
 				}
 				observer.observeNodeField(parent.parent, parent.key);
@@ -760,7 +762,7 @@ class NodeSubscription {
 			observer,
 			unsubscribe: () => {
 				if (!subscribed) {
-					throw new UsageError("Already unsubscribed");
+					throw usageError(0xe82 /* Already unsubscribed */);
 				}
 				subscribed = false;
 				for (const subscription of subscriptions.values()) {
@@ -783,7 +785,7 @@ function trackObservations<TResult>(
 
 	const invalidate = (): void => {
 		if (observing) {
-			throw new UsageError("Cannot invalidate while tracking observations");
+			throw usageError(0xe83 /* Cannot invalidate while tracking observations */);
 		}
 		onInvalidation();
 	};
@@ -892,7 +894,7 @@ export const TreeAlpha: TreeAlpha = {
 		if (data === undefined) {
 			const field = normalizeFieldSchema(schema);
 			if (field.kind !== FieldKind.Optional) {
-				throw new UsageError("undefined provided for non-optional field.");
+				throw usageError(0xe84 /* undefined provided for non-optional field. */);
 			}
 			return undefined as Unhydrated<TreeFieldFromImplicitField<TSchema>>;
 		}

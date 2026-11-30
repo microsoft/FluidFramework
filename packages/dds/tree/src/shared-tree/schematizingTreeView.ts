@@ -10,7 +10,7 @@ import type {
 	Listenable,
 } from "@fluidframework/core-interfaces/internal";
 import { assert } from "@fluidframework/core-utils/internal";
-import { tagSchemaArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { tagSchemaArtifacts, usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	anchorSlot,
@@ -156,8 +156,10 @@ function throwIfSchemaIsIncompatible(compatibility: SchemaCompatibilityStatusBet
 		: compatibility.upgrade.isCompatible
 			? "The stored schema can be upgraded; call TreeView.upgradeSchema() before reading or writing TreeView.root."
 			: "The schemas cannot be upgraded automatically. Use a compatible view schema or explicitly migrate the document schema and data.";
-	throw new UsageError(
-		`TreeView.root is unavailable because the view schema is incompatible with the stored schema. ${resolution}`,
+	throw usageError(
+		0xe72 /* TreeView.root is unavailable because the view schema is incompatible with the stored schema. {…} */,
+		() =>
+			`TreeView.root is unavailable because the view schema is incompatible with the stored schema. ${resolution}`,
 		tagSchemaArtifacts({
 			schemaViewIncompatibilityDetails: JSON.stringify(compatibility.view.incompatibilities),
 			schemaUpgradeIncompatibilityDetails: compatibility.upgrade.isCompatible
@@ -263,7 +265,7 @@ export class SchematizingSimpleTreeView<
 	) {
 		this.breaker = checkout.breaker;
 		if (checkout.forest.anchors.slots.has(ViewSlot)) {
-			throw new UsageError("Cannot create a second tree view from the same checkout");
+			throw usageError(0xe73 /* Cannot create a second tree view from the same checkout */);
 		}
 		this.rootFieldSchema = normalizeFieldSchema(config.schema);
 
@@ -284,8 +286,10 @@ export class SchematizingSimpleTreeView<
 					identity.schemaVersion !== undefined && identity.schemaVersion.size > 0
 						? " For an intentional schema change, consider increasing the relevant application-defined schema version."
 						: "";
-				throw new UsageError(
-					`Expected schema hash does not match the configured schema. Expected ${JSON.stringify(expectedHash)}, got ${JSON.stringify(actualHash)}.${versionSuggestion}`,
+				throw usageError(
+					0xe74 /* Expected schema hash does not match the configured schema. Expected {…}, got {…}.{…} */,
+					() =>
+						`Expected schema hash does not match the configured schema. Expected ${JSON.stringify(expectedHash)}, got ${JSON.stringify(actualHash)}.${versionSuggestion}`,
 				);
 			}
 		}
@@ -337,7 +341,7 @@ export class SchematizingSimpleTreeView<
 
 		const compatibility = this.compatibility;
 		if (!compatibility.canInitialize) {
-			throw new UsageError("Tree cannot be initialized more than once.");
+			throw usageError(0xe75 /* Tree cannot be initialized more than once. */);
 		}
 
 		const schema = toInitialSchema(
@@ -420,8 +424,9 @@ export class SchematizingSimpleTreeView<
 			newSchema,
 		);
 		if (!isSchemaUpgradeAllowed(this.viewSchema, storedSchema, newSchema)) {
-			throw new UsageError(
-				"Existing stored schema cannot be upgraded to the requested schema (see TreeView.compatibility.canUpgrade).",
+			throw usageError(
+				0xe76 /* Existing stored schema cannot be upgraded to the requested schema (see TreeView.compatibility.canUpgrade). */,
+				undefined,
 				tagSchemaArtifacts({
 					schemaUpgradeIncompatibilityDetails: JSON.stringify(
 						this.compatibility.upgrade.isCompatible
@@ -520,8 +525,8 @@ export class SchematizingSimpleTreeView<
 			// broken state and throw synchronously, propagating out of the outer runTransaction
 			// to its caller.
 			this.breaker.break(
-				new UsageError(
-					"An asynchronous transaction cannot be started while another transaction is already in progress.",
+				usageError(
+					0xe77 /* An asynchronous transaction cannot be started while another transaction is already in progress. */,
 				),
 			);
 		}
@@ -535,7 +540,7 @@ export class SchematizingSimpleTreeView<
 	}
 
 	private failDisposed(): never {
-		throw new UsageError("Accessed a disposed TreeView.");
+		throw usageError(0xe78 /* Accessed a disposed TreeView. */);
 	}
 
 	/**
@@ -740,8 +745,8 @@ export class SchematizingSimpleTreeView<
 	@throwIfBroken
 	public rewindTo(revision: string): void {
 		if (!(this.checkout instanceof TreeCheckout)) {
-			throw new UsageError(
-				"Rewinding is not supported on a branch created by `tree.forkBranch()` or `branch.fork()`, or on its views. Consider `revertTo` instead.",
+			throw usageError(
+				0xe79 /* Rewinding is not supported on a branch created by `tree.forkBranch()` or `branch.fork()`, or on its views. Consider `revertTo` instead. */,
 			);
 		}
 		this.checkout.rewindTo(revision);

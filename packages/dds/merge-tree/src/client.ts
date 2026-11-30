@@ -27,7 +27,7 @@ import type { IFluidSerializer } from "@fluidframework/shared-object-base/intern
 import {
 	LoggingError,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import { MergeTreeTextHelper, type IMergeTreeTextHelper } from "./MergeTreeTextHelper.js";
@@ -208,8 +208,8 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		if (options?.attribution?.track) {
 			const policy = this._mergeTree?.attributionPolicy;
 			if (policy === undefined) {
-				throw new UsageError(
-					"Attribution policy must be provided when attribution tracking is requested.",
+				throw usageError(
+					0xe2d /* Attribution policy must be provided when attribution tracking is requested. */,
 				);
 			}
 			policy.attach(this);
@@ -290,7 +290,10 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 
 		for (const [key, value] of Object.entries(adjust)) {
 			if (value.min !== undefined && value.max !== undefined && value.min > value.max) {
-				throw new UsageError(`min is greater than max for ${key}`);
+				throw usageError(
+					0xe2e /* min is greater than max for {…} */,
+					() => `min is greater than max for ${key}`,
+				);
 			}
 		}
 
@@ -368,7 +371,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 
 		if (pos === DetachedReferencePosition) {
-			throw new UsageError("Cannot insert at detached local reference.");
+			throw usageError(0xe2f /* Cannot insert at detached local reference. */);
 		}
 		return this.insertSegmentLocal(pos, segment);
 	}
@@ -500,7 +503,10 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		canSlideToEndpoint?: boolean,
 	): LocalReferencePosition {
 		if (!isSegmentLeaf(segment) && typeof segment !== "string") {
-			throw new UsageError(UNBOUND_SEGMENT_ERROR);
+			throw usageError(
+				0xe30 /* Cannot access an unbound segment. */,
+				() => UNBOUND_SEGMENT_ERROR,
+			);
 		}
 		return this._mergeTree.createLocalReferencePosition(
 			segment,
@@ -868,7 +874,10 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 		const { currentSeq, clientId } = this.getCollabWindow();
 		if (!isSegmentLeaf(segment)) {
-			throw new UsageError(UNBOUND_SEGMENT_ERROR);
+			throw usageError(
+				0xe31 /* Cannot access an unbound segment. */,
+				() => UNBOUND_SEGMENT_ERROR,
+			);
 		}
 		const perspective = new LocalReconnectingPerspective(currentSeq, clientId, localSeq);
 		return this._mergeTree.getPosition(segment, perspective);

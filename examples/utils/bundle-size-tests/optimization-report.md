@@ -6,7 +6,14 @@
 | --- | --- |
 | Infrastructure | Added `usageError: 0` to the existing config. Before adoption: zero parsed and gzip change across all 25 assets. Explicitly import `@fluidframework/test-runtime-utils/internal/usageErrorDiagnostics` and call `enableUsageErrorDiagnostics()` at debug startup, or dynamically import it later and call `lookupUsageError(code)`. The default runtime does neither. |
 | Pilot | Three checkout sites (static, interpolated, forwarded). The installed `flub generate assertTags --all` assigned `0xe20`–`0xe22` in the shared table. Versus baseline, SharedTree +24 parsed / +57 gzip, fluidFramework +24 / +59 and all-alpha +24 / +61; other assets unchanged. Three sites alone do not amortize the helper. Cherry-pick through this stage first. |
-| Broad adoption | Measure the rest separately. Before rollout, publish a version-matched catalog, review the static explanations for telemetry and migrate consumers matching prose. Do not change assertion output. |
+| Broad adoption | **363 tagged sites including the pilot.** Relative to `4e7ddee8ccd`: SharedTree **-11,945 parsed / -4,018 gzip bytes**, fluidFramework -11,945 / -3,994, all-alpha -21,869 / -7,073. All 25 assets combined: -53,679 / -17,798. Not a universal win: ODSP driver grew 140 / 59; map grew 24 parsed but lost 15 gzip. Before rollout, publish a version-matched catalog, review static explanations for telemetry and migrate consumers matching prose. Assert output did not change. |
+
+The broad experiment covers production direct constructions of the telemetry-utils error except for generic forwarding helpers and the factory itself.
+It deliberately excludes the separate driver-utils `UsageError` (different class and driver semantics), test code and test applications.
+The map grew from 102,226 to 131,933 bytes as compact JSON (28,881 to 37,160 gzip); this is the optional data payload, not a measured JS chunk.
+No default entry or async asset contained the pilot explanation or the checked catalog sentinel. The throwing path does not import the catalog.
+To reproduce, build changed packages' ESM and run the production webpack analysis described below at each commit.
+`flub generate assertTags --all --requireTagged` passed with the installed tool. All five bundle tests and the focused telemetry privacy and SharedTree object-forest tests passed; the full workspace test suite was not run.
 
 ## Follow-up: prioritize bundles, not package directories
 

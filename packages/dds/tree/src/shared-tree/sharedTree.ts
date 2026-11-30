@@ -13,7 +13,7 @@ import type {
 	IFluidSerializer,
 	SharedKernel,
 } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { lt } from "semver-ts";
 
 import {
@@ -219,7 +219,9 @@ export class SharedTreeKernel
 			typeof retainHistory !== "boolean" &&
 			(!Number.isSafeInteger(retainHistory) || retainHistory < 0)
 		) {
-			throw new UsageError("retainHistory must be a boolean or a nonnegative safe integer");
+			throw usageError(
+				0xe7a /* retainHistory must be a boolean or a nonnegative safe integer */,
+			);
 		}
 		const options: Required<SharedTreeOptionsInternal> = {
 			...defaultSharedTreeOptions,
@@ -227,7 +229,7 @@ export class SharedTreeKernel
 			retainHistory: retainHistory ?? defaultSharedTreeOptions.retainHistory,
 		};
 		if (lt(options.minVersionForCollab, FluidClientVersion.v2_0)) {
-			throw new UsageError("SharedTree requires minVersionForCollab of at least 2.0.0");
+			throw usageError(0xe7b /* SharedTree requires minVersionForCollab of at least 2.0.0 */);
 		}
 		const schema = new TreeStoredSchemaRepository();
 		const forest = buildConfiguredForest(
@@ -418,7 +420,10 @@ export class SharedTreeKernel
 	): SchematizingSimpleTreeView<TRoot> & TreeView<ReadSchema<TRoot>> {
 		const compressedId = this.idCompressor.tryRecompress(branchId as StableId);
 		if (compressedId === undefined) {
-			throw new UsageError(`No branch found with id: ${branchId}`);
+			throw usageError(
+				0xe7c /* No branch found with id: {…} */,
+				() => `No branch found with id: ${branchId}`,
+			);
 		}
 		return this.getCheckout(compressedId).viewWith(
 			config,
@@ -447,8 +452,8 @@ export class SharedTreeKernel
 			if (checkout.transaction.size > 0) {
 				// Attaching during a transaction is not currently supported.
 				// At least part of of the system is known to not handle this case correctly - commit enrichment - and there may be others.
-				throw new UsageError(
-					"Cannot attach while a transaction is in progress. Commit or abort the transaction before attaching.",
+				throw usageError(
+					0xe7d /* Cannot attach while a transaction is in progress. Commit or abort the transaction before attaching. */,
 				);
 			}
 		}

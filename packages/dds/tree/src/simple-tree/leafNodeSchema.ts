@@ -5,7 +5,7 @@
 
 import { assert } from "@fluidframework/core-utils/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { type FieldKey, type TreeValue, ValueSchema } from "../core/index.js";
 import {
@@ -178,7 +178,10 @@ export function leafToFlexContent(
 		// This rule exists to protect against useless `toString` output like `[object Object]`.
 		// In this case, that's actually reasonable behavior, since object input is not compatible with Leaf schemas.
 		// eslint-disable-next-line @typescript-eslint/no-base-to-string
-		throw new UsageError(`Input data is incompatible with leaf schema: ${data}`);
+		throw usageError(
+			0xeab /* Input data is incompatible with leaf schema: {…} */,
+			() => `Input data is incompatible with leaf schema: ${data}`,
+		);
 	}
 
 	const mappedValue = mapValueWithFallbacks(data, allowedTypes);
@@ -222,7 +225,10 @@ function mapValueWithFallbacks(
 				if (allowedTypes.has(nullSchema)) {
 					return null;
 				} else {
-					throw new UsageError(`Received unsupported numeric value: ${value}.`);
+					throw usageError(
+						0xeac /* Received unsupported numeric value: {…}. */,
+						() => `Received unsupported numeric value: ${value}.`,
+					);
 				}
 			}
 		}
@@ -240,7 +246,10 @@ function mapValueWithFallbacks(
 		}
 		// fallthrough
 		default: {
-			throw new UsageError(`Received unsupported leaf value: ${value}.`);
+			throw usageError(
+				0xead /* Received unsupported leaf value: {…}. */,
+				() => `Received unsupported leaf value: ${value}.`,
+			);
 		}
 	}
 }

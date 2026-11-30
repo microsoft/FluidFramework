@@ -15,7 +15,7 @@ import type {
 import {
 	TelemetryDataTag,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import type { ChannelCollection } from "./channelCollection.js";
@@ -75,10 +75,13 @@ class DataStore implements IDataStore {
 
 	async trySetAlias(alias: string): Promise<AliasResult> {
 		if (alias.includes("/")) {
-			throw new UsageError(`The alias cannot contain slashes: '${alias}'`);
+			throw usageError(
+				0xf7a /* The alias cannot contain slashes: '{…}' */,
+				() => `The alias cannot contain slashes: '${alias}'`,
+			);
 		}
 		if (this.parentContext.containerRuntime.inStagingMode === true) {
-			throw new UsageError("Cannot set aliases while in staging mode");
+			throw usageError(0xf7b /* Cannot set aliases while in staging mode */);
 		}
 
 		switch (this.aliasState) {

@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { TreeAlpha, Tree, TreeBeta } from "./shared-tree/index.js";
 import type {
@@ -138,8 +138,10 @@ export namespace ExtensibleUnionNode {
 		{
 			public get union(): TreeNodeFromImplicitAllowedTypes<T> | undefined {
 				if (!this.isValid()) {
-					throw new UsageError(
-						`This ExtensibleUnionNode (${Union.identifier}) is in an invalid state. It must have been edited by another client using a different schema or been directly imported or constructed in an invalid state.`,
+					throw usageError(
+						0xe49 /* This ExtensibleUnionNode ({…}) is in an invalid state. It must have been edited by another client using a different schema or been directly imported or constructed in an invalid state. */,
+						() =>
+							`This ExtensibleUnionNode (${Union.identifier}) is in an invalid state. It must have been edited by another client using a different schema or been directly imported or constructed in an invalid state.`,
 					);
 				}
 				for (const [_key, child] of TreeAlpha.children(this)) {
