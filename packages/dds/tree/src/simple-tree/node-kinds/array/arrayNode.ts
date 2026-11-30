@@ -1642,9 +1642,9 @@ function arrayChildToFlexTree(
  */
 function arrayToFlexContent(data: FactoryContent, schema: ArrayNodeSchema): FlexContent {
 	if (!(typeof data === "object" && data !== null && Symbol.iterator in data)) {
-		// eslint-disable-next-line @typescript-eslint/no-base-to-string
 		throw usageError(
 			0xf0a /* Input data is incompatible with Array schema: {…} */,
+			// eslint-disable-next-line @typescript-eslint/no-base-to-string
 			() => `Input data is incompatible with Array schema: ${data}`,
 		);
 	}

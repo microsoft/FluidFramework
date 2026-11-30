@@ -1536,11 +1536,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		combinedVisitor.free();
 	}
 
-	private checkNotDisposed(usageError?: string): void {
+	private checkNotDisposed(disposedMessage?: string): void {
 		this.breaker.use();
 		if (this.disposed) {
-			if (usageError !== undefined) {
-				throw new UsageError(usageError);
+			if (disposedMessage !== undefined) {
+				throw new UsageError(disposedMessage);
 			}
 			fail(0x911 /* Invalid operation on a disposed TreeCheckout */);
 		}

@@ -48,10 +48,10 @@ export class Breakable {
 		message: (brokenBy: Error) => string = (brokenBy) =>
 			`Invalid use of ${this.name} after it was put into an invalid state by another error.\nOriginal Error:\n${brokenBy}`,
 	): void {
-		const brokenBy = this.brokenBy;
-		if (brokenBy !== undefined) {
+		const originalError = this.brokenBy;
+		if (originalError !== undefined) {
 			const error = usageError(0xec7 /* Cannot use the tree after an earlier failure. */, () =>
-				message(brokenBy),
+				message(originalError),
 			);
 
 			// This "cause" field is added in ES2022, but using it even without that built in support, it is still helpful.

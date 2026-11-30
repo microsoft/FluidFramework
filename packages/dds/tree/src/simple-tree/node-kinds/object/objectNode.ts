@@ -714,9 +714,9 @@ function objectToFlexContent(
 		Symbol.iterator in data ||
 		isFluidHandle(data)
 	) {
-		// eslint-disable-next-line @typescript-eslint/no-base-to-string
 		throw usageError(
 			0xf10 /* Input data is incompatible with Object schema: {…} */,
+			// eslint-disable-next-line @typescript-eslint/no-base-to-string
 			() => `Input data is incompatible with Object schema: ${data}`,
 		);
 	}
