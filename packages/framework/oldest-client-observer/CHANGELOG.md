@@ -1,5 +1,9 @@
 # @fluid-experimental/oldest-client-observer
 
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.

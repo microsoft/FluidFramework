@@ -1,5 +1,9 @@
 # @fluid-private/devtools-test-app
 
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
