@@ -432,6 +432,8 @@ function decodeSimpleAllowedTypes(
 	const simpleAllowedTypes = transformMapValues(
 		untypedMap,
 		(value): SimpleAllowedTypeAttributes => {
+			// A deprecated entry sets both flags in the snapshot, but in a view `isStaged` is a token or false.
+			// Restore false: creating a token here would let an upgrade introduce the deprecated type.
 			if (value.isDeprecated === true) {
 				return { isStaged: false, isDeprecated: true };
 			}
