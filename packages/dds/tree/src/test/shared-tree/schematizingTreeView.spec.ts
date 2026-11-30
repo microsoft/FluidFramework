@@ -16,7 +16,12 @@ import {
 } from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha, asBeta } from "../../api.js";
-import { CommitKind, type RevertibleAlpha, type TransactionLabels } from "../../core/index.js";
+import {
+	CommitKind,
+	TreeStoredSchemaRepository,
+	type RevertibleAlpha,
+	type TransactionLabels,
+} from "../../core/index.js";
 import {
 	jsonableTreeFromFieldCursor,
 	MockNodeIdentifierManager,
@@ -425,9 +430,40 @@ describe("SchematizingSimpleTreeView", () => {
 	});
 
 	describe("initialize", () => {
+		it("does not offer initialization after reopening an empty optional root", () => {
+			const tree = createIndependentTreeAlpha();
+			const emptyConfig = new TreeViewConfiguration({ schema: schema.optional([]) });
+			const initial = tree.viewWith(emptyConfig);
+			initial.initialize(undefined);
+			initial.dispose();
+
+			// There are no nodes, but the optional root field is stored schema.
+			const reopened = tree.viewWith(emptyConfig);
+			assert.equal(reopened.compatibility.canView, true);
+			assert.equal(reopened.compatibility.canInitialize, false);
+			assert.equal(reopened.root, undefined);
+			reopened.dispose();
+		});
+
+		it("rejects replacing an initialized empty root through a different view schema", () => {
+			const tree = createIndependentTreeAlpha();
+			const initial = tree.viewWith(
+				new TreeViewConfiguration({ schema: schema.optional([]) }),
+			);
+			initial.initialize(undefined);
+			initial.dispose();
+
+			// The absence of node definitions does not permit a second view to replace the document.
+			const replacement = tree.viewWith(config);
+			assert.throws(
+				() => replacement.initialize(5),
+				validateUsageError(/initialized more than once/),
+			);
+		});
+
 		it("Initialize document", () => {
 			const emptyContent = {
-				schema: emptySchema,
+				schema: new TreeStoredSchemaRepository(),
 				initialTree: undefined,
 			};
 			const checkout = checkoutWithContent(emptyContent);
@@ -451,7 +487,7 @@ describe("SchematizingSimpleTreeView", () => {
 		});
 		{
 			const emptyContent = {
-				schema: emptySchema,
+				schema: new TreeStoredSchemaRepository(),
 				initialTree: undefined,
 			};
 			class SimpleTestObject extends schema.object("TestObject", {
@@ -543,7 +579,7 @@ describe("SchematizingSimpleTreeView", () => {
 					) {}
 
 					const emptyContent = {
-						schema: emptySchema,
+						schema: new TreeStoredSchemaRepository(),
 						initialTree: undefined,
 					};
 					const checkout = checkoutWithContent(emptyContent);
@@ -985,6 +1021,40 @@ describe("SchematizingSimpleTreeView", () => {
 
 		// Schema for tree that must always be empty.
 		const emptyViewSchema = builder.optional([]);
+
+		it("upgrades a V1 tree for a V2 client even when both schemas allow the same content", () => {
+			// V1 declares Pending, but its required reason has no enabled type.
+			// A V1 tree can therefore store a number, but not a Pending node.
+			class PendingV1 extends schema.objectAlpha("Pending", {
+				reason: schema.required(schema.types([schema.staged(schema.string)])),
+			}) {}
+			const tree = createIndependentTreeAlpha();
+			const v1View = tree.viewWith(
+				new TreeViewConfiguration({ schema: [schema.number, PendingV1] }),
+			);
+			v1View.initialize(42);
+			v1View.dispose();
+
+			// V2 adds retryCount to the same Pending type without enabling strings for reason.
+			class PendingV2 extends schema.objectAlpha("Pending", {
+				reason: schema.required(schema.types([schema.staged(schema.string)])),
+				retryCount: schema.optional(schema.number),
+			}) {}
+
+			// A V2 client opens the existing V1 tree. Its view expects the stored schema to declare
+			// retryCount even though the tree contains only the number 42.
+			const v2View = tree.viewWith(
+				new TreeViewConfiguration({ schema: [schema.number, PendingV2] }),
+			);
+			assert.equal(v2View.compatibility.canView, false);
+			assert.equal(v2View.compatibility.canUpgrade, true);
+
+			// The upgrade must make the view usable without changing the stored value.
+			v2View.upgradeSchema();
+			assert.equal(v2View.compatibility.canView, true);
+			assert.equal(v2View.root, 42);
+			v2View.dispose();
+		});
 
 		it("compatible empty schema", () => {
 			const view = testDocumentIndependentView({
