@@ -53,6 +53,7 @@ import {
 	simpleStoredSchemaToStoredSchema,
 	transformSimpleNodeSchema,
 	filterAllowedTypes,
+	toUnhydratedSchema,
 	transformSimpleSchema,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../simple-tree/toStoredSchema.js";
@@ -73,6 +74,7 @@ import {
 	testDocuments,
 	testSchema,
 } from "../testTrees.js";
+import { TestTreeProviderLite } from "../utils.js";
 
 function getTestDocumentSchemaData(name: string): TreeStoredSchema {
 	return testDocuments.find((test) => test.name === name)?.schemaData ?? assert.fail();
@@ -91,6 +93,58 @@ describe("toStoredSchema", () => {
 			return simpleStoredSchemaToStoredSchema(
 				transformSimpleSchema(createTreeSchema(root), policy),
 			);
+		}
+
+		for (const first of ["unhydrated node", "document"] as const) {
+			it(`keeps deprecated child types out of the parent document schema (${first} first)`, () => {
+				// Each order needs fresh schema identities so the other test cannot warm these caches.
+				const sf = new SchemaFactoryAlpha("descendantDeprecation");
+				class Child extends sf.object("Child", {
+					color: sf.types([sf.string, sf.deprecated(sf.number)]),
+				}) {}
+				class Parent extends sf.object("Parent", { child: Child }) {}
+
+				function checkUnhydratedParent(): void {
+					const parent = new Parent({ child: { color: 1 } });
+					assert.equal(parent.child.color, 1);
+
+					// Reading the detached child alone doesn't verify which schema was cached for the parent.
+					const childSchema = getObjectNodeSchema(
+						toStoredSchema(Parent, toUnhydratedSchema),
+						Child.identifier,
+					);
+					assert.deepEqual(
+						childSchema.getFieldSchema(brand("color")).types,
+						typeSet(sf.string.identifier, sf.number.identifier),
+					);
+				}
+
+				if (first === "unhydrated node") {
+					checkUnhydratedParent();
+				}
+				const tree = new TestTreeProviderLite(1).trees[0];
+				const view = tree.viewWith(new TreeViewConfigurationAlpha({ schema: Parent }));
+				view.initialize({ child: { color: "red" } });
+				if (first === "document") {
+					checkUnhydratedParent();
+				}
+
+				// Only Child declares deprecation. Parent must not reuse its unhydrated schema for this document.
+				const storedChild = getObjectNodeSchema(
+					tree.kernel.checkout.storedSchema,
+					Child.identifier,
+				);
+				assert.deepEqual(
+					storedChild.getFieldSchema(brand("color")).types,
+					typeSet(sf.string.identifier),
+				);
+				assert.throws(
+					() => {
+						view.root.child.color = 1;
+					},
+					validateUsageError(/not allowed/),
+				);
+			});
 		}
 
 		it("reuses cached view-schema data for each policy without materializing descendant maps", () => {
@@ -798,18 +852,22 @@ describe("toStoredSchema", () => {
 					],
 				]),
 			);
+		});
 
+		it("rejects a view schema when a stored schema is expected", () => {
+			const view = SchemaFactoryAlpha.required(SchemaFactory.number).simpleAllowedTypes;
 			assert.throws(
-				() =>
-					filterAllowedTypes(
-						SchemaFactoryAlpha.required(
-							SchemaFactoryAlpha.types([SchemaFactoryAlpha.staged(SchemaFactory.number)]),
-						).simpleAllowedTypes,
-						ExpectStored,
-					),
-				validateUsageError(
-					/use of `ExpectStored`, but view schema specific content was encountered/,
-				),
+				() => filterAllowedTypes(view, ExpectStored),
+				validateUsageError(/Expected a stored schema but received a view schema/),
+			);
+		});
+
+		it("rejects a stored schema when applying a staged upgrade policy", () => {
+			const view = SchemaFactoryAlpha.required(SchemaFactory.number).simpleAllowedTypes;
+			const stored = filterAllowedTypes(view, StagedSchemaUpgradePolicy.restrictive);
+			assert.throws(
+				() => filterAllowedTypes(stored, StagedSchemaUpgradePolicy.restrictive),
+				validateUsageError(/Expected a view schema but received a stored schema/),
 			);
 		});
 	});
