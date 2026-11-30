@@ -474,7 +474,7 @@ function getCheckout(context: UntypedTreeView): CheckoutBase {
 	if (context instanceof SchematizingSimpleTreeView) {
 		return context.checkout;
 	}
-	throw usageError(0xe20 /* Unsupported context implementation */);
+	throw usageError(0xfa0 /* Unsupported context implementation */);
 }
 
 /**
@@ -1324,7 +1324,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	public applyChange(change: JsonCompatibleReadOnly): void {
 		this.applySerializedChange(change, this.serializedChangeCodec, (message) => {
 			throw usageError(
-				0xe21 /* Cannot apply change. Invalid serialized change format. */,
+				0xfa1 /* Cannot apply change. Invalid serialized change format. */,
 				() => message ?? "Cannot apply change. Invalid serialized change format.",
 			);
 		});
@@ -1838,7 +1838,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		const revision = this.idCompressor.tryRecompress(revisionString as StableId);
 		if (revision === undefined) {
 			throw usageError(
-				0xe22 /* Cannot rewind to an unrecognized revision id. */,
+				0xfa2 /* Cannot rewind to an unrecognized revision id. */,
 				() => `Unrecognized revision id: ${revisionString}`,
 			);
 		}

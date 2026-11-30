@@ -908,11 +908,11 @@ export const TreeAlpha: TreeAlpha = {
 		const view = options?.view;
 		// The type of TreeImportOptions prevents these cases.
 		if (options?.keys === KeyEncodingOptions.allStoredKeys) {
-			assert(view !== undefined, 0xfa0 /* Importing with `allStoredKeys` requires a view. */);
+			assert(view !== undefined, 0xe20 /* Importing with `allStoredKeys` requires a view. */);
 		} else {
 			assert(
 				view === undefined,
-				0xfa1 /* A view can be used only when importing with `allStoredKeys`. */,
+				0xe21 /* A view can be used only when importing with `allStoredKeys`. */,
 			);
 		}
 		const config: TreeEncodingOptions = { ...options };
@@ -931,7 +931,7 @@ export const TreeAlpha: TreeAlpha = {
 			// Use the stored schema of the view's document.
 			assert(
 				view instanceof SchematizingSimpleTreeView,
-				0xfa2 /* Unexpected view implementation */,
+				0xe22 /* Unexpected view implementation */,
 			);
 			if (!view.compatibility.canView) {
 				throw usageError(

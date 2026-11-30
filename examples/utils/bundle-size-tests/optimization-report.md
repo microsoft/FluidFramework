@@ -12,6 +12,7 @@ Of that reduction, 11,945 / 4,018 bytes came from tagged usage errors. The three
 | Broad adoption | **363 tagged sites including the pilot.** Relative to `4e7ddee8ccd`: SharedTree **-11,945 parsed / -4,018 gzip bytes**, fluidFramework -11,945 / -3,994, all-alpha -21,869 / -7,073. All 25 assets combined: -53,679 / -17,798. Not a universal win: ODSP driver grew 140 / 59; map grew 24 parsed but lost 15 gzip. Before rollout, publish a version-matched catalog, review static explanations for telemetry and migrate consumers matching prose. Assert output did not change. |
 
 The broad experiment covers production direct constructions of the telemetry-utils error except for generic forwarding helpers and the factory itself.
+After the upstream release reserved `0xe20`–`0xe22` for assertions, the three pilot usage errors moved to `0xfa0`–`0xfa2`.
 It deliberately excludes the separate driver-utils `UsageError` (different class and driver semantics), test code and test applications.
 The map grew from 102,226 to 131,933 bytes as compact JSON (28,881 to 37,160 gzip); this is the optional data payload, not a measured JS chunk.
 No default entry or async asset contained the pilot explanation or the checked catalog sentinel. The throwing path does not import the catalog.
