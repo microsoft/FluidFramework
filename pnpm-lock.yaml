@@ -9149,6 +9149,9 @@ importers:
       '@fluidframework/shared-object-base':
         specifier: workspace:~
         version: link:../../dds/shared-object-base
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@microsoft/api-extractor':
         specifier: 7.60.1
         version: 7.60.1(patch_hash=35b07498cbf6f9d7f90cc9f43b251b291dad2f30136827bc250139efe01a3f1b)(@types/node@22.19.17)
@@ -13673,6 +13676,9 @@ importers:
       '@fluidframework/telemetry-utils':
         specifier: workspace:~
         version: link:../../utils/telemetry-utils
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@fluidframework/test-utils':
         specifier: workspace:~
         version: link:../test-utils

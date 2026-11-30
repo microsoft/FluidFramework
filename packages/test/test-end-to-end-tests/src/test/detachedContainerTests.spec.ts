@@ -31,7 +31,8 @@ import type { ConsensusRegisterCollection } from "@fluidframework/register-colle
 import { IFluidDataStoreContext } from "@fluidframework/runtime-definitions/internal";
 import { toFluidHandleInternal } from "@fluidframework/runtime-utils/internal";
 import type { SharedString } from "@fluidframework/sequence/internal";
-import { createChildLogger, isFluidError } from "@fluidframework/telemetry-utils/internal";
+import { createChildLogger } from "@fluidframework/telemetry-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	ChannelFactoryRegistry,
 	DataObjectFactoryType,
@@ -1005,13 +1006,10 @@ describeCompat("Detached Container", "NoCompat", (getTestObjectProvider, apis) =
 			const attachP = container.attach(request);
 
 			// the second should fail, as the arguments don't match
-			try {
-				await container.attach({ ...request });
-				assert.fail("should fail");
-			} catch (e) {
-				assert(isFluidError(e), "should be a Fluid error");
-				assert.equal(e.message, "Subsequent calls cannot use different arguments.");
-			}
+			await assert.rejects(
+				container.attach({ ...request }),
+				validateUsageError("Subsequent calls cannot use different arguments."),
+			);
 
 			await attachP;
 

@@ -6,6 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import { makeStubDataStoreKind } from "@fluidframework/shared-object-base/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	cleanupEphemeralService,
@@ -100,7 +101,7 @@ describe("EphemeralService", () => {
 			// detached is the same object as attached; its id is now set, so attach() should throw.
 			await assert.rejects(
 				async () => detached.attach(),
-				(err: Error) => err.message === "Container already attached",
+				validateUsageError("Container already attached"),
 			);
 		});
 
