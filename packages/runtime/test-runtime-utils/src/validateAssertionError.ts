@@ -4,9 +4,13 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import {
+	getUsageErrorDebugDetail,
+	UsageError,
+} from "@fluidframework/telemetry-utils/internal";
 
 import { shortCodeMap } from "./assertionShortCodesMap.js";
+import { lookupUsageError } from "./usageErrorDiagnostics.js";
 
 /**
  * Validates that an error thrown by our `assert()` function has the expected message, or a
@@ -79,7 +83,17 @@ export function validateError(
 			error instanceof errorType,
 			`Expected an error of type "${errorType.name}", but got "${error}"`,
 		);
-		if (testErrorMessage(error.message, expectedErrorMsg)) {
+		const messages = [error.message];
+		if (error instanceof UsageError) {
+			const explanation =
+				typeof error.diagnosticCode === "string"
+					? lookupUsageError(error.diagnosticCode)
+					: undefined;
+			const detail = getUsageErrorDebugDetail(error);
+			if (explanation !== undefined) messages.push(explanation);
+			if (detail !== undefined) messages.push(detail);
+		}
+		if (messages.every((message) => testErrorMessage(message, expectedErrorMsg))) {
 			throw new Error(
 				`Unexpected ${errorType.name} thrown\nActual: ${error.message}\nExpected: ${expectedErrorMsg}`,
 			);

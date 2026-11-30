@@ -10,8 +10,29 @@ import { FluidErrorTypes } from "@fluidframework/core-interfaces/internal";
 import { DataCorruptionError, DataProcessingError, UsageError } from "../error.js";
 import { LoggingError, isILoggingError, normalizeError } from "../errorLogging.js";
 import { isFluidError } from "../fluidErrorBase.js";
+import { getUsageErrorDebugDetail, usageError } from "../usageError.js";
+import { TelemetryLogger } from "../logger.js";
+import { emulateProductionBuild } from "@fluidframework/core-utils/internal";
 
 describe("Errors", () => {
+	it("keeps local usage error details out of the error, stack and telemetry", () => {
+		const makeError = usageError;
+		const error = makeError(123, () => "private\nsentinel");
+		assert.equal(error.diagnosticCode, "0x07b");
+		assert.equal(getUsageErrorDebugDetail(error), "private\nsentinel");
+		const event = { eventName: "test", category: "error" };
+		TelemetryLogger.prepareErrorObject(event, error, true);
+		assert.doesNotMatch(JSON.stringify(event), /private|sentinel/);
+		assert.doesNotMatch(error.stack ?? error.message, /private|sentinel/);
+		emulateProductionBuild();
+		try {
+			const production = makeError(123, () => assert.fail("unexpected detail evaluation"));
+			assert.equal(production.message, "0x07b");
+			assert.equal(getUsageErrorDebugDetail(production), undefined);
+		} finally {
+			emulateProductionBuild(false);
+		}
+	});
 	describe("DataCorruptionError.create", () => {
 		it("Should yield a DataCorruptionError", () => {
 			const dce = DataCorruptionError.create("Some message", "someCodepath", undefined, {

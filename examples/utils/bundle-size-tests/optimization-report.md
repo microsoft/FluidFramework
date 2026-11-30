@@ -1,5 +1,13 @@
 # Client bundle size investigation
 
+## Tagged usage errors: adoption experiment
+
+| Stage | Planned measurement and safe adoption strategy |
+| --- | --- |
+| Infrastructure | Added `usageError: 0` to the existing config. Before adoption: zero parsed and gzip change across all 25 assets. Explicitly import `@fluidframework/test-runtime-utils/internal/usageErrorDiagnostics` and call `enableUsageErrorDiagnostics()` at debug startup, or dynamically import it later and call `lookupUsageError(code)`. The default runtime does neither. |
+| Pilot | Adopt static, interpolated and forwarded checkout errors. Verify code lookup, debug-only detail and production removal. Cherry-pick through this stage first. |
+| Broad adoption | Measure the rest separately. Before rollout, publish a version-matched catalog, review the static explanations for telemetry and migrate consumers matching prose. Do not change assertion output. |
+
 ## Follow-up: prioritize bundles, not package directories
 
 New comparison base: `63e1b64329d`, which already includes the first round.
