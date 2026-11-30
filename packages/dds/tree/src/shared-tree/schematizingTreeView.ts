@@ -435,6 +435,7 @@ export class SchematizingSimpleTreeView<
 				}),
 			);
 		}
+		// Skip an equivalent upgrade only if the current view is already usable.
 		if (
 			this.compatibility.canView &&
 			isAdditiveSchemaUpgrade &&
@@ -442,8 +443,6 @@ export class SchematizingSimpleTreeView<
 			compareSchemaVersions(storedSchema.schemaVersion, newSchema.schemaVersion) ===
 				SchemaVersionComparison.Equal
 		) {
-			// Equivalent sets of possible documents need not have the same view compatibility.
-			// Skip the edit only when the current schema already supports the view.
 			return;
 		}
 
@@ -686,19 +685,8 @@ export class SchematizingSimpleTreeView<
 		return this.currentCompatibility;
 	}
 
-	/**
-	 * Releases the resources owned by this view.
-	 *
-	 * @privateRemarks
-	 * Keep this as an instance field so `breakingClass` does not wrap it.
-	 * A failed open must be able to release its view without clearing the breaker or masking the original error.
-	 */
-	public readonly dispose = (): void => {
+	public dispose(): void {
 		if (this.disposed) {
-			// Disposing a fork also closes its views. Do not accept operations on the disposed branch.
-			if (this.checkout.disposed) {
-				throw new UsageError("Cannot dispose a view of an already disposed branch.");
-			}
 			return;
 		}
 		this.disposed = true;
@@ -719,7 +707,7 @@ export class SchematizingSimpleTreeView<
 			// other callers.
 			this.checkout.dispose();
 		}
-	};
+	}
 
 	private get flexRoot(): FlexTreeOptionalField | FlexTreeRequiredField {
 		this.breaker.use();
