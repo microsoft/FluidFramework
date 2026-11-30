@@ -21,19 +21,25 @@ import {
 	TestObjectProvider,
 } from "@fluidframework/test-utils/internal";
 import {
+	SchemaFactory,
+	TreeViewConfiguration,
+	type ITree,
+	type TreeView,
+} from "@fluidframework/tree";
+import {
 	asBeta,
 	createIdentifierIndex,
 	createTreeIndex,
 	type ImplicitFieldSchema,
 	type InsertableTreeFieldFromImplicitField,
 	type ITreeAlpha,
-	SchemaFactory,
 	SchemaFactoryAlpha,
 	StagedSchemaUpgradePolicy,
 	Tree,
 	TreeViewAlpha,
-	TreeViewConfiguration,
 	TreeViewConfigurationAlpha,
+	type ViewExistingResult,
+	type ViewTreeIncompatibilities,
 } from "@fluidframework/tree/alpha";
 import type { ITree as PreviousTree } from "@fluidframework/tree-previous";
 
@@ -41,6 +47,7 @@ import type { ITree as PreviousTree } from "@fluidframework/tree-previous";
 import { SchematizingSimpleTreeView } from "../../../shared-tree/schematizingTreeView.js";
 import { toUpgradeSchema } from "../../../simple-tree/index.js";
 import type { ISharedTree } from "../../../treeFactory.js";
+import type { areSafelyAssignable, requireTrue } from "../../../util/index.js";
 import { DefaultTestSharedTreeKind, spyOnMethod, TestTreeProviderLite } from "../../utils.js";
 
 const numberConfig = new TreeViewConfiguration({ schema: SchemaFactory.number });
@@ -52,6 +59,53 @@ const unionConfig = new TreeViewConfiguration({
 });
 
 describe("treeViewAlpha", () => {
+	const factory = new SchemaFactory("treeViewAlpha");
+	class Note extends factory.object("Note", { title: factory.string }) {}
+	const noteConfig = new TreeViewConfiguration({ schema: Note });
+
+	/**
+	 * Checks that initializeNew and openExisting accept a stable tree and preserve its configured root type.
+	 *
+	 * @remarks
+	 * TypeScript checks this function without running it so invalid inputs and assignments are never executed.
+	 */
+	function checkCreateAndLoad(tree: ITree): void {
+		const legacy = tree.viewWith(noteConfig);
+		type _legacy = requireTrue<areSafelyAssignable<typeof legacy, TreeView<typeof Note>>>;
+		const initialized = TreeViewAlpha.initializeNew(tree, noteConfig, { title: "Draft" });
+		type _initialized = requireTrue<
+			areSafelyAssignable<typeof initialized, TreeViewAlpha<typeof Note>>
+		>;
+
+		// @ts-expect-error -- Initial content must match the configured note schema.
+		TreeViewAlpha.initializeNew(tree, noteConfig, { title: 42 });
+		const result = TreeViewAlpha.openExisting(tree, noteConfig);
+		type _result = requireTrue<
+			areSafelyAssignable<typeof result, ViewExistingResult<typeof Note>>
+		>;
+		if (result.canView) {
+			type _read = requireTrue<areSafelyAssignable<typeof result.view.root, Note>>;
+			result.view.root = { title: "Draft" };
+
+			// @ts-expect-error -- The setter accepts note content, not a numeric title.
+			result.view.root = { title: 42 };
+
+			type _view = requireTrue<
+				areSafelyAssignable<typeof result.view, TreeViewAlpha<typeof Note>>
+			>;
+			type _noDiagnostics = requireTrue<
+				areSafelyAssignable<Extract<keyof typeof result, "incompatibilities">, never>
+			>;
+		} else {
+			type _details = requireTrue<
+				areSafelyAssignable<typeof result.incompatibilities, ViewTreeIncompatibilities>
+			>;
+			type _noView = requireTrue<
+				areSafelyAssignable<Extract<keyof typeof result, "view">, never>
+			>;
+		}
+	}
+
 	describe("TreeViewAlpha.openExisting", () => {
 		it("opens a matching document without submitting an edit", () => {
 			const provider = new TestTreeProviderLite();
@@ -126,10 +180,6 @@ describe("treeViewAlpha", () => {
 	});
 
 	describe("TreeViewAlpha.initializeNew", () => {
-		const factory = new SchemaFactory("treeViewAlpha");
-		class Note extends factory.object("Note", { title: factory.string }) {}
-		const noteConfig = new TreeViewConfiguration({ schema: Note });
-
 		it("returns the initialized view with a writable typed root", () => {
 			const tree = new TestTreeProviderLite().trees[0];
 			const view = TreeViewAlpha.initializeNew(tree, noteConfig, { title: "Draft" });

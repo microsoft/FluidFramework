@@ -252,7 +252,10 @@ export namespace TreeViewAlpha {
 	 * Initializes a new tree and returns its editable view.
 	 *
 	 * @remarks
-	 * Call this before attaching a new container. An already-initialized tree is rejected without changing its schema or content.
+	 * When creating a container, prefer to initialize its tree before attaching it so other clients cannot open the tree before it is ready.
+	 * You can also initialize a new tree added to an already attached container.
+	 *
+	 * An already-initialized tree is rejected without changing its schema or content.
 	 * If the initial content does not match the schema, no view is retained and you can retry with valid content.
 	 *
 	 * The returned view is ready to use, but another client can later change the stored schema.
