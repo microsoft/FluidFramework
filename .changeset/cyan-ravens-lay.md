@@ -34,8 +34,7 @@ interface NoteDocument {
 
 ##### Creating a new document
 
-Use `TreeViewAlpha.initializeNew` **before** attaching the container so other clients can only load an initialized document.
-An already-initialized tree or initial content that does not match the schema causes a usage error.
+When creating a container, prefer to initialize its tree before attaching it so other clients cannot open the tree before it is ready.
 
 ```typescript
 async function createNote(title: string): Promise<NoteDocument> {
@@ -58,10 +57,10 @@ async function createNote(title: string): Promise<NoteDocument> {
 
 ##### Loading an existing document
 
-Pass the saved document ID to `loadNote`.
-It loads the container by ID, then opens the tree with the same view configuration.
-`canView` tells you whether the existing note is ready to use, including after a required schema upgrade.
-An incompatible schema returns diagnostics; an unexpectedly uninitialized tree throws a usage error.
+`loadNote` loads the container by its saved ID, then calls `TreeViewAlpha.openExisting` with the note schema.
+If the note is already compatible or a permitted upgrade makes it compatible, the function returns the view in `result.view`.
+If neither is possible, `result.canView` is `false` and `result.incompatibilities` explains why.
+An uninitialized tree is different: there is no existing note to open, so `openExisting` throws a usage error.
 
 ```typescript
 async function loadNote(documentId: string): Promise<NoteDocument> {
