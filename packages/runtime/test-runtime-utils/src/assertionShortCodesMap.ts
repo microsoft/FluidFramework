@@ -2084,5 +2084,8 @@ export const shortCodeMap = {
 	"0xe1c": "Conflicted schema changes should never be transmitted",
 	"0xe1d": "A blocked upgrade must have incompatibilities.",
 	"0xe1e": "A blocked upgrade must have incompatibilities.",
-	"0xe1f": "An unhydrated node must have its initial context"
+	"0xe1f": "An unhydrated node must have its initial context",
+	"0xe20": "Importing with `allStoredKeys` requires a view.",
+	"0xe21": "A view can be used only when importing with `allStoredKeys`.",
+	"0xe22": "Unexpected view implementation"
 };
