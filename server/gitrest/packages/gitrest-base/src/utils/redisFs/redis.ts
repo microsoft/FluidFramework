@@ -169,6 +169,8 @@ export class HashMapRedis implements IRedis {
 	private readonly expireAfterSeconds: number = 60 * 60 * 24;
 	private readonly prefix: string = "fs";
 	private initialized: boolean = false;
+	private initializationPromise: Promise<void> | undefined;
+	private initializationNeedsExpiry: boolean = false;
 
 	constructor(
 		/**
@@ -326,20 +328,37 @@ export class HashMapRedis implements IRedis {
 			// only initialize once
 			return;
 		}
+		if (this.initializationPromise) {
+			return this.initializationPromise;
+		}
 		const initializeHashMapIfNotExists = async (): Promise<void> => {
 			const exists = await this.redisClientConnectionManager
 				.getRedisClient()
 				.exists(this.getMapKey());
-			if (!exists) {
+			if (!exists || this.initializationNeedsExpiry) {
 				await executeRedisFsApiWithMetric(
 					async () => {
-						// Set a blank field/value pair to initialize the hashmap.
-						await this.redisClientConnectionManager
-							.getRedisClient()
-							.hset(this.getMapKey(), "", "");
-						await this.redisClientConnectionManager
-							.getRedisClient()
-							.expire(this.getMapKey(), this.expireAfterSeconds);
+						if (!exists) {
+							this.initializationNeedsExpiry = true;
+							await this.redisClientConnectionManager
+								.getRedisClient()
+								.hset(this.getMapKey(), "", "");
+						}
+						// Preserve an expiration that succeeded even if its response was lost.
+						if (
+							!exists ||
+							(await this.redisClientConnectionManager
+								.getRedisClient()
+								.ttl(this.getMapKey())) < 0
+						) {
+							const result = await this.redisClientConnectionManager
+								.getRedisClient()
+								.expire(this.getMapKey(), this.expireAfterSeconds);
+							if (result !== 1) {
+								throw new Error("Failed to set Redis filesystem expiry");
+							}
+						}
+						this.initializationNeedsExpiry = false;
 					},
 					RedisFsApis.InitHashmapFs,
 					this.parameters?.enableRedisMetrics ?? false,
@@ -349,14 +368,17 @@ export class HashMapRedis implements IRedis {
 			this.initialized = true;
 		};
 		// Setting expiration on the hashmap key is vital, so we should retry it on failure
-		runWithRetry(
+		this.initializationPromise = runWithRetry(
 			async () => initializeHashMapIfNotExists(),
 			"InitializeRedisFsHashMap",
 			3,
 			1000,
 		).catch((error) => {
+			this.initializationPromise = undefined;
 			Lumberjack.error("Failed to initialize hashmap with expiration", undefined, error);
+			throw error;
 		});
+		return this.initializationPromise;
 	}
 
 	/**

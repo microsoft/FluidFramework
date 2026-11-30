@@ -70,6 +70,16 @@ export interface IRedisCollaborationSessionManagerOptions {
 	 * @defaultValue 800 - Intended to keep each scan result under 200KB (which would be ~1000 sessions).
 	 */
 	maxScanBatchSize: number;
+	/**
+	 * Delay in milliseconds between scan pages, after their callbacks complete.
+	 *
+	 * @defaultValue 0
+	 * @remarks
+	 * A positive value enables paced scans with page-level backpressure.
+	 * Zero preserves the streaming behavior.
+	 * The value must be finite and nonnegative.
+	 */
+	scanBatchDelayMs?: number;
 }
 
 const defaultRedisCollaborationSessionManagerOptions: IRedisCollaborationSessionManagerOptions = {
@@ -93,6 +103,10 @@ export class RedisCollaborationSessionManager implements ICollaborationSessionMa
 		options?: Partial<IRedisCollaborationSessionManagerOptions>,
 	) {
 		this.options = { ...defaultRedisCollaborationSessionManagerOptions, ...options };
+		const scanBatchDelayMs = this.options.scanBatchDelayMs ?? 0;
+		if (!Number.isFinite(scanBatchDelayMs) || scanBatchDelayMs < 0) {
+			throw new RangeError("Session scan delay must be a nonnegative finite number");
+		}
 		if (parameters?.prefix !== undefined) {
 			this.prefix = parameters.prefix;
 		}
@@ -143,6 +157,10 @@ export class RedisCollaborationSessionManager implements ICollaborationSessionMa
 		callback: (session: ICollaborationSession) => Promise<T>,
 		limit?: number,
 	): Promise<T[]> {
+		const scanBatchDelayMs = this.options.scanBatchDelayMs ?? 0;
+		if (scanBatchDelayMs > 0) {
+			return this.iterateAllSessionsPaced(callback, scanBatchDelayMs, limit);
+		}
 		// Use HSCAN to iterate over te key:value pairs of the hashmap
 		// in batches to get all sessions with minimal impact on Redis.
 		const sessionJsonScanStream = this.redisClientConnectionManager
@@ -186,6 +204,44 @@ export class RedisCollaborationSessionManager implements ICollaborationSessionMa
 				reject(error);
 			});
 		});
+	}
+
+	private async iterateAllSessionsPaced<T>(
+		callback: (session: ICollaborationSession) => Promise<T>,
+		scanBatchDelayMs: number,
+		limit?: number,
+	): Promise<T[]> {
+		const results: T[] = [];
+		let cursor = "0";
+		do {
+			const [nextCursor, entries] = await this.redisClientConnectionManager
+				.getRedisClient()
+				.hscan(this.prefix, cursor, "COUNT", this.options.maxScanBatchSize);
+			cursor = nextCursor;
+			if (!Array.isArray(entries) || entries.length % 2 !== 0) {
+				throw new Error("Invalid scan result");
+			}
+			const sessions: ICollaborationSession[] = [];
+			for (let i = 0; i < entries.length; i += 2) {
+				sessions.push(this.getFullSession(entries[i], JSON.parse(entries[i + 1])));
+				if (limit !== undefined && results.length + sessions.length >= limit) {
+					break;
+				}
+			}
+			const pageResults = await Promise.all(
+				sessions.map(async (session) => callback(session)),
+			);
+			for (const result of pageResults) {
+				results.push(result);
+			}
+			if (limit !== undefined && results.length >= limit) {
+				return results;
+			}
+			if (cursor !== "0") {
+				await new Promise<void>((resolve) => setTimeout(resolve, scanBatchDelayMs));
+			}
+		} while (cursor !== "0");
+		return results;
 	}
 
 	private getShortSession(session: ICollaborationSession): IShortCollaborationSession {
