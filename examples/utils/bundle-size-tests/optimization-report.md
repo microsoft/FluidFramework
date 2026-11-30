@@ -1,5 +1,46 @@
 # Client bundle size investigation
 
+## Follow-up: prioritize bundles, not package directories
+
+New comparison base: `63e1b64329d`, which already includes the first round.
+Rank changes by their effect on `sharedTree` first, then `fluidFramework`, then other shipped bundles.
+The experimental tree entry has production users.
+
+| Follow-up experiment | Decision criterion | Status |
+| --- | --- | --- |
+| Specialize the experimental revision cache | Use an insertion-ordered map instead of shipping `lru-cache` and `yallist`. Preserve exact-hit recency, nearest-prior lookup, retained entries, and the original capacity semantics. | **Keep.** With the telemetry change held constant, the cache alone removed 7,823 parsed / 2,219 gzip bytes from the experimental tree entry. No other asset changed. |
+| Generalize const-enum erasure | Rebuilt all five remaining packages that explicitly preserve const enums (`merge-tree`, `type-factory`, and the three tree-agent packages) with `--preserveConstEnums false`. | **Do not change the workspace default.** Zero bytes changed in all 25 assets. Only `tree-agent` had matching non-test declarations and its renderers are not in the measured entries. Normal compiler outputs restored. |
+| Look outside Tree for minifiable private methods | Use native private names for the performance-event sampling counter and two helpers called only with class-owned receivers. Avoid indiscriminately rewriting methods on externally supplied loggers. | **Keep.** -68 parsed bytes in eight entries; inventory -544 parsed / -87 gzip. No change to the three primary tree/framework entries. |
+| Apply private names to the uniform-chunk cursor | Use native private names for seven class-local navigation methods. The source keeps descriptive names; minifiers can shorten them without property-mangling configuration. | **Keep.** SharedTree -363 parsed / -24 gzip, fluidFramework -363 / -23, all-alpha -362 / -17; all other assets unchanged. |
+
+### Combined follow-up result
+
+The fresh follow-up baseline reproduced the first round's final inventory exactly.
+Compared with that baseline, 11 of 25 JS assets shrank and none grew.
+The experimental cache made the largest transfer-size difference, but did not change the main SharedTree entry.
+
+| Asset(s) | Parsed delta | Gzip delta |
+| --- | ---: | ---: |
+| sharedTree | -363 | -24 |
+| fluidFramework | -363 | -23 |
+| fluidFrameworkAllAlpha | -362 | -17 |
+| experimentalSharedTree | -7,891 | -2,231 |
+| azureClient, odspDriver | -68 each | -13 each |
+| aqueduct, containerRuntime, loader, odspClient | -68 each | -10 each |
+| odspPrefetchSnapshot | -68 | -9 |
+| Remaining 14 assets | 0 | 0 |
+| **Follow-up total** | **-9,455** | **-2,370** |
+
+Across **both rounds**, compared with `bd9ed94824f`, SharedTree went from 457,510 to **454,509 parsed bytes** and from 130,166 to **129,582 gzip bytes** (-3,001 / -584).
+The inventory went from 5,026,634 to **5,008,080 parsed bytes** and from 1,402,113 to **1,397,672 gzip bytes** (-18,554 / -4,441). This inventory sum is not a single application's download.
+
+Follow-up validation: production webpack analysis and all five bundle tests passed, including freshly built forest probes.
+The revision cache suite passed 10 tests, including exact hits on `undefined`, nearest-prior hits, and zero capacity.
+The telemetry suite passed 286 tests (5 pending); the chunked-forest suite passed 2,098 (2 pending).
+The map uses deletion and reinsertion on an exact hit rather than moving a linked-list node; cache throughput was not benchmarked.
+
+## First round (historical)
+
 Baseline: clean `bd9ed94824f`. Fresh production build complete: 18 entries, 25 JS assets, no duplicate-package errors.
 Four changes retained locally: native private rebaser methods, const-enum erasure, opt-in forest validation, and browser encoding without the buffer class.
 Together they reduce **SharedTree from 457,510 to 454,872 parsed bytes and from 130,166 to 129,606 gzip bytes**.

@@ -42,6 +42,23 @@ describe('RevisionValueCache', () => {
 		expect(closestEntry(cache, 3)).to.equal(2);
 	});
 
+	it('refreshes an exact hit with an undefined value, but not a nearest-prior hit', () => {
+		const cache = new RevisionValueCache<number | undefined>(2, 10);
+		cache.cacheValue(1, undefined);
+		cache.cacheValue(3, 3);
+		expect(cache.getClosestEntry(1)).to.deep.equal([1, undefined]);
+		expect(cache.getClosestEntry(4)).to.deep.equal([3, 3]);
+		cache.cacheValue(5, 5);
+		expect(cache.getClosestEntry(3)).to.deep.equal([1, undefined]);
+	});
+
+	it('preserves the unbounded cache when capacity is zero', () => {
+		const cache = new RevisionValueCache<number>(0, 10);
+		cache.cacheValue(1, 1);
+		cache.cacheValue(2, 2);
+		expect(cache.getClosestEntry(1)).to.deep.equal([1, 1]);
+	});
+
 	it('evicts entries when full', () => {
 		const size = 3;
 		const cache = new RevisionValueCache<DummyValue>(size, size * 3 /* ensure all entries are outside of window */, [
