@@ -642,7 +642,7 @@ describe("SharedTreeChangeFamily", () => {
 		assert.equal(getConstraintStatus(rebased), ConstraintStatus.ImplicitViolation);
 	});
 
-	it("rebasing over a temporary unsupported state causes a conflict", () => {
+	it("rebasing a schema change over a temporarily incompatible schema leaves it conflicted", () => {
 		// Rebase `[] -> [number | string]` over `[] -> [null] -> [number]`.
 		// The proposed schema conflicts with [null] but is strictly wider than [number].
 		const rebasingChange = makeAnonChange(
@@ -696,6 +696,56 @@ describe("SharedTreeChangeFamily", () => {
 		assert.equal(getConstraintStatus(rebasedOverNumber), ConstraintStatus.ImplicitViolation);
 	});
 
+	it("rebasing a data change over a temporarily incompatible schema leaves it conflicted", () => {
+		// Rebase `undefined -> 42` over `[number] -> [] -> [number | string]`.
+		const setRootChange = makeSetRootChange();
+		const emptySchemaChange = tagChange(
+			{
+				changes: [
+					{
+						type: "schema",
+						innerChange: new CompareAndSwapSchemaChangeset(numberSchema, emptySchema),
+					},
+				],
+			} satisfies SharedTreeChange,
+			mintRevisionTag(),
+		);
+		const allowNumbersAndStrings = tagChange(
+			makeWideningChange(emptySchema, numberOrStringSchema),
+			mintRevisionTag(),
+		);
+
+		const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
+			setRootChange,
+			emptySchemaChange,
+			revisionMetadataSourceFromInfo([]),
+		);
+		const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
+			tagChange(rebasedOverEmpty, setRootChange.revision),
+			allowNumbersAndStrings,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
+		checkout.mainBranch.apply(emptySchemaChange, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, emptySchema);
+		checkout.mainBranch.apply(allowNumbersAndStrings, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+		checkout.mainBranch.apply(
+			tagChange(rebasedOverNumberOrString, setRootChange.revision),
+			CommitKind.Default,
+			undefined,
+		);
+
+		// In the future, once the second rebase can resolve the conflict, the root will contain 42.
+		expectJsonTree(checkout, []);
+		assert.equal(getConstraintStatus(rebasedOverEmpty), ConstraintStatus.ImplicitViolation);
+		assert.equal(
+			getConstraintStatus(rebasedOverNumberOrString),
+			ConstraintStatus.ImplicitViolation,
+		);
+	});
+
 	function makeWideningChange(
 		input: TreeStoredSchema,
 		proposed: TreeStoredSchema,
@@ -705,7 +755,7 @@ describe("SharedTreeChangeFamily", () => {
 		};
 	}
 
-	function makeSetRootAndWideningChanges() {
+	function makeSetRootChange(): TaggedChange<SharedTreeChange> {
 		let setRootChange: TaggedChange<SharedTreeChange> | undefined;
 		const editor = sharedTreeFamily.buildEditor(mintRevisionTag, (change) => {
 			// Capture the edit from a builder rather than constructing it manually (this does not apply it to any checkout).
@@ -713,7 +763,11 @@ describe("SharedTreeChangeFamily", () => {
 		});
 		editor.optionalField(rootField).set(chunkFromJsonTrees([42]), true);
 		assert(setRootChange !== undefined);
+		return setRootChange;
+	}
 
+	function makeSetRootAndWideningChanges() {
+		const setRootChange = makeSetRootChange();
 		const allowStrings = tagChange(
 			makeWideningChange(numberSchema, numberOrStringSchema),
 			mintRevisionTag(),
