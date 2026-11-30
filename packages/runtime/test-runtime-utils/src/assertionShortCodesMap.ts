@@ -2447,5 +2447,10 @@ export const shortCodeMap = {
 	"0xf9c": "Cannot use disposed devtools.",
 	"0xf9d": "Cannot use disposed devtools.",
 	"0xf9e": "Cannot use disposed devtools.",
-	"0xf9f": "Cannot use disposed devtools."
+	"0xf9f": "Cannot use disposed devtools.",
+	"0xfa0": "Importing with `allStoredKeys` requires a view.",
+	"0xfa1": "A view can be used only when importing with `allStoredKeys`.",
+	"0xfa2": "Unexpected view implementation",
+	"0xfa3": "Cannot import with a view that cannot view its document. See `TreeView.compatibility`.",
+	"0xfa4": "The import schema and view schema use different objects for the same identifier. Use the same schema objects as the view."
 };

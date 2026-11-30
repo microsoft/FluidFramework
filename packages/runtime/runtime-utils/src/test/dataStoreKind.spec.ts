@@ -103,13 +103,13 @@ describe("dataStoreKindFromFactory", () => {
 			kind.adapt(Promise.resolve(dataStoreKindFromFactory(makeFactory()))),
 			(error: Error) =>
 				error instanceof UsageError &&
-				/Conflicting DataStoreKinds/.test(getUsageErrorDebugDetail(error) ?? ""),
+				(getUsageErrorDebugDetail(error) ?? "").includes("Conflicting DataStoreKinds"),
 		);
 		await assert.rejects(
 			kind.adapt(Promise.resolve(dataStoreKindFromFactory(makeFactory("other")))),
 			(error: Error) =>
 				error instanceof UsageError &&
-				/Mismatched DataStoreKind type/.test(getUsageErrorDebugDetail(error) ?? ""),
+				(getUsageErrorDebugDetail(error) ?? "").includes("Mismatched DataStoreKind type"),
 		);
 	});
 

@@ -908,11 +908,11 @@ export const TreeAlpha: TreeAlpha = {
 		const view = options?.view;
 		// The type of TreeImportOptions prevents these cases.
 		if (options?.keys === KeyEncodingOptions.allStoredKeys) {
-			assert(view !== undefined, "Importing with `allStoredKeys` requires a view.");
+			assert(view !== undefined, 0xfa0 /* Importing with `allStoredKeys` requires a view. */);
 		} else {
 			assert(
 				view === undefined,
-				"A view can be used only when importing with `allStoredKeys`.",
+				0xfa1 /* A view can be used only when importing with `allStoredKeys`. */,
 			);
 		}
 		const config: TreeEncodingOptions = { ...options };
@@ -929,10 +929,13 @@ export const TreeAlpha: TreeAlpha = {
 		let context: Parameters<typeof createFromCursor>[3];
 		if (view !== undefined) {
 			// Use the stored schema of the view's document.
-			assert(view instanceof SchematizingSimpleTreeView, "Unexpected view implementation");
+			assert(
+				view instanceof SchematizingSimpleTreeView,
+				0xfa2 /* Unexpected view implementation */,
+			);
 			if (!view.compatibility.canView) {
-				throw new UsageError(
-					"Cannot import with a view that cannot view its document. See `TreeView.compatibility`.",
+				throw usageError(
+					0xfa3 /* Cannot import with a view that cannot view its document. See `TreeView.compatibility`. */,
 				);
 			}
 			context = getUnhydratedContextWithStoredSchema(schema, view.checkout.storedSchema);
@@ -940,8 +943,10 @@ export const TreeAlpha: TreeAlpha = {
 			const viewDefinitions = getUnhydratedContext(view.schema).schema;
 			for (const [schemaIdentifier, definition] of context.schema) {
 				if (viewDefinitions.get(schemaIdentifier) !== definition) {
-					throw new UsageError(
-						`The schema ${JSON.stringify(schemaIdentifier)} is not the same object as the schema with this identifier in the view. Use the same schema objects as the view.`,
+					throw usageError(
+						0xfa4 /* The import schema and view schema use different objects for the same identifier. Use the same schema objects as the view. */,
+						() =>
+							`The schema ${JSON.stringify(schemaIdentifier)} is not the same object as the schema with this identifier in the view. Use the same schema objects as the view.`,
 					);
 				}
 			}
