@@ -90,6 +90,11 @@ function composeMarkLists(
 	const factory = new MarkListFactory();
 	const queue = new ComposeQueue(baseMarkList, newMarkList, moveEffects, revisionMetadata);
 	while (!queue.isEmpty()) {
+		const span = queue.tryTakeReusablePrefix();
+		if (span !== undefined) {
+			factory.appendSpan(span);
+			continue;
+		}
 		const { baseMark, newMark } = queue.pop();
 		const composedMark = composeMarks(baseMark, newMark, composeChild, moveEffects);
 		factory.push(composedMark);
@@ -284,6 +289,38 @@ function composeChildChanges(
 	return composeChild(baseChange, newChange);
 }
 
+function isPlainSkip(mark: Mark): boolean {
+	return isNoopMark(mark) && mark.cellId === undefined && mark.changes === undefined;
+}
+
+// Starting at the front of one queue, which marks can I pass straight to the result,
+// and how much of the other queue’s skip does that use?
+function takeReusablePrefix(
+	source: MarkQueue,
+	skipQueue: MarkQueue,
+	skip: Mark | undefined,
+	canReuse: (mark: Mark) => boolean,
+): readonly Mark[] | undefined {
+	const span: Mark[] = [];
+	let remaining = skip?.count ?? Number.POSITIVE_INFINITY;
+	while (remaining > 0) {
+		const mark = source.peek();
+		if (mark === undefined || !canReuse(mark)) {
+			break;
+		}
+		const part = source.dequeueUpTo(remaining);
+		span.push(part);
+		remaining -= part.count;
+	}
+	if (span.length === 0) {
+		return undefined;
+	}
+	if (skip !== undefined) {
+		skipQueue.dequeueUpTo(skip.count - remaining);
+	}
+	return span;
+}
+
 export class ComposeQueue {
 	private readonly baseMarks: MarkQueue;
 	private readonly newMarks: MarkQueue;
@@ -309,6 +346,39 @@ export class ComposeQueue {
 
 	public isEmpty(): boolean {
 		return this.baseMarks.isEmpty() && this.newMarks.isEmpty();
+	}
+
+	/** Takes a prefix that needs no mark composition, or leaves both queues in place. */
+	public tryTakeReusablePrefix(): readonly Mark[] | undefined {
+		const baseMark = this.baseMarks.peek();
+		const newMark = this.newMarks.peek();
+		// take a span of reusable marks from the peek of baseMarks queue.
+		// we do it if the new mark is undefined (no new marks to compose with the base mark)
+		// or the new mark is a plain skip
+		if (baseMark !== undefined && (newMark === undefined || isPlainSkip(newMark))) {
+			return takeReusablePrefix(
+				this.baseMarks,
+				this.newMarks,
+				newMark,
+				(mark) =>
+					mark.changes === undefined &&
+					!isDetach(mark) &&
+					!isPin(mark) &&
+					(newMark === undefined || !areOutputCellsEmpty(mark)),
+			);
+		}
+		// take a span of reusable marks from the peek of newMarks queue.
+		if (newMark !== undefined && (baseMark === undefined || isPlainSkip(baseMark))) {
+			return takeReusablePrefix(
+				this.newMarks,
+				this.baseMarks,
+				baseMark,
+				(mark) =>
+					mark.changes === undefined &&
+					(baseMark === undefined || !areInputCellsEmpty(mark)),
+			);
+		}
+		return undefined;
 	}
 
 	public pop(): ComposeMarks {
