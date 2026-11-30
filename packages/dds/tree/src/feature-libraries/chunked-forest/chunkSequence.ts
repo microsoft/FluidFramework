@@ -17,6 +17,12 @@ const sequences = new WeakMap<readonly TreeChunk[], ChunkSequence | ChunkSequenc
 
 /**
  * A mutable chunk whose editing authority follows its owning references.
+ * @remarks
+ * "Mutable" means that the chunk supports editing, not that arbitrary chunks can be mutated in place.
+ * Chunked forest uses copy-on-write semantics, so in-place edits require exclusive ownership of the chunk and its ancestry.
+ * This base class enables explicit tracking of chunk editing authority.
+ * This helps prevent edits from unintentionally changing other forests that share the same chunks,
+ * or leaving an owning sequence's length and lookup metadata out of sync with its contents.
  */
 export abstract class MutableChunk extends ReferenceCountedBase implements TreeChunk {
 	private externalReferences = 1;
