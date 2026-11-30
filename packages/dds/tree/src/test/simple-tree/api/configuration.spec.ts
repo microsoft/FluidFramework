@@ -431,7 +431,7 @@ describe("simple-tree configuration", () => {
 					schema: [],
 					schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: -1 } }),
 				}),
-			/non-negative safe integer/,
+			validateUsageError(/non-negative safe integer/),
 		);
 		assert.throws(
 			() =>
@@ -439,7 +439,7 @@ describe("simple-tree configuration", () => {
 					schema: [],
 					schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 1.5 } }),
 				}),
-			/non-negative safe integer/,
+			validateUsageError(/non-negative safe integer/),
 		);
 	});
 
@@ -500,7 +500,7 @@ describe("simple-tree configuration", () => {
 					schema: [],
 					schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: version } }),
 				}),
-			/non-negative safe integer/,
+			validateUsageError(/non-negative safe integer/),
 		);
 	});
 });

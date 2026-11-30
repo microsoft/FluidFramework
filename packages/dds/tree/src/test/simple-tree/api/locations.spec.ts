@@ -48,6 +48,12 @@ class Text extends sf.array("Text", sf.string) {}
 class Document extends sf.object("Document", { left: Text, right: Text }) {}
 const config = new TreeViewConfiguration({ schema: Document });
 
+function validateViewBrokenByDisposal(error: Error): true {
+	validateUsageError("Cannot use the tree after an earlier failure.")(error);
+	assert(error.cause instanceof Error);
+	return validateUsageError(/disposed TreeView/)(error.cause);
+}
+
 type _CaptureHidesRevision = requireFalse<
 	"revision" extends keyof CapturedTreeLocation ? true : false
 >;
@@ -264,15 +270,15 @@ describe("TreeLocationResolver", () => {
 				},
 			]);
 		}
-		assert.throws(() => captureGap(sender.root.left, -1), /in-bounds gap/);
-		assert.throws(() => captureNode(receiver.root), /must belong/);
+		assert.throws(() => captureGap(sender.root.left, -1), validateUsageError(/in-bounds gap/));
+		assert.throws(() => captureNode(receiver.root), validateUsageError(/must belong/));
 		assert.throws(
 			() => captureGap(sender.root.left, 1, { movePolicy: "stay" as "follow" }),
-			/Only the "follow" move policy/,
+			validateUsageError(/Only the "follow" move policy/),
 		);
 		sender.dispose();
-		assert.throws(() => captureNode(receiver.root), /disposed TreeView/);
-		assert.throws(() => captureGap(receiver.root.left, 1), /disposed TreeView/);
+		assert.throws(() => captureNode(receiver.root), validateUsageError(/disposed TreeView/));
+		assert.throws(() => captureGap(receiver.root.left, 1), validateViewBrokenByDisposal);
 	});
 
 	it("returns mutable arrays without retaining their contents", () => {
@@ -300,12 +306,18 @@ describe("TreeLocationResolver", () => {
 		assert.deepEqual(view.locations.capture([]), []);
 		assert.deepEqual(view.locations.resolve([]), []);
 		view.runTransaction(() => {
-			assert.throws(() => view.locations.capture([]), /during a transaction/);
-			assert.throws(() => view.locations.resolve([]), /during a transaction/);
+			assert.throws(
+				() => view.locations.capture([]),
+				validateUsageError(/during a transaction/),
+			);
+			assert.throws(
+				() => view.locations.resolve([]),
+				validateUsageError(/during a transaction/),
+			);
 		});
 		view.dispose();
-		assert.throws(() => view.locations.capture([]), /disposed TreeView/);
-		assert.throws(() => view.locations.resolve([]), /disposed TreeView/);
+		assert.throws(() => view.locations.capture([]), validateUsageError(/disposed TreeView/));
+		assert.throws(() => view.locations.resolve([]), validateViewBrokenByDisposal);
 	});
 
 	it("combines captures from different revisions and preserves order and individual failures", () => {
@@ -533,8 +545,8 @@ describe("TreeLocationResolver", () => {
 		assert.deepEqual(resolved(resolve(batch)), [{ kind: "node", node: sender.root.left }]);
 		assert.equal(sender.locations, resolver);
 		sender.dispose();
-		assert.throws(() => captureLocations([]), /disposed TreeView/);
-		assert.throws(() => resolve(batch), /disposed TreeView/);
+		assert.throws(() => captureLocations([]), validateUsageError(/disposed TreeView/));
+		assert.throws(() => resolve(batch), validateViewBrokenByDisposal);
 	});
 
 	it("embeds plain capture objects in a larger presence message with a single serialization", () => {
@@ -1036,16 +1048,16 @@ describe("TreeLocationResolver", () => {
 					views[0].locations.capture([
 						{ kind: "sequence", node: views[0].root.left, index, affinity: "after" },
 					]),
-				/in-bounds gap/,
+				validateUsageError(/in-bounds gap/),
 			);
 		}
 		assert.throws(
 			() => views[0].locations.capture([{ kind: "node", node: views[1].root }]),
-			/must belong/,
+			validateUsageError(/must belong/),
 		);
 		assert.throws(
 			() => views[0].locations.capture([{ kind: "node", node: new Text([]) }]),
-			/must belong/,
+			validateUsageError(/must belong/),
 		);
 	});
 
@@ -1334,8 +1346,8 @@ describe("TreeLocationResolver", () => {
 		const resolver = views[0].locations;
 		const batch = captureGaps(views[0], [0]);
 		views[0].dispose();
-		assert.throws(() => resolver.capture([]), /disposed TreeView/);
-		assert.throws(() => resolver.resolve(batch), /disposed TreeView/);
+		assert.throws(() => resolver.capture([]), validateUsageError(/disposed TreeView/));
+		assert.throws(() => resolver.resolve(batch), validateViewBrokenByDisposal);
 	});
 
 	it("rejects non-main shared branches before and after acknowledgement", () => {

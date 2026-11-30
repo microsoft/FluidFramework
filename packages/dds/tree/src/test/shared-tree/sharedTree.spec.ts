@@ -4007,7 +4007,10 @@ describe("SharedTree", () => {
 			assert.equal(tree2.getSharedBranchName(branch1Id), validName);
 
 			const invalidName = "i".repeat(1025);
-			assert.throws(() => tree1.createSharedBranch(invalidName), /Branch name is too long/);
+			assert.throws(
+				() => tree1.createSharedBranch(invalidName),
+				validateUsageError(/Branch name is too long/),
+			);
 		});
 
 		describe("can load a shared branch from summary", () => {

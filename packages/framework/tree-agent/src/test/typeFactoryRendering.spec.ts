@@ -5,6 +5,7 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { SchemaFactory } from "@fluidframework/tree/internal";
 import type { TypeFactoryType } from "@fluidframework/type-factory/alpha";
 
@@ -397,26 +398,16 @@ describe("renderTypeFactoryTypeScript", () => {
 			const invalidType = { _kind: "__invalid__" } as unknown as TypeFactoryType;
 			assert.throws(
 				() => renderTypeFactoryTypeScript(invalidType, () => ""),
-				/Unsupported type when formatting helper types: __invalid__/,
+				validateUsageError(/Unsupported type when formatting helper types: __invalid__/),
 			);
 		});
 
 		it("error message lists expected type kinds", () => {
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-			const invalidType = { _kind: "invalid" } as any;
-			try {
-				// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-				renderTypeFactoryTypeScript(invalidType, () => "");
-				assert.fail("Expected error to be thrown");
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			} catch (error: any) {
-				// eslint-disable-next-line @typescript-eslint/strict-boolean-expressions, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-				assert(error.message.includes("Expected one of:"));
-				// eslint-disable-next-line @typescript-eslint/strict-boolean-expressions, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-				assert(error.message.includes("string"));
-				// eslint-disable-next-line @typescript-eslint/strict-boolean-expressions, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-				assert(error.message.includes("instanceof"));
-			}
+			const invalidType = { _kind: "invalid" } as unknown as TypeFactoryType;
+			assert.throws(
+				() => renderTypeFactoryTypeScript(invalidType, () => ""),
+				validateUsageError(/Expected one of: string, .*instanceof/),
+			);
 		});
 	});
 });

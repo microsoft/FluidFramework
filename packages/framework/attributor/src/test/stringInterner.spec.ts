@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+
 import { MutableStringInterner } from "../stringInterner.js";
 
 describe("MutableStringInterner", () => {
@@ -50,7 +52,7 @@ describe("MutableStringInterner", () => {
 
 		assert.throws(
 			() => interner.getString(0),
-			/No string associated with 0\./,
+			validateUsageError("No string associated with 0."),
 			"error should be thrown",
 		);
 	});

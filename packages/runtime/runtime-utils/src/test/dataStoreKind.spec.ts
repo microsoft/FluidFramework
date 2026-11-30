@@ -11,6 +11,10 @@ import type {
 	IFluidDataStoreFactory,
 	IFluidDataStoreRegistry,
 } from "@fluidframework/runtime-definitions/internal";
+import {
+	getUsageErrorDebugDetail,
+	UsageError,
+} from "@fluidframework/telemetry-utils/internal";
 
 import {
 	dataStoreKindFromFactory,
@@ -64,7 +68,7 @@ describe("fluidContainerFromLegacy", () => {
 						},
 						"service-item-id",
 					),
-				/The legacy container must be attached/,
+				(error: Error) => error instanceof UsageError && error.diagnosticCode === "0xf95",
 			);
 		});
 	}
@@ -97,11 +101,15 @@ describe("dataStoreKindFromFactory", () => {
 		const kind = dataStoreKindFromFactory(makeFactory());
 		await assert.rejects(
 			kind.adapt(Promise.resolve(dataStoreKindFromFactory(makeFactory()))),
-			/Conflicting DataStoreKinds/,
+			(error: Error) =>
+				error instanceof UsageError &&
+				/Conflicting DataStoreKinds/.test(getUsageErrorDebugDetail(error) ?? ""),
 		);
 		await assert.rejects(
 			kind.adapt(Promise.resolve(dataStoreKindFromFactory(makeFactory("other")))),
-			/Mismatched DataStoreKind type/,
+			(error: Error) =>
+				error instanceof UsageError &&
+				/Mismatched DataStoreKind type/.test(getUsageErrorDebugDetail(error) ?? ""),
 		);
 	});
 

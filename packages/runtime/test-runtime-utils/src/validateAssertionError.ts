@@ -58,6 +58,17 @@ export function validateUsageError(expectedErrorMsg: string | RegExp): (error: E
 	return validateError(expectedErrorMsg, UsageError);
 }
 
+/** Get the most detailed available local message for a usage error in a test. @internal */
+export function usageErrorMessageForTest(error: UsageError): string {
+	return (
+		getUsageErrorDebugDetail(error) ??
+		(typeof error.diagnosticCode === "string"
+			? lookupUsageError(error.diagnosticCode)
+			: undefined) ??
+		error.message
+	);
+}
+
 /**
  * {@link validateError} for `TypeError`.
  * @internal

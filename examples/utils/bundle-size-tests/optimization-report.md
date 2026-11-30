@@ -17,6 +17,7 @@ The map grew from 102,226 to 131,933 bytes as compact JSON (28,881 to 37,160 gzi
 No default entry or async asset contained the pilot explanation or the checked catalog sentinel. The throwing path does not import the catalog.
 To reproduce, build changed packages' ESM and run the production webpack analysis described below at each commit.
 `flub generate assertTags --all --requireTagged` passed with the installed tool. All five bundle tests and the focused telemetry privacy and SharedTree object-forest tests passed; the full workspace test suite was not run.
+After migrating tests that matched raw error messages to check decoded explanations or local debug details, the full SharedTree ESM suite passed (13,585 passing, 352 pending), as did all nine production-emulation smoke tests.
 
 ## Follow-up: prioritize bundles, not package directories
 

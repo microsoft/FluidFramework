@@ -1238,10 +1238,13 @@ describe("Host and Guest correctness", () => {
 		assert.equal(guest.error, undefined);
 		assert.equal(root.getShardSyncToken(), undefined);
 		assert.doesNotThrow(() => guest.dispose());
-		assert.throws(() => guestView.root.push("after close"), /disposed|invalid state/i);
+		assert.throws(
+			() => guestView.root.push("after close"),
+			validateUsageError(/disposed|invalid state/i),
+		);
 		assert.throws(
 			() => retainedRoot.push("after close"),
-			/deleted node|disposed|invalid state/i,
+			validateUsageError(/deleted node|disposed|invalid state/i),
 		);
 		main.root.push("host");
 		provider.synchronizeMessages();
@@ -1356,7 +1359,7 @@ describe("Host and Guest correctness", () => {
 			throw new Error("Unexpected Guest message");
 		};
 		assert.doesNotThrow(() => guest.dispose());
-		assert.throws(() => guestView.root, /disposed|invalid state/i);
+		assert.throws(() => guestView.root, validateUsageError(/disposed|invalid state/i));
 		assert.doesNotThrow(() => root.getChildShardSyncToken(token));
 		host.dispose();
 		assert.throws(() => root.getChildShardSyncToken(token), /inactive child/);
@@ -1402,7 +1405,10 @@ describe("Host and Guest correctness", () => {
 		const pending = guest.updateHostPromise ?? assert.fail("Expected a pending Guest change");
 		const rejected = assert.rejects(pending, /disposed before synchronization completed/);
 		guest.dispose();
-		assert.throws(() => guestView.root.push("after close"), /disposed|invalid state/i);
+		assert.throws(
+			() => guestView.root.push("after close"),
+			validateUsageError(/disposed|invalid state/i),
+		);
 		assert.doesNotThrow(() => root.getChildShardSyncToken(token));
 
 		const changeAck = new Promise<void>((resolve) => {
@@ -2700,7 +2706,7 @@ describe("Host and Guest correctness", () => {
 			synchronization.dispose();
 			assert.equal(synchronization.checkout.disposed, true);
 			assert.equal(synchronization.hostCheckout.disposed, true);
-			assert.throws(() => view.root, /disposed|invalid state/i);
+			assert.throws(() => view.root, validateUsageError(/disposed|invalid state/i));
 			root.synchronizeWithShard({ ...finalToken, disposed: true });
 		}
 	});
@@ -2730,12 +2736,12 @@ describe("Host and Guest correctness", () => {
 		const hostView = synchronization.hostCheckout.viewWith(stringArrayConfig);
 		const token = child.getShardSyncToken() ?? assert.fail("Expected a child shard token");
 		synchronization.dispose();
-		assert.throws(() => view.root, /disposed|invalid state/i);
+		assert.throws(() => view.root, validateUsageError(/disposed|invalid state/i));
 		assert.throws(() => child.generateCompressedId(), /disposed/);
 		assert.equal(synchronization.checkout.disposed, true);
 		assert.equal(synchronization.hostCheckout.disposed, true);
-		assert.throws(() => hostView.root, /disposed|invalid state/i);
-		assert.throws(() => view.root, /disposed|invalid state/i);
+		assert.throws(() => hostView.root, validateUsageError(/disposed|invalid state/i));
+		assert.throws(() => view.root, validateUsageError(/disposed|invalid state/i));
 		assert.doesNotThrow(() => synchronization.dispose());
 		root.synchronizeWithShard({ ...token, disposed: true });
 	});

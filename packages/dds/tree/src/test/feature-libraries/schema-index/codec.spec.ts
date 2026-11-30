@@ -7,6 +7,8 @@ import { strict as assert } from "node:assert";
 
 // Allow importing from this specific file which is being tested:
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+
 import {
 	currentVersion,
 	FluidClientVersion,
@@ -155,7 +157,7 @@ describe("SchemaIndex", () => {
 				["test.a", 2],
 			],
 		} satisfies FormatV3;
-		assert.throws(() => codec.decode(encoded), /must be sorted/);
+		assert.throws(() => codec.decode(encoded), validateUsageError(/must be sorted/));
 	});
 
 	it("rejects negative application schema versions", () => {
@@ -180,7 +182,10 @@ describe("SchemaIndex", () => {
 				["test", 2],
 			],
 		} satisfies FormatV3;
-		assert.throws(() => codec.decode(encoded), /must be sorted.*no duplicates/);
+		assert.throws(
+			() => codec.decode(encoded),
+			validateUsageError(/must be sorted.*no duplicates/),
+		);
 	});
 
 	it("rejects unsafe application schema versions", () => {
@@ -191,7 +196,10 @@ describe("SchemaIndex", () => {
 			root: { kind: "x" as FieldKindIdentifier, types: [] },
 			schemaVersion: [["test", Number.MAX_SAFE_INTEGER + 1]],
 		} satisfies FormatV3;
-		assert.throws(() => codec.decode(encoded), /non-negative safe integers/);
+		assert.throws(
+			() => codec.decode(encoded),
+			validateUsageError(/non-negative safe integers/),
+		);
 	});
 
 	it("omits application schema versions in stable formats", () => {
@@ -221,7 +229,7 @@ describe("SchemaIndex", () => {
 					...codecOptions,
 					writeVersionOverrides: versionedCodecOptions.writeVersionOverrides,
 				}),
-			/because it has minVersionForCollab undefined/,
+			validateUsageError(/because it has minVersionForCollab undefined/),
 		);
 	});
 

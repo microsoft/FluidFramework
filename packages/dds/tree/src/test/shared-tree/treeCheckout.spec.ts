@@ -1157,6 +1157,11 @@ describe("sharedTreeView", () => {
 			const expectedError = validateUsageError(
 				/An asynchronous transaction cannot be started while another transaction is already in progress/,
 			);
+			const brokenViewError = (error: Error): true => {
+				validateUsageError("Cannot use the tree after an earlier failure.")(error);
+				assert(error.cause instanceof Error);
+				return expectedError(error.cause);
+			};
 
 			// Synchronous -> Asynchronous
 			assert.throws(
@@ -1164,7 +1169,7 @@ describe("sharedTreeView", () => {
 					view.runTransaction(() => {
 						transactionPromise = view.runTransactionAsync(async () => {});
 					}),
-				expectedError,
+				brokenViewError,
 			);
 
 			await assert.rejects(
@@ -1178,7 +1183,7 @@ describe("sharedTreeView", () => {
 					view.runTransactionAsync(async () => {
 						transactionPromise = view.runTransactionAsync(async () => {});
 					}),
-				expectedError,
+				brokenViewError,
 			);
 
 			await assert.rejects(

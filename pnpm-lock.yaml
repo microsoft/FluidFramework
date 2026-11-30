@@ -8949,6 +8949,9 @@ importers:
       '@fluidframework/eslint-config-fluid':
         specifier: catalog:eslint
         version: 14.0.0(@typescript-eslint/utils@8.66.0)(eslint@9.39.1)(supports-color@10.2.2)(typescript@6.0.3)
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@microsoft/api-extractor':
         specifier: 7.60.1
         version: 7.60.1(patch_hash=35b07498cbf6f9d7f90cc9f43b251b291dad2f30136827bc250139efe01a3f1b)(@types/node@22.19.17)
@@ -9252,6 +9255,9 @@ importers:
       '@fluidframework/odsp-driver-previous':
         specifier: npm:@fluidframework/odsp-driver@3.13.0
         version: '@fluidframework/odsp-driver@3.13.0(supports-color@10.2.2)'
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@microsoft/api-extractor':
         specifier: 7.60.1
         version: 7.60.1(patch_hash=35b07498cbf6f9d7f90cc9f43b251b291dad2f30136827bc250139efe01a3f1b)(@types/node@22.19.17)
@@ -10532,6 +10538,9 @@ importers:
       '@fluidframework/sequence':
         specifier: workspace:~
         version: link:../../dds/sequence
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@microsoft/api-extractor':
         specifier: 7.60.1
         version: 7.60.1(patch_hash=35b07498cbf6f9d7f90cc9f43b251b291dad2f30136827bc250139efe01a3f1b)(@types/node@22.19.17)
@@ -11558,6 +11567,9 @@ importers:
       '@fluidframework/eslint-config-fluid':
         specifier: catalog:eslint
         version: 14.0.0(@typescript-eslint/utils@8.66.0)(eslint@9.39.1)(supports-color@10.2.2)(typescript@6.0.3)
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@microsoft/api-extractor':
         specifier: 7.60.1
         version: 7.60.1(patch_hash=35b07498cbf6f9d7f90cc9f43b251b291dad2f30136827bc250139efe01a3f1b)(@types/node@22.19.17)
@@ -11755,6 +11767,9 @@ importers:
       '@fluidframework/eslint-config-fluid':
         specifier: catalog:eslint
         version: 14.0.0(@typescript-eslint/utils@8.66.0)(eslint@9.39.1)(supports-color@10.2.2)(typescript@6.0.3)
+      '@fluidframework/test-runtime-utils':
+        specifier: workspace:~
+        version: link:../../runtime/test-runtime-utils
       '@microsoft/api-extractor':
         specifier: 7.60.1
         version: 7.60.1(patch_hash=35b07498cbf6f9d7f90cc9f43b251b291dad2f30136827bc250139efe01a3f1b)(@types/node@22.19.17)

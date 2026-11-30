@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+
 import {
 	createIdCompressor,
 	createSessionId,
@@ -322,7 +324,7 @@ describe("independentView", () => {
 					}),
 				);
 				assert.equal(older.compatibility.canUpgrade, false);
-				assert.throws(() => older.upgradeSchema(), /cannot be upgraded/);
+				assert.throws(() => older.upgradeSchema(), validateUsageError(/cannot be upgraded/));
 				assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
 			});
 		}
@@ -393,9 +395,12 @@ describe("independentView", () => {
 			{
 				const view = tree.viewWith(stagedConfig);
 				assert.equal(view.root, 1);
-				assert.throws(() => {
-					view.root = "x";
-				}, /does not conform to schema/);
+				assert.throws(
+					() => {
+						view.root = "x";
+					},
+					validateUsageError(/does not conform to schema/),
+				);
 				view.dispose();
 
 				const filledSchema = tree.exportSimpleSchema();
