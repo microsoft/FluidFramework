@@ -50,7 +50,8 @@ class CompactStatsPlugin {
 
 const webpackModuleRules = [];
 
-// Azure PR builds stamp package versions (e.g. 3.16.0-435650); the baseline uses 3.16.0.
+// Azure stamps PR versions (e.g. 3.16.0-435650) but not the baseline (3.16.0).
+// Use the same version in both measured bundles so the build number doesn't show up as a size regression.
 const versionToReplace = process.env.SETVERSION_VERSION ?? pkg.version;
 const [newVersion] = versionToReplace.split("-");
 const buildNumber = process.env.BUILD_BUILDNUMBER;
