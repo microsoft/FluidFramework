@@ -25,6 +25,10 @@ Once the PR (head) and baseline artifacts are both available, it compares them u
 
 Only client packages are measured, so PRs that don't affect them (for example, server-only or docs-only changes) won't receive a comment.
 
+The measurement excludes the numeric build suffix that Azure adds to generated client package versions for PR builds.
+For example, build `435650` measures `3.16.0-435650` as `3.16.0`, matching the unstamped baseline.
+This replacement happens only when bundling the size tests; it does not change published packages.
+
 ## Run the bundle analysis locally
 
 After [building the client packages](../Client.md#building-client-code) locally, run `npm run bundle-analysis:collect` at the root of the repo.

@@ -64,28 +64,32 @@ const webpackModuleRules = [];
 // Read the version from an environment variable, if set. The version in the package.json file will be used otherwise.
 const verString = process.env.SETVERSION_VERSION ?? pkg.version;
 
-// If the version is a Fluid internal version, then we want to replace the version string in the bundled code. Otherwise
-// we leave the versions as-is.
+// PR builds stamp ordinary release versions with the Azure build number, unlike baseline builds.
+const stampedVersion = /^(\d+\.\d+\.\d+)-(\d+)$/.exec(verString);
+let bundleVersion;
 if (isInternalVersionScheme(verString, true, true)) {
 	const [publicVer, { major, minor, patch }] = fromInternalScheme(verString, true, true);
-	const versionToReplace = new RegExp(verString, "g");
 	const internalVersionNoPrerelease = [major, minor, patch].join(".");
-	const newVersion = toInternalScheme(publicVer, internalVersionNoPrerelease).version;
+	bundleVersion = toInternalScheme(publicVer, internalVersionNoPrerelease).version;
+} else if (stampedVersion && stampedVersion[2] === process.env.BUILD_BUILDNUMBER) {
+	bundleVersion = stampedVersion[1];
+}
 
-	// This rule replaces the version string in the bundled code.
+if (bundleVersion !== undefined && bundleVersion !== verString) {
 	webpackModuleRules.push({
 		test: /packageVersion\.js$/,
+		exclude: /node_modules/,
 		loader: "string-replace-loader",
 		options: {
-			search: versionToReplace,
-			replace: newVersion,
+			search: JSON.stringify(verString),
+			replace: JSON.stringify(bundleVersion),
 			// If true, webpack will fail if the search string is not found in the file. Since we have some files that
 			// don't have the version numbers, we need to set this to false.
 			strict: false,
 		},
 	});
 	console.warn(
-		`The version string '${verString}' is a Fluid internal version string. The version string in the bundled code will be replaced with '${newVersion}'.`,
+		`Measuring generated package versions as '${bundleVersion}' instead of '${verString}'.`,
 	);
 }
 
