@@ -268,6 +268,7 @@ describe("SchematizingSimpleTreeView", () => {
 	describe("schema version composition", () => {
 		for (const requested of [1, 2, 3]) {
 			it(`requires another version increase to restore a version-ordered field kind: ${requested}`, () => {
+				// Both field kinds accept this string, so only version ordering should prevent restoring the old kind.
 				const value = "00000000-0000-4000-8000-000000000001";
 				const checkout = checkoutWithContent({
 					schema: toInitialSchema(schema.string, undefined, new Map([["schemaVersion", 1]])),
@@ -335,6 +336,7 @@ describe("SchematizingSimpleTreeView", () => {
 		}
 
 		it("synchronizes composed versions without submitting repeated rollback upgrades", () => {
+			// Exercise schema-version encoding over operations, not just local checkout state.
 			const provider = new TestTreeProviderLite(
 				2,
 				SharedTreeTestFactory.build(() => {}, undefined, {
@@ -351,6 +353,8 @@ describe("SchematizingSimpleTreeView", () => {
 			);
 			current.initialize(1);
 			provider.synchronizeMessages();
+			// The rollback enables strings while lowering A, omitting B, and adding C.
+			// Its additive change must synchronize together with the retained and newly added versions.
 			const rollback = rollbackTree.viewWith(
 				new TreeViewConfigurationAlpha({
 					schema: schema.optional([schema.number, schema.string]),
@@ -369,6 +373,7 @@ describe("SchematizingSimpleTreeView", () => {
 			assert.deepEqual(asAlpha(rollback).schemaVersion.stored, expected);
 			assert.equal(current.root, 1);
 			assert.equal(rollback.root, 1);
+			// Neither client should submit operations just to reconcile configured and retained versions.
 			const sequenceNumber = provider.sequenceNumber;
 			rollback.upgradeSchema();
 			current.upgradeSchema();
@@ -426,6 +431,7 @@ describe("SchematizingSimpleTreeView", () => {
 					["feature", 0],
 				]),
 			},
+			// Include absent and empty maps: composition must preserve their distinction.
 			{
 				name: "unversioned schemas",
 				stored: undefined,
@@ -460,6 +466,8 @@ describe("SchematizingSimpleTreeView", () => {
 
 		for (const { name, stored, requested, expected } of versionCases) {
 			it(`composes additive upgrades after ${name}`, () => {
+				// Strings are already enabled. The rollback stages strings again but also makes the root optional.
+				// This real additive upgrade must keep the existing string and compose versions in every case.
 				const storedConfig = new TreeViewConfigurationAlpha({
 					schema: [schema.number, schema.string],
 					schemaIdentity: identifySchema({ schemaVersion: stored }),
@@ -491,6 +499,7 @@ describe("SchematizingSimpleTreeView", () => {
 				assert.equal(changes, 1);
 				view.dispose();
 
+				// A later additive upgrade can enable booleans without increasing versions or losing retained strings.
 				const next = new SchematizingSimpleTreeView(
 					checkout,
 					new TreeViewConfigurationAlpha({
@@ -513,6 +522,8 @@ describe("SchematizingSimpleTreeView", () => {
 				unsubscribe();
 				next.dispose();
 
+				// Reusing the rollback configuration for a new document must not inherit another document's history.
+				// Only its configured versions and unstaged number type are initialized.
 				const fresh = getView(rollbackConfig);
 				fresh.initialize(1);
 				assert.deepEqual(fresh.schemaVersion.stored, rollbackConfig.schemaVersion);

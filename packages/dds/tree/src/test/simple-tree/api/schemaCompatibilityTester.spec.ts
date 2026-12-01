@@ -516,7 +516,7 @@ describe("isSchemaUpgradeAllowed", () => {
 			});
 		}
 
-		it("does not borrow composed versions to authorize a non-monotonic change", () => {
+		it("rejects a field-kind change when configured versions decrease one identifier despite increasing another", () => {
 			const stored = toUpgradeSchema(
 				factory.string,
 				undefined,
@@ -534,6 +534,7 @@ describe("isSchemaUpgradeAllowed", () => {
 				stored,
 				StagedSchemaUpgradePolicy.restrictive,
 			);
+			// Composition raises B and retains A, but the original configuration still decreases A.
 			assert.deepEqual(
 				candidate.schemaVersion,
 				new Map([
@@ -541,6 +542,7 @@ describe("isSchemaUpgradeAllowed", () => {
 					["B", 2],
 				]),
 			);
+			assert.equal(getSchemaIncompatibilityDetails(view, candidate), undefined);
 			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), false);
 			assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, false);
 		});
@@ -553,6 +555,8 @@ describe("isSchemaUpgradeAllowed", () => {
 				schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 2 } }),
 			});
 			const candidate = toUpgradeSchema(factory.identifier, undefined, versions);
+			// The view can use this candidate, but its unchanged stored version would not prevent a reverse upgrade.
+			assert.equal(getSchemaIncompatibilityDetails(view, candidate), undefined);
 			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), false);
 		});
 

@@ -286,6 +286,7 @@ describe("independentView", () => {
 				initial.initialize(1);
 				initial.dispose();
 
+				// Metadata alone must not make equal-version clients repeatedly overwrite each other's schema.
 				for (const schema of [b, a, b]) {
 					const view = tree.viewWith(
 						new TreeViewConfigurationAlpha({
@@ -302,6 +303,7 @@ describe("independentView", () => {
 					view.dispose();
 				}
 
+				// Advancing the version permits one metadata update even though allowed content is unchanged.
 				const advanced = tree.viewWith(
 					new TreeViewConfigurationAlpha({
 						schema: b,
@@ -317,6 +319,7 @@ describe("independentView", () => {
 				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
 				advanced.dispose();
 
+				// The older configuration retains the newer metadata and version instead of undoing that update.
 				const older = tree.viewWith(
 					new TreeViewConfigurationAlpha({
 						schema: a,
@@ -334,6 +337,7 @@ describe("independentView", () => {
 		}
 
 		it("allows metadata changes alongside an additive schema upgrade without increasing versions", () => {
+			// Unlike a metadata-only update, adding strings changes allowed content and can carry new metadata.
 			const factory = new SchemaFactoryAlpha("additive-metadata-upgrade");
 			const a = factory.required(factory.number, { persistedMetadata: { app: "A" } });
 			const b = factory.required([factory.number, factory.string], {

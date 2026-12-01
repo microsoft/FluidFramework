@@ -59,6 +59,7 @@ const nodeFileSystem = {
 
 describe("snapshotCompatibilityChecker", () => {
 	it("allows rollback upgrades without composing versions into configuration snapshots", () => {
+		// Both releases allow the same content; only their configured version maps differ.
 		const document = new TreeViewConfigurationAlpha({
 			schema: SchemaFactory.number,
 			schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
@@ -70,6 +71,8 @@ describe("snapshotCompatibilityChecker", () => {
 		const snapshot = exportCompatibilitySchemaSnapshot(document);
 		const parsed = importCompatibilitySchemaSnapshot(snapshot);
 		const result = getCompatibility(rollback, parsed);
+		// Check both deployment orders: rollback after the newer release and the newer release after rollback.
+		// Versions differ, but each view can read and upgrade documents initialized by the other.
 		for (const direction of [
 			result.currentViewOfSnapshotDocument,
 			result.snapshotViewOfCurrentDocument,
@@ -80,6 +83,7 @@ describe("snapshotCompatibilityChecker", () => {
 		}
 		assert.equal(result.identicalCompatibility, false);
 		assert.equal(checkCompatibility(document, rollback).canUpgrade, true);
+		// Compatibility checks must not rewrite either configuration's snapshot with document-specific composed versions.
 		assert.deepEqual(exportCompatibilitySchemaSnapshot(document), snapshot);
 		assert.deepEqual(
 			importCompatibilitySchemaSnapshot(exportCompatibilitySchemaSnapshot(rollback))
@@ -88,7 +92,8 @@ describe("snapshotCompatibilityChecker", () => {
 		);
 	});
 
-	it("rejects stale non-monotonic upgrades when comparing versioned snapshots", () => {
+	it("rejects a string-to-identifier upgrade when snapshot versions decrease one identifier", () => {
+		// Changing the field kind preserves string content but needs an authorized version increase.
 		const factory = new SchemaFactory("snapshotNonMonotonic");
 		const document = new TreeViewConfigurationAlpha({
 			schema: SchemaFactory.string,
@@ -101,10 +106,11 @@ describe("snapshotCompatibilityChecker", () => {
 		const parsed = importCompatibilitySchemaSnapshot(
 			exportCompatibilitySchemaSnapshot(document),
 		);
-		assert.equal(
-			getCompatibility(stale, parsed).currentViewOfSnapshotDocument.canUpgrade,
-			false,
-		);
+		// Raising B cannot authorize the change while A decreases, even though composition would retain A: 2.
+		// The identifier view needs this field-kind upgrade before it can open the document.
+		const compatibility = getCompatibility(stale, parsed).currentViewOfSnapshotDocument;
+		assert.equal(compatibility.canView, false);
+		assert.equal(compatibility.canUpgrade, false);
 		assert.equal(checkCompatibility(document, stale).canUpgrade, false);
 	});
 
