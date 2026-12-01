@@ -15,7 +15,6 @@ import {
 	type Excerpt,
 	ExcerptTokenKind,
 	type HeritageType,
-	type IResolveDeclarationReferenceResult,
 	type TypeParameter,
 	ApiPropertyItem,
 	ApiVariable,
@@ -45,6 +44,7 @@ import {
 	type ApiFunctionLike,
 	injectSeparator,
 	getFileSafeNameForApiItem,
+	getDocumentComment,
 	getSeeBlocks,
 	getThrowsBlocks,
 	getDeprecatedBlock,
@@ -59,7 +59,11 @@ import {
 	HierarchyKind,
 	type ApiItemTransformationConfiguration,
 } from "../configuration/index.js";
-import { doesItemKindRequireOwnDocument, getLinkForApiItem } from "../utilities/index.js";
+import {
+	doesItemRequireOwnDocument,
+	getLinkForApiItem,
+	shouldItemBeIncluded,
+} from "../utilities/index.js";
 
 import {
 	createParametersSummaryTable,
@@ -387,20 +391,18 @@ export function createTypeParametersSection(
 }
 
 /**
- * Renders a doc paragraph for the provided TSDoc excerpt.
- *
- * @remarks This function is a helper to parse TSDoc excerpt token syntax into documentation with the appropriate links.
- * It will generate links to any API members that are a part of the same API suite (model). Other token contents
- * will be rendered as plain text.
+ * Renders excerpt tokens as text, linking references that resolve in the API model.
  *
  * @param excerpt - The TSDoc excerpt to render.
  * @param config - See {@link ApiItemTransformationConfiguration}.
+ * @param onlyLinkDocumentedItems - If true, render excluded targets as text unless they have an explicit URI base.
  *
  * @returns The rendered contents, if any.
  */
 export function createExcerptSpanWithHyperlinks(
 	excerpt: Excerpt,
 	config: ApiItemTransformationConfiguration,
+	onlyLinkDocumentedItems = false,
 ): PhrasingContent[] {
 	if (excerpt.isEmpty) {
 		return [];
@@ -408,33 +410,28 @@ export function createExcerptSpanWithHyperlinks(
 
 	const content: PhrasingContent[] = [];
 	for (const token of excerpt.spannedTokens) {
-		// Markdown doesn't provide a standardized syntax for hyperlinks inside code spans, so we will render
-		// the type expression as DocPlainText.  Instead of creating multiple DocParagraphs, we can simply
-		// discard any newlines and let the renderer do normal word-wrapping.
+		// Keep multiline excerpts in a single span so the renderer can wrap the text around links.
 		const unwrappedTokenText: string = token.text.replace(/[\n\r]+/g, " ");
 
-		let wroteHyperlink = false;
-
-		// If it's hyperlink-able, then append a DocLinkTag
 		if (token.kind === ExcerptTokenKind.Reference && token.canonicalReference) {
-			const apiItemResult: IResolveDeclarationReferenceResult =
-				config.apiModel.resolveDeclarationReference(token.canonicalReference, undefined);
+			const { resolvedApiItem } = config.apiModel.resolveDeclarationReference(
+				token.canonicalReference,
+				undefined,
+			);
 
-			if (apiItemResult.resolvedApiItem) {
-				content.push(
-					getLinkForApiItem(apiItemResult.resolvedApiItem, config, unwrappedTokenText),
-				);
-				wroteHyperlink = true;
+			// A URI override can point to documentation published outside this suite.
+			if (
+				resolvedApiItem !== undefined &&
+				(!onlyLinkDocumentedItems ||
+					shouldItemBeIncluded(resolvedApiItem, config) ||
+					config.getUriBaseOverrideForItem(resolvedApiItem) !== undefined)
+			) {
+				content.push(getLinkForApiItem(resolvedApiItem, config, unwrappedTokenText));
+				continue;
 			}
 		}
 
-		// If the token was not one from which we generated hyperlink text, write as plain text instead
-		if (!wroteHyperlink) {
-			content.push({
-				type: "text",
-				value: unwrappedTokenText,
-			});
-		}
+		content.push({ type: "text", value: unwrappedTokenText });
 	}
 
 	return content;
@@ -532,12 +529,9 @@ export function createSummarySection(
 	apiItem: ApiItem,
 	config: ApiItemTransformationConfiguration,
 ): Section | undefined {
-	if (apiItem instanceof ApiDocumentedItem && apiItem.tsdocComment !== undefined) {
-		const sectionContents = transformTsdoc(
-			apiItem.tsdocComment.summarySection,
-			apiItem,
-			config,
-		);
+	const comment = getDocumentComment(apiItem);
+	if (comment !== undefined) {
+		const sectionContents = transformTsdoc(comment.summarySection, apiItem, config);
 		return sectionContents.length === 0
 			? undefined
 			: {
@@ -1072,7 +1066,7 @@ export function createReturnsSection(
 }
 
 /**
- * Represents a series API child items for which documentation sections will be generated.
+ * Describes a named group of child items, such as the methods of a class or interface.
  */
 export interface ChildSectionProperties {
 	/**
@@ -1081,26 +1075,24 @@ export interface ChildSectionProperties {
 	readonly heading: SectionHeading;
 
 	/**
-	 * The API item kind of all child items.
+	 * The representative kind for the group.
+	 * @remarks For example, a property group can contain property signatures.
 	 */
 	readonly itemKind: ValidApiItemKind;
 
 	/**
-	 * The child items to be rendered.
-	 *
-	 * @remarks Every item's `kind` must be `itemKind`.
+	 * The child items in display order.
 	 */
 	readonly items: readonly ApiItem[];
 }
 
 /**
- * Renders a section describing child items of some API item, grouped by `kind`.
+ * Renders each group's inline child details under its heading.
  *
  * @remarks Displayed as a series of subsequent sub-sections.
  *
- * Note: Rendering here will skip any items intended to be rendered to their own documents
- * (see {@link DocumentBoundaries}).
- * The assumption is that this is used to render child contents to the same document as the parent.
+ * The hierarchy setting for the child's own kind determines whether it appears here or in its own document.
+ * For example, an interface event uses the `PropertySignature` setting even though its heading is "Event Details".
  *
  * @param childItems - The child sections to be rendered.
  * @param config - See {@link ApiItemTransformationConfiguration}.
@@ -1115,23 +1107,15 @@ export function createChildDetailsSection(
 ): Section[] | undefined {
 	const sections: Section[] = [];
 
-	for (const childItem of childItems) {
-		// Only render contents for a section if the item kind is one that gets rendered to its parent's document
-		// (i.e. it does not get rendered to its own document).
-		// Also only render the section if it actually has contents to render (to avoid empty headings).
-		if (
-			!doesItemKindRequireOwnDocument(childItem.itemKind, config.hierarchy) &&
-			childItem.items.length > 0
-		) {
-			const childContents: SectionContent[] = [];
-			for (const item of childItem.items) {
-				childContents.push(...createChildContent(item));
-			}
-
+	for (const { heading, items } of childItems) {
+		const inlineItems = items.filter(
+			(item) => !doesItemRequireOwnDocument(item, config.hierarchy),
+		);
+		if (inlineItems.length > 0) {
 			sections.push({
 				type: "section",
-				children: childContents,
-				heading: childItem.heading,
+				children: inlineItems.flatMap((item) => createChildContent(item)),
+				heading,
 			});
 		}
 	}

@@ -3,6 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import { strict as assert } from "node:assert";
 import type { SessionId } from "@fluidframework/id-compressor";
 
 import {
@@ -17,8 +18,9 @@ import {
 	type NormalizedUpPath,
 	type RevisionTag,
 	type TaggedChange,
+	areEqualChangeAtomIds,
 	makeAnonChange,
-	offsetChangeAtomId,
+	rebaseChangeOverChanges,
 	revisionMetadataSourceFromInfo,
 	tagChange,
 	tagRollbackInverse,
@@ -58,6 +60,10 @@ import type {
 	NodeId,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../feature-libraries/modular-schema/modularChangeTypes.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { optionalFieldEditor } from "../../feature-libraries/optional-field/optionalField.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import type { OptionalChangeset } from "../../feature-libraries/optional-field/optionalFieldChangeTypes.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import type { Changeset } from "../../feature-libraries/sequence-field/types.js";
 import { FluidClientVersion, FormatValidatorBasic } from "../../index.js";
@@ -1744,6 +1750,113 @@ describe("ModularChangeFamily integration", () => {
 			assertEqual(composed, expected);
 		});
 
+		// AB#89060: This test is related to the issue described in the TODO in optionalField.ts.
+		// This test demonstrates an issue with the current composition behavior:
+		// This test succeeds so long as the current composition behavior is unchanged.
+		// This test will fail if the composition behavior is fixed. It may also fail for other reasons.
+		// See the TODO in src/feature-libraries/optional-field/optionalField.ts referencing this test.
+		it("Repro issue: clear node from optional field ○ rename node", () => {
+			const graveId1: ChangeAtomId = {
+				revision: tag1,
+				localId: brand(1),
+			};
+			const clearA = tagChange(
+				Change.build(
+					{
+						family,
+						maxId: graveId1.localId,
+						revisions: [{ revision: tag1 }],
+					},
+					Change.field(fieldA, optionalIdentifier, optionalFieldEditor.clear(false, graveId1)),
+				),
+				tag1,
+			);
+
+			const graveId2: ChangeAtomId = { revision: tag2, localId: brand(2) };
+			const rename = tagChange(
+				Change.build({
+					family,
+					maxId: graveId2.localId,
+					revisions: [{ revision: tag2 }],
+					renames: [
+						{
+							oldId: graveId1,
+							newId: graveId2,
+							count: 1,
+							detachLocation: undefined,
+						},
+					],
+				}),
+				tag2,
+			);
+
+			const graveIdForNodeInDestinationCellOfMoveAC: ChangeAtomId = {
+				revision: tag3,
+				localId: brand(0),
+			};
+			const moveIdOfMoveAC: ChangeAtomId = { revision: tag3, localId: brand(3) };
+			const moveAC = tagChange(
+				Change.build(
+					{
+						family,
+						maxId: moveIdOfMoveAC.localId,
+						revisions: [{ revision: tag3 }],
+					},
+					Change.field(fieldA, optionalIdentifier, optionalFieldEditor.detach(moveIdOfMoveAC)),
+					Change.field(
+						fieldC,
+						optionalIdentifier,
+						optionalFieldEditor.set(true, {
+							detach: graveIdForNodeInDestinationCellOfMoveAC,
+							fill: moveIdOfMoveAC,
+						}),
+					),
+				),
+				tag3,
+			);
+
+			// Act
+			const composed = family.compose([clearA, rename]);
+
+			// Verify
+			const metadata = revisionMetadataSourceFromInfo([
+				{ revision: tag3 },
+				{ revision: tag1 },
+				{ revision: tag2 },
+			]);
+
+			// Check that the current composition behavior can produce an invalid changeset
+			const rebaseOfComposition = family.rebase(makeAnonChange(composed), moveAC, metadata);
+			const { valueReplace } = rebaseOfComposition.fieldChanges.get(fieldA)
+				?.change as OptionalChangeset;
+			assert.ok(
+				valueReplace &&
+					// Field A is still being cleared to detach the root that is then renamed
+					areEqualChangeAtomIds(valueReplace.dst, graveId1) &&
+					// But field A is now empty
+					valueReplace.isEmpty &&
+					// So this rename is invalid
+					areEqualChangeAtomIds(
+						rebaseOfComposition.rootNodes.oldToNewId.entries()[0].start,
+						graveId1,
+					),
+			);
+
+			// Check that the current composition behavior breaks the following group axiom:
+			// (A ○ B) ↷ X <==> (A ↷ X) ○ (B ↷ (A⁻¹ ○ X ○ (A ↷ X)))
+			const rebasedClearA = tagChange(family.rebase(clearA, moveAC, metadata), tag1);
+			const rollbackClearA = tagChange(family.invert(clearA, true, tag4), tag4);
+			const rebasedRename = tagChange(
+				rebaseChangeOverChanges(family, rename, [rollbackClearA, moveAC, rebasedClearA]),
+				tag2,
+			);
+			const compositionOfRebase = family.compose([rebasedClearA, rebasedRename]);
+			assert.throws(
+				() => assertModularChangesetsEqual(rebaseOfComposition, compositionOfRebase),
+				/Objects are not structurally equal/,
+			);
+		});
+
 		it("move and modify with modify", () => {
 			const [changeReceiver, getChanges] = testChangeReceiver(family);
 			const editor = new DefaultEditBuilder(
@@ -2919,6 +3032,79 @@ describe("ModularChangeFamily integration", () => {
 
 			assertEqual(inverse, expected);
 		});
+
+		it("Move and remove", () => {
+			const fieldAId = { nodeId: undefined, field: fieldA };
+			const moveId: ChangeAtomId = { revision: tag1, localId: brand(0) };
+			const removeId: ChangeAtomId = { revision: tag1, localId: brand(1) };
+			const moveAndRemove = Change.build(
+				{
+					family,
+					maxId: 2,
+					renames: [{ oldId: moveId, newId: removeId, count: 1, detachLocation: undefined }],
+					revisions: [{ revision: tag1 }],
+				},
+				Change.field(fieldA, sequenceIdentifier, [
+					MarkMaker.detach(1, moveId),
+					MarkMaker.rename(1, { revision: tag1, localId: brand(2) }, removeId),
+				]),
+			);
+
+			const inverse = family.invert(tagChange(moveAndRemove, tag1), false, tag2);
+
+			const reviveId: ChangeAtomId = { revision: tag2, localId: brand(0) };
+			const expected = Change.build(
+				{
+					family,
+					maxId: 2,
+					renames: [{ oldId: removeId, newId: reviveId, count: 1, detachLocation: fieldAId }],
+					revisions: [{ revision: tag2 }],
+				},
+				Change.field(fieldA, sequenceIdentifier, [
+					MarkMaker.attach(1, reviveId, { cellId: moveId }),
+					MarkMaker.rename(1, removeId, reviveId),
+				]),
+			);
+
+			assertEqual(inverse, expected);
+		});
+
+		it("Root rename", () => {
+			const fieldAId = { nodeId: undefined, field: fieldA };
+			const oldId: ChangeAtomId = { revision: tag1, localId: brand(0) };
+			const removeId: ChangeAtomId = { revision: tag1, localId: brand(1) };
+			const renameInSequence = Change.build(
+				{
+					family,
+					maxId: 2,
+					renames: [
+						{
+							oldId,
+							newId: removeId,
+							count: 1,
+							detachLocation: fieldAId,
+						},
+					],
+					revisions: [{ revision: tag1 }],
+				},
+				Change.field(fieldA, sequenceIdentifier, [MarkMaker.rename(1, oldId, removeId)]),
+			);
+
+			const inverse = family.invert(tagChange(renameInSequence, tag1), false, tag2);
+
+			const expected = Change.build(
+				{
+					family,
+					maxId: 2,
+					revisions: [{ revision: tag2 }],
+				},
+				Change.field(fieldA, sequenceIdentifier, [
+					MarkMaker.tomb(removeId.revision, removeId.localId),
+				]),
+			);
+
+			assertEqual(inverse, expected);
+		});
 	});
 
 	describe("toDelta", () => {
@@ -2991,53 +3177,6 @@ describe("ModularChangeFamily integration", () => {
 		const fieldAPath = { parent: rootPath, field: fieldA };
 		const fieldAId = { nodeId: undefined, field: fieldA };
 		const revisions = [{ revision: tag1 }];
-
-		describe("Can encode node restoration", () => {
-			for (const version of family.codecs.getSupportedFormats()) {
-				const codecForVersion = family.codecs.resolve(version);
-				for (const renameOffset of [0, 1, 3]) {
-					it(`version ${version}, rename at offset ${renameOffset}`, () => {
-						const graveIDs: ChangeAtomId = { revision: tag2, localId: brand(1) };
-						const oldRootId = offsetChangeAtomId(graveIDs, renameOffset);
-						const newRootId: ChangeAtomId = { revision: tag1, localId: brand(1) };
-						const destinationCell: ChangeAtomId = { revision: tag3, localId: brand(1) };
-						const marks: Changeset = [
-							{ count: 4, cellId: graveIDs },
-							MarkMaker.attach(1, destinationCell, {
-								id: newRootId.localId,
-								revision: newRootId.revision,
-							}),
-						];
-						const change = Change.build(
-							{
-								family,
-								maxId: 4,
-								revisions,
-								renames: [
-									{
-										oldId: oldRootId,
-										newId: newRootId,
-										count: 1,
-										detachLocation: fieldAId,
-									},
-								],
-							},
-							Change.field(fieldA, sequenceIdentifier, marks),
-						);
-
-						// Act
-						const encoded = codecForVersion.encode(change, context);
-						const decoded = codecForVersion.decode(encoded, context);
-
-						// Verify
-						validateChangeset(decoded, family.fieldKinds);
-						const decodedDelta = intoDelta(makeAnonChange(decoded), family.fieldKinds);
-						const expectedDelta = intoDelta(makeAnonChange(change), family.fieldKinds);
-						assertDeltaEqual(decodedDelta, expectedDelta);
-					});
-				}
-			}
-		});
 
 		const revive = Change.build(
 			{
@@ -3277,6 +3416,11 @@ describe("ModularChangeFamily integration", () => {
 			revisionMetadataSourceFromInfo([{ revision: tag0 }, { revision: tag1 }]),
 		);
 
+		const reviveAndReturn = tagChangeInline(
+			family.invert(makeAnonChange(moveAndRemove), false, tag2),
+			tag1,
+		).change;
+
 		const encodingTestData: EncodingTestData<
 			ModularChangeset,
 			EncodedModularChangesetV1,
@@ -3297,6 +3441,7 @@ describe("ModularChangeFamily integration", () => {
 				["edit detached (optional field)", editDetachedInOptional, context],
 				["rename in optional field", renameInOptional, context],
 				["rename in sequence field", renameInSequence, context],
+				["revive and return", reviveAndReturn, context],
 			],
 		};
 
