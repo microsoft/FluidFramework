@@ -332,6 +332,9 @@ export class SchematizingSimpleTreeView<
 		};
 	}
 
+	// Opt out of `@breakingClass` during validation so the caller can retry on the same view.
+	// `runSchemaEdit` still breaks the checkout if initialization fails during the edit.
+	@throwIfBroken
 	public initialize(content: InsertableField<TRootSchema>): void {
 		this.ensureUndisposed();
 
@@ -346,44 +349,45 @@ export class SchematizingSimpleTreeView<
 			this.viewSchema.schemaVersion,
 		);
 		const schemaHash = this.computeSchemaHash(schema);
-		this.runSchemaEdit(() => {
-			// This has to be the contextless version, since when "initialize" is called (right after this),
-			// it will do a schema change which would dispose of the current context (see inside `update`).
-			// Thus using the current context (if any) would hydrate nodes then
-			// immediately dispose them instead of having them actually be useable after initialize.
-			// For this to work,
-			// the hydration must be deferred until after the content is inserted into the tree and the final schema change is done (for required roots),
-			// but before any user event could could run.
-			const mapTree = prepareForInsertionContextless(
-				content as InsertableContent | undefined,
-				this.rootFieldSchema,
-				{
-					schema,
-					policy: defaultSchemaPolicy,
-				},
-				this,
-				schema.rootFieldSchema,
-				(batches, doHydration) => {
-					assert(
-						this.pendingHydration === undefined,
-						0xc74 /* pendingHydration already set */,
-					);
-					this.pendingHydration = () => {
-						assert(
-							batches.length <= 1,
-							0xc75 /* initialize should at most one hydration batch */,
-						);
-						for (const batch of batches) {
-							doHydration(batch, {
-								parent: undefined,
-								parentField: rootFieldKey,
-								parentIndex: 0,
-							});
-						}
-					};
-				},
-			);
 
+		// Initial schema edits replace the context. Prepare content without it, and hydrate nodes
+		// only after the final schema is installed, before exposing the root to event listeners.
+		let hydrate: (() => void) | undefined;
+		const mapTree = prepareForInsertionContextless(
+			content as InsertableContent | undefined,
+			this.rootFieldSchema,
+			{
+				schema,
+				policy: defaultSchemaPolicy,
+			},
+			this,
+			schema.rootFieldSchema,
+			(batches, doHydration) => {
+				hydrate = () => {
+					assert(
+						batches.length <= 1,
+						0xc75 /* initialize should at most one hydration batch */,
+					);
+					for (const batch of batches) {
+						doHydration(batch, {
+							parent: undefined,
+							parentField: rootFieldKey,
+							parentIndex: 0,
+						});
+					}
+				};
+			},
+		);
+
+		// Reading initial content can run application getters. Recheck before entering the
+		// breaking edit scope in case the checkout observed an initialization during preparation.
+		if (!canInitialize(this.checkout)) {
+			throw new UsageError("Tree cannot be initialized more than once.");
+		}
+
+		this.runSchemaEdit(() => {
+			assert(this.pendingHydration === undefined, 0xc74 /* pendingHydration already set */);
+			this.pendingHydration = hydrate;
 			this.runTransaction(() => {
 				initialize(
 					this.checkout,
@@ -431,13 +435,14 @@ export class SchematizingSimpleTreeView<
 				}),
 			);
 		}
+		// Skip an equivalent upgrade only if the current view is already usable.
 		if (
+			this.compatibility.canView &&
 			isAdditiveSchemaUpgrade &&
 			allowsRepoSuperset(defaultSchemaPolicy, newSchema, storedSchema) &&
 			compareSchemaVersions(storedSchema.schemaVersion, newSchema.schemaVersion) ===
 				SchemaVersionComparison.Equal
 		) {
-			// No-op
 			return;
 		}
 
@@ -681,6 +686,9 @@ export class SchematizingSimpleTreeView<
 	}
 
 	public dispose(): void {
+		if (this.disposed) {
+			return;
+		}
 		this.disposed = true;
 		this.checkout.disposeLocations();
 		this.disposeFlexView();

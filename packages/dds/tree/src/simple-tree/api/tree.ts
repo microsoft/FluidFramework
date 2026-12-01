@@ -918,6 +918,9 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 	 * @remarks
 	 * Only valid to call when this view's {@link SchemaCompatibilityStatus.canInitialize} is true.
 	 *
+	 * If the initial content fails schema validation, you can retry on the same view with valid content.
+	 * Calling this method on an already initialized tree throws without changing the tree or invalidating the view.
+	 *
 	 * When using {@link TreeViewConfigurationAlpha} with a {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy},
 	 * staged schema upgrades matching the configured policy are included in the initial stored schema.
 	 *
@@ -988,6 +991,11 @@ export type SchemaDiscrepancyFieldLocation =
  * The text can change between releases.
  * To handle an incompatibility programmatically, check `mismatch` and its associated fields instead of parsing the explanation.
  * The explanation describes the failed requirement, but cannot determine which fix is appropriate for your application.
+ *
+ * Stored schemas represent arrays as objects with a single sequence field at the empty stored key.
+ * The explanation identifies this array structure and describes that field as array elements.
+ * Other stored object structures are not identified as arrays.
+ * If an upgrade between an array and an object would remove a field, the explanation describes what the proposed schema can no longer represent.
  *
  * @beta
  */
@@ -1601,6 +1609,9 @@ export interface TreeViewAlpha<
 	 *
 	 * @remarks
 	 * Only valid to call when this view's {@link SchemaCompatibilityStatus.canInitialize} is true.
+	 *
+	 * If the initial content fails schema validation, you can retry on the same view with valid content.
+	 * Calling this method on an already initialized tree throws without changing the tree or invalidating the view.
 	 *
 	 * Enables staged schema upgrades declared by {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy} when generating the initial stored schema.
 	 *

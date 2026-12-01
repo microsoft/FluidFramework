@@ -3848,7 +3848,7 @@ describe("SharedTree", () => {
 		f.dispose();
 	});
 
-	it("breaks on exceptions", () => {
+	it("breaks when an exception escapes a view edit", () => {
 		const tree = treeTestFactory();
 		const sf = new SchemaFactory("test");
 		const schema = sf.object("myObject", {});
@@ -3856,10 +3856,18 @@ describe("SharedTree", () => {
 		const view = tree.viewWith(config);
 		assert(view instanceof SchematizingSimpleTreeView);
 
-		view.initialize({});
 		assert.equal(view.breaker, tree.kernel.breaker);
-		// Invalid second initialize
-		assert.throws(() => view.initialize({}), validateUsageError(/initialized more than once/));
+
+		// Fail during the edit, after initial content validation has succeeded.
+		const failure = new Error("initial root notification failed");
+		view.events.on("rootChanged", () => {
+			throw failure;
+		});
+		assert.throws(
+			() => view.initialize({}),
+			(error) => error === failure,
+		);
+
 		// Access after exception should throw broken object error
 		assert.throws(() => view.root, validateUsageError(/invalid state by another error/));
 		// Methods should throw
