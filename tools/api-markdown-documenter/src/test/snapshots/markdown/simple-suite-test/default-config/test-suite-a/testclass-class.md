@@ -37,9 +37,10 @@ Here are some remarks about the class
 
 ## Static Methods
 
-| Method | Return Type | Description |
-| - | - | - |
-| [testClassStaticMethod(foo)](/test-suite-a/testclass-class#testclassstaticmethod-method) | string | Test class static method |
+| Method | Inherited From | Return Type | Description |
+| - | - | - | - |
+| [getDefaultLabel()](/test-suite-a/testabstractclass-class#getdefaultlabel-method) | [TestAbstractClass](/test-suite-a/testabstractclass-class) | string | Returns the default label for this class. |
+| [testClassStaticMethod(foo)](/test-suite-a/testclass-class#testclassstaticmethod-method) | | string | Test class static method |
 
 ## Events
 

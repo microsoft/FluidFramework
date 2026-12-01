@@ -4,7 +4,6 @@
  */
 
 import {
-	ApiDocumentedItem,
 	type ApiItem,
 	ApiItemKind,
 	type ApiMethod,
@@ -25,6 +24,7 @@ import {
 	type ApiFunctionLike,
 	type ApiModifier,
 	getDefaultValueBlock,
+	getDocumentComment,
 	getModifiers,
 	injectSeparator,
 } from "../../utilities/index.js";
@@ -65,7 +65,7 @@ export interface MemberTableProperties {
  */
 export interface TableCreationOptions {
 	/**
-	 * The type whose instance members are being summarized, including inherited declarations.
+	 * The type whose members are being summarized, including inherited declarations.
 	 */
 	summaryOwner?: ApiItem;
 
@@ -392,12 +392,13 @@ export function createFunctionLikeSummaryTable(
 		return returnType === undefined ? undefined : createTypeExcerptCell(returnType, config);
 	}
 
+	const methodLabels = getMethodTableLabels(apiItems, config, options?.summaryOwner);
 	return createTableFromItems(apiItems, {
 		columnOptions: [
 			{
 				title: { type: "text", value: nameColumnLabel },
 				columnKind: "required",
-				createCellContent: (item) => createNameCell(item, config, options?.summaryOwner),
+				createCellContent: (item) => createNameCell(item, config, methodLabels.get(item)),
 			},
 			createInheritanceColumn(options?.summaryOwner, config),
 			{
@@ -585,25 +586,87 @@ function createDescriptionCell(
 	apiItem: ApiItem,
 	config: ApiItemTransformationConfiguration,
 ): TableCell | undefined {
-	if (apiItem instanceof ApiDocumentedItem && apiItem.tsdocComment !== undefined) {
-		return createTableCellFromTsdocSection(
-			apiItem.tsdocComment.summarySection,
-			apiItem,
-			config,
-		);
-	}
-
-	return undefined;
+	const comment = getDocumentComment(apiItem);
+	return comment === undefined
+		? undefined
+		: createTableCellFromTsdocSection(comment.summarySection, apiItem, config);
 }
 
 /**
- * Identifies methods eligible to appear in an inherited instance table.
+ * Identifies method declarations and interface method signatures.
  */
-function isInstanceMethod(item: ApiItem): item is ApiMethod | ApiMethodSignature {
-	return (
-		item.kind === ApiItemKind.MethodSignature ||
-		(item.kind === ApiItemKind.Method && !(item as ApiMethod).isStatic)
-	);
+function isMethod(item: ApiItem): item is ApiMethod | ApiMethodSignature {
+	return item.kind === ApiItemKind.MethodSignature || item.kind === ApiItemKind.Method;
+}
+
+/**
+ * Chooses link text for a table that includes inherited methods.
+ *
+ * @remarks
+ * Only visible overloads with identical configured text need an extra label.
+ * The original declarations still supply the link targets, and local methods keep their ordinary link text.
+ *
+ * @param items - The visible function-like declarations in this table.
+ * Static and instance methods are summarized in separate tables, so their labels are compared independently.
+ * @param config - The transformation configuration whose {@link DocumentationSuiteConfiguration.getLinkTextForItem} callback supplies each method's initial label.
+ * @param summaryOwner - The type whose members the table summarizes. Methods declared on another type are inherited here.
+ * Pass `undefined` to leave the configured link text unchanged.
+ */
+function getMethodTableLabels(
+	items: readonly ApiFunctionLike[],
+	config: ApiItemTransformationConfiguration,
+	summaryOwner: ApiItem | undefined,
+): ReadonlyMap<ApiItem, string> {
+	const labels = new Map<ApiItem, string>();
+	if (
+		summaryOwner === undefined ||
+		!items.some((item) => item.parent !== summaryOwner && isMethod(item))
+	) {
+		return labels;
+	}
+
+	const groups = new Map<string, (ApiMethod | ApiMethodSignature)[]>();
+	for (const item of items) {
+		if (!isMethod(item)) {
+			continue;
+		}
+		const text = config.getLinkTextForItem(item);
+		labels.set(item, text);
+
+		// Without the overload index, the reference identifies the same named method across
+		// a merged class and interface, but not a same-named method on an unrelated base.
+		const methodReference = item.canonicalReference.withOverloadIndex(undefined).toString();
+		const key = JSON.stringify([methodReference, text]);
+		const group = groups.get(key);
+		if (group === undefined) {
+			groups.set(key, [item]);
+		} else {
+			group.push(item);
+		}
+	}
+
+	for (const group of groups.values()) {
+		// Keep the configured link text when no other visible overload uses it.
+		if (group.length < 2) {
+			continue;
+		}
+		for (const method of group) {
+			const owner = method.parent;
+
+			// Don't add an overload label unless the method is known to come from another type.
+			if (owner === undefined || owner === summaryOwner) {
+				continue;
+			}
+
+			// Each declaring container numbers its own overloads starting at 1.
+			const sharedIndex = group.some(
+				(other) => other !== method && other.overloadIndex === method.overloadIndex,
+			);
+			const origin = sharedIndex ? ` (${owner.kind} ${owner.displayName})` : "";
+			labels.set(method, `${labels.get(method)} - overload ${method.overloadIndex}${origin}`);
+		}
+	}
+	return labels;
 }
 
 /**
@@ -613,26 +676,13 @@ function isInstanceMethod(item: ApiItem): item is ApiMethod | ApiMethodSignature
  *
  * @param apiItem - The declaration to name and link to.
  * @param config - See {@link ApiItemTransformationConfiguration}.
- * @param summaryOwner - The type whose instance members appear in this table.
- * When provided, inherited overloads are distinguished by number. If omitted, the configured link text is used as-is.
+ * @param text - Optional table-specific link text. Does not change the destination.
  */
 function createNameCell(
 	apiItem: ApiItem,
 	config: ApiItemTransformationConfiguration,
-	summaryOwner?: ApiItem,
+	text?: string,
 ): TableCell {
-	const text =
-		summaryOwner !== undefined &&
-		apiItem.parent !== summaryOwner &&
-		isInstanceMethod(apiItem) &&
-		apiItem
-			.getMergedSiblings()
-			.some(
-				(sibling) =>
-					isInstanceMethod(sibling) && sibling.overloadIndex !== apiItem.overloadIndex,
-			)
-			? `${config.getLinkTextForItem(apiItem)} - overload ${apiItem.overloadIndex}`
-			: undefined;
 	return {
 		type: "tableCell",
 		children: [getLinkForApiItem(apiItem, config, text)],

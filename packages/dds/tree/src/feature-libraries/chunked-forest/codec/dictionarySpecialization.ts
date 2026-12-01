@@ -63,16 +63,17 @@ import type { SpecializationStrategy } from "./schemaBasedEncodeVText.js";
  *
  * - Raw: the data holds the value.
  *
- * - Signature: the values of the pinned leaves of an item, and the types of its child nodes.
+ * - Signature: the pinned values of the leaves of an item, and the types of its child nodes.
  * Items with the same signature use the same shape.
  *
  * - Run: items that are next to each other and use the same shape. The encoder writes one shape index for each run, not for each item.
  *
  * The strategy does not read the batch before the encode.
  * The encoder of each single-type sequence reads the items of its field, and then writes them.
- * It pins a leaf whose value changes at most one time in {@link minAverageRunLength} items on average, such as a format property.
- * It uses a dictionary for a leaf that is not pinned but has few common values, such as a character.
- * All other leaves are raw.
+ * It pins each value of a leaf that saves more bytes than its shapes and runs cost, such as the common values of a format property.
+ * See {@link choosePinnedValues}.
+ * It uses a dictionary for the other values of a leaf if the leaf has few common values, such as a character.
+ * All other values are raw.
  *
  * The strategy does not change the encoder of an incremental field.
  * If a single-type sequence is incremental, its items are not specialized.
@@ -308,9 +309,24 @@ class DictionaryLeafEncoder implements FieldEncoder {
 }
 
 /**
- * How a single-type sequence writes a leaf: "pinToShape", a {@link DictionaryLeafEncoder}, or "raw".
+ * How a single-type sequence writes a leaf.
  */
-type LeafEncoding = "pinToShape" | DictionaryLeafEncoder | "raw";
+interface LeafEncoding {
+	/**
+	 * The pinned values, and the bytes that the pin of each value removes from the data, less its constant leaf shape.
+	 * The specialized shape of an item holds its pinned value as a constant, so the data does not hold it.
+	 */
+	readonly pinned: ReadonlyMap<Value, number>;
+	/**
+	 * How the data holds the values that are not pinned: with a {@link DictionaryLeafEncoder}, or "raw".
+	 */
+	readonly unpinned: DictionaryLeafEncoder | "raw";
+}
+
+/**
+ * The {@link LeafEncoding} of a leaf with no pinned values and no dictionary.
+ */
+const rawLeafEncoding: LeafEncoding = { pinned: new Map(), unpinned: "raw" };
 
 /**
  * The values of one leaf in the nodes of one single-type sequence, and how the sequence writes the leaf.
@@ -321,13 +337,9 @@ class LeafStats {
 	 */
 	public readonly values: Value[] = [];
 	/**
-	 * The number of values that are different from the value before them in {@link LeafStats.values}.
-	 */
-	public changes = 0;
-	/**
 	 * How the single-type sequence writes the leaf. The single-type sequence sets it after it reads all nodes.
 	 */
-	public encoding: LeafEncoding = "raw";
+	public encoding: LeafEncoding = rawLeafEncoding;
 
 	public constructor(public readonly leafType: TreeNodeSchemaIdentifier) {}
 
@@ -335,9 +347,6 @@ class LeafStats {
 	 * Adds the value of the leaf in the next item that has the leaf. Add the items in order.
 	 */
 	public add(value: Value): void {
-		if (this.values.length > 0 && this.values.at(-1) !== value) {
-			this.changes += 1;
-		}
 		this.values.push(value);
 	}
 }
@@ -354,7 +363,15 @@ const maxReadDepth = 3;
  * @remarks
  * The encoder records one token for each tracked field of each node, and the signature of a node uses some of these tokens.
  */
-type Token = Value | TreeNodeSchemaIdentifier;
+type Token = Value | TreeNodeSchemaIdentifier | typeof unpinnedToken;
+
+/**
+ * The {@link Token} in a signature for all values of a leaf that are not pinned.
+ * @remarks
+ * A leaf with pinned values is part of the signature of each item.
+ * Its values that are not pinned share this token, so they do not make different signatures.
+ */
+const unpinnedToken: unique symbol = Symbol("unpinned");
 
 /**
  * The tracked fields of one node type, at one position in the items of a single-type sequence.
@@ -365,6 +382,7 @@ type Token = Value | TreeNodeSchemaIdentifier;
 class PathNode {
 	/**
 	 * A {@link FieldPath} for each tracked field of the type, in field order. Empty at {@link maxReadDepth}.
+	 * Incremental fields are not tracked, because the specialized shape does not change their encoders.
 	 */
 	public readonly fields: readonly FieldPath[];
 
@@ -373,6 +391,7 @@ class PathNode {
 	 * @param depth - The depth of the nodes of this type in the items. The items are at depth 0.
 	 * @param trackedFields - The {@link TrackedField}s of each object node type.
 	 * @param leaves - Receives the {@link LeafStats} of each leaf field of this path node and of its child path nodes.
+	 * @param context - Gives the encoder of the type, which tells which fields are incremental.
 	 */
 	public constructor(
 		type: TreeNodeSchemaIdentifier,
@@ -382,12 +401,24 @@ class PathNode {
 			readonly TrackedField[]
 		>,
 		private readonly leaves: LeafStats[],
+		private readonly context: EncoderContext,
 	) {
 		const fields: FieldPath[] = [];
 		const typeFields = trackedFields.get(type);
 		// At maxReadDepth, the path node reads no fields, so the signature does not go deeper.
 		if (depth < maxReadDepth && typeFields !== undefined) {
-			for (const trackedField of typeFields) {
+			const encoder = context.nodeEncoderFromSchema(type);
+			const incrementalKeys = new Set(
+				encoder instanceof NodeShapeBasedEncoder
+					? encoder.specializedFieldEncoders
+							.filter((field) => field.encoder === incrementalFieldEncoder)
+							.map((field) => field.key)
+					: [],
+			);
+			const nonIncrementalFields = typeFields.filter(
+				(field) => !incrementalKeys.has(field.key),
+			);
+			for (const trackedField of nonIncrementalFields) {
 				if (trackedField.kind === "child") {
 					fields.push({
 						kind: "child",
@@ -434,7 +465,7 @@ class PathNode {
 		const childPath = getOrCreate(
 			field.types,
 			type,
-			() => new PathNode(type, this.depth + 1, this.trackedFields, this.leaves),
+			() => new PathNode(type, this.depth + 1, this.trackedFields, this.leaves, this.context),
 		);
 		childPath.add(cursor, trace);
 	}
@@ -505,11 +536,13 @@ function newTrieNode(): TrieNode {
  * Follows the signature of a node in the trie, and adds the missing trie nodes.
  * @remarks
  * Reads the tokens that {@link PathNode.add} added to `trace` for the node.
- * Follows the tokens of pinned leaves and child types, and skips the tokens of other leaves.
+ * Follows the tokens of child types and of leaves with pinned values, and skips the tokens of other leaves.
+ * A value that is not pinned follows {@link unpinnedToken}.
  * @param pathNode - The path node of the node.
  * @param trieNode - The trie node where the signature of the node starts.
  * @param trace - The tokens of all items.
  * @param reader - The position of the next token in `trace`. The function moves it past the tokens of the node.
+ * @param usePins - If false, the function skips the tokens of all leaves, as if no value is pinned.
  * @returns The trie node where the signature of the node ends.
  */
 function replaySignature(
@@ -517,6 +550,7 @@ function replaySignature(
 	trieNode: TrieNode,
 	trace: readonly Token[],
 	reader: { position: number },
+	usePins = true,
 ): TrieNode {
 	let current = trieNode;
 	for (const field of pathNode.fields) {
@@ -526,13 +560,28 @@ function replaySignature(
 			const type = token as TreeNodeSchemaIdentifier;
 			const childPathNode = field.types.get(type) ?? fail(0xddc /* child type was not read */);
 			const childTrieNode = getOrCreate(current.children, type, newTrieNode);
-			current = replaySignature(childPathNode, childTrieNode, trace, reader);
-		} else if (field.leaf.encoding === "pinToShape") {
-			// Only a pinned leaf is part of the signature. The trie skips the tokens of other leaves.
-			current = getOrCreate(current.children, token, newTrieNode);
+			current = replaySignature(childPathNode, childTrieNode, trace, reader, usePins);
+		} else if (usePins && field.leaf.encoding.pinned.size > 0) {
+			// Only a leaf with pinned values is part of the signature. The trie skips the tokens of other leaves.
+			const key = field.leaf.encoding.pinned.has(token as Value) ? token : unpinnedToken;
+			current = getOrCreate(current.children, key, newTrieNode);
 		}
 	}
 	return current;
+}
+
+/**
+ * Returns the approximate number of bytes that the signatures and runs of the items add.
+ * @param signatures - The signature of each item. Items that are next to each other and have the same signature make one run.
+ */
+function signatureAndRunBytes(signatures: readonly TrieNode[]): number {
+	let runs = 0;
+	for (let index = 0; index < signatures.length; index++) {
+		if (index === 0 || signatures[index] !== signatures[index - 1]) {
+			runs += 1;
+		}
+	}
+	return new Set(signatures).size * signatureBytes + runs * runBytes;
 }
 
 /**
@@ -598,9 +647,9 @@ class SharedEncoders {
 	/**
 	 * Gets the specialized encoder for the node at `cursor`.
 	 * @remarks
-	 * The shape holds each pinned leaf as a constant, and writes each dictionary leaf with its {@link DictionaryLeafEncoder}.
+	 * The shape holds each pinned value as a constant, and writes the other values of a leaf with its {@link DictionaryLeafEncoder}, if it has one.
 	 * It uses the encoder of a child node as the field encoder if the child is specialized or its field allows more than one type.
-	 * It does not change the encoders of incremental fields.
+	 * It does not change the encoders of incremental fields, because `path` does not track them.
 	 * Returns `base` if nothing is specialized.
 	 * Each field that `path` reads must have exactly one node.
 	 * @param base - The encoder of the type of the node.
@@ -622,23 +671,15 @@ class SharedEncoders {
 		// Calls with the same key get the same encoder object, so the shapes table holds one shape for them.
 		let cacheKey = `${this.id(base)}`;
 		for (const field of path.fields) {
-			if (
-				base.specializedFieldEncoders.some(
-					(baseField) =>
-						baseField.key === field.key && baseField.encoder === incrementalFieldEncoder,
-				)
-			) {
-				continue;
-			}
 			cursor.enterField(field.key);
 			cursor.enterNode(0);
 			let override: NodeEncoder | DictionaryLeafEncoder | undefined;
 			if (field.kind === "leaf") {
-				const encoding = field.leaf.encoding;
-				if (encoding === "pinToShape") {
+				const { pinned, unpinned } = field.leaf.encoding;
+				if (pinned.has(cursor.value)) {
 					override = this.constantLeaf(field.leaf.leafType, cursor.value);
-				} else if (encoding !== "raw") {
-					override = encoding;
+				} else if (unpinned !== "raw") {
+					override = unpinned;
 				}
 			} else {
 				const childBase = context.nodeEncoderFromSchema(cursor.type);
@@ -682,18 +723,18 @@ class SharedEncoders {
 }
 
 /**
- * The strategy pins a leaf if its value changes at most one time in this number of items, on average.
+ * The approximate number of bytes that one signature of the items adds to the shapes table.
  * @remarks
- * Each change of a pinned leaf starts a new run, and each value of a pinned leaf adds shapes.
+ * The value is for an item with one pinned value: a specialized shape with one field override, and a nested array shape for its runs.
  */
-const minAverageRunLength = 8;
+const signatureBytes = 45;
 
 /**
- * The strategy pins a leaf only if each of its values is in at least this number of items, on average.
+ * The approximate number of bytes that one run adds to the data.
  * @remarks
- * Each value of a pinned leaf adds about 80 bytes of shapes, and each item saves only the bytes of the value.
+ * A run holds a shape index, and the brackets of an array or the number of items, and commas.
  */
-const minItemsPerPinnedValue = 20;
+const runBytes = 6;
 
 /**
  * The number of bytes that one constant leaf shape adds to the shapes table, without the JSON of its value.
@@ -717,6 +758,13 @@ const maxCountedValues = 1000;
 const minDictionaryCoverage = 0.75;
 
 /**
+ * The approximate number of bytes of the index of the base leaf shape and its comma.
+ * @remarks
+ * In a leaf with a dictionary, a value that is not in the dictionary writes this index before the value.
+ */
+const baseLeafIndexBytes = 2.5;
+
+/**
  * Returns true if a value in `count` items saves more bytes in the data than its constant leaf shape adds to the shapes table.
  * @remarks
  * The costs are for ASCII text. `jsonLength` counts characters, and a character that is not ASCII is more than one byte in UTF-8.
@@ -733,57 +781,131 @@ function savesBytes(count: number, jsonLength: number, indexBytes: number): bool
 }
 
 /**
+ * Chooses the values of a leaf to pin.
+ * @remarks
+ * It pins a value if the bytes that the pin removes from the data are more than the bytes that the pin adds.
+ * In each item, the pin removes the data of the value: a shape index for a value in the dictionary, or the value for other values.
+ * The pin adds a constant leaf shape, if the dictionary does not have one for the value, and at least one signature.
+ * It also adds approximately one run for each run of the value, because the run of a pinned value has a different shape from the items next to it.
+ *
+ * Each value is checked alone, so a rare value of a leaf does not change the pins of the common values.
+ * Pins of different leaves can make more signatures and runs together than the sum of the pins alone. See {@link SingleTypeSequenceEncoder.chooseNodeEncoders}.
+ * @param values - The value of the leaf in each item that has the leaf, in item order.
+ * @param valueCounts - The number of items with each value of the leaf.
+ * @param jsonLengths - The length of each value as JSON. Only for the values that are in more than one item.
+ * @param dictionary - The values in the dictionary, or undefined if the leaf has no dictionary.
+ * @param indexBytes - The length of a shape index and its comma.
+ */
+function choosePinnedValues(
+	values: readonly Value[],
+	valueCounts: ReadonlyMap<Value, number>,
+	jsonLengths: ReadonlyMap<Value, number>,
+	dictionary: ReadonlySet<Value> | undefined,
+	indexBytes: number,
+	pinSignatureBytes: number,
+): Map<Value, number> {
+	// The bytes that a pin of each value saves, less its constant leaf shape.
+	const savedBytes = new Map<Value, number>();
+	// The bytes that a pin of each value saves, less its shapes. Only for values that can also pay for one run.
+	// A value in only one item cannot save the bytes of its shapes, so `jsonLengths` does not have it.
+	const remainingBytes = new Map<Value, number>();
+	for (const [value, jsonLength] of jsonLengths) {
+		let itemBytes: number;
+		let shapeBytes: number;
+		if (dictionary?.has(value) === true) {
+			// In the dictionary: each item holds a shape index and a comma. The dictionary already has the constant leaf shape.
+			itemBytes = indexBytes;
+			shapeBytes = 0;
+		} else {
+			// Not in the dictionary: each item holds the value and a comma, after the index of the base leaf shape if the leaf has a dictionary.
+			itemBytes = (dictionary === undefined ? 0 : baseLeafIndexBytes) + jsonLength + 1;
+			shapeBytes = constantLeafShapeBytes + jsonLength;
+		}
+		const saved = (valueCounts.get(value) ?? 0) * itemBytes - shapeBytes;
+		savedBytes.set(value, saved);
+		if (saved - pinSignatureBytes > runBytes) {
+			remainingBytes.set(value, saved - pinSignatureBytes);
+		}
+	}
+
+	// Each run of a value costs one run. Only the values in `remainingBytes` need their runs, so other values do not cost a map write.
+	if (remainingBytes.size > 0) {
+		for (let index = 0; index < values.length; index++) {
+			const value = values[index];
+			const bytes = remainingBytes.get(value);
+			// A value starts a run if the value before it is different.
+			if (bytes !== undefined && (index === 0 || values[index - 1] !== value)) {
+				remainingBytes.set(value, bytes - runBytes);
+			}
+		}
+	}
+
+	const pinned = new Map<Value, number>();
+	for (const [value, bytes] of remainingBytes) {
+		if (bytes > 0) {
+			pinned.set(value, savedBytes.get(value) ?? 0);
+		}
+	}
+	return pinned;
+}
+
+/**
  * Chooses how a single-type sequence writes a leaf.
  * @remarks
- * Returns "pinToShape" if the value changes at most one time in {@link minAverageRunLength} items,
- * and each value is in at least {@link minItemsPerPinnedValue} items, on average.
- * If not, it admits each value that {@link savesBytes}, to a maximum of {@link maxCountedValues} different values.
- * It returns a dictionary of these values if they are at least {@link minDictionaryCoverage} of the values, and "raw" if not.
+ * First, it chooses how to write the values that are not pinned.
+ * It admits each value that {@link savesBytes}, to a maximum of {@link maxCountedValues} different values.
+ * If these values are at least {@link minDictionaryCoverage} of the values, it uses a dictionary of these values. If not, it uses "raw".
+ * Then it chooses the values to pin. See {@link choosePinnedValues}. A value that it does not count is not pinned.
  * @param leaf - The values of the leaf in the items.
  * @param sharedEncoders - Gives the dictionary encoder.
  */
-function chooseLeafEncoding(leaf: LeafStats, sharedEncoders: SharedEncoders): LeafEncoding {
+function chooseLeafEncoding(
+	leaf: LeafStats,
+	sharedEncoders: SharedEncoders,
+	pinSignatureBytes: number,
+): LeafEncoding {
 	const valueTotal = leaf.values.length;
 
 	// Count each value. After maxCountedValues different values, new values are not counted.
 	const valueCounts = new Map<Value, number>();
-	let valueCountsTruncated = false;
 	for (const value of leaf.values) {
 		const valueCount = valueCounts.get(value);
 		if (valueCount !== undefined) {
 			valueCounts.set(value, valueCount + 1);
 		} else if (valueCounts.size < maxCountedValues) {
 			valueCounts.set(value, 1);
-		} else {
-			valueCountsTruncated = true;
 		}
-	}
-
-	// The value has `changes + 1` runs in the values.
-	if (
-		!valueCountsTruncated &&
-		(leaf.changes + 1) * minAverageRunLength <= valueTotal &&
-		valueCounts.size * minItemsPerPinnedValue <= valueTotal
-	) {
-		return "pinToShape";
 	}
 
 	// A dictionary with more values has longer shape indexes.
 	const indexBytes = String(valueCounts.size).length + 0.5;
+	const jsonLengths = new Map<Value, number>();
 	const admitted: Value[] = [];
 	let admittedTotal = 0;
 	for (const [value, valueCount] of valueCounts) {
 		// A value in only one item cannot save the bytes of its shape, so it does not need JSON.stringify.
-		if (valueCount > 1 && savesBytes(valueCount, JSON.stringify(value).length, indexBytes)) {
-			admitted.push(value);
-			admittedTotal += valueCount;
+		if (valueCount > 1) {
+			const jsonLength = JSON.stringify(value).length;
+			jsonLengths.set(value, jsonLength);
+			if (savesBytes(valueCount, jsonLength, indexBytes)) {
+				admitted.push(value);
+				admittedTotal += valueCount;
+			}
 		}
 	}
 
-	if (admittedTotal >= valueTotal * minDictionaryCoverage) {
-		return sharedEncoders.dictionary(leaf.leafType, admitted);
-	}
-	return "raw";
+	const hasDictionary = admittedTotal >= valueTotal * minDictionaryCoverage;
+	return {
+		pinned: choosePinnedValues(
+			leaf.values,
+			valueCounts,
+			jsonLengths,
+			hasDictionary ? new Set(admitted) : undefined,
+			indexBytes,
+			pinSignatureBytes,
+		),
+		unpinned: hasDictionary ? sharedEncoders.dictionary(leaf.leafType, admitted) : "raw",
+	};
 }
 
 /**
@@ -870,15 +992,16 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	): BufferFormat {
 		const leaf = new LeafStats(this.itemType);
 		forEachNode(cursor, () => leaf.add(cursor.value));
-		const encoding = chooseLeafEncoding(leaf, this.sharedEncoders);
+		// A pinned leaf item is only its constant leaf shape, so it adds no signature.
+		const { pinned, unpinned } = chooseLeafEncoding(leaf, this.sharedEncoders, 8);
 		const itemEncoders = leaf.values.map((value) => {
-			if (encoding === "pinToShape") {
+			if (pinned.has(value)) {
 				return this.sharedEncoders.constantLeaf(this.itemType, value);
 			}
-			if (encoding === "raw") {
+			if (unpinned === "raw") {
 				return itemEncoder;
 			}
-			return encoding.encoders.get(value) ?? itemEncoder;
+			return unpinned.encoders.get(value) ?? itemEncoder;
 		});
 		return this.encodeRuns(itemEncoders, context, (encoder, buffer, index) => {
 			if (encoder === itemEncoder) {
@@ -944,7 +1067,6 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	/**
 	 * Chooses the encoder of each node of a field of object nodes.
 	 * @remarks
-	 * If all leaves are raw, every node uses `itemEncoder`.
 	 * The cursor reads the fields of a node again only for the first node with each signature, to make its specialized encoder.
 	 */
 	private chooseNodeEncoders(
@@ -954,7 +1076,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	): NodeEncoder[] {
 		// Read: add the leaves of each item to their LeafStats, and record the tokens of each item.
 		const leaves: LeafStats[] = [];
-		const root = new PathNode(this.itemType, 0, this.trackedFields, leaves);
+		const root = new PathNode(this.itemType, 0, this.trackedFields, leaves, context);
 		const trace: Token[] = [];
 		let itemCount = 0;
 		forEachNode(cursor, () => {
@@ -962,26 +1084,57 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 			itemCount += 1;
 		});
 
-		// Choose: how to write each leaf. If all leaves are raw, no item is specialized.
+		// Choose: how to write each leaf.
 		for (const leaf of leaves) {
-			leaf.encoding = chooseLeafEncoding(leaf, this.sharedEncoders);
+			leaf.encoding = chooseLeafEncoding(leaf, this.sharedEncoders, signatureBytes);
 		}
-		if (leaves.every((leaf) => leaf.encoding === "raw")) {
+
+		// If no leaf has pinned values or a dictionary, no item is specialized.
+		if (
+			leaves.every(
+				(leaf) => leaf.encoding.pinned.size === 0 && leaf.encoding.unpinned === "raw",
+			)
+		) {
 			return Array.from({ length: itemCount }, () => itemEncoder);
 		}
 
-		// Specialize: find the encoder of each signature in the trie, and make it for the first item with that signature.
+		// Check: pins of different leaves can make a signature for each combination of their values.
+		// If the signatures and runs that the pins add cost more bytes than the pins save, remove all pins.
+		// Follows the signature of each item in a new trie. If `usePins` is false, the signatures do not include pinned values.
+		const replaySignatures = (usePins: boolean): TrieNode[] => {
+			const trie = newTrieNode();
+			// The items read their tokens in order, so `reader` moves from one item to the next.
+			const reader = { position: 0 };
+			return Array.from({ length: itemCount }, () =>
+				replaySignature(root, trie, trace, reader, usePins),
+			);
+		};
+		let signatures = replaySignatures(true);
+		let savedBytes = 0;
+		for (const leaf of leaves) {
+			for (const bytes of leaf.encoding.pinned.values()) {
+				savedBytes += bytes;
+			}
+		}
+		if (savedBytes > 0) {
+			const unpinnedSignatures = replaySignatures(false);
+			const addedBytes =
+				signatureAndRunBytes(signatures) - signatureAndRunBytes(unpinnedSignatures);
+			if (addedBytes >= savedBytes) {
+				signatures = unpinnedSignatures;
+				for (const leaf of leaves) {
+					leaf.encoding = { pinned: new Map(), unpinned: leaf.encoding.unpinned };
+				}
+			}
+		}
+
+		// Specialize: make the encoder of each signature for the first item with that signature.
 		// The cursor walks the items in order, because `enterNode(index)` is slow on some cursors.
-		// The items read their tokens in the same order, so `reader` moves from one item to the next.
-		const trie = newTrieNode();
-		const reader = { position: 0 };
-		const itemEncoders: NodeEncoder[] = [];
-		forEachNode(cursor, () => {
-			const match = replaySignature(root, trie, trace, reader);
-			// The first item with this signature makes the encoder.
+		cursor.firstNode();
+		return signatures.map((match) => {
 			match.encoder ??= this.sharedEncoders.specialize(cursor, itemEncoder, root, context);
-			itemEncoders.push(match.encoder);
+			cursor.nextNode();
+			return match.encoder;
 		});
-		return itemEncoders;
 	}
 }

@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-Set `includeInheritedMembers: true` to list inherited instance properties, events, and methods alongside declared members, with links to their original declarations.
-Existing output is unchanged by default.
+Set `includeInheritedMembers: true` to list inherited properties, events, and methods alongside declared members, with links to their original declarations.
+Class pages also list inherited static members in their static tables; interfaces and forwarding type aliases list only instance members.
+Inheritance is disabled by default.
 
 ## 0.24.0
 

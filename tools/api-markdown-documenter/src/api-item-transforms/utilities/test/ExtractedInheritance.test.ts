@@ -11,10 +11,15 @@ import {
 	type ApiItem,
 	ApiItemKind,
 	ApiModel,
+	type ApiTypeAlias,
+	ReleaseTag,
 } from "@microsoft/api-extractor-model";
 import { expect } from "chai";
 
-import { getApiItemTransformationConfigurationWithDefaults } from "../../configuration/index.js";
+import {
+	type ApiItemTransformationConfiguration,
+	getApiItemTransformationConfigurationWithDefaults,
+} from "../../configuration/index.js";
 import { getInheritedMembers } from "../InheritedMembers.js";
 import { getFilteredMembers } from "../index.js";
 
@@ -166,4 +171,125 @@ describe("getInheritedMembers with API Extractor declarations", () => {
 			"[testInheritedMemberKey]",
 		]);
 	});
+
+	describe("merged members from multiple declarations", () => {
+		/**
+		 * Loads the merged store declarations and their consumer from the extracted model.
+		 */
+		function getStoreFixture(): {
+			store: ApiClass;
+			augment: ApiInterface;
+			derived: ApiClass;
+			items: readonly ApiItem[];
+			config: ApiItemTransformationConfiguration;
+		} {
+			const { model, items } = loadFixture();
+			const store = items.find(
+				(item): item is ApiClass =>
+					item instanceof ApiClass && item.name === "TestMergedStore",
+			);
+			const augment = store
+				?.getMergedSiblings()
+				.find((item): item is ApiInterface => item instanceof ApiInterface);
+			const derived = items.find(
+				(item): item is ApiClass =>
+					item instanceof ApiClass && item.name === "TestMergedStoreSubclass",
+			);
+			if (!store || !augment || !derived) {
+				throw new Error("Missing TestMergedStore declarations.");
+			}
+			const config = getApiItemTransformationConfigurationWithDefaults({ apiModel: model });
+			return { store, augment, derived, items, config };
+		}
+
+		it("retains overloads from both owners even when API Extractor gives them the same canonical reference", () => {
+			const { store, augment, derived, config } = getStoreFixture();
+			const [fromClass] = store.findMembersByName("read");
+			const [fromInterface] = augment.findMembersByName("read");
+
+			// Each declaration owns its first overload. Neither the name nor the per-owner index distinguishes them.
+			expect(fromClass.canonicalReference.toString()).to.equal(
+				fromInterface.canonicalReference.toString(),
+			);
+			for (const excluded of [undefined, fromClass, fromInterface]) {
+				const members = getInheritedMembers(derived, {
+					...config,
+					exclude: (item) => item === excluded,
+				});
+				const overloads = [...members.keys()].filter((member) => member.name === "read");
+				expect(overloads).to.have.members(
+					[fromClass, fromInterface].filter((member) => member !== excluded),
+				);
+			}
+		});
+
+		it("binds explicit and defaulted arguments against the merged generic signature", () => {
+			const { derived, items, config } = getStoreFixture();
+			const aliases = items.filter(
+				(item): item is ApiTypeAlias => item.kind === ApiItemKind.TypeAlias,
+			);
+			const defaults = aliases.find((item) => item.name === "TestStoreWithDefaults");
+			const explicit = aliases.find((item) => item.name === "TestStoreWithExplicitArguments");
+			if (!defaults || !explicit) {
+				throw new Error("Missing generic store aliases.");
+			}
+
+			// The class declares only T. Its merged interface supplies both T's default and an additional U.
+			for (const [type, key, payload] of [
+				[derived, "number", "boolean"],
+				[defaults, "number", "string"],
+				[explicit, "string", "number"],
+			] as const) {
+				const members = getInheritedMembers(type, config);
+				for (const [name, expected] of [
+					["key", key],
+					["payload", payload],
+				]) {
+					const actual = [...members].find(([member]) => member.name === name)?.[1];
+					expect(actual?.excerpt.text, `${type.name}.${name}`).to.equal(expected);
+					expect(actual?.asDeclared).to.equal(false);
+				}
+			}
+		});
+
+		it("does not revive a base property narrowed by an excluded merged interface", () => {
+			const { store, augment, derived, config } = getStoreFixture();
+			const [override] = augment.findMembersByName("value");
+			for (const type of [store, derived]) {
+				const visible = [...getInheritedMembers(type, config).keys()];
+				expect(visible).to.include(override);
+				const filtered = [
+					...getInheritedMembers(type, {
+						...config,
+						exclude: (item) => item === augment,
+					}).keys(),
+				];
+				expect(filtered.map((member) => member.name))
+					.to.include("unrelated")
+					.and.not.include("value")
+					.and.not.include("payload");
+			}
+		});
+	});
+
+	for (const name of ["TestQualifiedKeyOverride", "TestAliasedKeyOverride"]) {
+		it(`recognizes the inherited symbol redeclared by ${name}`, () => {
+			const { model, items } = loadFixture();
+			const derived = items.find(
+				(item): item is ApiInterface => item instanceof ApiInterface && item.name === name,
+			);
+			if (!derived) {
+				throw new Error(`Missing ${name} declaration.`);
+			}
+			const config = getApiItemTransformationConfigurationWithDefaults({
+				apiModel: model,
+				includeInheritedMembers: true,
+				minimumReleaseLevel: ReleaseTag.Public,
+			});
+
+			// Both key expressions denote the same unique symbol. The original property's wider type
+			// must not reappear as a second row even if the token names a different variable.
+			expect(getFilteredMembers(derived, config).members).to.deep.equal(derived.members);
+		});
+	}
 });
