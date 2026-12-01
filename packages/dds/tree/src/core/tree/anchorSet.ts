@@ -1021,7 +1021,7 @@ export class AnchorSet implements AnchorLocator {
 /**
  * Indicates the status of a `NodePath`.
  */
-enum Status {
+const enum Status {
 	/**
 	 * Indicates the `NodePath` is being maintained and corresponds to a valid
 	 * (i.e., not removed) node in the document.
