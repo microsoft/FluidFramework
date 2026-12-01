@@ -32,10 +32,12 @@ import {
  */
 export interface DocumentationSuiteConfiguration {
 	/**
-	 * Whether the default transforms list inherited instance properties, events, and methods in member tables.
+	 * Whether the default transforms list inherited properties, events, and methods in member tables.
 	 *
 	 * @remarks
 	 * Each inherited row links to its original declaration; only direct declarations get member details.
+	 * Classes also inherit static members through their superclass chain.
+	 * Static and instance members have separate tables and do not override one another.
 	 *
 	 * For a type alias such as `type Reader = Stream`, the table on `Reader` lists the instance members of `Stream`.
 	 * By contrast, `class Reader implements Stream` does not inherit members from `Stream`:

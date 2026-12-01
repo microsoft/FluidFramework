@@ -4,7 +4,6 @@
  */
 
 import {
-	ApiClass,
 	type ApiItem,
 	ApiItemKind,
 	ApiMethod,
@@ -18,6 +17,7 @@ import type { Table } from "mdast";
 
 import type { Section } from "../../mdast/index.js";
 import {
+	createClass,
 	createInterface,
 	createMethod,
 	createPackage,
@@ -32,6 +32,7 @@ import {
 	HierarchyKind,
 } from "../configuration/index.js";
 import { transformApiTypeLike } from "../default-implementations/index.js";
+import { createFunctionLikeSummaryTable } from "../helpers/index.js";
 import { getLinkForApiItem } from "../utilities/index.js";
 
 /**
@@ -81,27 +82,6 @@ function getColumnNames(table: Table): string[] {
 			throw new Error("Expected a text label in the table header.");
 		}
 		return label.value;
-	});
-}
-
-/**
- * Creates a test class with an optional base from the same package.
- */
-function createClass(name: string, members: ApiItem[], base?: ApiClass): ApiClass {
-	return new ApiClass({
-		name,
-		members,
-		docComment: undefined,
-		isAbstract: false,
-		isExported: true,
-		releaseTag: ReleaseTag.Public,
-		typeParameters: [],
-		excerptTokens:
-			base === undefined
-				? []
-				: [createReferenceToken(base.name, `test-api!${base.name}:class`)],
-		extendsTokenRange: base === undefined ? undefined : { startIndex: 0, endIndex: 1 },
-		implementsTokenRanges: [],
 	});
 }
 
@@ -163,21 +143,83 @@ describe("transformApiTypeLike", () => {
 
 	it("does not label an inherited instance method as an overload of a static method", () => {
 		const read = createClassMethod("read");
-		const base = createClass("Base", [
-			read,
+		const staticOverloads = [
 			createClassMethod("read", { isStatic: true }),
 			createClassMethod("read", { isStatic: true, overloadIndex: 2 }),
-		]);
+		];
+		const base = createClass("Base", [read, ...staticOverloads]);
 		const derived = createClass("Derived", [], base);
 		const config = createConfig([base, derived], { includeInheritedMembers: true });
-		const table = getTable(
-			transformApiTypeLike(derived, config, () => []),
-			"Methods",
+		const sections = transformApiTypeLike(derived, config, () =>
+			expect.fail("Inherited methods have no local details."),
 		);
+		const table = getTable(sections, "Methods");
 
-		// Only the instance declaration is inherited, so its ordinary link text is unambiguous.
+		// Only the two static methods overload one another. The instance row keeps its configured link text.
 		expect(table.children.slice(1).map((row) => row.children[0].children)).to.deep.equal([
 			[getLinkForApiItem(read, config)],
+		]);
+		const staticRows = getTable(sections, "Static Methods").children.slice(1);
+		expect(staticRows.map((row) => row.children[0].children)).to.deep.equal(
+			staticOverloads.map((method) => [
+				getLinkForApiItem(method, config, `read() - overload ${method.overloadIndex}`),
+			]),
+		);
+	});
+
+	it("labels only forwarded overloads with matching visible link text", () => {
+		const methods = [1, 2, 3, 4].map((overloadIndex) =>
+			createMethod("read", { overloadIndex }),
+		);
+		const base = createInterface("Reader", { members: methods });
+		const alias = createTypeAlias(
+			"Forwarded",
+			createReferenceToken("Reader", "test-api!Reader:interface"),
+		);
+
+		// Rows 1 and 3 collide. Row 2 has the same label as an excluded overload, not a visible one.
+		const config = createConfig([base, alias], {
+			includeInheritedMembers: true,
+			exclude: (item) => item === methods[3],
+			getLinkTextForItem: (item) =>
+				item === methods[1] || item === methods[3] ? "read asynchronously" : item.displayName,
+		});
+		for (const owner of [base, alias]) {
+			const table = getTable(
+				transformApiTypeLike(owner, config, () => []),
+				"Methods",
+			);
+			const links = table.children.slice(1).map((row) => row.children[0].children);
+
+			// The ordinary declaring page keeps its configured names even if they repeat.
+			const expected: (string | undefined)[] =
+				owner === base
+					? [undefined, undefined, undefined]
+					: ["read - overload 1", "read asynchronously", "read - overload 3"];
+			expect(links).to.deep.equal(
+				expected.map((text, i) => [getLinkForApiItem(methods[i], config, text)]),
+			);
+		}
+	});
+
+	it("distinguishes same-index methods from a merged class and interface without retargeting either link", () => {
+		const classMethod = createClassMethod("read");
+		const signature = createMethod("read", { returnType: "number" });
+		const reader = createClass("Reader", [classMethod]);
+		const augmentation = createInterface("Reader", { members: [signature] });
+		const derived = createClass("Derived", [], reader);
+		const config = createConfig([reader, augmentation, derived], {
+			includeInheritedMembers: true,
+		});
+
+		// Supply both visible rows directly: the table must not use the declaring container's
+		// sibling list, which cannot contain the other owner's overload 1.
+		const table = createFunctionLikeSummaryTable([classMethod, signature], "Method", config, {
+			summaryOwner: derived,
+		});
+		expect(table?.children.slice(1).map((row) => row.children[0].children)).to.deep.equal([
+			[getLinkForApiItem(classMethod, config, "read() - overload 1 (Class Reader)")],
+			[getLinkForApiItem(signature, config, "read() - overload 1 (Interface Reader)")],
 		]);
 	});
 
@@ -350,12 +392,10 @@ describe("transformApiTypeLike", () => {
 			members: [local],
 		});
 
-		// Leave inheritance at its default. Set both property kinds to Document because the detail section
-		// is grouped under Property, while the actual interface member is a PropertySignature.
+		// `PropertySignature` alone controls the interface member's document, even though its table is titled "Properties".
 		const config = createConfig([base, derived, hidden], {
 			exclude: (item) => item === hidden,
 			hierarchy: {
-				[ApiItemKind.Property]: HierarchyKind.Document,
 				[ApiItemKind.PropertySignature]: HierarchyKind.Document,
 			},
 		});
@@ -375,6 +415,61 @@ describe("transformApiTypeLike", () => {
 		expect(typeCell.children).to.deep.equal([getLinkForApiItem(hidden, config, "Position")]);
 	});
 
+	for (const inlineClassMembers of [true, false]) {
+		it(`keeps shared detail headings when only ${inlineClassMembers ? "class members" : "signatures"} are inline`, () => {
+			const eventComment = new TSDocParser().parseString("/** @eventProperty */").docComment;
+			const propertyOptions = {
+				isAbstract: false,
+				isOptional: false,
+				isProtected: false,
+				isReadonly: true,
+				isStatic: false,
+				releaseTag: ReleaseTag.Public,
+				excerptTokens: [],
+				propertyTypeTokenRange: { startIndex: 0, endIndex: 0 },
+			};
+			const classMembers = [
+				new ApiProperty({ ...propertyOptions, name: "changed", docComment: eventComment }),
+				new ApiProperty({ ...propertyOptions, name: "position", docComment: undefined }),
+				createClassMethod("read"),
+			];
+			const signatures = [
+				createProperty("reset", { documentComment: eventComment }),
+				createProperty("offset"),
+				createMethod("write"),
+			];
+
+			// Give each group both kinds in one transform input. Filtering the whole group would
+			// either drop the inline member or duplicate a member that has its own document.
+			const mixed = createClass("Mixed", [...classMembers, ...signatures]);
+			const [membersLayout, signaturesLayout] = inlineClassMembers
+				? ([HierarchyKind.Section, HierarchyKind.Document] as const)
+				: ([HierarchyKind.Document, HierarchyKind.Section] as const);
+			const config = createConfig([mixed], {
+				hierarchy: {
+					[ApiItemKind.Method]: membersLayout,
+					[ApiItemKind.MethodSignature]: signaturesLayout,
+					[ApiItemKind.Property]: membersLayout,
+					[ApiItemKind.PropertySignature]: signaturesLayout,
+				},
+			});
+			const details: ApiItem[] = [];
+			const sections = transformApiTypeLike(mixed, config, (child) => {
+				details.push(child);
+				return [];
+			});
+			expect(sections.map((section) => section.heading?.title)).to.deep.equal([
+				"Events",
+				"Properties",
+				"Methods",
+				"Event Details",
+				"Property Details",
+				"Method Details",
+			]);
+			expect(details).to.deep.equal(inlineClassMembers ? classMembers : signatures);
+		});
+	}
+
 	it("keeps a class's static and instance properties in separate tables", () => {
 		const options = {
 			docComment: undefined,
@@ -387,15 +482,25 @@ describe("transformApiTypeLike", () => {
 			propertyTypeTokenRange: { startIndex: 0, endIndex: 0 },
 		};
 		const shared = new ApiProperty({ ...options, name: "shared", isStatic: true });
+		const event = new ApiProperty({
+			...options,
+			name: "changed",
+			isStatic: true,
+			docComment: new TSDocParser().parseString("/** @eventProperty */").docComment,
+		});
 		const own = new ApiProperty({ ...options, name: "own", isStatic: false });
-		const item = createClass("Reader", [shared, own]);
-		const config = createConfig([item], { includeInheritedMembers: true });
+		const item = createClass("Reader", [shared, event, own]);
+		const derived = createClass("Derived", [], item);
+		const config = createConfig([item, derived], { includeInheritedMembers: true });
 		const sections = transformApiTypeLike(item, config, () => []);
 
-		// Both properties are declared on Reader. Splitting them by the static modifier must not
-		// introduce an Inherited From column in either table, even though inheritance is enabled.
+		// Reader owns each declaration. Only Derived needs the inheritance column.
+		const inheritedSections = transformApiTypeLike(derived, config, () =>
+			expect.fail("Only the declaring class owns details."),
+		);
 		for (const [heading, member] of [
 			["Static Properties", shared],
+			["Static Events", event],
 			["Properties", own],
 		] as const) {
 			const table = getTable(sections, heading);
@@ -403,7 +508,19 @@ describe("transformApiTypeLike", () => {
 			expect(table.children.slice(1).map((row) => row.children[0].children)).to.deep.equal([
 				[getLinkForApiItem(member, config)],
 			]);
+			const inherited = getTable(inheritedSections, heading);
+			expect(getColumnNames(inherited)).to.include("Inherited From");
+			expect(
+				inherited.children
+					.slice(1)
+					.map((row) => row.children.slice(0, 2).map((cell) => cell.children)),
+			).to.deep.equal([
+				[[getLinkForApiItem(member, config)], [getLinkForApiItem(item, config)]],
+			]);
 		}
+		expect(
+			transformApiTypeLike(derived, { ...config, includeInheritedMembers: false }, () => []),
+		).to.be.empty;
 	});
 
 	it("marks inherited protected methods and properties without changing declared modifiers", () => {

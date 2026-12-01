@@ -67,4 +67,24 @@ describe("Extracted inheritance document targets", () => {
 			String.raw`| [\[Symbol.iterator\]()](/${base.documentPath}#${heading[1]}) |`,
 		);
 	});
+
+	it("links same-index overloads to the class and interface that declare them", () => {
+		const name = "TestMergedStore";
+		const derived = getDocument("TestMergedStoreSubclass", ApiItemKind.Class);
+		const derivedPage = MarkdownRenderer.renderDocument(derived, {}).contents;
+		for (const kind of [ApiItemKind.Class, ApiItemKind.Interface]) {
+			const owner = getDocument(name, kind);
+			const ownerPage = MarkdownRenderer.renderDocument(owner, {}).contents;
+
+			// Extract the heading from the rendered owner. Using the link utility for the expectation
+			// would miss a regression in which both utilities predict a path that is never emitted.
+			const heading = /<h[1-6] id="([^"]+)">read<\/h[1-6]>/u.exec(ownerPage);
+			if (heading === null) {
+				throw new Error(`No read heading on the ${kind} page.`);
+			}
+			expect(derivedPage).to.contain(
+				`overload 1 (${kind} ${name})](/${owner.documentPath}#${heading[1]})`,
+			);
+		}
+	});
 });

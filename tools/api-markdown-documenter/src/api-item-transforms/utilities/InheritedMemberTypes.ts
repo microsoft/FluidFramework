@@ -196,7 +196,7 @@ function substitute(
  * so a default such as `U = T` uses the argument already bound to `T`.
  */
 export function bindBase(
-	base: ApiTypeLike,
+	base: Pick<ApiTypeLike, "typeParameters">,
 	supplied: readonly Excerpt[],
 	derived: ApiTypeLike,
 ): TypeBindings {
