@@ -122,8 +122,7 @@ function encodeString(str: string, encoding?: IsoBufferEncoding): Uint8Array<Arr
 export const bufferToString = (
 	blob: ArrayBufferLike | Uint8Array,
 	encoding: IsoBufferEncoding,
-): string =>
-	Uint8ArrayToString(blob instanceof Uint8Array ? blob : toBytes(blob), encoding);
+): string => Uint8ArrayToString(blob instanceof Uint8Array ? blob : toBytes(blob), encoding);
 
 /**
  * Determines if an object is an array buffer.
