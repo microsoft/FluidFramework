@@ -70,6 +70,7 @@ describe("EphemeralService", () => {
 					...options,
 					logger: { send: (event) => events.push(event.eventName) },
 				});
+				// The root must support both creation and loading; only its application view should fail.
 				const createKernel = (): { kernel: SharedKernel; view: object } => ({
 					kernel: {
 						summarizeCore: () => createSingleBlobSummary("header", "{}"),
@@ -104,6 +105,7 @@ describe("EphemeralService", () => {
 				});
 				let id: string | undefined;
 				if (phase === "load") {
+					// Publish a healthy container before enabling the failure for the loading client.
 					const container = await client.createAttachedContainer(kind);
 					id = container.id;
 					await service.synchronize();
@@ -116,6 +118,7 @@ describe("EphemeralService", () => {
 					/Application view failed/,
 				);
 				assert.equal(dispose.mock.callCount(), 1, "The failed runtime must be disposed");
+				// Create fails during root initialization; load closes an already constructed container.
 				assert.equal(
 					events.filter(
 						(event) =>
