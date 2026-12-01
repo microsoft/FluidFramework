@@ -77,7 +77,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 	}
 
 	it("composition and rebase identities for initial operations", () => {
-		let count = 0;
+		let scenarioNumber = 0;
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
 			const empty = adapter.empty();
@@ -91,7 +91,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 				assertTaggedSharedTreeChangesEqual(composition, makeAnonChange(edit.change));
 				assertSharedTreeReplayEqual(parent, [composition], [edit], mintRevisionTag());
 			}
-			count++;
+			scenarioNumber++;
 		}
 	});
 
@@ -108,23 +108,23 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 	});
 
 	it("composition matches sequential replay for all two-edit histories", () => {
-		let count = 0;
+		let scenarioNumber = 0;
 		for (const history of historiesOfDepth(2)) {
 			const edits = changes(history);
 			assertSharedTreeReplayEqual(parent, [adapter.compose(edits)], edits, mintRevisionTag());
-			count++;
+			scenarioNumber++;
 		}
 	});
 
 	it("composition is associative for all three-edit histories", function () {
 		this.timeout(5000);
-		let count = 0;
+		let scenarioNumber = 0;
 		for (const history of historiesOfDepth(3)) {
 			const [a, b, c] = changes(history);
 			const left = adapter.compose([adapter.compose([a, b]), c]);
 			const right = adapter.compose([a, adapter.compose([b, c])]);
 			assertTaggedSharedTreeChangesEqual(left, right);
-			count++;
+			scenarioNumber++;
 		}
 	});
 
@@ -134,7 +134,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		);
 		const codecs = formats.map((format) => adapter.family.codecs.resolve(format));
 		const sessionId = "session1" as SessionId;
-		let count = 0;
+		let scenarioNumber = 0;
 		for (const local of historiesOfDepth(1)) {
 			const [{ change, revision }] = changes(local);
 			for (const codec of codecs) {
@@ -148,7 +148,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 				const decoded = codec.decode(encoded, context);
 				assertSharedTreeChangesEqual(decoded, change);
 			}
-			count++;
+			scenarioNumber++;
 		}
 	});
 
@@ -159,7 +159,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const codecs = formats.map((format) => adapter.family.codecs.resolve(format));
 		const sessionId = "session1" as SessionId;
 		const bases = [...historiesOfDepth(1)];
-		let count = 0;
+		let scenarioNumber = 0;
 		for (const [local] of historiesOfDepth(1)) {
 			for (const [base] of bases) {
 				const metadata = defaultRevisionMetadataFromChanges([base.change, local.change]);
@@ -175,7 +175,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 						const encoded = codec.encode(rebased.change, context);
 						const decoded = codec.decode(encoded, context);
 						assertSharedTreeChangesEqual(decoded, rebased.change);
-						count++;
+						scenarioNumber++;
 					}
 				});
 			}
