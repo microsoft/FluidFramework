@@ -383,6 +383,69 @@ export * from "../index.js";
 		);
 	});
 
+	for (const [sourceExtension, jsx, outputExtension] of [
+		["tsx", "preserve", "jsx"],
+		["tsx", "react", "js"],
+		["ts", "preserve", "js"],
+	] as const) {
+		it(`targets emitted main modules for .${sourceExtension} sources with jsx: ${jsx}`, async () => {
+			const main = path.join(directory, `source/index.${sourceExtension}`);
+			const tsconfigPath = path.join(directory, "tsconfig.json");
+			await writeFile(main, "/** @public */\nexport const publicValue = 1;\n");
+			await writeFile(
+				tsconfigPath,
+				JSON.stringify({
+					extends: "./config/base.json",
+					compilerOptions: {
+						jsx,
+						module: "NodeNext",
+						types: [],
+						skipLibCheck: true,
+					},
+					include: ["source/**/*"],
+				}),
+			);
+			const entrypoints = ["public", "nested/internal"];
+			await generateEntrypointSources(
+				main,
+				new Set(
+					entrypoints.map((entrypoint) =>
+						path.join(directory, `source/entrypoints/${entrypoint}.ts`),
+					),
+				),
+				"test",
+				logger,
+				tsconfigPath,
+			);
+
+			const project = new Project({ tsConfigFilePath: tsconfigPath });
+			assert.deepEqual(
+				project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+				[],
+			);
+			const emittedFiles = new Set<string>(
+				project
+					.emitToMemory()
+					.getFiles()
+					.map((file) => file.filePath),
+			);
+			for (const entrypoint of entrypoints) {
+				const sourceFile = project.getSourceFileOrThrow(
+					path.join(directory, `source/entrypoints/${entrypoint}.ts`),
+				);
+				const [exportDeclaration] = sourceFile.getExportDeclarations();
+				assert(exportDeclaration !== undefined);
+				const moduleSpecifier = exportDeclaration.getModuleSpecifierValue();
+				assert(moduleSpecifier !== undefined);
+				const emittedEntrypoint = path.join(directory, `output/entrypoints/${entrypoint}.js`);
+				assert(emittedFiles.has(emittedEntrypoint));
+				const target = path.resolve(path.dirname(emittedEntrypoint), moduleSpecifier);
+				assert.equal(target, path.join(directory, `output/index.${outputExtension}`));
+				assert(emittedFiles.has(target), `Missing emitted module: ${target}`);
+			}
+		});
+	}
+
 	it("preserves type-only class re-exports, aliases, and re-export chains", async () => {
 		// Setup
 		const main = path.join(directory, "source/index.ts");

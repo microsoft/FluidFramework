@@ -9,7 +9,7 @@ import path from "node:path";
 import { getOutputConfiguration, TscUtils } from "@fluidframework/build-tools";
 import { Flags } from "@oclif/core";
 import type { ExportSpecifierStructure, Symbol } from "ts-morph";
-import { IndentationText, ModuleKind, Node, Project } from "ts-morph";
+import { IndentationText, ModuleKind, Node, Project, ts } from "ts-morph";
 
 import type { CommandLogger } from "../../logging.js";
 import { readPackageJson } from "../package.js";
@@ -112,11 +112,17 @@ export async function generateEntrypointSources(
 			tsconfigPath === undefined
 				? {
 						module: ModuleKind.Node20,
-						jsx: 2 /* JsxEmit.React */,
+						jsx: ts.JsxEmit.React,
 					}
 				: undefined,
 	});
 	const mainSourceFile = project.addSourceFileAtPath(mainPath);
+	const mainJsPath = mainPath.replace(
+		/\.(?:d\.)?([cm]?)tsx?$/,
+		mainPath.endsWith(".tsx") && project.getCompilerOptions().jsx === ts.JsxEmit.Preserve
+			? ".jsx"
+			: ".$1js",
+	);
 	const exports = getApiExports(mainSourceFile, "throwForMissing", log);
 	const declarations = mainSourceFile.getExportedDeclarations();
 	const exportSymbols = new Map(
@@ -218,16 +224,15 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			await mkdir(path.dirname(outFile), { recursive: true });
 			const sourceFile = project.createSourceFile(outFile, "", { overwrite: true });
 			let moduleSpecifier = path
-				.relative(path.dirname(outFile), mainPath)
-				.replace(/\\/g, "/")
-				.replace(/\.(?:d\.)?([cm]?)tsx?$/, ".$1js");
+				.relative(path.dirname(outFile), mainJsPath)
+				.replace(/\\/g, "/");
 			if (!moduleSpecifier.startsWith(".")) {
 				moduleSpecifier = `./${moduleSpecifier}`;
 			}
 			if (tagSet === "@internal") {
 				// There are no named exports here. Instead `export *` will be emitted.
 				const mainFile = path.basename(mainEntrypoint);
-				const mainJsFile = mainFile.replace(/\.(?:d\.)?([cm]?)tsx?$/, ".$1js");
+				const mainJsFile = path.basename(mainJsPath);
 				sourceFile.addExportDeclaration({
 					moduleSpecifier,
 					leadingTrivia: `// This file provides one module of indirection from ${mainFile} to control
