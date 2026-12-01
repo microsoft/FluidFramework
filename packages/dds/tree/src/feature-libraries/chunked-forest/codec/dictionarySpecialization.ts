@@ -572,62 +572,16 @@ function replaySignature(
 
 /**
  * Returns the approximate number of bytes that the signatures and runs of the items add.
- * @param usePins - If false, the signatures do not include pinned values.
+ * @param signatures - The signature of each item. Items that are next to each other and have the same signature make one run.
  */
-function signatureAndRunBytes(
-	root: PathNode,
-	trace: readonly Token[],
-	itemCount: number,
-	usePins: boolean,
-): number {
-	const trie = newTrieNode();
-	// The items read their tokens in order, so `reader` moves from one item to the next.
-	const reader = { position: 0 };
-	const signatures = new Set<TrieNode>();
-	let previous: TrieNode | undefined;
+function signatureAndRunBytes(signatures: readonly TrieNode[]): number {
 	let runs = 0;
-	for (let index = 0; index < itemCount; index++) {
-		const signature = replaySignature(root, trie, trace, reader, usePins);
-		// Items that are next to each other and have the same signature make one run.
-		if (signature !== previous) {
+	for (let index = 0; index < signatures.length; index++) {
+		if (index === 0 || signatures[index] !== signatures[index - 1]) {
 			runs += 1;
-			signatures.add(signature);
-			previous = signature;
 		}
 	}
-	return signatures.size * signatureBytes + runs * runBytes;
-}
-
-/**
- * Removes all pins if the signatures and runs that they add together cost more bytes than they save.
- * @remarks
- * {@link choosePinnedValues} checks each value alone, but pins of different leaves can make a signature for each combination of their values.
- * The leaves keep their dictionaries.
- * @param leaves - The leaves of the items.
- * @param root - The path node of the items.
- * @param trace - The tokens of all items.
- * @param itemCount - The number of items.
- */
-function removePinsThatCostMore(
-	leaves: readonly LeafStats[],
-	root: PathNode,
-	trace: readonly Token[],
-	itemCount: number,
-): void {
-	let savedBytes = 0;
-	for (const leaf of leaves) {
-		for (const bytes of leaf.encoding.pinned.values()) {
-			savedBytes += bytes;
-		}
-	}
-	const addedBytes =
-		signatureAndRunBytes(root, trace, itemCount, true) -
-		signatureAndRunBytes(root, trace, itemCount, false);
-	if (addedBytes >= savedBytes) {
-		for (const leaf of leaves) {
-			leaf.encoding = { pinned: new Map(), unpinned: leaf.encoding.unpinned };
-		}
-	}
+	return new Set(signatures).size * signatureBytes + runs * runBytes;
 }
 
 /**
@@ -835,7 +789,7 @@ function savesBytes(count: number, jsonLength: number, indexBytes: number): bool
  * It also adds approximately one run for each run of the value, because the run of a pinned value has a different shape from the items next to it.
  *
  * Each value is checked alone, so a rare value of a leaf does not change the pins of the common values.
- * Pins of different leaves can make more signatures and runs together than the sum of the pins alone. See {@link removePinsThatCostMore}.
+ * Pins of different leaves can make more signatures and runs together than the sum of the pins alone. See {@link SingleTypeSequenceEncoder.chooseNodeEncoders}.
  * @param values - The value of the leaf in each item that has the leaf, in item order.
  * @param valueCounts - The number of items with each value of the leaf.
  * @param jsonLengths - The length of each value as JSON. Only for the values that are in more than one item.
@@ -1128,23 +1082,43 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 			leaf.encoding = chooseLeafEncoding(leaf, this.sharedEncoders);
 		}
 
-		// Check: the pins of different leaves together can cost more than they save.
-		if (leaves.some((leaf) => leaf.encoding.pinned.size > 0)) {
-			removePinsThatCostMore(leaves, root, trace, itemCount);
+		// Check: pins of different leaves can make a signature for each combination of their values.
+		// If the signatures and runs that the pins add cost more bytes than the pins save, remove all pins.
+		// Follows the signature of each item in a new trie. If `usePins` is false, the signatures do not include pinned values.
+		const replaySignatures = (usePins: boolean): TrieNode[] => {
+			const trie = newTrieNode();
+			// The items read their tokens in order, so `reader` moves from one item to the next.
+			const reader = { position: 0 };
+			return Array.from({ length: itemCount }, () =>
+				replaySignature(root, trie, trace, reader, usePins),
+			);
+		};
+		let signatures = replaySignatures(true);
+		let savedBytes = 0;
+		for (const leaf of leaves) {
+			for (const bytes of leaf.encoding.pinned.values()) {
+				savedBytes += bytes;
+			}
+		}
+		if (savedBytes > 0) {
+			const unpinnedSignatures = replaySignatures(false);
+			const addedBytes =
+				signatureAndRunBytes(signatures) - signatureAndRunBytes(unpinnedSignatures);
+			if (addedBytes >= savedBytes) {
+				signatures = unpinnedSignatures;
+				for (const leaf of leaves) {
+					leaf.encoding = { pinned: new Map(), unpinned: leaf.encoding.unpinned };
+				}
+			}
 		}
 
-		// Specialize: find the encoder of each signature in the trie, and make it for the first item with that signature.
+		// Specialize: make the encoder of each signature for the first item with that signature.
 		// The cursor walks the items in order, because `enterNode(index)` is slow on some cursors.
-		// The items read their tokens in the same order, so `reader` moves from one item to the next.
-		const trie = newTrieNode();
-		const reader = { position: 0 };
-		const itemEncoders: NodeEncoder[] = [];
-		forEachNode(cursor, () => {
-			const match = replaySignature(root, trie, trace, reader);
-			// The first item with this signature makes the encoder.
+		cursor.firstNode();
+		return signatures.map((match) => {
 			match.encoder ??= this.sharedEncoders.specialize(cursor, itemEncoder, root, context);
-			itemEncoders.push(match.encoder);
+			cursor.nextNode();
+			return match.encoder;
 		});
-		return itemEncoders;
 	}
 }
