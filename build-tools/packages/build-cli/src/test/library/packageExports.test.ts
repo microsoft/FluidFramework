@@ -263,6 +263,24 @@ function assertEquivalentMaps<TKeys, TValues>(
 }
 
 describe("library/packageExports", () => {
+	it("finds a root-string export as an unconditional root target", () => {
+		assert.deepEqual(
+			queryResolutionPathsFromPackageExports(
+				{ exports: "./lib/entrypoints/public.js" },
+				new Map([[/\.js$/, "public"]]),
+			),
+			[
+				{
+					exportPath: ".",
+					relPath: "./lib/entrypoints/public.js",
+					conditions: [],
+					isTypeOnly: false,
+					outKey: "public",
+				},
+			],
+		);
+	});
+
 	it("finds all runtime and declaration targets with their custom conditions", () => {
 		assert.deepEqual(
 			queryResolutionPathsFromPackageExports(

@@ -142,7 +142,12 @@ export function queryResolutionPathsFromPackageExports<TOutKey>(
 	packageJson: Pick<PackageJson, "exports">,
 	mapQueryPathToOutKey: ReadonlyMap<string | RegExp, TOutKey | undefined>,
 ): (ExportData & { exportPath: string; outKey: TOutKey | undefined })[] {
-	const { exports } = packageJson;
+	const exports =
+		typeof packageJson.exports === "string"
+			? // handle syntatic sugar where "exports" is a string for single
+				// root entry point
+				{ ".": packageJson.exports }
+			: packageJson.exports;
 	if (typeof exports !== "object" || exports === null || Array.isArray(exports)) {
 		throw new Error('no valid "exports" map within package properties');
 	}
