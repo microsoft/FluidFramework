@@ -169,7 +169,6 @@ export interface SharedKernelConfiguration<TConfig extends ChannelConfiguration>
  * @internal
  */
 export interface SharedKernelConfigurationFactory<TConfig extends ChannelConfiguration> {
-	readonly channelConfigurationProtocolVersion: 1;
 	create(args: SharedKernelConfigurationFactoryArgs): SharedKernelConfiguration<TConfig>;
 }
 
@@ -291,8 +290,7 @@ class SharedObjectFromKernel<
 		super(id, runtime, instanceAttributes, telemetryContextPrefix);
 
 		assert(
-			!("configuration" in instanceAttributes) ||
-				configurationFactory?.channelConfigurationProtocolVersion === 1,
+			!("configuration" in instanceAttributes) || configurationFactory !== undefined,
 			"Factory does not support channel configuration",
 		);
 		if (configurationFactory === undefined) {
@@ -334,9 +332,6 @@ class SharedObjectFromKernel<
 				// constructing the DDS so its first changed callback sees persisted attributes.
 				installedConfiguration.configuration.on("changed", persistConfiguration);
 			}
-			Object.defineProperty(this, "channelConfigurationProtocolVersion", {
-				value: configurationFactory.channelConfigurationProtocolVersion,
-			});
 			this.#configuration = installedConfiguration;
 		}
 
@@ -673,10 +668,6 @@ function makeChannelFactory<T extends object, TConfig extends ChannelConfigurati
 	options: SharedObjectOptions<T, TConfig>,
 ) {
 	class ChannelFactory implements IChannelFactory<T> {
-		public get channelConfigurationProtocolVersion(): 1 | undefined {
-			return options.configuration?.channelConfigurationProtocolVersion;
-		}
-
 		/**
 		 * {@inheritDoc @fluidframework/datastore-definitions#IChannelFactory."type"}
 		 */

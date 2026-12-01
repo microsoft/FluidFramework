@@ -41,7 +41,6 @@ export function makeSharedKernelConfiguration<TConfig extends ChannelConfigurati
 	initialConfiguration?: TConfig,
 ): SharedKernelConfigurationFactory<TConfig> {
 	return {
-		channelConfigurationProtocolVersion: 1,
 		create: (args) => makeConfiguredKernelSupport(definition, initialConfiguration, args),
 	};
 }

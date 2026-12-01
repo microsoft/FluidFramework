@@ -3,24 +3,17 @@
  * Licensed under the MIT License.
  */
 
+import type { ReadonlyJsonTypeWith } from "@fluidframework/core-interfaces/internal/exposedUtilityTypes";
 import { assert, isObject } from "@fluidframework/core-utils/internal";
 import { DataProcessingError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * JSON values in version 1 of the persisted channel configuration protocol.
  *
- * Keep these declarations independent of the DDS-facing configuration API. A change to that API
- * must not silently change the format already stored in documents or sent between clients.
+ * Keep the persisted format independent of changes to the DDS-facing configuration API.
  * @internal
  */
-export type ChannelConfigurationValueV1 =
-	// eslint-disable-next-line @rushstack/no-new-null -- Null is a JSON value in the persisted format.
-	| null
-	| boolean
-	| number
-	| string
-	| readonly ChannelConfigurationValueV1[]
-	| { readonly [key: string]: ChannelConfigurationValueV1 };
+export type ChannelConfigurationValueV1 = ReadonlyJsonTypeWith<never>;
 
 /**
  * A version 1 configuration property bag.
@@ -48,15 +41,17 @@ export interface ChannelConfigurationSnapshotV1 {
 }
 
 /**
- * Requests a full replacement of a channel's configuration.
+ * Proposes a full replacement of a channel's configuration.
  *
- * The controller applies the replacement only if `expectedRevision` still matches the current
- * revision when this message is sequenced. Otherwise, an older revision produces a conflict.
+ * A matching `expectedRevision` commits immediately when sequenced; an older revision conflicts.
+ * This is not an all-client acknowledgment barrier.
+ * The README describes a future `accept` action on the sole pending slot, including persistence and reader requirements.
  * @internal
  */
 export interface ChannelConfigurationMessageV1 {
 	readonly version: 1;
 	readonly isChannelConfigurationOp: true;
+	readonly type: "set";
 	readonly expectedRevision: number;
 	readonly values: ChannelConfigurationValuesV1;
 }
@@ -70,8 +65,8 @@ export function hasChannelConfigurationMarker(value: unknown): boolean {
 }
 
 /**
- * Prevents DDS-authored ops from being mistaken for configuration changes.
- * The key is reserved even on unconfigured channels; nested application data is unaffected.
+ * Prevents ordinary ops on participating channels from using the reserved configuration key.
+ * Channels that do not opt in retain their ordinary message dispatch.
  */
 export function verifyOrdinaryChannelMessage(value: unknown): void {
 	if (hasChannelConfigurationMarker(value)) {
@@ -88,14 +83,11 @@ export function verifyOrdinaryChannelMessage(value: unknown): void {
  */
 export function validateConfigurationRevision(revision: unknown): asserts revision is number {
 	assert(
-		typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0,
+		typeof revision === "number" && revision >= 0 && Number.isSafeInteger(revision),
 		"Channel configuration revision must be a non-negative safe integer",
 	);
 }
 
-/**
- * Checks the top-level shape without copying or inspecting configuration values.
- */
 function readRecord(value: unknown): Record<string, unknown> {
 	assert(
 		isObject(value) && !Array.isArray(value),
@@ -113,10 +105,11 @@ export function parseChannelConfigurationMessage(
 ): ChannelConfigurationMessageV1 {
 	const record = readRecord(value);
 	assert(record.version === 1, "Unsupported channel configuration protocol version");
+	assert(record.type === "set", "Unsupported channel configuration operation kind");
 	validateConfigurationRevision(record.expectedRevision);
 	assert(
 		record.isChannelConfigurationOp === true &&
-			Object.keys(record).length === 4 &&
+			Object.keys(record).length === 5 &&
 			Object.hasOwn(record, "values") &&
 			isObject(record.values) &&
 			!Array.isArray(record.values),
@@ -126,14 +119,16 @@ export function parseChannelConfigurationMessage(
 }
 
 /**
- * Reads a version 1 snapshot. Reader-specific validation is separate.
+ * Reads a version 1 snapshot, allowing additional fields. Reader-specific validation is separate.
+ * The reserved future `pending` field is not supported: ignoring it could lose an unfinished pact.
  * @internal
  */
 export function parseChannelConfigurationSnapshot(
 	value: unknown,
 ): ChannelConfigurationSnapshotV1 {
 	const record = readRecord(value);
-	assert(record.version === 1, "Invalid channel configuration snapshot version or fields");
+	assert(record.version === 1, "Invalid channel configuration snapshot version");
+	assert(!Object.hasOwn(record, "pending"), "Pending channel configuration is not supported");
 	validateConfigurationRevision(record.revision);
 	readRecord(record.values);
 	return value as ChannelConfigurationSnapshotV1;

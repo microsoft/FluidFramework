@@ -4,6 +4,10 @@
 The configuration protocol is opt-in through `SharedObjectFromKernel`;
 no production distributed data structure (DDS) adopts it in this change.
 This change does not provide mixed-version protection.
+The controller and format helpers follow the immediate-CAS protocol in `shared-object-base`.
+Integration readiness is not production adoption: an adopting DDS must complete the runtime-option,
+document-schema, compatibility-map, and `FullCompat` staging described in
+[Cross-client compatibility](../../CrossClientCompatibilityDevGuide.md) before enabling writes.
 
 ## Summary and agreed requirements
 
@@ -78,7 +82,8 @@ in-flight ops, the DDS author must separately design that policy, any reconcilia
 state, and associated events. The common wrapper supplies neither ordinary-op revision metadata nor that policy.
 
 The datastore runtime continues to own channel routing, summary scheduling, and factory loading.
-It validates persisted configuration before loading a configured channel and checks instance support before buffered replay or connection.
+It validates the generic persisted envelope before loading a configured channel.
+The DDS owns support validation and preservation of the accepted values and revision.
 The shared controller validates the configuration format and the local DDS definition's reader support.
 
 Version 1 of this integration supports DDSes created with `makeSharedObjectKind`.
@@ -123,8 +128,7 @@ function create(args: KernelArgs<MyConfiguration>): FactoryOut<MyView> {
 
 The second `makeSharedKernelConfiguration` argument applies only when the factory creates a new channel.
 Load reads the instance's channel attributes, never the factory's creation settings.
-The injected factory declares `channelConfigurationProtocolVersion: 1`,
-even before configuration is persisted.
+The injected factory installs configuration routing even before configuration is persisted.
 The datastore continues to write per-instance configuration through channel attributes.
 
 ## Persisted state
@@ -154,6 +158,7 @@ its summary format. `revision` is a non-negative safe integer scoped to this cha
 configured channels start at zero; each successful barrier increments it by one.
 Replacements never reset it, including when values return to an earlier configuration.
 Readers accept extra snapshot fields and treat `-0` as revision zero.
+The controller rejects the reserved future `pending` field rather than silently discarding an unfinished agreement.
 The controller still requires version 1, a non-negative safe-integer revision, an object value bag, and values supported by the DDS definition.
 This does not relax configuration-op field or marker validation; the shared revision predicate also accepts numeric `-0` in an op.
 
@@ -236,6 +241,7 @@ import type { ChannelConfigurationValuesV1 } from "./channelConfigurationFormat.
 export interface ChannelConfigurationMessageV1 {
     readonly version: 1;
     readonly isChannelConfigurationOp: true;
+    readonly type: "set";
     readonly expectedRevision: number;
     readonly values: ChannelConfigurationValuesV1;
 }
@@ -246,6 +252,7 @@ This dispatch uses the presence of an own top-level `isChannelConfigurationOp` p
 Any value reserves that property.
 Marker presence identifies only a configuration candidate; it does not prove that the content is a valid `ChannelConfigurationMessageV1`.
 The router passes the raw content as `unknown` to configuration-owned parsing, which requires the marker value to be `true` and validates the remaining message shape.
+The parser requires the typed `set` shape above; older untyped prototype operations and future `accept` operations are rejected.
 Nested application data can use the same name.
 The first accepted configuration op adds the attributes marker before notifying the DDS.
 Without injected configuration support, the kernel retains its existing ordinary dispatch and does not reserve this property.
@@ -310,13 +317,11 @@ export interface ChannelConfigurationDefinition<
     // Stable values that describe existing behavior on every client.
     readonly defaultConfiguration: TConfig;
 
-    // Pure, deterministic validation; unknown keys and unsupported values must be rejected.
-    // During creation and loading, previous is undefined: validate next without applying transition rules.
-    // Throw if this transition cannot safely preserve existing DDS data.
-    readonly validateTransition: (
-        previous: TConfig | undefined,
-        next: ChannelConfiguration,
-    ) => asserts next is TConfig;
+    // Checks supported schemas, keys, and values, including during creation and loading.
+    validateConfiguration(values: ChannelConfiguration): asserts values is TConfig;
+
+    // Checks live replacements only, after support validation.
+    validateTransition(previous: TConfig, next: TConfig): void;
 }
 
 export interface ChannelConfigurationAttachedContext {
@@ -357,7 +362,7 @@ export interface ChannelConfigurationFacet<
     TConfig extends ChannelConfiguration,
 > {
     readonly current: ChannelConfigurationSnapshot<TConfig>;
-    requestChange(next: TConfig): Promise<ConfigurationChangeResult<TConfig>>;
+    set(next: TConfig): Promise<ConfigurationChangeResult<TConfig>>;
     on(event: "changed", listener: (change: ChannelConfigurationChange<TConfig>) => void): void;
     off(event: "changed", listener: (change: ChannelConfigurationChange<TConfig>) => void): void;
 }
@@ -379,7 +384,7 @@ including when grouped messages share a service sequence number.
 
 ### Requesting a configuration change
 
-`requestChange` captures the current revision and replacement values
+`set` captures the current revision and replacement values
 synchronously at invocation, before any asynchronous work.
 It validates locally, then submits its control op if the channel is attached.
 It never changes attached configuration optimistically.
@@ -417,10 +422,10 @@ For load it exposes the snapshot's validated configuration, or the definition's 
 Reading that initial snapshot is not a configuration-change notification.
 The configuration handler distinguishes creation settings from configuration read from channel attributes on load.
 Factory support is separate from these lifecycle states.
-The controller validates defaults, creation values, and loaded snapshots in the same way.
-It calls `validateTransition` with `previous === undefined` for each of these initial configurations.
+The controller validates defaults, creation values, and loaded snapshots with `validateConfiguration`.
+It does not call `validateTransition` during initialization.
 This is not a transition from the defaults: a configuration can be valid to load even when changing existing data to use it would be unsafe.
-DDS authors can call their own support predicate inside `validateTransition`, then apply transition rules only when `previous` is defined.
+Live proposals receive support validation before `validateTransition`, both before submission and before applying a winning proposal.
 
 The `"changed"` listener runs synchronously for every accepted barrier, local or remote,
 including barriers replayed during load. The controller's getter already exposes `current`.
@@ -442,7 +447,7 @@ protocol, not an async callback.
 
 A callback or receive-side validation failure is a fatal processing failure. Do not catch it and
 continue under either configuration. A local validation failure rejects the request without
-emitting an op. The getter exposes readonly state; changes must use `requestChange`.
+emitting an op. The getter exposes readonly state; changes must use `set`.
 
 ### Ordinary ops and configuration changes
 
@@ -473,7 +478,7 @@ For example, a summary-only setting need not affect ordinary ops at all:
 
 ```typescript
 public setSummaryCompression(enabled: boolean): Promise<ConfigurationChangeResult<MyConfig>> {
-    return this.configuration.requestChange({
+    return this.configuration.set({
         ...this.configuration.current.values,
         summaryCompression: enabled,
     });
@@ -578,8 +583,8 @@ does not introduce a separate local-commit handler or result for ordinary edits.
 A bound channel in an attaching or attached datastore submits configuration ops, including while disconnected.
 An unbound channel or a channel in a detached datastore applies configuration changes locally.
 There is no separate publication flag, callback, or submission queue.
-The `SharedObjectFromKernel` constructor installs configuration routing and declares instance support together.
-Summary and local connection paths do not repeat that check.
+The `SharedObjectFromKernel` constructor installs configuration routing before constructing the kernel.
+An instance with persisted configuration requires an injected configuration factory.
 This change does not address the existing attach re-entrancy issue caused by synchronous DDS edits from dirty callbacks during incomplete binding.
 
 Detached serialization does not attach the channel.
@@ -593,15 +598,16 @@ For loading an attached channel:
 2. Construct the controller and DDS, and validate configuration against the local reader's definition.
    If configuration is absent, use `definition.defaultConfiguration` at revision zero without adding a marker.
 3. Initialize configuration-dependent components, then load DDS state from the same snapshot.
-4. Check that a configured result declares instance support and still has valid configured attributes.
-   An unmarked input must remain unmarked after load; factory creation settings must not activate it.
+4. Preserve configured attributes through the instance's authoritative configuration getter.
+   The datastore does not verify this preservation; it is the DDS implementation's responsibility.
+   An unmarked input must remain unmarked after initialization; factory creation settings must not activate it.
 5. Replay buffered messages through the controller in original order, including intermediate
    configuration callbacks and normal delivery of ordinary ops without added metadata.
 6. Expose the channel only after replay finishes. Also prevent DDS load hooks from submitting
    ops against a partially replayed configuration.
 
 When an old attach message has no attributes, the runtime uses the factory attributes.
-If those attributes contain configuration, it validates them and removes configuration from the load fallback without changing the factory object.
+If those attributes contain configuration, it removes configuration from the load fallback without changing the factory object.
 Unmarked factory attributes retain their object identity.
 Explicit persisted attributes always take precedence.
 
@@ -678,23 +684,13 @@ The shared controller still validates the configuration format, protocol version
 It validates accepted replacements and transitions through the DDS's definition.
 Those local checks do not establish support on other clients or prevent an older summarizer from losing attributes.
 
-Channel or factory capability:
-
-```typescript
-export interface ChannelConfigurationSupport {
-    readonly channelConfigurationProtocolVersion?: 1;
-}
-```
-
-Marker value `1` advertises support, not initial values. The shared wrapper checks support for the
-actual DDS configuration before reading DDS state. The marker is a contract for factory-created
-instances, not evidence that every configuration value is supported.
-`supportsChannelConfiguration`, exported from `datastore/internal`, checks the marker on a channel or factory.
-The runtime does not require a factory marker before `factory.load`.
-It requires a returned configured instance to declare support before connecting/replaying it.
-The injected configuration factory installs the controller and declares that support together.
-These checks apply only in runtimes that contain the reader safeguards, and a channel can be loaded lazily.
-They do not establish peer readiness or provide an automatic saturation gate before configuration-op submission.
+There is no channel or factory capability marker and no datastore post-load preservation check.
+The runtime checks only the generic persisted envelope before `factory.load`.
+The injected configuration factory validates supported values before constructing or loading the kernel,
+and the wrapper preserves them through the instance attributes.
+These local checks do not establish peer readiness or provide an automatic saturation gate before configuration-op submission.
+Before production adoption, ship compatible readers and enforce the adopting feature through the
+document schema and runtime option, including both compatibility maps and cross-version tests.
 
 Supporting factories expose stable defaults on unmarked instances without changing their summaries.
 The first accepted configuration replacement activates persistence.
