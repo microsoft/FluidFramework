@@ -198,23 +198,6 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		return new IsoBuffer(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	}
 
-	public static fromArrayBuffer<TFArrayBuffer extends ArrayBufferLike>(
-		arrayBuffer: TFArrayBuffer,
-		byteOffset?: number,
-		byteLength?: number,
-	): IsoBufferInterface<TFArrayBuffer> {
-		const bytes = arrayBufferView(arrayBuffer, byteOffset, byteLength);
-		return new IsoBuffer(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	}
-
-	public static fromString(
-		str: string,
-		encoding?: IsoBufferEncoding,
-	): IsoBufferInterface<ArrayBuffer> {
-		const encoded = encodeString(str, encoding);
-		return new IsoBuffer(encoded.buffer, encoded.byteOffset, encoded.byteLength);
-	}
-
 	public static isBuffer(obj: unknown): obj is IsoBuffer {
 		return obj instanceof IsoBuffer;
 	}
