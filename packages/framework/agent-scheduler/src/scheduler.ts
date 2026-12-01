@@ -33,7 +33,7 @@ import {
 	createChildLogger,
 	tagCodeArtifacts,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
@@ -152,7 +152,11 @@ export class AgentScheduler
 	public async register(...taskUrls: string[]): Promise<void> {
 		for (const taskUrl of taskUrls) {
 			if (this.registeredTasks.has(taskUrl)) {
-				throw new UsageError(`Task is already registered`, tagCodeArtifacts({ taskUrl }));
+				throw usageError(
+					0xf2b /* Task is already registered */,
+					undefined,
+					tagCodeArtifacts({ taskUrl }),
+				);
 			}
 		}
 		const unregisteredTasks: string[] = [];
@@ -169,7 +173,11 @@ export class AgentScheduler
 
 	public async pick(taskUrl: string, worker: () => Promise<void>): Promise<void> {
 		if (this.locallyRunnableTasks.has(taskUrl)) {
-			throw new UsageError(`Task is already attempted`, tagCodeArtifacts({ taskUrl }));
+			throw usageError(
+				0xf2c /* Task is already attempted */,
+				undefined,
+				tagCodeArtifacts({ taskUrl }),
+			);
 		}
 		this.locallyRunnableTasks.set(taskUrl, worker);
 
@@ -194,7 +202,11 @@ export class AgentScheduler
 		const active = this.isActive();
 		for (const taskUrl of taskUrls) {
 			if (!this.locallyRunnableTasks.has(taskUrl)) {
-				throw new UsageError(`Task was never registered`, tagCodeArtifacts({ taskUrl }));
+				throw usageError(
+					0xf2d /* Task was never registered */,
+					undefined,
+					tagCodeArtifacts({ taskUrl }),
+				);
 			}
 			if (!this.runningTasks.has(taskUrl)) {
 				// If we got disconnected (and are attached), tasks that we WERE picked for at the time of disconnect
@@ -203,14 +215,22 @@ export class AgentScheduler
 				// ourselves clearing the task upon reconnect.
 				// This UsageError is to enforce that the caller should check AgentScheduler.pickedTasks before trying
 				// to release a task.
-				throw new UsageError(`Task is not currently picked`, tagCodeArtifacts({ taskUrl }));
+				throw usageError(
+					0xf2e /* Task is not currently picked */,
+					undefined,
+					tagCodeArtifacts({ taskUrl }),
+				);
 			}
 			// We may only release tasks that we KNOW we hold (detached state or connected and own the CRC).  If we're
 			// attached+disconnected then we'll lose the task automatically, and so may not release manually (someone
 			// else might hold it by the time we reconnect)
 			assert(active, 0x119 /* "This agent became inactive while releasing" */);
 			if (this.getTaskClientId(taskUrl) !== this.clientId) {
-				throw new UsageError(`Task was never picked`, tagCodeArtifacts({ taskUrl }));
+				throw usageError(
+					0xf2f /* Task was never picked */,
+					undefined,
+					tagCodeArtifacts({ taskUrl }),
+				);
 			}
 		}
 		return this.releaseCore([...taskUrls]);

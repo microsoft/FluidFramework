@@ -5,7 +5,7 @@
 
 import { assert, Lazy, fail, debugAssert } from "@fluidframework/core-utils/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	ObjectNodeStoredSchema,
@@ -597,8 +597,10 @@ export function objectSchema<
 							key !== "constructor" &&
 							Reflect.getOwnPropertyDescriptor(prototype, key) !== undefined
 						) {
-							throw new UsageError(
-								`Schema ${identifier} defines an inherited property "${key.toString()}" which shadows a field. Since fields are exposed as own properties, this shadowing will not work, and is an error.`,
+							throw usageError(
+								0xf0d /* Schema {…} defines an inherited property "{…}" which shadows a field. Since fields are exposed as own properties, this shadowing will not work, and is an error. */,
+								() =>
+									`Schema ${identifier} defines an inherited property "${key.toString()}" which shadows a field. Since fields are exposed as own properties, this shadowing will not work, and is an error.`,
 							);
 						}
 					}
@@ -671,8 +673,10 @@ function assertUniqueKeys<
 			continue;
 		}
 		if (explicitStoredKeys.has(storedKey)) {
-			throw new UsageError(
-				`Duplicate stored key "${storedKey}" in schema "${schemaName}". Stored keys must be unique within an object schema.`,
+			throw usageError(
+				0xf0e /* Duplicate stored key "{…}" in schema "{…}". Stored keys must be unique within an object schema. */,
+				() =>
+					`Duplicate stored key "${storedKey}" in schema "${schemaName}". Stored keys must be unique within an object schema.`,
 			);
 		}
 		explicitStoredKeys.add(storedKey);
@@ -684,8 +688,10 @@ function assertUniqueKeys<
 	for (const [propertyKey, schema] of Object.entries(fields)) {
 		const storedKey = getStoredKey(propertyKey, schema);
 		if (derivedStoredKeys.has(storedKey)) {
-			throw new UsageError(
-				`Stored key "${storedKey}" in schema "${schemaName}" conflicts with a property key of the same name, which is not overridden by a stored key. The final set of stored keys in an object schema must be unique.`,
+			throw usageError(
+				0xf0f /* Stored key "{…}" in schema "{…}" conflicts with a property key of the same name, which is not overridden by a stored key. The final set of stored keys in an object schema must be unique. */,
+				() =>
+					`Stored key "${storedKey}" in schema "${schemaName}" conflicts with a property key of the same name, which is not overridden by a stored key. The final set of stored keys in an object schema must be unique.`,
 			);
 		}
 		derivedStoredKeys.add(storedKey);
@@ -708,8 +714,11 @@ function objectToFlexContent(
 		Symbol.iterator in data ||
 		isFluidHandle(data)
 	) {
-		// eslint-disable-next-line @typescript-eslint/no-base-to-string
-		throw new UsageError(`Input data is incompatible with Object schema: ${data}`);
+		throw usageError(
+			0xf10 /* Input data is incompatible with Object schema: {…} */,
+			// eslint-disable-next-line @typescript-eslint/no-base-to-string
+			() => `Input data is incompatible with Object schema: ${data}`,
+		);
 	}
 
 	const fields = new Map<FieldKey, UnhydratedFlexTreeField>();

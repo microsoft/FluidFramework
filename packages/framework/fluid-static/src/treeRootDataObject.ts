@@ -30,7 +30,7 @@ import type {
 	OldestSupportedClientVersion,
 } from "@fluidframework/runtime-definitions/internal";
 import type { SharedObjectKind } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { defaultRuntimeOptionsForMinVersion } from "./compatibilityConfiguration.js";
 import type {
@@ -285,8 +285,8 @@ export function createTreeContainerRuntimeFactory(props: {
 		(value) => value !== undefined,
 	).length;
 	if (specifiedVersionOptions !== 1) {
-		throw new UsageError(
-			"Specify exactly one of oldestSupportedClient or minVersionForCollaboration (deprecated).",
+		throw usageError(
+			0xf34 /* Specify exactly one of oldestSupportedClient or minVersionForCollaboration (deprecated). */,
 		);
 	}
 

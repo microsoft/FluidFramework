@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError, type TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
+import { usageError, type TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * An object which can enter a "broken" state where trying to use it is a UsageError.
@@ -48,8 +48,11 @@ export class Breakable {
 		message: (brokenBy: Error) => string = (brokenBy) =>
 			`Invalid use of ${this.name} after it was put into an invalid state by another error.\nOriginal Error:\n${brokenBy}`,
 	): void {
-		if (this.brokenBy !== undefined) {
-			const error = new UsageError(message(this.brokenBy));
+		const originalError = this.brokenBy;
+		if (originalError !== undefined) {
+			const error = usageError(0xec7 /* Cannot use the tree after an earlier failure. */, () =>
+				message(originalError),
+			);
 
 			// This "cause" field is added in ES2022, but using it even without that built in support, it is still helpful.
 			// See https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/cause

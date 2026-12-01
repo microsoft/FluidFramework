@@ -4,7 +4,7 @@
  */
 
 import { unreachableCase } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { ValueSchema } from "../../core/index.js";
 import { compareStrings, copyProperty, hasSingle, type Mutable } from "../../util/index.js";
@@ -154,7 +154,7 @@ function convertLeafNodeSchema(schema: SimpleLeafNodeSchema): JsonLeafNodeSchema
 			break;
 		}
 		case ValueSchema.FluidHandle: {
-			throw new UsageError("Fluid handles are not supported via JSON Schema.");
+			throw usageError(0xee9 /* Fluid handles are not supported via JSON Schema. */);
 		}
 		default: {
 			unreachableCase(schema.leafKind);

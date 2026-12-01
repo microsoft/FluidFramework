@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import type { ISequencedDocumentMessage } from "@fluidframework/driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { PendingLocalStateStore } from "../pendingLocalStateStore.js";
 import type {
@@ -228,13 +228,7 @@ describe("PendingLocalStateStore", () => {
 
 			assert.throws(
 				() => store.set("key2", JSON.stringify(state2)),
-				(error: Error) => {
-					return (
-						error instanceof UsageError &&
-						error.message ===
-							"PendingLocalStateStore can only be used with a single container."
-					);
-				},
+				validateUsageError("PendingLocalStateStore can only be used with a single container."),
 				"Expected UsageError for different URLs",
 			);
 		});

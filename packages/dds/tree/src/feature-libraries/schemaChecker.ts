@@ -12,7 +12,7 @@ import type {
 	ITelemetryBaseProperties,
 	TelemetryBaseEventPropertyType,
 } from "@fluidframework/core-interfaces";
-import { tagSchemaArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { tagSchemaArtifacts, usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	type TreeFieldStoredSchema,
@@ -55,8 +55,9 @@ export interface SchemaValidationErrorDetails {
  */
 export function throwOutOfSchema(details: SchemaValidationErrorDetails): never {
 	const message = `Tree does not conform to schema. ${getSchemaValidationErrorMessage(details.error)}`;
-	throw new UsageError(
-		appendDebugMessage(message, () => getSchemaValidationDebugMessage(details)),
+	throw usageError(
+		0xe5e /* Tree content does not conform to schema. */,
+		() => appendDebugMessage(message, () => getSchemaValidationDebugMessage(details)),
 		{
 			...tagSchemaArtifacts({
 				schemaValidationError: SchemaValidationError[details.error],

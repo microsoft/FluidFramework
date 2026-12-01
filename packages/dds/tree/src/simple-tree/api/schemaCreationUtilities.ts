@@ -4,7 +4,7 @@
  */
 
 import { assert, fail } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { UnionToTuple } from "../../util/index.js";
 import type {
@@ -144,7 +144,7 @@ export function adaptEnum<
 	>;
 
 	if (inverse.size !== values.length) {
-		throw new UsageError("All members of enums must have distinct values.");
+		throw usageError(0xedf /* All members of enums must have distinct values. */);
 	}
 
 	type TOut = {
@@ -249,7 +249,7 @@ export function enumFromStrings<
 >(factory: SchemaFactory<TScope>, members: Members) {
 	const names = new Set(members);
 	if (names.size !== members.length) {
-		throw new UsageError("All members of enums must have distinct names");
+		throw usageError(0xee0 /* All members of enums must have distinct names */);
 	}
 
 	type MembersUnion = Members[number];

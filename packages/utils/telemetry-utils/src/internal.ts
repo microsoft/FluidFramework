@@ -7,6 +7,8 @@
 // eslint-disable-next-line no-restricted-syntax
 export * from "./main.js";
 
+export { usageError, getUsageErrorDebugDetail, setUsageErrorLookup } from "./usageError.js";
+
 export {
 	createChildMonitoringContext,
 	type MonitoringContext,

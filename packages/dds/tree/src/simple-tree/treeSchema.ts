@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	LeafNodeStoredSchema,
@@ -228,8 +228,8 @@ let isInitializingSchema = false;
  */
 function runSchemaInitialization<T>(initialize: () => T): T {
 	if (isInitializingSchema) {
-		throw new UsageError(
-			"Schema initialization must not be reentrant. Do not start another schema initialization from a lazy schema reference, metadata getter, or schema upgrade policy.",
+		throw usageError(
+			0xeb2 /* Schema initialization must not be reentrant. Do not start another schema initialization from a lazy schema reference, metadata getter, or schema upgrade policy. */,
 		);
 	}
 	isInitializingSchema = true;
@@ -838,8 +838,10 @@ function addDefinition(
 	schema: TreeNodeSchema,
 ): void {
 	if (definitions.has(schema.identifier)) {
-		throw new UsageError(
-			`Multiple schema encountered with the identifier ${JSON.stringify(schema.identifier)}. Remove or rename them to avoid the collision.`,
+		throw usageError(
+			0xeb3 /* Multiple schema encountered with the identifier {…}. Remove or rename them to avoid the collision. */,
+			() =>
+				`Multiple schema encountered with the identifier ${JSON.stringify(schema.identifier)}. Remove or rename them to avoid the collision.`,
 		);
 	}
 	definitions.set(

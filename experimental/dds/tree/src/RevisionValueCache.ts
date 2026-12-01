@@ -5,7 +5,6 @@
 
 import { assert } from '@fluidframework/core-utils/internal';
 import { BTree } from '@tylerbu/sorted-btree-es6';
-import LRU from 'lru-cache';
 
 import { compareFiniteNumbers, fail } from './Common.js';
 
@@ -49,7 +48,8 @@ export class RevisionValueCache<TValue> {
 	 * All entries are also in `sortedValues`, and are removed from `sortedValues` when evicted from this cache.
 	 * Evicts least recently used entries.
 	 */
-	private readonly evictableRevisions: LRU<Revision, TValue>;
+	private readonly evictableRevisions = new Map<Revision, TValue | undefined>();
+	private readonly maxEvictableEntries: number;
 
 	/**
 	 * The oldest revision that must be retained in memory.
@@ -72,19 +72,11 @@ export class RevisionValueCache<TValue> {
 		retainedRevision?: [Revision, TValue]
 	) {
 		assert(retentionWindowStart >= 0, 0x62c /* retentionWindowStart must be initialized >= 0 */);
-		this.evictableRevisions = new LRU({
-			max: evictableSize,
-			noDisposeOnSet: true,
-			dispose: (revision) => {
-				if (revision >= this.retentionWindowStart) {
-					fail('Entries in retention window should never be evicted.');
-				}
-				if (this.retainedRevision === revision) {
-					fail('Retained entries should not be evicted');
-				}
-				this.sortedEntries.delete(revision);
-			},
-		});
+		if (evictableSize && (typeof evictableSize !== 'number' || evictableSize < 0)) {
+			throw new TypeError('max must be a non-negative number');
+		}
+		// Preserve the original cache's convention that zero means unlimited.
+		this.maxEvictableEntries = evictableSize || Infinity;
 
 		if (retainedRevision !== undefined) {
 			this.cacheRetainedValue(retainedRevision[0], retainedRevision[1]);
@@ -96,6 +88,23 @@ export class RevisionValueCache<TValue> {
 	 */
 	public isWithinRetentionWindow(revision: Revision): boolean {
 		return revision >= this.retentionWindowStart;
+	}
+
+	private markRecentlyUsed(revision: Revision, value: TValue | undefined): void {
+		// Map iteration is oldest first. Re-insert on a hit to move it to the newest end.
+		this.evictableRevisions.delete(revision);
+		this.evictableRevisions.set(revision, value);
+		if (this.evictableRevisions.size > this.maxEvictableEntries) {
+			const oldest = this.evictableRevisions.keys().next().value ?? fail('Expected a cached revision');
+			if (oldest >= this.retentionWindowStart) {
+				fail('Entries in retention window should never be evicted.');
+			}
+			if (this.retainedRevision === oldest) {
+				fail('Retained entries should not be evicted');
+			}
+			this.sortedEntries.delete(oldest);
+			this.evictableRevisions.delete(oldest);
+		}
 	}
 
 	/**
@@ -122,7 +131,7 @@ export class RevisionValueCache<TValue> {
 			}
 		);
 		oldWindowEntries.forEach(([revision, value]) => {
-			this.evictableRevisions.set(revision, value);
+			this.markRecentlyUsed(revision, value);
 		});
 	}
 
@@ -132,6 +141,9 @@ export class RevisionValueCache<TValue> {
 	 */
 	public getClosestEntry(requestedRevision: Revision): [revision: Revision, value: TValue] | undefined {
 		const fromLRU = this.evictableRevisions.get(requestedRevision);
+		if (fromLRU !== undefined || this.evictableRevisions.has(requestedRevision)) {
+			this.markRecentlyUsed(requestedRevision, fromLRU);
+		}
 		if (fromLRU !== undefined) {
 			return [requestedRevision, fromLRU];
 		}
@@ -163,7 +175,7 @@ export class RevisionValueCache<TValue> {
 		}
 		this.sortedEntries.set(revision, value);
 		if (revision < this.retentionWindowStart) {
-			this.evictableRevisions.set(revision, value);
+			this.markRecentlyUsed(revision, value);
 		}
 	}
 }

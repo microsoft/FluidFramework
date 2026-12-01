@@ -21,7 +21,7 @@ import { runWithRetry } from "@fluidframework/driver-utils/internal";
 import {
 	GenericError,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 export class RetriableDocumentStorageService implements IDocumentStorageService, IDisposable {
@@ -71,8 +71,8 @@ export class RetriableDocumentStorageService implements IDocumentStorageService,
 					if (s.getSnapshot !== undefined) {
 						return s.getSnapshot(snapshotFetchOptions);
 					}
-					throw new UsageError(
-						"getSnapshot api should exist on internal storage in RetriableDocStorageService class",
+					throw usageError(
+						0xf60 /* getSnapshot api should exist on internal storage in RetriableDocStorageService class */,
 					);
 				}),
 			"storage_getSnapshot",

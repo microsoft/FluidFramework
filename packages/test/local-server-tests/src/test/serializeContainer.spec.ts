@@ -21,6 +21,7 @@ import {
 	LocalDeltaConnectionServer,
 	type ILocalDeltaConnectionServer,
 } from "@fluidframework/server-local-server";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	getRequiredPendingLocalState,
 	TestFluidObjectFactory,
@@ -205,7 +206,7 @@ describe("container serialization", () => {
 			for (const includePendingLocalState of [true, false]) {
 				await assert.rejects(
 					serialize(source, includePendingLocalState),
-					/Container must be attached, open, and not disposed/,
+					validateUsageError(/Container must be attached, open, and not disposed/),
 				);
 			}
 		});

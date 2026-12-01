@@ -11,7 +11,7 @@ import {
 	debugAssert,
 	unreachableCase,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	anchorSlot,
@@ -290,7 +290,7 @@ export class TreeNodeKernel {
 		}
 
 		if (this.disposed) {
-			throw new UsageError("Cannot access a deleted node.");
+			throw usageError(0xefa /* Cannot access a deleted node. */);
 		}
 
 		return this.#hydrationState.innerNode;

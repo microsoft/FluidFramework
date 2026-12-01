@@ -9,6 +9,7 @@ import {
 	MockContainerRuntimeFactory,
 	MockFluidDataStoreRuntime,
 	MockStorage,
+	validateUsageError,
 } from "@fluidframework/test-runtime-utils/internal";
 
 import { Claims } from "../claims.js";
@@ -128,13 +129,7 @@ describe("Claims", () => {
 
 			assert.throws(
 				() => claims.trySetClaim("dupKey", "value2"),
-				(error: Error) => {
-					assert(
-						error.message.includes("already pending"),
-						`Unexpected error: ${error.message}`,
-					);
-					return true;
-				},
+				validateUsageError('Claims: a claim for key "dupKey" is already pending locally'),
 			);
 
 			containerRuntimeFactory.processAllMessages();
@@ -511,7 +506,7 @@ describe("Claims", () => {
 			// The key should now be in pendingClaims (guarded against duplicate submissions).
 			assert.throws(
 				() => claims.trySetClaim("stashedKey", "otherValue"),
-				(error: Error) => error.message.includes("already pending"),
+				validateUsageError('Claims: a claim for key "stashedKey" is already pending locally'),
 			);
 
 			// Process the re-submitted message.

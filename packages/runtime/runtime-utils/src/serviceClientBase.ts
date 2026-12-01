@@ -24,7 +24,7 @@ import type {
 	IFluidDataStoreRegistry,
 	IProvideFluidDataStoreRegistry,
 } from "@fluidframework/runtime-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /*
  * This file provides common implementation logic for ServiceClient implementations.
@@ -104,10 +104,14 @@ export class DataStoreKindImplementation<T>
 			return this;
 		}
 		if (input.type === this.type) {
-			throw new UsageError(`Conflicting DataStoreKinds with same type: ${this.type}`);
+			throw usageError(
+				0xf8f /* Conflicting DataStoreKinds with same type: {…} */,
+				() => `Conflicting DataStoreKinds with same type: ${this.type}`,
+			);
 		}
-		throw new UsageError(
-			`Mismatched DataStoreKind type. Expected: ${this.type}, got: ${input.type}`,
+		throw usageError(
+			0xf90 /* Mismatched DataStoreKind type. Expected: {…}, got: {…} */,
+			() => `Mismatched DataStoreKind type. Expected: ${this.type}, got: ${input.type}`,
 		);
 	}
 }
@@ -199,10 +203,10 @@ export abstract class ServiceContainerBase<TData, TOptions = unknown>
 
 	public async attach(): Promise<FluidContainerAttached<TData>> {
 		if (this.id !== undefined) {
-			throw new UsageError("Container already attached");
+			throw usageError(0xf91 /* Container already attached */);
 		}
 		if (this.startedAttach) {
-			throw new UsageError("Container attach already in progress");
+			throw usageError(0xf92 /* Container attach already in progress */);
 		}
 
 		assert(
@@ -270,14 +274,16 @@ export abstract class ServiceContainerBase<TData, TOptions = unknown>
 			this.getRuntime();
 		const registry = containerRuntime.IFluidDataStoreRegistry;
 		if (registry === undefined) {
-			throw new UsageError("The container runtime does not expose a data-store registry");
+			throw usageError(
+				0xf93 /* The container runtime does not expose a data-store registry */,
+			);
 		}
 		// Look up the runtime's registered factory to check it matches the requested kind.
 		// Prefer synchronous lookup, falling back to async lookup if unavailable or no entry is returned.
 		const registered = registry.getSync?.(kind.type) ?? (await registry.get(kind.type));
 		if (registered?.IFluidDataStoreFactory !== kind.IFluidDataStoreFactory) {
-			throw new UsageError(
-				"The data-store kind does not match the factory registered in the container runtime",
+			throw usageError(
+				0xf94 /* The data-store kind does not match the factory registered in the container runtime */,
 			);
 		}
 		// Use the runtime's creation API rather than invoking the factory and attaching its runtime directly.
@@ -314,7 +320,7 @@ export function fluidContainerFromLegacy<T>(
 	id: string,
 ): FluidContainerAttached<T> {
 	if (container.attachState !== AttachState.Attached) {
-		throw new UsageError("The legacy container must be attached");
+		throw usageError(0xf95 /* The legacy container must be attached */);
 	}
 	return new LegacyServiceContainer(registry, container, data, id);
 }
@@ -330,7 +336,7 @@ class LegacyServiceContainer<T> extends ServiceContainerBase<T> {
 	}
 
 	protected createAttachRequest(): IRequest {
-		throw new UsageError("The legacy container is already attached");
+		throw usageError(0xf96 /* The legacy container is already attached */);
 	}
 }
 

@@ -4,7 +4,7 @@
  */
 
 import type { ISharedObject } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { SharedTree, type ITree } from "@fluidframework/tree/internal";
 
 import { PureDataObject } from "./pureDataObject.js";
@@ -74,7 +74,10 @@ export abstract class TreeDataObject<
 	 */
 	protected get tree(): ITree {
 		if (this.#tree === undefined) {
-			throw new UsageError(uninitializedErrorString);
+			throw usageError(
+				0xf31 /* The tree data object has not been initialized. */,
+				() => uninitializedErrorString,
+			);
 		}
 		return this.#tree;
 	}

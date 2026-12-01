@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { validateIndex } from "../util/index.js";
 
@@ -73,14 +73,19 @@ export function codePointCount(value: string): number {
 export function utf16LengthForCodePoints(value: string, start: number, count: number): number {
 	validateIndex(start, value, "utf16LengthForCodePoints", true);
 	if (count < 0) {
-		throw new UsageError(`count (${count}) must be non-negative.`);
+		throw usageError(
+			0xeba /* count ({…}) must be non-negative. */,
+			() => `count (${count}) must be non-negative.`,
+		);
 	}
 	let utf16 = 0;
 	let counted = 0;
 	while (counted < count) {
 		if (start + utf16 >= value.length) {
-			throw new UsageError(
-				`count (${count}) exceeds the ${counted} code point(s) available from start (${start}) in a value of length ${value.length}.`,
+			throw usageError(
+				0xebb /* count ({…}) exceeds the {…} code point(s) available from start ({…}) in a value of length {…}. */,
+				() =>
+					`count (${count}) exceeds the ${counted} code point(s) available from start (${start}) in a value of length ${value.length}.`,
 			);
 		}
 		// Code points above 0xFFFF are encoded in UTF-16 as a surrogate pair (2 units);

@@ -89,7 +89,7 @@ import {
 	DataProcessingError,
 	LoggingError,
 	type MonitoringContext,
-	UsageError,
+	usageError,
 	createChildMonitoringContext,
 	extractTelemetryLoggerExt,
 	generateStack,
@@ -655,10 +655,16 @@ export class FluidDataStoreRuntime
 	 */
 	protected validateChannelId(id: string): void {
 		if (id.includes("/")) {
-			throw new UsageError(`Id cannot contain slashes: ${id}`);
+			throw usageError(
+				0xf8b /* Id cannot contain slashes: {…} */,
+				() => `Id cannot contain slashes: ${id}`,
+			);
 		}
 		if (id.startsWith("_")) {
-			throw new UsageError(`Id cannot start with underscore: ${id}`);
+			throw usageError(
+				0xf8c /* Id cannot start with underscore: {…} */,
+				() => `Id cannot start with underscore: ${id}`,
+			);
 		}
 	}
 
