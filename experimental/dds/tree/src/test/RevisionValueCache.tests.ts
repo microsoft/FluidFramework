@@ -52,6 +52,20 @@ describe('RevisionValueCache', () => {
 		expect(cache.getClosestEntry(3)).to.deep.equal([1, undefined]);
 	});
 
+	it('refreshes an exact hit in the middle of the recency ring', () => {
+		const cache = new RevisionValueCache<number>(3, 10);
+		cache.cacheValue(1, 1);
+		cache.cacheValue(2, 2);
+		cache.cacheValue(3, 3);
+		expect(cache.getClosestEntry(2)).to.deep.equal([2, 2]);
+		cache.cacheValue(4, 4);
+		expect(cache.getClosestEntry(1)).to.equal(undefined);
+		cache.cacheValue(5, 5);
+		expect(cache.getClosestEntry(3)).to.deep.equal([2, 2]);
+		expect(cache.getClosestEntry(4)).to.deep.equal([4, 4]);
+		expect(cache.getClosestEntry(5)).to.deep.equal([5, 5]);
+	});
+
 	it('preserves the unbounded cache when capacity is zero', () => {
 		const cache = new RevisionValueCache<number>(0, 10);
 		cache.cacheValue(1, 1);
