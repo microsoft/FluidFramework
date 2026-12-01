@@ -31,6 +31,7 @@ import {
 	type StagedUpgradeStatus,
 	type ValidateRecursiveSchema,
 	schemaStatics,
+	identifySchema,
 	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 	toInitialSchema,
@@ -47,6 +48,7 @@ const emptySchema: TreeStoredSchema = {
 };
 
 const factory = new SchemaFactoryAlpha("");
+const testLibraryId = "test";
 
 /**
  * Checks structured details without tying every scenario to the reason's exact wording.
@@ -275,6 +277,248 @@ describe("checkSchemaCompatibility viewing incompatibilities", () => {
 });
 
 describe("isSchemaUpgradeAllowed", () => {
+	it("does not retain newer stored versions to permit an older view's additive upgrade", () => {
+		const stored = toUpgradeSchema(factory.string, undefined, new Map([[testLibraryId, 2]]));
+		const schemaIdentity = identifySchema({ schemaVersion: { [testLibraryId]: 1 } });
+		const olderView = new TreeViewConfigurationAlpha({
+			schema: factory.string,
+			schemaIdentity,
+		});
+		assert.equal(checkSchemaCompatibility(olderView, stored).canView, true);
+
+		const additiveView = new TreeViewConfigurationAlpha({
+			schema: factory.optional(factory.string),
+			schemaIdentity,
+		});
+		const candidate = getSchemaUpgradeCandidate(
+			additiveView,
+			stored,
+			StagedSchemaUpgradePolicy.restrictive,
+		);
+		assert.equal(allowsRepoSuperset(defaultSchemaPolicy, stored, candidate), true);
+		assert.deepEqual(candidate.schemaVersion, new Map([[testLibraryId, 1]]));
+		assert.equal(isSchemaUpgradeAllowed(additiveView, stored, candidate), false);
+		assert.equal(checkSchemaCompatibility(additiveView, stored).canUpgrade, false);
+		assert.deepEqual(stored.schemaVersion, new Map([[testLibraryId, 2]]));
+	});
+
+	it("allows required string to identifier with an increased schema version", () => {
+		const stored = toUpgradeSchema(factory.string, undefined, new Map([[testLibraryId, 1]]));
+		const view = new TreeViewConfigurationAlpha({
+			schema: factory.identifier,
+			schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 2 } }),
+		});
+		const compatibility = checkSchemaCompatibility(view, stored);
+		assert.equal(compatibility.canView, false);
+		assert.equal(compatibility.canUpgrade, true);
+		assert.equal(compatibility.isEquivalent, false);
+		assert.equal(compatibility.enabledUpgrades.size, 0);
+	});
+
+	it("reports differing schema versions as non-equivalent", () => {
+		const stored = toUpgradeSchema(factory.string, undefined, new Map([[testLibraryId, 1]]));
+		const view = new TreeViewConfigurationAlpha({
+			schema: factory.string,
+			schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 2 } }),
+		});
+		assert.equal(checkSchemaCompatibility(view, stored).isEquivalent, false);
+	});
+
+	describe("version gating", () => {
+		const versionCases: {
+			name: string;
+			original: Readonly<Record<string, number>> | undefined;
+			updated: Readonly<Record<string, number>> | undefined;
+			monotonic: boolean;
+			contentOnly: boolean;
+		}[] = [
+			{
+				// Without versions, only monotonic changes provide upgrade ordering.
+				name: "absent versions",
+				original: undefined,
+				updated: undefined,
+				monotonic: true,
+				contentOnly: false,
+			},
+			{
+				// Opting into versioning cannot also unlock inverse changes.
+				name: "added version map",
+				original: undefined,
+				updated: { library: 1 },
+				monotonic: true,
+				contentOnly: false,
+			},
+			{
+				// Empty maps provide no increase to order inverse changes.
+				name: "empty version maps",
+				original: {},
+				updated: {},
+				monotonic: true,
+				contentOnly: false,
+			},
+			{
+				// Equal versions still require monotonic upgrades.
+				name: "equal versions",
+				original: { library: 1 },
+				updated: { library: 1 },
+				monotonic: true,
+				contentOnly: false,
+			},
+			{
+				// Increasing a version supplies ordering for inverse changes.
+				name: "increased version",
+				original: { library: 1 },
+				updated: { library: 2 },
+				monotonic: true,
+				contentOnly: true,
+			},
+			{
+				// Adding an identifier to an existing map also supplies ordering.
+				name: "added library identifier",
+				original: { library: 1 },
+				updated: { library: 1, other: 1 },
+				monotonic: true,
+				contentOnly: true,
+			},
+			{
+				// A decrease blocks even monotonic upgrades.
+				name: "decreased version",
+				original: { library: 2 },
+				updated: { library: 1 },
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// An increase cannot compensate for a removed identifier.
+				name: "removed library identifier despite another increase",
+				original: { library: 1, other: 1 },
+				updated: { library: 2 },
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// Changes in opposite directions do not provide upgrade ordering.
+				name: "decreased version despite another increase",
+				original: { library: 1, other: 2 },
+				updated: { library: 2, other: 1 },
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// Versioning cannot be discarded after it supplies upgrade ordering.
+				name: "removed version map",
+				original: { library: 1 },
+				updated: undefined,
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// Adding even an empty first map cannot unlock inverse changes.
+				name: "added empty version map",
+				original: undefined,
+				updated: {},
+				monotonic: true,
+				contentOnly: false,
+			},
+			{
+				// An empty version map is still persisted versioning state.
+				name: "removed empty version map",
+				original: {},
+				updated: undefined,
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// Identifier presence supplies ordering even at version zero.
+				name: "added zero version",
+				original: {},
+				updated: { library: 0 },
+				monotonic: true,
+				contentOnly: true,
+			},
+			{
+				// All existing identifiers must remain.
+				name: "removed library identifier",
+				original: { library: 1, other: 1 },
+				updated: { library: 1 },
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// A new identifier cannot compensate for a decreased value.
+				name: "added identifier despite a decreased version",
+				original: { library: 2 },
+				updated: { library: 1, other: 0 },
+				monotonic: false,
+				contentOnly: false,
+			},
+			{
+				// Replacing an identifier also removes the original identifier.
+				name: "replaced library identifier",
+				original: { library: 1 },
+				updated: { other: 1 },
+				monotonic: false,
+				contentOnly: false,
+			},
+		];
+
+		for (const { name, original, updated, monotonic, contentOnly } of versionCases) {
+			it(name, () => {
+				const stored: TreeStoredSchema = {
+					...toUpgradeSchema(factory.string),
+					schemaVersion:
+						original === undefined ? undefined : new Map(Object.entries(original)),
+				};
+				const updatedMap =
+					updated === undefined ? undefined : new Map(Object.entries(updated));
+				for (const [schema, expected] of [
+					[factory.string, monotonic],
+					[factory.optional(factory.string), monotonic],
+					[factory.identifier, contentOnly],
+				] as const) {
+					const view = new TreeViewConfigurationAlpha({
+						schema,
+						schemaIdentity: identifySchema({ schemaVersion: updated }),
+					});
+					const candidate: TreeStoredSchema = {
+						...toUpgradeSchema(schema),
+						schemaVersion: updatedMap,
+					};
+					assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), expected);
+					const compatibility = checkSchemaCompatibility(view, stored);
+					assert.equal(compatibility.canUpgrade, expected);
+					assert.equal(compatibility.upgrade.isCompatible, expected);
+					if (!compatibility.upgrade.isCompatible) {
+						assert(compatibility.upgrade.incompatibilities.length > 0);
+						if (!monotonic) {
+							assertIncompatibilities(compatibility.upgrade.incompatibilities, [
+								{
+									mismatch: "schemaVersion",
+									stored: original,
+									proposed: updated,
+								},
+							]);
+						}
+					}
+				}
+			});
+		}
+
+		it("rejects content narrowing even with an increased version", () => {
+			const view = new TreeViewConfigurationAlpha({ schema: factory.string });
+			const stored: TreeStoredSchema = {
+				...toUpgradeSchema(factory.optional(factory.string)),
+				schemaVersion: new Map([["library", 1]]),
+			};
+			const candidate: TreeStoredSchema = {
+				...toUpgradeSchema(factory.string),
+				schemaVersion: new Map([["library", 2]]),
+			};
+			assert.equal(checkSchemaCompatibility(view, candidate).canView, true);
+			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), false);
+		});
+	});
+
 	it("allows adding an optional field even when the current document cannot be viewed", () => {
 		class Before extends factory.object("Task", {
 			title: factory.string,
@@ -713,7 +957,7 @@ describe("checkSchemaCompatibility", () => {
 							view: [],
 							stored: [factory.string.identifier],
 							reason:
-								'Cannot view field "" of node type ".diagnostics.Items": the stored schema allows node types ["com.fluidframework.leaf.string"] that the view does not allow.',
+								'Cannot view array elements of node type ".diagnostics.Items" (stored key ""): the stored schema allows node types ["com.fluidframework.leaf.string"] that the view does not allow.',
 						},
 					],
 				},
@@ -826,6 +1070,129 @@ describe("checkSchemaCompatibility", () => {
 				compatibility.upgrade.incompatibilities[0]?.reason,
 				`Cannot upgrade node type ${JSON.stringify(View.identifier)}: changing the stored node representation from Map to Object is not permitted.`,
 			);
+		});
+
+		// A leaf's value kind determines its description, even when it has a custom identifier.
+		// Other nodes use their schema identifier because they have no leaf value.
+		class CustomElement extends factory.object("diagnostics.CustomElement", {}) {}
+		for (const [type, description] of [
+			[factory.number, "numbers"],
+			[factory.string, "strings"],
+			[factory.boolean, "booleans"],
+			[factory.null, "null"],
+			[factory.handle, "Fluid handles"],
+			[new LeafNodeSchema("diagnostics.CustomString", ValueSchema.String), "strings"],
+			[CustomElement, 'nodes of type ".diagnostics.CustomElement"'],
+		] as const) {
+			it(`explains array and object field differences in both directions for ${type.identifier}`, () => {
+				// Reuse the node identifier and child type so only the child's location changes:
+				// the array stores elements under the empty key, while the object uses field "x".
+				class ArrayNode extends factory.array("diagnostics.ArrayObject", type) {}
+				class ObjectNode extends factory.object("diagnostics.ArrayObject", {
+					x: factory.optional(type),
+				}) {}
+				const node = JSON.stringify(ArrayNode.identifier);
+				for (const [stored, view, fieldKey, reason] of [
+					[
+						ArrayNode,
+						ObjectNode,
+						"",
+						`Cannot upgrade node type ${node}: the stored array allows ${description} as elements, but the proposed object has no array elements.`,
+					],
+					[
+						ObjectNode,
+						ArrayNode,
+						"x",
+						`Cannot upgrade node type ${node}: the stored object allows ${description} in field "x", but the proposed array has no field "x".`,
+					],
+				] as const) {
+					const result = expectCompatibility(
+						{ view, stored: toUpgradeSchema(stored) },
+						{ canView: false, canUpgrade: false },
+					);
+					assert(!result.view.isCompatible);
+					assert(!result.upgrade.isCompatible);
+					// The proposed schema omits the stored field. This explains both failures below:
+					// it no longer allows the child type at that key, and it forbids the field itself.
+					assertIncompatibilities(result.upgrade.incompatibilities, [
+						{
+							mismatch: "allowedTypes",
+							location: { nodeType: view.identifier, fieldKey },
+							proposed: [],
+							stored: [type.identifier],
+						},
+						{
+							mismatch: "fieldKind",
+							location: { nodeType: view.identifier, fieldKey },
+							proposed: "Forbidden",
+							stored: fieldKey === "" ? "Sequence" : "Optional",
+						},
+					]);
+					assert.equal(result.upgrade.incompatibilities[0]?.reason, reason);
+					if (fieldKey === "") {
+						assert.equal(
+							result.view.incompatibilities[1]?.reason,
+							`Cannot view array elements of node type ${node} (stored key ""): the view permits no children, but the stored schema permits zero or more children.`,
+						);
+					}
+				}
+			});
+		}
+
+		it("explains array structure while preserving node-kind details", () => {
+			class ArrayNode extends factory.array("diagnostics.ArrayMap", factory.number) {}
+			class MapNode extends factory.map("diagnostics.ArrayMap", factory.number) {}
+			const upgrade = expectCompatibility(
+				{ view: ArrayNode, stored: toUpgradeSchema(MapNode) },
+				{ canView: false, canUpgrade: false },
+			).upgrade;
+			assert(!upgrade.isCompatible);
+			// Arrays are stored as objects, so the structured kind stays "Object".
+			// Only the reason distinguishes an array from other stored objects.
+			assertIncompatibilities(upgrade.incompatibilities, [
+				{
+					mismatch: "nodeKind",
+					nodeType: ArrayNode.identifier,
+					proposed: "Object",
+					stored: "Map",
+				},
+			]);
+			assert.equal(
+				upgrade.incompatibilities[0]?.reason,
+				`Cannot upgrade node type ${JSON.stringify(ArrayNode.identifier)}: changing the stored node representation from Map to Object (array structure) is not permitted.`,
+			);
+			const view = expectCompatibility(
+				{ view: MapNode, stored: toUpgradeSchema(ArrayNode) },
+				{ canView: false, canUpgrade: false },
+			).view;
+			assert(!view.isCompatible);
+			assert.equal(
+				view.incompatibilities[0]?.reason,
+				`Cannot view node type ${JSON.stringify(MapNode.identifier)}: the stored node structure does not match the view's Map definition (stored representation: Object (array structure)).`,
+			);
+		});
+
+		it("does not mistake an empty object key for array structure or block a valid upgrade", () => {
+			class OptionalObject extends factory.object("diagnostics.EmptyKey", {
+				"": factory.optional(factory.number),
+			}) {}
+			class RequiredObject extends factory.object("diagnostics.EmptyKey", {
+				"": factory.number,
+			}) {}
+			class ArrayNode extends factory.array("diagnostics.EmptyKey", factory.number) {}
+			const stored = toUpgradeSchema(OptionalObject);
+			const result = expectCompatibility(
+				{ view: RequiredObject, stored },
+				{ canView: false, canUpgrade: false },
+			);
+			assert(!result.upgrade.isCompatible);
+			assert.equal(
+				result.upgrade.incompatibilities[0]?.reason,
+				`Cannot upgrade field "" of node type ${JSON.stringify(RequiredObject.identifier)}: changing from zero or one child to exactly one child is not permitted by the schema upgrade rules.`,
+			);
+			// Unlike field "x", this field already uses the array's element key.
+			// A sequence of numbers still allows both cases the optional field permits: no child or one number.
+			expectCompatibility({ view: ArrayNode, stored }, { canView: false, canUpgrade: true });
 		});
 
 		it("reports missing stored node definitions even when unreachable from the root", () => {

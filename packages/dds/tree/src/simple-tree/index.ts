@@ -76,11 +76,17 @@ export {
 	TreeViewConfiguration,
 	TreeViewConfigurationAlpha,
 	computeSchemaHash,
-	identifySchemaAlpha,
+	identifySchema,
+	identifySchemaWithHash,
+	type IdentifySchemaOptions,
+	type IdentifySchemaWithHashOptions,
 	type SchemaIdentity,
 	SchemaIdentityInternal,
 	type ITreeViewConfiguration,
 	type ITreeViewConfigurationAlpha,
+	type SchemaVersionMap,
+	type SchemaVersions,
+	type TreeViewSchemaVersions,
 	type SchemaCompatibilityStatus,
 	type SchemaCompatibilityStatusBeta,
 	type CompatibilityResult,
@@ -99,6 +105,7 @@ export {
 	type SchemaUpgradeNodeKindIncompatibility,
 	type SchemaUpgradeMissingNodeSchemaIncompatibility,
 	type SchemaUpgradeUnsatisfiedNodeSchemaIncompatibility,
+	type SchemaUpgradeVersionIncompatibility,
 	type SchemaUpgradeViewIncompatibility,
 	type ITreeConfigurationOptions,
 	SchemaFactory,
@@ -193,6 +200,8 @@ export {
 	type TreeBranchHistory,
 	type TreeLocation,
 	type TextLocationNode,
+	isTextLocationNode,
+	textLocationArray,
 	type CapturedTreeLocation,
 	type TreeGapCaptureOptions,
 	type ResolvedTreeLocation,
@@ -247,6 +256,8 @@ export {
 	type NodeSchemaOptionsAlpha,
 	KeyEncodingOptions,
 	type TreeParsingOptions,
+	type TreeImportOptions,
+	type TreeFieldFilter,
 	incrementalSummaryHint,
 	incrementalEncodingPolicyForAllowedTypes,
 	type SchemaFactory_base,
@@ -360,7 +371,10 @@ export {
 	nullSchema,
 } from "./leafNodeSchema.js";
 export type { LeafSchema, StringSchema } from "./leafNodeSchema.js";
-export { getUnhydratedContext } from "./createContext.js";
+export {
+	getUnhydratedContext,
+	getUnhydratedContextWithStoredSchema,
+} from "./createContext.js";
 export {
 	type TreeSchema,
 	type TransitiveSchemaInfo,
