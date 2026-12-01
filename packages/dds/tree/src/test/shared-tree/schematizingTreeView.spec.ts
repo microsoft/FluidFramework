@@ -266,6 +266,74 @@ describe("SchematizingSimpleTreeView", () => {
 	});
 
 	describe("schema version composition", () => {
+		for (const requested of [1, 2, 3]) {
+			it(`requires another version increase to restore a version-ordered field kind: ${requested}`, () => {
+				const value = "00000000-0000-4000-8000-000000000001";
+				const checkout = checkoutWithContent({
+					schema: toInitialSchema(schema.string, undefined, new Map([["schemaVersion", 1]])),
+					initialTree: fieldCursorFromInsertable(schema.string, value),
+				});
+				const currentConfig = new TreeViewConfigurationAlpha({
+					schema: schema.identifier,
+					schemaIdentity: identifySchema({ schemaVersion: 2 }),
+				});
+				const current = new SchematizingSimpleTreeView(
+					checkout,
+					currentConfig,
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(current.compatibility.canUpgrade, true);
+				current.upgradeSchema();
+				assert.equal(current.root, value);
+				const upgradedSchema = checkout.storedSchema.clone();
+				current.dispose();
+
+				let changes = 0;
+				const unsubscribe = checkout.events.on("changed", () => changes++);
+				const reopened = new SchematizingSimpleTreeView(
+					checkout,
+					currentConfig,
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(reopened.root, value);
+				reopened.upgradeSchema();
+				assert.equal(changes, 0);
+				reopened.dispose();
+
+				// Restoring the old field kind requires advancing past the version-2 upgrade.
+				const restored = new SchematizingSimpleTreeView(
+					checkout,
+					new TreeViewConfigurationAlpha({
+						schema: schema.string,
+						schemaIdentity: identifySchema({ schemaVersion: requested }),
+					}),
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(restored.compatibility.canUpgrade, requested > 2);
+				if (requested > 2) {
+					restored.upgradeSchema();
+					assert.equal(restored.root, value);
+					assert.equal(changes, 1);
+					assert.deepEqual(restored.schemaVersion.stored, new Map([["schemaVersion", 3]]));
+					restored.upgradeSchema();
+					assert.equal(changes, 1);
+					restored.dispose();
+				} else {
+					assert.throws(() => restored.upgradeSchema(), /cannot be upgraded/);
+					assert.equal(changes, 0);
+					assert.deepEqual(
+						checkout.storedSchema.rootFieldSchema,
+						upgradedSchema.rootFieldSchema,
+					);
+					assert.deepEqual(
+						checkout.storedSchema.schemaVersion,
+						new Map([["schemaVersion", 2]]),
+					);
+				}
+				unsubscribe();
+			});
+		}
+
 		it("synchronizes composed versions without submitting repeated rollback upgrades", () => {
 			const provider = new TestTreeProviderLite(
 				2,

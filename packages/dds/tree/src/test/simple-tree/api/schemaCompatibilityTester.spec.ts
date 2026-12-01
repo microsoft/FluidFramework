@@ -8,6 +8,7 @@ import { strict as assert } from "node:assert";
 import {
 	EmptyKey,
 	storedEmptyFieldSchema,
+	type SchemaVersionMap,
 	type TreeStoredSchema,
 	ValueSchema,
 } from "../../../core/index.js";
@@ -255,6 +256,93 @@ describe("isSchemaUpgradeAllowed", () => {
 			schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 2 } }),
 		});
 		assert.equal(checkSchemaCompatibility(view, stored).isEquivalent, false);
+	});
+
+	const rollbackVersions: readonly (SchemaVersionMap | undefined)[] = [
+		undefined,
+		{},
+		{ A: 1 },
+		{ A: 2 },
+		{ B: 1 },
+		{ A: 1, B: 1 },
+	];
+	for (const requested of rollbackVersions) {
+		it(`rejects identifier-to-required restoration without an authorized version increase: ${JSON.stringify(requested)}`, () => {
+			const versions = new Map([["A", 2]]);
+			const stored = toUpgradeSchema(factory.identifier, undefined, versions);
+			const view = new TreeViewConfigurationAlpha({
+				schema: factory.string,
+				schemaIdentity: identifySchema({ schemaVersion: requested }),
+			});
+			const candidate = getSchemaUpgradeCandidate(
+				view,
+				stored,
+				StagedSchemaUpgradePolicy.restrictive,
+			);
+
+			// The requested field kind is readable, but retaining version 2 must not authorize its restoration.
+			assert.equal(getSchemaIncompatibilityDetails(view, candidate), undefined);
+			assert.equal(allowsRepoSuperset(defaultSchemaPolicy, stored, candidate), true);
+			assert.equal(candidate.schemaVersion?.get("A"), 2);
+			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), false);
+			assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, false);
+		});
+	}
+
+	for (const requested of [1, 2, 3]) {
+		it(`requires increased versions for nested field-kind restoration alongside additive changes: ${requested}`, () => {
+			const Stored = factory.object("VersionedItem", {
+				id: factory.identifier,
+			});
+			const Requested = factory.object("VersionedItem", {
+				id: factory.string,
+				note: factory.optional(factory.string),
+			});
+			const stored = toUpgradeSchema(Stored, undefined, new Map([["A", 2]]));
+			const view = new TreeViewConfigurationAlpha({
+				schema: Requested,
+				schemaIdentity: identifySchema({ schemaVersion: { A: requested } }),
+			});
+			const candidate = getSchemaUpgradeCandidate(
+				view,
+				stored,
+				StagedSchemaUpgradePolicy.restrictive,
+			);
+			assert.equal(getSchemaIncompatibilityDetails(view, candidate), undefined);
+			assert.deepEqual(candidate.schemaVersion, new Map([["A", Math.max(2, requested)]]));
+			assert.equal(isSchemaUpgradeAllowed(view, stored, candidate), requested > 2);
+			assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, requested > 2);
+		});
+	}
+
+	for (const [requested, expected] of [
+		[2, false],
+		[3, true],
+	] as const) {
+		it(`requires increased versions for identifier-to-required restoration: ${requested}`, () => {
+			const stored = toUpgradeSchema(
+				factory.identifier,
+				undefined,
+				new Map([["schemaVersion", 2]]),
+			);
+			const view = new TreeViewConfigurationAlpha({
+				schema: factory.string,
+				schemaIdentity: identifySchema({ schemaVersion: requested }),
+			});
+			assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, expected);
+			const unchangedVersions = toUpgradeSchema(
+				factory.string,
+				undefined,
+				stored.schemaVersion,
+			);
+			assert.equal(isSchemaUpgradeAllowed(view, stored, unchangedVersions), false);
+		});
+	}
+
+	it("preserves unversioned identifier-to-required upgrades", () => {
+		const stored = toUpgradeSchema(factory.identifier);
+		const view = new TreeViewConfigurationAlpha({ schema: factory.string });
+		assert.equal(checkSchemaCompatibility(view, stored).canUpgrade, true);
 	});
 
 	describe("version gating", () => {

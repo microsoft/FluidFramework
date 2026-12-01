@@ -30,13 +30,18 @@ Calling the upgrade again does not submit another schema change just because the
 
 - Rolling back to a configuration with lower or omitted schema versions; the document retains its stored versions.
 - Adding allowed content with lower, unchanged, or omitted schema versions.
-- Reusing a schema version for a different schema if the upgrade keeps all previously allowed content.
+- Reusing a schema version for additive changes, such as adding allowed types or making required fields optional.
 - Adding or increasing named versions while retaining the others.
   For example, stored `{ A: 2, B: 1 }` and configured `{ A: 1, C: 0 }` become `{ A: 2, B: 1, C: 0 }`.
 
 ### What is not allowed
 
 - Removing previously allowed content, even with higher schema versions.
+- Reversing a field-kind change in the stored schema without increasing schema versions, even alongside another additive change.
+  For example, a version-2 upgrade changes a required string field to an identifier field in the stored schema.
+  Rolling back to a compatible version-1 view leaves that stored schema unchanged; opening the document does not restore the required string field or require an upgrade.
+  If another change requires a stored-schema upgrade that also restores the required string field, the configuration must use version `3` or higher.
+  With version `1` or `2`, `upgradeSchema()` throws instead of applying that upgrade.
 - Using lower, unchanged, or omitted versions to authorize non-monotonic structural changes, such as switching between required string and identifier fields.
 - Skipping schema compatibility checks: the upgraded document must still work with the application's view.
 

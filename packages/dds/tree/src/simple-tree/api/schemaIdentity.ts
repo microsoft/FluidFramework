@@ -35,8 +35,11 @@ export interface SchemaIdentity extends ErasedBaseType<"@fluidframework/tree.Sch
 	 *
 	 * {@link TreeView.initialize} stores only the configured versions in the new document.
 	 * {@link TreeView.upgradeSchema} composes configured and stored versions, keeping the highest value for each identifier and retaining stored identifiers omitted from the configuration.
-	 * Lower, unchanged, or omitted configured versions do not prevent monotonic schema upgrades that pass schema compatibility checks.
+	 * Lower, unchanged, or omitted configured versions still permit adding allowed types or making required fields optional, subject to schema compatibility checks.
 	 * Viewing and editing also depend on content compatibility, not on matching versions.
+	 *
+	 * For versioned documents, field-kind changes that preserve multiplicity require a version increase, including identifier-to-required-string changes.
+	 * Equal, lower, or omitted configured versions cannot authorize these changes, even when the upgrade also adds allowed content.
 	 *
 	 * Non-monotonic, content-preserving changes still require both stored and configured version maps, no configured decreases or omissions of stored identifiers, and at least one configured increase or added identifier.
 	 * These requirements apply to the application's original configured versions; retaining stored versions does not authorize such changes.
@@ -51,7 +54,7 @@ export interface SchemaIdentity extends ErasedBaseType<"@fluidframework/tree.Sch
 	 * Both field kinds accept the same stored string values, so either direction preserves existing content.
 	 * Version ordering is needed to prevent older clients from repeatedly reversing the change.
 	 * The new configuration therefore increases the version.
-	 * The old configuration cannot restore the required string field because its lower configured version does not authorize the reverse change.
+	 * Restoring the required string field requires another version increase; neither the old version nor the new version unchanged authorizes the reverse change.
 	 *
 	 * The application first configures {@link configuredSharedTreeAlpha} to write the experimental format for this preview.
 	 *

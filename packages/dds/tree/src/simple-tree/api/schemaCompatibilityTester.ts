@@ -75,18 +75,23 @@ export function isSchemaUpgradeAllowed(
 		return false;
 	}
 
-	// Inherited versions must not authorize non-monotonic changes from an older view.
+	// Composed versions must not authorize field-kind changes without an original requested increase.
 	const requestedComparison = compareSchemaVersions(
 		storedSchema.schemaVersion,
 		viewSchema.schemaVersion,
 	);
-	const comparisonMode =
+	let comparisonMode =
+		storedSchema.schemaVersion === undefined
+			? SchemaComparisonMode.Monotonic
+			: SchemaComparisonMode.MonotonicWithoutVersionIncrease;
+	if (
 		comparison === SchemaVersionComparison.Increase &&
 		requestedComparison === SchemaVersionComparison.Increase &&
 		storedSchema.schemaVersion !== undefined &&
 		viewSchema.schemaVersion !== undefined
-			? SchemaComparisonMode.ContentOnly
-			: SchemaComparisonMode.Monotonic;
+	) {
+		comparisonMode = SchemaComparisonMode.ContentOnly;
+	}
 	return (
 		allowsRepoSuperset(defaultSchemaPolicy, storedSchema, candidate, comparisonMode) &&
 		getSchemaIncompatibilityDetails(viewSchema, candidate) === undefined

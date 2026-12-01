@@ -27,7 +27,7 @@ import { isNeverField, isNeverTree } from "./isNeverTree.js";
  *
  * @remarks
  * These modes separate content compatibility from the ordering needed to prevent upgrade cycles.
- * Neither mode compares schema versions itself.
+ * These modes do not compare schema versions themselves.
  */
 export enum SchemaComparisonMode {
 	/**
@@ -47,6 +47,13 @@ export enum SchemaComparisonMode {
 	 * These conditions can be checked with {@link compareSchemaVersions}.
 	 */
 	ContentOnly,
+
+	/**
+	 * Requires monotonic upgrades and rejects field-kind changes that preserve multiplicity.
+	 * Used for versioned schemas without an authorized version increase, so an equal or older configuration cannot reverse a version-ordered field-kind change.
+	 * Changes that widen multiplicity, such as making a required field optional, remain permitted.
+	 */
+	MonotonicWithoutVersionIncrease,
 }
 
 /**
@@ -205,6 +212,12 @@ export function allowsFieldSuperset(
 	} else {
 		const originalKind =
 			policy.fieldKinds.get(original.kind) ?? fail(0xcab /* missing kind */);
+		if (comparisonMode === SchemaComparisonMode.MonotonicWithoutVersionIncrease) {
+			return (
+				supersetKind.options.allowMonotonicUpgradeFrom.has(original.kind) &&
+				originalKind.multiplicity !== supersetKind.multiplicity
+			);
+		}
 		return allowsMultiplicitySuperset(originalKind.multiplicity, supersetKind.multiplicity);
 	}
 }
