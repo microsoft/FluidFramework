@@ -802,6 +802,7 @@ function choosePinnedValues(
 	jsonLengths: ReadonlyMap<Value, number>,
 	dictionary: ReadonlySet<Value> | undefined,
 	indexBytes: number,
+	pinSignatureBytes: number,
 ): Map<Value, number> {
 	// The bytes that a pin of each value saves, less its constant leaf shape.
 	const savedBytes = new Map<Value, number>();
@@ -822,8 +823,8 @@ function choosePinnedValues(
 		}
 		const saved = (valueCounts.get(value) ?? 0) * itemBytes - shapeBytes;
 		savedBytes.set(value, saved);
-		if (saved - signatureBytes > runBytes) {
-			remainingBytes.set(value, saved - signatureBytes);
+		if (saved - pinSignatureBytes > runBytes) {
+			remainingBytes.set(value, saved - pinSignatureBytes);
 		}
 	}
 
@@ -858,7 +859,11 @@ function choosePinnedValues(
  * @param leaf - The values of the leaf in the items.
  * @param sharedEncoders - Gives the dictionary encoder.
  */
-function chooseLeafEncoding(leaf: LeafStats, sharedEncoders: SharedEncoders): LeafEncoding {
+function chooseLeafEncoding(
+	leaf: LeafStats,
+	sharedEncoders: SharedEncoders,
+	pinSignatureBytes: number,
+): LeafEncoding {
 	const valueTotal = leaf.values.length;
 
 	// Count each value. After maxCountedValues different values, new values are not counted.
@@ -897,6 +902,7 @@ function chooseLeafEncoding(leaf: LeafStats, sharedEncoders: SharedEncoders): Le
 			jsonLengths,
 			hasDictionary ? new Set(admitted) : undefined,
 			indexBytes,
+			pinSignatureBytes,
 		),
 		unpinned: hasDictionary ? sharedEncoders.dictionary(leaf.leafType, admitted) : "raw",
 	};
@@ -986,7 +992,8 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	): BufferFormat {
 		const leaf = new LeafStats(this.itemType);
 		forEachNode(cursor, () => leaf.add(cursor.value));
-		const { pinned, unpinned } = chooseLeafEncoding(leaf, this.sharedEncoders);
+		// A pinned leaf item is only its constant leaf shape, so it adds no signature.
+		const { pinned, unpinned } = chooseLeafEncoding(leaf, this.sharedEncoders, 8);
 		const itemEncoders = leaf.values.map((value) => {
 			if (pinned.has(value)) {
 				return this.sharedEncoders.constantLeaf(this.itemType, value);
@@ -1079,7 +1086,16 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 
 		// Choose: how to write each leaf.
 		for (const leaf of leaves) {
-			leaf.encoding = chooseLeafEncoding(leaf, this.sharedEncoders);
+			leaf.encoding = chooseLeafEncoding(leaf, this.sharedEncoders, signatureBytes);
+		}
+
+		// If no leaf has pinned values or a dictionary, no item is specialized.
+		if (
+			leaves.every(
+				(leaf) => leaf.encoding.pinned.size === 0 && leaf.encoding.unpinned === "raw",
+			)
+		) {
+			return Array.from({ length: itemCount }, () => itemEncoder);
 		}
 
 		// Check: pins of different leaves can make a signature for each combination of their values.
