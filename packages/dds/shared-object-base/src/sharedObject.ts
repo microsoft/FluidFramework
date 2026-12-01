@@ -123,29 +123,25 @@ class SharedObjectMessageRouting implements Required<IDeltaHandler> {
 		this.#close?.(error);
 	}
 
-	public readonly processMessages = (messagesCollection: IRuntimeMessageCollection): void => {
+	public processMessages(messagesCollection: IRuntimeMessageCollection): void {
 		this.#deltaHandler.processMessages(messagesCollection);
-	};
+	}
 
-	public readonly setConnectionState = (connected: boolean): void => {
+	public setConnectionState(connected: boolean): void {
 		this.#deltaHandler.setConnectionState(connected);
-	};
+	}
 
-	public readonly reSubmit = (
-		content: unknown,
-		localOpMetadata: unknown,
-		squash: boolean,
-	): void => {
+	public reSubmit(content: unknown, localOpMetadata: unknown, squash: boolean): void {
 		this.#deltaHandler.reSubmit(content, localOpMetadata, squash);
-	};
+	}
 
-	public readonly applyStashedOp = (content: unknown): void => {
+	public applyStashedOp(content: unknown): void {
 		this.#deltaHandler.applyStashedOp(content);
-	};
+	}
 
-	public readonly rollback = (content: unknown, localOpMetadata: unknown): void => {
+	public rollback(content: unknown, localOpMetadata: unknown): void {
 		this.#deltaHandler.rollback(content, localOpMetadata);
-	};
+	}
 }
 
 const messageRoutingBySharedObject = new WeakMap<
@@ -156,6 +152,9 @@ const messageRoutingBySharedObject = new WeakMap<
 /**
  * Installs package-internal message routing for a shared object.
  * The weak association follows the sidecar pattern used by `TreeNodeKernel`.
+ * @remarks
+ * The WeakMap side channel allows package-internal routing installation without adding members
+ * to the externally exposed SharedObject classes' API surface.
  * @internal
  */
 export function installSharedObjectMessageRouter(

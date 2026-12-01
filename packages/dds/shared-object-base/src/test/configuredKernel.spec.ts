@@ -247,8 +247,14 @@ function datastoreHarness(
 	factory.load = async (dataStoreRuntime, id, services, channelAttributes) => {
 		const attach = services.deltaConnection.attach.bind(services.deltaConnection);
 		services.deltaConnection.attach = (handler) => {
+			const rollback = handler.rollback;
 			attach({
-				...handler,
+				setConnectionState: (connected) => handler.setConnectionState(connected),
+				reSubmit: (content, metadata, squash) => handler.reSubmit(content, metadata, squash),
+				applyStashedOp: (content) => handler.applyStashedOp(content),
+				...(rollback === undefined
+					? {}
+					: { rollback: (content, metadata) => rollback.call(handler, content, metadata) }),
 				processMessages: (messages) => {
 					try {
 						handler.processMessages(messages);
