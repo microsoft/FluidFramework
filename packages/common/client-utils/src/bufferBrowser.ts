@@ -63,7 +63,34 @@ export function Uint8ArrayToString(arr: Uint8Array, encoding?: IsoBufferEncoding
  * @internal
  */
 export const stringToBuffer = (input: string, encoding: IsoBufferEncoding): ArrayBuffer =>
-	encodeString(input, encoding).buffer;
+	toBytes(input, encoding).buffer;
+
+/** Shares IsoBuffer.from's runtime input handling without depending on the subclass. */
+export function toBytes(value: string, encoding?: IsoBufferEncoding): Uint8Array<ArrayBuffer>;
+export function toBytes(
+	value: string | Uint8Array | ArrayBufferLike,
+	encodingOrOffset?: IsoBufferEncoding | number,
+	length?: number,
+): Uint8Array;
+export function toBytes(
+	value: string | Uint8Array | ArrayBufferLike,
+	encodingOrOffset?: IsoBufferEncoding | number,
+	length?: number,
+): Uint8Array {
+	if (typeof value === "string") {
+		return encodeString(value, encodingOrOffset as IsoBufferEncoding | undefined);
+	}
+	if (value instanceof Uint8Array) {
+		// Like Buffer.from, copy only the view and ignore the offset and length arguments.
+		const copy = new Uint8Array(value.byteLength);
+		copy.set(value);
+		return copy;
+	}
+	if (isArrayBufferLike(value)) {
+		return arrayBufferView(value, encodingOrOffset as number | undefined, length);
+	}
+	throw new TypeError("Input value was neither a string, a Uint8Array, nor an ArrayBuffer.");
+}
 
 function encodeString(str: string, encoding?: IsoBufferEncoding): Uint8Array<ArrayBuffer> {
 	switch (encoding) {
@@ -96,7 +123,7 @@ export const bufferToString = (
 	blob: ArrayBufferLike | Uint8Array,
 	encoding: IsoBufferEncoding,
 ): string =>
-	Uint8ArrayToString(blob instanceof Uint8Array ? blob : IsoBuffer.from(blob), encoding);
+	Uint8ArrayToString(blob instanceof Uint8Array ? blob : toBytes(blob), encoding);
 
 /**
  * Determines if an object is an array buffer.
@@ -168,26 +195,8 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		encodingOrOffset?: IsoBufferEncoding | number,
 		length?: number,
 	): IsoBufferInterface<ArrayBufferLike> {
-		if (typeof value === "string") {
-			return IsoBuffer.fromString(
-				value,
-				encodingOrOffset as IsoBufferEncoding | undefined,
-			) satisfies IsoBufferInterface<ArrayBuffer>;
-			// Capture any typed arrays, including Uint8Array (and thus - IsoBuffer!)
-		} else if (value instanceof Uint8Array) {
-			// The version of the from function for the node buffer, which takes a buffer or typed array
-			// as first parameter, does not have any offset or length parameters. Those are just silently
-			// ignored and not taken into account
-			const copy = new Uint8Array(value.byteLength);
-			copy.set(value);
-			return new IsoBuffer<ArrayBuffer>(copy.buffer) satisfies IsoBufferInterface<ArrayBuffer>;
-		} else if (isArrayBufferLike(value)) {
-			return IsoBuffer.fromArrayBuffer(value, encodingOrOffset as number | undefined, length);
-		} else {
-			throw new TypeError(
-				"Input value was neither a string, a Uint8Array, nor an ArrayBuffer.",
-			);
-		}
+		const bytes = toBytes(value, encodingOrOffset, length);
+		return new IsoBuffer(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	}
 
 	public static fromArrayBuffer<TFArrayBuffer extends ArrayBufferLike>(
@@ -195,18 +204,8 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		byteOffset?: number,
 		byteLength?: number,
 	): IsoBufferInterface<TFArrayBuffer> {
-		const offset = byteOffset ?? 0;
-		const validLength = byteLength ?? arrayBuffer.byteLength - offset;
-		if (
-			offset < 0 ||
-			offset > arrayBuffer.byteLength ||
-			validLength < 0 ||
-			validLength + offset > arrayBuffer.byteLength
-		) {
-			throw new RangeError("Invalid range specified.");
-		}
-
-		return new IsoBuffer<TFArrayBuffer>(arrayBuffer, offset, validLength);
+		const bytes = arrayBufferView(arrayBuffer, byteOffset, byteLength);
+		return new IsoBuffer(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	}
 
 	public static fromString(
@@ -221,6 +220,24 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		return obj instanceof IsoBuffer;
 	}
 } satisfies IsoBufferConstructor;
+
+function arrayBufferView<TArrayBuffer extends ArrayBufferLike>(
+	arrayBuffer: TArrayBuffer,
+	byteOffset?: number,
+	byteLength?: number,
+): Uint8Array<TArrayBuffer> {
+	const offset = byteOffset ?? 0;
+	const validLength = byteLength ?? arrayBuffer.byteLength - offset;
+	if (
+		offset < 0 ||
+		offset > arrayBuffer.byteLength ||
+		validLength < 0 ||
+		validLength + offset > arrayBuffer.byteLength
+	) {
+		throw new RangeError("Invalid range specified.");
+	}
+	return new Uint8Array(arrayBuffer, offset, validLength);
+}
 
 /** Match Node's tolerance for malformed base64 before decoding with base64-js. */
 function sanitizeBase64(str: string): string {

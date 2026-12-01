@@ -4,7 +4,7 @@
  */
 
 import type { IsoBufferEncoding } from "./buffer.js";
-import { stringToBuffer, Uint8ArrayToString } from "./bufferBrowser.js";
+import { toBytes, Uint8ArrayToString } from "./bufferBrowser.js";
 
 /**
  * Converts the provided {@link https://en.wikipedia.org/wiki/Base64 | base64}-encoded string
@@ -13,7 +13,7 @@ import { stringToBuffer, Uint8ArrayToString } from "./bufferBrowser.js";
  * @internal
  */
 export const fromBase64ToUtf8 = (input: string): string =>
-	new TextDecoder().decode(stringToBuffer(input, "base64"));
+	new TextDecoder().decode(toBytes(input, "base64"));
 
 /**
  * Converts the provided {@link https://en.wikipedia.org/wiki/UTF-8 | utf-8}-encoded string
@@ -22,7 +22,7 @@ export const fromBase64ToUtf8 = (input: string): string =>
  * @internal
  */
 export const fromUtf8ToBase64 = (input: string): string =>
-	Uint8ArrayToString(new TextEncoder().encode(input), "base64");
+	Uint8ArrayToString(toBytes(input, "utf8"), "base64");
 
 /**
  * Convenience function to convert unknown encoding to utf8 that avoids
@@ -40,7 +40,7 @@ export const toUtf8 = (input: string, encoding: IsoBufferEncoding): string => {
 			return input;
 		}
 		default: {
-			return new TextDecoder().decode(stringToBuffer(input, encoding));
+			return new TextDecoder().decode(toBytes(input, encoding));
 		}
 	}
 };
