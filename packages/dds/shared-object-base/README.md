@@ -42,7 +42,8 @@ Read the **@fluidframework/shared-object-base** API documentation at <https://fl
 
 The internal `ChannelConfigurationController` maintains one configuration for each participating distributed data structure (DDS) channel.
 It is a protocol helper; production DDS adoption and policy remain separate.
-SharedKernel integration supplies initialization, routing, persistence, and the typed facet; the datastore load-compatibility layer validates the envelope before factory loading.
+The separate SharedKernel and datastore load-compatibility changes are not included here.
+Adopters must initialize the snapshot, route configuration operations, forward lifecycle callbacks, expose the typed facet, persist the envelope, and validate it before factory loading.
 
 ### Proposals and compare-and-swap
 

@@ -421,30 +421,53 @@ describe("ChannelConfigurationController", () => {
 		assert.equal(controller.current.revision, 1);
 	});
 
-	it("resubmits and restores original expected revisions without activation or retagging", async () => {
-		const { controller, submitted, changes } = harness();
-		const request = controller.set({ enabled: false });
+	it("replays stale state-dependent transitions without validation, activation, or retagging", async () => {
+		let validations = 0;
+		const { controller, submitted, changes } = harness({
+			snapshot: { version: 1, revision: 0, values: { state: "A" } },
+			definition: {
+				...definition,
+				validateConfiguration(_next): asserts _next is ChannelConfiguration {
+					validations++;
+				},
+				validateTransition(previous, next) {
+					validations++;
+					assert(
+						!(previous.state === "C" && next.state === "B"),
+						"Cannot transition from C to B",
+					);
+				},
+			},
+		});
+		const request = controller.set({ state: "B" });
 		const original = submitted.at(0);
 		assert(original !== undefined);
-		controller.process(proposal(0, {}), context(false));
+		controller.process(proposal(0, { state: "C" }), context(false));
 		const current = controller.current;
+		const beforeReplay = validations;
 		controller.reSubmit(original.message, original.metadata);
 		const resubmitted = submitted.at(1);
 		assert(resubmitted !== undefined);
 		assert.equal(resubmitted.message.expectedRevision, 0);
 		assert.equal(resubmitted.message, original.message);
 		assert.equal(resubmitted.metadata, original.metadata);
-		assert.equal(controller.current, current);
-		assert.equal(changes.length, 1);
-		controller.applyStashedOp(proposal(0, { unsupported: true }));
-		assert.equal(controller.current, current);
+		controller.applyStashedOp(original.message);
 		assert.equal(submitted.length, 3);
 		const restored = submitted.at(2);
 		assert(restored !== undefined);
-		assert.deepEqual(restored.message, proposal(0, { unsupported: true }));
+		assert.equal(restored.message, original.message);
 		assert.equal(restored.metadata, undefined);
+		assert.equal(validations, beforeReplay);
+		assert.equal(controller.current, current);
+		assert.equal(changes.length, 1);
 		controller.process(resubmitted.message, context(), resubmitted.metadata);
 		assert.equal((await request).status, "conflict");
+		assert.equal(
+			controller.process(restored.message, context(true, 1), restored.metadata).status,
+			"conflict",
+		);
+		assert.equal(controller.current, current);
+		assert.equal(changes.length, 1);
 	});
 
 	it("reconstructs a stashed configuration for acknowledgement without activating it", () => {
@@ -541,6 +564,37 @@ describe("ChannelConfigurationController", () => {
 		await assert.rejects(controller.set({ enabled: false }), /Local callback failed/);
 		assert.equal(submitted.length, 0);
 	});
+
+	for (const attached of [false, true]) {
+		it(`stops ${attached ? "attached" : "detached"} notification when a listener disposes without throwing`, async () => {
+			const { controller, submitted } = harness({ isAttached: () => attached });
+			const failure = new Error("Disposed during notification");
+			let laterListenerCalls = 0;
+			controller.on("changed", () => {
+				controller.dispose(failure);
+			});
+			controller.on("changed", () => {
+				laterListenerCalls++;
+			});
+			if (attached) {
+				const pending = [
+					assert.rejects(controller.set({}), (error) => error === failure),
+					assert.rejects(controller.set({ enabled: false }), (error) => error === failure),
+				];
+				const sent = submitted.at(0);
+				assert(sent !== undefined);
+				assert.throws(
+					() => controller.process(sent.message, context(), sent.metadata),
+					(error) => error === failure,
+				);
+				await Promise.all(pending);
+			} else {
+				await assert.rejects(controller.set({}), (error) => error === failure);
+			}
+			assert.equal(laterListenerCalls, 0);
+			assert.deepEqual(controller.current, { revision: 1, values: {} });
+		});
+	}
 
 	it("rejects live requests when validation fails at the current revision", async () => {
 		const { controller } = harness();
