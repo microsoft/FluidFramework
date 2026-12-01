@@ -3,6 +3,8 @@
  * Licensed under the MIT License.
  */
 
+// Keep these Node.js Buffer-based helpers consistent with base64EncodingBrowser.ts for supported inputs.
+// See "Isomorphic Code" in the package README.md for how the implementation is selected.
 import type { IsoBufferEncoding } from "./buffer.js";
 import { IsoBuffer } from "./bufferNode.js";
 

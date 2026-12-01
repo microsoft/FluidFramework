@@ -81,7 +81,8 @@ export function toBytes(
 		return encodeString(value, encodingOrOffset as IsoBufferEncoding | undefined);
 	}
 	if (value instanceof Uint8Array) {
-		// Like Buffer.from, copy only the view and ignore the offset and length arguments.
+		// This includes IsoBuffer, a Uint8Array subclass. Like Node.js Buffer.from(view),
+		// copy only the visible bytes and ignore the offset and length arguments.
 		const copy = new Uint8Array(value.byteLength);
 		copy.set(value);
 		return copy;
@@ -95,7 +96,7 @@ export function toBytes(
 function encodeString(str: string, encoding?: IsoBufferEncoding): Uint8Array<ArrayBuffer> {
 	switch (encoding) {
 		case "base64": {
-			// base64-js returns a fresh Uint8Array backed by an ArrayBuffer.
+			// base64-js returns a fresh Uint8Array backed by an ArrayBuffer, but its types do not specify the backing buffer.
 			return base64js.toByteArray(sanitizeBase64(str)) as Uint8Array<ArrayBuffer>;
 		}
 		case "utf8":

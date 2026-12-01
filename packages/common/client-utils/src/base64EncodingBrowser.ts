@@ -3,6 +3,9 @@
  * Licensed under the MIT License.
  */
 
+// Keep these helpers consistent with base64EncodingNode.ts for supported inputs.
+// Use byte conversions directly so browser callers need not bundle the IsoBuffer class.
+// See "Isomorphic Code" in the package README.md for how the implementation is selected.
 import type { IsoBufferEncoding } from "./buffer.js";
 import { toBytes, Uint8ArrayToString } from "./bufferBrowser.js";
 
