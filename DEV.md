@@ -194,6 +194,16 @@ This behavior is desired. However, pnpm does NOT attempt downward resolution to 
 
 With `resolutionMode: highest`, Microsoft devs and infrastructure still get protection from installing packages via internal artifacts feeds.
 
+### Why does Vally need dependency compatibility rules?
+
+Vally 0.21.0 accepts `@opentelemetry/api` versions starting at `1.9.1`, including `1.10.0`, but its OpenTelemetry SDK peer dependencies require a version below `1.10.0`.
+The client workspace pins the API package to `1.9.1` to satisfy both requirements.
+
+Vally's Model Context Protocol (MCP) SDK dependency uses Express 5 with `express-rate-limit@8.7.4`.
+That rate limiter accepts Express `>=4.11`, but the workspace's Express 4 security override narrows its peer range to `^4.22.1`.
+A peer allowance scoped to `express-rate-limit@8.7.4` accepts Express `5.3.0` without removing the security override or disabling strict peer checks.
+Recheck these rules when updating Vally or its dependencies.
+
 ### Trust Policy Exclusions (`trustPolicyExclude`)
 
 `trustPolicyExclude` lists packages that are exempt from `trustPolicy: no-downgrade` enforcement. This is needed for packages that are known to be safe but were published at a date after another version of the same package (including later major versions) that had better provenance information — causing pnpm to incorrectly treat the newer version as a trust downgrade.

@@ -36,6 +36,12 @@ Read the **@fluidframework/container-runtime** API documentation at <https://flu
 <!-- prettier-ignore-end -->
 <!-- markdown-magic:end -->
 
+## Contributor evals
+
+The [GC auto-recovery reasoning eval](./evals/gc-auto-recovery/README.md) compares how models explain the garbage collector.
+Run it explicitly with the package's `eval`, `eval:lint`, and `eval:oracle` scripts.
+It is not part of the build, test suite, or check-in gate.
+
 ## Data Virtualization For DataStores (Work in Progress)
 
 It's a capability to exclude some content from initial snapshot (used when loading container) and thus improve boot

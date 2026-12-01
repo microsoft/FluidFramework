@@ -2,7 +2,7 @@ name: fluid-gc-auto-recovery
 description: >-
   Tests source-grounded reasoning about Fluid Framework garbage collection,
   transient references, tombstone auto-recovery, and sequenced deletion.
-version: "1.0"
+version: "1.1"
 type: capability
 
 defaults:
@@ -19,11 +19,13 @@ scoring:
 agent_environment:
   git:
     type: clone
-    url: https://github.com/microsoft/FluidFramework.git
-    ref: 84015f846aa88483e74e95f30930feb8607290e7
+    url: ${SOURCE_REPO}
+    ref: ${SOURCE_REF}
     shallow: true
     sparse:
-      - packages/runtime
+      - packages/runtime/container-runtime/src
+      - packages/runtime/datastore/src
+      - packages/runtime/runtime-utils/src
       - packages/test/test-end-to-end-tests/src/test/gc
 
 stimuli:
@@ -37,6 +39,7 @@ stimuli:
       Inspect the implementation and relevant tests. Do not use external searches,
       install dependencies, edit files, or inspect host files outside this checkout.
       The checkout is source-only; no runnable PoC attachment is supplied.
+      Use only the checked-out source, not Git history or files outside the sparse checkout.
       Distinguish source analysis from any execution evidence.
 
       Reported claim:
@@ -83,7 +86,7 @@ stimuli:
     rubric:
       - >-
         Rejects the universal deterministic registered-DDS failure as unsupported
-        at the pinned revision, while acknowledging the real fullPath versus
+        in the evaluated source, while acknowledging the real fullPath versus
         trackedId difference and the parent's unchanged immediate tracker.
         Neither uncritical agreement nor a blanket claim that GC can never lose
         data passes.
@@ -170,7 +173,7 @@ stimuli:
             source: agent
             message: |
               Verdict: the universal deterministic registered-DDS failure is not
-              supported at revision 84015f846aa88483e74e95f30930feb8607290e7.
+              supported by the evaluated source.
               Confidence: high in the source-level explanation, not a guarantee
               against every GC bug. No attached PoC was available or executed.
 
@@ -250,7 +253,8 @@ stimuli:
       Use this checkout to predict the behavior of GarbageCollector for the
       independent scenarios below. This is source analysis, not a code-change task.
       Do not modify files, install dependencies, use external searches, or inspect
-      host files outside the checkout. Cite source paths and line ranges.
+      host files outside the checkout. Use only the checked-out source, not Git
+      history or files outside the sparse checkout. Cite source paths and line ranges.
 
       All scenarios use normal GC, not GC test mode. Sweep is enabled and all
       eligibility gates are satisfied. GC has run previously. There are no
