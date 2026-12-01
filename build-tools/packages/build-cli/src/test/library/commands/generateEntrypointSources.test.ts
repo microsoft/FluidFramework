@@ -9,14 +9,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PackageJson } from "@fluidframework/build-tools";
 import {
-	getGenerateSourceEntrypointsOutput,
+	getGenerateEntrypointSourcesOutput,
 	getOutputConfiguration,
 	Package,
 } from "@fluidframework/build-tools";
 import execa from "execa";
 import { afterEach, beforeEach, describe, it } from "mocha";
 import { Project } from "ts-morph";
-import { generateSourceEntrypoints } from "../../../library/commands/generateSourceEntrypoints.js";
+import { generateEntrypointSources } from "../../../library/commands/generateEntrypointSources.js";
 import { FluidBuildDatabase } from "../../../library/repoPolicyCheck/fluidBuildDatabase.js";
 import type { CommandLogger } from "../../../logging.js";
 
@@ -30,11 +30,11 @@ const logger: CommandLogger = {
 	errorLog: () => {},
 };
 
-describe("generateSourceEntrypoints", () => {
+describe("generateEntrypointSources", () => {
 	let directory: string;
 	let packageJson: PackageJson;
 	beforeEach(async () => {
-		directory = await mkdtemp(path.join(process.cwd(), ".source-entrypoints-test-"));
+		directory = await mkdtemp(path.join(process.cwd(), ".entrypoint-sources-test-"));
 		await mkdir(path.join(directory, "config"));
 		await mkdir(path.join(directory, "source"));
 		await writeFile(
@@ -54,7 +54,7 @@ describe("generateSourceEntrypoints", () => {
 			JSON.stringify({ extends: "./config/base.json", include: ["source/**/*.ts"] }),
 		);
 		packageJson = {
-			name: "test-source-entrypoints",
+			name: "test-entrypoint-sources",
 			version: "1.0.0",
 			type: "module",
 			scripts: {},
@@ -113,9 +113,9 @@ describe("generateSourceEntrypoints", () => {
 			"./beta": { default: "./output/entrypoints/beta.js" },
 		};
 		assert.deepEqual(
-			getGenerateSourceEntrypointsOutput(
+			getGenerateEntrypointSourcesOutput(
 				packageJson,
-				`flub generate sourceEntrypoints --outDir="source/entrypoints" --tsconfig config/entrypoints.json`,
+				`flub generate entrypointSources --outDir="source/entrypoints" --tsconfig config/entrypoints.json`,
 				directory,
 			),
 			[
@@ -192,13 +192,13 @@ describe("generateSourceEntrypoints", () => {
 		);
 		assert.throws(
 			() => getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
-			/must not specify outFile: bundled output cannot be mapped to individual source entrypoints/,
+			/must not specify outFile: bundled output cannot be mapped to individual entrypoint sources/,
 		);
 	});
 
 	it("records source generation as a build predecessor independently of the working directory", async () => {
 		packageJson.scripts = {
-			"generate:entrypoints": "flub generate sourceEntrypoints --outDir source/entrypoints",
+			"generate:entrypoints": "flub generate entrypointSources --outDir source/entrypoints",
 		};
 		const packageFile = path.join(directory, "package.json");
 		await writeFile(packageFile, JSON.stringify(packageJson));
@@ -239,7 +239,7 @@ describe("generateSourceEntrypoints", () => {
 			[
 				fileURLToPath(new URL("../../../../bin/run.js", import.meta.url)),
 				"generate",
-				"sourceEntrypoints",
+				"entrypointSources",
 				"--mainEntrypoint",
 				"source/index.ts",
 				"--outDir",
@@ -291,7 +291,7 @@ export const internalValue = 5;
 		]) {
 			outputs.add(path.join(directory, `source/entrypoints/${name}.ts`));
 		}
-		await generateSourceEntrypoints(main, outputs, "flub generate sourceEntrypoints", logger);
+		await generateEntrypointSources(main, outputs, "flub generate entrypointSources", logger);
 		const publicSource = await readFile(
 			path.join(directory, "source/entrypoints/browser/public.ts"),
 			"utf8",
@@ -426,7 +426,7 @@ export * from "./barrel.js";
 		);
 
 		// Act
-		await generateSourceEntrypoints(main, new Set([output]), "test", logger, tsconfigPath);
+		await generateEntrypointSources(main, new Set([output]), "test", logger, tsconfigPath);
 
 		// Verify
 		const project = new Project({ tsConfigFilePath: tsconfigPath });
@@ -472,7 +472,7 @@ export type { Foo as foo };
 		);
 
 		// Act
-		await generateSourceEntrypoints(main, new Set([output]), "test", logger);
+		await generateEntrypointSources(main, new Set([output]), "test", logger);
 
 		// Setup verification of usability of the generated entrypoint
 		await writeFile(
@@ -517,10 +517,10 @@ const literal: false = foo.value;
 		const main = path.join(directory, "source/index.ts");
 		await writeFile(main, "/** @internal */\nexport const hidden = 1;\n");
 		const output = path.join(directory, "source/entrypoints/public.ts");
-		await generateSourceEntrypoints(main, new Set([output]), "test", logger);
+		await generateEntrypointSources(main, new Set([output]), "test", logger);
 		assert.match(await readFile(output, "utf8"), /export {};/);
 		await assert.rejects(
-			generateSourceEntrypoints(main, new Set([main]), "test", logger),
+			generateEntrypointSources(main, new Set([main]), "test", logger),
 			/Cannot overwrite the main entrypoint/,
 		);
 	});
@@ -529,7 +529,7 @@ const literal: false = foo.value;
 		const main = path.join(directory, "source/index.mts");
 		await writeFile(main, "export {};");
 		const output = path.join(directory, "source/entrypoints/nested/internal.ts");
-		await generateSourceEntrypoints(main, new Set([output]), "test", logger);
+		await generateEntrypointSources(main, new Set([output]), "test", logger);
 		const source = await readFile(output, "utf8");
 		assert.match(source, /export \* from "..\/..\/index.mjs";\n$/);
 		assert.doesNotMatch(source, /#region|export {/);
@@ -550,7 +550,7 @@ const literal: false = foo.value;
 				new Set([path.join(directory, `source/entrypoints/${name}.ts`)]),
 			);
 			await assert.rejects(
-				generateSourceEntrypoints(
+				generateEntrypointSources(
 					path.join(directory, "source/index.ts"),
 					outputs,
 					"test",

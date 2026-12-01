@@ -11,7 +11,7 @@ export {
 	type PackageJson,
 } from "./common/npmPackage.js";
 export {
-	getGenerateSourceEntrypointsOutput,
+	getGenerateEntrypointSourcesOutput,
 	getOutputConfiguration,
 } from "./common/packageEntrypoints.js";
 export {

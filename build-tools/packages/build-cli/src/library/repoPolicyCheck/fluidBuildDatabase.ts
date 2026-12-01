@@ -10,7 +10,7 @@
 import path from "node:path";
 
 import {
-	getGenerateSourceEntrypointsOutput,
+	getGenerateEntrypointSourcesOutput,
 	type Package,
 	TscUtils,
 } from "@fluidframework/build-tools";
@@ -58,9 +58,9 @@ function flubOutput(
 	pkg: Package,
 	commandLine: string,
 ): { files: AbsoluteFilePath[]; type: ModuleType | undefined } | undefined {
-	if (/^flub generate sourceEntrypoints(?:\s|$)/.test(commandLine)) {
+	if (/^flub generate entrypointSources(?:\s|$)/.test(commandLine)) {
 		return {
-			files: getGenerateSourceEntrypointsOutput(pkg.packageJson, commandLine, pkg.directory),
+			files: getGenerateEntrypointSourcesOutput(pkg.packageJson, commandLine, pkg.directory),
 			type: undefined,
 		};
 	}

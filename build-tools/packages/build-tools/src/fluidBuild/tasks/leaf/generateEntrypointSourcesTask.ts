@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { PackageJson } from "../../../common/npmPackage.js";
-import { getGenerateSourceEntrypointsOutput } from "../../../common/packageEntrypoints.js";
+import { getGenerateEntrypointSourcesOutput } from "../../../common/packageEntrypoints.js";
 import { sha256 } from "../../hash.js";
 import { getTscUtils } from "../../tscUtils.js";
 import { getInstalledPackageVersion } from "../taskUtils.js";
@@ -17,7 +17,7 @@ import { TscDependentTask } from "./tscTask.js";
  * Captures package exports, generator configurations, and exact generated outputs.
  * Prerequisite compiler build info tracks source inputs through TscDependentTask.
  */
-export async function getSourceEntrypointsFileState(
+export async function getEntrypointSourcesFileState(
 	packageDir: string,
 	command: string,
 ): Promise<[string, string | undefined][]> {
@@ -63,7 +63,7 @@ export async function getSourceEntrypointsFileState(
 	// Derive expected outputs from package exports, including files not yet generated.
 	// Other files under outDir are not task outputs and must not affect this state.
 	const outputs = new Set(
-		getGenerateSourceEntrypointsOutput(packageJson, command, packageDir),
+		getGenerateEntrypointSourcesOutput(packageJson, command, packageDir),
 	);
 	// Sort paths so filesystem enumeration order cannot change the serialized state.
 	const files = await Promise.all(
@@ -85,7 +85,7 @@ export async function getSourceEntrypointsFileState(
 	return [["package.json:exports", JSON.stringify(packageJson.exports)], ...files];
 }
 
-export class GenerateSourceEntrypointsTask extends TscDependentTask {
+export class GenerateEntrypointSourcesTask extends TscDependentTask {
 	protected get taskSpecificConfigFiles(): string[] {
 		return [];
 	}
@@ -99,7 +99,7 @@ export class GenerateSourceEntrypointsTask extends TscDependentTask {
 		if (dependencies === undefined) {
 			return undefined;
 		}
-		const files = await getSourceEntrypointsFileState(this.node.pkg.directory, this.command);
+		const files = await getEntrypointSourcesFileState(this.node.pkg.directory, this.command);
 		return JSON.stringify({ dependencies, files });
 	}
 }

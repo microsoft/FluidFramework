@@ -18,13 +18,13 @@ import { getApiExports, getPackageDocumentationText } from "../typescriptApi.js"
 import { BaseCommand } from "./base.js";
 
 /**
- * Generates source entrypoints whose contents are selected by API tags.
+ * Generates entrypoint sources whose contents are selected by API tags.
  */
-export class GenerateSourceEntrypointsCommand extends BaseCommand<
-	typeof GenerateSourceEntrypointsCommand
+export class GenerateEntrypointSourcesCommand extends BaseCommand<
+	typeof GenerateEntrypointSourcesCommand
 > {
 	static readonly description =
-		`Generates TypeScript source entrypoints defined by package.json "exports", with contents determined by API tags.`;
+		`Generates TypeScript entrypoint sources defined by package.json "exports", with contents determined by API tags.`;
 
 	static readonly flags = {
 		mainEntrypoint: Flags.file({
@@ -33,12 +33,12 @@ export class GenerateSourceEntrypointsCommand extends BaseCommand<
 			exists: true,
 		}),
 		outDir: Flags.string({
-			description: "Directory containing the source entrypoints to generate.",
+			description: "Directory to contain the generated entrypoint sources.",
 			default: "./src/entrypoints",
 		}),
 		tsconfig: Flags.file({
 			description:
-				"TypeScript configuration file for the entrypoints. Defaults to searching from outDir up for tsconfig.json.",
+				"TypeScript configuration file for the given mainEntrypoint file. Defaults to searching from outDir up for tsconfig.json.",
 			exists: true,
 		}),
 		...BaseCommand.flags,
@@ -49,14 +49,14 @@ export class GenerateSourceEntrypointsCommand extends BaseCommand<
 		const outputs = getOutputConfiguration(packageJson, this.flags);
 		if (outputs.size === 0) {
 			throw new Error(
-				"There are no package exports matching the requested source entrypoints",
+				"There are no package exports matching the requested entrypoint sources",
 			);
 		}
 		const ts = TscUtils.getTscUtils(process.cwd()).tsLib;
-		await generateSourceEntrypoints(
+		await generateEntrypointSources(
 			this.flags.mainEntrypoint,
 			outputs,
-			`flub generate sourceEntrypoints${this.commandLineArgs()}`,
+			`flub generate entrypointSources${this.commandLineArgs()}`,
 			this.logger,
 			this.flags.tsconfig ??
 				ts.findConfigFile(path.resolve(this.flags.outDir), ts.sys.fileExists),
@@ -68,7 +68,7 @@ export class GenerateSourceEntrypointsCommand extends BaseCommand<
  * Generates rollups from source, preserving package documentation and API support levels.
  * @privateRemarks Exported for testing.
  */
-export async function generateSourceEntrypoints(
+export async function generateEntrypointSources(
 	mainEntrypoint: string,
 	outputs: ReadonlySet<string>,
 	commandLine: string,
@@ -96,7 +96,7 @@ export async function generateSourceEntrypoints(
 		const tags = path.basename(file, path.extname(file)).split(".").sort().join(".");
 		const level = tagSetsBySortedTagNames.get(tags);
 		if (level === undefined) {
-			throw new Error(`Unrecognized API tag combination in source entrypoint: ${file}`);
+			throw new Error(`Unrecognized API tag combination in entrypoint source: ${file}`);
 		}
 		const paths = outputsByLevel.get(level) ?? new Set<string>();
 		paths.add(file);

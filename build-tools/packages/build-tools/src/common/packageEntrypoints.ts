@@ -19,7 +19,7 @@ function isWithinDirectory(relativePath: string): boolean {
 }
 
 /**
- * Resolves source entrypoints from every matching package export condition.
+ * Resolves entrypoint sources from every matching package export condition.
  *
  * @remarks
  * Only sources under `outDir` are generated. Export targets outside the selected
@@ -67,7 +67,7 @@ export function getOutputConfiguration(
 	}
 	if (compilerOptions.outFile !== undefined) {
 		throw new Error(
-			`${tsconfigPath} must not specify outFile: bundled output cannot be mapped to individual source entrypoints`,
+			`${tsconfigPath} must not specify outFile: bundled output cannot be mapped to individual entrypoint sources`,
 		);
 	}
 
@@ -128,7 +128,7 @@ export function getOutputConfiguration(
  * Determines generated source files for build dependency inference.
  * Accepts both `--flag value` and `--flag=value`, including quoted paths.
  */
-export function getGenerateSourceEntrypointsOutput(
+export function getGenerateEntrypointSourcesOutput(
 	packageJson: Pick<PackageJson, "exports">,
 	commandLine: string,
 	packageDir: string,
