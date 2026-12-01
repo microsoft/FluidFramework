@@ -25,10 +25,8 @@ Once the PR (head) and baseline artifacts are both available, it compares them u
 
 Only client packages are measured, so PRs that don't affect them (for example, server-only or docs-only changes) won't receive a comment.
 
-Azure adds a build number to package versions in PR builds but not in baseline builds.
-Because bundles embed these strings, even unchanged code can appear to grow.
-For a fair comparison, the size test removes the PR build number: for example, it measures `3.16.0-435650` as `3.16.0` so both bundles contain the same version string.
-This replacement happens only when bundling the size tests; it does not change published packages.
+The size test removes Azure's numeric build suffix from embedded package versions so identical code measures the same in PR and baseline builds.
+Published packages are unchanged.
 
 ## Run the bundle analysis locally
 

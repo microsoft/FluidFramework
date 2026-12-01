@@ -48,16 +48,13 @@ class CompactStatsPlugin {
 	}
 }
 
-const webpackModuleRules = [];
-
 // Azure stamps PR versions (e.g. 3.16.0-435650) but not the baseline (3.16.0).
-// Use the same version in both measured bundles so the build number doesn't show up as a size regression.
+// Normalize the version in these tests by removing the build number, so it doesn't affect the size comparison.
 const versionToReplace = process.env.SETVERSION_VERSION ?? pkg.version;
-const [newVersion] = versionToReplace.split("-");
-const buildNumber = process.env.BUILD_BUILDNUMBER;
-if (/^\d+$/.test(buildNumber) && versionToReplace === `${newVersion}-${buildNumber}`) {
-	// Replace the version string in bundled code only when the entire suffix is this build's number.
-	webpackModuleRules.push({
+const newVersion = versionToReplace.replace(/-\d+$/, "");
+
+const webpackModuleRules = [
+	{
 		test: /packageVersion\.js$/,
 		exclude: /node_modules/,
 		loader: "string-replace-loader",
@@ -67,14 +64,7 @@ if (/^\d+$/.test(buildNumber) && versionToReplace === `${newVersion}-${buildNumb
 			// Some packageVersion.js files do not contain the stamped version.
 			strict: false,
 		},
-	});
-	console.warn(
-		`Measuring generated package versions as '${newVersion}' instead of '${versionToReplace}'.`,
-	);
-}
-
-// Always use these module rules
-webpackModuleRules.push(
+	},
 	{
 		test: /\.tsx?$/,
 		use: "ts-loader",
@@ -85,7 +75,7 @@ webpackModuleRules.push(
 		use: [require.resolve("source-map-loader")],
 		enforce: "pre",
 	},
-);
+];
 
 const forestProviderModuleRules = webpackModuleRules.map((rule) =>
 	rule.use === "ts-loader"
