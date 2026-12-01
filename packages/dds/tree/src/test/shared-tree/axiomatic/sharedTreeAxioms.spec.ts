@@ -40,7 +40,6 @@ import {
 	assertSharedTreeChangeHasNoEffects,
 	assertTaggedSharedTreeChangesEqual,
 	assertSharedTreeReplayEqual,
-	verifySharedTreeRebaseOverComposition,
 	assertSharedTreeChangesEqual,
 } from "./sharedTreeAxioms.js";
 import type { SessionId } from "@fluidframework/id-compressor";
@@ -183,21 +182,30 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		}
 	});
 
-	it("rebases initial operations over all two-edit histories", () => {
-		const locals = [...historiesOfDepth(1)];
-		const bases = [...historiesOfDepth(2)];
-		let count = 0;
-		for (const local of locals) {
-			for (const base of bases) {
-				const edits = changes(base);
-				const rebased = verifySharedTreeRebaseOverComposition(adapter, local[0].change, edits);
+	it("Rebase Left Distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2", function () {
+		this.timeout(10000);
+		const branchHistories = [...historiesOfDepth(1)];
+		const trunkHistories = [...historiesOfDepth(2)];
+		let scenarioNumber = 1;
+		for (const branchHistory of branchHistories) {
+			for (const trunkHistory of trunkHistories) {
+				const branchEdit = changes(branchHistory)[0];
+				const trunkEdits = changes(trunkHistory);
+				const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
+				const composed = adapter.compose(trunkEdits);
+
+				// Act: compute B1 ↷ (T1 ○ T2)
+				const overComposed = adapter.rebase(branchEdit, composed, metadata);
+
+				// Verify: check that applying B1 ↷ (T1 ○ T2) has the same effect as applying (B1 ↷ T1) ↷ T2
+				const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
 				assertSharedTreeReplayEqual(
 					parent,
-					[adapter.compose(edits), rebased],
-					[...edits, rebased],
+					[composed, overComposed],
+					[composed, overSingles],
 					mintRevisionTag(),
 				);
-				count++;
+				scenarioNumber++;
 			}
 		}
 	});

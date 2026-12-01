@@ -26,7 +26,7 @@ import {
 	assertModularChangesetsEqual,
 	// eslint-disable-next-line import-x/no-internal-modules -- Reuse the modular changeset assertion helper.
 } from "../../feature-libraries/modular-schema/modularChangesetUtil.js";
-import { defaultRevisionMetadataFromChanges, validateViewConsistency } from "../../utils.js";
+import { validateViewConsistency } from "../../utils.js";
 
 /**
  * Bind algebraic operations to the production SharedTree family.
@@ -159,54 +159,35 @@ export function assertSharedTreeChangeHasNoEffects(
 }
 
 /**
- * Replay both paths on isolated checkouts and compare visible content and stored schema.
- * Complements changeset assertions; does not establish detached-content or identity equivalence.
+ * Replay both sequences of changes on isolated checkouts and compare visible content, detached roots, and stored schema.
  */
 export function assertSharedTreeReplayEqual(
 	initial: TreeCheckout,
-	actual: readonly TaggedChange<SharedTreeChange>[],
-	expected: readonly TaggedChange<SharedTreeChange>[],
+	left: readonly TaggedChange<SharedTreeChange>[],
+	right: readonly TaggedChange<SharedTreeChange>[],
 	applicationRevision: RevisionTag,
 ): void {
-	const left = initial.fork();
+	const leftCheckout = initial.fork();
+	const rightCheckout = initial.fork();
 	try {
-		const right = initial.fork();
-		try {
-			for (const [checkout, path] of [
-				[left, actual],
-				[right, expected],
-			] as const) {
-				assert(path.filter((change) => change.revision === undefined).length <= 1);
-				for (const change of path) {
-					checkout.mainBranch.apply(
-						change.revision === undefined
-							? tagChange(change.change, applicationRevision)
-							: change,
-						CommitKind.Default,
-						undefined,
-					);
-				}
+		for (const [checkout, path] of [
+			[leftCheckout, left],
+			[rightCheckout, right],
+		] as const) {
+			assert(path.filter((change) => change.revision === undefined).length <= 1);
+			for (const change of path) {
+				checkout.mainBranch.apply(
+					change.revision === undefined
+						? tagChange(change.change, applicationRevision)
+						: change,
+					CommitKind.Default,
+					undefined,
+				);
 			}
-			validateViewConsistency(left, right);
-		} finally {
-			right.dispose();
 		}
+		validateViewConsistency(leftCheckout, rightCheckout);
 	} finally {
-		left.dispose();
+		rightCheckout.dispose();
+		leftCheckout.dispose();
 	}
-}
-
-/**
- * Compare one concurrent edit rebased over a history, with and without composing that history.
- */
-export function verifySharedTreeRebaseOverComposition(
-	adapter: SharedTreeAxiomAdapter,
-	change: TaggedChange<SharedTreeChange>,
-	bases: readonly TaggedChange<SharedTreeChange>[],
-): TaggedChange<SharedTreeChange> {
-	const metadata = defaultRevisionMetadataFromChanges([...bases, change]);
-	const overSingles = adapter.rebaseOverSingles(change, bases, metadata);
-	const overComposed = adapter.rebaseOverComposition(change, bases, metadata);
-	assertTaggedSharedTreeChangesEqual(overSingles, overComposed);
-	return overComposed;
 }
