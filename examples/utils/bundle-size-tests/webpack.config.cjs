@@ -8,15 +8,6 @@ const path = require("path");
 const { BundleComparisonPlugin } = require("@mixer/webpack-bundle-compare/dist/plugin");
 const { BundleAnalyzerPlugin } = require("webpack-bundle-analyzer");
 const DuplicatePackageCheckerPlugin = require("@cerner/duplicate-package-checker-webpack-plugin");
-const {
-	isInternalVersionScheme,
-	fromInternalScheme,
-	toInternalScheme,
-} = require("@fluid-tools/version-tools");
-
-// We need to replace the version string in the bundled code (in the packageVersion.ts files); otherwise the bundle we build in CI for PRs will have the
-// updated version string, which will not match the one in the main bundle. This will cause the bundle comparison to be
-// incorrect.
 const pkg = require("./package.json");
 
 class CompactStatsPlugin {
@@ -57,39 +48,27 @@ class CompactStatsPlugin {
 	}
 }
 
-// An array of webpack module rules. We build the list of rules dynamically depending on the version scheme used by the
-// package.
 const webpackModuleRules = [];
 
-// Read the version from an environment variable, if set. The version in the package.json file will be used otherwise.
-const verString = process.env.SETVERSION_VERSION ?? pkg.version;
-
-// PR builds stamp ordinary release versions with the Azure build number, unlike baseline builds.
-const stampedVersion = /^(\d+\.\d+\.\d+)-(\d+)$/.exec(verString);
-let bundleVersion;
-if (isInternalVersionScheme(verString, true, true)) {
-	const [publicVer, { major, minor, patch }] = fromInternalScheme(verString, true, true);
-	const internalVersionNoPrerelease = [major, minor, patch].join(".");
-	bundleVersion = toInternalScheme(publicVer, internalVersionNoPrerelease).version;
-} else if (stampedVersion && stampedVersion[2] === process.env.BUILD_BUILDNUMBER) {
-	bundleVersion = stampedVersion[1];
-}
-
-if (bundleVersion !== undefined && bundleVersion !== verString) {
+// Azure PR builds stamp package versions (e.g. 3.16.0-435650); the baseline uses 3.16.0.
+const versionToReplace = process.env.SETVERSION_VERSION ?? pkg.version;
+const [newVersion] = versionToReplace.split("-");
+const buildNumber = process.env.BUILD_BUILDNUMBER;
+if (/^\d+$/.test(buildNumber) && versionToReplace === `${newVersion}-${buildNumber}`) {
+	// Replace the version string in bundled code only when the entire suffix is this build's number.
 	webpackModuleRules.push({
 		test: /packageVersion\.js$/,
 		exclude: /node_modules/,
 		loader: "string-replace-loader",
 		options: {
-			search: JSON.stringify(verString),
-			replace: JSON.stringify(bundleVersion),
-			// If true, webpack will fail if the search string is not found in the file. Since we have some files that
-			// don't have the version numbers, we need to set this to false.
+			search: JSON.stringify(versionToReplace),
+			replace: JSON.stringify(newVersion),
+			// Some packageVersion.js files do not contain the stamped version.
 			strict: false,
 		},
 	});
 	console.warn(
-		`Measuring generated package versions as '${bundleVersion}' instead of '${verString}'.`,
+		`Measuring generated package versions as '${newVersion}' instead of '${versionToReplace}'.`,
 	);
 }
 
