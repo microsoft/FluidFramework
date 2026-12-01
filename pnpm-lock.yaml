@@ -6301,9 +6301,6 @@ importers:
       denque:
         specifier: ^1.5.1
         version: 1.5.1
-      lru-cache:
-        specifier: ^6.0.0
-        version: 6.0.0
       uuid:
         specifier: ^11.1.1
         version: 11.1.1
@@ -6356,9 +6353,6 @@ importers:
       '@types/chai':
         specifier: ^4.0.0
         version: 4.3.20
-      '@types/lru-cache':
-        specifier: ^5.1.0
-        version: 5.1.1
       '@types/mocha':
         specifier: ^10.0.10
         version: 10.0.10
@@ -19179,9 +19173,6 @@ packages:
 
   '@types/lodash@4.17.13':
     resolution: {integrity: sha512-lfx+dftrEZcdBPczf9d0Qv0x+j/rfNCMuC6OcfXmO8gkfeNAY88PgKUbvG56whcN23gc27yenwF6oJZXGFpYxg==}
-
-  '@types/lru-cache@5.1.1':
-    resolution: {integrity: sha512-ssE3Vlrys7sdIzs5LOxCzTVMsU7i9oa/IaW92wF32JFb3CVczqOkru2xspuKczHEbG3nvmPY7IFqVmGGHdNbYw==}
 
   '@types/lz4js@0.2.2':
     resolution: {integrity: sha512-pqXfoJ2AwllcLTf1Nia0+HT1KHj8z4wWo3bBP6vn7Aen5ySywBqrh/u1TyBwWxuKDS+mPzVHkPbHivqZEfk6pA==}
@@ -32265,8 +32256,6 @@ snapshots:
       '@types/lodash': 4.17.13
 
   '@types/lodash@4.17.13': {}
-
-  '@types/lru-cache@5.1.1': {}
 
   '@types/lz4js@0.2.2': {}
 
