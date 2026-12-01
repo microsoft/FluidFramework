@@ -41,65 +41,55 @@ Read the **@fluidframework/shared-object-base** API documentation at <https://fl
 ## Internal channel configuration protocol
 
 The internal `ChannelConfigurationController` maintains one configuration for each participating distributed data structure (DDS) channel.
-It is a reusable protocol helper, not a production DDS integration.
-The separate SharedKernel integration supplies initialization, routing, persistence, and the typed configuration facet.
-The datastore load-compatibility layer validates the persisted envelope before factory loading; the DDS defines and validates the values.
+It is a protocol helper; production DDS adoption and policy remain separate.
+SharedKernel integration supplies initialization, routing, persistence, and the typed facet; the datastore load-compatibility layer validates the envelope before factory loading.
 
 ### Proposals and compare-and-swap
 
-`set(next)` proposes a full replacement, not a patch, matching PactMap's action vocabulary.
-It captures the current configuration revision and submits a version 1 configuration operation.
-The operation is `{ version: 1, isChannelConfigurationOp: true, type: "set", expectedRevision, values }`.
-The parser requires this exact shape and rejects missing or unsupported operation kinds.
-Earlier untyped prototype operations are not supported.
-An attached channel applies the proposal only when it sequences and its expected revision is still current.
-The first proposal based on a revision wins; subsequent proposals based on that revision return `conflict` without interpreting their obsolete values or retrying them.
-An applied replacement increments the revision even when its values are unchanged.
-Detached channels apply proposals synchronously without submitting an operation.
+`set(next)` proposes a full replacement, not a patch, using PactMap's action vocabulary.
+It captures the current revision in `{ version: 1, isChannelConfigurationOp: true, type: "set", expectedRevision, values }`.
+The parser requires this exact shape; missing/unsupported kinds and earlier untyped prototypes are rejected.
+For attached channels, the first sequenced proposal matching the current revision wins the compare-and-swap (CAS) check.
+Stale proposals return `conflict` without interpreting obsolete values or retrying.
+Every applied replacement increments the revision, including identical values; detached channels apply synchronously without an operation.
 
-The `current` snapshot changes before synchronous `changed` listeners run and before the next ordinary DDS operation is delivered.
-An `applied` result means the proposal won its compare-and-swap (CAS) check.
-It does not mean every client has acknowledged the proposal.
+`current`, `changed`, and `applied` describe committed state, not all-client acknowledgment.
+The snapshot updates before synchronous `changed` listeners and the next ordinary DDS operation.
 Ordinary DDS operations retain their existing formats and processing behavior.
-Local requests awaiting sequencing are not distributed pending pacts.
 
 ### Validation and persistent data
 
 The generic layer validates its envelope, protocol version, and revision.
 The DDS supplies two pure, deterministic hooks:
 
-- `validateConfiguration(values)` checks that this implementation supports the values, including their schema version and unknown properties.
-  Initialization calls this hook for defaults, explicit creation values, or loaded configuration without applying transition rules.
-- `validateTransition(previous, next)` checks that a live replacement preserves the DDS's invariants and data.
-  The controller calls it after support validation, before submission and before applying a winning proposal.
+- `validateConfiguration(values)` checks supported values, including any schema version and unknown properties.
+  Initialization validates defaults, creation values, or loaded configuration without applying transition rules.
+- `validateTransition(previous, next)` checks that a live replacement preserves DDS invariants and data, after support validation, before submission and before applying a winning proposal.
 
-A supported configuration can be safe to load even when a live transition to it is unsafe.
-Local validation failures reject the proposal before submission.
-Receive-side failures are fatal and reject outstanding local requests.
-Never replace unsupported persisted values with defaults.
+A configuration can be safe to load but unsafe as a live transition.
+Local validation failures reject before submission; receive-side failures are fatal and reject outstanding requests.
 
-The persisted envelope remains `{ version: 1, revision, values }`, matching the channel load-compatibility contract.
-The envelope version does not version the DDS-defined values.
-Values must round-trip through JSON and cannot contain functions or Fluid handles.
-When persisted configuration is absent, the integrating DDS uses stable defaults; it must not replace loaded state with client-local construction preferences.
+The persisted envelope is `{ version: 1, revision, values }`; its version does not version DDS-defined values.
+Values must round-trip through JSON without functions or Fluid handles.
+Use stable defaults only when persisted configuration is absent, never to replace unsupported values or override loaded state with client-local preferences.
+
+DDS authors own schema evolution and supported-version decoding, including any migration or normalization; the controller is not a migration engine.
+Follow the [data-at-rest compatibility requirements](../../../FluidCompatibilityConsiderations.md#data-at-rest-compatibility): future implementations must read historical persisted configurations and trailing operations, even in dormant documents, without requiring users to open them through intermediate client releases.
+Removing or changing properties must preserve the interpretation of old persisted schemas.
 
 ### Additive PactMap extension
 
-The extension described here is a design, not an implemented acknowledgment feature.
-[PactMap](../pact-map/src/pactMap.ts) supplies the reference model: one selected pending proposal, separate accepted values, and completion after required signoffs or sequenced departures.
-This controller has one configuration slot rather than one slot per map key; it does not embed PactMap.
+This unimplemented design follows [PactMap](../pact-map/src/pactMap.ts), with one configuration slot rather than one per key.
+Local requests awaiting sequencing are not distributed pending pacts.
 
 #### Operation and state family
 
-Keep the existing typed `set` action and committed `{ version: 1, revision, values }` state.
-A future action can be `{ version: 1, isChannelConfigurationOp: true, type: "accept" }`.
-It refers to the sole selected pending proposal, with no opaque or revision-based acknowledgment identifier.
-Its sender must come from the sequenced message envelope, not a payload field.
-Future readers would dispatch and strictly validate each action kind before interpreting its fields.
-Today's reader rejects `accept` and unsupported top-level `pending` state.
+Extend the existing protocol with `{ version: 1, isChannelConfigurationOp: true, type: "accept" }`, implicitly identifying the sole selected pending proposal without a separate identifier.
+Take sender identity from the sequenced envelope, not the payload, and strictly validate each action kind.
+Today's reader supports only `set` and rejects `accept` or top-level `pending` state.
 
-The committed state remains in `IChannelAttributes.configuration`, the location defined by the channel load-compatibility change.
-A future snapshot could extend that same envelope as follows (the pending field names are illustrative):
+Keep committed values separate from the pending candidate and outstanding signoffs in `IChannelAttributes.configuration`.
+The future pending field names below are illustrative:
 
 ```typescript
 {
@@ -113,90 +103,51 @@ A future snapshot could extend that same envelope as follows (the pending field 
 }
 ```
 
-The proposed values do not overwrite committed values while the pact is pending.
-Save and restore both parts together; a summary must not discard pending values or outstanding signoffs.
-When the final signoff is satisfied, atomically replace committed values, increment the revision to 8, and remove `pending` before notifying listeners.
-Today's implementation writes no pending field.
-The generic load-compatibility parser allows additional envelope fields, but a DDS must still interpret and preserve them.
+Save and restore both parts without overwriting committed values or discarding pending state.
+On completion, atomically replace committed values, increment the revision, and clear `pending` before notification.
+Generic envelope validation does not ensure the DDS interprets and preserves additional fields.
 
 #### Selection and completion
 
-Selection checks the proposal's original `expectedRevision` against the committed revision.
-Today every selected winner commits immediately through the controller's existing commit helper.
-The future acknowledgment path would retain a selected winner in the pending slot and use that same commit transition once signoffs are satisfied.
-No new proposal can replace it while pending, even if it matches the committed revision.
-Competing proposals conflict; there is no queue or cancel-and-replace feature.
+Selection checks the original `expectedRevision` against the committed revision.
+Today winners commit immediately; the extension would hold one pending winner until signoffs complete, then use the same commit transition.
+While pending, other proposals conflict rather than replace the winner; there is no queue or cancel-and-replace feature.
 
-For an acknowledged proposal, snapshot the required quorum members when it sequences.
-Remove a member's signoff only on its sequenced accept or sequenced departure, not a local disconnect event.
-Later joins do not enlarge this fixed set, but joining clients must restore and replay pending state before participating.
-An unloaded required participant is not an implicit acknowledgment; channel loading and transition readiness must be defined before this path is enabled.
-Readiness actions must not be hidden inside the pure validation hooks.
+Fix required quorum members when the proposal sequences; satisfy signoffs only through sequenced accepts or departures, never local disconnects.
+Later joins do not enlarge this set and must restore/replay pending state before participating.
+Unloaded participants are not implicit acknowledgments; define channel loading and readiness outside the pure validation hooks before enabling this path.
 
-For example, proposal P wins at revision 7 with required members A and B.
-Committed revision 7 remains visible while P is pending; a competing proposal conflicts.
-A accepts and B leaves through sequenced membership processing.
-P then commits at revision 8 and clears the pending slot.
-The `current` getter, `changed` notification, and `applied` outcome keep their committed meanings.
-A future pending notification or selection outcome must be separate; selection is not application.
-Detached changes remain immediate because there are no remote signoffs.
-
-The stronger completion rule must be selected by shared, persisted protocol state, not a client-local preference.
-Future activation must define its ordered boundary and how proposals submitted before that boundary are drained or rejected, without retagging their original intent.
-Adding a handler and pending branch to one protocol is the intended extension, not replacing the CAS engine with a second implementation.
-Keeping the number `version: 1` alone does not establish that the extension is safe.
+Keep pending notifications/selection outcomes separate from committed `current`, `changed`, and `applied`; detached changes remain immediate.
+Select the stronger completion rule through shared persisted state, not a client-local preference.
+This adds an action and pending branch to one protocol, not a second CAS implementation; retaining `version: 1` alone does not establish compatibility.
 
 #### Reconnect, resubmission, and stash constraints
 
-Today's `reSubmit` and `applyStashedOp` parse and submit the original proposal unchanged.
-They do not apply it optimistically, rebase its expected revision, or run value/transition validation against a newer configuration.
-Only sequenced processing can select and commit it; stale intent still conflicts.
-The controller tests cover stale proposal resubmission and stashed proposal reconstruction.
+`reSubmit` and `applyStashedOp` submit original proposals unchanged: no optimistic application, revision rebasing, or value/transition validation against newer state.
+Sequenced processing still decides their outcome; stale intent conflicts.
 
-Implicit-slot accepts require different lifecycle handling from proposals.
-Consider an accept for P submitted by A but not sequenced before A disconnects.
-A's sequenced departure can complete P; Q can then become pending and include A's new connection A2.
-Replaying the old accept as A2 could incorrectly sign off on Q, so discard old accepts on resubmission or stash restoration.
-After catch-up, a new connection can generate an accept only for the current pending slot, if that connection is required and has met its readiness obligations.
-Ensure at most one accept per connection per selected pact; do not generate duplicates through both replay and readiness handling.
-Within a connection, sender ordering and the no-replacement rule must prevent an accept from overtaking completion and acknowledging a later pact.
-Old-connection operations, duplicate delivery, and leave/reconnect ordering need integration tests before this extension is enabled.
+Accept replay is different: A's departure could complete P before A reconnects as A2, which is required for a later pact Q.
+Replaying A's unsequenced accept for P as A2 could incorrectly acknowledge Q.
+Discard old accepts on resubmission/stash restoration; after catch-up, regenerate only for the current slot when the new connection is required and ready.
+Allow at most one accept per connection per pact across replay/readiness paths.
+Within a connection, sender ordering and no replacement must also prevent an accept from acknowledging a later pact.
+Integration tests must cover old-connection operations, duplicates, and leave/reconnect ordering.
 
-The runtime's [pending state manager](../../runtime/container-runtime/src/pendingStateManager.ts) restores stashed operations at their reference sequence numbers and replays pending batches in order.
-The loader's [connection state handler](../../loader/container-loader/src/connectionStateHandler.ts) coordinates reconnect with outstanding old-connection operations.
-These mechanisms do not themselves decide which pending configuration an accept acknowledges.
-PactMap's `applyStashedOp` is unimplemented, so it provides no proof for that case.
-The separate SharedKernel prototype has tests for disconnected proposal replay and stash capture, but no acknowledgment path; adapting that prototype remains deferred.
+Ordered replay in the [pending state manager](../../runtime/container-runtime/src/pendingStateManager.ts) and reconnect coordination in the [connection state handler](../../loader/container-loader/src/connectionStateHandler.ts) do not establish which pact an accept acknowledges.
+PactMap's unimplemented `applyStashedOp` supplies no stash proof.
 
 #### Reader exclusion and activation boundary
 
-The channel load-compatibility change validates the generic envelope before factory loading, but does not enforce preservation or register a connected-reader capability gate.
-The current SharedKernel prototype even tests activation without a document capability.
+Neither this helper nor envelope load validation implements the capability gate.
+Production adoption must ship readers, register the runtime option/document-schema feature in both [compatibility maps](../../runtime/container-runtime/src/containerCompatibility.ts), set compatibility floors, and wait for accepted session-schema activation before writing stronger operations or pending summaries.
+[DocumentsSchemaController](../../runtime/container-runtime/src/summary/documentSchema.ts) rejects unknown runtime capabilities on load and winning schema-change ops, covering connected clients too.
+Readers must fail before interpreting/summarizing unsupported state; floors, instance markers, or unknown-field tolerance are insufficient.
+`minVersionForCollab` alone can only warn, and proposing a schema change does not activate it.
 
-The existing runtime has mechanisms on which the future gate can build:
-
-- [containerCompatibility.ts](../../runtime/container-runtime/src/containerCompatibility.ts) maps container runtime options to defaults and minimum `oldestSupportedClient` requirements.
-  A new feature must appear in both compatibility maps.
-- [DocumentsSchemaController](../../runtime/container-runtime/src/summary/documentSchema.ts) rejects unknown runtime capabilities both when loading schema and when processing a winning schema-change op.
-  Its `documentSchema.spec.ts` helper `testWrongConfig`, including the unknown-runtime-property case, checks both paths.
-- [ContainerRuntime](../../runtime/container-runtime/src/containerRuntime.ts) processes schema-change messages in runtime order, before later channel messages.
-  Submission can propose a schema change, but proposal alone does not activate a feature; the adopter must wait for the feature to be available in the session schema.
-  `minVersionForCollab` information alone can produce only a warning; the registered runtime capability is the enforcement mechanism.
-
-No configuration/barrier capability is wired into those mechanisms by this helper or the load-compatibility change.
-Production adoption must ship the reader support, register the document-schema feature and runtime option, set its compatibility floors, and wait for accepted activation before emitting stronger operations or pending summaries.
-Readers that do not understand that capability must fail before interpreting or summarizing the new state.
-A floor, instance marker, or tolerance for unknown snapshot fields alone is insufficient.
-
-Schema processing is not an all-client acknowledgment barrier.
-An incompatible connected client fails when it processes the schema change, not simultaneously when another client sees it.
-Already submitted operations and lazy channel backlogs can still arrive.
-Future integration must show the precise activation order and handling of pre-activation proposals/ordinary ops, plus loaded and unloaded readers, using cross-version tests.
-That gate and integration proof are not implemented here.
+[ContainerRuntime](../../runtime/container-runtime/src/containerRuntime.ts) processes schema changes before later channel messages, but this is not a simultaneous all-client barrier.
+Pre-activation proposals must be drained or rejected without retagging their intent; already submitted ordinary operations and lazy channel backlogs also need handling.
+Cross-version integration tests must prove activation ordering and behavior for loaded/unloaded readers; that proof remains future work.
 See [cross-client compatibility guidance](../../../CrossClientCompatibilityDevGuide.md) for the staging requirements.
-
-This helper does not implement acknowledgments, pending pacts, data migrations, or automatic capability upgrades.
-SharedTree retention-policy adoption, deferred submission of construction-time preferences, and compaction policy authority remain separate DDS-level work.
 
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
