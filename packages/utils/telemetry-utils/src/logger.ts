@@ -943,10 +943,7 @@ export class PerformanceEvent {
 	}
 
 	static readonly #eventHits = new Map<string, number>();
-	static #shouldReport(
-		event: ITelemetryGenericEventExt,
-		sampleThreshold: number,
-	): boolean {
+	static #shouldReport(event: ITelemetryGenericEventExt, sampleThreshold: number): boolean {
 		const eventKey = `.${event.category}.${event.eventName}`;
 		const hitCount = PerformanceEvent.#eventHits.get(eventKey) ?? 0;
 		PerformanceEvent.#eventHits.set(eventKey, hitCount >= sampleThreshold ? 1 : hitCount + 1);
