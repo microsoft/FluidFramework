@@ -685,7 +685,17 @@ export class SchematizingSimpleTreeView<
 		return this.currentCompatibility;
 	}
 
-	public dispose(): void {
+	// Use an instance field so `@breakingClass` does not reject cleanup after a failed initialization or upgrade.
+	public readonly dispose = (): void => {
+		if (!this.disposed && this.breaker.isBroken) {
+			this.#dispose();
+		} else {
+			// Preserve the normal breaker checks, including marking a healthy checkout broken if cleanup fails.
+			this.breaker.run(() => this.#dispose());
+		}
+	};
+
+	#dispose(): void {
 		if (this.disposed) {
 			return;
 		}

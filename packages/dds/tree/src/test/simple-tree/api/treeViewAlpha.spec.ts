@@ -43,8 +43,11 @@ import {
 } from "@fluidframework/tree/alpha";
 import type { ITree as PreviousTree } from "@fluidframework/tree-previous";
 
-// eslint-disable-next-line import-x/no-internal-modules -- Inspect the checkout to detect even edits with no net effect.
-import { SchematizingSimpleTreeView } from "../../../shared-tree/schematizingTreeView.js";
+import {
+	SchematizingSimpleTreeView,
+	ViewSlot,
+	// eslint-disable-next-line import-x/no-internal-modules -- Inspect the checkout's edits and active view.
+} from "../../../shared-tree/schematizingTreeView.js";
 import { toUpgradeSchema } from "../../../simple-tree/index.js";
 import type { ISharedTree } from "../../../treeFactory.js";
 import type { areSafelyAssignable, requireTrue } from "../../../util/index.js";
@@ -620,6 +623,26 @@ describe("view creation compatibility", () => {
 		// Only one view can be open at a time: opening another confirms that the failed open disposed its view.
 		breaker.clearError();
 		tree.viewWith(numberConfig).dispose();
+	});
+
+	it("releases the view without masking a failure during the initialization edit", () => {
+		const checkout = getCheckout(tree);
+		const failure = new Error("initialization edit failed");
+		const unsubscribe = checkout.events.on("afterBatch", () => {
+			throw failure;
+		});
+		try {
+			assert.throws(
+				() => TreeViewAlpha.initializeNew(tree, noteConfig, { title: "Draft" }),
+				(error) => error === failure,
+			);
+		} finally {
+			unsubscribe();
+		}
+
+		// The edit actually ran, so verify cleanup without clearing the breaker to open another view.
+		assert.throws(() => checkout.breaker.use(), validateUsageError(/invalid state/));
+		assert.equal(checkout.forest.anchors.slots.has(ViewSlot), false);
 	});
 
 	it("rejects initialization observed while reading the caller's initial content", () => {
