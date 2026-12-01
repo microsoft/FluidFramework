@@ -113,8 +113,8 @@ function getNodeSupportLevel(node: Node): ApiSupportLevelInfo | undefined {
 	return undefined;
 }
 
-function getApiLevelFromTags(tags: ApiSupportLevelInfo): RecognizedApiTagSets {
-	const { releaseLevel: releaseTag, isLegacy } = tags;
+function getTagsFromApiLevel(level: ApiSupportLevelInfo): RecognizedApiTagSets {
+	const { releaseLevel: releaseTag, isLegacy } = level;
 	switch (releaseTag) {
 		case "public": {
 			return isLegacy ? "@legacy @public" : "@public";
@@ -138,19 +138,19 @@ function getApiLevelFromTags(tags: ApiSupportLevelInfo): RecognizedApiTagSets {
 }
 
 /**
- * Searches the given node's JSDocs for known release tags and returns the appropriate {@link RecognizedApiTagSets | API support level} (if any).
+ * Searches the given node's JSDocs for known release tags and returns the appropriate {@link RecognizedApiTagSets | API tags} (if any).
  */
-function getNodeApiLevel(node: Node): RecognizedApiTagSets | undefined {
+function getNodeApiTagSet(node: Node): RecognizedApiTagSets | undefined {
 	const supportInfo = getNodeSupportLevel(node);
 	if (supportInfo === undefined) {
 		return undefined;
 	}
 
 	try {
-		return getApiLevelFromTags(supportInfo);
+		return getTagsFromApiLevel(supportInfo);
 	} catch (error) {
 		throw new Error(
-			`Error getting API level for ${node.getSymbol()} at ${node
+			`Error getting API tags for ${node.getSymbol()} at ${node
 				.getSourceFile()
 				.getFilePath()}:${node.getStartLineNumber()}${(error as Error).message ? `: ${(error as Error).message}` : ""}`,
 		);
@@ -158,7 +158,7 @@ function getNodeApiLevel(node: Node): RecognizedApiTagSets | undefined {
 }
 
 /**
- * Given a source file, extracts all of the named exports and associated support levels.
+ * Given a source file, extracts all of the named exports and associated API support tags.
  * Named exports without a recognized tag are placed in unknown array.
  */
 export function getApiExports(
@@ -180,7 +180,7 @@ export function getApiExports(
 	// We can't (don't know how to) distinguish duplication in exports
 	// from a type and a value export. We expect however that those will
 	// share the same tag. Track and throw if there are different tags.
-	const foundNameLevels = new Map<string, RecognizedApiTagSets>();
+	const foundNameTags = new Map<string, RecognizedApiTagSets>();
 	for (const [name, exportedDecls] of exported.entries()) {
 		// Watch for the case where we have no export declarations. This can happen
 		// for re-exports of the form `export { something } from "somewhere"` where
@@ -196,20 +196,20 @@ export function getApiExports(
 		}
 
 		for (const exportedDecl of exportedDecls) {
-			const level = getNodeApiLevel(exportedDecl);
-			const existingLevel = foundNameLevels.get(name);
-			if (level === undefined) {
+			const tagSet = getNodeApiTagSet(exportedDecl);
+			const existingTagSet = foundNameTags.get(name);
+			if (tagSet === undefined) {
 				// Overloads might only have JSDocs for first of set; so ignore
 				// secondary exports without recognized tag.
-				if (existingLevel === undefined) {
+				if (existingTagSet === undefined) {
 					records.unknown.set(name, { exportedDecl });
 				}
-			} else if (existingLevel === undefined) {
-				records[level].push({ name, isTypeOnly: isTypeExport(exportedDecl) });
-				foundNameLevels.set(name, level);
-			} else if (level !== existingLevel) {
+			} else if (existingTagSet === undefined) {
+				records[tagSet].push({ name, isTypeOnly: isTypeExport(exportedDecl) });
+				foundNameTags.set(name, tagSet);
+			} else if (tagSet !== existingTagSet) {
 				throw new Error(
-					`${name} has been exported twice with different api level.\nFirst as ${existingLevel} and now as ${level} from ${exportedDecl
+					`${name} has been exported twice with different api tags.\nFirst as ${existingTagSet} and now as ${tagSet} from ${exportedDecl
 						.getSourceFile()
 						.getFilePath()}:${exportedDecl.getStartLineNumber()}.`,
 				);
@@ -246,11 +246,11 @@ export function getApiExports(
 				log.warning(
 					`namespace exports of the form 'export * as foo' are speculatively supported. See ${sourceFile.getFilePath()}:${namespaceDecl.getStartLineNumber()}:\n${namespaceDecl.getText()}`,
 				);
-				const namespaceLevel = getNodeApiLevel(exportDeclaration);
-				if (namespaceLevel === undefined) {
+				const namespaceTagSet = getNodeApiTagSet(exportDeclaration);
+				if (namespaceTagSet === undefined) {
 					unknownExported.exportDecl = exportDeclaration;
 				} else {
-					records[namespaceLevel].push({ name, isTypeOnly: exportDeclaration.isTypeOnly() });
+					records[namespaceTagSet].push({ name, isTypeOnly: exportDeclaration.isTypeOnly() });
 					records.unknown.delete(name);
 					if (records.unknown.size === 0) {
 						return records;
@@ -268,17 +268,17 @@ export function getApiExports(
 		//     /** @internal */
 		//     foo
 		//   }
-		// Note that per namespace level tags maybe different than the namespace. To avoid any
+		// Note that per namespace tags maybe different than the namespace. To avoid any
 		// accidental exposure only tag a namespace with the most limited tag present.
 		for (const exportSpecifier of exportDeclaration.getNamedExports()) {
 			const name = exportSpecifier.getName();
 			const unknownExported = records.unknown.get(name);
 			if (unknownExported !== undefined) {
-				const exportLevel = getNodeApiLevel(exportSpecifier);
-				if (exportLevel === undefined) {
+				const exportTagSet = getNodeApiTagSet(exportSpecifier);
+				if (exportTagSet === undefined) {
 					unknownExported.exportDecl = exportDeclaration;
 				} else {
-					records[exportLevel].push({
+					records[exportTagSet].push({
 						name,
 						isTypeOnly: exportDeclaration.isTypeOnly() || exportSpecifier.isTypeOnly(),
 					});

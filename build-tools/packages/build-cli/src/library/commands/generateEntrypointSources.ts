@@ -77,7 +77,7 @@ export async function generateEntrypointSources(
 ): Promise<void> {
 	const mainPath = path.resolve(mainEntrypoint);
 	// `outputs` file names are expected to composed of a set of tags.
-	const outputsByLevel = new Map<RecognizedApiTagSets, Set<string>>();
+	const outputsByTagSet = new Map<RecognizedApiTagSets, Set<string>>();
 	const tagSetsBySortedTagNames = new Map<string, RecognizedApiTagSets>([
 		["public", "@public"],
 		["beta", "@beta"],
@@ -94,13 +94,15 @@ export async function generateEntrypointSources(
 			throw new Error(`Cannot overwrite the main entrypoint: ${mainPath}`);
 		}
 		const tags = path.basename(file, path.extname(file)).split(".").sort().join(".");
-		const level = tagSetsBySortedTagNames.get(tags);
-		if (level === undefined) {
-			throw new Error(`Unrecognized API tag combination in entrypoint source: ${file}`);
+		const tagSet = tagSetsBySortedTagNames.get(tags);
+		if (tagSet === undefined) {
+			throw new Error(
+				`Unrecognized API tag combination "${tags}" for entrypoint source: ${file}`,
+			);
 		}
-		const paths = outputsByLevel.get(level) ?? new Set<string>();
+		const paths = outputsByTagSet.get(tagSet) ?? new Set<string>();
 		paths.add(file);
-		outputsByLevel.set(level, paths);
+		outputsByTagSet.set(tagSet, paths);
 	}
 	const project = new Project({
 		manipulationSettings: { indentationText: IndentationText.Tab },
@@ -185,7 +187,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 	] as const;
 	const saves: Promise<void>[] = [];
 	for (const tagSet of tagSets) {
-		// Build named exports for the current API level
+		// Build named exports for the current API tag set
 		const additions = [...exports[tagSet]]
 			.sort((a, b) => (a.name > b.name ? 1 : -1))
 			.map(
@@ -202,7 +204,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 
 		const isLegacyTagSet = tagSet.includes("@legacy");
 
-		// Accumulate exports for the current API level to all past levels
+		// Accumulate exports for the current API tag set to cummulative tag sets
 		// Legacy exports accumulate all additions
 		legacyExports.push(...additions);
 		// SemVer exports only accumulate non-legacy additions
@@ -210,9 +212,9 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			semVerExports.push(...additions);
 		}
 
-		// Emit source files for the current API level, if any
+		// Emit source files for the current API tag set, if any
 		const namedExports = isLegacyTagSet ? legacyExports : semVerExports;
-		for (const outFile of outputsByLevel.get(tagSet) ?? []) {
+		for (const outFile of outputsByTagSet.get(tagSet) ?? []) {
 			await mkdir(path.dirname(outFile), { recursive: true });
 			const sourceFile = project.createSourceFile(outFile, "", { overwrite: true });
 			let moduleSpecifier = path
@@ -237,7 +239,9 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 `,
 				});
 			} else if (namedExports.length === 0) {
-				log.warning(`No exports for ${outFile} using API level ${tagSet}`);
+				log.warning(
+					`No exports for ${outFile} using API tag(s) ${tagSet} (or more stable tag sets)`,
+				);
 				sourceFile.addStatements("export {};");
 			} else {
 				const exportDeclaration = sourceFile.addExportDeclaration({
