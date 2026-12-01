@@ -23,14 +23,14 @@ Validate that schema's compatibility commitments across releases with <ApiLink p
 The shared configuration should reflect the application's [rollout plan](./schema-evolution/index.mdx#staged-rollouts), including any staged-upgrade policy.
 The normal flow can then apply available upgrades without a separate opt-in condition around `upgradeSchema()`.
 
-For every view, subscribe to <ApiLink package="fluid-framework" api="TreeViewEvents.schemaChanged">`schemaChanged`</ApiLink>.
-Another client can upgrade the stored schema after the view is created, changing its compatibility.
-Invalidate application state that depends on the view, then rerun the upgrade and compatibility checks in [Path 2](#path-2-loading-an-existing-sharedtree) before using the view again.
+Another client can upgrade the stored schema while your view is open, so a view that was compatible can become incompatible.
+Subscribe to <ApiLink package="fluid-framework" api="TreeViewEvents.schemaChanged">`schemaChanged`</ApiLink> on each view so your application knows when to check again.
 
-This shared helper takes an application-provided `invalidate` callback.
-That callback should invalidate affected UI state and schedule reevaluation after the schema-change callback returns.
-Initialization and local upgrades also raise `schemaChanged`, so coalesce repeated invalidations rather than recursively upgrading inside the event handler.
-After reevaluation, refresh consumers of `view.root`; report any error through the application's error handling.
+The helper below subscribes an `invalidate` callback that you provide.
+When the event fires, invalidate any application state that depends on the view and schedule the [upgrade and compatibility checks](#path-2-loading-an-existing-sharedtree) to run after the callback returns.
+Initialization and local upgrades also raise the event, so if a check is already pending, let it handle the latest change.
+Wait until the checks pass before reading `view.root` again.
+If they fail, report the error instead.
 
 ```typescript
 function createView(tree: ITree, invalidate: () => void) {
@@ -50,11 +50,14 @@ Call the returned `dispose()` when the application no longer needs the view, inc
 The invalidation mechanism must also cancel or ignore pending reevaluation when the view is disposed.
 The two paths below use this helper; the UI-specific scheduling and error presentation are left to the application.
 
-:::note Nonstandard and experimental configurations
+:::note Feature flags and experimental builds
 
-Using different schemas for feature-flag combinations is not the recommended flow: it can produce incompatible documents that tests of a single configuration do not adequately cover.
-If a build departs from the shared, tested configuration, including an experimental build with an unstable schema, consider requiring explicit opt-in and, where appropriate, user consent before upgrading existing documents.
-Supporting those documents in future releases may require additional compatibility testing and handling.
+Prefer one shared schema. When you are ready to enable a staged upgrade, roll out an application version that enables it in the shared configuration. No feature flag is needed.
+Use [runtime control, such as a feature flag](./schema-evolution/feature-flag-schema-upgrades.mdx), when the same application version needs to enable the upgrade selectively, for example, for some documents but not others.
+
+If your flags select different schemas, test that documents created or upgraded under each supported configuration can be opened by the other configurations that need to read them.
+
+If an experimental build can upgrade a document so that the released application can no longer open it, consider asking users to opt in before upgrading their documents.
 
 :::
 
