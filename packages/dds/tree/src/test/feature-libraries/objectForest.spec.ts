@@ -16,7 +16,7 @@ import {
 	rootFieldKey,
 	TreeStoredSchemaRepository,
 } from "../../core/index.js";
-import { checkForestSchema, cursorForMapTreeNode } from "../../feature-libraries/index.js";
+import { cursorForMapTreeNode } from "../../feature-libraries/index.js";
 // Allow importing from this specific file which is being tested:
 /* eslint-disable-next-line import-x/no-internal-modules */
 import { buildForest } from "../../feature-libraries/object-forest/index.js";
@@ -38,8 +38,7 @@ describe("object-forest", () => {
 	// Currently many of its tests fail due to schema violations.
 	describe.skip("forest suite additional assertions", () => {
 		testForest({
-			factory: (schema) =>
-				buildForest(new Breakable("testForest"), schema, undefined, checkForestSchema),
+			factory: (schema) => buildForest(new Breakable("testForest"), schema, undefined, true),
 		});
 	});
 
@@ -84,7 +83,7 @@ describe("object-forest", () => {
 					// Required field, but not content: should error.
 					new TreeStoredSchemaRepository(toInitialSchema(SchemaFactory.string)),
 					undefined,
-					checkForestSchema,
+					true,
 				),
 			validateUsageError(/Tree does not conform to schema/),
 		);
@@ -96,7 +95,7 @@ describe("object-forest", () => {
 			// Field allowing nothing
 			new TreeStoredSchemaRepository(toInitialSchema(SchemaFactory.optional([]))),
 			undefined,
-			checkForestSchema,
+			true,
 		);
 		assert.throws(
 			() =>

@@ -147,7 +147,6 @@ import {
 	jsonableTreeFromCursor,
 	cursorForMapTreeNode,
 	type FullSchemaPolicy,
-	checkForestSchema,
 	type IncrementalEncodingPolicy,
 	defaultIncrementalEncodingPolicy,
 	FieldBatchDecodingContext,
@@ -1016,7 +1015,7 @@ export function buildTestForest(options: {
 		options.breaker ?? new Breakable("buildTestForest"),
 		options.schema,
 		undefined,
-		options.additionalAsserts ? checkForestSchema : undefined,
+		options.additionalAsserts,
 		options.roots,
 	);
 }

@@ -1,6 +1,6 @@
 # Client bundle size investigation
 
-The retained changes reduced **SharedTree by 14,946 parsed bytes and 4,602 gzip bytes**, comparing `bd9ed94824f` with `bee84d5dfce`.
+The experiments at `bee84d5dfce`, including the since-reverted forest split, reduced **SharedTree by 14,946 parsed bytes and 4,602 gzip bytes** relative to `bd9ed94824f`.
 Tagged usage errors accounted for 4,018 of the 4,602 gzip bytes.
 Across all 25 assets, the reduction was 72,233 parsed / 22,239 gzip bytes; these assets represent overlapping app scenarios, not a single download.
 See the [live CI comparison](https://github.com/microsoft/FluidFramework/pull/28809#issuecomment-7294013010) for per-asset sizes at the current PR head and base.
@@ -13,7 +13,6 @@ Each row compares a change against its own baseline; the combined result above w
 | Change | Measured impact | Why keep it |
 | --- | --- | --- |
 | Tag usage errors and prune dynamic message builders | SharedTree **-11,945 / -4,018**; all-alpha -21,869 / -7,073; all assets -53,679 / -17,798. ODSP driver grew by 140 / 59. | Largest SharedTree saving. Keep the error type and throw site; load explanations only when needed. See rollout costs below. |
-| Split whole-forest validation into an opt-in module | SharedTree -680 / -221; fluidFramework -680 / -216. | The expensive-debug forest still validates after edits, including on clones. The default forest no longer ships the method or its decorator. A bundle test guards that boundary. |
 | Erase internal `const enum` objects in Tree | SharedTree -555 / -172; fluidFramework -555 / -163. | References are already inlined, and none of the six runtime objects is exported from a supported entry point. No target change needed. |
 | Use native private methods in Tree | SharedTree: rebaser -1,341 / -139; uniform-chunk cursor -363 / -24. | Minifiers can shorten the names of class-local methods without mangling public properties. Tree already targets ES2022. |
 | Call browser encoding helpers without pulling in `IsoBuffer` | ODSP prefetch -919 / -280; all assets -1,725 / -680. | Consumers that need only string conversion no longer retain the buffer class. No measured asset grew. |
@@ -35,6 +34,7 @@ Keep potentially private dynamic detail out of telemetry.
 
 | Idea | Evidence and decision |
 | --- | --- |
+| Split whole-forest validation into an opt-in module | **Tried:** saved 680 / 221 bytes on SharedTree with the reference forest as default. Reverted rather than maintain a reference-forest refactor ahead of the planned switch to the chunked forest. Reassess reachability after that switch. |
 | Replace the internal codec's string-key record helper with TypeBox's public builder | **Tried:** `Type.Record(Type.String(), …)` added 35,296 / 9,170 bytes to SharedTree. Keep the helper. The source map, unlike the treemap estimate, showed no parser bytes in the baseline. Narrower imports were inspected, not tried: TypeBox does not export individual builder modules. |
 | Erase const enums workspace-wide | **Tried:** changing the five remaining packages that explicitly preserve const enums changed none of the 25 assets. Keep the setting specific to Tree. |
 | Convert cursor postcondition asserts to debug asserts | **Tried:** two checks saved only 56 / 12 bytes on SharedTree. Keep production detection of incorrect navigation before a subsequent edit. |
