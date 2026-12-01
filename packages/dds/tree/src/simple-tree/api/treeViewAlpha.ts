@@ -52,12 +52,12 @@ export type ViewExistingResult<TRoot extends ImplicitFieldSchema> =
 	| ViewExistingFailure;
 
 /**
- * {@link TreeViewAlpha.openExisting} result containing a view that can read and edit the existing tree.
+ * {@link (TreeViewAlpha:namespace).openExisting} result containing a view that can read and edit the existing tree.
  * @sealed @alpha
  */
 export interface ViewExistingSuccess<in out TRoot extends ImplicitFieldSchema> {
 	/**
-	 * Indicates that the {@link ViewExistingSuccess.view} was loaded successfully and is usable.
+	 * Indicates that the {@link (TreeViewAlpha:namespace).openExisting} result contains a view that was loaded successfully and is usable.
 	 */
 	readonly canView: true;
 
@@ -68,7 +68,7 @@ export interface ViewExistingSuccess<in out TRoot extends ImplicitFieldSchema> {
 }
 
 /**
- * {@link TreeViewAlpha.openExisting} result indicating that the tree cannot be opened with the client's view schema.
+ * {@link (TreeViewAlpha:namespace).openExisting} result indicating that the tree cannot be opened with the client's view schema.
  * @sealed @alpha
  */
 export interface ViewExistingFailure {
