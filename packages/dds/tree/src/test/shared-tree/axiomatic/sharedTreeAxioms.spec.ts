@@ -123,7 +123,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		}
 	});
 
-	it("rollback cancellation: A ○ A⁻¹ <=> ε", () => {
+	it("rollback composition cancellation: A ○ A⁻¹ <=> ε", () => {
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
 			const rollback = adapter.invert(edit, true);
@@ -133,6 +133,16 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 
 			// Verify A ○ A⁻¹ <=> ε
 			assertSharedTreeReplayEqual(parent, [composed], []);
+		}
+	});
+
+	it("rollback application: S $ A $ A⁻¹ <=> S", () => {
+		for (const history of historiesOfDepth(1)) {
+			const edit = history[0].change;
+			const rollback = adapter.invert(edit, true);
+
+			// Act and verify S $ A $ A⁻¹ <=> S
+			assertSharedTreeReplayEqual(parent, [edit, rollback], []);
 		}
 	});
 
