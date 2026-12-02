@@ -82,6 +82,8 @@ export {
 	FlexFieldKind,
 	type FullSchemaPolicy,
 	allowsRepoSuperset,
+	type StoredSchemaUpgradeIncompatibility,
+	type SchemaIncompatibilityLocation,
 	SchemaComparisonMode,
 	compareSchemaVersions,
 	SchemaVersionComparison,

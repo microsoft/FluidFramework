@@ -147,22 +147,22 @@ function getUnknownFieldSchemas(
 export const ViewSlot = anchorSlot<TreeContextAlpha>();
 
 function throwIfSchemaIsIncompatible(compatibility: SchemaCompatibilityStatusBeta): void {
-	if (compatibility.canView) {
+	if (compatibility.view.isCompatible) {
 		return;
 	}
 
 	const resolution = compatibility.canInitialize
 		? "The document is uninitialized; call TreeView.initialize() before reading or writing TreeView.root."
-		: compatibility.canUpgrade
+		: compatibility.upgrade.isCompatible
 			? "The stored schema can be upgraded; call TreeView.upgradeSchema() before reading or writing TreeView.root."
 			: "The schemas cannot be upgraded automatically. Use a compatible view schema or explicitly migrate the document schema and data.";
 	throw new UsageError(
 		`TreeView.root is unavailable because the view schema is incompatible with the stored schema. ${resolution}`,
 		tagSchemaArtifacts({
-			schemaIncompatibilityDetails:
-				compatibility.discrepancies === undefined
-					? undefined
-					: JSON.stringify(compatibility.discrepancies),
+			schemaViewIncompatibilityDetails: JSON.stringify(compatibility.view.incompatibilities),
+			schemaUpgradeIncompatibilityDetails: compatibility.upgrade.isCompatible
+				? undefined
+				: JSON.stringify(compatibility.upgrade.incompatibilities),
 		}),
 	);
 }
@@ -277,7 +277,7 @@ export class SchematizingSimpleTreeView<
 				: SchemaIdentityInternal.extract(configAlpha.schemaIdentity);
 		if (identity?.expectedHash !== undefined) {
 			const { expectedHash, schemaHasher: hasher } = identity;
-			assert(hasher !== undefined, "An expected schema hash requires a hasher.");
+			assert(hasher !== undefined, 0xde0 /* An expected schema hash requires a hasher. */);
 			const actualHash = hasher(toInitialSchema(configAlpha.schema, this.stagedUpgradePolicy));
 			if (actualHash !== expectedHash) {
 				const versionSuggestion =
@@ -293,15 +293,6 @@ export class SchematizingSimpleTreeView<
 
 		// Store viewSchema directly from the configuration (TreeViewConfigurationAlpha implements TreeSchema)
 		this.viewSchema = configAlpha;
-		// This must be initialized before `update` can be called.
-		this.currentCompatibility = {
-			canView: false,
-			canUpgrade: true,
-			isEquivalent: false,
-			canInitialize: true,
-			discrepancies: undefined,
-		};
-		this.currentEnabledUpgrades = new Map();
 		this.update();
 
 		this.unregisterCallbacks.add(
@@ -341,6 +332,9 @@ export class SchematizingSimpleTreeView<
 		};
 	}
 
+	// Opt out of `@breakingClass` during validation so the caller can retry on the same view.
+	// `runSchemaEdit` still breaks the checkout if initialization fails during the edit.
+	@throwIfBroken
 	public initialize(content: InsertableField<TRootSchema>): void {
 		this.ensureUndisposed();
 
@@ -355,44 +349,45 @@ export class SchematizingSimpleTreeView<
 			this.viewSchema.schemaVersion,
 		);
 		const schemaHash = this.computeSchemaHash(schema);
-		this.runSchemaEdit(() => {
-			// This has to be the contextless version, since when "initialize" is called (right after this),
-			// it will do a schema change which would dispose of the current context (see inside `update`).
-			// Thus using the current context (if any) would hydrate nodes then
-			// immediately dispose them instead of having them actually be useable after initialize.
-			// For this to work,
-			// the hydration must be deferred until after the content is inserted into the tree and the final schema change is done (for required roots),
-			// but before any user event could could run.
-			const mapTree = prepareForInsertionContextless(
-				content as InsertableContent | undefined,
-				this.rootFieldSchema,
-				{
-					schema,
-					policy: defaultSchemaPolicy,
-				},
-				this,
-				schema.rootFieldSchema,
-				(batches, doHydration) => {
-					assert(
-						this.pendingHydration === undefined,
-						0xc74 /* pendingHydration already set */,
-					);
-					this.pendingHydration = () => {
-						assert(
-							batches.length <= 1,
-							0xc75 /* initialize should at most one hydration batch */,
-						);
-						for (const batch of batches) {
-							doHydration(batch, {
-								parent: undefined,
-								parentField: rootFieldKey,
-								parentIndex: 0,
-							});
-						}
-					};
-				},
-			);
 
+		// Initial schema edits replace the context. Prepare content without it, and hydrate nodes
+		// only after the final schema is installed, before exposing the root to event listeners.
+		let hydrate: (() => void) | undefined;
+		const mapTree = prepareForInsertionContextless(
+			content as InsertableContent | undefined,
+			this.rootFieldSchema,
+			{
+				schema,
+				policy: defaultSchemaPolicy,
+			},
+			this,
+			schema.rootFieldSchema,
+			(batches, doHydration) => {
+				hydrate = () => {
+					assert(
+						batches.length <= 1,
+						0xc75 /* initialize should at most one hydration batch */,
+					);
+					for (const batch of batches) {
+						doHydration(batch, {
+							parent: undefined,
+							parentField: rootFieldKey,
+							parentIndex: 0,
+						});
+					}
+				};
+			},
+		);
+
+		// Reading initial content can run application getters. Recheck before entering the
+		// breaking edit scope in case the checkout observed an initialization during preparation.
+		if (!canInitialize(this.checkout)) {
+			throw new UsageError("Tree cannot be initialized more than once.");
+		}
+
+		this.runSchemaEdit(() => {
+			assert(this.pendingHydration === undefined, 0xc74 /* pendingHydration already set */);
+			this.pendingHydration = hydrate;
 			this.runTransaction(() => {
 				initialize(
 					this.checkout,
@@ -431,15 +426,23 @@ export class SchematizingSimpleTreeView<
 		if (!isSchemaUpgradeAllowed(this.viewSchema, storedSchema, newSchema)) {
 			throw new UsageError(
 				"Existing stored schema cannot be upgraded to the requested schema (see TreeView.compatibility.canUpgrade).",
+				tagSchemaArtifacts({
+					schemaUpgradeIncompatibilityDetails: JSON.stringify(
+						this.compatibility.upgrade.isCompatible
+							? undefined
+							: this.compatibility.upgrade.incompatibilities,
+					),
+				}),
 			);
 		}
+		// Skip an equivalent upgrade only if the current view is already usable.
 		if (
+			this.compatibility.canView &&
 			isAdditiveSchemaUpgrade &&
 			allowsRepoSuperset(defaultSchemaPolicy, newSchema, storedSchema) &&
 			compareSchemaVersions(storedSchema.schemaVersion, newSchema.schemaVersion) ===
 				SchemaVersionComparison.Equal
 		) {
-			// No-op
 			return;
 		}
 
@@ -552,7 +555,7 @@ export class SchematizingSimpleTreeView<
 	 * If implicit initialization (or some other edit) is desired, it should be done outside of this method.
 	 */
 	private update(): void {
-		this.disposeFlexView();
+		this.#disposeFlexView();
 
 		this.currentUnknownFieldSchemas = undefined;
 		const compatibility = this.computeCompatibility();
@@ -561,7 +564,7 @@ export class SchematizingSimpleTreeView<
 		const anchors = this.checkout.forest.anchors;
 		const slots = anchors.slots;
 
-		if (compatibility.canView) {
+		if (compatibility.view.isCompatible) {
 			this.flexTreeContext = new Context(
 				defaultSchemaPolicy,
 				this.checkout,
@@ -648,7 +651,7 @@ export class SchematizingSimpleTreeView<
 		this.events.emit("rootChanged");
 	}
 
-	private disposeFlexView(): void {
+	#disposeFlexView(): void {
 		const anchors = this.checkout.forest.anchors;
 		if (this.flexTreeContext !== undefined) {
 			// Cleanup any TreeNodes cached in the AnchorSet when disposing the flex-tree which they wrap.
@@ -682,10 +685,23 @@ export class SchematizingSimpleTreeView<
 		return this.currentCompatibility;
 	}
 
-	public dispose(): void {
+	// Use an instance field so `@breakingClass` does not reject cleanup after a failed initialization or upgrade.
+	public readonly dispose = (): void => {
+		if (!this.disposed && this.breaker.isBroken) {
+			this.#dispose();
+		} else {
+			// Preserve the normal breaker checks, including marking a healthy checkout broken if cleanup fails.
+			this.breaker.run(() => this.#dispose());
+		}
+	};
+
+	#dispose(): void {
+		if (this.disposed) {
+			return;
+		}
 		this.disposed = true;
 		this.checkout.disposeLocations();
-		this.disposeFlexView();
+		this.#disposeFlexView();
 		for (const unregister of this.unregisterCallbacks) {
 			unregister();
 		}
