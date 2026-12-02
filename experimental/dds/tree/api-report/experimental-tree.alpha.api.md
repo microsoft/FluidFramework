@@ -209,6 +209,9 @@ export interface ConstraintInternal_0_0_2 {
 }
 
 // @alpha
+export function createSharedTree(runtime: IFluidDataStoreRuntime, id?: string): ISharedTree;
+
+// @alpha
 export type Definition = UuidString & {
     readonly Definition: 'c0ef9488-2a78-482d-aeed-37fba996354c';
 };
@@ -426,13 +429,16 @@ export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdCon
     applyEditInternal(editOrChanges: Edit<ChangeInternal> | readonly ChangeInternal[]): Edit<ChangeInternal>;
     attributeNodeId(id: NodeId): AttributionId;
     readonly attributionId: AttributionId;
+    readonly connected: boolean;
     readonly currentView: RevisionView;
     readonly edits: OrderedEditSet<InternalizedChange>;
     equals(sharedTree: ISharedTree): boolean;
     getRuntime(): IFluidDataStoreRuntime;
     getWriteFormat(): WriteFormat;
     readonly handle: IFluidHandle<ISharedTree>;
+    initializeLocal(): void;
     internalizeChange(change: Change): ChangeInternal;
+    load(services: IChannelServices): Promise<void>;
     loadSerializedSummary(blobData: string): ITelemetryBaseProperties;
     loadSummary(summary: SharedTreeSummaryBase): void;
     readonly logger: ITelemetryLoggerExt;
