@@ -360,6 +360,23 @@ describe("OdspDocumentDeltaConnection tests", () => {
 			});
 		}
 
+		it("does not mark disposal with a plain error as a clean close", async () => {
+			const connection = await createConnection();
+			const { promise } = startFlush(connection);
+			const error = new Error("Client closing delta connection");
+			const rejected = assert.rejects(promise, (cause: unknown) => {
+				assert(isFluidError(cause));
+				assert.equal(cause.message, error.message);
+				assert.equal(cause.errorType, DriverErrorTypes.genericNetworkError);
+				const { canRetry, isCleanDeltaConnectionDisposal } = cause.getTelemetryProperties();
+				assert.equal(canRetry, false);
+				assert.equal(isCleanDeltaConnectionDisposal, undefined);
+				return true;
+			});
+			connection.dispose(error);
+			await promptly(rejected);
+		});
+
 		it("preserves a successful flush result after repeated disposal and late responses", async () => {
 			const connection = await createConnection();
 			assert(socket !== undefined);

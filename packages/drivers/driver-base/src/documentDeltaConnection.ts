@@ -420,27 +420,27 @@ export class DocumentDeltaConnection
 				...this.getConnectionDetailsProps(),
 			}),
 		});
-		if (isFluidError(error)) {
-			const fluidError = normalizeError(error, {
+		let disconnectError: IAnyDriverError;
+		if (error === undefined) {
+			disconnectError = createGenericNetworkError(
+				DocumentDeltaConnection.errorMessageForClientDisposeWithoutError,
+				{ canRetry: true },
+				{ driverVersion, isCleanDeltaConnectionDisposal: true },
+			);
+		} else if (isFluidError(error)) {
+			disconnectError = normalizeError(error, {
 				props: { driverVersion },
 			}) as IFluidErrorBase & {
 				canRetry: boolean;
 			};
-			this.disconnect(fluidError);
 		} else {
-			this.disconnect(
-				createGenericNetworkError(
-					// pre-0.58 error message: clientClosingConnection
-					error?.message ?? DocumentDeltaConnection.errorMessageForClientDisposeWithoutError,
-					{ canRetry: error === undefined },
-					// Mark disposal without an originating error so interrupted operations can identify a clean close.
-					{
-						driverVersion,
-						...(error === undefined ? { isCleanDeltaConnectionDisposal: true } : {}),
-					},
-				),
+			disconnectError = createGenericNetworkError(
+				error.message,
+				{ canRetry: false },
+				{ driverVersion },
 			);
 		}
+		this.disconnect(disconnectError);
 	}
 
 	protected readonly disconnect = (err: IAnyDriverError): void => {
