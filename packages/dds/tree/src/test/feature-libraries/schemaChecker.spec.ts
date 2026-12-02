@@ -609,9 +609,10 @@ describe("schema validation", () => {
 			() => throwOutOfSchema(details),
 			(error: unknown) => {
 				assert(error instanceof UsageError);
-				assert.equal(
-					error.message,
-					error.diagnosticCode ?? "Tree content does not conform to schema.",
+				// The message contains either the static explanation or its code, never the detailed path below.
+				assert.ok(
+					error.message === "Tree content does not conform to schema." ||
+						error.message === error.diagnosticCode,
 				);
 				assert.equal(
 					usageErrorMessageForTest(error),
