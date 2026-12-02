@@ -451,9 +451,12 @@ export * from "../index.js";
 export namespace TypeOnlyNamespace { export interface Shape {} }`;
 	const valueReexport = 'export * from "./values.js";';
 	for (const [exportKind, mainSource] of [
-		["type-only", typeOnlyReexport],
-		["value-only", valueReexport],
-		["mixed", `${typeOnlyReexport}\n${valueReexport}`],
+		["type-only", `${typeOnlyReexport}\nexport type { default } from "./types.js";`],
+		["value-only", `${valueReexport}\nexport { default } from "./values.js";`],
+		[
+			"mixed",
+			`${typeOnlyReexport}\n${valueReexport}\nexport type { default } from "./types.js";`,
+		],
 	] as const) {
 		for (const verbatimModuleSyntax of [false, true]) {
 			const expectation =
@@ -469,11 +472,11 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 				const tsconfigPath = path.join(directory, "tsconfig.json");
 				await writeFile(
 					path.join(directory, "source/types.ts"),
-					"/** @public */\nexport class TypeOnlyClass {}\n/** @legacy @beta */\nexport class LegacyTypeOnlyClass {}\n",
+					"/** @public */\nexport class TypeOnlyClass {}\n/** @public */\nexport default class DefaultClass {}\n/** @legacy @beta */\nexport class LegacyTypeOnlyClass {}\n",
 				);
 				await writeFile(
 					path.join(directory, "source/values.ts"),
-					"/** @public */\nexport class ValueClass {}\n/** @legacy @beta */\nexport class LegacyValueClass {}\n",
+					"/** @public */\nexport class ValueClass {}\n/** @public */\nexport default class DefaultClass {}\n/** @legacy @beta */\nexport class LegacyValueClass {}\n",
 				);
 				await writeFile(main, mainSource);
 				await writeFile(
@@ -509,7 +512,7 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 							: "type TypeOnlyClass, type TypeOnlyNamespace, type LegacyTypeOnlyClass, ValueClass, LegacyValueClass";
 				await writeFile(
 					path.join(directory, "source/consumer.ts"),
-					`export { ${consumerExports} } from "./entrypoints/internal.js";\n`,
+					`export { ${exportKind === "value-only" ? "" : "type "}default, ${consumerExports} } from "./entrypoints/internal.js";\n`,
 				);
 
 				const project = new Project({ tsConfigFilePath: tsconfigPath });
@@ -518,20 +521,24 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 						? [
 								["TypeOnlyClass", false],
 								["TypeOnlyNamespace", false],
+								["default", false],
 							]
 						: exportKind === "value-only"
-							? [["ValueClass", false]]
+							? [
+									["ValueClass", false],
+									["default", false],
+								]
 							: [
 									["TypeOnlyClass", true],
 									["TypeOnlyNamespace", true],
 									["ValueClass", false],
+									["default", true],
 								];
 				for (const entrypoint of entrypoints) {
 					const sourceFile = project.getSourceFileOrThrow(
 						path.join(directory, `source/entrypoints/${entrypoint}.ts`),
 					);
 					const declarations = sourceFile.getExportDeclarations();
-					assert.equal(declarations.length, 1, entrypoint);
 					const [declaration] = declarations;
 					assert(declaration !== undefined);
 					assert.equal(declaration.getModuleSpecifierValue(), "../index.js", entrypoint);
@@ -540,12 +547,24 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 						entrypoint === "internal" &&
 						(exportKind !== "mixed" || verbatimModuleSyntax !== true)
 					) {
+						assert.equal(declarations.length, 2, entrypoint);
 						assert.equal(
 							declaration.getText(),
 							`export ${exportKind === "type-only" ? "type " : ""}* from "../index.js";`,
 							entrypoint,
 						);
+						const defaultDeclaration = declarations[1];
+						assert(defaultDeclaration !== undefined);
+						assert.equal(defaultDeclaration.getModuleSpecifierValue(), "../index.js");
+						assert.equal(defaultDeclaration.isTypeOnly(), exportKind !== "value-only");
+						assert.deepEqual(
+							defaultDeclaration
+								.getNamedExports()
+								.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
+							[["default", false]],
+						);
 					} else {
+						assert.equal(declarations.length, 1, entrypoint);
 						assert.deepEqual(
 							declaration
 								.getNamedExports()

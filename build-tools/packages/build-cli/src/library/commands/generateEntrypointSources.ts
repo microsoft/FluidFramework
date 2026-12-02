@@ -234,6 +234,15 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 					moduleSpecifier,
 					leadingTrivia,
 				});
+				// Star exports omit default, so re-export it explicitly when present.
+				const defaultExport = setExports.find((entry) => entry.name === "default");
+				if (defaultExport !== undefined) {
+					sourceFile.addExportDeclaration({
+						isTypeOnly: defaultExport.isTypeOnly,
+						moduleSpecifier,
+						namedExports: ["default"],
+					});
+				}
 			} else if (namedExports.length === 0) {
 				log.warning(
 					`No exports for ${outFile} using API tag(s) ${tagSet} (or more stable tag sets)`,
