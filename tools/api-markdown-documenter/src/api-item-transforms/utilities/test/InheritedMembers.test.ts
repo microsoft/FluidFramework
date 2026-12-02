@@ -32,7 +32,7 @@ import {
 	type ApiItemTransformationConfiguration,
 	getApiItemTransformationConfigurationWithDefaults,
 } from "../../index.js";
-import { getInheritedMembers } from "../InheritedMembers.js";
+import { getInheritedMembers, getOverriddenMember } from "../InheritedMembers.js";
 
 const packageName = "test-api";
 
@@ -52,30 +52,131 @@ function createReference(
 }
 
 describe("InheritedMembers", () => {
-	describe("getInheritedMembers", () => {
-		let apiModel: ApiModel;
-		let entry: ApiEntryPoint;
-		let config: ApiItemTransformationConfiguration;
-		let warnings: string[];
+	let apiModel: ApiModel;
+	let entry: ApiEntryPoint;
+	let config: ApiItemTransformationConfiguration;
+	let warnings: string[];
 
-		// Use a fresh configuration per test: the resolver caches completed traversals and reported
-		// cycles by configuration. Calls within one test can then exercise that cache deliberately.
-		beforeEach(() => {
-			apiModel = new ApiModel();
-			const testPackage = createPackage(packageName);
-			apiModel.addMember(testPackage);
-			[entry] = testPackage.entryPoints;
-			warnings = [];
-			config = getApiItemTransformationConfigurationWithDefaults({
-				apiModel,
-				includeInheritedMembers: true,
-				logger: {
-					...defaultConsoleLogger,
-					warning: (message) => warnings.push(String(message)),
-				},
-			});
+	// Use a fresh configuration per test: the resolver caches completed traversals and reported
+	// cycles by configuration. Calls within one test can then exercise that cache deliberately.
+	beforeEach(() => {
+		apiModel = new ApiModel();
+		const testPackage = createPackage(packageName);
+		apiModel.addMember(testPackage);
+		[entry] = testPackage.entryPoints;
+		warnings = [];
+		config = getApiItemTransformationConfigurationWithDefaults({
+			apiModel,
+			includeInheritedMembers: true,
+			logger: {
+				...defaultConsoleLogger,
+				warning: (message) => warnings.push(String(message)),
+			},
+		});
+	});
+
+	describe("getOverriddenMember", () => {
+		it("links both paths through a diamond to the same declaration", () => {
+			const original = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(createInterface("Root", { members: [original] }));
+			for (const name of ["Left", "Right"]) {
+				entry.addMember(createInterface(name, { bases: [createReference("Root")] }));
+			}
+			entry.addMember(
+				createInterface("Leaf", {
+					bases: [createReference("Left"), createReference("Right")],
+					members: [override],
+				}),
+			);
+			expect(getOverriddenMember(override, config)).to.equal(original);
 		});
 
+		it("links only the nearer redeclaration even if another path reaches the original", () => {
+			const nearer = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(createInterface("Root", { members: [createProperty("value")] }));
+			entry.addMember(
+				createInterface("Refined", { bases: [createReference("Root")], members: [nearer] }),
+			);
+			entry.addMember(
+				createInterface("Leaf", {
+					bases: [createReference("Root"), createReference("Refined")],
+					members: [override],
+				}),
+			);
+			expect(getOverriddenMember(override, config)).to.equal(nearer);
+		});
+
+		it("does not bypass an excluded intermediate override", () => {
+			const hidden = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(createInterface("Root", { members: [createProperty("value")] }));
+			entry.addMember(
+				createInterface("Middle", { bases: [createReference("Root")], members: [hidden] }),
+			);
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Middle")], members: [override] }),
+			);
+			expect(getOverriddenMember(override, { ...config, exclude: (item) => item === hidden }))
+				.to.be.undefined;
+		});
+
+		it("does not guess between independent base declarations", () => {
+			const override = createProperty("value");
+			for (const name of ["Left", "Right"]) {
+				entry.addMember(createInterface(name, { members: [createProperty("value")] }));
+			}
+			entry.addMember(
+				createInterface("Leaf", {
+					bases: [createReference("Left"), createReference("Right")],
+					members: [override],
+				}),
+			);
+			expect(getOverriddenMember(override, config)).to.be.undefined;
+		});
+
+		it("does not pair overloads by index even if only one base overload is published", () => {
+			const hidden = createMethod("read", { overloadIndex: 2 });
+			const override = createMethod("read");
+			entry.addMember(createInterface("Base", { members: [createMethod("read"), hidden] }));
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Base")], members: [override] }),
+			);
+			expect(getOverriddenMember(override, { ...config, exclude: (item) => item === hidden }))
+				.to.be.undefined;
+		});
+
+		it("does not claim a unique target when another base could not be resolved", () => {
+			const override = createProperty("value");
+			entry.addMember(createInterface("Known", { members: [createProperty("value")] }));
+			entry.addMember(
+				createInterface("Middle", {
+					bases: [createReference("Known"), createReference("Missing")],
+				}),
+			);
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Middle")], members: [override] }),
+			);
+			expect(getOverriddenMember(override, config)).to.be.undefined;
+		});
+
+		it("links a direct base declaration even if that base has an unresolved ancestor", () => {
+			const nearer = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(
+				createInterface("Middle", { bases: [createReference("Missing")], members: [nearer] }),
+			);
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Middle")], members: [override] }),
+			);
+
+			// Whatever Missing declares, it cannot change the fact that Leaf replaces Middle.value.
+			expect(getOverriddenMember(override, config)).to.equal(nearer);
+		});
+	});
+
+	describe("getInheritedMembers", () => {
 		it("returns no inherited declarations for a type without bases", () => {
 			const item = createInterface("Root", { members: [createProperty("own")] });
 			entry.addMember(item);
@@ -254,6 +355,8 @@ describe("InheritedMembers", () => {
 				}
 
 				// Middle hides only Base's static. Leaf then hides only the instance; Last sees both nearest declarations.
+				expect(getOverriddenMember(override, config)).to.equal(original);
+				expect(getOverriddenMember(localInstance, config)).to.equal(instance);
 				expect([...getInheritedMembers(middle, config).keys()]).to.have.members([instance]);
 				expect([...getInheritedMembers(leaf, config).keys()]).to.have.members([override]);
 				expect([...getInheritedMembers(last, config).keys()]).to.have.members([
