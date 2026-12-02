@@ -11,12 +11,12 @@ import {
 	type IConsensusOrderedCollection,
 } from "@fluidframework/ordered-collection/legacy";
 
-// @ts-expect-error The ordered implementation class is not a supported export.
-export type { ConsensusOrderedCollection } from "@fluidframework/ordered-collection/legacy";
-// @ts-expect-error The queue implementation class is not a supported export.
-export type { ConsensusQueueClass } from "@fluidframework/ordered-collection/legacy";
-
 import { ConsensusQueueFactory } from "../../consensusOrderedCollectionFactory.js";
+
+// @ts-expect-error Do not expose the base implementation class to consumers. Use the interface instead.
+export type { ConsensusOrderedCollection } from "@fluidframework/ordered-collection/legacy";
+// @ts-expect-error Do not expose the queue implementation class to consumers. Use the interface and creation APIs instead.
+export type { ConsensusQueueClass } from "@fluidframework/ordered-collection/legacy";
 
 declare function use(value: unknown): void;
 

@@ -40,9 +40,7 @@ Read the **@fluidframework/ordered-collection** API documentation at <https://fl
 
 ## Creation and instance types
 
-Use `ConsensusQueue.create(runtime)` to create a queue. Use `ConsensusQueue.getFactory()` to register its factory. For instance annotations, the `ConsensusQueue<T>` type is an alias for `IConsensusOrderedCollection<T>`.
-
-The package no longer exports `ConsensusQueueClass` or `ConsensusOrderedCollection`, so direct construction and inheritance from these implementation classes are no longer supported. The existing collection deprecation still applies.
+Use `ConsensusQueue.create(runtime)` to create a queue. Use `ConsensusQueue.getFactory()` to register its factory. For instance annotations, use `IConsensusOrderedCollection<T>`.
 
 ```typescript
 import {
@@ -50,7 +48,7 @@ import {
 	type IConsensusOrderedCollection,
 } from "@fluidframework/ordered-collection/legacy";
 
-const queue: IConsensusOrderedCollection = ConsensusQueue.create(runtime);
+const queue: IConsensusOrderedCollection<string> = ConsensusQueue.create(runtime);
 ```
 
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
