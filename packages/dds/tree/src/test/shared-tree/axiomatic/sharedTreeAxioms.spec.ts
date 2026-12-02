@@ -3,24 +3,13 @@
  * Licensed under the MIT License.
  */
 
-import { strict as assert } from "node:assert";
-
 import { currentVersion } from "../../../codec/index.js";
-import {
-	CommitKind,
-	tagChange,
-	type ChangeEncodingContext,
-	type TaggedChange,
-} from "../../../core/index.js";
+import { CommitKind, tagChange, type ChangeEncodingContext } from "../../../core/index.js";
 import {
 	fieldBatchCodecBuilder,
 	ModularChangeFormatVersion,
 } from "../../../feature-libraries/index.js";
-import {
-	ForestTypeOptimized,
-	type SharedTreeChange,
-	type TreeCheckout,
-} from "../../../shared-tree/index.js";
+import { ForestTypeOptimized, type TreeCheckout } from "../../../shared-tree/index.js";
 import {
 	SharedTreeChangeFamily,
 	// eslint-disable-next-line import-x/no-internal-modules -- Exercise the production change family directly.
@@ -33,7 +22,7 @@ import {
 	testRevisionTagCodec,
 } from "../../utils.js";
 
-import { generateSharedTreeHistories, type SharedTreeHistory } from "./historyGeneration.js";
+import { generateSharedTreeHistories } from "./historyGeneration.js";
 import { createMultiFieldFixture, operationGenerator } from "./multiFieldFixture.js";
 import { SharedTreeAxiomAdapter, assertSharedTreeReplayEqual } from "./sharedTreeAxioms.js";
 import type { SessionId } from "@fluidframework/id-compressor";
@@ -47,10 +36,6 @@ function createFamily(): SharedTreeChangeFamily {
 		undefined,
 		testIdCompressor,
 	);
-}
-
-function changes(history: SharedTreeHistory): TaggedChange<SharedTreeChange>[] {
-	return history.map((entry) => entry.change);
 }
 
 describe("SharedTree axioms: bounded multi-field histories", () => {
@@ -74,7 +59,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		let scenarioNumber = 0;
 		const empty = adapter.empty();
 		for (const history of historiesOfDepth(1)) {
-			const edit = history[0].change;
+			const edit = history[0];
 			const metadata = defaultRevisionMetadataFromChanges([empty, edit]);
 
 			// Act: ε ↷ A
@@ -90,7 +75,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		let scenarioNumber = 0;
 		const empty = adapter.empty();
 		for (const history of historiesOfDepth(1)) {
-			const edit = history[0].change;
+			const edit = history[0];
 			const metadata = defaultRevisionMetadataFromChanges([empty, edit]);
 
 			// Act: A ↷ ε
@@ -106,7 +91,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		let scenarioNumber = 0;
 		const empty = adapter.empty();
 		for (const history of historiesOfDepth(1)) {
-			const edit = history[0].change;
+			const edit = history[0];
 
 			// Act: ε ○ A
 			const emptyThenEdit = adapter.compose([empty, edit], edit.revision);
@@ -125,7 +110,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 
 	it("rollback composition cancellation: A ○ A⁻¹ <=> ε", () => {
 		for (const history of historiesOfDepth(1)) {
-			const edit = history[0].change;
+			const edit = history[0];
 			const rollback = adapter.invert(edit, true);
 
 			// Act A ○ A⁻¹
@@ -138,7 +123,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 
 	it("rollback application: S $ A $ A⁻¹ <=> S", () => {
 		for (const history of historiesOfDepth(1)) {
-			const edit = history[0].change;
+			const edit = history[0];
 			const rollback = adapter.invert(edit, true);
 
 			// Act and verify S $ A $ A⁻¹ <=> S
@@ -148,14 +133,12 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 
 	it("rebase over rollback: (B ↷ A⁻¹) ↷ A <=> B", () => {
 		let scenarioNumber = 0;
-		for (const [editA] of historiesOfDepth(1)) {
-			const { change: changeA } = editA;
+		for (const [changeA] of historiesOfDepth(1)) {
 			const fork = parent.fork();
 			fork.mainBranch.apply(changeA, CommitKind.Default, undefined);
 
 			const rollback = adapter.invert(changeA, true);
-			for (const [editB] of historiesOfDepth(1, fork)) {
-				const { change: changeB } = editB;
+			for (const [changeB] of historiesOfDepth(1, fork)) {
 				const metadata = defaultRevisionMetadataFromChanges([changeA, changeB]);
 
 				// Act: (B ↷ A⁻¹) ↷ A
@@ -173,8 +156,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 	it("composition application: S $ (A ○ B) <=> S $ A $ B", function () {
 		this.timeout(10_000);
 		let scenarioNumber = 0;
-		for (const history of historiesOfDepth(2)) {
-			const edits = changes(history);
+		for (const edits of historiesOfDepth(2)) {
 			const composed = adapter.compose(edits);
 
 			// Act & verify: S $ (A ○ B) <=> S $ A $ B
@@ -187,9 +169,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		this.timeout(10_000);
 		let scenarioNumber = 0;
 		const tag = mintRevisionTag();
-		for (const history of historiesOfDepth(3)) {
-			const [a, b, c] = changes(history);
-
+		for (const [a, b, c] of historiesOfDepth(3)) {
 			// Act: (A ○ B) ○ C and A ○ (B ○ C)
 			const ab = adapter.compose([a, b], tag);
 			const left = adapter.compose([ab, c], tag);
@@ -207,13 +187,11 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const trunkHistories = [...historiesOfDepth(2)];
 		const branchHistories = [...historiesOfDepth(1)];
 		let scenarioNumber = 1;
-		for (const trunkHistory of trunkHistories) {
-			const trunkEdits = changes(trunkHistory);
+		for (const trunkEdits of trunkHistories) {
 			const composed = adapter.compose(trunkEdits);
 			const fork = parent.fork();
 			fork.mainBranch.apply(composed, CommitKind.Default, undefined);
-			for (const branchHistory of branchHistories) {
-				const branchEdit = changes(branchHistory)[0];
+			for (const [branchEdit] of branchHistories) {
 				const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
 
 				// Act: B1 ↷ (T1 ○ T2)
@@ -233,12 +211,10 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const trunkHistories = [...historiesOfDepth(1)];
 		const branchHistories = [...historiesOfDepth(2)];
 		let scenarioNumber = 1;
-		for (const trunkHistory of trunkHistories) {
-			const [trunkEdit] = changes(trunkHistory);
+		for (const [trunkEdit] of trunkHistories) {
 			const fork = parent.fork();
 			fork.mainBranch.apply(trunkEdit, CommitKind.Default, undefined);
-			for (const branchHistory of branchHistories) {
-				const branchEdits = changes(branchHistory);
+			for (const branchEdits of branchHistories) {
 				const metadata = defaultRevisionMetadataFromChanges([trunkEdit, ...branchEdits]);
 
 				// Act: (B1 ○ B2) ↷ T
@@ -265,8 +241,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const codecs = formats.map((format) => adapter.family.codecs.resolve(format));
 		const sessionId = "session1" as SessionId;
 		let scenarioNumber = 0;
-		for (const history of historiesOfDepth(1)) {
-			const [original] = changes(history);
+		for (const [original] of historiesOfDepth(1)) {
 			for (const codec of codecs) {
 				const context: ChangeEncodingContext = {
 					originatorId: sessionId,
@@ -294,13 +269,12 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const sessionId = "session1" as SessionId;
 		const baseHistories = [...historiesOfDepth(1)];
 		let scenarioNumber = 0;
-		for (const history of historiesOfDepth(1)) {
-			const [original] = changes(history);
+		for (const [original] of historiesOfDepth(1)) {
 			for (const [baseChange] of baseHistories) {
-				const metadata = defaultRevisionMetadataFromChanges([baseChange.change, original]);
-				const rebased = adapter.rebase(original, baseChange.change, metadata);
+				const metadata = defaultRevisionMetadataFromChanges([baseChange, original]);
+				const rebased = adapter.rebase(original, baseChange, metadata);
 				const fork = parent.fork();
-				fork.mainBranch.apply(baseChange.change, CommitKind.Default, undefined);
+				fork.mainBranch.apply(baseChange, CommitKind.Default, undefined);
 				for (const codec of codecs) {
 					const context: ChangeEncodingContext = {
 						originatorId: sessionId,

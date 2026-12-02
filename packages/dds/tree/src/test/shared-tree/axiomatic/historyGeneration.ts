@@ -17,9 +17,8 @@ import type { OperationGeneratorConfig } from "./multiFieldFixture.js";
 /**
  * A complete committed change and the description of the operation that authored it.
  */
-export interface NamedSharedTreeChange {
+export interface NamedSharedTreeChange extends TaggedChange<SharedTreeChange> {
 	readonly description: string;
-	readonly change: TaggedChange<SharedTreeChange>;
 }
 
 /**
@@ -67,7 +66,7 @@ export function* generateSharedTreeHistories(
 		)) {
 			yield* visit(candidate.checkout, [
 				...history,
-				{ description: candidate.description, change: candidate.change },
+				{ ...candidate.change, description: candidate.description },
 			]);
 		}
 	}
