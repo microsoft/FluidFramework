@@ -61,7 +61,10 @@ export class ConsensusQueueFactory<T>
 }
 
 /**
- * {@inheritDoc IConsensusOrderedCollection}
+ * Entrypoint for {@link IConsensusOrderedCollection} creation.
+ *
+ * @remarks
+ * The created collection acquires items in first-in, first-out order.
  * @legacy @beta
  */
 export const ConsensusQueue =
@@ -81,7 +84,7 @@ export const ConsensusQueue =
 // }
 
 /**
- * {@inheritDoc IConsensusOrderedCollection}
+ * Compatibility alias for {@link IConsensusOrderedCollection}.
  * @deprecated Use {@link IConsensusOrderedCollection} for typing instead. This type alias will be removed in a future release.
  * @legacy @beta
  */
