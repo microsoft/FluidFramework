@@ -44,8 +44,9 @@ export class SharedTreeAxiomAdapter {
 
 	public compose(
 		changes: readonly TaggedChange<SharedTreeChange>[],
+		tag: RevisionTag = this.mintRevision(),
 	): TaggedChange<SharedTreeChange> {
-		return makeAnonChange(this.family.compose([...changes]));
+		return tagChange(this.family.compose([...changes]), tag);
 	}
 
 	public invert(
@@ -165,7 +166,6 @@ export function assertSharedTreeReplayEqual(
 	initial: TreeCheckout,
 	left: readonly TaggedChange<SharedTreeChange>[],
 	right: readonly TaggedChange<SharedTreeChange>[],
-	applicationRevision: RevisionTag,
 ): void {
 	const leftCheckout = initial.fork();
 	const rightCheckout = initial.fork();
@@ -176,13 +176,7 @@ export function assertSharedTreeReplayEqual(
 		] as const) {
 			assert(path.filter((change) => change.revision === undefined).length <= 1);
 			for (const change of path) {
-				checkout.mainBranch.apply(
-					change.revision === undefined
-						? tagChange(change.change, applicationRevision)
-						: change,
-					CommitKind.Default,
-					undefined,
-				);
+				checkout.mainBranch.apply(change, CommitKind.Default, undefined);
 			}
 		}
 		validateViewConsistency(leftCheckout, rightCheckout);

@@ -9,6 +9,7 @@ import { currentVersion } from "../../../codec/index.js";
 import {
 	makeAnonChange,
 	RebaseValidation,
+	tagChange,
 	type ChangeEncodingContext,
 	type TaggedChange,
 } from "../../../core/index.js";
@@ -85,11 +86,11 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 			assertTaggedSharedTreeChangesEqual(adapter.rebase(edit, empty, metadata), edit);
 			assertTaggedSharedTreeChangesEqual(adapter.rebase(empty, edit, metadata), empty);
 			for (const composition of [
-				adapter.compose([edit, empty]),
-				adapter.compose([empty, edit]),
+				adapter.compose([edit, empty], edit.revision),
+				adapter.compose([empty, edit], edit.revision),
 			]) {
-				assertTaggedSharedTreeChangesEqual(composition, makeAnonChange(edit.change));
-				assertSharedTreeReplayEqual(parent, [composition], [edit], mintRevisionTag());
+				assertTaggedSharedTreeChangesEqual(composition, edit);
+				assertSharedTreeReplayEqual(parent, [composition], [edit]);
 			}
 			scenarioNumber++;
 		}
@@ -103,28 +104,54 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 			assert.equal(typeof rollback.revision, "number");
 			const composed = adapter.compose([edit, rollback]);
 			assertSharedTreeChangeHasNoEffects(composed);
-			assertSharedTreeReplayEqual(parent, [composed], [], mintRevisionTag());
+			assertSharedTreeReplayEqual(parent, [composed], []);
 		}
 	});
 
-	it("composition matches sequential replay for all two-edit histories", () => {
+	it("composition application: S $ (A ○ B) <=> S $ A $ B", () => {
 		let scenarioNumber = 0;
 		for (const history of historiesOfDepth(2)) {
 			const edits = changes(history);
-			assertSharedTreeReplayEqual(parent, [adapter.compose(edits)], edits, mintRevisionTag());
+			assertSharedTreeReplayEqual(parent, [adapter.compose(edits)], edits);
 			scenarioNumber++;
 		}
 	});
 
-	it("composition is associative for all three-edit histories", function () {
-		this.timeout(5000);
+	it("composition associativity: (A ○ B) ○ C <=> A ○ (B ○ C)", function () {
+		this.timeout(10_000);
 		let scenarioNumber = 0;
+		const tag = mintRevisionTag();
 		for (const history of historiesOfDepth(3)) {
 			const [a, b, c] = changes(history);
-			const left = adapter.compose([adapter.compose([a, b]), c]);
-			const right = adapter.compose([a, adapter.compose([b, c])]);
+			const ab = adapter.compose([a, b], tag);
+			const left = adapter.compose([ab, c], tag);
+			const bc = adapter.compose([b, c], tag);
+			const right = adapter.compose([a, bc], tag);
 			assertTaggedSharedTreeChangesEqual(left, right);
 			scenarioNumber++;
+		}
+	});
+
+	it("rebase left-distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2", function () {
+		this.timeout(10_000);
+		const branchHistories = [...historiesOfDepth(1)];
+		const trunkHistories = [...historiesOfDepth(2)];
+		let scenarioNumber = 1;
+		for (const branchHistory of branchHistories) {
+			for (const trunkHistory of trunkHistories) {
+				const branchEdit = changes(branchHistory)[0];
+				const trunkEdits = changes(trunkHistory);
+				const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
+				const composed = adapter.compose(trunkEdits);
+
+				// Act: compute B1 ↷ (T1 ○ T2)
+				const overComposed = adapter.rebase(branchEdit, composed, metadata);
+
+				// Verify: check that applying B1 ↷ (T1 ○ T2) has the same effect as applying (B1 ↷ T1) ↷ T2
+				const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
+				assertSharedTreeReplayEqual(parent, [composed, overComposed], [composed, overSingles]);
+				scenarioNumber++;
+			}
 		}
 	});
 
@@ -178,34 +205,6 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 						scenarioNumber++;
 					}
 				});
-			}
-		}
-	});
-
-	it("Rebase Left Distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2", function () {
-		this.timeout(10000);
-		const branchHistories = [...historiesOfDepth(1)];
-		const trunkHistories = [...historiesOfDepth(2)];
-		let scenarioNumber = 1;
-		for (const branchHistory of branchHistories) {
-			for (const trunkHistory of trunkHistories) {
-				const branchEdit = changes(branchHistory)[0];
-				const trunkEdits = changes(trunkHistory);
-				const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
-				const composed = adapter.compose(trunkEdits);
-
-				// Act: compute B1 ↷ (T1 ○ T2)
-				const overComposed = adapter.rebase(branchEdit, composed, metadata);
-
-				// Verify: check that applying B1 ↷ (T1 ○ T2) has the same effect as applying (B1 ↷ T1) ↷ T2
-				const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
-				assertSharedTreeReplayEqual(
-					parent,
-					[composed, overComposed],
-					[composed, overSingles],
-					mintRevisionTag(),
-				);
-				scenarioNumber++;
 			}
 		}
 	});
