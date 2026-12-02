@@ -103,7 +103,7 @@ Do not call `generateChildContent` on inherited items.
 This keeps member details, headings, files, and manifest entries canonical, whether the derived type itself is a page or a section.
 
 Introduce an `includeInheritedMembers` transformation option in the [suite configuration](../src/api-item-transforms/configuration/DocumentationSuite.ts).
-Recommend `false` by default for the first release to preserve existing output, and opt the [Fluid website](../../../website/infra/api-markdown-documenter/render-api-documentation.mjs) in explicitly after reviewing generated pages.
+Recommend `false` by default for the first release to preserve existing summary tables, and opt the [Fluid website](../../../website/infra/api-markdown-documenter/render-api-documentation.mjs) in explicitly after reviewing generated pages.
 The [website layout](../../../website/infra/api-markdown-documenter/api-documentation-layout.mjs) already accepts item-specific sections; neither the Markdown renderer nor the link manifest needs a new feature.
 Custom kind transforms remain in control of their output.
 
@@ -127,7 +127,6 @@ Custom kind transforms remain in control of their output.
   Keep interface-only declarations separate from members the class actually exposes.
 - [x] **Include inherited static class members in the static summary tables.**
   The [derived class snapshot](../src/test/snapshots/markdown/simple-suite-test/default-config/test-suite-a/testclass-class.md#static-methods) shows inherited `getDefaultLabel()` alongside the locally declared `testClassStaticMethod()`.
-- **Automatically link an overriding member to the base declaration it overrides.**
-  The resolver already suppresses the replaced declaration so the member appears only once.
-  Add an **Overrides** link to the overriding declaration without requiring the author to write it in TSDoc.
-S
+- [x] **Automatically link an overriding member to the base declaration it overrides.**
+  A class or interface member's signature includes an **Overrides** link to the nearest declaration it replaces, regardless of whether inherited members appear in summary tables.
+  If the base declarations are ambiguous, unresolved, or excluded, omit the link rather than guessing or linking to an older ancestor.

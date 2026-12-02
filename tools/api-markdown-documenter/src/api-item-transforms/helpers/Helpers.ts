@@ -5,7 +5,6 @@
 
 import {
 	ApiClass,
-	ApiDeclaredItem,
 	ApiDocumentedItem,
 	type ApiEntryPoint,
 	ApiInterface,
@@ -53,6 +52,7 @@ import {
 	getApiItemKind,
 	type ValidApiItemKind,
 	getFilteredParent,
+	hasDeclarationExcerpt,
 } from "../../utilities/index.js";
 import { transformTsdoc } from "../TsdocNodeTransforms.js";
 import {
@@ -62,6 +62,8 @@ import {
 import {
 	doesItemRequireOwnDocument,
 	getLinkForApiItem,
+	getOverriddenMember,
+	isInheritableMember,
 	shouldItemBeIncluded,
 } from "../utilities/index.js";
 
@@ -73,7 +75,8 @@ import {
 /**
  * Generates a section for an API signature.
  *
- * @remarks Displayed as a heading with a code-block under it.
+ * @remarks Displays the signature as a code block followed by type and heritage information.
+ * An overriding declaration links to its base member when that declaration is unambiguous and visible.
  *
  * @param apiItem - The API item whose signature will be rendered.
  * @param config - See {@link ApiItemTransformationConfiguration}.
@@ -86,34 +89,49 @@ export function createSignatureSection(
 	apiItem: ApiItem,
 	config: ApiItemTransformationConfiguration,
 ): Section | undefined {
-	if (apiItem instanceof ApiDeclaredItem) {
-		const signatureExcerpt = apiItem.getExcerptWithModifiers();
-		if (signatureExcerpt !== "") {
-			const contents: SectionContent[] = [];
-
-			contents.push({
-				type: "code",
-				lang: "typescript",
-				value: signatureExcerpt.trim(),
-			});
-
-			const renderedHeritageTypes = createHeritageTypesContent(apiItem, config);
-			if (renderedHeritageTypes !== undefined) {
-				contents.push(...renderedHeritageTypes);
-			}
-
-			return {
-				type: "section",
-				children: contents,
-				heading: {
-					type: "sectionHeading",
-					title: "Signature",
-					id: `${getFileSafeNameForApiItem(apiItem)}-signature`,
-				},
-			};
-		}
+	// Don't emit a signature section if there is no signature excerpt to display.
+	if (!hasDeclarationExcerpt(apiItem)) {
+		return undefined;
 	}
-	return undefined;
+
+	const signatureExcerpt = apiItem.getExcerptWithModifiers();
+	if (signatureExcerpt === "") {
+		return undefined;
+	}
+
+	const contents: SectionContent[] = [
+		{ type: "code", lang: "typescript", value: signatureExcerpt.trim() },
+	];
+
+	const renderedHeritageTypes = createHeritageTypesContent(apiItem, config);
+	if (renderedHeritageTypes !== undefined) {
+		contents.push(...renderedHeritageTypes);
+	}
+
+	// If there is an unambiguous overridden member, render a link to it.
+	const target = isInheritableMember(apiItem)
+		? getOverriddenMember(apiItem, config)
+		: undefined;
+	if (target !== undefined) {
+		contents.push({
+			type: "paragraph",
+			children: [
+				{ type: "strong", children: [{ type: "text", value: "Overrides" }] },
+				{ type: "text", value: ": " },
+				getLinkForApiItem(target, config, target.getScopedNameWithinPackage()),
+			],
+		});
+	}
+
+	return {
+		type: "section",
+		children: contents,
+		heading: {
+			type: "sectionHeading",
+			title: "Signature",
+			id: `${getFileSafeNameForApiItem(apiItem)}-signature`,
+		},
+	};
 }
 
 /**

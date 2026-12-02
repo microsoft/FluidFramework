@@ -33,6 +33,31 @@ import { getNamedBase, getTypeScript, parseType, referenceForName } from "./Type
 type InheritableMember = ApiPropertyItem | ApiMethod | ApiMethodSignature;
 
 /**
+ * A declared or inherited member as resolved in the context of a particular type.
+ */
+interface ResolvedMember {
+	/**
+	 * The original declaration used as the canonical link target.
+	 */
+	readonly declaration: InheritableMember;
+
+	/**
+	 * Type parameter bindings for interpreting the declaration in the current type's scope.
+	 */
+	readonly bindings: TypeBindings;
+
+	/**
+	 * The slot used to match overriding declarations, as returned by {@link getOverrideKey}.
+	 */
+	readonly overrideKey: string;
+
+	/**
+	 * The single nearest base declaration this member replaces, if known.
+	 */
+	readonly overrides?: InheritableMember;
+}
+
+/**
  * Records the member declarations a type keeps and the declarations hidden by overrides.
  *
  * @remarks
@@ -50,10 +75,7 @@ interface MemberSet {
 	 * @remarks
 	 * Members excluded from the documentation still participate in override resolution.
 	 */
-	readonly members: Map<
-		string,
-		{ declaration: InheritableMember; bindings: TypeBindings; overrideKey: string }
-	>;
+	readonly members: Map<string, ResolvedMember>;
 
 	/**
 	 * Declarations replaced by a nearer declaration of the same member, keyed by {@link getDeclarationKey}.
@@ -62,6 +84,15 @@ interface MemberSet {
 	 * Tracking these across base types prevents another inheritance path from reintroducing an overridden member.
 	 */
 	readonly hidden: Map<string, InheritableMember>;
+
+	/**
+	 * Slots whose declarations are known despite a missing base, or `undefined` when all bases are known.
+	 *
+	 * @remarks
+	 * A direct declaration hides its ancestors even if their reports are missing.
+	 * Other slots can have additional candidates on the unresolved branch.
+	 */
+	readonly knownSlots?: ReadonlySet<string>;
 }
 
 /**
@@ -73,7 +104,7 @@ interface MemberSet {
  *
  * @param item - The API declaration to check.
  */
-function isInheritableMember(item: ApiItem): item is InheritableMember {
+export function isInheritableMember(item: ApiItem): item is InheritableMember {
 	return (
 		isPropertyItem(item) ||
 		item.kind === ApiItemKind.Method ||
@@ -255,9 +286,10 @@ class InheritanceResolver {
 	 * Caches each type's direct bases or alias target, together with the type arguments used to reach them.
 	 *
 	 * @remarks
-	 * An empty list means the resolver already checked the type and found no base it can follow.
+	 * An empty list means no base was declared.
+	 * An `undefined` entry represents a declared base we could not inspect.
 	 */
-	private readonly bases = new Map<ApiTypeLike, BaseEdge[]>();
+	private readonly bases = new Map<ApiTypeLike, readonly (BaseEdge | undefined)[]>();
 
 	/**
 	 * Caches member sets that other derived types can reuse.
@@ -281,17 +313,16 @@ class InheritanceResolver {
 	 * Resolves the types named directly by an `extends` clause or a forwarding type alias.
 	 *
 	 * @param item - The declaration that names the bases.
-	 * @returns One edge per supported, resolved base included in this documentation suite.
+	 * @returns One entry per base expression, or `undefined` in its place if the base cannot be inspected.
 	 * Each edge carries the type arguments supplied by `item`, so two uses of the same generic base
 	 * can produce different member types.
 	 */
-	private getBases(item: ApiTypeLike): BaseEdge[] {
+	private getBases(item: ApiTypeLike): readonly (BaseEdge | undefined)[] {
 		const cached = this.bases.get(item);
 		if (cached !== undefined) {
 			return cached;
 		}
-		const bases: BaseEdge[] = [];
-		for (const excerpt of getBaseExcerpts(item)) {
+		const bases = getBaseExcerpts(item).map((excerpt): BaseEdge | undefined => {
 			// A reference inside an expression such as `A | B` does not identify a single base.
 			// Skip that expression without losing any other bases named by the same declaration.
 			const target = getNamedBase(excerpt);
@@ -299,7 +330,7 @@ class InheritanceResolver {
 				this.config.logger.verbose(
 					`Skipping unsupported base expression "${excerpt.text}" for ${item.displayName}.`,
 				);
-				continue;
+				return undefined;
 			}
 			const { resolvedApiItem, errorMessage } =
 				this.config.apiModel.resolveDeclarationReference(target.reference, undefined);
@@ -324,15 +355,16 @@ class InheritanceResolver {
 					this.config.logger.verbose(
 						`Skipping unverified superclass "${target.reference.toString()}" of ${item.displayName}.`,
 					);
-					continue;
+					return undefined;
 				}
-				bases.push({
+				return {
 					base,
 					inheritsStatics: isClass(item),
 					bindings: bindBase(this.getParameterScope(base), target.typeArguments, item),
-				});
+				};
 			}
-		}
+			return undefined;
+		});
 		this.bases.set(item, bases);
 		return bases;
 	}
@@ -370,29 +402,47 @@ class InheritanceResolver {
 		active.add(item);
 		const members: MemberSet["members"] = new Map();
 		const hidden: MemberSet["hidden"] = new Map();
-		let complete = true;
+		let acyclic = true;
 		const mergedInterfaces = this.getMergedInterfaces(item);
 		const parts = [
 			...mergedInterfaces.filter((part) => shouldItemBeIncluded(part, this.config)),
 			item,
 		];
 		const edges = parts.flatMap((part) => this.getBases(part));
-		for (const { base, bindings, inheritsStatics } of edges) {
+		const partialBases: ReadonlySet<string>[] = [];
+		if (parts.length !== mergedInterfaces.length + 1) {
+			// A filtered augmentation may itself extend a type we cannot inspect.
+			partialBases.push(new Set());
+		}
+		for (const edge of edges) {
+			// A base was declared but could not be inspected. Record that none of its slots are known:
+			// other bases can still supply inherited members, but cannot prove an override target is unique.
+			if (edge === undefined) {
+				partialBases.push(new Set());
+				continue;
+			}
+
+			const { base, bindings, inheritsStatics } = edge;
+
 			// Only revisiting a type on this path is a cycle. Two branches may legitimately share a base.
 			if (active.has(base)) {
-				const edge = `${item.canonicalReference.toString()} -> ${base.canonicalReference.toString()}`;
-				if (!this.reportedCycles.has(edge)) {
-					this.config.logger.warning(`Skipping cyclic inheritance edge: ${edge}.`);
-					this.reportedCycles.add(edge);
+				const cycleEdge = `${item.canonicalReference.toString()} -> ${base.canonicalReference.toString()}`;
+				if (!this.reportedCycles.has(cycleEdge)) {
+					this.config.logger.warning(`Skipping cyclic inheritance edge: ${cycleEdge}.`);
+					this.reportedCycles.add(cycleEdge);
 				}
-				complete = false;
+				acyclic = false;
+				partialBases.push(new Set());
 				continue;
 			}
 			const inherited = this.resolve(base, active);
+			if (inherited.knownSlots !== undefined) {
+				partialBases.push(inherited.knownSlots);
+			}
 
 			// If a deeper call skipped a cycle, its result depends on the path taken.
 			// Use what it found, but do not cache this parent result as complete either.
-			complete &&= this.completed.has(base);
+			acyclic &&= this.completed.has(base);
 
 			// Both paths to a shared declaration contribute to one entry. If their type arguments
 			// disagree, leave the binding unresolved rather than choosing a path by traversal order.
@@ -452,18 +502,88 @@ class InheritanceResolver {
 				}
 			}
 		}
-		for (const [key, member] of members) {
-			if (localNames.has(member.overrideKey) || hidden.has(key)) {
+
+		/**
+		 * Removes overridden declarations from the inherited member set and identifies possible targets for local **Overrides** links.
+		 *
+		 * @remarks
+		 * A declaration already hidden on another inheritance path is removed but is not a target:
+		 * a nearer base member has already replaced it. All removed declarations are recorded in `hidden`
+		 * so they cannot reappear when a descendant combines multiple bases.
+		 *
+		 * @param localSlots - Override keys declared on this type, including declarations excluded from the docs.
+		 *
+		 * @returns One entry per local slot that replaces a base declaration.
+		 * The value is the declaration if there is exactly one candidate, or `undefined` if there are several.
+		 *
+		 * @example
+		 * ```typescript
+		 * interface Root { read(): string; }
+		 * interface Left extends Root { reset(): void; }
+		 * interface Right extends Root { reset(): void; }
+		 *
+		 * interface Derived extends Left, Right {
+		 *     read(): string;
+		 *     reset(): void;
+		 * }
+		 * ```
+		 *
+		 * Both paths to `read` lead to the same declaration, `Root.read`, so `Derived.read` can link to it.
+		 * In contrast, `Derived.reset` replaces both `Left.reset` and `Right.reset`. Neither is the sole target,
+		 * even if one is excluded from the docs. Distinct overloads on a single base are ambiguous for the same reason.
+		 */
+		function removeOverriddenMembers(
+			localSlots: ReadonlySet<string>,
+		): ReadonlyMap<string, InheritableMember | undefined> {
+			const targets = new Map<string, InheritableMember | undefined>();
+			for (const [key, member] of members) {
+				if (!hidden.has(key)) {
+					if (!localSlots.has(member.overrideKey)) {
+						continue;
+					}
+					targets.set(
+						member.overrideKey,
+						targets.has(member.overrideKey) ? undefined : member.declaration,
+					);
+				}
 				members.delete(key);
 				hidden.set(key, member.declaration);
 			}
+			return targets;
 		}
 
+		const replaced = removeOverriddenMembers(localNames);
+
+		// In a partial graph, a base slot is unambiguous only if every incomplete branch accounts for it.
+		// For example, `Base extends Missing` may still declare `value` itself. A subclass can then
+		// link to Base.value without knowing what Missing declares.
+		const [firstPartial, ...otherPartials] = partialBases;
+		const knownSlots =
+			firstPartial === undefined
+				? undefined
+				: new Set(
+						[...firstPartial].filter((slot) =>
+							otherPartials.every((slots) => slots.has(slot)),
+						),
+					);
 		for (const member of declared) {
-			members.set(getDeclarationKey(member.declaration), member);
+			const target =
+				acyclic && (knownSlots === undefined || knownSlots.has(member.overrideKey))
+					? replaced.get(member.overrideKey)
+					: undefined;
+			members.set(
+				getDeclarationKey(member.declaration),
+				target === undefined ? member : { ...member, overrides: target },
+			);
 		}
-		const result = { members, hidden };
-		if (complete) {
+		// Local declarations settle their slots for descendants, not for their own Overrides links.
+		if (knownSlots !== undefined) {
+			for (const slot of localNames) {
+				knownSlots.add(slot);
+			}
+		}
+		const result = { members, hidden, knownSlots };
+		if (acyclic) {
 			this.completed.set(item, result);
 		}
 		return result;
@@ -522,6 +642,64 @@ const emptyBindings: TypeBindings = new Map();
 const resolvers = new WeakMap<ApiItemTransformationConfiguration, InheritanceResolver>();
 
 /**
+ * Resolves a type using the same inheritance cache for its member signatures and summary tables.
+ */
+function resolveMembers(
+	item: ApiTypeLike,
+	config: ApiItemTransformationConfiguration,
+): MemberSet {
+	let resolver = resolvers.get(config);
+	if (resolver === undefined) {
+		resolver = new InheritanceResolver(config);
+		resolvers.set(config, resolver);
+	}
+	return resolver.resolve(item, new Set());
+}
+
+/**
+ * Finds the single documented base declaration replaced by a class or interface member.
+ *
+ * @remarks
+ * Documentation filters determine whether to show an **Overrides** link, not which declaration the member overrides.
+ *
+ * @example
+ * ```typescript
+ * declare class Base {
+ *     read(): string;
+ * }
+ *
+ * declare class Middle extends Base {
+ *     override read(): string;
+ * }
+ *
+ * declare class Leaf extends Middle {
+ *     override read(): string;
+ * }
+ * ```
+ *
+ * The **Overrides** link for `Leaf.read` points to `Middle.read`; the link for `Middle.read` points to `Base.read`.
+ * If the docs exclude `Middle.read`, this function returns `undefined` for `Leaf.read`.
+ * Its signature then shows no **Overrides** link, even if `Base.read` is still documented.
+ */
+export function getOverriddenMember(
+	member: InheritableMember,
+	config: ApiItemTransformationConfiguration,
+): InheritableMember | undefined {
+	const owner = member.parent;
+	if (
+		owner === undefined ||
+		!(isClass(owner) || isInterface(owner)) ||
+		!shouldItemBeIncluded(member, config)
+	) {
+		return undefined;
+	}
+	const target = resolveMembers(owner, config).members.get(
+		getDeclarationKey(member),
+	)?.overrides;
+	return target !== undefined && shouldItemBeIncluded(target, config) ? target : undefined;
+}
+
+/**
  * Returns each visible inherited declaration with its type in the scope of the derived item.
  *
  * @remarks
@@ -535,12 +713,7 @@ export function getInheritedMembers(
 	item: ApiTypeLike,
 	config: ApiItemTransformationConfiguration,
 ): ReadonlyMap<InheritableMember, MemberType> {
-	let resolver = resolvers.get(config);
-	if (resolver === undefined) {
-		resolver = new InheritanceResolver(config);
-		resolvers.set(config, resolver);
-	}
-	const inherited = [...resolver.resolve(item, new Set()).members.values()].filter(
+	const inherited = [...resolveMembers(item, config).members.values()].filter(
 		({ declaration }) =>
 			declaration.parent !== item && shouldItemBeIncluded(declaration, config),
 	);

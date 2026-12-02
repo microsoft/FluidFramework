@@ -130,6 +130,38 @@ describe("caller-provided API models", () => {
 		);
 	});
 
+	it("renders a declared method's signature even when it overrides nothing", () => {
+		const documents = transformApiModel({ apiModel: model });
+		const base = documents.find(
+			({ apiItem }) => apiItem.getScopedNameWithinPackage() === "TestAbstractClass",
+		);
+		if (base === undefined) {
+			throw new Error("Missing base class document.");
+		}
+
+		// A summary link only proves the method was discovered. Its declaration in a code block
+		// proves signature rendering recognized the caller's model without relying on an override.
+		expect(MarkdownRenderer.renderDocument(base, {}).contents).to.contain(
+			"```typescript\nstatic getDefaultLabel(): string;\n```",
+		);
+	});
+
+	it("links an overriding method's signature to its base declaration by default", () => {
+		const documents = transformApiModel({ apiModel: model });
+		const derived = documents.find(
+			({ apiItem }) => apiItem.getScopedNameWithinPackage() === "TestClass",
+		);
+		if (derived === undefined) {
+			throw new Error("Missing derived class document.");
+		}
+
+		// The fixture has no authored override link on this abstract method's implementation.
+		// Check the automatic label as well as the anchor to distinguish it from an ordinary TSDoc link.
+		expect(MarkdownRenderer.renderDocument(derived, {}).contents).to.contain(
+			"**Overrides**: [TestAbstractClass.publicAbstractMethod()](/test-suite-a/testabstractclass-class#publicabstractmethod-method)",
+		);
+	});
+
 	for (const layout of [HierarchyKind.Section, HierarchyKind.Document] as const) {
 		it(`links inherited overloads to distinct declaring ${layout} targets`, () => {
 			const documents = transformApiModel({
