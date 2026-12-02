@@ -14,7 +14,6 @@ import {
 } from "@fluidframework/container-runtime/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
 import type { FluidObject } from "@fluidframework/core-interfaces";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
 import {
 	// eslint-disable-next-line import-x/no-deprecated
 	type RuntimeRequestHandler,
@@ -109,11 +108,6 @@ export class BaseContainerRuntimeFactory
 		this.provideEntryPoint = props.provideEntryPoint;
 		this.requestHandlers = props.requestHandlers ?? [];
 		this.registry = new FluidDataStoreRegistry(this.registryEntries);
-		if ("minVersionForCollab" in props) {
-			throw new UsageError(
-				"minVersionForCollab is no longer supported. Use oldestSupportedClient.",
-			);
-		}
 		this.oldestSupportedClient = props.oldestSupportedClient;
 	}
 

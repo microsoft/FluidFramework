@@ -17,9 +17,6 @@ const factory = createTreeContainerRuntimeFactory({
 ```
 
 The removed beta properties were deprecated before this removal.
-This change belongs in the Client 3.10 beta-break window.
-Do not merge this preview into an earlier release.
 See [the migration issue](https://github.com/microsoft/FluidFramework/issues/27851).
 
 `MinimumVersionForCollab` remains available as a deprecated public alias until Client 4.0.
-Cross-layer compatibility aliases, on-disk schema fields, and telemetry property names do not change.

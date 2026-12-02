@@ -955,11 +955,6 @@ export class ContainerRuntime
 			oldestSupportedClient: oldestSupportedClientParam,
 		} = params;
 
-		if ("minVersionForCollab" in params) {
-			throw new UsageError(
-				"minVersionForCollab is no longer supported. Use oldestSupportedClient.",
-			);
-		}
 		// Both internal names remain available while older Runtime, DataStore, and DDS packages migrate.
 		const minVersionForCollab = oldestSupportedClientParam ?? defaultMinVersionForCollab;
 
