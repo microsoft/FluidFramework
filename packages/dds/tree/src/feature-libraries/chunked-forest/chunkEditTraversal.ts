@@ -35,10 +35,7 @@ import {
 
 /** Narrows the additional contract supplied by editing adapters. */
 function assertEditingCursor(cursor: ChunkLocalCursor): asserts cursor is ChunkEditCursor {
-	assert(
-		"release" in cursor && typeof cursor.release === "function",
-		0xe29 /* Expected an editing cursor */,
-	);
+	assert("release" in cursor && typeof cursor.release === "function", "Expected edit cursor");
 }
 
 /**
@@ -109,7 +106,7 @@ function spliceChunkField(
 		) {
 			const revision = field.revision;
 			const scope = field.acquireChild(indexOfChunk, true, true);
-			assert(isEditableChunk(scope.chunk), 0xe2a /* Expected editable storage */);
+			assert(isEditableChunk(scope.chunk), "Expected editable chunk");
 			const cursor = scope.chunk.getEditCursor(scope);
 			let replaced: TreeChunk[] | undefined;
 			try {
@@ -190,7 +187,7 @@ export function ensureExclusiveBasicChunk(
 	debugAssert(() => chunks[finalIndexOfChunk] === basicChunk || "bad child index");
 	if (field instanceof ChunkSequenceEditor) {
 		const scope = field.acquireChild(finalIndexOfChunk);
-		assert(scope.chunk instanceof BasicChunk, 0xe2b /* Expected a basic chunk */);
+		assert(scope.chunk instanceof BasicChunk, "Expected basic chunk");
 		const exclusive = scope.chunk;
 		scope.close();
 		return exclusive;
@@ -334,7 +331,7 @@ export class ChunkEditTraversal
 		// Editing adapters may carry format-specific mutation state, so do not reuse a read adapter here.
 		assert(isEditableChunk(chunk), 0xe0b /* Expected editable child storage */);
 		const scope = this.prepared;
-		assert(scope?.chunk === chunk, 0xe2c /* Missing prepared editing scope */);
+		assert(scope?.chunk === chunk, "Missing prepared edit scope");
 		this.prepared = undefined;
 		return chunk.getEditCursor(scope);
 	}

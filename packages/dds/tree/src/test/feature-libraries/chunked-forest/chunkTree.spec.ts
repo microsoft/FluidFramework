@@ -1338,7 +1338,7 @@ describe("chunkTree", () => {
 			];
 			assert.throws(
 				() => splitFieldAtIndex(chunks, 5, compressor),
-				validateAssertionError("nodeIndex exceeds total node count in field"),
+				validateAssertionError("Node index exceeds field length"),
 			);
 		});
 

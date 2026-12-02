@@ -34,28 +34,22 @@ export abstract class MutableChunk extends ReferenceCountedBase implements TreeC
 	public abstract hasStableTopLevelLength(): boolean;
 
 	public override referenceAdded(count = 1): void {
-		assert(this.editor === undefined, 0xe2d /* Cannot share a chunk during an edit */);
-		assert(!this.isUnreferenced(), 0xe2e /* Cannot retain a released chunk */);
+		assert(this.editor === undefined, "Share during chunk edit");
+		assert(!this.isUnreferenced(), "Retain released chunk");
 		super.referenceAdded(count);
 		this.externalReferences += count;
 	}
 
 	public override referenceRemoved(count = 1): void {
-		assert(this.editor === undefined, 0xe2f /* Cannot release a chunk during an edit */);
-		assert(
-			count <= this.externalReferences,
-			0xe30 /* Cannot release a reference owned by a sequence */,
-		);
+		assert(this.editor === undefined, "Release during chunk edit");
+		assert(count <= this.externalReferences, "Release sequence-owned reference");
 		this.externalReferences -= count;
 		super.referenceRemoved(count);
 	}
 
 	public assertExternalOwnership(): void {
-		assert(
-			this.externalReferences > 0,
-			0xe31 /* Contained chunks must be edited through their owner */,
-		);
-		assert(this.editor === undefined, 0xe32 /* Cannot transfer a chunk during an edit */);
+		assert(this.externalReferences > 0, "Edit chunk through its owner");
+		assert(this.editor === undefined, "Transfer during chunk edit");
 	}
 
 	/**
@@ -68,12 +62,9 @@ export abstract class MutableChunk extends ReferenceCountedBase implements TreeC
 	}
 
 	public changeOwnership(key: typeof ownershipKey, delta: number): void {
-		assert(key === ownershipKey, 0xe33 /* Invalid ownership authority */);
-		assert(this.editor === undefined, 0xe34 /* Cannot transfer a chunk during an edit */);
-		assert(
-			this.externalReferences + delta >= 0,
-			0xe35 /* Cannot transfer an already owned reference */,
-		);
+		assert(key === ownershipKey, "Invalid ownership key");
+		assert(this.editor === undefined, "Transfer during chunk edit");
+		assert(this.externalReferences + delta >= 0, "Reference already transferred");
 		this.externalReferences += delta;
 	}
 
@@ -83,31 +74,28 @@ export abstract class MutableChunk extends ReferenceCountedBase implements TreeC
 		index?: number,
 		preserveLength = this.hasStableTopLevelLength(),
 	): ChunkEdit {
-		assert(key === ownershipKey, 0xe36 /* Invalid ownership authority */);
-		assert(
-			!this.isUnreferenced() && !this.isShared(),
-			0xe37 /* Cannot edit a released or shared chunk */,
-		);
-		assert(this.editor === undefined, 0xe38 /* Chunk already has an editor */);
+		assert(key === ownershipKey, "Invalid ownership key");
+		assert(!this.isUnreferenced() && !this.isShared(), "Edit released or shared chunk");
+		assert(this.editor === undefined, "Chunk already has an editor");
 		this.editor = new ChunkEdit(ownershipKey, this, preserveLength, parent, index);
 		return this.editor;
 	}
 
 	public closeEditor(key: typeof ownershipKey, editor: ChunkEdit): void {
-		assert(key === ownershipKey && this.editor === editor, 0xe39 /* Invalid chunk editor */);
+		assert(key === ownershipKey && this.editor === editor, "Invalid chunk editor");
 		this.editor = undefined;
 	}
 
 	protected assertReadable(): void {
 		assert(
 			this.editor === undefined || this.editor.preserveLength,
-			0xe3a /* Cannot read a chunk during a length-changing edit */,
+			"Read during chunk resize",
 		);
 		this.editor?.assertReadable();
 	}
 
 	protected assertCloneable(): void {
-		assert(this.editor === undefined, 0xe3b /* Cannot clone a chunk during an edit */);
+		assert(this.editor === undefined, "Clone during chunk edit");
 	}
 
 	/** Copies a child array and takes ownership of its references without allocating an index. */
@@ -137,7 +125,7 @@ class MutationState {
 	public mutations = 0;
 
 	public assertReadable(): void {
-		assert(this.mutations === 0, 0xe3c /* Cannot read during a sequence mutation */);
+		assert(this.mutations === 0, "Read during sequence mutation");
 	}
 }
 
@@ -159,15 +147,15 @@ export class ChunkEdit {
 		private readonly parent?: ChunkSequenceEditor,
 		private readonly index?: number,
 	) {
-		assert(key === ownershipKey, 0xe3d /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.previousLength = chunk.topLevelLength;
 		this.mutationState = parent?.mutationState ?? new MutationState();
 		parent?.openChild(ownershipKey, this);
 	}
 
 	public assertFor(chunk: MutableChunk): void {
-		assert(this.active && this.chunk === chunk, 0xe3e /* Invalid or expired chunk editor */);
-		assert(!chunk.isShared(), 0xe3f /* Cannot edit a shared chunk */);
+		assert(this.active && this.chunk === chunk, "Invalid or expired chunk editor");
+		assert(!chunk.isShared(), "Edit shared chunk");
 	}
 
 	public assertReadable(): void {
@@ -187,13 +175,13 @@ export class ChunkEdit {
 	}
 
 	public changeChildScopes(key: typeof ownershipKey, delta: number): void {
-		assert(key === ownershipKey, 0xe40 /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.assertFor(this.chunk);
 		this.childScopes += delta;
 	}
 
 	public markStructureChanged(key: typeof ownershipKey): void {
-		assert(key === ownershipKey, 0xe41 /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.assertFor(this.chunk);
 		this.structureChanged = true;
 	}
@@ -209,8 +197,8 @@ export class ChunkEdit {
 	): ChunkSequenceEditor {
 		this.assertReadable();
 		const fields = (this.fields ??= []);
-		assert(!fields.includes(key), 0xe42 /* Field already has an editor */);
-		assert(!sequences.has(chunks), 0xe43 /* Field array already has an owner or editor */);
+		assert(!fields.includes(key), "Field already has an editor");
+		assert(!sequences.has(chunks), "Field already owned or edited");
 		const editor = new ChunkSequenceEditor(
 			ownershipKey,
 			undefined,
@@ -228,10 +216,10 @@ export class ChunkEdit {
 
 	public close(commit = true): void {
 		this.assertFor(this.chunk);
-		assert(this.childScopes === 0, 0xe44 /* Close child editors before their parent */);
+		assert(this.childScopes === 0, "Close child editors first");
 		assert(
 			!this.preserveLength || this.chunk.topLevelLength === this.previousLength,
-			0xe45 /* Length-preserving edits must not resize a chunk */,
+			"Fixed-length chunk resized",
 		);
 		this.active = false;
 		this.chunk.closeEditor(ownershipKey, this);
@@ -308,11 +296,11 @@ export class ChunkSequence {
 		const ends = this.ends;
 		if (ends === undefined) {
 			const first = this.data[0] ?? oob();
-			assert(index < this.totalLength, 0xe46 /* missing edited node */);
+			assert(index < this.totalLength, "missing edited node");
 			return { chunk: first, indexOfChunk: 0, indexWithinChunk: index };
 		}
 		const indexOfChunk = findChunkIndex(ends, index);
-		const chunk = this.data[indexOfChunk] ?? fail(0xe47 /* missing edited node */);
+		const chunk = this.data[indexOfChunk] ?? fail("missing edited node");
 		return {
 			chunk,
 			indexOfChunk,
@@ -327,7 +315,7 @@ export class ChunkSequence {
 	}
 
 	public markStructureChanged(key: typeof ownershipKey): void {
-		assert(key === ownershipKey, 0xe48 /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.#revision++;
 	}
 
@@ -337,14 +325,11 @@ export class ChunkSequence {
 		onChange?: (chunks: readonly TreeChunk[]) => void,
 	): ChunkSequenceEditor {
 		this.assertReadable();
-		assert(this.editor === undefined, 0xe49 /* Sequence already has an editor */);
+		assert(this.editor === undefined, "Sequence already has an editor");
 		if (this.#owner === undefined) {
-			assert(parent === undefined, 0xe4a /* Unexpected parent editor */);
+			assert(parent === undefined, "Unexpected parent editor");
 		} else {
-			assert(
-				parent !== undefined,
-				0xe4b /* Contained sequences require their owner's editor */,
-			);
+			assert(parent !== undefined, "Sequence owner's editor required");
 			parent.assertFor(this.#owner);
 		}
 		this.editor = new ChunkSequenceEditor(
@@ -369,7 +354,7 @@ export class ChunkSequence {
 
 	public dispose(): void {
 		this.assertReadable();
-		assert(this.editor === undefined, 0xe4c /* Cannot dispose a sequence during an edit */);
+		assert(this.editor === undefined, "Dispose during sequence edit");
 		this.disposed = true;
 		for (const chunk of this.data) {
 			release(chunk);
@@ -382,15 +367,12 @@ export class ChunkSequence {
 	}
 
 	public closeEditor(key: typeof ownershipKey, editor: ChunkSequenceEditor): void {
-		assert(
-			key === ownershipKey && this.editor === editor,
-			0xe4d /* Invalid sequence editor */,
-		);
+		assert(key === ownershipKey && this.editor === editor, "Invalid sequence editor");
 		this.editor = undefined;
 	}
 
 	public markFailed(key: typeof ownershipKey): void {
-		assert(key === ownershipKey, 0xe4e /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.failed = true;
 	}
 
@@ -399,7 +381,7 @@ export class ChunkSequence {
 	 * Empty and singleton sequences need no index allocation.
 	 */
 	public refresh(key: typeof ownershipKey, start: number): void {
-		assert(key === ownershipKey, 0xe4f /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		if (this.data.length < 2) {
 			this.ends = undefined;
 			this.totalLength = this.data[0]?.topLevelLength ?? 0;
@@ -417,8 +399,8 @@ export class ChunkSequence {
 	}
 
 	public assertReadable(): void {
-		assert(!this.disposed, 0xe50 /* Sequence ownership has been released */);
-		assert(!this.failed, 0xe51 /* Sequence edit failed */);
+		assert(!this.disposed, "Sequence disposed");
+		assert(!this.failed, "Sequence edit failed");
 		this.editor?.assertReadable();
 	}
 }
@@ -445,23 +427,20 @@ export class ChunkSequenceEditor {
 		private readonly onClose?: () => void,
 		private readonly onChange?: (chunks: readonly TreeChunk[]) => void,
 	) {
-		assert(key === ownershipKey, 0xe52 /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		parent?.changeChildScopes(ownershipKey, 1);
 		this.mutationState = parent?.mutationState ?? new MutationState();
 	}
 
 	public assertActive(): void {
-		assert(this.active && !this.failed, 0xe53 /* Invalid or expired sequence editor */);
-		assert(!this.mutating, 0xe54 /* Cannot access a sequence during a mutation */);
+		assert(this.active && !this.failed, "Invalid or expired sequence editor");
+		assert(!this.mutating, "Access during sequence mutation");
 	}
 
 	public assertReadable(): void {
 		this.assertActive();
 		this.mutationState.assertReadable();
-		assert(
-			this.unstableChildren === 0,
-			0xe55 /* Cannot read during a variable-length child edit */,
-		);
+		assert(this.unstableChildren === 0, "Read during child resize");
 	}
 
 	public get chunks(): readonly TreeChunk[] {
@@ -504,17 +483,14 @@ export class ChunkSequenceEditor {
 		transform: (chunks: TreeChunk[]) => readonly TreeChunk[],
 	): void {
 		this.assertReadable();
-		assert(
-			this.childScopes === 0,
-			0xe56 /* Cannot transfer chunks with active child editors */,
-		);
+		assert(this.childScopes === 0, "Transfer during child edit");
 		assert(
 			Number.isSafeInteger(start) &&
 				Number.isSafeInteger(end) &&
 				start >= 0 &&
 				end >= start &&
 				end <= this.data.length,
-			0xe57 /* Invalid chunk range */,
+			"Invalid chunk range",
 		);
 		const input = this.data.slice(start, end);
 		const previousLength =
@@ -533,7 +509,7 @@ export class ChunkSequenceEditor {
 				previousLength === undefined ||
 					output.reduce((length, chunk) => length + chunk.topLevelLength, 0) ===
 						previousLength,
-				0xe58 /* Sequence edits must preserve length */,
+				"Fixed-length sequence resized",
 			);
 			for (const chunk of output) {
 				adopt(chunk);
@@ -563,27 +539,18 @@ export class ChunkSequenceEditor {
 		speculative = false,
 	): ChunkEdit {
 		this.assertReadable();
-		assert(this.childScopes === 0, 0xe59 /* Sequence already has a child editor */);
+		assert(this.childScopes === 0, "Child editor already active");
 		const chunk = this.data[index] ?? oob();
-		assert(
-			chunk instanceof MutableChunk,
-			0xe5a /* Chunk does not support controlled mutation */,
-		);
+		assert(chunk instanceof MutableChunk, "Chunk is not editable");
 		const sequencePreservesLength = this.sequence?.preserveLength ?? false;
 		const stable =
 			preserveLength ?? (sequencePreservesLength || chunk.hasStableTopLevelLength());
-		assert(
-			!sequencePreservesLength || stable,
-			0xe5b /* Fixed-length sequences require stable child edits */,
-		);
-		assert(!speculative || stable, 0xe5c /* Speculative child edits must preserve length */);
+		assert(!sequencePreservesLength || stable, "Child edit must preserve length");
+		assert(!speculative || stable, "Speculative edit must preserve length");
 		let exclusive = chunk;
 		if (chunk.isShared()) {
 			const copy = chunk.clone();
-			assert(
-				copy.topLevelLength === chunk.topLevelLength,
-				0xe5d /* Clone must preserve length */,
-			);
+			assert(copy.topLevelLength === chunk.topLevelLength, "Clone changed length");
 			adopt(copy);
 			if (!speculative) {
 				release(chunk);
@@ -605,7 +572,7 @@ export class ChunkSequenceEditor {
 	}
 
 	public openChild(key: typeof ownershipKey, edit: ChunkEdit): void {
-		assert(key === ownershipKey, 0xe5e /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.assertActive();
 		this.childScopes++;
 		if (!edit.preserveLength) {
@@ -622,7 +589,7 @@ export class ChunkSequenceEditor {
 		commit: boolean,
 		structureChanged: boolean,
 	): void {
-		assert(key === ownershipKey, 0xe5f /* Invalid ownership authority */);
+		assert(key === ownershipKey, "Invalid ownership key");
 		this.assertActive();
 		this.childScopes--;
 		if (this.data[index] !== chunk) {
@@ -652,8 +619,8 @@ export class ChunkSequenceEditor {
 	}
 
 	public close(): void {
-		assert(this.active && !this.mutating, 0xe60 /* Invalid sequence editor close */);
-		assert(this.childScopes === 0, 0xe61 /* Close child editors before their parent */);
+		assert(this.active && !this.mutating, "Invalid sequence editor close");
+		assert(this.childScopes === 0, "Close child editors first");
 		this.active = false;
 		this.sequence?.closeEditor(ownershipKey, this);
 		if (this.sequence === undefined && !this.failed) {

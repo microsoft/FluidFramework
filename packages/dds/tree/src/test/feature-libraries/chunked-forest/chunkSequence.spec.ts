@@ -199,15 +199,12 @@ describe("ChunkSequence", () => {
 			assert.deepEqual(childEnds, [1, 3]);
 			assert.equal(locateNodeInChunks(wrapper.subChunks, 1).indexOfChunk, 1);
 			assert.deepEqual(valuesOf(wrapper.subChunks), [1, 2, 3]);
-			assert.throws(
-				() => field.acquireChild(0, false),
-				validateAssertionError(/stable child edits/),
-			);
+			assert.throws(() => field.acquireChild(0, false), /Child edit must preserve length/);
 			const edit = field.acquireChild(0);
 			assert(edit.chunk instanceof UniformChunk);
 			assert.throws(
 				() => edit.chunk instanceof UniformChunk && edit.chunk.append(edit, [9], 1),
-				validateAssertionError(/Length-preserving edits cannot append/),
+				/Append in fixed-length edit/,
 			);
 			edit.close();
 			cursor.release();
@@ -226,10 +223,7 @@ describe("ChunkSequence", () => {
 		const parent = new ChunkSequence([child]);
 		parent.edit((editor) => {
 			const first = editor.acquireChild(0, true, true);
-			assert.throws(
-				() => editor.acquireChild(0, true, true),
-				validateAssertionError(/already has a child editor/),
-			);
+			assert.throws(() => editor.acquireChild(0, true, true), /Child editor already active/);
 			first.close(false);
 			assert(first.chunk.isUnreferenced());
 			assert.equal(parent.chunks[0], child);
@@ -246,23 +240,14 @@ describe("ChunkSequence", () => {
 		const ends = sequence.index;
 		assert(ends !== undefined);
 		assert.deepEqual(ends, [0, 2, 2, 3]);
-		assert.throws(() => child.acquireEditor(), validateAssertionError(/through their owner/));
+		assert.throws(() => child.acquireEditor(), /through its owner/);
 		const edit = editor.acquireChild(1);
 		child.append(edit, [12, 13], 2);
-		assert.throws(
-			() => assertChunksReadable(chunks),
-			validateAssertionError(/variable-length child edit/),
-		);
-		assert.throws(() => sequence.length, validateAssertionError(/variable-length child edit/));
-		assert.throws(
-			() => sequence.locateNode(0),
-			validateAssertionError(/variable-length child edit/),
-		);
-		assert.throws(
-			() => locateNodeInChunks(chunks, 0),
-			validateAssertionError(/variable-length child edit/),
-		);
-		assert.throws(() => child.cursor(), validateAssertionError(/length-changing edit/));
+		assert.throws(() => assertChunksReadable(chunks), /child resize/);
+		assert.throws(() => sequence.length, /child resize/);
+		assert.throws(() => sequence.locateNode(0), /child resize/);
+		assert.throws(() => locateNodeInChunks(chunks, 0), /child resize/);
+		assert.throws(() => child.cursor(), /chunk resize/);
 		edit.close();
 		assertChunksReadable(chunks);
 		// Inspect the retained index before a read could rebuild it.
@@ -301,10 +286,7 @@ describe("ChunkSequence", () => {
 			assert.throws(() => sequence.locateNode(0), /Array index is out of bounds/);
 		});
 		sequence.dispose();
-		assert.throws(
-			() => sequence.locateNode(0),
-			validateAssertionError(/ownership has been released/),
-		);
+		assert.throws(() => sequence.locateNode(0), /Sequence disposed/);
 	});
 
 	it("copies constructor containers without copying owned children", () => {
@@ -331,23 +313,14 @@ describe("ChunkSequence", () => {
 		const chunks = root.fields.get(EmptyKey);
 		assert(chunks !== undefined);
 		assert.equal(getChunkSequence(chunks), undefined);
-		assert.throws(() => child.acquireEditor(), validateAssertionError(/through their owner/));
+		assert.throws(() => child.acquireEditor(), /through its owner/);
 		const edit = root.acquireEditor();
 		const field = root.acquireField(edit, EmptyKey);
-		assert.throws(
-			() => root.acquireField(edit, EmptyKey),
-			validateAssertionError(/already has an editor/),
-		);
+		assert.throws(() => root.acquireField(edit, EmptyKey), /already has an editor/);
 		const childEdit = field.acquireChild(0);
 		child.append(childEdit, [2], 1);
-		assert.throws(
-			() => assertChunksReadable(chunks),
-			validateAssertionError(/variable-length child edit/),
-		);
-		assert.throws(
-			() => getFieldLength(chunks),
-			validateAssertionError(/variable-length child edit/),
-		);
+		assert.throws(() => assertChunksReadable(chunks), /child resize/);
+		assert.throws(() => getFieldLength(chunks), /child resize/);
 		childEdit.close();
 		assert.equal(getFieldLength(chunks), 2);
 		field.splice(1, 0, [packed(3)]);
@@ -357,7 +330,7 @@ describe("ChunkSequence", () => {
 		assert.equal(root.fields.get(EmptyKey), chunks);
 		assert.equal(getChunkSequence(chunks), undefined);
 		assert.equal(getFieldLength(chunks), 3);
-		assert.throws(() => child.acquireEditor(), validateAssertionError(/through their owner/));
+		assert.throws(() => child.acquireEditor(), /through its owner/);
 		root.referenceRemoved();
 		assert(child.isUnreferenced());
 	});
@@ -380,19 +353,10 @@ describe("ChunkSequence", () => {
 		);
 		field.close();
 		edit.close();
-		assert.throws(
-			() => getFieldLength(chunks),
-			validateAssertionError(/Invalid or expired sequence editor/),
-		);
-		assert.throws(
-			() => root.clone(),
-			validateAssertionError(/Invalid or expired sequence editor/),
-		);
+		assert.throws(() => getFieldLength(chunks), /Invalid or expired sequence editor/);
+		assert.throws(() => root.clone(), /Invalid or expired sequence editor/);
 		const next = root.acquireEditor();
-		assert.throws(
-			() => root.acquireField(next, EmptyKey),
-			validateAssertionError(/already has an owner or editor/),
-		);
+		assert.throws(() => root.acquireField(next, EmptyKey), /already owned or edited/);
 		next.close();
 	});
 
@@ -403,16 +367,10 @@ describe("ChunkSequence", () => {
 		const chunks = field.chunks;
 		assert.equal(getChunkSequence(chunks), undefined);
 		assert.equal(root.fields.has(EmptyKey), false);
-		assert.throws(
-			() => root.acquireField(edit, EmptyKey),
-			validateAssertionError(/already has an editor/),
-		);
+		assert.throws(() => root.acquireField(edit, EmptyKey), /already has an editor/);
 		field.close();
 		assert.equal(getChunkSequence(chunks), undefined);
-		assert.throws(
-			() => field.chunks,
-			validateAssertionError(/Invalid or expired sequence editor/),
-		);
+		assert.throws(() => field.chunks, /Invalid or expired sequence editor/);
 		const reopened = root.acquireField(edit, EmptyKey);
 		reopened.splice(0, 0, [packed(1)]);
 		reopened.close();
@@ -790,12 +748,9 @@ describe("ChunkSequence", () => {
 				assert.equal(sequence.index, ends);
 				assert.deepEqual(valuesOf(field.chunks), [1, 3, 4]);
 				field.transformRange(0, 1, (owned) => {
-					assert.throws(() => parent.cursor(), validateAssertionError(/sequence mutation/));
-					assert.throws(() => sequence.length, validateAssertionError(/sequence mutation/));
-					assert.throws(
-						() => sequence.locateNode(0),
-						validateAssertionError(/sequence mutation/),
-					);
+					assert.throws(() => parent.cursor(), /sequence mutation/);
+					assert.throws(() => sequence.length, /sequence mutation/);
+					assert.throws(() => sequence.locateNode(0), /sequence mutation/);
 					return owned;
 				});
 				field.close();
@@ -809,22 +764,16 @@ describe("ChunkSequence", () => {
 		const edit = parent.acquireEditor();
 		const field = parent.acquireField(edit, EmptyKey);
 		const child = field.acquireChild(0);
-		assert.throws(() => edit.close(), validateAssertionError(/Close child editors/));
-		assert.throws(() => field.close(), validateAssertionError(/Close child editors/));
-		assert.throws(
-			() => field.splice(0, 1),
-			validateAssertionError(/variable-length child edit/),
-		);
-		assert.throws(() => parent.referenceAdded(), validateAssertionError(/during an edit/));
-		assert.throws(() => parent.referenceRemoved(), validateAssertionError(/during an edit/));
-		assert.throws(() => parent.clone(), validateAssertionError(/during an edit/));
+		assert.throws(() => edit.close(), /Close child editors/);
+		assert.throws(() => field.close(), /Close child editors/);
+		assert.throws(() => field.splice(0, 1), /child resize/);
+		assert.throws(() => parent.referenceAdded(), /during chunk edit/);
+		assert.throws(() => parent.referenceRemoved(), /during chunk edit/);
+		assert.throws(() => parent.clone(), /during chunk edit/);
 		child.close();
 		field.close();
 		edit.close();
-		assert.throws(
-			() => parent.acquireField(edit, EmptyKey),
-			validateAssertionError(/expired chunk editor/),
-		);
+		assert.throws(() => parent.acquireField(edit, EmptyKey), /expired chunk editor/);
 		parent.referenceRemoved();
 	});
 
@@ -843,19 +792,10 @@ describe("ChunkSequence", () => {
 				}),
 			(error: unknown) => error === failure,
 		);
-		assert.throws(
-			() => assertChunksReadable(chunks),
-			validateAssertionError(/Sequence edit failed/),
-		);
-		assert.throws(() => sequence.length, validateAssertionError(/Sequence edit failed/));
-		assert.throws(
-			() => sequence.locateNode(0),
-			validateAssertionError(/Sequence edit failed/),
-		);
-		assert.throws(
-			() => sequence.acquireEditor(),
-			validateAssertionError(/Sequence edit failed/),
-		);
+		assert.throws(() => assertChunksReadable(chunks), /Sequence edit failed/);
+		assert.throws(() => sequence.length, /Sequence edit failed/);
+		assert.throws(() => sequence.locateNode(0), /Sequence edit failed/);
+		assert.throws(() => sequence.acquireEditor(), /Sequence edit failed/);
 	});
 
 	it("replaces fixed-length wrappers rather than growing shared wrappers", () => {
@@ -865,11 +805,11 @@ describe("ChunkSequence", () => {
 		const parent = new ChunkSequence([wrapper, packed(4)]);
 		assert.throws(
 			() => getChunkSequence(wrapper.subChunks)?.acquireEditor(),
-			validateAssertionError(/owner's editor/),
+			/owner's editor/,
 		);
 		const children = wrapper.takeChildren();
 		assert.notEqual(children, wrapper.subChunks);
-		assert.throws(() => child.acquireEditor(), validateAssertionError(/shared chunk/));
+		assert.throws(() => child.acquireEditor(), /shared chunk/);
 		const expanded = child.clone();
 		const edit = expanded.acquireEditor();
 		expanded.append(edit, [3], 1);
