@@ -215,7 +215,8 @@ function encodeContainerNode(
 }
 
 /**
- * Encodes a simple allowed types map to a serializable object. Needed because JSON serialization does not support Maps.
+ * Encodes a simple allowed types map to a serializable object.
+ * @remarks This is needed because JSON serialization does not support Maps.
  * @param simpleAllowedTypes - The simple allowed types map to convert.
  * @returns A serializable representation of the simple allowed types.
  */
@@ -224,6 +225,10 @@ function encodeSimpleAllowedTypes(
 ): Format.SimpleAllowedTypesFormat {
 	const encodedAllowedTypes: Format.SimpleAllowedTypesFormat = {};
 	for (const [identifier, attributes] of simpleAllowedTypes) {
+		if (attributes.isDeprecated === true) {
+			encodedAllowedTypes[identifier] = { isDeprecated: true };
+			continue;
+		}
 		const isStaged = attributes.isStaged instanceof SchemaUpgrade ? true : attributes.isStaged;
 		encodedAllowedTypes[identifier] = { isStaged };
 	}
@@ -423,6 +428,10 @@ function decodeSimpleAllowedTypes(
 	const simpleAllowedTypes = transformMapValues(
 		untypedMap,
 		(value): SimpleAllowedTypeAttributes => {
+			// A deprecated entry has no upgrade token, even if an older snapshot also marked it as staged.
+			if (value.isDeprecated === true) {
+				return { isStaged: false, isDeprecated: true };
+			}
 			const isStaged = value.isStaged === true ? createSchemaUpgrade() : value.isStaged;
 			return { isStaged };
 		},
