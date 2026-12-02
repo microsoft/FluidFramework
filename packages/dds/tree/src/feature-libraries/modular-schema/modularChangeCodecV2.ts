@@ -26,6 +26,7 @@ import {
 	decodeChange,
 	getFieldChangesetCodecs,
 } from "./modularChangeCodecV1.js";
+import { areDeltaEquivalent } from "./modularChangeDelta.js";
 import { EncodedModularChangesetV2 } from "./modularChangeFormatV2.js";
 import type { ModularChangeset } from "./modularChangeTypes.js";
 import { fieldKindsFromConfiguration, isChangesetValid } from "./modularChangeUtils.js";
@@ -63,12 +64,20 @@ export function makeModularChangeCodecV2(
 			const encoded = encodeChange(
 				change,
 				context,
+				fieldKinds,
 				fieldChangesetCodecs,
 				revisionTagCodec,
 				fieldsCodec,
 				chunkCompressionStrategy,
 			) as EncodedModularChangesetV2;
 			encoded.noChangeConstraint = change.noChangeConstraint;
+			cheapRebaseValidation("V2 encode output", (): true | string => {
+				const decoded = modularChangeCodec.decode(encoded, context);
+				return (
+					areDeltaEquivalent(change, decoded, fieldKindsFromConfiguration(fieldKinds)) ||
+					"does not match decode output"
+				);
+			});
 			return encoded;
 		},
 
