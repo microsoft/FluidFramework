@@ -125,7 +125,7 @@ export enum ChangeTypeInternal {
 
 // @alpha
 export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEvents> implements IDisposable {
-    protected constructor(tree: ISharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler);
+    protected constructor(tree: SharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler);
     abortEdit(): void;
     applyChanges(changes: readonly Change[]): void;
     // (undocumented)
@@ -147,7 +147,7 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
     openEdit(): void;
     rebaseCurrentEdit(): EditValidationResult.Valid | EditValidationResult.Invalid;
     revert(editId: EditId): void;
-    readonly tree: ISharedTree;
+    readonly tree: SharedTree;
     protected tryApplyChangesInternal(changes: readonly ChangeInternal[]): EditStatus;
     // (undocumented)
     protected tryApplyChangesInternal(...changes: readonly ChangeInternal[]): EditStatus;
@@ -209,6 +209,9 @@ export interface ConstraintInternal_0_0_2 {
 }
 
 // @alpha
+export function createSharedTree(runtime: IFluidDataStoreRuntime, id?: string): ISharedTree;
+
+// @alpha
 export type Definition = UuidString & {
     readonly Definition: 'c0ef9488-2a78-482d-aeed-37fba996354c';
 };
@@ -253,7 +256,7 @@ export interface DetachInternal_0_0_2 {
 
 // @alpha @sealed
 export class EagerCheckout extends Checkout {
-    constructor(tree: ISharedTree);
+    constructor(tree: SharedTree);
     // (undocumented)
     protected get latestCommittedView(): RevisionView;
     // (undocumented)
@@ -286,7 +289,7 @@ export interface EditBase<TChange> {
 export interface EditCommittedEventArguments {
     readonly editId: EditId;
     readonly local: boolean;
-    readonly tree: ISharedTree;
+    readonly tree: SharedTree;
 }
 
 // @alpha
@@ -429,7 +432,6 @@ export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdCon
     readonly connected: boolean;
     readonly currentView: RevisionView;
     readonly edits: OrderedEditSet<InternalizedChange>;
-    emit(event: 'error', error: unknown): boolean;
     equals(sharedTree: ISharedTree): boolean;
     getRuntime(): IFluidDataStoreRuntime;
     getWriteFormat(): WriteFormat;
@@ -454,8 +456,6 @@ export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdCon
 export interface ISharedTreeEvents extends ISharedObjectEvents {
     // (undocumented)
     (event: 'committedEdit', listener: EditCommittedHandler): any;
-    // (undocumented)
-    (event: 'sequencedEditApplied', listener: SequencedEditAppliedHandler): any;
     // (undocumented)
     (event: 'appliedSequencedEdit', listener: SequencedEditAppliedHandler): any;
 }
@@ -622,7 +622,7 @@ export interface SequencedEditAppliedEventArguments {
     readonly logger: ITelemetryLoggerExt;
     readonly outcome: EditApplicationOutcome;
     readonly reconciliationPath: ReconciliationPath;
-    readonly tree: ISharedTree;
+    readonly tree: SharedTree;
     readonly wasLocal: boolean;
 }
 
@@ -663,25 +663,7 @@ export interface SetValueInternal_0_0_2 {
 }
 
 // @alpha
-export const SharedTree: ISharedObjectKind<ISharedTree> & SharedObjectKind<ISharedTree>;
-
-// @alpha
-export type SharedTree = ISharedTree;
-
-// @alpha
-export type SharedTreeArgs<WF extends WriteFormat = WriteFormat> = [writeFormat: WF, options?: SharedTreeOptions<WF>];
-
-// @beta @legacy
-export const SharedTreeAttributes: IChannelAttributes;
-
-// @alpha
-export interface SharedTreeBaseOptions {
-    editEvictionFrequency?: number;
-    inMemoryHistorySize?: number;
-}
-
-// @alpha
-export class SharedTreeClass extends SharedObject<ISharedTreeEvents> implements ISharedTree {
+export class SharedTree extends SharedObject<ISharedTreeEvents> implements ISharedTree {
     constructor(runtime: IFluidDataStoreRuntime, id: string, ...args: SharedTreeArgs<WriteFormat.v0_0_2>);
     constructor(runtime: IFluidDataStoreRuntime, id: string, ...args: SharedTreeArgs<WriteFormat.v0_1_1>);
     // (undocumented)
@@ -699,13 +681,13 @@ export class SharedTreeClass extends SharedObject<ISharedTreeEvents> implements 
     convertToNodeId(id: StableNodeId): NodeId;
     // (undocumented)
     convertToStableNodeId(id: NodeId): StableNodeId;
-    static create(runtime: IFluidDataStoreRuntime, id?: string): SharedTreeClass;
+    static create(runtime: IFluidDataStoreRuntime, id?: string): SharedTree;
     // (undocumented)
     get currentView(): RevisionView;
     // (undocumented)
     get edits(): OrderedEditSet<InternalizedChange>;
     // (undocumented)
-    equals(sharedTree: ISharedTree): boolean;
+    equals(sharedTree: SharedTree): boolean;
     // (undocumented)
     generateNodeId(override?: string): NodeId;
     // (undocumented)
@@ -731,7 +713,7 @@ export class SharedTreeClass extends SharedObject<ISharedTreeEvents> implements 
     // (undocumented)
     get logViewer(): LogViewer;
     // (undocumented)
-    mergeEditsFrom(other: ISharedTree, edits: Iterable<Edit<InternalizedChange>>, stableIdRemapper?: (id: StableNodeId) => StableNodeId): EditId[];
+    mergeEditsFrom(other: SharedTree, edits: Iterable<Edit<InternalizedChange>>, stableIdRemapper?: (id: StableNodeId) => StableNodeId): EditId[];
     // (undocumented)
     protected onDisconnect(): void;
     // (undocumented)
@@ -759,6 +741,18 @@ export class SharedTreeClass extends SharedObject<ISharedTreeEvents> implements 
 }
 
 // @alpha
+export type SharedTreeArgs<WF extends WriteFormat = WriteFormat> = [writeFormat: WF, options?: SharedTreeOptions<WF>];
+
+// @beta @legacy
+export const SharedTreeAttributes: IChannelAttributes;
+
+// @alpha
+export interface SharedTreeBaseOptions {
+    editEvictionFrequency?: number;
+    inMemoryHistorySize?: number;
+}
+
+// @alpha
 export enum SharedTreeEvent {
     EditCommitted = "committedEdit",
     SequencedEditApplied = "sequencedEditApplied"
@@ -766,13 +760,13 @@ export enum SharedTreeEvent {
 
 // @alpha
 export class SharedTreeFactory implements IChannelFactory {
-    constructor(...args: SharedTreeArgs | []);
+    constructor(...args: SharedTreeArgs);
     static Attributes: IChannelAttributes;
     // (undocumented)
     get attributes(): IChannelAttributes;
-    create(runtime: IFluidDataStoreRuntime, id: string): SharedTreeClass;
+    create(runtime: IFluidDataStoreRuntime, id: string): SharedTree;
     // (undocumented)
-    load(runtime: IFluidDataStoreRuntime, id: string, services: IChannelServices, _channelAttributes: Readonly<IChannelAttributes>): Promise<SharedTreeClass>;
+    load(runtime: IFluidDataStoreRuntime, id: string, services: IChannelServices, _channelAttributes: Readonly<IChannelAttributes>): Promise<SharedTree>;
     static Type: string;
     // (undocumented)
     get type(): string;
@@ -805,8 +799,8 @@ export interface SharedTreeSummaryBase {
 // @alpha
 export class SharedTreeUndoRedoHandler {
     constructor(stackManager: IUndoConsumer);
-    attachTree(tree: ISharedTree): void;
-    detachTree(tree: ISharedTree): void;
+    attachTree(tree: SharedTree): void;
+    detachTree(tree: SharedTree): void;
 }
 
 // @alpha
@@ -953,7 +947,7 @@ export type TraitNodeIndex = number & {
 
 // @alpha
 export class Transaction extends TypedEventEmitter<TransactionEvents> {
-    constructor(tree: ISharedTree);
+    constructor(tree: SharedTree);
     apply(...changes: readonly Change[]): EditStatus;
     // (undocumented)
     apply(changes: readonly Change[]): EditStatus;
@@ -963,7 +957,7 @@ export class Transaction extends TypedEventEmitter<TransactionEvents> {
     readonly startingView: TreeView;
     get status(): EditStatus;
     // (undocumented)
-    readonly tree: ISharedTree;
+    readonly tree: SharedTree;
 }
 
 // @alpha
