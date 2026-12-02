@@ -101,6 +101,9 @@ sequenceDiagram
    Check that <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canInitialize">`view.compatibility.canInitialize`</ApiLink> is false; an unexpectedly uninitialized tree is an error.
 3. **Apply available schema upgrades.**
    If <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canUpgrade">`canUpgrade`</ApiLink> is true, call <ApiLink package="fluid-framework" api="TreeView.upgradeSchema">`view.upgradeSchema()`</ApiLink>, even if the view can already use the document.
+   For example, a view may be able to read a document before its stored schema permits a new type.
+   If you upgrade only when the view cannot open the document, that type can remain unavailable for writes even after your shared configuration enables it.
+   Applying the upgrade on load lets existing documents use the features your rollout has enabled.
 4. **Check compatibility and use the view.**
    If <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canView">`canView`</ApiLink> is false after upgrading, report an incompatibility error.
    Accessing <ApiLink package="fluid-framework" api="TreeView.root">`view.root`</ApiLink> in this state throws.
@@ -162,7 +165,7 @@ sequenceDiagram
 -   Reuse one configuration whose schema compatibility is validated by snapshot tests.
 -   Initialize new trees before attaching them; treat an uninitialized existing tree as an error.
 -   Apply available upgrades and report incompatibility if `canView` remains false.
--   On schema changes, invalidate affected application state and rerun the upgrade/compatibility checks; release the subscription when disposing the view.
+-   On schema changes, invalidate affected application state and rerun the upgrade/compatibility checks; release the `schemaChanged` event subscription when disposing the view.
 
 ## See Also
 
