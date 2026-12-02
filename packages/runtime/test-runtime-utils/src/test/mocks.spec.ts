@@ -28,7 +28,8 @@ describe("MockObjectStorageService", () => {
 	it("distinguishes a missing blob from an empty blob", async () => {
 		const storage = new MockObjectStorageService({ empty: "" });
 		await assert.rejects(storage.readBlob("missing"), /Missing blob: missing/);
-		assert.equal((await storage.readBlob("empty")).byteLength, 0);
+		const emptyBlob = await storage.readBlob("empty");
+		assert.equal(emptyBlob.byteLength, 0);
 	});
 });
 
