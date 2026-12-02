@@ -433,7 +433,11 @@ export class DocumentDeltaConnection
 					// pre-0.58 error message: clientClosingConnection
 					error?.message ?? DocumentDeltaConnection.errorMessageForClientDisposeWithoutError,
 					{ canRetry: error === undefined },
-					{ driverVersion },
+					// Mark disposal without an originating error so interrupted operations can identify a clean close.
+					{
+						driverVersion,
+						...(error === undefined ? { isCleanDeltaConnectionDisposal: true } : {}),
+					},
 				),
 			);
 		}

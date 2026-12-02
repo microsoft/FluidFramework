@@ -6,7 +6,10 @@
 import { strict as assert } from "node:assert";
 
 import type { IClient } from "@fluidframework/driver-definitions";
-import type { IAnyDriverError } from "@fluidframework/driver-definitions/internal";
+import {
+	DriverErrorTypes,
+	type IAnyDriverError,
+} from "@fluidframework/driver-definitions/internal";
 import { createOdspNetworkError } from "@fluidframework/odsp-doclib-utils/internal";
 import {
 	type IOdspResolvedUrl,
@@ -266,6 +269,7 @@ describe("OdspDocumentDeltaConnection tests", () => {
 
 		for (const disconnect of [
 			"dispose",
+			"dispose without error",
 			"server",
 			"server-client",
 			"socket",
@@ -275,9 +279,15 @@ describe("OdspDocumentDeltaConnection tests", () => {
 				const connection = await createConnection();
 				assert(socket !== undefined);
 				const { promise, nonce } = startFlush(connection);
+				const cause =
+					disconnect === "dispose"
+						? createOdspNetworkError("Not authorized during flush", 401)
+						: undefined;
 				let disconnectReason: IAnyDriverError | undefined;
+				let disconnectCount = 0;
 				connection.on("disconnect", (reason: IAnyDriverError) => {
 					disconnectReason = reason;
+					disconnectCount++;
 				});
 				const rejected = assert.rejects(
 					promise,
@@ -285,8 +295,9 @@ describe("OdspDocumentDeltaConnection tests", () => {
 				);
 				now = 25;
 				switch (disconnect) {
-					case "dispose": {
-						connection.dispose(new Error("Disposed during flush"));
+					case "dispose":
+					case "dispose without error": {
+						connection.dispose(cause);
 						break;
 					}
 					case "server": {
@@ -319,7 +330,26 @@ describe("OdspDocumentDeltaConnection tests", () => {
 				assert(connection.disposed);
 				assert.equal(socket.listenerCount("flush_ops_response"), 0);
 				await promptly(rejected);
+				assert(isFluidError(disconnectReason));
+				assert.equal(
+					disconnectReason.getTelemetryProperties().isCleanDeltaConnectionDisposal,
+					disconnect === "dispose without error" ? true : undefined,
+				);
+				if (cause !== undefined) {
+					assert.equal(disconnectReason, cause);
+					assert.equal(disconnectReason.errorType, DriverErrorTypes.authorizationError);
+					assert.equal(disconnectReason.canRetry, false);
+				} else if (disconnect === "dispose without error") {
+					assert.equal(disconnectReason.errorType, DriverErrorTypes.genericNetworkError);
+					assert.equal(disconnectReason.canRetry, true);
+				}
+				/* eslint-disable @typescript-eslint/dot-notation -- Check that disconnect released the private flush state. */
+				assert.equal(connection["flushDeferred"], undefined);
+				assert.equal(connection["flushOpNonce"], undefined);
+				assert.equal(connection["flushStartTime"], undefined);
+				/* eslint-enable @typescript-eslint/dot-notation */
 				connection.dispose();
+				assert.equal(disconnectCount, 1);
 				socket.emit("flush_ops_response", {
 					nonce,
 					code: 200,
