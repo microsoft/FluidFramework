@@ -81,7 +81,7 @@ compatibility window for a client toward the end of a Range can be up to ~24 mon
 1. **Document access enforcement**: Clients running a Fluid version older than what the document requires may be blocked from opening it, preventing data corruption or runtime errors. This applies even when only one client reads the document. See [Errors and Warnings to Monitor](#errors-and-warnings-to-monitor) for the specific error signals.
 2. **Write format and feature selection**: It automatically enables or disables features based on the specified version so clients at that version or newer can interpret the resulting data format. For example, if `oldestSupportedClient` is set to `"2.0.0"`, features like grouped batching are safely enabled because all clients at version 2.0.0 or later can interpret that format.
 
-Starting with Client 3.10, applications must make this compatibility choice explicitly when they configure the container runtime.
+Starting with Client 3.20, applications must make this compatibility choice explicitly when they configure the container runtime.
 Use `oldestSupportedClient` to select the oldest client version that must retain document access.
 This explicit choice prevents a default value from changing the compatibility requirements without the application's knowledge.
 

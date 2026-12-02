@@ -50,7 +50,7 @@ To preserve document access, customers must choose a version that all active dep
 Client 3.0 accepts stable 2.x versions and 3.x minor checkpoints whose patch is zero.
 Therefore, deployments that must collaborate must use Fluid Framework 2.0.0 or later.
 
-Starting with Client 3.10, public runtime entry points require callers to make this choice explicitly.
+Starting with Client 3.20, public runtime entry points require callers to make this choice explicitly.
 New callers use `oldestSupportedClient`.
 Existing beta callers can continue to use `minVersionForCollab` on the same parameter interfaces.
 Both properties remain optional in TypeScript to preserve existing declarations and interface extensions.

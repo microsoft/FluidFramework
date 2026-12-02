@@ -6,7 +6,7 @@
 Require an explicit oldest supported client when creating container runtimes
 
 Your application must choose the oldest Fluid Framework client that can read and process its documents.
-To make this choice explicit, the following entry points no longer select a default compatibility version in 3.10.0:
+To make this choice explicit, the following entry points no longer select a default compatibility version in 3.20.0:
 
 | Entry point | Existing parameter interface |
 | --- | --- |
