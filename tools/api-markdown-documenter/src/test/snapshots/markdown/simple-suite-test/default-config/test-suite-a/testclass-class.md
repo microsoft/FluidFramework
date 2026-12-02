@@ -37,9 +37,10 @@ Here are some remarks about the class
 
 ## Static Methods
 
-| Method | Return Type | Description |
-| - | - | - |
-| [testClassStaticMethod(foo)](/test-suite-a/testclass-class#testclassstaticmethod-method) | string | Test class static method |
+| Method | Inherited From | Return Type | Description |
+| - | - | - | - |
+| [getDefaultLabel()](/test-suite-a/testabstractclass-class#getdefaultlabel-method) | [TestAbstractClass](/test-suite-a/testabstractclass-class) | string | Returns the default label for this class. |
+| [testClassStaticMethod(foo)](/test-suite-a/testclass-class#testclassstaticmethod-method) | | string | Test class static method |
 
 ## Events
 
@@ -49,19 +50,21 @@ Here are some remarks about the class
 
 ## Properties
 
-| Property | Modifiers | Type | Description |
-| - | - | - | - |
-| [abstractPropertyGetter](/test-suite-a/testclass-class#abstractpropertygetter-property) | `readonly` | [TestMappedType](/test-suite-a/testmappedtype-typealias) | <p>A test abstract getter property.</p><p>@escapedTag</p> |
-| [testClassGetterProperty](/test-suite-a/testclass-class#testclassgetterproperty-property) | `virtual` | number | Test class property with both a getter and a setter. |
-| [testClassProperty](/test-suite-a/testclass-class#testclassproperty-property) | `readonly` | TTypeParameterB | Test class property |
+| Property | Inherited From | Modifiers | Type | Description |
+| - | - | - | - | - |
+| [abstractPropertyGetter](/test-suite-a/testclass-class#abstractpropertygetter-property) | | `readonly` | [TestMappedType](/test-suite-a/testmappedtype-typealias) | <p>A test abstract getter property.</p><p>@escapedTag</p> |
+| [protectedProperty](/test-suite-a/testabstractclass-class#protectedproperty-property) | [TestAbstractClass](/test-suite-a/testabstractclass-class) | `protected`, `readonly` | [TestEnum](/test-suite-a/testenum-enum) | A test protected property. |
+| [testClassGetterProperty](/test-suite-a/testclass-class#testclassgetterproperty-property) | | `virtual` | number | Test class property with both a getter and a setter. |
+| [testClassProperty](/test-suite-a/testclass-class#testclassproperty-property) | | `readonly` | TTypeParameterB | Test class property |
 
 ## Methods
 
-| Method | Modifiers | Return Type | Description |
-| - | - | - | - |
-| [publicAbstractMethod()](/test-suite-a/testclass-class#publicabstractmethod-method) | | void | A test public abstract method. |
-| [testClassMethod(input)](/test-suite-a/testclass-class#testclassmethod-method) | `sealed` | TTypeParameterA | Test class method |
-| [virtualMethod()](/test-suite-a/testclass-class#virtualmethod-method) | | number | Overrides [virtualMethod()](/test-suite-a/testabstractclass-class#virtualmethod-method). |
+| Method | Inherited From | Modifiers | Return Type | Description |
+| - | - | - | - | - |
+| [publicAbstractMethod()](/test-suite-a/testclass-class#publicabstractmethod-method) | | | void | A test public abstract method. |
+| [sealedMethod()](/test-suite-a/testabstractclass-class#sealedmethod-method) | [TestAbstractClass](/test-suite-a/testabstractclass-class) | `protected`, `sealed` | string | A test `@sealed` method. |
+| [testClassMethod(input)](/test-suite-a/testclass-class#testclassmethod-method) | | `sealed` | TTypeParameterA | Test class method |
+| [virtualMethod()](/test-suite-a/testclass-class#virtualmethod-method) | | | number | Overrides [virtualMethod()](/test-suite-a/testabstractclass-class#virtualmethod-method). |
 
 ## Constructor Details
 
@@ -122,6 +125,8 @@ get abstractPropertyGetter(): TestMappedType;
 
 **Type**: [TestMappedType](/test-suite-a/testmappedtype-typealias)
 
+**Overrides**: [TestAbstractClass.abstractPropertyGetter](/test-suite-a/testabstractclass-class#abstractpropertygetter-property)
+
 <h3 id="testclassgetterproperty-property">testClassGetterProperty</h3>
 
 Test class property with both a getter and a setter.
@@ -180,6 +185,8 @@ A test public abstract method.
 ```typescript
 publicAbstractMethod(): void;
 ```
+
+**Overrides**: [TestAbstractClass.publicAbstractMethod()](/test-suite-a/testabstractclass-class#publicabstractmethod-method)
 
 <h3 id="testclassmethod-method">testClassMethod</h3>
 
@@ -244,6 +251,8 @@ Overrides [virtualMethod()](/test-suite-a/testabstractclass-class#virtualmethod-
 /** @override */
 protected virtualMethod(): number;
 ```
+
+**Overrides**: [TestAbstractClass.virtualMethod()](/test-suite-a/testabstractclass-class#virtualmethod-method)
 
 <h4 id="virtualmethod-returns">Returns</h4>
 

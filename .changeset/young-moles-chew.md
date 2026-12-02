@@ -4,17 +4,15 @@
 ---
 Add an interface for the experimental tree
 
-The package exports `createSharedTree` and `ISharedTree` so application code can create and use a tree without the implementation class.
-The new function uses the factory registered with the data store runtime, so it preserves the configured write format and options.
-Existing `SharedTree` class exports, factory results, and helper signatures remain unchanged.
-The interface retains the inherited handle type and exposes the existing connection state and lifecycle methods.
+You can now create an experimental tree with `createSharedTree`, which returns the new `ISharedTree` interface.
+The function uses the factory registered with the data store runtime, so the resulting tree keeps the configured write format and options.
 
 ```typescript
-import { createSharedTree, type ISharedTree } from "@fluid-experimental/tree";
+import { createSharedTree } from "@fluid-experimental/tree";
 
-const tree: ISharedTree = createSharedTree(runtime);
+const tree = createSharedTree(runtime);
 ```
 
-This addition prepares consumers for the replacement of the implementation class.
-It does not remove APIs or change persisted data formats.
-See [issue #26691](https://github.com/microsoft/FluidFramework/issues/26691) for more details.
+Once you have the tree, `ISharedTree` describes its instance API, including its handle, connection state, and lifecycle methods.
+This addition leaves existing APIs and persisted data formats unchanged.
+See [issue #26691](https://github.com/microsoft/FluidFramework/issues/26691) for the API cleanup context.
