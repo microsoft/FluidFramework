@@ -14,12 +14,12 @@ allowBuilds:
   '@azure/msal-node-extensions': true
   '@azure/msal-node-runtime': true
   '@biomejs/biome': true
-  '@vscode/deviceid': set this to true or false
+  '@vscode/deviceid': false
   classic-level: true
   core-js: true
   esbuild: true
   keytar: true
-  koffi: set this to true or false
+  koffi: true
   msgpackr-extract: true
   puppeteer: true
   unrs-resolver: true
