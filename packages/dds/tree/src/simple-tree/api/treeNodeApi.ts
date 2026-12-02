@@ -6,7 +6,7 @@
 import type { Off } from "@fluidframework/core-interfaces";
 import { assert, oob, fail, unreachableCase } from "@fluidframework/core-utils/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { EmptyKey, rootFieldKey, type DeltaMark } from "../../core/index.js";
 import { type TreeStatus, isTreeValue, FieldKinds } from "../../feature-libraries/index.js";
@@ -275,7 +275,10 @@ export const treeNodeApi: TreeNodeApi = {
 				return kernel.events.on("subtreeChangedAfterBatch", () => listener({}));
 			}
 			default: {
-				throw new UsageError(`No event named ${JSON.stringify(eventName)}.`);
+				throw usageError(
+					"No event named {…}.",
+					() => `No event named ${JSON.stringify(eventName)}.`,
+				);
 			}
 		}
 	},
@@ -492,7 +495,7 @@ export function getIdentifierFromNode(
 			}
 		}
 		default: {
-			throw new UsageError(
+			throw usageError(
 				"The node has more than one identifier. Retrieve identifiers individually via their fields instead.",
 			);
 		}

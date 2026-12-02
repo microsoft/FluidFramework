@@ -39,6 +39,7 @@ import {
 } from "@fluidframework/runtime-definitions/internal";
 import { isFluidHandle, toFluidHandleInternal } from "@fluidframework/runtime-utils/internal";
 import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	createTestConfigProvider,
 	timeoutPromise,
@@ -906,7 +907,7 @@ describe("captureFullContainerState", () => {
 					codeLoader,
 					pendingLocalState: referenceState,
 				}),
-			/Reference-only state.*requires online driver wiring/,
+			validateUsageError(/Reference-only state.*requires online driver wiring/),
 			"Fully offline loading should clearly reject reference-only state",
 		);
 
@@ -920,7 +921,7 @@ describe("captureFullContainerState", () => {
 					codeLoader,
 					pendingLocalState: unmarkedEmptyState,
 				}),
-			/Attempted to read a blob from a frozen-loaded container/,
+			validateUsageError(/Attempted to read a blob from a frozen-loaded container/),
 			"An unmarked empty blob map should not be misclassified as reference-only state",
 		);
 
@@ -1004,7 +1005,9 @@ describe("captureFullContainerState", () => {
 					documentServiceFactory,
 					request: { url: "https://example.com/anything" },
 				}),
-			/resolved URL is not in the shape required by tryParseCompatibleResolvedUrl/,
+			validateUsageError(
+				/resolved URL is not in the shape required by tryParseCompatibleResolvedUrl.*fluid:\/\/example\.com\/onlyonesegment/,
+			),
 			"Expected captureFullContainerState to reject a resolver emitting a non-conforming URL shape",
 		);
 	});

@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	buildForest,
@@ -42,8 +42,10 @@ function minimizeSharedTreeChange(
 		(innerChange) => innerChange.type === "data",
 	).length;
 	if (countOfDataChanges > 1) {
-		throw new UsageError(
-			`At most one edit group can be minimized, but ${countOfDataChanges} were found. To workaround this limitation, pair at most one content edit with any schema changes.`,
+		throw usageError(
+			"At most one edit group can be minimized, but {…} were found. To workaround this limitation, pair at most one content edit with any schema changes.",
+			() =>
+				`At most one edit group can be minimized, but ${countOfDataChanges} were found. To workaround this limitation, pair at most one content edit with any schema changes.`,
 		);
 	}
 	return mapDataChanges(change, (dataChange) =>

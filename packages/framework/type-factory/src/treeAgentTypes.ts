@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * Type kinds for the type factory type system.
@@ -456,7 +456,7 @@ export const typeFactory = {
 	 */
 	tuple(items: readonly TypeFactoryType[], rest?: TypeFactoryType): TypeFactoryTuple {
 		if (items.length === 0 && rest === undefined) {
-			throw new UsageError(
+			throw usageError(
 				"typeFactory.tuple requires at least one item or a rest type. Empty tuples are not supported.",
 			);
 		}
@@ -469,7 +469,7 @@ export const typeFactory = {
 	 */
 	union(options: readonly TypeFactoryType[]): TypeFactoryUnion {
 		if (options.length === 0) {
-			throw new UsageError(
+			throw usageError(
 				"typeFactory.union requires at least one option. Empty unions are not valid TypeScript types.",
 			);
 		}
@@ -482,7 +482,7 @@ export const typeFactory = {
 	 */
 	intersection(types: readonly TypeFactoryType[]): TypeFactoryIntersection {
 		if (types.length === 0) {
-			throw new UsageError(
+			throw usageError(
 				"typeFactory.intersection requires at least one type. Empty intersections are not valid TypeScript types.",
 			);
 		}

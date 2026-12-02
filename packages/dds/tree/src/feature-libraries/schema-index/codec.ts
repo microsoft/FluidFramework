@@ -5,7 +5,7 @@
 
 import { fail } from "@fluidframework/core-utils/internal";
 import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { VersionDispatchingCodecBuilder, FluidClientVersion } from "../../codec/index.js";
 import {
 	SchemaFormatVersion,
@@ -169,10 +169,10 @@ function decodeV3(f: FormatV3): TreeStoredSchema {
 	// Values and canonical ordering require validation beyond the structural format checks.
 	for (const [libraryId, version] of f.schemaVersion) {
 		if (!Number.isSafeInteger(version) || version < 0) {
-			throw new UsageError("Stored schema versions must be non-negative safe integers.");
+			throw usageError("Stored schema versions must be non-negative safe integers.");
 		}
 		if (previous !== undefined && previous >= libraryId) {
-			throw new UsageError(
+			throw usageError(
 				"Stored schema versions must be sorted by library identifier and contain no duplicates.",
 			);
 		}

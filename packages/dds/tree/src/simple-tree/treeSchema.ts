@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	LeafNodeStoredSchema,
@@ -151,8 +151,8 @@ export class SchemaComponent implements TransitiveSchemaInfo {
 	 * Does not create root-derived data.
 	 * Use {@link getRootSchemaDerivedData} for field schemas.
 	 * Subject to the callback and failure constraints of {@link runSchemaInitialization}.
-	 * @throws A {@link UsageError} if distinct reachable schemas have the same identifier.
-	 * @throws A {@link UsageError} if a callback starts nested schema initialization.
+	 * @throws A {@link @fluidframework/telemetry-utils#UsageError} if distinct reachable schemas have the same identifier.
+	 * @throws A {@link @fluidframework/telemetry-utils#UsageError} if a callback starts nested schema initialization.
 	 */
 	public static fromSchema(schema: TreeNodeSchema): SchemaComponent {
 		const component = getOrCreateSchemaComponent(schema);
@@ -171,7 +171,7 @@ export class SchemaComponent implements TransitiveSchemaInfo {
 	 * Computed on first access and cached only after reachable identifier uniqueness is validated.
 	 * Discovering a component does not materialize its map.
 	 * Iteration order is unspecified; serializers that require stable ordering must canonicalize it.
-	 * @throws A {@link UsageError} if distinct reachable schemas have the same identifier.
+	 * @throws A {@link @fluidframework/telemetry-utils#UsageError} if distinct reachable schemas have the same identifier.
 	 * @remarks
 	 * The first access traverses reachable components; later accesses return the cached map.
 	 * Does not populate descendant components' definition caches.
@@ -224,11 +224,11 @@ let isInitializingSchema = false;
  * If initialization or conversion throws, continued use of the affected schemas is unsupported.
  * Cache changes are not rolled back, and retry and fault isolation are not guaranteed.
  * Resetting the guard avoids disabling all schema initialization after an exception; it does not restore failed schemas.
- * @throws A {@link UsageError} if a callback starts nested schema initialization.
+ * @throws A {@link @fluidframework/telemetry-utils#UsageError} if a callback starts nested schema initialization.
  */
 function runSchemaInitialization<T>(initialize: () => T): T {
 	if (isInitializingSchema) {
-		throw new UsageError(
+		throw usageError(
 			"Schema initialization must not be reentrant. Do not start another schema initialization from a lazy schema reference, metadata getter, or schema upgrade policy.",
 		);
 	}
@@ -293,7 +293,7 @@ export class RootSchemaDerivedData implements TransitiveSchemaInfo {
 	/**
 	 * All reachable node definitions, validated and cached on first access.
 	 * Reuses a single referenced component's map; otherwise traverses components without materializing their maps.
-	 * @throws A {@link UsageError} if distinct reachable schemas have the same identifier.
+	 * @throws A {@link @fluidframework/telemetry-utils#UsageError} if distinct reachable schemas have the same identifier.
 	 */
 	public get definitions(): TreeSchema["definitions"] {
 		return (this.#definitions ??=
@@ -335,7 +335,7 @@ export class RootSchemaDerivedData implements TransitiveSchemaInfo {
 	 * Converts this root using {@link toStoredSchema}'s caching semantics.
 	 * @remarks
 	 * Subject to the callback and failure constraints of {@link runSchemaInitialization}.
-	 * @throws A {@link UsageError} if a callback starts nested schema initialization.
+	 * @throws A {@link @fluidframework/telemetry-utils#UsageError} if a callback starts nested schema initialization.
 	 */
 	public getStoredSchema(options: StagedSchemaUpgradePolicy): TreeStoredSchema {
 		if (!this.hasStagedSchema) {
@@ -384,8 +384,8 @@ const schemaComponentCache = new WeakMap<TreeNodeSchema, SchemaComponent>();
  * @param rootSchema - The root schema to analyze.
  * Lazy schema references must be ready to evaluate, and schema definitions must remain unchanged after evaluation.
  * @returns Data derived from the schema, memoized by the original root identity.
- * @throws A {@link UsageError} if distinct reachable schemas have the same identifier.
- * @throws A {@link UsageError} if a callback starts nested schema initialization.
+ * @throws A {@link @fluidframework/telemetry-utils#UsageError} if distinct reachable schemas have the same identifier.
+ * @throws A {@link @fluidframework/telemetry-utils#UsageError} if a callback starts nested schema initialization.
  * @remarks
  * Graph and staging analysis are logically pure: they depend only on the supplied schema, not on cache state.
  * Evaluation of lazy schema references and internal cache population are implementation effects.
@@ -742,7 +742,7 @@ export function hasCachedSchemaComponentForTesting(schema: TreeNodeSchema): bool
  * Configuration-specific validation and reachable identifier validation are separate operations.
  * Guards discovery with {@link runSchemaInitialization}, after checking for an existing component.
  * Cached components can be retrieved during initialization, even before their definitions have been materialized.
- * @throws A {@link UsageError} if a callback starts nested component discovery.
+ * @throws A {@link @fluidframework/telemetry-utils#UsageError} if a callback starts nested component discovery.
  */
 function getOrCreateSchemaComponent(root: TreeNodeSchema): SchemaComponent {
 	const cached = schemaComponentCache.get(root);
@@ -838,8 +838,10 @@ function addDefinition(
 	schema: TreeNodeSchema,
 ): void {
 	if (definitions.has(schema.identifier)) {
-		throw new UsageError(
-			`Multiple schema encountered with the identifier ${JSON.stringify(schema.identifier)}. Remove or rename them to avoid the collision.`,
+		throw usageError(
+			"Multiple schema encountered with the identifier {…}. Remove or rename them to avoid the collision.",
+			() =>
+				`Multiple schema encountered with the identifier ${JSON.stringify(schema.identifier)}. Remove or rename them to avoid the collision.`,
 		);
 	}
 	definitions.set(

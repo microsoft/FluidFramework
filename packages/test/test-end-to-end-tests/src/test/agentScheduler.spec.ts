@@ -9,6 +9,7 @@ import { describeCompat } from "@fluid-private/test-version-utils";
 import { IAgentScheduler, TaskSubscription } from "@fluidframework/agent-scheduler/internal";
 import { IContainer } from "@fluidframework/container-definitions/internal";
 import { disabledCompressionConfig } from "@fluidframework/container-runtime/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	ITestObjectProvider,
 	createTestContainerRuntimeFactory,
@@ -22,6 +23,12 @@ import {
 let writeModeCount = 0;
 const forceWriteMode = async (scheduler: IAgentScheduler): Promise<void> =>
 	scheduler.register(`makeWriteMode ${writeModeCount++}`);
+
+// Historical schedulers threw plain-text errors, sometimes including the task name.
+const schedulerError = (message: string, legacyMessage: string) => (error: Error) =>
+	error.message === legacyMessage ||
+	error.message === message ||
+	validateUsageError(message)(error);
 
 describeCompat("AgentScheduler", "FullCompat", (getTestObjectProvider, apis) => {
 	const getContainerRuntimeFactory = (forLoad: boolean): fluidEntryPoint => {
@@ -97,24 +104,20 @@ describeCompat("AgentScheduler", "FullCompat", (getTestObjectProvider, apis) => 
 		});
 
 		it("Duplicate picking fails", async () => {
-			// Added to support back compat error messages
-			const validErrors = ["Task is already attempted", "task1 is already attempted"];
 			await scheduler.pick("task1", async () => {});
 			assert.deepStrictEqual(scheduler.pickedTasks(), ["task1"]);
-			await scheduler
-				.pick("task1", async () => {})
-				.catch((err) => {
-					assert(validErrors.includes(err.message));
-				});
+			await assert.rejects(
+				scheduler.pick("task1", async () => {}),
+				schedulerError("Task is already attempted", "task1 is already attempted"),
+			);
 		});
 
 		it("Unpicked task release should fail", async () => {
-			// Added to support back compat error messages
-			const validErrors = ["Task was never registered", "task2 was never registered"];
 			await scheduler.pick("task1", async () => {});
-			await scheduler.release("task2").catch((err) => {
-				assert(validErrors.includes(err.message));
-			});
+			await assert.rejects(
+				scheduler.release("task2"),
+				schedulerError("Task was never registered", "task2 was never registered"),
+			);
 		});
 
 		it("Should pick previously released task", async () => {
@@ -195,13 +198,6 @@ describeCompat("AgentScheduler", "FullCompat", (getTestObjectProvider, apis) => 
 		});
 
 		it("Tasks not currently hold can not be released", async () => {
-			// Added to support back compat error messages
-			const validErrors = [
-				"Task is not currently picked",
-				"task1 was never picked",
-				"task2 was never picked",
-				"task4 was never picked",
-			];
 			await scheduler1.pick("task1", async () => {});
 			await scheduler1.pick("task2", async () => {});
 			await scheduler2.pick("task2", async () => {});
@@ -213,15 +209,16 @@ describeCompat("AgentScheduler", "FullCompat", (getTestObjectProvider, apis) => 
 			await scheduler2.pick("task6", async () => {});
 
 			await provider.ensureSynchronized();
-			await scheduler1.release("task4").catch((err) => {
-				assert(validErrors.includes(err.message));
-			});
-			await scheduler2.release("task1").catch((err) => {
-				assert(validErrors.includes(err.message));
-			});
-			await scheduler2.release("task2").catch((err) => {
-				assert(validErrors.includes(err.message));
-			});
+			for (const [scheduler, task] of [
+				[scheduler1, "task4"],
+				[scheduler2, "task1"],
+				[scheduler2, "task2"],
+			] as const) {
+				await assert.rejects(
+					scheduler.release(task),
+					schedulerError("Task is not currently picked", `${task} was never picked`),
+				);
+			}
 		});
 
 		it("Released tasks are automatically picked up by interested clients", async () => {

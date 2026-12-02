@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * Validates that the provided index is a safe integer.
@@ -14,7 +14,10 @@ import { UsageError } from "@fluidframework/telemetry-utils/internal";
  */
 export function validateSafeInteger(index: number, apiName: string): void {
 	if (!Number.isSafeInteger(index)) {
-		throw new UsageError(`Expected a safe integer passed to ${apiName}, got ${index}.`);
+		throw usageError(
+			"Expected a safe integer passed to {…}, got {…}.",
+			() => `Expected a safe integer passed to ${apiName}, got ${index}.`,
+		);
 	}
 }
 
@@ -27,7 +30,10 @@ export function validateSafeInteger(index: number, apiName: string): void {
 export function validatePositiveIndex(index: number, apiName: string): void {
 	validateSafeInteger(index, apiName);
 	if (index < 0) {
-		throw new UsageError(`Expected non-negative index passed to ${apiName}, got ${index}.`);
+		throw usageError(
+			"Expected non-negative index passed to {…}, got {…}.",
+			() => `Expected non-negative index passed to ${apiName}, got ${index}.`,
+		);
 	}
 }
 
@@ -48,14 +54,18 @@ export function validateIndex(
 	validatePositiveIndex(index, apiName);
 	if (allowOnePastEnd) {
 		if (index > array.length) {
-			throw new UsageError(
-				`Index value passed to ${apiName} is out of bounds. Expected at most ${array.length}, got ${index}.`,
+			throw usageError(
+				"Index value passed to {…} is out of bounds. Expected at most {…}, got {…}.",
+				() =>
+					`Index value passed to ${apiName} is out of bounds. Expected at most ${array.length}, got ${index}.`,
 			);
 		}
 	} else {
 		if (index >= array.length) {
-			throw new UsageError(
-				`Index value passed to ${apiName} is out of bounds. Expected at most ${array.length - 1}, got ${index}.`,
+			throw usageError(
+				"Index value passed to {…} is out of bounds. Expected at most {…}, got {…}.",
+				() =>
+					`Index value passed to ${apiName} is out of bounds. Expected at most ${array.length - 1}, got ${index}.`,
 			);
 		}
 	}
@@ -79,8 +89,10 @@ export function validateIndexRange(
 	apiName: string,
 ): void {
 	if (startIndex > endIndex) {
-		throw new UsageError(
-			`Malformed range passed to ${apiName}. Start index ${startIndex} is greater than end index ${endIndex}.`,
+		throw usageError(
+			"Malformed range passed to {…}. Start index {…} is greater than end index {…}.",
+			() =>
+				`Malformed range passed to ${apiName}. Start index ${startIndex} is greater than end index ${endIndex}.`,
 		);
 	}
 	validateIndex(startIndex, array, apiName, true);

@@ -6,7 +6,7 @@
 import type { IFluidHandle } from "@fluidframework/core-interfaces";
 import { assert, fail } from "@fluidframework/core-utils/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	aboveRootPlaceholder,
@@ -159,8 +159,10 @@ export function applySchemaToParserOptions(
 							if (isObjectNodeSchema(simpleNodeSchema)) {
 								const info = simpleNodeSchema.flexKeyMap.get(inputKey);
 								if (info === undefined) {
-									throw new UsageError(
-										`Failed to parse VerboseTree due to unexpected key ${JSON.stringify(inputKey)} on type ${JSON.stringify(type)}.`,
+									throw usageError(
+										"Failed to parse VerboseTree due to unexpected key {…} on type {…}.",
+										() =>
+											`Failed to parse VerboseTree due to unexpected key ${JSON.stringify(inputKey)} on type ${JSON.stringify(type)}.`,
 									);
 								}
 								return info.storedKey;

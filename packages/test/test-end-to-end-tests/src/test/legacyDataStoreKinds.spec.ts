@@ -35,6 +35,7 @@ import {
 	ServiceContainerBase,
 	toFluidHandleInternal,
 } from "@fluidframework/runtime-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	createSummarizerCore,
 	defaultTestOldestSupportedClient,
@@ -428,7 +429,9 @@ describeCompat("Legacy data-store kind bridge", "NoCompat", (getTestObjectProvid
 		);
 		await assert.rejects(
 			alpha.createDataStore(conflictingKind),
-			/The data-store kind does not match the factory registered in the container runtime/,
+			validateUsageError(
+				"The data-store kind does not match the factory registered in the container runtime",
+			),
 		);
 	});
 

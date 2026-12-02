@@ -23,7 +23,7 @@ import {
 	isFluidError,
 	type MonitoringContext,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import type {
@@ -958,7 +958,7 @@ export class RunningSummarizer
 		// return a promise that caller can await before trying again.
 		if (this.summarizingLock !== undefined) {
 			// The heuristics are blocking concurrent summarize attempts.
-			throw new UsageError("Attempted to run an already-running summarizer on demand");
+			throw usageError("Attempted to run an already-running summarizer on demand");
 		}
 
 		const { reason, retryOnFailure, ...summarizeOptions } = options;

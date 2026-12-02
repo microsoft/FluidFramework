@@ -15,7 +15,7 @@ import type {
 	ISnapshotTree,
 	IVersion,
 } from "@fluidframework/driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * @internal
@@ -45,7 +45,7 @@ export class DocumentStorageServiceProxy implements IDocumentStorageService {
 		if (this.internalStorageService.getSnapshot !== undefined) {
 			return this.internalStorageService.getSnapshot(snapshotFetchOptions);
 		}
-		throw new UsageError(
+		throw usageError(
 			"getSnapshot api should exist on internal storage in documentStorageServiceProxy class",
 		);
 	}

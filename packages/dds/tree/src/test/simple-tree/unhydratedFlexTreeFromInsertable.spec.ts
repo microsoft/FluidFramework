@@ -386,7 +386,9 @@ describe("unhydratedFlexTreeFromInsertable", () => {
 						["Hello world", true],
 						schemaFactory.array(schemaFactory.string),
 					),
-				/The provided data is incompatible with all of the types allowed by the schema/,
+				validateUsageError(
+					/The provided data is incompatible with all of the types allowed by the schema/,
+				),
 			);
 		});
 	});
@@ -570,7 +572,9 @@ describe("unhydratedFlexTreeFromInsertable", () => {
 
 			assert.throws(
 				() => unhydratedFlexTreeFromInsertable(tree, schema),
-				/The provided data is incompatible with all of the types allowed by the schema/,
+				validateUsageError(
+					/The provided data is incompatible with all of the types allowed by the schema/,
+				),
 			);
 		});
 	});
@@ -756,7 +760,9 @@ describe("unhydratedFlexTreeFromInsertable", () => {
 						},
 						schema,
 					),
-				/The provided data is incompatible with all of the types allowed by the schema/,
+				validateUsageError(
+					/The provided data is incompatible with all of the types allowed by the schema/,
+				),
 			);
 		});
 	});

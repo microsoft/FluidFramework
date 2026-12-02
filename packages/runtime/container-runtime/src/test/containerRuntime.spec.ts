@@ -83,6 +83,7 @@ import {
 	MockDeltaManager,
 	MockFluidDataStoreRuntime,
 	MockQuorumClients,
+	validateUsageError,
 } from "@fluidframework/test-runtime-utils/internal";
 import Sinon, { type SinonFakeTimers } from "sinon";
 
@@ -384,9 +385,7 @@ describe("Runtime", () => {
 							existing: false,
 							provideEntryPoint: mockProvideEntryPoint,
 						}),
-						(error: Error) =>
-							error instanceof UsageError &&
-							error.message === "Loader must provide a tagged logger",
+						validateUsageError("Loader must provide a tagged logger"),
 					);
 
 					assert(closeFn.calledOnce, "The incompatible container should be closed");
@@ -1312,9 +1311,7 @@ describe("Runtime", () => {
 								containerRuntime.orderSequentially(() => {
 									containerRuntime.enterStagingMode();
 								}),
-							(e: Error & IErrorBase) =>
-								e.errorType === ContainerErrorTypes.usageError &&
-								e.message === "Already in staging mode",
+							validateUsageError("Already in staging mode"),
 							"Entering Staging Mode inside orderSequentially should throw",
 						);
 						assert.equal(containerRuntime.inStagingMode, false, "Still in Staging Mode");
@@ -2647,9 +2644,7 @@ describe("Runtime", () => {
 				setApplyingStashedOps(true);
 				assert.throws(
 					() => submitDataStoreOp(containerRuntime, "1", testDataStoreMessage),
-					(error: IErrorBase) =>
-						error.errorType === ContainerErrorTypes.usageError &&
-						error.message === "Local op submitted during stashed-op apply window",
+					validateUsageError("Local op submitted during stashed-op apply window"),
 				);
 				mockLogger.assertMatchAny([
 					{
@@ -5367,12 +5362,7 @@ describe("Runtime", () => {
 								},
 								provideEntryPoint: mockProvideEntryPoint,
 							}),
-						(error: IErrorBase) => {
-							return (
-								error.errorType === ContainerErrorTypes.usageError &&
-								error.message === "If compression is enabled, op grouping must be enabled too"
-							);
-						},
+						validateUsageError("If compression is enabled, op grouping must be enabled too"),
 						"Container should throw when op compression is on and op grouping is off",
 					);
 				});
@@ -5391,13 +5381,9 @@ describe("Runtime", () => {
 								oldestSupportedClient: "2.40.0",
 								provideEntryPoint: mockProvideEntryPoint,
 							}),
-						(error: IErrorBase) => {
-							return (
-								error.errorType === ContainerErrorTypes.usageError &&
-								error.message ===
-									"explicitSchemaControl must be enabled to use createBlobPayloadPending"
-							);
-						},
+						validateUsageError(
+							"explicitSchemaControl must be enabled to use createBlobPayloadPending",
+						),
 						"Container should throw when createBlobPayloadPending is on and explicitSchemaControl is not enabled",
 					);
 				});
@@ -5748,10 +5734,9 @@ describe("Runtime", () => {
 							provideEntryPoint: mockProvideEntryPoint,
 							oldestSupportedClient: "2.0.0",
 						}),
-					(error: IErrorBase) =>
-						error.errorType === ContainerErrorTypes.usageError &&
-						error.message ===
-							"Runtime option createBlobPayloadPending:true requires runtime version 2.40.0. Please update minVersionForCollab (currently 2.0.0) to 2.40.0 or later to proceed.",
+					validateUsageError(
+						"Runtime option createBlobPayloadPending:true requires runtime version 2.40.0. Please update minVersionForCollab (currently 2.0.0) to 2.40.0 or later to proceed.",
+					),
 				);
 			});
 
@@ -5765,10 +5750,9 @@ describe("Runtime", () => {
 						runtimeOptions: { createBlobPayloadPending: true, explicitSchemaControl: true },
 						provideEntryPoint: mockProvideEntryPoint,
 					}),
-					(error: IErrorBase) =>
-						error.errorType === ContainerErrorTypes.usageError &&
-						error.message ===
-							"Runtime option createBlobPayloadPending:true requires runtime version 2.40.0. Please update minVersionForCollab (currently 2.0.0) to 2.40.0 or later to proceed.",
+					validateUsageError(
+						"Runtime option createBlobPayloadPending:true requires runtime version 2.40.0. Please update minVersionForCollab (currently 2.0.0) to 2.40.0 or later to proceed.",
+					),
 				);
 			});
 		});
@@ -5823,9 +5807,7 @@ describe("Runtime", () => {
 
 			describe("inbound processing", () => {
 				let deltaManager: IDeltaManagerFull;
-				const isInactiveControlsError = (error: Error & IErrorBase): boolean =>
-					error.errorType === ContainerErrorTypes.usageError &&
-					error.message === "Not in staging mode";
+				const isInactiveControlsError = validateUsageError("Not in staging mode");
 
 				beforeEach(() => {
 					const manager = containerRuntime.deltaManager;
@@ -6025,9 +6007,7 @@ describe("Runtime", () => {
 				const controls = containerRuntime.enterStagingMode();
 				assert.throws(
 					() => containerRuntime.enterStagingMode(),
-					(error: Error & IErrorBase) =>
-						error.errorType === ContainerErrorTypes.usageError &&
-						error.message === "Already in staging mode",
+					validateUsageError("Already in staging mode"),
 					"Should not allow entering staging mode while already in staging mode",
 				);
 				controls.discardChanges();
@@ -6074,9 +6054,7 @@ describe("Runtime", () => {
 
 				assert.throws(
 					() => containerRuntime.enterStagingMode(),
-					(error: Error & IErrorBase) =>
-						error.errorType === ContainerErrorTypes.usageError &&
-						error.message === "Cannot enter staging mode while Detached",
+					validateUsageError("Cannot enter staging mode while Detached"),
 					"Should not allow entering staging mode while Detached",
 				);
 			});
@@ -7055,9 +7033,7 @@ describe("Runtime", () => {
 
 					assert.throws(
 						() => controls.commitChanges(),
-						(error: IErrorBase) =>
-							error.errorType === ContainerErrorTypes.usageError &&
-							error.message === "Not in staging mode",
+						validateUsageError("Not in staging mode"),
 						"Calling commitChanges on stale controls should throw UsageError",
 					);
 				});
@@ -7072,9 +7048,7 @@ describe("Runtime", () => {
 
 					assert.throws(
 						() => oldControls.discardChanges(),
-						(error: IErrorBase) =>
-							error.errorType === ContainerErrorTypes.usageError &&
-							error.message === "Not in staging mode",
+						validateUsageError("Not in staging mode"),
 						"Calling discardChanges on old controls should throw UsageError",
 					);
 				});

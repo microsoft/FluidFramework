@@ -9,7 +9,7 @@ import {
 	type IContainerPackageInfo,
 } from "@fluidframework/driver-definitions/internal";
 import type { ISharingLinkKind } from "@fluidframework/odsp-driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { buildOdspShareLinkReqParams, getContainerPackageName } from "./odspUtils.js";
 
@@ -132,15 +132,15 @@ export function createOdspCreateContainerRequestFromOptions(
 	}: { readonly filePath?: string; readonly parentFolderId?: string } = options;
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
-			throw new UsageError("Either filePath or parentFolderId must be provided");
+			throw usageError("Either filePath or parentFolderId must be provided");
 		}
 		return buildCreateNewRequest(options, "path", filePath);
 	}
 	if (filePath !== undefined) {
-		throw new UsageError("Only one of filePath or parentFolderId can be provided");
+		throw usageError("Only one of filePath or parentFolderId can be provided");
 	}
 	if (parentFolderId === "") {
-		throw new UsageError("parentFolderId must not be empty");
+		throw usageError("parentFolderId must not be empty");
 	}
 	return buildCreateNewRequest(options, "parentFolderId", parentFolderId);
 }

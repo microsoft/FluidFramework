@@ -25,7 +25,7 @@ import {
 } from "@fluidframework/driver-utils/internal";
 import {
 	LoggingError,
-	UsageError,
+	usageError,
 	type IFluidErrorBase,
 } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
@@ -383,7 +383,7 @@ export function getDetachedContainerStateFromSerializedContainer(
 		};
 		return detachedContainerState;
 	} else {
-		throw new UsageError("Cannot rehydrate detached container. Incorrect format");
+		throw usageError("Cannot rehydrate detached container. Incorrect format");
 	}
 }
 
@@ -425,9 +425,7 @@ export const runSingle = <A extends any[], R>(
 	return (...args: A): Promise<R> => {
 		if (running !== undefined) {
 			if (!compareArrays(running.args, args)) {
-				return Promise.reject(
-					new UsageError("Subsequent calls cannot use different arguments."),
-				);
+				return Promise.reject(usageError("Subsequent calls cannot use different arguments."));
 			}
 			return running.result;
 		}

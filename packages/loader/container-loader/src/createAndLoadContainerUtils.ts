@@ -31,7 +31,7 @@ import { DriverHeader, FetchSource } from "@fluidframework/driver-definitions/in
 import { getSnapshotTree } from "@fluidframework/driver-utils/internal";
 import {
 	GenericError,
-	UsageError,
+	usageError,
 	createChildLogger,
 	normalizeError,
 	createChildMonitoringContext,
@@ -416,8 +416,9 @@ export async function loadFrozenContainerFromPendingState(
 	const driverWiring = validateAllOrNone<IContainerLoadDriverProps>(props, driverPropKeys);
 
 	if (driverWiring === "mixed") {
-		throw new UsageError(
-			`${fnName}: ${driverPropKeys.join(", ")} must all be provided or all omitted`,
+		throw usageError(
+			"The request, URL resolver, and document service factory must all be provided or all omitted.",
+			() => `${fnName}: ${driverPropKeys.join(", ")} must all be provided or all omitted`,
 		);
 	}
 
@@ -428,14 +429,17 @@ export async function loadFrozenContainerFromPendingState(
 		// identity guard in `Loader.resolveCore` is trivially satisfied.
 		const pending = getAttachedContainerStateFromSerializedContainer(pendingLocalState);
 		if (pending.blobContentsMode === "reference") {
-			throw new UsageError(
-				`${fnName}: pending state does not contain inlined snapshot blob contents. Reference-only state captured by ${captureFullContainerState.name} requires online driver wiring.`,
+			throw usageError(
+				"The pending state has no inlined snapshot blobs. Loading reference-only state requires online driver wiring.",
+				() =>
+					`${fnName}: pending state does not contain inlined snapshot blob contents. Reference-only state captured by ${captureFullContainerState.name} requires online driver wiring.`,
 			);
 		}
 		const parsed = tryParseCompatibleResolvedUrl(pending.url);
 		if (parsed === undefined) {
-			throw new UsageError(
-				`${fnName}: pending state URL is not in a parseable form (${pending.url})`,
+			throw usageError(
+				"The pending state URL is not in a parseable form.",
+				() => `${fnName}: pending state URL is not in a parseable form (${pending.url})`,
 			);
 		}
 		// `tryParseCompatibleResolvedUrl` returns `parsed.id` as the first two
@@ -466,7 +470,10 @@ export async function loadFrozenContainerFromPendingState(
 			// resolved URL alone, so we cannot honor `getAbsoluteUrl`. Surface the misuse
 			// loudly rather than fabricate a string in the wrong format.
 			getAbsoluteUrl: async () => {
-				throw new UsageError(`${fnName}: getAbsoluteUrl requires ${driverPropKeys.join("/")}`);
+				throw usageError(
+					"getAbsoluteUrl requires online driver wiring.",
+					() => `${fnName}: getAbsoluteUrl requires ${driverPropKeys.join("/")}`,
+				);
 			},
 		};
 		return loadExistingContainer({
@@ -606,7 +613,7 @@ export async function captureFullContainerState({
 }: ICaptureFullContainerStateProps): Promise<string> {
 	const resolvedUrl = await urlResolver.resolve(request);
 	if (resolvedUrl === undefined) {
-		throw new UsageError("Failed to resolve request to a Fluid URL");
+		throw usageError("Failed to resolve request to a Fluid URL");
 	}
 
 	// Inline state supports the offline form of `loadFrozenContainerFromPendingState`,
@@ -616,8 +623,10 @@ export async function captureFullContainerState({
 		blobCaptureMode === "inline" &&
 		tryParseCompatibleResolvedUrl(resolvedUrl.url) === undefined
 	) {
-		throw new UsageError(
-			`${captureFullContainerState.name}: resolved URL is not in the shape required by tryParseCompatibleResolvedUrl (protocol://<string>/<tenantId>/<docId>?<querystring>); captured state would not rehydrate offline (${resolvedUrl.url})`,
+		throw usageError(
+			"The resolved URL is not in the shape required by tryParseCompatibleResolvedUrl. Captured state would not rehydrate offline.",
+			() =>
+				`${captureFullContainerState.name}: resolved URL is not in the shape required by tryParseCompatibleResolvedUrl (protocol://<string>/<tenantId>/<docId>?<querystring>); captured state would not rehydrate offline (${resolvedUrl.url})`,
 		);
 	}
 
@@ -689,7 +698,7 @@ export async function captureFullContainerState({
 
 		const baseSnapshot = getSnapshotTree(snapshot);
 		if (snapshotHasLoadingGroups(baseSnapshot)) {
-			throw new UsageError(
+			throw usageError(
 				"captureFullContainerState does not yet support containers with loading groups",
 			);
 		}

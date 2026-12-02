@@ -64,11 +64,11 @@ describe("arrayUtilities unit tests", () => {
 
 		assert.throws(
 			() => validatePositiveIndex(-1, "test"),
-			/Expected non-negative index passed to test, got -1/,
+			validateUsageError(/Expected non-negative index passed to test, got -1/),
 		);
 		assert.throws(
 			() => validatePositiveIndex(Number.MIN_SAFE_INTEGER, "test"),
-			/Expected non-negative index passed to test, got -9007199254740991/,
+			validateUsageError(/Expected non-negative index passed to test, got -9007199254740991/),
 		);
 
 		assert.throws(

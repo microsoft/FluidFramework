@@ -4,7 +4,7 @@
  */
 
 import { assert, fail } from "@fluidframework/core-utils/internal";
-import { tagSchemaArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { tagSchemaArtifacts, usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { type FlexTreeNode, isFlexTreeNode } from "../../feature-libraries/index.js";
 
@@ -129,12 +129,15 @@ export abstract class TreeNodeValid<TInput> extends TreeNode {
 		// If users trying to diagnose the cause of this error becomes a common issue, more information could be captured.
 		// The call stack to when a schema is first marked most derived could be captured in debug builds and stored in the `MostDerivedData` object:
 		// This could then be included in the error to aid in debugging this error.
-		throw new UsageError(
-			`Two schema classes were used (${this.name} and ${
-				this.constructorCached.constructor.name
-			}) which derived from the same SchemaFactory generated class (${JSON.stringify(
-				this.identifier,
-			)}). This is invalid.`,
+		const cached = this.constructorCached;
+		throw usageError(
+			"Two schema classes were used ({…} and {…}) which derived from the same SchemaFactory generated class ({…}). This is invalid.",
+			() =>
+				`Two schema classes were used (${this.name} and ${
+					cached.constructor.name
+				}) which derived from the same SchemaFactory generated class (${JSON.stringify(
+					this.identifier,
+				)}). This is invalid.`,
 			tagSchemaArtifacts({ schemaIdentifier: this.identifier }),
 		);
 	}
@@ -182,7 +185,7 @@ export abstract class TreeNodeValid<TInput> extends TreeNode {
 
 		if (isTreeNode(input)) {
 			// TODO: update this once TreeBeta.clone is stable.
-			throw new UsageError(
+			throw usageError(
 				"Existing nodes may not be used as the constructor parameter for a new node. The existing node may be used directly instead of creating a new one, used as a child of the new node (if it has not yet been inserted into the tree). If the desired result is copying the provided node, it must be deep copied (since any child node would be parented under both the new and old nodes). `TreeBeta.clone` can be used to do this.",
 			);
 		}
@@ -230,10 +233,12 @@ export function schemaAsTreeNodeValid(
 ): typeof TreeNodeValid & TreeNodeSchema {
 	if (!isClassBasedSchema(schema)) {
 		// Use JSON.stringify to quote and escape identifier string.
-		throw new UsageError(
-			`Schema for ${JSON.stringify(
-				schema.identifier,
-			)} does not extend a SchemaFactory generated class. This is invalid.`,
+		throw usageError(
+			"Schema for {…} does not extend a SchemaFactory generated class. This is invalid.",
+			() =>
+				`Schema for ${JSON.stringify(
+					schema.identifier,
+				)} does not extend a SchemaFactory generated class. This is invalid.`,
 			tagSchemaArtifacts({ schemaIdentifier: schema.identifier }),
 		);
 	}

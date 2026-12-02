@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type {
 	TreeContextAlpha,
@@ -75,7 +75,7 @@ export class UnhydratedTreeContext implements TreeContextAlpha {
 		params?: RunTransactionParamsAlpha,
 	): Promise<TransactionValueResult<unknown, unknown> | TransactionVoidResult> {
 		if (this.transactionCount > 0) {
-			throw new UsageError(
+			throw usageError(
 				"An asynchronous transaction cannot be started while another transaction is already in progress.",
 			);
 		}

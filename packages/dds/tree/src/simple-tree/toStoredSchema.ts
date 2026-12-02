@@ -9,7 +9,7 @@ import {
 	transformMapValues,
 	assert,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	EmptyKey,
@@ -450,7 +450,7 @@ function allowedTypeFilter(
 ): boolean {
 	if (options === ExpectStored) {
 		if (data.isStaged !== undefined) {
-			throw new UsageError(
+			throw usageError(
 				"Failed to covert view schema to stored schema. The simple schema provided was indicated to be a stored schema by the use of `ExpectStored`, but view schema specific content was encountered which requires a `StagedSchemaUpgradePolicy` to process.",
 			);
 		}
@@ -458,7 +458,7 @@ function allowedTypeFilter(
 	}
 
 	if (data.isStaged === undefined) {
-		throw new UsageError(
+		throw usageError(
 			"Failed to covert view schema to stored schema. The simple schema provided as the view schema was actually a stored schema. If this was intended, use `ExpectStored` for the `StoredSchemaGenerationOptions` to indicate the input is already a stored schema and only a format conversion is required.",
 		);
 	}

@@ -212,9 +212,12 @@ describe("UntypedTreeView", () => {
 			const view = init(["x"]);
 			const forkedView = newView(view);
 			forkedView.dispose();
-			assert.throws(() => {
-				forkedView.root.removeAt(0);
-			}, /disposed/);
+			assert.throws(
+				() => {
+					forkedView.root.removeAt(0);
+				},
+				validateUsageError(/disposed/),
+			);
 		});
 
 		it("are properly disposed after merging", () => {
@@ -225,9 +228,12 @@ describe("UntypedTreeView", () => {
 			view.merge(forkedView, false); // Should not dispose, because we passed 'false'
 			forkedView.root.removeAt(0);
 			view.merge(forkedView); // Should dispose, because default is 'true'
-			assert.throws(() => {
-				forkedView.root.insertAtStart("y");
-			}, /disposed/);
+			assert.throws(
+				() => {
+					forkedView.root.insertAtStart("y");
+				},
+				validateUsageError(/disposed/),
+			);
 		});
 	});
 });

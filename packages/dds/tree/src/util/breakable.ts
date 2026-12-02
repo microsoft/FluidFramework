@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError, type TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
+import { usageError, type TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * An object which can enter a "broken" state where trying to use it is a UsageError.
@@ -55,8 +55,11 @@ export class Breakable {
 		message: (brokenBy: Error) => string = (brokenBy) =>
 			`Invalid use of ${this.name} after it was put into an invalid state by another error.\nOriginal Error:\n${brokenBy}`,
 	): void {
-		if (this.brokenBy !== undefined) {
-			const error = new UsageError(message(this.brokenBy));
+		const originalError = this.brokenBy;
+		if (originalError !== undefined) {
+			const error = usageError("Cannot use the tree after an earlier failure.", () =>
+				message(originalError),
+			);
 
 			// This "cause" field is added in ES2022, but using it even without that built in support, it is still helpful.
 			// See https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/cause
@@ -105,7 +108,7 @@ export class Breakable {
 	 * Can use {@link breakingMethod} to apply this to a method.
 	 *
 	 * If `breaker` returns a Promise, the breakable is also broken if that Promise rejects, and the broken state is rechecked when it resolves:
-	 * if the breakable was put into a broken state during the async operation (by some other code path), the resolved value is discarded and the returned Promise rejects with a {@link UsageError}.
+	 * if the breakable was put into a broken state during the async operation (by some other code path), the resolved value is discarded and the returned Promise rejects with a {@link @fluidframework/telemetry-utils#UsageError}.
 	 *
 	 * This does not serialize concurrent runs: a synchronous run invoked while an async run is in flight will execute immediately, and is only blocked if the breakable is already broken.
 	 * Detection of an async result uses `instanceof Promise`, so custom Promise-like objects and Promises from other realms will be treated as synchronous results.

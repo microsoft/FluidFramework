@@ -9,7 +9,7 @@ import { assert, fail } from "@fluidframework/core-utils/internal";
 import type { SessionId } from "@fluidframework/id-compressor";
 import {
 	TelemetryEventBatcher,
-	UsageError,
+	usageError,
 	type TelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
 import { BTree } from "@tylerbu/sorted-btree-es6";
@@ -269,7 +269,7 @@ export class EditManager<
 	): SharedBranch<TEditor, TChangeset, TChangeProcessingContext> {
 		const branch = this.sharedBranches.get(branchId);
 		if (branch === undefined) {
-			throw new UsageError("No shared branch with such ID");
+			throw usageError("No shared branch with such ID");
 		}
 		return branch;
 	}

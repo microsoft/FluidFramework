@@ -26,7 +26,7 @@ import { getSnapshotTree, isInstanceOfISnapshot } from "@fluidframework/driver-u
 import {
 	type MonitoringContext,
 	PerformanceEvent,
-	UsageError,
+	usageError,
 	createChildMonitoringContext,
 } from "@fluidframework/telemetry-utils/internal";
 
@@ -440,7 +440,7 @@ export class SerializedStateManager implements IDisposable {
 	): Promise<string> {
 		this.verifyNotDisposed();
 		if (!this.offlineLoadEnabled) {
-			throw new UsageError("Can't get pending local state unless offline load is enabled");
+			throw usageError("Can't get pending local state unless offline load is enabled");
 		}
 		const { includePendingLocalState } = options;
 

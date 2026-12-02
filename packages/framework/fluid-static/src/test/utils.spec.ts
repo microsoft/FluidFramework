@@ -13,6 +13,7 @@ import {
 import { MapFactory, SharedMap } from "@fluidframework/map/internal";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions";
 import { SharedString } from "@fluidframework/sequence/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { SharedTree } from "@fluidframework/tree/internal";
 
 import { createTreeContainerRuntimeFactory } from "../treeRootDataObject.js";
@@ -220,7 +221,7 @@ describe("createTreeContainerRuntimeFactory", () => {
 					oldestSupportedClient: "2.0.0",
 					minVersionForCollaboration: "2.0.0",
 				}),
-			/Specify exactly one/,
+			validateUsageError(/Specify exactly one/),
 		);
 	});
 });

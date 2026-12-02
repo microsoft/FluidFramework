@@ -5,7 +5,10 @@
 
 import { strict as assert } from "node:assert";
 
-import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
+import {
+	validateUsageError,
+	validateAssertionError,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import { rootFieldKey, type UpPath } from "../../../core/index.js";
 import { TreeBeta } from "../../../shared-tree/index.js";
@@ -217,7 +220,7 @@ describe("simple-tree proxies", () => {
 		class Holder extends factory.object("holder", { a: A, b: B }) {}
 		assert.throws(
 			() => new Holder({ a: new A({ n: 1 }), b: new B({ s: "x" }) }),
-			(error: Error) => error.message.includes("identifier"),
+			validateUsageError(/identifier/),
 		);
 	});
 });

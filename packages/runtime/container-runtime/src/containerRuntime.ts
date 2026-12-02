@@ -162,7 +162,7 @@ import {
 	GenericError,
 	LoggingError,
 	PerformanceEvent,
-	UsageError,
+	usageError,
 	createChildLogger,
 	createChildMonitoringContext,
 	createSampledLogger,
@@ -976,7 +976,7 @@ export class ContainerRuntime
 			oldestSupportedClientParam !== undefined &&
 			deprecatedMinVersionForCollab !== undefined
 		) {
-			throw new UsageError(
+			throw usageError(
 				"Specify only one of oldestSupportedClient or minVersionForCollab (deprecated), not both.",
 			);
 		}
@@ -987,7 +987,7 @@ export class ContainerRuntime
 			defaultMinVersionForCollab;
 
 		if (context.taggedLogger === undefined) {
-			const error = new UsageError("Loader must provide a tagged logger");
+			const error = usageError("Loader must provide a tagged logger");
 			context.closeFn(error);
 			throw error;
 		}
@@ -1009,8 +1009,10 @@ export class ContainerRuntime
 		// 2.0.0 or later. If the minVersionForCollab is set to "2.10.0", the default values will be generated to ensure compatibility
 		// with FF runtime 2.10.0 or later.
 		if (!isValidMinVersionForCollab(minVersionForCollab)) {
-			throw new UsageError(
-				`Invalid minVersionForCollab: ${minVersionForCollab}. It must be an existing FF version (i.e. 2.22.1).`,
+			throw usageError(
+				"Invalid minVersionForCollab: {…}. It must be an existing FF version (i.e. 2.22.1).",
+				() =>
+					`Invalid minVersionForCollab: ${minVersionForCollab}. It must be an existing FF version (i.e. 2.22.1).`,
 			);
 		}
 		// We also validate that there is not a mismatch between `minVersionForCollab` and runtime options that
@@ -1068,7 +1070,10 @@ export class ContainerRuntime
 					) && runtimeOptions[key] !== undefined,
 			);
 			if (disallowedKeys.length > 0) {
-				throw new UsageError(`explicitSchemaControl must be enabled to use ${disallowedKeys}`);
+				throw usageError(
+					"explicitSchemaControl must be enabled to use {…}",
+					() => `explicitSchemaControl must be enabled to use ${disallowedKeys}`,
+				);
 			}
 		}
 
@@ -1280,7 +1285,7 @@ export class ContainerRuntime
 				: existingMinVersionForCollab;
 
 		if (compressionLz4 && !enableGroupedBatching) {
-			throw new UsageError("If compression is enabled, op grouping must be enabled too");
+			throw usageError("If compression is enabled, op grouping must be enabled too");
 		}
 
 		const featureGatesForTelemetry: Record<string, boolean | number | undefined> = {};
@@ -2034,7 +2039,7 @@ export class ContainerRuntime
 		this._flushMode = runtimeOptions.flushMode;
 		// TODO: Added in 2.90.0 - Remove this validation once we've released and confirmed no consumer passes an invalid flushMode value.
 		if (this._flushMode !== FlushMode.Immediate && this._flushMode !== FlushMode.TurnBased) {
-			const error = new UsageError(
+			const error = usageError(
 				"Invalid flushMode runtime option. Expected FlushMode.Immediate or FlushMode.TurnBased.",
 			);
 			this.closeFn(error);
@@ -2060,17 +2065,17 @@ export class ContainerRuntime
 			this.mc.config.getBoolean("Fluid.ContainerRuntime.DisableBatchIdTracking") === true;
 
 		if (offlineLoadRequested && this._flushMode !== FlushMode.TurnBased) {
-			const error = new UsageError("Offline mode is only supported in turn-based mode");
+			const error = usageError("Offline mode is only supported in turn-based mode");
 			this.closeFn(error);
 			throw error;
 		}
 		if (offlineLoadRequested && !this.groupedBatchingEnabled) {
-			const error = new UsageError("Offline mode requires grouped batching to be enabled");
+			const error = usageError("Offline mode requires grouped batching to be enabled");
 			this.closeFn(error);
 			throw error;
 		}
 		if (offlineLoadRequested && disableBatchIdTracking) {
-			const error = new UsageError(
+			const error = usageError(
 				"Offline mode requires batchId tracking; remove Fluid.ContainerRuntime.DisableBatchIdTracking",
 			);
 			this.closeFn(error);
@@ -2097,7 +2102,7 @@ export class ContainerRuntime
 				// This is a runtime enforcement of what's already explicit in the policy's type itself,
 				// which dictates the value is either undefined or exactly 5 days in ms.
 				// As long as the actual value is less than 5 days, the assumptions GC makes here are valid.
-				throw new UsageError("Driver's maximumCacheDurationMs policy cannot exceed 5 days");
+				throw usageError("Driver's maximumCacheDurationMs policy cannot exceed 5 days");
 			}
 		}
 
@@ -3951,10 +3956,10 @@ export class ContainerRuntime
 	 */
 	private readonly enterStagingModeCore = (silent: boolean): StageControlsInternal => {
 		if (this.stageControls !== undefined) {
-			throw new UsageError("Already in staging mode");
+			throw usageError("Already in staging mode");
 		}
 		if (this.attachState === AttachState.Detached) {
-			throw new UsageError("Cannot enter staging mode while Detached");
+			throw usageError("Cannot enter staging mode while Detached");
 		}
 
 		// Make sure Outbox is empty before entering staging mode,
@@ -3964,7 +3969,7 @@ export class ContainerRuntime
 		let inboundPause: Promise<void> | undefined;
 		const verifyStageControls = (): void => {
 			if (this.stageControls !== stageControls) {
-				throw new UsageError("Not in staging mode");
+				throw usageError("Not in staging mode");
 			}
 		};
 		const resumeInbound = (): void => {
@@ -4102,7 +4107,7 @@ export class ContainerRuntime
 
 		const channel = await context.realize();
 		if (channel.entryPoint === undefined) {
-			throw new UsageError(
+			throw usageError(
 				"entryPoint must be defined on data store runtime for using getAliasedDataStoreEntryPoint",
 			);
 		}
@@ -5240,9 +5245,13 @@ export class ContainerRuntime
 			this.pendingStateManager.isApplyingStashedOps &&
 			containerRuntimeMessage.type !== ContainerMessageType.BlobAttach
 		) {
-			const error = new UsageError("Local op submitted during stashed-op apply window", {
-				messageType: containerRuntimeMessage.type,
-			});
+			const error = usageError(
+				"Local op submitted during stashed-op apply window",
+				undefined,
+				{
+					messageType: containerRuntimeMessage.type,
+				},
+			);
 			this.mc.logger.sendErrorEvent({ eventName: "SubmitDuringStashedOpApply" }, error);
 			if (
 				this.mc.config.getBoolean(
@@ -5735,16 +5744,16 @@ export class ContainerRuntime
 	public getPendingLocalState(props?: IGetPendingLocalStateProps): unknown {
 		// AB#46464 - Add support for serializing pending state while in staging mode
 		if (this.inStagingMode) {
-			throw new UsageError("getPendingLocalState is not yet supported in staging mode");
+			throw usageError("getPendingLocalState is not yet supported in staging mode");
 		}
 
 		this.verifyNotClosed();
 		if (props?.notifyImminentClosure === true) {
-			throw new UsageError("notifyImminentClosure is no longer supported in ContainerRuntime");
+			throw usageError("notifyImminentClosure is no longer supported in ContainerRuntime");
 		}
 
 		if (this.batchRunner.running) {
-			throw new UsageError("can't get state while manually accumulating a batch");
+			throw usageError("can't get state while manually accumulating a batch");
 		}
 
 		// Flush pending batch.
@@ -5827,7 +5836,10 @@ export class ContainerRuntime
 			// If we're not the summarizer, and we don't have a summaryManager, we expect that
 			// disableSummaries is turned on. We are throwing instead of returning a failure here,
 			// because it is a misuse of the API rather than an expected failure.
-			throw new UsageError(`Can't summarize, disableSummaries: ${this.summariesDisabled}`);
+			throw usageError(
+				"Can't summarize, disableSummaries: {…}",
+				() => `Can't summarize, disableSummaries: ${this.summariesDisabled}`,
+			);
 		} else {
 			return this.summaryManager.summarizeOnDemand(options);
 		}
@@ -5841,7 +5853,10 @@ export class ContainerRuntime
 			// If we're not the summarizer, and we don't have a summaryManager, we expect that
 			// generateSummaries is turned off. We are throwing instead of returning a failure here,
 			// because it is a misuse of the API rather than an expected failure.
-			throw new UsageError(`Can't summarize, disableSummaries: ${this.summariesDisabled}`);
+			throw usageError(
+				"Can't summarize, disableSummaries: {…}",
+				() => `Can't summarize, disableSummaries: ${this.summariesDisabled}`,
+			);
 		} else {
 			return this.summaryManager.enqueueSummarize(options);
 		}
@@ -5943,7 +5958,7 @@ export class ContainerRuntime
 			containerRuntimeCompatDetailsForContainerExtensions,
 		);
 		if (!compatCheckResult.isCompatible) {
-			throw new UsageError("Extension is not compatible with ContainerRuntime", {
+			throw usageError("Extension is not compatible with ContainerRuntime", undefined, {
 				errorDetails: JSON.stringify({
 					containerRuntimeVersion:
 						containerRuntimeCompatDetailsForContainerExtensions.pkgVersion,
