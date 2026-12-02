@@ -97,19 +97,16 @@ export function assertSharedTreeReplayEqual(
 ): void {
 	const leftCheckout = initial.fork();
 	const rightCheckout = initial.fork();
-	try {
-		for (const [checkout, path] of [
-			[leftCheckout, left],
-			[rightCheckout, right],
-		] as const) {
-			assert(path.filter((change) => change.revision === undefined).length <= 1);
-			for (const change of path) {
-				checkout.mainBranch.apply(change, CommitKind.Default, undefined);
-			}
+	for (const [checkout, path] of [
+		[leftCheckout, left],
+		[rightCheckout, right],
+	] as const) {
+		assert(path.filter((change) => change.revision === undefined).length <= 1);
+		for (const change of path) {
+			checkout.mainBranch.apply(change, CommitKind.Default, undefined);
 		}
-		validateViewConsistency(leftCheckout, rightCheckout);
-	} finally {
-		rightCheckout.dispose();
-		leftCheckout.dispose();
 	}
+	validateViewConsistency(leftCheckout, rightCheckout);
+	rightCheckout.dispose();
+	leftCheckout.dispose();
 }
