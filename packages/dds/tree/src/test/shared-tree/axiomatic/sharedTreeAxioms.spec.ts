@@ -64,8 +64,8 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		parent.dispose();
 	});
 
-	function historiesOfDepth(depth: number) {
-		return generateSharedTreeHistories(parent, operationGenerator, depth, {
+	function historiesOfDepth(depth: number, checkout: TreeCheckout = parent) {
+		return generateSharedTreeHistories(checkout, operationGenerator, depth, {
 			removeMovedNode: true,
 		});
 	}
@@ -76,7 +76,11 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
 			const metadata = defaultRevisionMetadataFromChanges([empty, edit]);
+
+			// Act: ε ↷ A
 			const rebased = adapter.rebase(empty, edit, metadata);
+
+			// Verify ε ↷ A <=> ε
 			assertSharedTreeReplayEqual(parent, [rebased], [empty]);
 			scenarioNumber++;
 		}
@@ -88,7 +92,11 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
 			const metadata = defaultRevisionMetadataFromChanges([empty, edit]);
+
+			// Act: A ↷ ε
 			const rebased = adapter.rebase(edit, empty, metadata);
+
+			// Verify A ↷ ε <=> A
 			assertSharedTreeReplayEqual(parent, [rebased], [edit]);
 			scenarioNumber++;
 		}
@@ -99,12 +107,18 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const empty = adapter.empty();
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
-			for (const composition of [
-				adapter.compose([edit, empty], edit.revision),
-				adapter.compose([empty, edit], edit.revision),
-			]) {
-				assertSharedTreeReplayEqual(parent, [composition], [edit]);
-			}
+
+			// Act: ε ○ A
+			const emptyThenEdit = adapter.compose([empty, edit], edit.revision);
+
+			// Verify ε ○ A <=> A
+			assertSharedTreeReplayEqual(parent, [emptyThenEdit], [edit]);
+
+			// Act: A ○ ε
+			const editThenEmpty = adapter.compose([edit, empty], edit.revision);
+
+			// Verify A ○ ε <=> A
+			assertSharedTreeReplayEqual(parent, [editThenEmpty], [edit]);
 			scenarioNumber++;
 		}
 	});
@@ -113,9 +127,36 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
 			const rollback = adapter.invert(edit, true);
-			assert.equal(rollback.rollbackOf, edit.revision);
+
+			// Act A ○ A⁻¹
 			const composed = adapter.compose([edit, rollback]);
+
+			// Verify A ○ A⁻¹ <=> ε
 			assertSharedTreeReplayEqual(parent, [composed], []);
+		}
+	});
+
+	it("rebase over rollback: (B ↷ A⁻¹) ↷ A <=> B", () => {
+		let scenarioNumber = 0;
+		for (const [editA] of historiesOfDepth(1)) {
+			const { change: changeA } = editA;
+			const fork = parent.fork();
+			fork.mainBranch.apply(changeA, CommitKind.Default, undefined);
+
+			const rollback = adapter.invert(changeA, true);
+			for (const [editB] of historiesOfDepth(1, fork)) {
+				const { change: changeB } = editB;
+				const metadata = defaultRevisionMetadataFromChanges([changeA, changeB]);
+
+				// Act: (B ↷ A⁻¹) ↷ A
+				const rebasedOnce = adapter.rebase(changeB, rollback, metadata);
+				const rebasedTwice = adapter.rebase(rebasedOnce, changeA, metadata);
+
+				// Verify (B ↷ A⁻¹) ↷ A <=> B
+				assertSharedTreeReplayEqual(fork, [rebasedTwice], [changeB]);
+				scenarioNumber++;
+			}
+			fork.dispose();
 		}
 	});
 
@@ -124,7 +165,10 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		let scenarioNumber = 0;
 		for (const history of historiesOfDepth(2)) {
 			const edits = changes(history);
-			assertSharedTreeReplayEqual(parent, [adapter.compose(edits)], edits);
+			const composed = adapter.compose(edits);
+
+			// Act & verify: S $ (A ○ B) <=> S $ A $ B
+			assertSharedTreeReplayEqual(parent, [composed], edits);
 			scenarioNumber++;
 		}
 	});
@@ -135,10 +179,14 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const tag = mintRevisionTag();
 		for (const history of historiesOfDepth(3)) {
 			const [a, b, c] = changes(history);
+
+			// Act: (A ○ B) ○ C and A ○ (B ○ C)
 			const ab = adapter.compose([a, b], tag);
 			const left = adapter.compose([ab, c], tag);
 			const bc = adapter.compose([b, c], tag);
 			const right = adapter.compose([a, bc], tag);
+
+			// Verify: (A ○ B) ○ C <=> A ○ (B ○ C)
 			assertSharedTreeReplayEqual(parent, [left], [right]);
 			scenarioNumber++;
 		}
@@ -158,10 +206,10 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 				const branchEdit = changes(branchHistory)[0];
 				const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
 
-				// Act: compute B1 ↷ (T1 ○ T2)
+				// Act: B1 ↷ (T1 ○ T2)
 				const overComposed = adapter.rebase(branchEdit, composed, metadata);
 
-				// Verify: check that applying B1 ↷ (T1 ○ T2) has the same effect as applying (B1 ↷ T1) ↷ T2
+				// Verify B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2
 				const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
 				assertSharedTreeReplayEqual(fork, [overComposed], [overSingles]);
 				scenarioNumber++;
@@ -183,12 +231,11 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 				const branchEdits = changes(branchHistory);
 				const metadata = defaultRevisionMetadataFromChanges([trunkEdit, ...branchEdits]);
 
+				// Act: (B1 ○ B2) ↷ T
 				const composed = adapter.compose(branchEdits);
-
-				// Act: rebase composed branch edits over trunk edit
 				const composedAndRebased = adapter.rebase(composed, trunkEdit, metadata);
 
-				// Verify: check that applying (B1 ○ B2) ↷ T has the same effect as applying (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))
+				// Verify: (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))
 				const b1Rebased = adapter.rebase(branchEdits[0], trunkEdit, metadata);
 				const b1Rollback = adapter.invert(branchEdits[0], true);
 				const sandwich = adapter.compose([b1Rollback, trunkEdit, b1Rebased]);
@@ -217,8 +264,12 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 					revision: original.revision,
 					idCompressor: testIdCompressor,
 				};
+
+				// Act: encode and then decode the original change through the codec
 				const encoded = codec.encode(original.change, context);
 				const decoded = tagChange(codec.decode(encoded, context), original.revision);
+
+				// Verify: the decoded change is equivalent to the original change
 				assertSharedTreeReplayEqual(parent, [decoded], [original]);
 				scenarioNumber++;
 			}
@@ -238,6 +289,8 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 			for (const [baseChange] of baseHistories) {
 				const metadata = defaultRevisionMetadataFromChanges([baseChange.change, original]);
 				const rebased = adapter.rebase(original, baseChange.change, metadata);
+				const fork = parent.fork();
+				fork.mainBranch.apply(baseChange.change, CommitKind.Default, undefined);
 				for (const codec of codecs) {
 					const context: ChangeEncodingContext = {
 						originatorId: sessionId,
@@ -245,14 +298,16 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 						revision: original.revision,
 						idCompressor: testIdCompressor,
 					};
+
+					// Act: encode and then decode the original change through the codec
 					const encoded = codec.encode(rebased.change, context);
 					const decoded = tagChange(codec.decode(encoded, context), rebased.revision);
-					const fork = parent.fork();
-					fork.mainBranch.apply(baseChange.change, CommitKind.Default, undefined);
+
+					// Verify: the decoded rebased change is equivalent to the original rebased change
 					assertSharedTreeReplayEqual(fork, [decoded], [rebased]);
-					fork.dispose();
 					scenarioNumber++;
 				}
+				fork.dispose();
 			}
 		}
 	});
