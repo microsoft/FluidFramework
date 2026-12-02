@@ -132,15 +132,15 @@ export function createOdspCreateContainerRequestFromOptions(
 	}: { readonly filePath?: string; readonly parentFolderId?: string } = options;
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
-			throw usageError("Either filePath or parentFolderId must be provided");
+			throw usageError(0xf21 /* Either filePath or parentFolderId must be provided */);
 		}
 		return buildCreateNewRequest(options, "path", filePath);
 	}
 	if (filePath !== undefined) {
-		throw usageError("Only one of filePath or parentFolderId can be provided");
+		throw usageError(0xf22 /* Only one of filePath or parentFolderId can be provided */);
 	}
 	if (parentFolderId === "") {
-		throw usageError("parentFolderId must not be empty");
+		throw usageError(0xf23 /* parentFolderId must not be empty */);
 	}
 	return buildCreateNewRequest(options, "parentFolderId", parentFolderId);
 }

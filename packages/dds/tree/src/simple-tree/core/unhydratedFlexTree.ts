@@ -230,12 +230,14 @@ export class UnhydratedFlexTreeNode
 		} else {
 			assert(index !== undefined, 0xa08 /* Expected index */);
 			if (this.location !== unparentedLocation) {
-				throw usageError("A node may not be in more than one place in the tree");
+				throw usageError(0xf08 /* A node may not be in more than one place in the tree */);
 			}
 			let unhydratedNode: UnhydratedFlexTreeNode | undefined = parent.parent;
 			while (unhydratedNode !== undefined) {
 				if (unhydratedNode === this) {
-					throw usageError("A node may not be inserted into a location that is under itself");
+					throw usageError(
+						0xf09 /* A node may not be inserted into a location that is under itself */,
+					);
 				}
 				const parentNode: FlexTreeNode | undefined = unhydratedNode.parentField.parent.parent;
 				assert(
@@ -793,7 +795,7 @@ export function createField(
 
 export function unsupportedUsageError(message?: string): Error {
 	return usageError(
-		"This operation is not supported for content that has not yet been inserted into the tree.",
+		0xf0a /* This operation is not supported for content that has not yet been inserted into the tree. */,
 		() =>
 			`${
 				message ?? "Operation"

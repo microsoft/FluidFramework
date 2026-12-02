@@ -160,7 +160,7 @@ export function renderTypeFactoryTypeScript(
 			}
 			default: {
 				throw usageError(
-					"Unsupported type when formatting helper types: {…}. Expected one of: string, number, boolean, void, undefined, null, unknown, array, object, union, tuple, record, map, literal, optional, readonly, instanceof.",
+					0xf39 /* Unsupported type when formatting helper types: {…}. Expected one of: string, number, boolean, void, undefined, null, unknown, array, object, union, tuple, record, map, literal, optional, readonly, instanceof. */,
 					() =>
 						`Unsupported type when formatting helper types: ${String(type._kind ?? "unknown")}. Expected one of: string, number, boolean, void, undefined, null, unknown, array, object, union, tuple, record, map, literal, optional, readonly, instanceof.`,
 				);

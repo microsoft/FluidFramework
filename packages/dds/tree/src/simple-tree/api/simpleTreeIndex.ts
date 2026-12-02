@@ -286,7 +286,7 @@ export function createTreeIndexWithDependencyScope<
 		if (keyLocation !== undefined) {
 			if (!(schema instanceof ObjectNodeSchema)) {
 				throw usageError(
-					'The property key "{…}" selected for schema "{…}" cannot be used because the schema is not an object node schema.',
+					0xef1 /* The property key "{…}" selected for schema "{…}" cannot be used because the schema is not an object node schema. */,
 					() =>
 						`The property key "${keyLocation}" selected for schema "${schema.identifier}" cannot be used because the schema is not an object node schema.`,
 				);
@@ -294,7 +294,7 @@ export function createTreeIndexWithDependencyScope<
 			const fieldSchema = schema.fields.get(keyLocation);
 			if (fieldSchema === undefined) {
 				throw usageError(
-					'The property key "{…}" selected for schema "{…}" does not exist.',
+					0xef2 /* The property key "{…}" selected for schema "{…}" does not exist. */,
 					() =>
 						`The property key "${keyLocation}" selected for schema "${schema.identifier}" does not exist.`,
 				);
@@ -306,14 +306,14 @@ export function createTreeIndexWithDependencyScope<
 			// any future field kinds that always contain one value.
 			if (fieldKind.multiplicity !== Multiplicity.Single) {
 				throw usageError(
-					'The property key "{…}" selected for schema "{…}" must refer to a field whose kind guarantees exactly one value, such as a required or identifier field.',
+					0xef3 /* The property key "{…}" selected for schema "{…}" must refer to a field whose kind guarantees exactly one value, such as a required or identifier field. */,
 					() =>
 						`The property key "${keyLocation}" selected for schema "${schema.identifier}" must refer to a field whose kind guarantees exactly one value, such as a required or identifier field.`,
 				);
 			}
 			if ([...fieldSchema.allowedTypeSet].some((type) => type.kind !== NodeKind.Leaf)) {
 				throw usageError(
-					'The property key "{…}" selected for schema "{…}" must refer to a field that only allows leaf values.',
+					0xef4 /* The property key "{…}" selected for schema "{…}" must refer to a field that only allows leaf values. */,
 					() =>
 						`The property key "${keyLocation}" selected for schema "${schema.identifier}" must refer to a field that only allows leaf values.`,
 				);
@@ -385,7 +385,7 @@ function makeGenericKeyFinder<TKey extends TreeIndexKey>(
 
 			if (!isKeyValid(value)) {
 				throw usageError(
-					'The value in key field "{…}" selected for schema "{…}" was rejected by isKeyValid.',
+					0xef5 /* The value in key field "{…}" selected for schema "{…}" was rejected by isKeyValid. */,
 					() =>
 						`The value in key field "${propertyKey}" selected for schema "${cursor.type}" was rejected by isKeyValid.`,
 				);

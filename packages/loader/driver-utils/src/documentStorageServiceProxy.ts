@@ -46,7 +46,7 @@ export class DocumentStorageServiceProxy implements IDocumentStorageService {
 			return this.internalStorageService.getSnapshot(snapshotFetchOptions);
 		}
 		throw usageError(
-			"getSnapshot api should exist on internal storage in documentStorageServiceProxy class",
+			0xf59 /* getSnapshot api should exist on internal storage in documentStorageServiceProxy class */,
 		);
 	}
 

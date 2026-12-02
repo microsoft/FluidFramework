@@ -91,7 +91,7 @@ export class FluidCache implements IPersistedCache {
 		this.partitionKey = partitionKey;
 		if (maxCacheItemAge > maximumCacheDurationMs) {
 			const error = usageError(
-				"maxCacheItemAge({…}) cannot be greater than {…}",
+				0xf1e /* maxCacheItemAge({…}) cannot be greater than {…} */,
 				() =>
 					`maxCacheItemAge(${maxCacheItemAge}) cannot be greater than ${maximumCacheDurationMs}`,
 				{
@@ -459,7 +459,7 @@ export class FluidCache implements IPersistedCache {
 			let updaterReturned = false;
 			const set = (value: unknown): void => {
 				if (updaterReturned) {
-					throw usageError("FluidCache.update: set called after updater returned");
+					throw usageError(0xf1f /* FluidCache.update: set called after updater returned */);
 				}
 				valueToWrite = value;
 				setCalled = true;
@@ -483,7 +483,7 @@ export class FluidCache implements IPersistedCache {
 				// late-`set` guard.
 				if (isPromiseLike(updaterResult)) {
 					throw usageError(
-						"FluidCache.update: updater must be synchronous (returned a thenable)",
+						0xf20 /* FluidCache.update: updater must be synchronous (returned a thenable) */,
 					);
 				}
 			} catch (updaterError: any) {

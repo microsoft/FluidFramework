@@ -161,7 +161,7 @@ function validateAndPrepare(
 	for (const node of mapTrees) {
 		if (seenRoots.has(node)) {
 			throw usageError(
-				"A {…} node was provided more than once in a single insertion. A node may not be in more than one place in the tree.",
+				0xeb4 /* A {…} node was provided more than once in a single insertion. A node may not be in more than one place in the tree. */,
 				() =>
 					`A ${JSON.stringify(node.type)} node was provided more than once in a single insertion. A node may not be in more than one place in the tree.`,
 			);
@@ -264,7 +264,7 @@ function walkMapTree(
 ): void {
 	if (root.parentField.parent.parent !== undefined) {
 		throw usageError(
-			"Attempted to insert a node which is already under a parent. If this is desired, remove the node from its parent before inserting it elsewhere.",
+			0xeb5 /* Attempted to insert a node which is already under a parent. If this is desired, remove the node from its parent before inserting it elsewhere. */,
 		);
 	}
 

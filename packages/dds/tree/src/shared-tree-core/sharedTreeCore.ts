@@ -572,7 +572,7 @@ export class SharedTreeCore<
 	public createSharedBranch(branchName?: string): string {
 		if (branchName !== undefined && branchName.length > SharedTreeCore.maxBranchNameLength) {
 			throw usageError(
-				"Branch name is too long: {…} > maxBranchNameLength",
+				0xea9 /* Branch name is too long: {…} > maxBranchNameLength */,
 				() => `Branch name is too long: ${branchName.length} > maxBranchNameLength`,
 			);
 		}
@@ -596,7 +596,7 @@ export class SharedTreeCore<
 		const compressedId = this.idCompressor.tryRecompress(branchId as StableId);
 		if (compressedId === undefined) {
 			throw usageError(
-				"No branch found with id: {…}",
+				0xeaa /* No branch found with id: {…} */,
 				() => `No branch found with id: ${branchId}`,
 			);
 		}

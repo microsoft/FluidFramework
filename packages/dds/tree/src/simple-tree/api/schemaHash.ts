@@ -157,7 +157,7 @@ function serializeNode(schema: TreeNodeStoredSchema): JsonCompatibleReadOnly {
  */
 function canonicalize(value: JsonCompatibleReadOnly | undefined): string {
 	if (value === undefined) {
-		throw usageError("Canonical schema hash input cannot contain undefined.");
+		throw usageError(0xee9 /* Canonical schema hash input cannot contain undefined. */);
 	}
 	if (value === null || typeof value !== "object") {
 		return JSON.stringify(value);

@@ -15,7 +15,7 @@ import { usageError } from "@fluidframework/telemetry-utils/internal";
 export function validateSafeInteger(index: number, apiName: string): void {
 	if (!Number.isSafeInteger(index)) {
 		throw usageError(
-			"Expected a safe integer passed to {…}, got {…}.",
+			0xec7 /* Expected a safe integer passed to {…}, got {…}. */,
 			() => `Expected a safe integer passed to ${apiName}, got ${index}.`,
 		);
 	}
@@ -31,7 +31,7 @@ export function validatePositiveIndex(index: number, apiName: string): void {
 	validateSafeInteger(index, apiName);
 	if (index < 0) {
 		throw usageError(
-			"Expected non-negative index passed to {…}, got {…}.",
+			0xec8 /* Expected non-negative index passed to {…}, got {…}. */,
 			() => `Expected non-negative index passed to ${apiName}, got ${index}.`,
 		);
 	}
@@ -55,7 +55,7 @@ export function validateIndex(
 	if (allowOnePastEnd) {
 		if (index > array.length) {
 			throw usageError(
-				"Index value passed to {…} is out of bounds. Expected at most {…}, got {…}.",
+				0xec9 /* Index value passed to {…} is out of bounds. Expected at most {…}, got {…}. */,
 				() =>
 					`Index value passed to ${apiName} is out of bounds. Expected at most ${array.length}, got ${index}.`,
 			);
@@ -63,7 +63,7 @@ export function validateIndex(
 	} else {
 		if (index >= array.length) {
 			throw usageError(
-				"Index value passed to {…} is out of bounds. Expected at most {…}, got {…}.",
+				0xeca /* Index value passed to {…} is out of bounds. Expected at most {…}, got {…}. */,
 				() =>
 					`Index value passed to ${apiName} is out of bounds. Expected at most ${array.length - 1}, got ${index}.`,
 			);
@@ -90,7 +90,7 @@ export function validateIndexRange(
 ): void {
 	if (startIndex > endIndex) {
 		throw usageError(
-			"Malformed range passed to {…}. Start index {…} is greater than end index {…}.",
+			0xecb /* Malformed range passed to {…}. Start index {…} is greater than end index {…}. */,
 			() =>
 				`Malformed range passed to ${apiName}. Start index ${startIndex} is greater than end index ${endIndex}.`,
 		);

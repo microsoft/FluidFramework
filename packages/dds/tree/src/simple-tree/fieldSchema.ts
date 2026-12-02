@@ -398,7 +398,7 @@ export class FieldSchema<
 		public readonly props?: FieldProps<TCustomMetadata>,
 	) {
 		if (!(this instanceof FieldSchemaAlpha)) {
-			throw usageError("FieldSchema is @sealed: sub-classing is not allowed.");
+			throw usageError(0xeb0 /* FieldSchema is @sealed: sub-classing is not allowed. */);
 		}
 
 		this.lazyTypes = new Lazy(() => normalizeAllowedTypes(this.allowedTypes).evaluateSet());

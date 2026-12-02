@@ -167,7 +167,7 @@ export namespace Component {
 			const lazyConfigInner = (): TConfig => {
 				if (config === undefined) {
 					throw usageError(
-						"Configuration not yet available: components must not evaluate the lazy configuration during composition.",
+						0xe49 /* Configuration not yet available: components must not evaluate the lazy configuration during composition. */,
 					);
 				}
 				return config;
@@ -183,7 +183,7 @@ export namespace Component {
 		): ReturnType<TFactory> {
 			const found = this.componentsMap.get(factory);
 			if (found === undefined) {
-				throw usageError("Requested component not included in this configuration");
+				throw usageError(0xe4a /* Requested component not included in this configuration */);
 			}
 			return found as ReturnType<TFactory>;
 		}
@@ -194,7 +194,7 @@ export namespace Component {
 			const configured: unknown = getOrCreate(this.evaluatedMap, configurable, (c) => {
 				const result = c.configure(this.config, this);
 				if (result === undefined) {
-					throw usageError("Configurable must not return undefined");
+					throw usageError(0xe4b /* Configurable must not return undefined */);
 				}
 				return result;
 			});

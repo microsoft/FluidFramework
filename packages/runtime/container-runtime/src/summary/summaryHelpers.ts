@@ -83,7 +83,7 @@ export function formCreateSummarizerFn(loader: ILoader): () => Promise<ISummariz
 			await resolvedContainer.getEntryPoint();
 
 		if (fluidObject?.ISummarizer === undefined) {
-			throw usageError("Fluid object does not implement ISummarizer");
+			throw usageError(0xf76 /* Fluid object does not implement ISummarizer */);
 		}
 		return fluidObject.ISummarizer;
 	};
@@ -96,14 +96,14 @@ export function validateSummaryHeuristicConfiguration(
 	for (const prop in configuration) {
 		if (typeof configuration[prop] === "number" && configuration[prop] < 0) {
 			throw usageError(
-				'Summary heuristic configuration property "{…}" cannot be less than 0',
+				0xf77 /* Summary heuristic configuration property "{…}" cannot be less than 0 */,
 				() => `Summary heuristic configuration property "${prop}" cannot be less than 0`,
 			);
 		}
 	}
 	if (configuration.minIdleTime > configuration.maxIdleTime) {
 		throw usageError(
-			'"minIdleTime" [{…}] cannot be greater than "maxIdleTime" [{…}]',
+			0xf78 /* "minIdleTime" [{…}] cannot be greater than "maxIdleTime" [{…}] */,
 			() =>
 				`"minIdleTime" [${configuration.minIdleTime}] cannot be greater than "maxIdleTime" [${configuration.maxIdleTime}]`,
 		);

@@ -958,7 +958,7 @@ export class RunningSummarizer
 		// return a promise that caller can await before trying again.
 		if (this.summarizingLock !== undefined) {
 			// The heuristics are blocking concurrent summarize attempts.
-			throw usageError("Attempted to run an already-running summarizer on demand");
+			throw usageError(0xf79 /* Attempted to run an already-running summarizer on demand */);
 		}
 
 		const { reason, retryOnFailure, ...summarizeOptions } = options;

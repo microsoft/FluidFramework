@@ -220,7 +220,9 @@ export namespace TreeViewAlpha {
 		try {
 			const status = view.compatibility;
 			if (status.canInitialize) {
-				throw usageError("Cannot view an existing tree before it has been initialized.");
+				throw usageError(
+					0xefd /* Cannot view an existing tree before it has been initialized. */,
+				);
 			}
 
 			// Upgrade the schema if it is required for the view to be compatible.

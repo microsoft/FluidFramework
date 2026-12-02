@@ -63,7 +63,7 @@ export class MutableStringInterner implements StringInterner {
 		const result = this.internedStrings[internId];
 		if (result === undefined) {
 			throw usageError(
-				"No string associated with {…}.",
+				0xf2d /* No string associated with {…}. */,
 				() => `No string associated with ${internId}.`,
 			);
 		}

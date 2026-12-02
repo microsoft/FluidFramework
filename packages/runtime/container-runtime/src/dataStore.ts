@@ -76,12 +76,12 @@ class DataStore implements IDataStore {
 	async trySetAlias(alias: string): Promise<AliasResult> {
 		if (alias.includes("/")) {
 			throw usageError(
-				"The alias cannot contain slashes: '{…}'",
+				0xf6f /* The alias cannot contain slashes: '{…}' */,
 				() => `The alias cannot contain slashes: '${alias}'`,
 			);
 		}
 		if (this.parentContext.containerRuntime.inStagingMode === true) {
-			throw usageError("Cannot set aliases while in staging mode");
+			throw usageError(0xf70 /* Cannot set aliases while in staging mode */);
 		}
 
 		switch (this.aliasState) {

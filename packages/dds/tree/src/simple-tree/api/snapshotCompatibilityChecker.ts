@@ -607,14 +607,14 @@ export function snapshotSchemaCompatibility(
 
 	if (validateVersion(currentVersion) === null) {
 		throw usageError(
-			"Invalid version: {…}. Must be a valid semver version.",
+			0xef6 /* Invalid version: {…}. Must be a valid semver version. */,
 			() =>
 				`Invalid version: ${JSON.stringify(currentVersion)}. Must be a valid semver version.`,
 		);
 	}
 	if (validateVersion(minVersionForCollaboration) === null) {
 		throw usageError(
-			"Invalid minVersionForCollaboration: {…}. Must be a valid semver version.",
+			0xef7 /* Invalid minVersionForCollaboration: {…}. Must be a valid semver version. */,
 			() =>
 				`Invalid minVersionForCollaboration: ${JSON.stringify(minVersionForCollaboration)}. Must be a valid semver version.`,
 		);
@@ -622,7 +622,7 @@ export function snapshotSchemaCompatibility(
 
 	if (versionComparer(minVersionForCollaboration, currentVersion) > 0) {
 		throw usageError(
-			"Invalid minVersionForCollaboration: {…}. Must be less than or equal to current version {…}.",
+			0xef8 /* Invalid minVersionForCollaboration: {…}. Must be less than or equal to current version {…}. */,
 			() =>
 				`Invalid minVersionForCollaboration: ${JSON.stringify(minVersionForCollaboration)}. Must be less than or equal to current version ${JSON.stringify(currentVersion)}.`,
 		);
@@ -630,7 +630,7 @@ export function snapshotSchemaCompatibility(
 
 	if (mode !== "assert" && mode !== "update") {
 		throw usageError(
-			'Invalid mode: {…}. Must be either "assert" or "update".',
+			0xef9 /* Invalid mode: {…}. Must be either "assert" or "update". */,
 			() => `Invalid mode: ${JSON.stringify(mode)}. Must be either "assert" or "update".`,
 		);
 	}
@@ -917,7 +917,7 @@ export class SnapshotCompatibilityChecker {
 		] as const) {
 			if (invalidFileNameCharacters.test(value)) {
 				throw usageError(
-					'Invalid snapshotFileNameFormat.{…}: {…}. Must not contain ASCII control characters or any of <>:"/\\|?*.',
+					0xefa /* Invalid snapshotFileNameFormat.{…}: {…}. Must not contain ASCII control characters or any of <>:"/\|?*. */,
 					() =>
 						`Invalid snapshotFileNameFormat.${property}: ${JSON.stringify(value)}. Must not contain ASCII control characters or any of <>:"/\\|?*.`,
 				);

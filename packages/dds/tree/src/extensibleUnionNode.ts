@@ -139,7 +139,7 @@ export namespace ExtensibleUnionNode {
 			public get union(): TreeNodeFromImplicitAllowedTypes<T> | undefined {
 				if (!this.isValid()) {
 					throw usageError(
-						"This ExtensibleUnionNode ({…}) is in an invalid state. It must have been edited by another client using a different schema or been directly imported or constructed in an invalid state.",
+						0xe4c /* This ExtensibleUnionNode ({…}) is in an invalid state. It must have been edited by another client using a different schema or been directly imported or constructed in an invalid state. */,
 						() =>
 							`This ExtensibleUnionNode (${Union.identifier}) is in an invalid state. It must have been edited by another client using a different schema or been directly imported or constructed in an invalid state.`,
 					);

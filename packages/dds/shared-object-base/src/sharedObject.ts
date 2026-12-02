@@ -1051,12 +1051,12 @@ export function createSharedObjectKindAlpha<TSharedObject>(
 			}
 			if (value.type === result.type) {
 				throw usageError(
-					"Conflicting SharedObjectKinds with same type: {…}",
+					0xe47 /* Conflicting SharedObjectKinds with same type: {…} */,
 					() => `Conflicting SharedObjectKinds with same type: ${result.type}`,
 				);
 			}
 			throw usageError(
-				"Mismatched SharedObjectKind type. Expected: {…}, got: {…}",
+				0xe48 /* Mismatched SharedObjectKind type. Expected: {…}, got: {…} */,
 				() => `Mismatched SharedObjectKind type. Expected: ${result.type}, got: ${value.type}`,
 			);
 		},

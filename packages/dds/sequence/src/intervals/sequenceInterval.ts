@@ -655,7 +655,7 @@ export function createPositionReferenceFromSegoff({
 		!refTypeIncludesFlag(refType, ReferenceType.Transient) &&
 		!rollback
 	) {
-		throw usageError("Non-transient references need segment");
+		throw usageError(0xe3f /* Non-transient references need segment */);
 	}
 
 	return createDetachedLocalReferencePosition(slidingPreference, refType);

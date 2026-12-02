@@ -297,14 +297,14 @@ export function renderSchemaTypeScript(
 		if (getDefault !== undefined) {
 			if (typeof getDefault !== "function") {
 				throw usageError(
-					"Expected value of {…} property to be a function, but got {…}",
+					0xf35 /* Expected value of {…} property to be a function, but got {…} */,
 					() =>
 						`Expected value of ${llmDefault.description} property to be a function, but got ${typeof getDefault}`,
 				);
 			}
 			if (field.kind !== FieldKind.Optional) {
 				throw usageError(
-					"The {…} property is only permitted on optional fields.",
+					0xf36 /* The {…} property is only permitted on optional fields. */,
 					() => `The ${llmDefault.description} property is only permitted on optional fields.`,
 				);
 			}
@@ -673,7 +673,7 @@ function ensureNoMemberConflicts(
 	for (const name of Object.keys(methods)) {
 		if (fieldNames.has(name)) {
 			throw usageError(
-				"Method {…} conflicts with field of the same name in schema {…}",
+				0xf37 /* Method {…} conflicts with field of the same name in schema {…} */,
 				() => `Method ${name} conflicts with field of the same name in schema ${definition}`,
 			);
 		}
@@ -681,7 +681,7 @@ function ensureNoMemberConflicts(
 	for (const name of Object.keys(properties)) {
 		if (fieldNames.has(name)) {
 			throw usageError(
-				"Property {…} conflicts with field of the same name in schema {…}",
+				0xf38 /* Property {…} conflicts with field of the same name in schema {…} */,
 				() => `Property ${name} conflicts with field of the same name in schema ${definition}`,
 			);
 		}

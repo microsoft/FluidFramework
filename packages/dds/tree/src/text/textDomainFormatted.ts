@@ -121,7 +121,7 @@ export class StringTextAtomNode
 	public static fromCharacter(value: string): StringTextAtomNode {
 		const character = oneFromIterable(charactersFromString(value));
 		if (character === undefined) {
-			throw usageError("value must contain exactly one Unicode character.");
+			throw usageError(0xec2 /* value must contain exactly one Unicode character. */);
 		}
 		return new StringTextAtomNode({ content: character });
 	}
@@ -540,7 +540,7 @@ export namespace FormattedText {
 			): void {
 				if (TreeStatic.is(format, SchemaFactory.leaves)) {
 					throw usageError(
-						"formatRange is for applying a subset of format properties: it is invalid to pass it a leaf node. Use `reformat` instead.",
+						0xec3 /* formatRange is for applying a subset of format properties: it is invalid to pass it a leaf node. Use `reformat` instead. */,
 					);
 				}
 
@@ -562,7 +562,7 @@ export namespace FormattedText {
 						case NodeKind.Leaf:
 						case NodeKind.Array: {
 							throw usageError(
-								"formatRange encountered an existing `{…}` format node: these are not supported. Consider using `reformat` instead.",
+								0xec4 /* formatRange encountered an existing `{…}` format node: these are not supported. Consider using `reformat` instead. */,
 								() =>
 									`formatRange encountered an existing \`${NodeKind[atomFormatSchema.kind]}\` format node: these are not supported. Consider using \`reformat\` instead.`,
 							);
@@ -605,7 +605,7 @@ export namespace FormattedText {
 							for (const [key] of fieldFormats) {
 								if (!atomFormatSchema.fields.has(key)) {
 									throw usageError(
-										"Unknown format key: {…}",
+										0xec5 /* Unknown format key: {…} */,
 										() => `Unknown format key: ${key}`,
 									);
 								}
@@ -845,7 +845,9 @@ export namespace FormattedText {
 			public getUniformRun(startIndex: number, endIndex: number = this.length): number {
 				validateIndexRange(startIndex, endIndex, this, "FormattedText.getUniformRun");
 				if (endIndex === startIndex) {
-					throw usageError("endIndex must be greater than startIndex for getUniformRun.");
+					throw usageError(
+						0xec6 /* endIndex must be greater than startIndex for getUniformRun. */,
+					);
 				}
 				const arrayLength = this.length;
 				return this.withBorrowedSequenceCursor((cursor) => {

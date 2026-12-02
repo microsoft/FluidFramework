@@ -54,7 +54,7 @@ export class RetryErrorsStorageAdapter implements IDocumentStorageService, IDisp
 			if (this.internalStorageService.getSnapshot !== undefined) {
 				return this.internalStorageService.getSnapshot(snapshotFetchOptions);
 			}
-			throw usageError("getSnapshot should exist in storage adapter in ODSP driver");
+			throw usageError(0xf24 /* getSnapshot should exist in storage adapter in ODSP driver */);
 		}, "storage_getSnapshot");
 	}
 

@@ -213,7 +213,7 @@ class UndoRedoManager implements UndoRedo {
 	 */
 	public constructor(branch: UntypedTreeViewAlpha) {
 		if (attachedBranches.has(branch)) {
-			throw usageError("An UndoRedoManager is already attached to this branch.");
+			throw usageError(0xf30 /* An UndoRedoManager is already attached to this branch. */);
 		}
 		attachedBranches.add(branch);
 		this.#branch = branch;

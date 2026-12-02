@@ -440,7 +440,9 @@ export class SerializedStateManager implements IDisposable {
 	): Promise<string> {
 		this.verifyNotDisposed();
 		if (!this.offlineLoadEnabled) {
-			throw usageError("Can't get pending local state unless offline load is enabled");
+			throw usageError(
+				0xf56 /* Can't get pending local state unless offline load is enabled */,
+			);
 		}
 		const { includePendingLocalState } = options;
 

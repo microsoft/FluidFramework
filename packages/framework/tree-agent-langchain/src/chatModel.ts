@@ -57,7 +57,7 @@ class LangchainChatModel implements SharedTreeChatModel {
 			tool_choice: "auto",
 		});
 		if (runnable === undefined) {
-			throw usageError("LLM client must support function calling or tool use.");
+			throw usageError(0xf3c /* LLM client must support function calling or tool use. */);
 		}
 
 		const responseMessage = await runnable.invoke(messages);

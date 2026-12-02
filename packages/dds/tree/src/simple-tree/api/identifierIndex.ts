@@ -75,7 +75,7 @@ export function createIdentifierIndex<TSchema extends ImplicitFieldSchema>(
 		(nodes: TreeIndexNodes<TreeNode>) => {
 			if (nodes.length > 1) {
 				throw usageError(
-					"cannot retrieve node from index: there are multiple nodes with the same identifier",
+					0xee3 /* cannot retrieve node from index: there are multiple nodes with the same identifier */,
 				);
 			}
 

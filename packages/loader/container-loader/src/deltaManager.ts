@@ -810,7 +810,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			return;
 		}
 		if (error !== undefined && !isFluidError(error)) {
-			throw usageError("Error must be a Fluid error");
+			throw usageError(0xf51 /* Error must be a Fluid error */);
 		}
 
 		this._disposed = true;

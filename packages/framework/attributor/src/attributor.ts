@@ -61,7 +61,7 @@ export class Attributor implements IAttributor {
 		const result = this.tryGetAttributionInfo(key);
 		if (!result) {
 			throw usageError(
-				"Requested attribution information for unstored key: {…}.",
+				0xf2c /* Requested attribution information for unstored key: {…}. */,
 				() => `Requested attribution information for unstored key: ${key}.`,
 			);
 		}

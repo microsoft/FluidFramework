@@ -417,7 +417,7 @@ export async function loadFrozenContainerFromPendingState(
 
 	if (driverWiring === "mixed") {
 		throw usageError(
-			"The request, URL resolver, and document service factory must all be provided or all omitted.",
+			0xf4a /* The request, URL resolver, and document service factory must all be provided or all omitted. */,
 			() => `${fnName}: ${driverPropKeys.join(", ")} must all be provided or all omitted`,
 		);
 	}
@@ -430,7 +430,7 @@ export async function loadFrozenContainerFromPendingState(
 		const pending = getAttachedContainerStateFromSerializedContainer(pendingLocalState);
 		if (pending.blobContentsMode === "reference") {
 			throw usageError(
-				"The pending state has no inlined snapshot blobs. Loading reference-only state requires online driver wiring.",
+				0xf4b /* The pending state has no inlined snapshot blobs. Loading reference-only state requires online driver wiring. */,
 				() =>
 					`${fnName}: pending state does not contain inlined snapshot blob contents. Reference-only state captured by ${captureFullContainerState.name} requires online driver wiring.`,
 			);
@@ -438,7 +438,7 @@ export async function loadFrozenContainerFromPendingState(
 		const parsed = tryParseCompatibleResolvedUrl(pending.url);
 		if (parsed === undefined) {
 			throw usageError(
-				"The pending state URL is not in a parseable form.",
+				0xf4c /* The pending state URL is not in a parseable form. */,
 				() => `${fnName}: pending state URL is not in a parseable form (${pending.url})`,
 			);
 		}
@@ -471,7 +471,7 @@ export async function loadFrozenContainerFromPendingState(
 			// loudly rather than fabricate a string in the wrong format.
 			getAbsoluteUrl: async () => {
 				throw usageError(
-					"getAbsoluteUrl requires online driver wiring.",
+					0xf4d /* getAbsoluteUrl requires online driver wiring. */,
 					() => `${fnName}: getAbsoluteUrl requires ${driverPropKeys.join("/")}`,
 				);
 			},
@@ -613,7 +613,7 @@ export async function captureFullContainerState({
 }: ICaptureFullContainerStateProps): Promise<string> {
 	const resolvedUrl = await urlResolver.resolve(request);
 	if (resolvedUrl === undefined) {
-		throw usageError("Failed to resolve request to a Fluid URL");
+		throw usageError(0xf4e /* Failed to resolve request to a Fluid URL */);
 	}
 
 	// Inline state supports the offline form of `loadFrozenContainerFromPendingState`,
@@ -624,7 +624,7 @@ export async function captureFullContainerState({
 		tryParseCompatibleResolvedUrl(resolvedUrl.url) === undefined
 	) {
 		throw usageError(
-			"The resolved URL is not in the shape required by tryParseCompatibleResolvedUrl. Captured state would not rehydrate offline.",
+			0xf4f /* The resolved URL is not in the shape required by tryParseCompatibleResolvedUrl. Captured state would not rehydrate offline. */,
 			() =>
 				`${captureFullContainerState.name}: resolved URL is not in the shape required by tryParseCompatibleResolvedUrl (protocol://<string>/<tenantId>/<docId>?<querystring>); captured state would not rehydrate offline (${resolvedUrl.url})`,
 		);
@@ -699,7 +699,7 @@ export async function captureFullContainerState({
 		const baseSnapshot = getSnapshotTree(snapshot);
 		if (snapshotHasLoadingGroups(baseSnapshot)) {
 			throw usageError(
-				"captureFullContainerState does not yet support containers with loading groups",
+				0xf50 /* captureFullContainerState does not yet support containers with loading groups */,
 			);
 		}
 		const attributes = await getDocumentAttributes(storage, baseSnapshot);

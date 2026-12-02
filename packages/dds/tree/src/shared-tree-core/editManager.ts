@@ -269,7 +269,7 @@ export class EditManager<
 	): SharedBranch<TEditor, TChangeset, TChangeProcessingContext> {
 		const branch = this.sharedBranches.get(branchId);
 		if (branch === undefined) {
-			throw usageError("No shared branch with such ID");
+			throw usageError(0xea8 /* No shared branch with such ID */);
 		}
 		return branch;
 	}

@@ -651,15 +651,19 @@ export abstract class FluidDataStoreContext
 
 		if (isUndefined || diffInstance) {
 			throw usageError(
-				"The provided factory instance must be synchronously available as a child of this datastore",
+				0xf71 /* The provided factory instance must be synchronously available as a child of this datastore */,
 				undefined,
 				{ isUndefined, diffInstance },
 			);
 		}
 		if (childFactory?.createDataStore === undefined) {
-			throw usageError("createDataStore must exist on the provided factory", undefined, {
-				noCreateDataStore: true,
-			});
+			throw usageError(
+				0xf72 /* createDataStore must exist on the provided factory */,
+				undefined,
+				{
+					noCreateDataStore: true,
+				},
+			);
 		}
 
 		const context = this._containerRuntime.createDetachedDataStore([

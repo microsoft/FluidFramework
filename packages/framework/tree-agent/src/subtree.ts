@@ -28,7 +28,7 @@ import { getNodeOnBranch } from "./getNodeOnBranch.js";
 export class Subtree<TRoot extends ImplicitFieldSchema> {
 	public constructor(public readonly viewOrTree: ViewOrTree<TRoot>) {
 		if (viewOrTree instanceof TreeNode && !TreeAlpha.context(viewOrTree).isView()) {
-			throw usageError("The provided node must belong to a branch.");
+			throw usageError(0xf3a /* The provided node must belong to a branch. */);
 		}
 	}
 

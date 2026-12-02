@@ -131,7 +131,7 @@ export abstract class TreeNodeValid<TInput> extends TreeNode {
 		// This could then be included in the error to aid in debugging this error.
 		const cached = this.constructorCached;
 		throw usageError(
-			"Two schema classes were used ({…} and {…}) which derived from the same SchemaFactory generated class ({…}). This is invalid.",
+			0xf05 /* Two schema classes were used ({…} and {…}) which derived from the same SchemaFactory generated class ({…}). This is invalid. */,
 			() =>
 				`Two schema classes were used (${this.name} and ${
 					cached.constructor.name
@@ -186,7 +186,7 @@ export abstract class TreeNodeValid<TInput> extends TreeNode {
 		if (isTreeNode(input)) {
 			// TODO: update this once TreeBeta.clone is stable.
 			throw usageError(
-				"Existing nodes may not be used as the constructor parameter for a new node. The existing node may be used directly instead of creating a new one, used as a child of the new node (if it has not yet been inserted into the tree). If the desired result is copying the provided node, it must be deep copied (since any child node would be parented under both the new and old nodes). `TreeBeta.clone` can be used to do this.",
+				0xf06 /* Existing nodes may not be used as the constructor parameter for a new node. The existing node may be used directly instead of creating a new one, used as a child of the new node (if it has not yet been inserted into the tree). If the desired result is copying the provided node, it must be deep copied (since any child node would be parented under both the new and old nodes). `TreeBeta.clone` can be used to do this. */,
 			);
 		}
 
@@ -234,7 +234,7 @@ export function schemaAsTreeNodeValid(
 	if (!isClassBasedSchema(schema)) {
 		// Use JSON.stringify to quote and escape identifier string.
 		throw usageError(
-			"Schema for {…} does not extend a SchemaFactory generated class. This is invalid.",
+			0xf07 /* Schema for {…} does not extend a SchemaFactory generated class. This is invalid. */,
 			() =>
 				`Schema for ${JSON.stringify(
 					schema.identifier,

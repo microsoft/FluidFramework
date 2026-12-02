@@ -169,11 +169,11 @@ function decodeV3(f: FormatV3): TreeStoredSchema {
 	// Values and canonical ordering require validation beyond the structural format checks.
 	for (const [libraryId, version] of f.schemaVersion) {
 		if (!Number.isSafeInteger(version) || version < 0) {
-			throw usageError("Stored schema versions must be non-negative safe integers.");
+			throw usageError(0xedc /* Stored schema versions must be non-negative safe integers. */);
 		}
 		if (previous !== undefined && previous >= libraryId) {
 			throw usageError(
-				"Stored schema versions must be sorted by library identifier and contain no duplicates.",
+				0xedd /* Stored schema versions must be sorted by library identifier and contain no duplicates. */,
 			);
 		}
 		entries.push([libraryId, version]);

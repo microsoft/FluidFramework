@@ -1166,7 +1166,7 @@ class SubDirectory extends TypedEventEmitter<IDirectoryEvents> implements IDirec
 
 	private throwIfDisposed(): void {
 		if (this._deleted) {
-			throw usageError("Cannot access Disposed subDirectory");
+			throw usageError(0xe27 /* Cannot access Disposed subDirectory */);
 		}
 	}
 

@@ -102,7 +102,9 @@ export class PendingLocalStateStore<TKey> {
 		const normalizedFirstUrl = this.#firstUrl?.replace(/\/$/, "");
 		this.#firstUrl ??= url;
 		if (normalizedFirstUrl !== undefined && normalizedFirstUrl !== normalizedUrl) {
-			throw usageError("PendingLocalStateStore can only be used with a single container.");
+			throw usageError(
+				0xf54 /* PendingLocalStateStore can only be used with a single container. */,
+			);
 		}
 
 		for (let i = 0; i < savedOps.length; i++) {

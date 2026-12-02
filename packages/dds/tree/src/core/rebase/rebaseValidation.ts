@@ -90,7 +90,7 @@ let rebaseValidationLevel: RebaseValidationLevel = RebaseValidationLevel.Cheap;
 function setLevel(level: RebaseValidationLevel): RebaseValidationLevel {
 	if (level !== RebaseValidationLevel.None && !nonProductionConditionalsIncluded()) {
 		throw usageError(
-			"Rebase validation cannot be enabled because debug asserts have been optimized out",
+			0xed5 /* Rebase validation cannot be enabled because debug asserts have been optimized out */,
 		);
 	}
 	const old = rebaseValidationLevel;

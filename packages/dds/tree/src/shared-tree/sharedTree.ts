@@ -219,7 +219,9 @@ export class SharedTreeKernel
 			typeof retainHistory !== "boolean" &&
 			(!Number.isSafeInteger(retainHistory) || retainHistory < 0)
 		) {
-			throw usageError("retainHistory must be a boolean or a nonnegative safe integer");
+			throw usageError(
+				0xe7e /* retainHistory must be a boolean or a nonnegative safe integer */,
+			);
 		}
 		const options: Required<SharedTreeOptionsInternal> = {
 			...defaultSharedTreeOptions,
@@ -227,7 +229,7 @@ export class SharedTreeKernel
 			retainHistory: retainHistory ?? defaultSharedTreeOptions.retainHistory,
 		};
 		if (lt(options.minVersionForCollab, FluidClientVersion.v2_0)) {
-			throw usageError("SharedTree requires minVersionForCollab of at least 2.0.0");
+			throw usageError(0xe7f /* SharedTree requires minVersionForCollab of at least 2.0.0 */);
 		}
 		const schema = new TreeStoredSchemaRepository();
 		const forest = buildConfiguredForest(
@@ -419,7 +421,7 @@ export class SharedTreeKernel
 		const compressedId = this.idCompressor.tryRecompress(branchId as StableId);
 		if (compressedId === undefined) {
 			throw usageError(
-				"No branch found with id: {…}",
+				0xe80 /* No branch found with id: {…} */,
 				() => `No branch found with id: ${branchId}`,
 			);
 		}
@@ -451,7 +453,7 @@ export class SharedTreeKernel
 				// Attaching during a transaction is not currently supported.
 				// At least part of of the system is known to not handle this case correctly - commit enrichment - and there may be others.
 				throw usageError(
-					"Cannot attach while a transaction is in progress. Commit or abort the transaction before attaching.",
+					0xe81 /* Cannot attach while a transaction is in progress. Commit or abort the transaction before attaching. */,
 				);
 			}
 		}

@@ -130,7 +130,9 @@ export abstract class TreeNode implements WithType {
 	 */
 	protected constructor(token: unknown) {
 		if (token !== privateToken) {
-			throw usageError("TreeNodes must extend schema classes created by SchemaFactory");
+			throw usageError(
+				0xf03 /* TreeNodes must extend schema classes created by SchemaFactory */,
+			);
 		}
 	}
 }

@@ -975,7 +975,7 @@ function createArrayNodeProxy(
 				// For MVP, we otherwise disallow setting properties (mutation is only available via the array node mutation APIs).
 				// To ensure a clear and actionable error experience, we will throw explicitly here, rather than just returning false.
 				throw usageError(
-					"Cannot set indexed properties on array nodes. Use array node mutation APIs to alter the array.",
+					0xf0b /* Cannot set indexed properties on array nodes. Use array node mutation APIs to alter the array. */,
 				);
 			}
 			return allowAdditionalProperties ? Reflect.set(target, key, newValue, receiver) : false;
@@ -1030,7 +1030,7 @@ function createArrayNodeProxy(
 		defineProperty(target, key, attributes) {
 			const maybeIndex = asIndex(key);
 			if (maybeIndex !== undefined) {
-				throw usageError("Shadowing of array indices is not permitted.");
+				throw usageError(0xf0c /* Shadowing of array indices is not permitted. */);
 			}
 			return Reflect.defineProperty(dispatchTarget, key, attributes);
 		},
@@ -1362,14 +1362,14 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 				const sourceSchema = getSimpleNodeSchemaFromInnerNode(sourceNode);
 				if (!destinationSchema.has(sourceSchema)) {
 					throw usageError(
-						"Type {…} in source sequence is not allowed in destination.",
+						0xf0d /* Type {…} in source sequence is not allowed in destination. */,
 						() => `Type ${sourceNode.type} in source sequence is not allowed in destination.`,
 					);
 				}
 				if (!destinationStored.has(sourceNode.type)) {
 					// TODO: better and centralized messages for missing staged schema updates.
 					throw usageError(
-						"Type {…} in source sequence is not allowed in destination's stored schema: this would likely require upgrading the document to permit a staged schema.",
+						0xf0e /* Type {…} in source sequence is not allowed in destination's stored schema: this would likely require upgrading the document to permit a staged schema. */,
 						() =>
 							`Type ${sourceNode.type} in source sequence is not allowed in destination's stored schema: this would likely require upgrading the document to permit a staged schema.`,
 					);
@@ -1380,14 +1380,16 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 		const destinationContext = destinationField.context;
 		const sourceContext = sourceField.context;
 		if (sourceContext.isHydrated() !== destinationContext.isHydrated()) {
-			throw usageError("Cannot move elements between hydrated and unhydrated arrays.", () =>
-				destinationContext.isHydrated()
-					? "Cannot move elements from an unhydrated array to a hydrated array."
-					: "Cannot move elements from a hydrated array to an unhydrated array.",
+			throw usageError(
+				0xf0f /* Cannot move elements between hydrated and unhydrated arrays. */,
+				() =>
+					destinationContext.isHydrated()
+						? "Cannot move elements from an unhydrated array to a hydrated array."
+						: "Cannot move elements from a hydrated array to an unhydrated array.",
 			);
 		}
 		if (destinationContext.isHydrated() && sourceContext !== destinationContext) {
-			throw usageError("Cannot move elements between two different TreeViews.");
+			throw usageError(0xf10 /* Cannot move elements between two different TreeViews. */);
 		}
 
 		const movedCount = sourceEnd - sourceStart;
@@ -1435,7 +1437,7 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 	): Generator<TreeNodeFromImplicitAllowedTypes<T>> {
 		const kernel = getKernel(this);
 		if (initialLastUpdatedStamp !== kernel.generationNumber) {
-			throw usageError("Concurrent editing and iteration is not allowed.");
+			throw usageError(0xf11 /* Concurrent editing and iteration is not allowed. */);
 		}
 		for (let i = 0; ; i++) {
 			// Resolve the field again after each yield: an unhydrated array may have been hydrated.
@@ -1447,7 +1449,7 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 				field.atIndex(i),
 			) as TreeNodeFromImplicitAllowedTypes<T>;
 			if (initialLastUpdatedStamp !== kernel.generationNumber) {
-				throw usageError("Concurrent editing and iteration is not allowed.");
+				throw usageError(0xf12 /* Concurrent editing and iteration is not allowed. */);
 			}
 		}
 	}
@@ -1550,7 +1552,7 @@ export function arraySchema<
 						const maybeIndex = asIndex(key);
 						if (maybeIndex !== undefined) {
 							throw usageError(
-								'Schema {…} defines an inherited index property "{…}" which shadows a possible array index. Shadowing of array indices is not permitted.',
+								0xf13 /* Schema {…} defines an inherited index property "{…}" which shadows a possible array index. Shadowing of array indices is not permitted. */,
 								() =>
 									`Schema ${identifier} defines an inherited index property "${key.toString()}" which shadows a possible array index. Shadowing of array indices is not permitted.`,
 							);
@@ -1641,7 +1643,7 @@ function arrayChildToFlexTree(
 function arrayToFlexContent(data: FactoryContent, schema: ArrayNodeSchema): FlexContent {
 	if (!(typeof data === "object" && data !== null && Symbol.iterator in data)) {
 		throw usageError(
-			"Input data is incompatible with Array schema: {…}",
+			0xf14 /* Input data is incompatible with Array schema: {…} */,
 			// eslint-disable-next-line @typescript-eslint/no-base-to-string
 			() => `Input data is incompatible with Array schema: ${data}`,
 		);
@@ -1836,7 +1838,7 @@ export function createArrayInsertionAnchor(
 	return {
 		get index() {
 			if (off === undefined) {
-				throw usageError("Cannot read the index of a disposed ArrayPlaceAnchor.");
+				throw usageError(0xf15 /* Cannot read the index of a disposed ArrayPlaceAnchor. */);
 			}
 			return trackedIndex;
 		},

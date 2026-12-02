@@ -73,7 +73,7 @@ export function normalizeRegistry<T>(
 		return async (type) => {
 			if (type !== input.type) {
 				throw usageError(
-					"Mismatched data store type. Expected: {…}, got: {…}",
+					0xf8c /* Mismatched data store type. Expected: {…}, got: {…} */,
 					() => `Mismatched data store type. Expected: ${input.type}, got: ${type}`,
 				);
 			}

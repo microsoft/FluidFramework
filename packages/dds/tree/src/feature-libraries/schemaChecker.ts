@@ -51,7 +51,7 @@ export interface SchemaValidationErrorDetails {
  */
 export function throwOutOfSchema(details: SchemaValidationErrorDetails): never {
 	throw usageError(
-		"Tree content does not conform to schema.",
+		0xe61 /* Tree content does not conform to schema. */,
 		() =>
 			`Tree does not conform to schema. ${getSchemaValidationErrorMessage(details.error)} ${getSchemaValidationDebugMessage(details)}`,
 		{

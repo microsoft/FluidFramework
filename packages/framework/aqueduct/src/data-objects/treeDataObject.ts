@@ -72,7 +72,7 @@ export abstract class TreeDataObject<
 	protected get tree(): ITree {
 		if (this.#tree === undefined) {
 			throw usageError(
-				"The tree has not yet been initialized. The data object must be initialized before accessing.",
+				0xf2b /* The tree has not yet been initialized. The data object must be initialized before accessing. */,
 			);
 		}
 		return this.#tree;

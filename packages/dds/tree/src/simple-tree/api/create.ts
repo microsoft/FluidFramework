@@ -96,7 +96,7 @@ export function unhydratedFlexTreeFromCursor(
 				// Also note that if using the view schema from above to suppress this error for unknownOptionalFields, that would not provide a way to handle unknown types in those fields:
 				// they would still error, but with that more confusing message about unknown types.
 				throw usageError(
-					"Field {…} is not defined in the schema {…}.",
+					0xee1 /* Field {…} is not defined in the schema {…}. */,
 					() =>
 						`Field ${JSON.stringify(cursor.getFieldKey())} is not defined in the schema ${JSON.stringify(identifier)}.`,
 				);

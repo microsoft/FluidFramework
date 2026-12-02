@@ -290,7 +290,7 @@ export class TreeNodeKernel {
 		}
 
 		if (this.disposed) {
-			throw usageError("Cannot access a deleted node.");
+			throw usageError(0xf04 /* Cannot access a deleted node. */);
 		}
 
 		return this.#hydrationState.innerNode;

@@ -59,7 +59,7 @@ export function unhydratedFlexTreeFromInsertable<TIn extends InsertableContent |
 		// TODO: this code-path should support defaults
 		if (normalizedFieldSchema.kind !== FieldKind.Optional) {
 			throw usageError(
-				"Got undefined for non-optional field expecting one of {…}",
+				0xeba /* Got undefined for non-optional field expecting one of {…} */,
 				() =>
 					`Got undefined for non-optional field expecting one of ${quotedAllowedTypesWithNames(normalizedFieldSchema.allowedTypeSet)}`,
 			);
@@ -91,13 +91,13 @@ function allowedTypesInsertableSchemaError(
 	const expected = map.get(schema.identifier);
 	if (expected !== undefined) {
 		throw usageError(
-			"A node with schema {…} was provided where a node with that identifier is allowed, but the actual schema required ({…}) is not the same schema object. TreeNodeSchema have significant object identity and thus the exact same object must be used as the schema when defining what nodes are allowed and when constructing the node to use.",
+			0xebb /* A node with schema {…} was provided where a node with that identifier is allowed, but the actual schema required ({…}) is not the same schema object. TreeNodeSchema have significant object identity and thus the exact same object must be used as the schema when defining what nodes are allowed and when constructing the node to use. */,
 			() => `A node with schema ${quotedSchemaIdentifierWithName(schema)} was provided where a node with that identifier is allowed, but the actual schema required (${quotedSchemaIdentifierWithName(expected)}) is not the same schema object.
 TreeNodeSchema have significant object identity and thus the exact same object must be used as the schema when defining what nodes are allowed and when constructing the node to use.`,
 		);
 	}
 	throw usageError(
-		"Expected insertable for one of {…}. Got node with schema {…}. Nodes are valid insertable objects, but only if their schema are in the allowed list.",
+		0xebc /* Expected insertable for one of {…}. Got node with schema {…}. Nodes are valid insertable objects, but only if their schema are in the allowed list. */,
 		() => `Expected insertable for one of ${quotedAllowedTypesWithNames(allowedTypes)}. Got node with schema ${quotedSchemaIdentifierWithName(schema)}.
 Nodes are valid insertable objects, but only if their schema are in the allowed list.`,
 	);
@@ -131,7 +131,7 @@ export function unhydratedFlexTreeFromInsertableNode(
 		if (inner === undefined) {
 			// The node is already hydrated, meaning that it already got inserted into the tree previously
 			throw usageError(
-				"A node with schema {…} was inserted into the tree more than once. This is not supported.",
+				0xebd /* A node with schema {…} was inserted into the tree more than once. This is not supported. */,
 				() =>
 					`A node with schema ${quotedSchemaIdentifierWithName(kernel.schema)} was inserted into the tree more than once. This is not supported.`,
 			);
@@ -163,14 +163,14 @@ function getType(
 	const possibleTypes = getPossibleTypes(allowedTypes, data);
 	if (possibleTypes.length === 0) {
 		throw usageError(
-			"The provided data is incompatible with all of the types allowed by the schema. The set of allowed types is: {…}.",
+			0xebe /* The provided data is incompatible with all of the types allowed by the schema. The set of allowed types is: {…}. */,
 			() =>
 				`The provided data is incompatible with all of the types allowed by the schema. The set of allowed types is: ${quotedAllowedTypesWithNames(allowedTypes)}.`,
 		);
 	}
 	if (!hasSingle(possibleTypes)) {
 		throw usageError(
-			'The provided data is compatible with more than one type allowed by the schema. The set of possible types is {…}. Explicitly construct an unhydrated node of the desired type to disambiguate. For class-based schema, this can be done by replacing an expression like "{foo: 1}" with "new MySchema({foo: 1})".',
+			0xebf /* The provided data is compatible with more than one type allowed by the schema. The set of possible types is {…}. Explicitly construct an unhydrated node of the desired type to disambiguate. For class-based schema, this can be done by replacing an expression like "{foo: 1}" with "new MySchema({foo: 1})". */,
 			() => `The provided data is compatible with more than one type allowed by the schema.
 The set of possible types is ${quotedAllowedTypesWithNames(possibleTypes)}.
 Explicitly construct an unhydrated node of the desired type to disambiguate.

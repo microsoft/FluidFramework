@@ -176,7 +176,7 @@ export function leafToFlexContent(
 	assert(schema.kind === NodeKind.Leaf, 0x921 /* Expected a leaf schema. */);
 	if (!isTreeValue(data)) {
 		throw usageError(
-			"Input data is incompatible with leaf schema: {…}",
+			0xeb1 /* Input data is incompatible with leaf schema: {…} */,
 			// eslint-disable-next-line @typescript-eslint/no-base-to-string -- Object input is incompatible with leaf schemas.
 			() => `Input data is incompatible with leaf schema: ${data}`,
 		);
@@ -224,7 +224,7 @@ function mapValueWithFallbacks(
 					return null;
 				} else {
 					throw usageError(
-						"Received unsupported numeric value: {…}.",
+						0xeb2 /* Received unsupported numeric value: {…}. */,
 						() => `Received unsupported numeric value: ${value}.`,
 					);
 				}
@@ -245,7 +245,7 @@ function mapValueWithFallbacks(
 		// fallthrough
 		default: {
 			throw usageError(
-				"Received unsupported leaf value: {…}.",
+				0xeb3 /* Received unsupported leaf value: {…}. */,
 				() => `Received unsupported leaf value: ${value}.`,
 			);
 		}

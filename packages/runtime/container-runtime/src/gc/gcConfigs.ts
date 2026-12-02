@@ -128,7 +128,9 @@ export function generateGCConfigs(
 
 	// Inactive timeout must be greater than tombstone timeout since a node goes from active -> inactive -> sweep ready.
 	if (tombstoneTimeoutMs !== undefined && inactiveTimeoutMs > tombstoneTimeoutMs) {
-		throw usageError("inactive timeout should not be greater than the tombstone timeout");
+		throw usageError(
+			0xf74 /* inactive timeout should not be greater than the tombstone timeout */,
+		);
 	}
 
 	// Whether we are running in test mode. In this mode, unreferenced nodes are immediately deleted.

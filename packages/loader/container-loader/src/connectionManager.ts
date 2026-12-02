@@ -446,7 +446,9 @@ export class ConnectionManager implements IConnectionManager {
 
 		if (oldValue !== this.readonly) {
 			if (this._reconnectMode === ReconnectMode.Never) {
-				throw usageError("API is not supported for non-connecting or closed container");
+				throw usageError(
+					0xf40 /* API is not supported for non-connecting or closed container */,
+				);
 			}
 			let reconnect = false;
 			if (this.readonly === true) {

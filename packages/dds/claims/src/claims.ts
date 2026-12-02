@@ -140,7 +140,7 @@ export class Claims<T = unknown> extends SharedObject implements IClaims<T> {
 		// If there is already a pending local claim for this key, reject.
 		if (this.pendingClaims.has(key)) {
 			throw usageError(
-				'Claims: a claim for key "{…}" is already pending locally',
+				0xe26 /* Claims: a claim for key "{…}" is already pending locally */,
 				() => `Claims: a claim for key "${key}" is already pending locally`,
 			);
 		}

@@ -442,7 +442,7 @@ export function replaceHandles<T>(tree: unknown, replacer: HandleConverter<T>): 
  */
 export function unknownTypeError(type: string): never {
 	throw usageError(
-		"Failed to parse tree due to occurrence of type {…} which is not defined in this context.",
+		0xee2 /* Failed to parse tree due to occurrence of type {…} which is not defined in this context. */,
 		() =>
 			`Failed to parse tree due to occurrence of type ${JSON.stringify(type)} which is not defined in this context.`,
 	);

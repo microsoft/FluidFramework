@@ -578,7 +578,7 @@ function shallowCompatibilityTest(data: FactoryContent): CompatibilityLevel {
 function mapToFlexContent(data: FactoryContent, schema: MapNodeSchema): FlexContent {
 	if (!(typeof data === "object" && data !== null)) {
 		throw usageError(
-			"Input data is incompatible with Map schema: {…}",
+			0xf16 /* Input data is incompatible with Map schema: {…} */,
 			() => `Input data is incompatible with Map schema: ${data}`,
 		);
 	}
