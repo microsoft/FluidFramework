@@ -49,7 +49,12 @@ export enum SchemaComparisonMode {
 	ContentOnly,
 
 	/**
-	 * Requires monotonic upgrades and rejects field-kind changes that preserve multiplicity.
+	 * Requires monotonic upgrades and rejects field-kind changes that preserve {@link Multiplicity}.
+	 *
+	 * @remarks
+	 * Required and identifier fields both require exactly one child node, so this mode rejects changes between them.
+	 * Allowed node types are checked separately and must still include all previously allowed types.
+	 *
 	 * Used for versioned schemas without an authorized version increase, so an equal or older configuration cannot reverse a version-ordered field-kind change.
 	 * Changes that widen multiplicity, such as making a required field optional, remain permitted.
 	 */

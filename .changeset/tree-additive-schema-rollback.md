@@ -28,7 +28,8 @@ Its staged string support lets it continue to read and write either type.
 Calling the upgrade again does not submit another schema change just because the application configures version `1`.
 
 Documents created by the rolled-back release start with numbers only and stored schema version `1`.
-They gain string support and stored version `2` if the newer release later opens and upgrades them.
+Opening these new documents again with the rolled-back release leaves their stored schema and version unchanged.
+If the newer release later opens and upgrades one of these documents, it enables string support and stores version `2`.
 
 ### What is allowed
 

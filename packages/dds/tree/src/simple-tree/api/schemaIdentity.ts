@@ -38,7 +38,7 @@ export interface SchemaIdentity extends ErasedBaseType<"@fluidframework/tree.Sch
 	 * Lower, unchanged, or omitted configured versions still permit adding allowed types or making required fields optional, subject to schema compatibility checks.
 	 * Viewing and editing also depend on content compatibility, not on matching versions.
 	 *
-	 * For versioned documents, field-kind changes that preserve multiplicity require a version increase, including identifier-to-required-string changes.
+	 * For versioned documents, switching between a required string field and an identifier field requires a version increase in either direction.
 	 * Equal, lower, or omitted configured versions cannot authorize these changes, even when the upgrade also adds allowed content.
 	 *
 	 * Non-monotonic, content-preserving changes still require both stored and configured version maps, no configured decreases or omissions of stored identifiers, and at least one configured increase or added identifier.
