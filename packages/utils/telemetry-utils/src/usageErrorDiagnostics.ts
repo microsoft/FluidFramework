@@ -9,7 +9,8 @@ import { setUsageErrorLookup } from "./usageError.js";
 
 /**
  * Looks up the static explanation for a Fluid diagnostic code in this release's catalog.
- * Returns `undefined` if the code is unknown. Use the same package version as the emitting client.
+ * @param code - The diagnostic code reported by the client.
+ * @returns The explanation from this package version, or `undefined` if the code is unknown.
  * @beta
  */
 export function lookupUsageError(code: string): string | undefined {

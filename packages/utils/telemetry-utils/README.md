@@ -44,7 +44,7 @@ Some Fluid usage errors report a short code such as `0x…` instead of embedding
 For support or offline analysis, use the version of `@fluidframework/telemetry-utils` matching the Fluid release that produced the error:
 
 ```ts
-const { lookupUsageError } = await import("@fluidframework/telemetry-utils/usageErrorDiagnostics");
+const { lookupUsageError } = await import("@fluidframework/telemetry-utils/beta/usageErrorDiagnostics");
 const explanation = lookupUsageError(code) ?? code;
 ```
 
