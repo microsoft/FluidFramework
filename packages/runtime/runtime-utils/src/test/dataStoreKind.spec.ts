@@ -15,7 +15,8 @@ import {
 	getUsageErrorDebugDetail,
 	UsageError,
 } from "@fluidframework/telemetry-utils/internal";
-import { lookupUsageError } from "@fluidframework/telemetry-utils/usageErrorDiagnostics";
+// eslint-disable-next-line import-x/no-internal-modules -- These tests decode tagged errors via the optional catalog.
+import { lookupUsageError } from "@fluidframework/telemetry-utils/beta/usageErrorDiagnostics";
 
 import {
 	dataStoreKindFromFactory,
