@@ -414,6 +414,7 @@ export async function getRepoManagerFromWriteAPI(
 	repoManagerParams: IRepoManagerParams,
 	repoPerDocEnabled: boolean,
 	optimizeForInitialSummary?: boolean,
+	isInitialSummary = false,
 ) {
 	if (optimizeForInitialSummary) {
 		return repoManagerFactory.create({ ...repoManagerParams, optimizeForInitialSummary });
@@ -421,14 +422,16 @@ export async function getRepoManagerFromWriteAPI(
 	try {
 		return await repoManagerFactory.open(repoManagerParams);
 	} catch (error: any) {
-		// If repoPerDocEnabled is true, we want the behavior to be "open or create" for GitRest Write APIs,
-		// creating the repository on the fly. So, if the open operation fails with a 400 code (representing
-		// the repo does not exist), we try to create the reposiroty instead.
+		// Preserve legacy missing-repository creation. Missing durable containers
+		// may only be created by the existing initial-summary flow.
 		if (
 			repoPerDocEnabled &&
 			error instanceof Error &&
 			error?.name === "NetworkError" &&
-			(error as NetworkError)?.code === 400
+			((error as NetworkError)?.code === 400 ||
+				((error as NetworkError)?.code === 404 &&
+					isInitialSummary &&
+					repoManagerParams.isEphemeralContainer !== true))
 		) {
 			return repoManagerFactory.create(repoManagerParams);
 		}
