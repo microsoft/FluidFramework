@@ -30,7 +30,6 @@ export function checkCreation(
 	const kind: ISharedObjectKind<IConsensusOrderedCollection> = ConsensusQueue;
 	const fromKind: IConsensusOrderedCollection = kind.create(runtime);
 	const fromSingleton: IConsensusOrderedCollection = ConsensusQueue.create(runtime);
-	// eslint-disable-next-line import-x/no-deprecated -- Verify the preserved compatibility alias.
 	const alias: ConsensusQueue<string> = queue;
 	const fromAlias: IConsensusOrderedCollection<string> = alias;
 	const fromFactory: IConsensusOrderedCollection<string> =
