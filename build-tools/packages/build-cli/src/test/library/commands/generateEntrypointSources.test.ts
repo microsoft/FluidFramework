@@ -446,77 +446,106 @@ export * from "../index.js";
 		});
 	}
 
-	it("preserves type-only class re-exports, aliases, and re-export chains", async () => {
-		// Setup
-		const main = path.join(directory, "source/index.ts");
-		const output = path.join(directory, "source/entrypoints/public.ts");
-		const tsconfigPath = path.join(directory, "tsconfig.json");
-		await writeFile(
-			path.join(directory, "source/value.ts"),
-			"/** @public */\nexport class PublicClass {}\n",
-		);
-		await writeFile(
-			path.join(directory, "source/types.ts"),
-			'export type { PublicClass as ChainedAlias } from "./value.js";\n',
-		);
-		await writeFile(path.join(directory, "source/barrel.ts"), 'export * from "./types.js";\n');
-		await writeFile(
-			main,
-			`export type { PublicClass } from "./value.js";
-export type { PublicClass as DeclarationAlias } from "./value.js";
-export { type PublicClass as SpecifierAlias, PublicClass as ValueAlias } from "./value.js";
-export * from "./barrel.js";
-`,
-		);
-		await writeFile(
-			tsconfigPath,
-			JSON.stringify({
-				extends: "./config/base.json",
-				compilerOptions: {
-					module: "NodeNext",
-					verbatimModuleSyntax: true,
-					types: [],
-					skipLibCheck: true,
-				},
-				include: ["source/**/*.ts"],
-			}),
-		);
-		assert.deepEqual(
-			new Project({ tsConfigFilePath: tsconfigPath })
-				.getPreEmitDiagnostics()
-				.map((diagnostic) => diagnostic.getMessageText()),
-			[],
-		);
+	const typeOnlyReexport = 'export type * from "./types.js";';
+	const valueReexport = 'export * from "./values.js";';
+	for (const [exportKind, mainSource] of [
+		["type-only", typeOnlyReexport],
+		["value-only", valueReexport],
+		["mixed", `${typeOnlyReexport}\n${valueReexport}`],
+	] as const) {
+		for (const verbatimModuleSyntax of [false, true]) {
+			const expectation =
+				exportKind === "type-only"
+					? "export type { ... } for public and export type * for internal"
+					: exportKind === "value-only"
+						? "named value exports for public and export * for internal"
+						: verbatimModuleSyntax
+							? "expanded named type/value exports for public and internal"
+							: "named type/value exports for public and export * for internal";
+			it(`emits ${expectation} from ${exportKind} re-exports with verbatimModuleSyntax=${verbatimModuleSyntax}`, async () => {
+				const main = path.join(directory, "source/index.ts");
+				const tsconfigPath = path.join(directory, "tsconfig.json");
+				await writeFile(
+					path.join(directory, "source/types.ts"),
+					"/** @public */\nexport class TypeOnlyClass {}\n",
+				);
+				await writeFile(
+					path.join(directory, "source/values.ts"),
+					"/** @public */\nexport class ValueClass {}\n",
+				);
+				await writeFile(main, mainSource);
+				await writeFile(
+					tsconfigPath,
+					JSON.stringify({
+						extends: "./config/base.json",
+						compilerOptions: {
+							module: "NodeNext",
+							verbatimModuleSyntax,
+							types: [],
+							skipLibCheck: true,
+						},
+						include: ["source/**/*.ts"],
+					}),
+				);
+				const entrypoints = ["public", "internal"];
+				await generateEntrypointSources(
+					main,
+					new Set(
+						entrypoints.map((entrypoint) =>
+							path.join(directory, `source/entrypoints/${entrypoint}.ts`),
+						),
+					),
+					"test",
+					logger,
+					tsconfigPath,
+				);
 
-		// Act
-		await generateEntrypointSources(main, new Set([output]), "test", logger, tsconfigPath);
-
-		// Verify
-		const project = new Project({ tsConfigFilePath: tsconfigPath });
-		const generated = project.getSourceFileOrThrow(output);
-		// Verify that the generated entrypoint has the expected export declarations
-		assert.deepEqual(
-			generated
-				.getExportDeclarations()
-				.flatMap((declaration) =>
-					declaration
-						.getNamedExports()
-						.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
-				),
-			[
-				["ChainedAlias", true],
-				["DeclarationAlias", true],
-				["PublicClass", true],
-				["SpecifierAlias", true],
-				["ValueAlias", false],
-			],
-		);
-		// Verify that the generated entrypoint has no TypeScript errors
-		assert.deepEqual(
-			project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
-			[],
-		);
-	});
+				const project = new Project({ tsConfigFilePath: tsconfigPath });
+				const expectedNamedExports =
+					exportKind === "type-only"
+						? [["TypeOnlyClass", false]]
+						: exportKind === "value-only"
+							? [["ValueClass", false]]
+							: [
+									["TypeOnlyClass", true],
+									["ValueClass", false],
+								];
+				for (const entrypoint of entrypoints) {
+					const sourceFile = project.getSourceFileOrThrow(
+						path.join(directory, `source/entrypoints/${entrypoint}.ts`),
+					);
+					const declarations = sourceFile.getExportDeclarations();
+					assert.equal(declarations.length, 1, entrypoint);
+					const [declaration] = declarations;
+					assert(declaration !== undefined);
+					assert.equal(declaration.getModuleSpecifierValue(), "../index.js", entrypoint);
+					assert.equal(declaration.isTypeOnly(), exportKind === "type-only", entrypoint);
+					if (
+						entrypoint === "internal" &&
+						(exportKind !== "mixed" || verbatimModuleSyntax !== true)
+					) {
+						assert.equal(
+							declaration.getText(),
+							`export ${exportKind === "type-only" ? "type " : ""}* from "../index.js";`,
+							entrypoint,
+						);
+					} else {
+						assert.deepEqual(
+							declaration
+								.getNamedExports()
+								.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
+							expectedNamedExports,
+							entrypoint,
+						);
+					}
+				}
+				assert.deepEqual(
+					project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+					[],
+				);
+			});
+		}
+	}
 
 	it("preserves both type and value exports with the same name", async () => {
 		// Setup
@@ -594,7 +623,7 @@ const literal: false = foo.value;
 		const output = path.join(directory, "source/entrypoints/nested/internal.ts");
 		await generateEntrypointSources(main, new Set([output]), "test", logger);
 		const source = await readFile(output, "utf8");
-		assert.match(source, /export \* from "..\/..\/index.mjs";\n$/);
+		assert.match(source, /export type \* from "..\/..\/index.mjs";\n$/);
 		assert.doesNotMatch(source, /#region|export {/);
 	});
 

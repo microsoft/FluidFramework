@@ -3,7 +3,13 @@
  * Licensed under the MIT License.
  */
 
-import type { ExportDeclaration, ExportedDeclarations, JSDoc, SourceFile } from "ts-morph";
+import type {
+	ExportDeclaration,
+	ExportedDeclarations,
+	JSDoc,
+	SourceFile,
+	Symbol,
+} from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { CommandLogger } from "../logging.js";
@@ -28,23 +34,155 @@ interface ExportRecords {
 	 * ExportedDeclarations provides context for the origin of
 	 * such cases.
 	 */
-	unknown: Map<string, { exportedDecl: ExportedDeclarations; exportDecl?: ExportDeclaration }>;
+	unknown: Map<
+		string,
+		{ exportedDecl: ExportedDeclarations; exportDecl?: ExportDeclaration; isTypeOnly: boolean }
+	>;
 }
 
 export type RecognizedApiTagSets = Exclude<keyof ExportRecords, "unknown">;
 
 /**
- * This function is a placeholder for functionality that could
- * be very useful to have when working with multiple exports
- * using the same name (basically both a type and value export).
- *
- * This may be addressable by walking the various ExportDeclarations
- * from the source. This is done for some special cases, but
- * should reveal the type-only-ness and then records could be
- * updated.
+ * Classifies exports while preserving type-only modifiers across re-export paths.
  */
-function isTypeExport(_decl: ExportedDeclarations): boolean {
-	return false;
+class TypeOnlyExportChecker {
+	private readonly declarations: ReadonlyMap<string, ExportedDeclarations[]>;
+	private readonly exportSymbols: Map<string, Symbol>;
+	private readonly exportsBySourceFile: Map<SourceFile, Map<string, Symbol>>;
+
+	/**
+	 * Captures the main module's exports and initializes the per-module symbol cache.
+	 */
+	public constructor(private readonly mainSourceFile: SourceFile) {
+		this.declarations = mainSourceFile.getExportedDeclarations();
+		this.exportSymbols = new Map(
+			mainSourceFile.getExportSymbols().map((symbol) => [symbol.getName(), symbol]),
+		);
+		this.exportsBySourceFile = new Map([[mainSourceFile, this.exportSymbols]]);
+	}
+
+	/**
+	 * Gets an exported symbol, caching each module's export map on first access.
+	 */
+	private getExportSymbol(sourceFile: SourceFile, name: string): Symbol | undefined {
+		let symbols = this.exportsBySourceFile.get(sourceFile);
+		if (symbols === undefined) {
+			symbols = new Map(
+				sourceFile.getExportSymbols().map((symbol) => [symbol.getName(), symbol]),
+			);
+			this.exportsBySourceFile.set(sourceFile, symbols);
+		}
+		return symbols.get(name);
+	}
+
+	/**
+	 * Follows star re-exports, respecting local exports and value-export paths.
+	 *
+	 * @returns Whether the contributing paths are type-only, or `undefined` if no
+	 * unvisited path contributes the name.
+	 */
+	private isTypeOnlyStarExport(
+		sourceFile: SourceFile,
+		name: string,
+		visited: Set<SourceFile>,
+	): boolean | undefined {
+		if (visited.has(sourceFile)) {
+			return undefined;
+		}
+		visited.add(sourceFile);
+		const symbol = this.getExportSymbol(sourceFile, name);
+		if (symbol === undefined) {
+			return undefined;
+		}
+		// Local exports shadow star exports, including type-only star exports.
+		if (
+			symbol
+				.getDeclarations()
+				.some((declaration) => declaration.getSourceFile() === sourceFile)
+		) {
+			return this.isTypeOnlySymbol(symbol, visited);
+		}
+		let typeOnly: boolean | undefined;
+		for (const declaration of sourceFile.getExportDeclarations()) {
+			if (declaration.hasNamedExports() || declaration.getNamespaceExport() !== undefined) {
+				continue;
+			}
+			const target = declaration.getModuleSpecifierSourceFile();
+			if (target === undefined || this.getExportSymbol(target, name) === undefined) {
+				continue;
+			}
+			const result =
+				declaration.isTypeOnly() || this.isTypeOnlyStarExport(target, name, visited);
+			if (result === false) {
+				return false;
+			}
+			if (result === true) {
+				typeOnly = true;
+			}
+		}
+		return typeOnly;
+	}
+
+	/**
+	 * Follows a symbol's alias chain to recover explicit type-only export modifiers.
+	 * Checks each alias separately so renamed exports retain their own classification.
+	 */
+	private isTypeOnlySymbol(
+		exportSymbol: Symbol | undefined,
+		visitedSourceFiles: Set<SourceFile>,
+	): boolean {
+		let symbol = exportSymbol;
+		const visited = new Set<Symbol>();
+		while (symbol !== undefined && !visited.has(symbol)) {
+			visited.add(symbol);
+			if (
+				symbol.getDeclarations().every((declaration) => {
+					if (Node.isNamespaceExport(declaration)) {
+						return declaration
+							.getParentIfKindOrThrow(SyntaxKind.ExportDeclaration)
+							.isTypeOnly();
+					}
+					if (!Node.isExportSpecifier(declaration)) {
+						return false;
+					}
+					const exportDeclaration = declaration.getExportDeclaration();
+					if (declaration.isTypeOnly() || exportDeclaration.isTypeOnly()) {
+						return true;
+					}
+					const target = exportDeclaration.getModuleSpecifierSourceFile();
+					return (
+						target !== undefined &&
+						this.isTypeOnlyStarExport(target, declaration.getName(), visitedSourceFiles) ===
+							true
+					);
+				})
+			) {
+				return true;
+			}
+			symbol = symbol.isAlias() ? symbol.getImmediatelyAliasedSymbol() : undefined;
+		}
+		return false;
+	}
+
+	/**
+	 * Checks a main-module export using alias modifiers, type declarations, and star paths.
+	 */
+	public isTypeOnly(name: string): boolean {
+		if (this.isTypeOnlySymbol(this.exportSymbols.get(name), new Set())) {
+			return true;
+		}
+		const exported = this.declarations.get(name);
+		return (
+			(exported !== undefined &&
+				exported.length > 0 &&
+				exported.every(
+					(declaration) =>
+						Node.isInterfaceDeclaration(declaration) ||
+						Node.isTypeAliasDeclaration(declaration),
+				)) ||
+			this.isTypeOnlyStarExport(this.mainSourceFile, name, new Set()) === true
+		);
+	}
 }
 
 /**
@@ -167,6 +305,7 @@ export function getApiExports(
 	log: CommandLogger,
 ): ExportRecords {
 	const exported = sourceFile.getExportedDeclarations();
+	const typeOnlyChecker = new TypeOnlyExportChecker(sourceFile);
 	const records: ExportRecords = {
 		"@public": [],
 		"@beta": [],
@@ -182,6 +321,7 @@ export function getApiExports(
 	// share the same tag. Track and throw if there are different tags.
 	const foundNameTags = new Map<string, RecognizedApiTagSets>();
 	for (const [name, exportedDecls] of exported.entries()) {
+		const typeOnly = typeOnlyChecker.isTypeOnly(name);
 		// Watch for the case where we have no export declarations. This can happen
 		// for re-exports of the form `export { something } from "somewhere"` where
 		// `something` is not declared in the file. In this case we won't be able to
@@ -202,10 +342,10 @@ export function getApiExports(
 				// Overloads might only have JSDocs for first of set; so ignore
 				// secondary exports without recognized tag.
 				if (existingTagSet === undefined) {
-					records.unknown.set(name, { exportedDecl });
+					records.unknown.set(name, { exportedDecl, isTypeOnly: typeOnly });
 				}
 			} else if (existingTagSet === undefined) {
-				records[tagSet].push({ name, isTypeOnly: isTypeExport(exportedDecl) });
+				records[tagSet].push({ name, isTypeOnly: typeOnly });
 				foundNameTags.set(name, tagSet);
 			} else if (tagSet !== existingTagSet) {
 				throw new Error(
@@ -250,7 +390,10 @@ export function getApiExports(
 				if (namespaceTagSet === undefined) {
 					unknownExported.exportDecl = exportDeclaration;
 				} else {
-					records[namespaceTagSet].push({ name, isTypeOnly: exportDeclaration.isTypeOnly() });
+					records[namespaceTagSet].push({
+						name,
+						isTypeOnly: unknownExported.isTypeOnly,
+					});
 					records.unknown.delete(name);
 					if (records.unknown.size === 0) {
 						return records;
@@ -280,7 +423,7 @@ export function getApiExports(
 				} else {
 					records[exportTagSet].push({
 						name,
-						isTypeOnly: exportDeclaration.isTypeOnly() || exportSpecifier.isTypeOnly(),
+						isTypeOnly: unknownExported.isTypeOnly,
 					});
 					records.unknown.delete(name);
 					if (records.unknown.size === 0) {

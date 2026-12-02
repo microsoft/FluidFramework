@@ -8,8 +8,8 @@ import path from "node:path";
 
 import { getOutputConfiguration, TscUtils } from "@fluidframework/build-tools";
 import { Flags } from "@oclif/core";
-import type { ExportSpecifierStructure, Symbol } from "ts-morph";
-import { IndentationText, ModuleKind, Node, Project, ts } from "ts-morph";
+import type { ExportSpecifierStructure } from "ts-morph";
+import { IndentationText, ModuleKind, Project, ts } from "ts-morph";
 
 import type { CommandLogger } from "../../logging.js";
 import { readPackageJson } from "../package.js";
@@ -124,41 +124,6 @@ export async function generateEntrypointSources(
 			: ".$1js",
 	);
 	const exports = getApiExports(mainSourceFile, "throwForMissing", log);
-	const declarations = mainSourceFile.getExportedDeclarations();
-	const exportSymbols = new Map(
-		mainSourceFile.getExportSymbols().map((symbol) => [symbol.getName(), symbol]),
-	);
-	function isTypeOnly(name: string): boolean {
-		// Resolved declarations lose type-only export modifiers, including those on classes.
-		// Follow each alias separately so renamed and transitive re-exports retain them
-		// without making other exports of the same declaration type-only.
-		let symbol = exportSymbols.get(name);
-		const visited = new Set<Symbol>();
-		while (symbol !== undefined && !visited.has(symbol)) {
-			visited.add(symbol);
-			if (
-				symbol
-					.getDeclarations()
-					.every(
-						(declaration) =>
-							Node.isExportSpecifier(declaration) &&
-							(declaration.isTypeOnly() || declaration.getExportDeclaration().isTypeOnly()),
-					)
-			) {
-				return true;
-			}
-			symbol = symbol.isAlias() ? symbol.getImmediatelyAliasedSymbol() : undefined;
-		}
-		const exported = declarations.get(name);
-		return (
-			exported !== undefined &&
-			exported.length > 0 &&
-			exported.every(
-				(declaration) =>
-					Node.isInterfaceDeclaration(declaration) || Node.isTypeAliasDeclaration(declaration),
-			)
-		);
-	}
 	const packageDocumentation = getPackageDocumentationText(mainSourceFile);
 	const header = `/*!
  * Copyright (c) Microsoft Corporation and contributors. All rights reserved.
@@ -176,8 +141,8 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 		log.errorLog(
 			`Exports without recognized API tags: ${[...exports.unknown.keys()].join(", ")}`,
 		);
-		for (const name of [...exports.unknown.keys()].sort()) {
-			common.push({ name, isTypeOnly: isTypeOnly(name), leadingTrivia: "\n\t" });
+		for (const [name, entry] of [...exports.unknown].sort(([a], [b]) => (a > b ? 1 : -1))) {
+			common.push({ name, isTypeOnly: entry.isTypeOnly, leadingTrivia: "\n\t" });
 		}
 	}
 	const semVerExports = [...common];
@@ -199,7 +164,6 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			.map(
 				(entry): Omit<ExportSpecifierStructure, "kind"> => ({
 					...entry,
-					isTypeOnly: entry.isTypeOnly || isTypeOnly(entry.name),
 					leadingTrivia: "\n\t",
 				}),
 			);
@@ -219,7 +183,13 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 		}
 
 		// Emit source files for the current API tag set, if any
-		const namedExports = isLegacyTagSet ? legacyExports : semVerExports;
+		const setExports = isLegacyTagSet ? legacyExports : semVerExports;
+		const allAreTypeOnly = setExports.every((e) => e.isTypeOnly);
+		const namedExports = allAreTypeOnly
+			? // When using type-only export block, remove type-only from individual specifiers
+				setExports.map((e) => ({ ...e, isTypeOnly: false }))
+			: // Clone array per loop of async usages with mutated source
+				[...setExports];
 		for (const outFile of outputsByTagSet.get(tagSet) ?? []) {
 			await mkdir(path.dirname(outFile), { recursive: true });
 			const sourceFile = project.createSourceFile(outFile, "", { overwrite: true });
@@ -229,19 +199,35 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			if (!moduleSpecifier.startsWith(".")) {
 				moduleSpecifier = `./${moduleSpecifier}`;
 			}
-			if (tagSet === "@internal") {
-				// There are no named exports here. Instead `export *` will be emitted.
-				const mainFile = path.basename(mainEntrypoint);
-				const mainJsFile = path.basename(mainJsPath);
-				sourceFile.addExportDeclaration({
-					moduleSpecifier,
-					leadingTrivia: `// This file provides one module of indirection from ${mainFile} to control
+			const leadingTrivia =
+				tagSet === "@internal"
+					? `// This file provides one module of indirection from ${path.basename(mainEntrypoint)} to control
 // TypeScript import spec generation in consumer packages' .d.ts output. Importantly,
 // if alpha / beta / public entrypoints need to search to import spec and those
-// reference ${mainJsFile}, then package exports should not also reference ${mainJsFile},
+// reference ${path.basename(mainJsPath)}, then package exports should not also reference ${path.basename(mainJsPath)},
 // or that path will be chosen.
 
-`,
+`
+					: undefined;
+			// Use a short-hand re-export all for `@internal` indirection file when possible.
+			// If verbatimModuleSyntax is enabled then `*` export is only viable if all exports
+			// are type-only or none are. Otherwise, named exports must be used.
+			// Note that verbatimModuleSyntax is checked on the settings for the mainEntrypoint
+			// which may not represent the settings for the current output file. But if used
+			// for main, then likely intent is to use for the current output file as well.
+			if (
+				tagSet === "@internal" &&
+				(allAreTypeOnly /* Okay if all exports are type-only */ ||
+					// Okay if not using verbatimModuleSyntax
+					project.getCompilerOptions().verbatimModuleSyntax !== true ||
+					// Okay if there are no type-only exports
+					!setExports.some((e) => e.isTypeOnly))
+			) {
+				// There are no named exports here. Instead `export *` will be emitted.
+				sourceFile.addExportDeclaration({
+					isTypeOnly: allAreTypeOnly,
+					moduleSpecifier,
+					leadingTrivia,
 				});
 			} else if (namedExports.length === 0) {
 				log.warning(
@@ -250,8 +236,10 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 				sourceFile.addStatements("export {};");
 			} else {
 				const exportDeclaration = sourceFile.addExportDeclaration({
+					isTypeOnly: allAreTypeOnly,
 					moduleSpecifier,
-					namedExports: [...namedExports],
+					namedExports,
+					leadingTrivia,
 				});
 				// ts-morph does not apply trailing comma formatting to exports.
 				// Apply that manually so results conform to expected formatting rules.
