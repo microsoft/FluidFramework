@@ -3,10 +3,10 @@
  * Licensed under the MIT License.
  */
 
-// Keep these Node.js Buffer-based helpers consistent with base64EncodingBrowser.ts for supported inputs.
+// Keep the browser and Node.js implementations identical except for the platform-specific import.
 // See "Isomorphic Code" in the package README.md for how the implementation is selected.
 import type { IsoBufferEncoding } from "./buffer.js";
-import { IsoBuffer } from "./bufferNode.js";
+import { stringToUint8Array, Uint8ArrayToString } from "./bufferNode.js";
 
 /**
  * Converts the provided {@link https://en.wikipedia.org/wiki/Base64 | base64}-encoded string
@@ -15,7 +15,7 @@ import { IsoBuffer } from "./bufferNode.js";
  * @internal
  */
 export const fromBase64ToUtf8 = (input: string): string =>
-	IsoBuffer.from(input, "base64").toString("utf8");
+	Uint8ArrayToString(stringToUint8Array(input, "base64"), "utf8");
 
 /**
  * Converts the provided {@link https://en.wikipedia.org/wiki/UTF-8 | utf-8}-encoded string
@@ -24,7 +24,7 @@ export const fromBase64ToUtf8 = (input: string): string =>
  * @internal
  */
 export const fromUtf8ToBase64 = (input: string): string =>
-	IsoBuffer.from(input, "utf8").toString("base64");
+	Uint8ArrayToString(stringToUint8Array(input, "utf8"), "base64");
 
 /**
  * Convenience function to convert unknown encoding to utf8 that avoids
@@ -42,7 +42,7 @@ export const toUtf8 = (input: string, encoding: IsoBufferEncoding): string => {
 			return input;
 		}
 		default: {
-			return IsoBuffer.from(input, encoding).toString();
+			return Uint8ArrayToString(stringToUint8Array(input, encoding));
 		}
 	}
 };

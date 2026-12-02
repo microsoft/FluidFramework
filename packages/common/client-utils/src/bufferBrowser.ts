@@ -5,6 +5,8 @@
 
 import * as base64js from "base64-js";
 
+import { assert } from "@fluidframework/core-utils/internal";
+
 import type {
 	IsoBufferConstructor,
 	IsoBufferEncoding,
@@ -63,7 +65,7 @@ export function Uint8ArrayToString(arr: Uint8Array, encoding?: IsoBufferEncoding
  * @internal
  */
 export const stringToBuffer = (input: string, encoding: IsoBufferEncoding): ArrayBuffer =>
-	toUint8Array(input, encoding).buffer;
+	stringToUint8Array(input, encoding).buffer;
 
 /**
  * Convert binary blob to string format
@@ -71,43 +73,36 @@ export const stringToBuffer = (input: string, encoding: IsoBufferEncoding): Arra
  * @param blob - the binary blob
  * @param encoding - output string's encoding
  * @returns the blob in string format
+ * @throws If `blob` is neither a `Uint8Array` nor an `ArrayBufferLike`.
  *
  * @internal
  */
 export const bufferToString = (
 	blob: ArrayBufferLike | Uint8Array,
 	encoding: IsoBufferEncoding,
-): string =>
-	Uint8ArrayToString(blob instanceof Uint8Array ? blob : toUint8Array(blob), encoding);
+): string => {
+	if (blob instanceof Uint8Array) {
+		return Uint8ArrayToString(blob, encoding);
+	}
+	assertArrayBufferLike(blob);
+	return Uint8ArrayToString(new Uint8Array(blob), encoding);
+};
 
 /**
- * Determines if an object is an array buffer.
- *
- * @remarks Will detect and reject TypedArrays, like Uint8Array.
- * Reason - they can be viewport into Array, they can be accepted, but caller has to deal with
- * math properly (i.e. Take into account byteOffset at minimum).
- * For example, construction of new TypedArray can be in the form of new TypedArray(typedArray) or
- * new TypedArray(buffer, byteOffset, length), but passing TypedArray will result in fist path (and
- * ignoring byteOffice, length).
- *
- * @param obj - The object to determine if it is `ArrayBufferLike`.
- *
- * @privateRemarks
- * This function preserves runtime functionality as it has been in the past.
- * Typing has been adjusted to reflect the only use that remains and (assuming
- * is called as expected) will always return true as the input is already
- * expected to be `ArrayBufferLike`.
+ * Checks that an input narrowed to `ArrayBufferLike` is buffer-like at runtime.
+ * Callers handle typed array views separately to respect their offset and length.
  */
-function isArrayBufferLike(obj: ArrayBufferLike): obj is ArrayBufferLike {
+function assertArrayBufferLike(obj: ArrayBufferLike): void {
 	const maybe = obj as (Partial<ArrayBufferLike> & Partial<Uint8Array>) | undefined;
-	return (
+	assert(
 		obj instanceof ArrayBuffer ||
-		(typeof maybe === "object" &&
-			maybe !== null &&
-			typeof maybe.byteLength === "number" &&
-			typeof maybe.slice === "function" &&
-			maybe.byteOffset === undefined &&
-			maybe.buffer === undefined)
+			(typeof maybe === "object" &&
+				maybe !== null &&
+				typeof maybe.byteLength === "number" &&
+				typeof maybe.slice === "function" &&
+				maybe.byteOffset === undefined &&
+				maybe.buffer === undefined),
+		"Expected an ArrayBufferLike.",
 	);
 }
 
@@ -150,8 +145,41 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		encodingOrOffset?: IsoBufferEncoding | number,
 		length?: number,
 	): IsoBufferInterface<ArrayBufferLike> {
-		const view = toUint8Array(value, encodingOrOffset, length);
-		return new IsoBuffer(view.buffer, view.byteOffset, view.byteLength);
+		if (typeof value === "string") {
+			const view = stringToUint8Array(
+				value,
+				encodingOrOffset as IsoBufferEncoding | undefined,
+			);
+			return new IsoBuffer(view.buffer, view.byteOffset, view.byteLength);
+		}
+		if (value instanceof Uint8Array) {
+			// Like Buffer.from(view), copy the visible elements and ignore offset and length.
+			return new IsoBuffer(value);
+		}
+		assertArrayBufferLike(value);
+		return IsoBuffer.fromArrayBuffer(value, encodingOrOffset as number | undefined, length);
+	}
+
+	/**
+	 * Creates a view as specified by {@link IsoBufferConstructor.(from:3)}.
+	 * @throws RangeError if the requested range lies outside the buffer.
+	 */
+	private static fromArrayBuffer<TFArrayBuffer extends ArrayBufferLike>(
+		arrayBuffer: TFArrayBuffer,
+		byteOffset?: number,
+		byteLength?: number,
+	): IsoBufferInterface<TFArrayBuffer> {
+		const offset = byteOffset ?? 0;
+		const validLength = byteLength ?? arrayBuffer.byteLength - offset;
+		if (
+			offset < 0 ||
+			offset > arrayBuffer.byteLength ||
+			validLength < 0 ||
+			validLength + offset > arrayBuffer.byteLength
+		) {
+			throw new RangeError("Invalid range specified.");
+		}
+		return new IsoBuffer(arrayBuffer, offset, validLength);
 	}
 
 	public static isBuffer(obj: unknown): obj is IsoBuffer {
@@ -160,65 +188,14 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 } satisfies IsoBufferConstructor;
 
 /**
- * Converts `value` using the specified `encoding` (default: `"utf8"`), as in
+ * Converts `str` using the specified `encoding` (default: `"utf8"`), as in
  * {@link IsoBufferConstructor.(from:1) | IsoBuffer.from(string, encoding)}.
  * The returned `Uint8Array` spans its entire newly allocated `ArrayBuffer`.
  */
-export function toUint8Array(
-	value: string,
+export function stringToUint8Array(
+	str: string,
 	encoding?: IsoBufferEncoding,
-): Uint8Array<ArrayBuffer>;
-/**
- * Follows the input handling of `IsoBuffer.from`, returning a `Uint8Array` instead:
- * - {@link IsoBufferConstructor.(from:1) | String}: converts the string using the specified encoding (default: `"utf8"`).
- * - {@link IsoBufferConstructor.(from:2) | Uint8Array}: copies the visible elements, ignoring offset and length.
- * - {@link IsoBufferConstructor.(from:3) | ArrayBufferLike}: creates a view over the requested range without copying.
- */
-export function toUint8Array(
-	value: string | Uint8Array | ArrayBufferLike,
-	encodingOrOffset?: IsoBufferEncoding | number,
-	length?: number,
-): Uint8Array;
-export function toUint8Array(
-	value: string | Uint8Array | ArrayBufferLike,
-	encodingOrOffset?: IsoBufferEncoding | number,
-	length?: number,
-): Uint8Array {
-	if (typeof value === "string") {
-		return encodeString(value, encodingOrOffset as IsoBufferEncoding | undefined);
-	}
-	if (value instanceof Uint8Array) {
-		// This includes IsoBuffer, a Uint8Array subclass. Like Node.js Buffer.from(view),
-		// copy only the visible bytes and ignore the offset and length arguments.
-		const copy = new Uint8Array(value.byteLength);
-		copy.set(value);
-		return copy;
-	}
-	if (isArrayBufferLike(value)) {
-		return arrayBufferView(value, encodingOrOffset as number | undefined, length);
-	}
-	throw new TypeError("Input value was neither a string, a Uint8Array, nor an ArrayBuffer.");
-}
-
-function arrayBufferView<TArrayBuffer extends ArrayBufferLike>(
-	arrayBuffer: TArrayBuffer,
-	byteOffset?: number,
-	byteLength?: number,
-): Uint8Array<TArrayBuffer> {
-	const offset = byteOffset ?? 0;
-	const validLength = byteLength ?? arrayBuffer.byteLength - offset;
-	if (
-		offset < 0 ||
-		offset > arrayBuffer.byteLength ||
-		validLength < 0 ||
-		validLength + offset > arrayBuffer.byteLength
-	) {
-		throw new RangeError("Invalid range specified.");
-	}
-	return new Uint8Array(arrayBuffer, offset, validLength);
-}
-
-function encodeString(str: string, encoding?: IsoBufferEncoding): Uint8Array<ArrayBuffer> {
+): Uint8Array<ArrayBuffer> {
 	switch (encoding) {
 		case "base64": {
 			const sanitizedString = sanitizeBase64(str);

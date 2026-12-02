@@ -98,6 +98,17 @@ export declare class Buffer<TArrayBuffer extends ArrayBufferLike = ArrayBufferLi
 export const IsoBuffer: IsoBufferConstructor = Buffer;
 
 /**
+ * Converts `str` using the specified `encoding` (default: `"utf8"`), as in
+ * {@link IsoBufferConstructor.(from:1) | IsoBuffer.from(string, encoding)}.
+ */
+export function stringToUint8Array(
+	str: string,
+	encoding?: IsoBufferEncoding,
+): Uint8Array<ArrayBuffer> {
+	return IsoBuffer.from(str, encoding);
+}
+
+/**
  * Converts a `Uint8Array` to a string of the provided encoding.
  * @remarks Useful when the array might be an `IsoBuffer`.
  * @param arr - The array to convert.
@@ -120,7 +131,7 @@ export function Uint8ArrayToString(arr: Uint8Array, encoding?: IsoBufferEncoding
  * @internal
  */
 export function stringToBuffer(input: string, encoding: IsoBufferEncoding): ArrayBuffer {
-	const iso = IsoBuffer.from(input, encoding);
+	const iso = stringToUint8Array(input, encoding);
 	// In a Node environment, IsoBuffer may be a Node.js Buffer.  Node.js will
 	// pool multiple small Buffer instances into a single ArrayBuffer, in which
 	// case we need to slice the appropriate span of bytes.

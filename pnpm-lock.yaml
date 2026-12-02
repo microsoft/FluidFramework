@@ -6541,6 +6541,9 @@ importers:
       '@fluidframework/core-interfaces':
         specifier: workspace:~
         version: link:../core-interfaces
+      '@fluidframework/core-utils':
+        specifier: workspace:~
+        version: link:../core-utils
       '@types/events_pkg':
         specifier: npm:@types/events@^3.0.0
         version: '@types/events@3.0.3'
