@@ -6,12 +6,60 @@
 import { strict as assert } from "node:assert";
 
 import { FluidErrorTypes } from "@fluidframework/core-interfaces/internal";
+import { emulateProductionBuild } from "@fluidframework/core-utils/internal";
 
 import { DataCorruptionError, DataProcessingError, UsageError } from "../error.js";
 import { LoggingError, isILoggingError, normalizeError } from "../errorLogging.js";
 import { isFluidError } from "../fluidErrorBase.js";
+import { TelemetryLogger } from "../logger.js";
+import { getUsageErrorDebugDetail, setUsageErrorLookup, usageError } from "../usageError.js";
+import { enableUsageErrorDiagnostics, lookupUsageError } from "../usageErrorDiagnostics.js";
 
 describe("Errors", () => {
+	it("keeps local usage error details out of the error, stack and telemetry", () => {
+		const makeError = usageError;
+		const error = makeError(123, () => "private\nsentinel");
+		assert.ok(error instanceof UsageError);
+		assert.equal(error.errorType, FluidErrorTypes.usageError);
+		assert.equal(error.diagnosticCode, "0x07b");
+		assert.equal(getUsageErrorDebugDetail(error), "private\nsentinel");
+		const event = { eventName: "test", category: "error" };
+		TelemetryLogger.prepareErrorObject(event, error, true);
+		assert.doesNotMatch(JSON.stringify(event), /private|sentinel/);
+		assert.doesNotMatch(error.stack ?? error.message, /private|sentinel/);
+		emulateProductionBuild();
+		try {
+			const production = makeError(123, () => assert.fail("unexpected detail evaluation"));
+			assert.equal(production.message, "0x07b");
+			assert.equal(getUsageErrorDebugDetail(production), undefined);
+		} finally {
+			emulateProductionBuild(false);
+		}
+	});
+
+	it("resolves known codes only when opted in and preserves unknown codes", () => {
+		const makeError = usageError;
+		// 0xe22 was assigned to this assertion before tagged usage errors were introduced.
+		const explanation = "Unexpected view implementation";
+		assert.equal(lookupUsageError("0xe22"), explanation);
+		assert.equal(lookupUsageError("constructor"), undefined);
+		assert.equal(makeError(0xe22).message, "0xe22");
+		enableUsageErrorDiagnostics();
+		try {
+			assert.equal(makeError(0xe22).message, explanation);
+			assert.equal(makeError(0xe22).diagnosticCode, "0xe22");
+			assert.equal(makeError(0xffffffff).message, "0xffffffff");
+			emulateProductionBuild(true);
+			try {
+				assert.equal(makeError(0xe22).message, "0xe22");
+			} finally {
+				emulateProductionBuild(false);
+			}
+		} finally {
+			setUsageErrorLookup(undefined);
+		}
+	});
+
 	describe("DataCorruptionError.create", () => {
 		it("Should yield a DataCorruptionError", () => {
 			const dce = DataCorruptionError.create("Some message", "someCodepath", undefined, {
