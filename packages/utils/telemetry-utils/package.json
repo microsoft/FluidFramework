@@ -29,10 +29,10 @@
 	},
 	"scripts": {
 		"build": "fluid-build . --task build",
-		"build:catalog": "copyfiles -f ../../runtime/test-runtime-utils/src/assertionShortCodesMap.ts src/generated",
 		"build:api-reports": "concurrently \"npm:build:api-reports:*\"",
 		"build:api-reports:current": "api-extractor run --local --config api-extractor/api-extractor-report.current.json",
 		"build:api-reports:legacy": "api-extractor run --local --config api-extractor/api-extractor-report.legacy.json",
+		"build:catalog": "copyfiles -f ../../runtime/test-runtime-utils/src/assertionShortCodesMap.ts src/generated",
 		"build:cjs": "fluid-tsc commonjs --project ./tsconfig.cjs.json && copyfiles -f ../../../common/build/build-common/src/cjs/package.json ./dist",
 		"build:commonjs": "fluid-build . --task commonjs",
 		"build:compile": "fluid-build . --task compile",
