@@ -23,9 +23,9 @@ describe("base64Encoding", () => {
 		assert.throws(() => browser.fromUtf8ToBase64(missing), TypeError);
 	});
 
-	it("uses raw bytes for non-string browser inputs", () => {
-		const bytes = new Uint8Array([0, 65, 66, 0]);
-		const view = bytes.subarray(1, 3) as unknown as string;
+	it("copies Uint8Array views but shares ArrayBuffer inputs in the browser", () => {
+		const source = new Uint8Array([0, 65, 66, 0]);
+		const view = source.subarray(1, 3) as unknown as string;
 		const copy = new Uint8Array(stringToBuffer(view, "base64"));
 		assert.equal(browser.fromUtf8ToBase64(view), "QUI=");
 		assert.equal(browser.fromBase64ToUtf8(view), "AB");
@@ -33,12 +33,12 @@ describe("base64Encoding", () => {
 
 		// For ArrayBuffers the second argument is a byte offset, not an encoding.
 		// A string offset produces an empty view backed by the original buffer.
-		const buffer = bytes.buffer as unknown as string;
-		assert.equal(stringToBuffer(buffer, "utf8"), bytes.buffer);
+		const buffer = source.buffer as unknown as string;
+		assert.equal(stringToBuffer(buffer, "utf8"), source.buffer);
 		assert.equal(browser.fromBase64ToUtf8(buffer), "");
 		assert.equal(browser.fromUtf8ToBase64(buffer), "");
 
-		bytes.fill(0);
+		source.fill(0);
 		assert.deepEqual(copy, new Uint8Array([65, 66]));
 	});
 
