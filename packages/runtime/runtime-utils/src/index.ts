@@ -64,16 +64,8 @@ export {
 	toDeltaManagerInternal,
 } from "./deltaManager.js";
 export {
-	configValueToMinVersionForCollab,
-	defaultMinVersionForCollab,
-	getConfigForMinVersionForCollab,
-	getConfigsForMinVersionForCollab,
-	isValidMinVersionForCollab,
-	validateMinimumVersionForCollab,
-	lowestMinVersionForCollab,
-	getConfigForMinVersionForCollabIterable,
 	configValueToOldestSupportedClient,
-	defaultOldestSupportedClient,
+	defaultMinVersionForCollab,
 	validateConfigMapOverrides,
 	getConfigForOldestSupportedClient,
 	getConfigsForOldestSupportedClient,

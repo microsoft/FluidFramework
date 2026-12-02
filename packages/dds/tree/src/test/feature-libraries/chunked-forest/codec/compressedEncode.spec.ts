@@ -6,7 +6,7 @@
 import { strict as assert, fail } from "node:assert";
 
 import { compareArrays } from "@fluidframework/core-utils/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 import {
 	MockHandle,
 	validateAssertionError,
@@ -128,7 +128,7 @@ function makeFieldBatchCodec(
 	);
 	return builder.build({
 		...options,
-		minVersionForCollab: lowestMinVersionForCollab,
+		minVersionForCollab: oldestSupportedClientVersionFloor,
 		writeVersionOverrides: new Map([[name, version]]),
 		allowPossiblyIncompatibleWriteVersionOverrides: true,
 	});

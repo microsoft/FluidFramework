@@ -138,7 +138,7 @@ import {
 	addSummarizeResultToSummary,
 	calculateStats,
 	create404Response,
-	defaultOldestSupportedClient,
+	defaultMinVersionForCollab,
 	exceptionToResponse,
 	GCDataBuilder,
 	isValidOldestSupportedClient,
@@ -984,7 +984,7 @@ export class ContainerRuntime
 		const minVersionForCollab =
 			oldestSupportedClientParam ??
 			deprecatedMinVersionForCollab ??
-			defaultOldestSupportedClient;
+			defaultMinVersionForCollab;
 
 		if (context.taggedLogger === undefined) {
 			const error = new UsageError("Loader must provide a tagged logger");

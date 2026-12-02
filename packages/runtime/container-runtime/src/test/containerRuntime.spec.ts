@@ -67,7 +67,7 @@ import type {
 import { FlushMode } from "@fluidframework/runtime-definitions/internal";
 import {
 	cleanedPackageVersion,
-	defaultOldestSupportedClient,
+	defaultMinVersionForCollab,
 } from "@fluidframework/runtime-utils/internal";
 import {
 	type IFluidErrorBase,
@@ -5438,7 +5438,7 @@ describe("Runtime", () => {
 						eventName: "ContainerRuntime:ContainerLoadStats",
 						category: "generic",
 						options: JSON.stringify(expectedRuntimeOptions),
-						minVersionForCollab: defaultOldestSupportedClient,
+						minVersionForCollab: defaultMinVersionForCollab,
 					},
 				]);
 			});
@@ -5625,7 +5625,7 @@ describe("Runtime", () => {
 						eventName: "ContainerRuntime:ContainerLoadStats",
 						category: "generic",
 						options: JSON.stringify(expectedRuntimeOptions),
-						minVersionForCollab: defaultOldestSupportedClient,
+						minVersionForCollab: defaultMinVersionForCollab,
 					},
 				]);
 			});
@@ -5687,7 +5687,7 @@ describe("Runtime", () => {
 							eventName: "ContainerRuntime:ContainerLoadStats",
 							category: "generic",
 							options: JSON.stringify(expectedRuntimeOptions),
-							minVersionForCollab: defaultOldestSupportedClient,
+							minVersionForCollab: defaultMinVersionForCollab,
 						},
 					]);
 				});
