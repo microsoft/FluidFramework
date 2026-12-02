@@ -25,4 +25,4 @@ There is no supported replacement base class.
 Custom DDS implementations must implement the channel contracts without these base classes or remain on an earlier release.
 Do not migrate application imports to `/internal`.
 
-See [issue #26691](https://github.com/microsoft/FluidFramework/issues/26691).
+See [issue #26284](https://github.com/microsoft/FluidFramework/issues/26284).

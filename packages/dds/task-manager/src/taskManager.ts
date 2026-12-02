@@ -24,7 +24,6 @@ import type {
 } from "@fluidframework/runtime-definitions/internal";
 import type { IFluidSerializer } from "@fluidframework/shared-object-base/internal";
 import {
-	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	SharedObject,
 	createSingleBlobSummary,
 } from "@fluidframework/shared-object-base/internal";
@@ -85,7 +84,6 @@ const placeholderClientId = "placeholder";
  * @legacy @beta
  */
 export class TaskManagerClass
-	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	extends SharedObject<ITaskManagerEvents>
 	implements ITaskManager
 {

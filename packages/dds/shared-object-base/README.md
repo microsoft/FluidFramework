@@ -51,7 +51,7 @@ Use the interface and creation API of the specific DDS when possible.
 There is no supported replacement base class for custom DDS subclasses.
 Custom DDS implementations must implement the channel contracts without these base classes or remain on an earlier release.
 
-See [issue #26691](https://github.com/microsoft/FluidFramework/issues/26691) for the related API changes.
+See [issue #26284](https://github.com/microsoft/FluidFramework/issues/26284) for details.
 
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
