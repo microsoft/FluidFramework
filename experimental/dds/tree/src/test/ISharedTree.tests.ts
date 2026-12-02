@@ -111,7 +111,6 @@ describe('ISharedTree', () => {
 			assert(eventObserved);
 			assert.equal(tree.edits.getIndexOfId(edit.id), 0);
 			assert.equal(tree.logViewer.getRevisionViewInMemory(0), before);
-			// eslint-disable-next-line import-x/no-deprecated -- Preserve the partner compatibility path.
 			assert.equal(tree.logViewer.getRevisionViewInSession(1), tree.currentView);
 		});
 
