@@ -3,6 +3,25 @@
  * Licensed under the MIT License.
  */
 
+/*
+ * Executable encapsulated-library example: public text/color operations, embedding, construction,
+ * existing-node access, observation, and subscription cleanup without exposing stored fields.
+ * Regions separate the library contract, private implementation, and application consumers.
+ *
+ * The later RGB section models a second library release, not another type to combine with the first:
+ * both releases retain the same persisted identifiers and keys. Tests open separate views to check
+ * original and upgraded documents, public upgrade opt-in, and descendant-backed observations.
+ * Reading through a view demonstrates a consumer that did not construct the node; retained
+ * construction-time node references remain valid after hydration too.
+ *
+ * Companion guides (include snippets from this file):
+ * https://fluidframework.com/docs/data-structures/tree/schema-patterns/encapsulation-and-exports
+ * https://fluidframework.com/docs/data-structures/tree/schema-evolution/schema-libraries
+ * See simple-tree/api/eraseSchemaDetails.spec.ts for recursion, subclassing, and API restrictions;
+ * configurableSchemaLibrary.integration.ts applies an explicit public boundary to a generic factory.
+ * These independent-tree tests do not establish cross-client collaboration or packed-package behavior.
+ */
+
 import { strict as assert } from "node:assert";
 
 import {
@@ -233,13 +252,56 @@ export const RgbTextItem: RgbTextItemStatics & ErasedSchema<RgbTextItem> = erase
 	RgbTextItemStatics
 >()(RgbTextItemImplementation);
 
+/**
+ * Opt into the library's RGB schema upgrade without exposing its stored representation.
+ */
+export const rgbUpgradePolicy: StagedSchemaUpgradePolicy =
+	StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade);
+
+// #region Application opt-in: reuse this configuration for new and existing documents
+
+class RgbDocument extends applicationFactory.object("Document", { item: RgbTextItem }) {}
+
+const rgbDocumentConfiguration = new TreeViewConfigurationAlpha({
+	schema: RgbDocument,
+	stagedUpgradePolicy: rgbUpgradePolicy,
+});
+
+// #endregion
+
 const rgbEnabledConfiguration = new TreeViewConfigurationAlpha({
 	schema: RgbTextItem,
-	stagedUpgradePolicy: StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade),
+	stagedUpgradePolicy: rgbUpgradePolicy,
 });
 const rgbDisabledConfiguration = new TreeViewConfigurationAlpha({ schema: RgbTextItem });
 
 describe("Encapsulated text schema rollout", () => {
+	for (const state of ["new", "existing"] as const) {
+		it(`uses the public library policy for ${state} application documents`, () => {
+			const tree = createIndependentTreeBeta();
+			if (state === "existing") {
+				const original = tree.viewWith(new TreeViewConfiguration({ schema: Document }));
+				original.initialize({ item: TextItem.create("Existing text") });
+				original.dispose();
+			}
+
+			const view = tree.viewWith(rgbDocumentConfiguration);
+			if (state === "new") {
+				assert(view.compatibility.canInitialize);
+				view.initialize({ item: RgbTextItem.create("New text") });
+			} else {
+				assert(!view.compatibility.canInitialize);
+				assert(view.compatibility.canUpgrade);
+				view.upgradeSchema();
+			}
+			assert(view.compatibility.canView);
+			view.root.item.setRgbColor(255, 0, 0);
+			assert.equal(view.root.item.text, state === "new" ? "New text" : "Existing text");
+			assert.equal(view.root.item.getCssColor(), "rgb(255, 0, 0)");
+			view.dispose();
+		});
+	}
+
 	for (const state of ["original", "upgraded-string", "upgraded-rgb"] as const) {
 		it(`opens ${state} documents with the supported consumer contracts`, () => {
 			const consumers = [

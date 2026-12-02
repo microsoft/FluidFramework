@@ -14,6 +14,11 @@
  * while an explicitly typed public contract hides the box's stored fields.
  * Distinct, stable scopes let both configurations coexist in one document without schema identifier collisions.
  * The application creates the schema classes once and reuses them across independently initialized documents.
+ *
+ * Companion guide (includes snippets from this file):
+ * https://fluidframework.com/docs/data-structures/tree/schema-patterns/configuration-and-composition
+ * See schemaErasure.integration.ts for a fixed library boundary, and components.integration.ts for
+ * independently authored contributions referring to the application's final selected type set.
  */
 
 import { strict as assert } from "node:assert";
@@ -73,23 +78,19 @@ export function createBoxSchema<Scope extends string, Allowed extends ImplicitAl
 	allowed: Allowed,
 ): BoxSchema<Scope, Allowed> {
 	const boxFactory = new SchemaFactory("com.example");
-	class BoxImplementation extends boxFactory.object(`box<${scope}>.Box`, {
+	class BoxNode extends boxFactory.object(`box<${scope}>.Box`, {
 		content: boxFactory.required(allowed),
 	}) {
 		public get value(): TreeNodeFromImplicitAllowedTypes<Allowed> {
 			return this.content;
 		}
 
-		public static create(
-			value: InsertableTreeNodeFromImplicitAllowedTypes<Allowed>,
-		): BoxImplementation {
-			return new BoxImplementation({ content: value });
+		public static create(value: InsertableTreeNodeFromImplicitAllowedTypes<Allowed>): BoxNode {
+			return new BoxNode({ content: value });
 		}
 	}
 
-	return eraseSchemaDetails<Box<Scope, Allowed>, BoxStatics<Scope, Allowed>>()(
-		BoxImplementation,
-	);
+	return eraseSchemaDetails<Box<Scope, Allowed>, BoxStatics<Scope, Allowed>>()(BoxNode);
 }
 
 // #endregion

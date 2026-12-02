@@ -18,7 +18,7 @@ The approaches described in this document can be applied to other TypeScript typ
 
 `satisfies` and `as const` help preserve and check inferred types, but do not replace explicit annotations required by `isolatedDeclarations`.
 Test emitted declarations with your actual compiler or third-party emitter; do not assume they handle internal tags identically.
-See [Testing Schema Libraries](https://fluidframework.com/docs/data-structures/tree/schema-evolution/testing-schema-upgrades#package-and-type-contracts) for consumer-package validation.
+See [Testing Schema Libraries](https://fluidframework.com/docs/data-structures/tree/schema-patterns/testing-schema-libraries#package-and-type-contracts) for consumer-package validation.
 
 ## TypeScript background
 

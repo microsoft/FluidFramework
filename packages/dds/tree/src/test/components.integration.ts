@@ -4,19 +4,22 @@
  */
 
 /*
- * Example showing a document editor application which uses the `Component` library
- * to compose independently authored `Item` libraries which provide support for various content types.
+ * Executable example of independently authored, mutually recursive, encapsulated schema components.
+ * The example editor has text, rows, and columns; rows and columns accept the application's final
+ * selected item types without importing each other's implementations.
  *
- * Each component's implementation lives in an independently authored library and does not need to depend on the other libraries,
- * even in cases like groups which can contain any `Item` type from any library included in the composition.
- * This even includes mutually recursive schemas, such as text which allows attachments (defined in one library)
- * which could be groups (defined in a separate library) containing text or more groups.
+ * The regions represent separate modules kept together here for readability and testing.
+ * Item libraries import the shared contracts; application composition imports the libraries.
+ * Consumers navigate logical children and edit/observe text using only public contracts.
+ * Erasure hides stored fields from TypeScript consumers, not from runtime reflection or access.
  *
- * Shared contracts describe item behavior, while the application selects the libraries and composes their schemas.
- * This walkthrough demonstrates that composition and a creation menu populated from the selected libraries.
+ * Tests cover the consumer task, schema identity and isolation, rejected unregistered types,
+ * and construction by consumers that know only the shared schema contract.
+ * Independent views exercise the model without testing network delivery or concurrent merging.
  *
- * Consumers of the published package import from `@fluidframework/tree` and `@fluidframework/tree/alpha`.
- * See openPolymorphism.integration.ts for alternative patterns and additional edge cases.
+ * Companion guide (includes snippets from this file):
+ * https://fluidframework.com/docs/data-structures/tree/schema-patterns/composing-schema-libraries
+ * See openPolymorphism.integration.ts for alternative patterns, creation-menu metadata, and edge cases.
  */
 
 import { strict as assert } from "node:assert";
@@ -25,208 +28,319 @@ import {
 	SchemaFactory,
 	Tree,
 	TreeViewConfiguration,
-	type NodeKind,
 	type TreeNode,
-	type TreeNodeSchema,
 } from "@fluidframework/tree";
-import { Component, createIndependentTreeBeta } from "@fluidframework/tree/alpha";
+import {
+	Component,
+	eraseSchemaDetails,
+	type ErasedNode,
+	type ErasedSchema,
+} from "@fluidframework/tree/alpha";
 import { createIndependentTreeView } from "@fluidframework/tree/beta";
 
-// #region Shared contracts: a module that does not import either implementation
+// #region Shared contracts: no imports of item implementations
 
 /**
- * Operations shared by all contributed items.
+ * Logical children, independent of how each item stores them.
  */
-export type Item = TreeNode & { describe(): string };
+export interface ItemMembers {
+	getItems(): readonly Item[];
+}
+
+export type Item = TreeNode & ItemMembers;
 
 /**
- * A contributed schema with a creation-menu label and factory.
+ * Runtime schema and domain construction available without a concrete component's exports.
  */
-export type ItemSchema = TreeNodeSchema<string, NodeKind.Object, Item> & {
-	readonly description: string;
-	create(): Item;
-};
+export type ItemSchema = ErasedSchema<Item> & { create(): Item };
 
 /**
- * Lazy references to the schemas contributed by an item library.
+ * The outer function lists contributions; each inner getter resolves a schema after composition.
  */
 export interface ItemComponent {
 	readonly items: Component.LazyArray<ItemSchema>;
 }
 
-// #endregion
-
-// #region Text library: independent of the group library
-
-const textComponent = ((lazyComposition) => {
-	const textSchema = Component.memoize(() => {
-		const factory = new SchemaFactory("com.example.components.text");
-		class TextItem extends factory.object("Text", {
-			text: factory.string,
-			attachment: factory.optional(lazyComposition().getComposed("items")),
-		}) {
-			public static readonly description = "Text";
-
-			public static create(): TextItem {
-				return new TextItem({ text: "New text" });
-			}
-
-			public describe(): string {
-				return this.text;
-			}
-
-			public attach(item: Item): void {
-				// The open insertion boundary retains runtime schema checks.
-				this.attachment = item as never;
-			}
-		}
-		return TextItem;
-	});
-	return { items: () => [textSchema], textSchema };
-}) satisfies Component.Factory<ItemComponent>;
+export interface GroupMembers extends ItemMembers {
+	readonly orientation: "horizontal" | "vertical";
+	add(item: Item): void;
+}
 
 // #endregion
 
-// #region Group library: depends on the shared contracts, not on TextItem
+// #region Text library: no dependency on either group library
 
-const groupComponent = ((lazyComposition) => {
-	const groupSchema = Component.memoize(() => {
-		const factory = new SchemaFactory("com.example.components.group");
+export interface TextItemMembers extends ItemMembers {
+	readonly text: string;
+	replaceText(text: string): void;
+}
+
+export type TextItem = ErasedNode<TextItemMembers, "com.example.editor.text.TextItem">;
+export type TextItemSchema = ErasedSchema<TextItem> & { create(): TextItem };
+
+const textFactory = new SchemaFactory("com.example.editor.text");
+class TextImplementation extends textFactory.object("TextItem", {
+	content: textFactory.string,
+}) {
+	public get text(): string {
+		return this.content;
+	}
+
+	public replaceText(text: string): void {
+		this.content = text;
+	}
+
+	public getItems(): readonly Item[] {
+		return [];
+	}
+
+	public static create(): TextImplementation {
+		return new TextImplementation({ content: "New text" });
+	}
+}
+
+const textSchema: TextItemSchema = eraseSchemaDetails<TextItem, { create(): TextItem }>()(
+	TextImplementation,
+);
+
+// This fixed schema has no composition-dependent child types, so it can be shared across compositions.
+export const textComponent = (() => ({
+	items: () => [() => textSchema],
+	textSchema: () => textSchema,
+})) satisfies Component.Factory<ItemComponent>;
+
+// #endregion
+
+// #region Row library: no imports of text or column implementations
+
+export type Row = ErasedNode<GroupMembers, "com.example.editor.row.Row">;
+export type RowSchema = ErasedSchema<Row> & { create(): Row };
+
+export const rowComponent = ((lazyComposition) => {
+	// Defer schema creation until the final item set is available. Cache within this composition:
+	// the contribution and rowSchema export must resolve to the same class.
+	const rowSchema = Component.memoize((): RowSchema => {
+		const factory = new SchemaFactory("com.example.editor.row");
 		class Children extends factory.array("Children", lazyComposition().getComposed("items")) {}
+		class RowImplementation extends factory.object("Row", { children: Children }) {
+			public readonly orientation = "horizontal";
 
-		class Group extends factory.object("Group", { children: Children }) {
-			public static readonly description = "Group";
-
-			public static create(): Group {
-				return new Group({ children: [] });
-			}
-
-			public describe(): string {
-				return this.children.map((child) => child.describe()).join(", ");
+			public getItems(): readonly Item[] {
+				return [...this.children];
 			}
 
 			public add(item: Item): void {
-				// The open insertion boundary retains runtime schema checks.
+				// The shared contract cannot express every contributed schema's insertion type.
+				// Runtime schema checks still reject items outside this composition.
 				this.children.insertAtEnd(item as never);
 			}
+
+			public static create(): RowImplementation {
+				return new RowImplementation({ children: [] });
+			}
 		}
-		return Group;
+		return eraseSchemaDetails<Row, { create(): Row }>()(RowImplementation);
 	});
-	return { items: () => [groupSchema], groupSchema };
+	return { items: () => [rowSchema], rowSchema };
 }) satisfies Component.Factory<ItemComponent>;
 
 // #endregion
 
-// #region Application consumers: select libraries, compose once, then create the view
+// #region Column library: same public operations, distinct stored identities
 
-const editorComposition = Component.compose([groupComponent, textComponent]);
-const EditorGroup = editorComposition.getComponent(groupComponent).groupSchema();
-const EditorTextItem = editorComposition.getComponent(textComponent).textSchema();
-const applicationFactory = new SchemaFactory("com.example.components.app");
-class Root extends applicationFactory.object("Root", { group: EditorGroup }) {}
+export type Column = ErasedNode<GroupMembers, "com.example.editor.column.Column">;
+export type ColumnSchema = ErasedSchema<Column> & { create(): Column };
+
+export const columnComponent = ((lazyComposition) => {
+	// Use the row library's lifecycle, but independent schema identities and no implementation import.
+	const columnSchema = Component.memoize((): ColumnSchema => {
+		const factory = new SchemaFactory("com.example.editor.column");
+		class Children extends factory.array("Children", lazyComposition().getComposed("items")) {}
+		class ColumnImplementation extends factory.object("Column", { children: Children }) {
+			public readonly orientation = "vertical";
+
+			public getItems(): readonly Item[] {
+				return [...this.children];
+			}
+
+			public add(item: Item): void {
+				// As in the row library, membership is checked by the runtime schema.
+				this.children.insertAtEnd(item as never);
+			}
+
+			public static create(): ColumnImplementation {
+				return new ColumnImplementation({ children: [] });
+			}
+		}
+		return eraseSchemaDetails<Column, { create(): Column }>()(ColumnImplementation);
+	});
+	return { items: () => [columnSchema], columnSchema };
+}) satisfies Component.Factory<ItemComponent>;
+
+// #endregion
+
+// #region Application composition: select implementations before creating views
+
+// Root configuration and node construction can force evaluation, so they follow composition.
+const editorComposition = Component.compose([textComponent, rowComponent, columnComponent]);
+const EditorText = editorComposition.getComponent(textComponent).textSchema();
+const EditorRow = editorComposition.getComponent(rowComponent).rowSchema();
+const EditorColumn = editorComposition.getComponent(columnComponent).columnSchema();
+const appFactory = new SchemaFactory("com.example.editor.app");
+class Document extends appFactory.object("Document", { layout: EditorColumn }) {}
+const configuration = new TreeViewConfiguration({ schema: Document });
 
 function createEditorView() {
-	const view = createIndependentTreeView(new TreeViewConfiguration({ schema: Root }));
-	view.initialize({ group: EditorGroup.create() });
-	const nestedGroup = EditorGroup.create();
-	const text = EditorTextItem.create();
-	text.attach(EditorGroup.create());
-	nestedGroup.add(text);
-	view.root.group.add(nestedGroup);
+	const view = createIndependentTreeView(configuration);
+	const column = EditorColumn.create();
+	const row = EditorRow.create();
+	const nestedColumn = EditorColumn.create();
+	nestedColumn.add(EditorText.create());
+	row.add(nestedColumn);
+	column.add(row);
+	view.initialize({ layout: column });
 	return view;
 }
 
-describe("Component library walkthrough", () => {
-	it("constructs and edits a recursive model through the composed libraries", () => {
-		const view = createEditorView();
-		const nestedGroup = view.root.group.children[0];
-		assert(Tree.is(nestedGroup, EditorGroup));
-		const text = nestedGroup.children[0];
-		assert(Tree.is(text, EditorTextItem));
-		assert.equal(view.root.group.describe(), "New text");
+// #endregion
 
-		// An editor can populate its creation menu from the selected libraries rather than hard-coding item types.
-		// Each menu entry supplies its own factory, so selecting it can create an item to add to the group.
-		const menu = editorComposition.getComposed("items").map((getSchema) => getSchema());
-		assert.deepEqual(
-			menu.map((schema) => schema.description),
-			["Group", "Text"],
-		);
-		const textOption = menu.find((schema) => schema.description === "Text");
-		assert(textOption !== undefined);
-		view.root.group.add(textOption.create());
-		assert.equal(view.root.group.describe(), "New text, New text");
-		assert.equal(view.root.group.children[0], nestedGroup);
-		assert(text.attachment instanceof EditorGroup);
-	});
+// #region Consumer: navigate public children, then narrow using the public schema
 
-	it("reuses the application composition without sharing document state", () => {
-		const first = createEditorView();
-		const second = createEditorView();
-		assert(Tree.is(first.root.group, EditorGroup));
-		assert(Tree.is(second.root.group, EditorGroup));
-		first.root.group.add(EditorTextItem.create());
-		assert.equal(first.root.group.describe(), "New text, New text");
-		assert.equal(second.root.group.describe(), "New text");
-		first.dispose();
-		second.dispose();
-	});
+function findText(item: Item, schema: TextItemSchema): TextItem | undefined {
+	if (Tree.is(item, schema)) {
+		return item;
+	}
+	for (const child of item.getItems()) {
+		const text = findText(child, schema);
+		if (text !== undefined) {
+			return text;
+		}
+	}
+	return undefined;
+}
 
-	it("reuses schemas within a composition, but not across independent compositions", () => {
-		// All references within one composition must share schema classes to avoid duplicate identifiers.
-		// Separate compositions can select different item types, so reusing a class across them would
-		// retain the wrong allowed children. Here only the first composition permits text in groups.
-		const first = Component.compose([groupComponent, textComponent]);
-		const second = Component.compose([groupComponent]);
-		const textOnly = Component.compose([textComponent]);
-		const Group = first.getComponent(groupComponent).groupSchema();
-		const TextItem = first.getComponent(textComponent).textSchema();
-		assert.equal(first.getComponent(groupComponent).groupSchema(), Group);
-		assert.equal(first.getComposed("items")[0](), Group);
-		assert.notEqual(second.getComponent(groupComponent).groupSchema(), Group);
-		assert.equal(first.getComponent(textComponent).textSchema(), TextItem);
-		assert.equal(first.getComposed("items")[1](), TextItem);
-		assert.notEqual(textOnly.getComponent(textComponent).textSchema(), TextItem);
-	});
-
-	it("rejects items that implement the contract but were not selected for this composition", () => {
-		const withText = Component.compose([groupComponent, textComponent]);
-		const TextItem = withText.getComponent(textComponent).textSchema();
-		const composition = Component.compose([groupComponent]);
-		const Group = composition.getComponent(groupComponent).groupSchema();
-		assert.throws(() => Group.create().add(TextItem.create()), /schema/i);
-
-		const textOnly = Component.compose([textComponent]);
-		const TextOnly = textOnly.getComponent(textComponent).textSchema();
-		assert.throws(() => TextOnly.create().attach(Group.create()), /schema/i);
-	});
-
-	it("can work when component types are erased", () => {
-		// If an application only has access to fully type-erased components,
-		// or most of the application code isn't aware of the specific components types being used, this pattern is still possible.
-		// Here we manually type-erase them, so our example has some type-erased components to work with.
-		const groupComponentErased: Component.Factory<ItemComponent> = groupComponent;
-		const textComponentErased: Component.Factory<ItemComponent> = textComponent;
-
-		const composition = Component.compose([groupComponentErased, textComponentErased]);
-		const config = new TreeViewConfiguration({
-			schema: SchemaFactory.optional(composition.getComposed("items")),
-		});
-		const view = createIndependentTreeBeta().viewWith(config);
-		view.initialize(undefined);
-
-		// There are a few ways such an application could create content.
-		// A simple one is by enumerating all the content types it supports, and picking fom them.
-		// A real application might populate a menubar or `/create` command with these options.
-		// Such an approach could be used at the root, or inside components which can host other components like groups.
-		// Our test will simply pick based on the description, taking the first arbitrarily, and assign it to the root.
-
-		const menu = composition.getComposed("items").map((getSchema) => getSchema());
-		const selected = menu[0];
-		const newItem = selected.create();
-
-		view.root = newItem;
-	});
-});
+/**
+ * A synchronous consumer example. An interactive UI keeps the subscription until teardown and
+ * rebinds it when supplied a different node; subscribing does not track the path used to find it.
+ */
+function editExistingText(
+	view: ReturnType<typeof createEditorView>,
+	display: (text: string) => void,
+): void {
+	const text = findText(view.root.layout, EditorText);
+	if (text === undefined) {
+		throw new Error("The document has no text item to edit.");
+	}
+	const refresh = () => display(text.text);
+	refresh();
+	const unsubscribe = Tree.on(text, "treeChanged", refresh);
+	try {
+		text.replaceText("Updated text");
+	} finally {
+		unsubscribe();
+	}
+}
 
 // #endregion
+
+describe("Component library walkthrough", () => {
+	it("finds, edits, and observes nested text through encapsulated contracts", () => {
+		const view = createEditorView();
+		const root = view.root.layout;
+		const row = root.getItems()[0];
+		assert(Tree.is(row, EditorRow));
+		const column = row.getItems()[0];
+		assert(Tree.is(column, EditorColumn));
+		assert.equal(root.orientation, "vertical");
+		assert.equal(row.orientation, "horizontal");
+		const observed: string[] = [];
+		let layoutChanges = 0;
+		const unsubscribe = Tree.on(root, "treeChanged", () => {
+			layoutChanges += 1;
+		});
+		try {
+			editExistingText(view, (value) => observed.push(value));
+			assert.deepEqual(observed, ["New text", "Updated text"]);
+			const text = findText(root, EditorText);
+			assert(text !== undefined);
+			assert.equal(text, column.getItems()[0]);
+			text.replaceText("After unsubscribe");
+			assert.deepEqual(observed, ["New text", "Updated text"]);
+			assert(layoutChanges > 0);
+			// @ts-expect-error Stored fields are absent from the exported group contract.
+			assert.notEqual(root.children, undefined);
+			// @ts-expect-error Stored text is accessed through public operations instead.
+			assert.equal(text.content, "After unsubscribe");
+		} finally {
+			unsubscribe();
+			view.dispose();
+		}
+	});
+
+	it("reports a missing text item instead of silently skipping the consumer task", () => {
+		const view = createIndependentTreeView(configuration);
+		view.initialize({ layout: EditorColumn.create() });
+		assert.throws(() => editExistingText(view, () => {}), /no text item/);
+		view.dispose();
+	});
+
+	it("reuses configured schemas without sharing document state", () => {
+		const first = createEditorView();
+		const second = createEditorView();
+		try {
+			assert(Tree.is(first.root.layout, EditorColumn));
+			assert(Tree.is(second.root.layout, EditorColumn));
+			editExistingText(first, () => {});
+			assert.equal(findText(second.root.layout, EditorText)?.text, "New text");
+		} finally {
+			first.dispose();
+			second.dispose();
+		}
+	});
+
+	it("shares schema identities within a composition, not across dependent configurations", () => {
+		// Sharing classes within one composition avoids duplicate identifiers.
+		// Sharing these group classes between compositions would retain the wrong allowed types:
+		// only the first composition permits text. The fixed text schema has no such dependency.
+		const first = Component.compose([textComponent, rowComponent, columnComponent]);
+		const second = Component.compose([rowComponent, columnComponent]);
+		const Row = first.getComponent(rowComponent).rowSchema();
+		const Column = first.getComponent(columnComponent).columnSchema();
+		assert.equal(first.getComposed("items")[1](), Row);
+		assert.equal(first.getComponent(rowComponent).rowSchema(), Row);
+		assert.equal(first.getComposed("items")[2](), Column);
+		assert.notEqual(second.getComponent(rowComponent).rowSchema(), Row);
+		assert.notEqual(second.getComponent(columnComponent).columnSchema(), Column);
+		assert.notEqual(Row.identifier, Column.identifier);
+	});
+
+	it("rejects unregistered items at both public insertion boundaries", () => {
+		const composition = Component.compose([rowComponent, columnComponent]);
+		const Row = composition.getComponent(rowComponent).rowSchema();
+		const Column = composition.getComponent(columnComponent).columnSchema();
+		assert.throws(() => Row.create().add(EditorText.create()), /schema/i);
+		assert.throws(() => Column.create().add(EditorText.create()), /schema/i);
+	});
+
+	it("constructs through shared schema contracts without knowing concrete component exports", () => {
+		// Widen to the shared contract to model an application that discovers contributed schemas
+		// rather than naming EditorText or EditorRow. A creation menu can use this same contract,
+		// optionally extended with labels, without importing each implementation.
+		const contributions: readonly Component.Factory<ItemComponent>[] = [
+			textComponent,
+			rowComponent,
+			columnComponent,
+		];
+		const composition = Component.compose(contributions);
+		const schemas = composition.getComposed("items");
+		const view = createIndependentTreeView(
+			new TreeViewConfiguration({ schema: SchemaFactory.optional(schemas) }),
+		);
+		view.initialize(undefined);
+		// Selecting the first contribution stands in for a user's choice; it is not a default policy.
+		const schema = schemas[0]();
+		view.root = schema.create();
+		assert(Tree.is(view.root, schema));
+		view.dispose();
+	});
+});

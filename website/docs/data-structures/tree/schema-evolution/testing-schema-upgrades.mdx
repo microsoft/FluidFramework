@@ -3,13 +3,15 @@ title: Testing Schema Upgrades
 sidebar_position: 5
 ---
 
-import { ApiLink, PackageLink } from "@site/src/components/shortLinks";
+import { ApiLink } from "@site/src/components/shortLinks";
 
 # Testing Schema Upgrades
 
-When you define a [staged schema upgrade](./index.mdx#staged-schema-upgrades) (using <ApiLink package="fluid-framework" api="SchemaFactoryBeta.staged">`staged()`</ApiLink> or <ApiLink package="fluid-framework" api="SchemaFactoryAlpha.stagedOptional">`stagedOptional()`</ApiLink>), you need to verify that your current code works correctly with documents that a *future* version will produce.
+When you define a [staged schema upgrade](./index.mdx#staged-schema-upgrades) (using <ApiLink package="fluid-framework" api="SchemaFactoryBeta.staged">`staged()`</ApiLink> or <ApiLink package="fluid-framework" api="SchemaFactoryAlpha.stagedOptional">`stagedOptional()`</ApiLink>), you need to verify that your current code works correctly with documents that a _future_ version will produce.
 
 Runtime schema upgrades let you create test documents whose stored schema matches a future state.
+Creating that fixture is only the first step: reopen it with the consumer configuration you plan to deploy and test its public operations.
+For package exports, library behavior, and application composition beyond upgrades, see [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx).
 
 :::note
 The testing APIs described here are currently **alpha**.
@@ -37,73 +39,92 @@ To create the upgraded state for a test, use **runtime schema upgrades** to expl
 Use `TreeViewConfigurationAlpha` with `stagedUpgradePolicy` to construct a view that includes staged changes in the stored schema:
 
 ```typescript
+import { strict as assert } from "node:assert";
 import {
-    SchemaFactoryAlpha,
-    StagedSchemaUpgradePolicy,
-    TreeViewConfigurationAlpha,
+	createIndependentTreeBeta,
+	SchemaFactoryAlpha,
+	StagedSchemaUpgradePolicy,
+	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import { createIndependentTreeView } from "@fluidframework/tree/beta";
 
 const sf = new SchemaFactoryAlpha("WhiteboardApp");
 
 class RgbColor extends sf.object("RgbColor", {
-    r: sf.number,
-    g: sf.number,
-    b: sf.number,
+	r: sf.number,
+	g: sf.number,
+	b: sf.number,
 }) {}
 
 // staged() marks RgbColor as a staged allowed type
 const stagedRgbColor = sf.staged(RgbColor);
 const rgbUpgrade = stagedRgbColor.metadata.stagedSchemaUpgrade;
+assert(rgbUpgrade !== undefined);
 
 class Note extends sf.objectAlpha("Note", {
-    text: sf.string,
-    color: sf.required([sf.string, stagedRgbColor]),
+	text: sf.string,
+	color: sf.required([sf.string, stagedRgbColor]),
 }) {}
 ```
 
 ### Test: Verifying Your Code Reads Future Documents
 
+Create the fixture with upgrades enabled, dispose that writer view, and open the same tree with the staged consumer's default restrictive policy.
+The read assertions then exercise the consumer configuration, not the fixture writer:
+
 ```typescript
-it("can read documents with RgbColor enabled", () => {
-    // Create a view with the RGB upgrade enabled — simulates a future client
-    const futureView = createIndependentTreeView(
-        new TreeViewConfigurationAlpha({
-            schema: Note,
-            stagedUpgradePolicy:
-                StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade),
-        }),
-    );
+it("reads future RGB content with upgrades disabled", () => {
+	const tree = createIndependentTreeBeta();
+	const futureView = tree.viewWith(
+		new TreeViewConfigurationAlpha({
+			schema: Note,
+			stagedUpgradePolicy: StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade),
+		}),
+	);
 
-    // Initialize a document as a future client would
-    futureView.initialize(new Note({
-        text: "Hello",
-        color: new RgbColor({ r: 255, g: 0, b: 0 }),
-    }));
+	// Initialize a document as a future client would
+	futureView.initialize(
+		new Note({
+			text: "Hello",
+			color: new RgbColor({ r: 255, g: 0, b: 0 }),
+		}),
+	);
 
-    // Verify your code can read the data
-    assert.equal(futureView.root.text, "Hello");
-    assert(futureView.root.color instanceof RgbColor);
+	futureView.dispose();
+
+	const consumerView = tree.viewWith(new TreeViewConfigurationAlpha({ schema: Note }));
+	assert(consumerView.compatibility.canView);
+	assert.equal(consumerView.root.text, "Hello");
+	const color = consumerView.root.color;
+	assert(color instanceof RgbColor);
+	assert.equal(color.r, 255);
+	consumerView.dispose();
 });
 ```
+
+This checks one representation through the current staged schema with upgrades disabled.
+Add your actual rendering and editing operations, and use the schema and implementation of each supported library version when testing that version's promises.
+An enabled writer reading its own data proves fixture construction, not compatibility with another consumer.
+The [encapsulated text-item tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts) separately exercise original, upgraded-string, and upgraded-RGB states through public domain operations.
 
 ### Test: Verifying Writes Are Rejected Without the Upgrade
 
 ```typescript
 it("rejects staged content when upgrades are not enabled", () => {
-    const view = createIndependentTreeView(
-        new TreeViewConfigurationAlpha({
-            schema: Note,
-            // No stagedUpgradePolicy: this new document excludes staged types.
-        }),
-    );
+	const view = createIndependentTreeView(
+		new TreeViewConfigurationAlpha({
+			schema: Note,
+			// No stagedUpgradePolicy: this new document excludes staged types.
+		}),
+	);
 
-    view.initialize(new Note({ text: "Hello", color: "red" }));
+	view.initialize(new Note({ text: "Hello", color: "red" }));
 
-    // This document does not yet permit RgbColor values.
-    assert.throws(() => {
-        view.root.color = new RgbColor({ r: 255, g: 0, b: 0 });
-    });
+	// This document does not yet permit RgbColor values.
+	assert.throws(() => {
+		view.root.color = new RgbColor({ r: 255, g: 0, b: 0 });
+	});
+	view.dispose();
 });
 ```
 
@@ -118,26 +139,31 @@ const sf = new SchemaFactoryAlpha("MyApp");
 // During the rollout: field is staged optional
 const description = sf.stagedOptional(sf.string);
 const optionalUpgrade = description.isStagedOptional;
+assert(optionalUpgrade !== undefined);
 
 class Item extends sf.objectAlpha("Item", {
-    name: sf.string,
-    description,
+	name: sf.string,
+	description,
 }) {}
 ```
 
 ```typescript
 it("can read documents where the field was cleared", () => {
-    const futureView = createIndependentTreeView(
-        new TreeViewConfigurationAlpha({
-            schema: Item,
-            stagedUpgradePolicy:
-                StagedSchemaUpgradePolicy.enabledStagedUpgrades(optionalUpgrade),
-        }),
-    );
+	const tree = createIndependentTreeBeta();
+	const futureView = tree.viewWith(
+		new TreeViewConfigurationAlpha({
+			schema: Item,
+			stagedUpgradePolicy: StagedSchemaUpgradePolicy.enabledStagedUpgrades(optionalUpgrade),
+		}),
+	);
 
-    futureView.initialize(new Item({ name: "Test" }));
-    // The field is absent — verify your code handles this
-    assert.equal(futureView.root.description, undefined);
+	futureView.initialize(new Item({ name: "Test" }));
+	futureView.dispose();
+
+	const consumerView = tree.viewWith(new TreeViewConfigurationAlpha({ schema: Item }));
+	assert(consumerView.compatibility.canView);
+	assert.equal(consumerView.root.description, undefined);
+	consumerView.dispose();
 });
 ```
 
@@ -147,11 +173,9 @@ Use `view.compatibility` to verify compatibility after constructing a view again
 
 ```typescript
 it("staged schema is compatible with the original stored schema", () => {
-    const view = tree.viewWith(
-        new TreeViewConfigurationAlpha({ schema: StagedSchema }),
-    );
+	const view = tree.viewWith(new TreeViewConfigurationAlpha({ schema: StagedSchema }));
 
-    assert.equal(view.compatibility.canView, true);
+	assert.equal(view.compatibility.canView, true);
 });
 ```
 
@@ -168,52 +192,39 @@ This is useful for verifying that each phase of your rollout maintains the expec
 
 ## Tips
 
-- **Use `createIndependentTreeView`** for isolated tests that don't require a Fluid service connection.
-- **Use `StagedSchemaUpgradePolicy.permissive`** to enable *all* staged upgrades at once — useful for broad integration tests that exercise the fully-upgraded schema without listing individual tokens.
-- **Test all schema states**: original → staged → upgraded → cleanup (staged wrappers removed). Each transition should maintain compatibility.
-- **Combine with** <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">**`snapshotSchemaCompatibility`**</ApiLink> tests to catch regressions when your schema changes across releases.
-- **Test edge cases**: What happens when a staged field is absent? When a staged type appears in a sequence? Ensure your application logic handles these gracefully.
+-   **Use independent trees** for isolated tests that don't require a Fluid service connection.
+    Use `createIndependentTreeBeta` when reopening one tree with different views, and `createIndependentTreeView` for a single-view test.
+-   **Use `StagedSchemaUpgradePolicy.permissive`** to enable _all_ staged upgrades at once — useful for broad integration tests that exercise the fully-upgraded schema without listing individual tokens.
+-   **Test all schema states**: original → staged → upgraded → cleanup (staged wrappers removed).
+    Assert the expected compatibility actions and unsupported-client failures at each transition.
+-   **Combine with** <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">**`snapshotSchemaCompatibility`**</ApiLink> tests to catch regressions when your schema changes across releases.
+-   **Test edge cases**: What happens when a staged field is absent? When a staged type appears in a sequence? Ensure your application logic handles these gracefully.
 
 ## Testing Schema Libraries
 
-Test each boundary against the library's [compatibility policy](./schema-libraries.mdx).
+General library testing now has a standalone guide: [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx).
+Use it to match each public promise to evidence, whether or not the library uses staged upgrades.
 
 ### Library behavior
 
-Test construction, initialization, edits, events, and invariants on new nodes and nodes in a view created with <ApiLink package="fluid-framework" api="createIndependentTreeView" newApi />.
-Include adapter subscriptions and cleanup where supported.
-
-Cover supported configuration features with representative child schemas: empty extension sets where supported, multiple child types, recursion, and two scoped configurations in one root.
-Check schema reuse within a composition and configuration-dependent state isolation between compositions.
+See [Library behavior](../schema-patterns/testing-schema-libraries.mdx#library-behavior) and [Supported configurations](../schema-patterns/testing-schema-libraries.mdx#supported-configurations) for construction, operations, events, and configuration tests.
 
 ### Package and type contracts
 
-For every installed or packed package entry point, not just source-relative imports:
-
--   Compile a consumer that embeds schemas, constructs nodes, calls domain APIs, and subclasses where supported.
--   Check compile-time rejection of hidden members, unsupported inputs, and construction paths.
--   Emit declarations with supported settings, including `isolatedDeclarations` for consumer re-exports or specializations. Check for stripped declarations, local paths, and unavailable dependencies.
--   Execute imports and construction to detect missing runtime exports and duplicate configured schema classes.
-
-See [Package export boundaries](../schema-patterns/encapsulation-and-exports.mdx#package-export-boundaries) and [Isolated declarations](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md).
+See [Package and type contracts](../schema-patterns/testing-schema-libraries.mdx#package-and-type-contracts) for built-package consumers and declaration checks.
 
 ### Persisted compatibility
 
-Use <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility" /> with representative configurations whose child schemas and scopes stay stable across releases.
-Review changes as persisted-contract changes, and pair snapshots with representative documents and domain-operation tests.
-
-Test current code on old data, and the pre-rollout library on future schema states, including absent fields and supported representation variants.
-Verify disabled and enabled writes using the staged-upgrade tests above; simulations do not replace testing actual supported older library versions.
+See [Persisted compatibility](../schema-patterns/testing-schema-libraries.mdx#persisted-compatibility) for snapshots paired with documents and public operations.
 
 ### Application composition and collaboration
 
-Repeat compatibility checks on the actual root schema, scopes, child schemas, components, and upgrade policy.
-Test promised client-version combinations, including rollback builds against upgraded documents, concurrent operations, and upgrades observed by another client.
-Check shared data and domain or adapter responses using multiple clients in the application's [Fluid testing setup](../../../testing/testing.mdx); `createIndependentTreeView` does not test message delivery or merging.
+See [Application composition and collaboration](../schema-patterns/testing-schema-libraries.mdx#application-composition-and-collaboration) for final-composition and multi-client tests.
 
 ## See Also
 
-- [Schema Evolution](./index.mdx) — Overview of schema changes and compatibility
-- [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) — Staged allowed type rollout process
-- [Enabling Schema Upgrades with Feature Flags](./feature-flag-schema-upgrades.mdx) — Using runtime upgrades in production
-- [Test suite](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/simple-tree/api/stagedSchemaUpgrade.spec.ts) — Full code examples
+-   [Schema Evolution](./index.mdx) — Overview of schema changes and compatibility
+-   [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) — Staged allowed type rollout process
+-   [Enabling Schema Upgrades with Feature Flags](./feature-flag-schema-upgrades.mdx) — Using runtime upgrades in production
+-   [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx) — Evidence for library and application compatibility promises
+-   [Test suite](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/simple-tree/api/stagedSchemaUpgrade.spec.ts) — Full code examples

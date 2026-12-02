@@ -38,6 +38,54 @@ This can be a minor package release: existing public operations remain supported
 Updating the dependency does not, by itself, upgrade an existing string-only document or permit RGB writes to it.
 The library documents how the application can opt into the upgrade.
 
+#### Expose upgrade control without exposing storage
+
+The library can export a policy alongside its erased schema.
+In the [executable walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts), `rgbUpgrade` is the token obtained from the library's private staged RGB declaration.
+`RgbColor`, the stored fields, and the token remain private; the public policy selects that upgrade.
+Both the policy type and its factory are named `StagedSchemaUpgradePolicy` and come from `@fluidframework/tree/alpha`:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":254,"end":259} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+/**
+ * Opt into the library's RGB schema upgrade without exposing its stored representation.
+ */
+export const rgbUpgradePolicy: StagedSchemaUpgradePolicy =
+	StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade);
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+The application imports `RgbTextItem` and `rgbUpgradePolicy` from the library.
+When its rollout is ready, it uses that policy in one shared configuration for both new and existing documents:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":262,"end":268} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+class RgbDocument extends applicationFactory.object("Document", { item: RgbTextItem }) {}
+
+const rgbDocumentConfiguration = new TreeViewConfigurationAlpha({
+	schema: RgbDocument,
+	stagedUpgradePolicy: rgbUpgradePolicy,
+});
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+Here, `applicationFactory` is the application's module-level `SchemaFactory`, and `TreeViewConfigurationAlpha` comes from `@fluidframework/tree/alpha`.
+The walkthrough uses `RgbTextItem` and `RgbDocument` to distinguish two releases in one test file; the persisted identifiers remain unchanged.
+Before rollout, use the same schema with the default restrictive policy.
+Do not select different schema classes based on a feature flag.
+The [recommended initialization flow](../recommended-init-flow.mdx) applies this configuration, initializes new documents, and checks and upgrades existing ones.
+The policy does not itself open a view, upgrade a document, or enforce an application-level write restriction.
+
 ### 2. The application deploys and verifies support
 
 The application updates to that release while retaining the previous write behavior.
@@ -152,4 +200,4 @@ The test names its two library versions `TextItem` and `RgbTextItem` so both can
 
 These independent-tree tests do not test network delivery or cross-client merging.
 Reuse applicable [staged-upgrade regression coverage](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/simple-tree/api/stagedSchemaUpgrade.spec.ts), and test the application's promised client combinations using multiple clients.
-See [Testing Schema Libraries](./testing-schema-upgrades.mdx#testing-schema-libraries) for checks at each boundary.
+See [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx) for checks at each boundary.

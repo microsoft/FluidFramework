@@ -12,6 +12,9 @@ This guide shows how to choose that boundary, export an embeddable schema, and c
 It assumes basic [schema definition](../schema-definition/index.mdx) and [node access](../reading-and-editing.mdx).
 You do not need configurable libraries or component-composition utilities.
 
+If you are using a model that already has a public contract, jump to [Read, edit, and observe an existing item](#read-edit-and-observe-an-existing-item).
+Application code supplies the prepared view or node; you do not need to implement the schema to use its operations.
+
 ## Choose what to expose
 
 Start by deciding what consumers need, rather than hiding every field.
@@ -54,7 +57,7 @@ Consumers can read text, replace it, obtain a CSS color, and set a string color.
 They create new items through `create`, not by constructing the stored object shape.
 `ErasedNode` retains the node identity needed for embedding, type checks, and change subscriptions:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":26,"end":47} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":45,"end":66} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -91,7 +94,7 @@ Implement that contract on a schema class the library does not export.
 The `text` getter reads the stored `content` field; editing methods update stored data.
 `getCssColor()` handles the absent-color case in one place:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":52,"end":81} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":71,"end":100} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -135,7 +138,7 @@ class TextItemImplementation
 Export that same runtime schema with an explicit public type.
 The exported value retains `create`, but its type does not expose the stored `content` or `color` fields or their constructor:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":86,"end":90} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":105,"end":109} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -160,7 +163,7 @@ Obtain existing nodes, including their domain methods, through the view or a par
 The application embeds the exported `TextItem` schema in its own root.
 Define that root once, then reuse it for each view:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":95,"end":103} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":114,"end":122} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -183,12 +186,14 @@ In an application, obtain the view from your SharedTree and follow the [initiali
 
 ### Read, edit, and observe an existing item
 
+In this example, the application's prepared view has a `view.root.item` node with a public `text` property and `replaceText`, `getCssColor`, and `setColor` methods.
+Only that contract is needed for the consumer below; its stored fields and construction implementation are not.
 This example accesses the item through the view, as a consumer opening an existing document would.
 Read its initial public state, then subscribe with <ApiLink package="fluid-framework" api="TreeNodeApi.on">`Tree.on`</ApiLink> to refresh that state after changes.
 The following consumer function takes an already-obtained view and a `display` callback that updates your UI.
 It obtains the existing item through `view.root.item`, displays its current state, and then performs two edits:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":104,"end":120} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":123,"end":139} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -230,6 +235,10 @@ Read the current public state rather than relying on one event per operation, an
 Call the returned unsubscribe function when the consumer no longer needs notifications.
 See [Events](../events.mdx) for the event semantics.
 
+The subscription observes that particular node; it does not automatically follow replacement of `view.root.item`.
+When the application supplies a different item or view, unsubscribe and bind the consumer to the replacement.
+For schema changes that invalidate view compatibility, follow the [shared initialization guidance](../recommended-init-flow.mdx#shared-configuration-and-schema-change-handling).
+
 ## Preserve compatibility and invariants
 
 The text item can later handle both string and RGB colors behind `getCssColor()`.
@@ -237,7 +246,7 @@ That keeps existing callers independent of the representation, but it does not m
 Follow [Schema Libraries and Versioning](../schema-evolution/schema-libraries.mdx) to deploy support before enabling that change.
 
 Erasure is not access control and does not enforce invariants against concurrent edits or other clients.
-Use applicable [transactions](../transactions.mdx) and [collaboration tests](../schema-evolution/testing-schema-upgrades.mdx#testing-schema-libraries).
+Use applicable [transactions](../transactions.mdx) and [collaboration tests](./testing-schema-libraries.mdx#application-composition-and-collaboration).
 If a public operation must update several stored values atomically, treat that as a separate model requirement.
 
 The standalone pattern is now complete.
@@ -258,7 +267,7 @@ Test the runtime instance and the promised return type; inherited factory types 
 Source-file exports need not be package exports, but declaration emitters can process both, and inferred public types can expose implementation types indirectly.
 Keep full inferred schema types local when consumers need only an encapsulated contract.
 
-Test each [built package entry point](../schema-evolution/testing-schema-upgrades.mdx#package-and-type-contracts), not just same-file examples: declarations must resolve installed imports without leaking unavailable system types.
+Test each [built package entry point](./testing-schema-libraries.mdx#package-and-type-contracts), not just same-file examples: declarations must resolve installed imports without leaking unavailable system types.
 For explicit declaration boundaries and alternative build strategies, follow [Isolated declarations](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md).
 
 ## Apply boundaries at multiple layers
@@ -270,9 +279,9 @@ Returning a child node also exposes that child's public API.
 ### Package a vertical component
 
 Keep a component's schema, domain operations, construction, and configuration together behind a module boundary; a separate package is optional.
-With <ApiLink package="fluid-framework" api="Component.Factory" />, export contributions containing the root schema and domain factories instead of individual implementation classes.
-Consumers retrieve them through <ApiLink package="fluid-framework" api="Component.Composed.getComponent" />; public contract types must remain available too.
-Keep schema creation lazy until [composition completes](./configuration-and-composition.mdx#component-composition-lifecycle).
+If independently authored components need to contain each other, follow the [mutually recursive, encapsulated component walkthrough](./composing-schema-libraries.mdx#mutually-recursive-encapsulated-components).
+It shows public construction, logical child access, editing, and observation without exporting stored fields.
+Component utilities are not required for the standalone boundary shown here.
 
 ## Adapt to existing interfaces and layers
 
