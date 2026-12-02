@@ -7,3 +7,5 @@ A test public abstract method.
 ```typescript
 publicAbstractMethod(): void;
 ```
+
+**Overrides**: [TestAbstractClass.publicAbstractMethod()](docs/test-suite-a/testabstractclass-publicabstractmethod-method)
