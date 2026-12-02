@@ -4,7 +4,7 @@
  */
 
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 
 import {
 	VersionDispatchingCodecBuilder,
@@ -72,7 +72,7 @@ export function makeEditManagerCodecBuilder<TChangeset>(): VersionDispatchingCod
 		makeDiscontinuedCodecAndSchema(EditManagerFormatVersion.v1, "2.73.0"),
 		makeDiscontinuedCodecAndSchema(EditManagerFormatVersion.v2, "2.73.0"),
 		{
-			minVersionForCollab: lowestMinVersionForCollab,
+			minVersionForCollab: oldestSupportedClientVersionFloor,
 			formatVersion: EditManagerFormatVersion.v3,
 			codec: (options: EditManagerCodecOptions<TChangeset>) =>
 				makeV1toV4andV6CodecWithVersion(
@@ -132,6 +132,20 @@ export function makeEditManagerCodecBuilder<TChangeset>(): VersionDispatchingCod
 					),
 					options.revisionTagCodec,
 					EditManagerFormatVersion.vSharedBranches,
+				),
+		},
+		{
+			minVersionForCollab: undefined,
+			formatVersion: EditManagerFormatVersion.vDetachedRoots,
+			codec: (options: EditManagerCodecOptions<TChangeset>) =>
+				makeV1toV4andV6CodecWithVersion(
+					options.changeCodecs.resolve(
+						options.dependentChangeFormatVersion.lookup(
+							EditManagerFormatVersion.vDetachedRoots,
+						),
+					),
+					options.revisionTagCodec,
+					EditManagerFormatVersion.vDetachedRoots,
 				),
 		},
 	];

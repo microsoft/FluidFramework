@@ -66,7 +66,7 @@ import {
 	type OldestSupportedClientVersion,
 } from "@fluidframework/runtime-definitions/internal";
 import {
-	defaultOldestSupportedClient,
+	defaultMinVersionForCollab,
 	getNormalizedObjectStoragePathParts,
 	mergeStats,
 	toDeltaManagerErased,
@@ -907,7 +907,7 @@ export class MockFluidDataStoreRuntime
 		this.oldestSupportedClient =
 			overrides?.oldestSupportedClient ??
 			overrides?.minVersionForCollab ??
-			defaultOldestSupportedClient;
+			defaultMinVersionForCollab;
 		this.minVersionForCollab = this.oldestSupportedClient;
 		this.inStagingMode = overrides?.inStagingMode ?? false;
 		this.isDirty = overrides?.isDirty ?? false;

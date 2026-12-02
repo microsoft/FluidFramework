@@ -28,7 +28,7 @@ export const MessageFormatVersion = strictEnum("MessageFormatVersion", {
 	/**
 	 * Introduced prior to 2.0 and used beyond.
 	 * Reading capability must be maintained for backwards compatibility.
-	 * Writing capability needs to be maintained so long as {@link lowestMinVersionForCollab} is less than 2.2.0.
+	 * Writing capability needs to be maintained so long as {@link oldestSupportedClientVersionFloor} is less than 2.2.0.
 	 */
 	v3: 3,
 	/**
@@ -62,6 +62,11 @@ export const MessageFormatVersion = strictEnum("MessageFormatVersion", {
 	 * Only used for testing shared branches.
 	 */
 	vSharedBranches: "shared-branches|v0.2",
+	/**
+	 * Not yet released.
+	 * Only used for testing detached roots.
+	 */
+	vDetachedRoots: "detached-roots|v0.1",
 });
 export type MessageFormatVersion = Values<typeof MessageFormatVersion>;
 export const supportedMessageFormatVersions: ReadonlySet<MessageFormatVersion> = new Set([
@@ -70,4 +75,5 @@ export const supportedMessageFormatVersions: ReadonlySet<MessageFormatVersion> =
 	MessageFormatVersion.v6,
 	MessageFormatVersion.v7,
 	MessageFormatVersion.vSharedBranches,
+	MessageFormatVersion.vDetachedRoots,
 ]);

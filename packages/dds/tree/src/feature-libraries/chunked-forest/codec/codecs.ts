@@ -5,8 +5,8 @@
 
 import { assert, unreachableCase } from "@fluidframework/core-utils/internal";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
-import type { TSchema } from "@sinclair/typebox";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
+import type { TSchema } from "typebox";
 
 import {
 	VersionDispatchingCodecBuilder,
@@ -318,7 +318,7 @@ function makeFieldBatchCodecForVersion(
  */
 export const fieldBatchCodecBuilder = VersionDispatchingCodecBuilder.build("FieldBatch", [
 	{
-		minVersionForCollab: lowestMinVersionForCollab,
+		minVersionForCollab: oldestSupportedClientVersionFloor,
 		formatVersion: FieldBatchFormatVersion.v1,
 		codec: makeFieldBatchCodecForVersion(
 			FieldBatchFormatVersion.v1,

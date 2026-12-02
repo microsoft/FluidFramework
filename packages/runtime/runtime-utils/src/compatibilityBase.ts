@@ -20,12 +20,6 @@ export const oldestSupportedClientVersionFloor =
 	"2.0.0" as const satisfies OldestSupportedClientVersion;
 
 /**
- * Compatibility alias for {@link oldestSupportedClientVersionFloor}.
- * @internal
- */
-export const lowestMinVersionForCollab = oldestSupportedClientVersionFloor;
-
-/**
  * Default oldest supported client for APIs that still permit the setting to be omitted.
  *
  * @remarks
@@ -35,7 +29,7 @@ export const lowestMinVersionForCollab = oldestSupportedClientVersionFloor;
  *
  * @internal
  */
-export const defaultOldestSupportedClient = oldestSupportedClientVersionFloor;
+export const defaultMinVersionForCollab = oldestSupportedClientVersionFloor;
 
 /**
  * String in a valid semver format specifying the bottom of a minor version.
@@ -208,72 +202,28 @@ export function checkValidOldestSupportedClientVerbose(
 	oldestSupportedClient: SemanticVersion,
 ): {
 	isValidSemver: boolean;
-	isGteLowestMinVersion: boolean;
+	isAtLeastVersionFloor: boolean;
 	isLtePkgVersion: boolean;
 	isValidOldestSupportedClientVersion: boolean;
 } {
 	const parsed = parse(oldestSupportedClient);
 	const isValidSemver = parsed !== null && parsed.build.length === 0;
-	const isGteLowestMinVersion =
+	const isAtLeastVersionFloor =
 		isValidSemver && gte(oldestSupportedClient, oldestSupportedClientVersionFloor);
 	const isLtePkgVersion = isValidSemver && lte(oldestSupportedClient, cleanedPackageVersion);
 	const isValidOldestSupportedClientVersion =
-		isGteLowestMinVersion &&
+		isAtLeastVersionFloor &&
 		isLtePkgVersion &&
 		parsed !== null &&
 		parsed.prerelease.length === 0 &&
 		(parsed.major < 3 || parsed.patch === 0);
 	return {
 		isValidSemver,
-		isGteLowestMinVersion,
+		isAtLeastVersionFloor,
 		isLtePkgVersion,
 		isValidOldestSupportedClientVersion,
 	};
 }
-
-/**
- * Compatibility alias for {@link defaultOldestSupportedClient}.
- * @internal
- */
-export const defaultMinVersionForCollab = defaultOldestSupportedClient;
-
-/**
- * Compatibility alias for {@link getConfigsForOldestSupportedClient}.
- * @internal
- */
-export const getConfigsForMinVersionForCollab = getConfigsForOldestSupportedClient;
-
-/**
- * Compatibility alias for {@link getConfigForOldestSupportedClient}.
- * @internal
- */
-export const getConfigForMinVersionForCollab = getConfigForOldestSupportedClient;
-
-/**
- * Compatibility alias for {@link getConfigForOldestSupportedClientIterable}.
- * @internal
- */
-export const getConfigForMinVersionForCollabIterable =
-	getConfigForOldestSupportedClientIterable;
-
-/**
- * Compatibility alias for {@link isValidOldestSupportedClient}.
- * @internal
- */
-export const isValidMinVersionForCollab = isValidOldestSupportedClient;
-
-/**
- * Compatibility alias for {@link validateOldestSupportedClient}.
- * @internal
- */
-export const validateMinimumVersionForCollab: typeof validateOldestSupportedClient =
-	validateOldestSupportedClient;
-
-/**
- * Compatibility alias for {@link configValueToOldestSupportedClient}.
- * @internal
- */
-export const configValueToMinVersionForCollab = configValueToOldestSupportedClient;
 
 /**
  * Checks if the oldestSupportedClient is valid.
@@ -324,7 +274,7 @@ export function validateOldestSupportedClient(
 	const oldestSupportedClient = semanticVersion as OldestSupportedClientVersion;
 	const {
 		isValidSemver,
-		isGteLowestMinVersion,
+		isAtLeastVersionFloor,
 		isLtePkgVersion,
 		isValidOldestSupportedClientVersion,
 	} = checkValidOldestSupportedClientVerbose(oldestSupportedClient);
@@ -336,7 +286,7 @@ export function validateOldestSupportedClient(
 				`less than or equal to the current package version ${cleanedPackageVersion}, ` +
 				`have no prerelease component, and use patch version 0 for major version 3 and later. ` +
 				`Use "featureVersion" to normalize a package version to the correct format. ` +
-				`Details: { isValidSemver: ${isValidSemver}, isGteLowestMinVersion: ${isGteLowestMinVersion}, isLtePkgVersion: ${isLtePkgVersion}, isValidOldestSupportedClientVersion: ${isValidOldestSupportedClientVersion} }`,
+				`Details: { isValidSemver: ${isValidSemver}, isAtLeastVersionFloor: ${isAtLeastVersionFloor}, isLtePkgVersion: ${isLtePkgVersion}, isValidOldestSupportedClientVersion: ${isValidOldestSupportedClientVersion} }`,
 		);
 	}
 }

@@ -40,6 +40,7 @@ import {
 	isRecordNodeSchema,
 	eraseSchemaDetailsSubclassable,
 	NodeKind,
+	textLocationArray,
 } from "../simple-tree/index.js";
 import type {
 	ArrayPlaceAnchor,
@@ -72,7 +73,6 @@ import {
 	processCharactersChangedDelta,
 	type PlainText,
 } from "./textDomain.js";
-import { textLocationArray } from "./textLocationAdapter.js";
 
 /**
  * Sets up scope for formatted text schema built-in types.
@@ -357,13 +357,13 @@ export namespace FormattedText {
 				}
 				assert(
 					TreeStatic.is(ranges, Ranges),
-					"Range storage must use the expected map schema.",
+					0xd88 /* Range storage must use the expected map schema. */,
 				);
 				return ranges;
 			}
 
 			#getRangeTracker(): Tracker {
-				assert(includeRanges, "Range methods require a range-enabled schema.");
+				assert(includeRanges, 0xd89 /* Range methods require a range-enabled schema. */);
 				return (this.#rangeTracker ??= new ExtrinsicRangeTracker<
 					StringArray,
 					ExtrinsicRange,

@@ -64,16 +64,8 @@ export {
 	toDeltaManagerInternal,
 } from "./deltaManager.js";
 export {
-	configValueToMinVersionForCollab,
-	defaultMinVersionForCollab,
-	getConfigForMinVersionForCollab,
-	getConfigsForMinVersionForCollab,
-	isValidMinVersionForCollab,
-	validateMinimumVersionForCollab,
-	lowestMinVersionForCollab,
-	getConfigForMinVersionForCollabIterable,
 	configValueToOldestSupportedClient,
-	defaultOldestSupportedClient,
+	defaultMinVersionForCollab,
 	validateConfigMapOverrides,
 	getConfigForOldestSupportedClient,
 	getConfigsForOldestSupportedClient,
@@ -94,6 +86,8 @@ export type {
 export type { Audience } from "./serviceClientBase.js";
 export {
 	DataStoreKindImplementation,
+	dataStoreKindFromFactory,
+	fluidContainerFromLegacy,
 	ServiceContainerBase,
 	getContainerAudience,
 } from "./serviceClientBase.js";

@@ -23,16 +23,9 @@ import {
 	isValidOldestSupportedClient,
 	getConfigForOldestSupportedClient,
 	selectVersionRoundedDown,
-	defaultOldestSupportedClient,
-	defaultMinVersionForCollab,
-	getConfigForMinVersionForCollab,
 } from "../compatibilityBase.js";
 
 describe("compatibilityBase", () => {
-	it("retains the old helper exports as aliases", () => {
-		assert.strictEqual(defaultMinVersionForCollab, defaultOldestSupportedClient);
-		assert.strictEqual(getConfigForMinVersionForCollab, getConfigForOldestSupportedClient);
-	});
 	it("cleanedPackageVersion", () => {
 		validateOldestSupportedClient(cleanedPackageVersion);
 	});
@@ -445,7 +438,7 @@ describe("compatibilityBase", () => {
 			version: SemanticVersion;
 			checks: {
 				isValidSemver: boolean;
-				isGteLowestMinVersion: boolean;
+				isAtLeastVersionFloor: boolean;
 				isLtePkgVersion: boolean;
 				isValidOldestSupportedClientVersion: boolean;
 			};
@@ -454,7 +447,7 @@ describe("compatibilityBase", () => {
 				version: cleanedPackageVersion,
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: true,
+					isAtLeastVersionFloor: true,
 					isLtePkgVersion: true,
 					isValidOldestSupportedClientVersion: true,
 				},
@@ -463,7 +456,7 @@ describe("compatibilityBase", () => {
 				version: oldestSupportedClientVersionFloor,
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: true,
+					isAtLeastVersionFloor: true,
 					isLtePkgVersion: true,
 					isValidOldestSupportedClientVersion: true,
 				},
@@ -472,7 +465,7 @@ describe("compatibilityBase", () => {
 				version: "3.999999.1",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: true,
+					isAtLeastVersionFloor: true,
 					isLtePkgVersion: false,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -481,7 +474,7 @@ describe("compatibilityBase", () => {
 				version: "3.999999.0-test",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: true,
+					isAtLeastVersionFloor: true,
 					isLtePkgVersion: false,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -490,7 +483,7 @@ describe("compatibilityBase", () => {
 				version: "2.0.0-defaults",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: false,
+					isAtLeastVersionFloor: false,
 					isLtePkgVersion: true,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -499,7 +492,7 @@ describe("compatibilityBase", () => {
 				version: "2.116.1-beta.1",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: true,
+					isAtLeastVersionFloor: true,
 					isLtePkgVersion: true,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -508,7 +501,7 @@ describe("compatibilityBase", () => {
 				version: "1.99.0",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: false,
+					isAtLeastVersionFloor: false,
 					isLtePkgVersion: true,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -517,7 +510,7 @@ describe("compatibilityBase", () => {
 				version: "0.0.0",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: false,
+					isAtLeastVersionFloor: false,
 					isLtePkgVersion: true,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -526,7 +519,7 @@ describe("compatibilityBase", () => {
 				version: "1000000.0.0",
 				checks: {
 					isValidSemver: true,
-					isGteLowestMinVersion: true,
+					isAtLeastVersionFloor: true,
 					isLtePkgVersion: false,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -536,7 +529,7 @@ describe("compatibilityBase", () => {
 				version: "1.2",
 				checks: {
 					isValidSemver: false,
-					isGteLowestMinVersion: false,
+					isAtLeastVersionFloor: false,
 					isLtePkgVersion: false,
 					isValidOldestSupportedClientVersion: false,
 				},
@@ -547,12 +540,12 @@ describe("compatibilityBase", () => {
 			it(`checkValidOldestSupportedClientVerbose return value for ${testCase.version} matches expected result.`, () => {
 				const {
 					isValidSemver,
-					isGteLowestMinVersion,
+					isAtLeastVersionFloor,
 					isLtePkgVersion,
 					isValidOldestSupportedClientVersion,
 				} = checkValidOldestSupportedClientVerbose(testCase.version);
 				assert.deepEqual(isValidSemver, testCase.checks.isValidSemver);
-				assert.deepEqual(isGteLowestMinVersion, testCase.checks.isGteLowestMinVersion);
+				assert.deepEqual(isAtLeastVersionFloor, testCase.checks.isAtLeastVersionFloor);
 				assert.deepEqual(isLtePkgVersion, testCase.checks.isLtePkgVersion);
 				assert.deepEqual(
 					isValidOldestSupportedClientVersion,

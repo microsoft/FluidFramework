@@ -6,13 +6,13 @@
 import { assert, debugAssert } from "@fluidframework/core-utils/internal";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
 import {
-	getConfigForMinVersionForCollabIterable,
-	lowestMinVersionForCollab,
+	getConfigForOldestSupportedClientIterable,
+	oldestSupportedClientVersionFloor,
 	type MinimumMinorSemanticVersion,
 	type SemanticVersion,
 } from "@fluidframework/runtime-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
-import type { TSchema } from "@sinclair/typebox";
+import type { TSchema } from "typebox";
 import { gt } from "semver-ts";
 
 import { pkgVersion } from "../../packageVersion.js";
@@ -406,8 +406,8 @@ export class VersionDispatchingCodecBuilder<
 
 		debugAssert(
 			() =>
-				versions.has(lowestMinVersionForCollab) ||
-				`Codec ${name} is missing entry for lowestMinVersionForCollab`,
+				versions.has(oldestSupportedClientVersionFloor) ||
+				`Codec ${name} is missing entry for oldestSupportedClientVersionFloor`,
 		);
 
 		this.registry = normalizedRegistry;
@@ -524,7 +524,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 	 * @example
 	 * ```typescript
 	 * const builder = VersionDispatchingCodecBuilder.build('myCodec', [
-	 *   { minVersionForCollab: lowestMinVersionForCollab, formatVersion: 1, codec: { encode, decode, schema } },
+	 *   { minVersionForCollab: oldestSupportedClientVersionFloor, formatVersion: 1, codec: { encode, decode, schema } },
 	 *   { minVersionForCollab: '2.100.0', formatVersion: 2, codec: { encode, decode, schema } },
 	 * ]);
 	 * ```
@@ -625,7 +625,7 @@ function getWriteVersionNoOverrides<T extends CodecVersionBase>(
 		}
 	}
 
-	const result: T = getConfigForMinVersionForCollabIterable(
+	const result: T = getConfigForOldestSupportedClientIterable(
 		minVersionForCollab,
 		stableVersions,
 	);
