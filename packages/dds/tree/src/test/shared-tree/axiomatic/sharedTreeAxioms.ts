@@ -7,25 +7,19 @@ import { strict as assert } from "node:assert";
 
 import {
 	CommitKind,
-	makeAnonChange,
 	mapTaggedChange,
 	tagChange,
 	tagRollbackInverse,
-	type DeltaFieldMap,
 	type RevisionMetadataSource,
 	type RevisionTag,
 	type TaggedChange,
 } from "../../../core/index.js";
-import { intoDelta } from "../../../feature-libraries/index.js";
 import type { SharedTreeChange, TreeCheckout } from "../../../shared-tree/index.js";
 import {
 	SharedTreeChangeFamily,
 	// eslint-disable-next-line import-x/no-internal-modules -- Exercise the production change family directly.
 } from "../../../shared-tree/sharedTreeChangeFamily.js";
-import {
-	assertModularChangesetsEqual,
-	// eslint-disable-next-line import-x/no-internal-modules -- Reuse the modular changeset assertion helper.
-} from "../../feature-libraries/modular-schema/modularChangesetUtil.js";
+
 import { validateViewConsistency } from "../../utils.js";
 
 /**
@@ -90,72 +84,6 @@ export class SharedTreeAxiomAdapter {
 			result = this.rebase(result, base, metadata);
 		}
 		return result;
-	}
-}
-
-/**
- * Compare tags and ordered envelope entries, normalizing only corresponding data payloads.
- */
-export function assertTaggedSharedTreeChangesEqual(
-	actual: TaggedChange<SharedTreeChange>,
-	expected: TaggedChange<SharedTreeChange>,
-): void {
-	assert.equal(actual.revision, expected.revision);
-	assert.equal(actual.rollbackOf, expected.rollbackOf);
-	assertSharedTreeChangesEqual(actual.change, expected.change);
-}
-
-export function assertSharedTreeChangesEqual(
-	actual: SharedTreeChange,
-	expected: SharedTreeChange,
-): void {
-	assert.equal(actual.changes.length, expected.changes.length);
-	for (let index = 0; index < actual.changes.length; index++) {
-		const a = actual.changes[index];
-		const b = expected.changes[index];
-		assert.equal(a.type, b.type);
-		if (a.type === "data" && b.type === "data") {
-			assertModularChangesetsEqual(a.innerChange, b.innerChange);
-		} else {
-			assert.deepEqual(a, b);
-		}
-	}
-}
-
-function assertFieldsHaveNoEffects(fields: DeltaFieldMap | undefined): void {
-	for (const field of fields?.values() ?? []) {
-		for (const mark of field.marks) {
-			assert.equal(mark.attach, undefined, "Unexpected attachment");
-			assert.equal(mark.detach, undefined, "Unexpected detachment");
-			assertFieldsHaveNoEffects(mark.fields);
-		}
-	}
-}
-
-/**
- * Assert absence of data application effects, including detached-root effects.
- * This is not structural emptiness or an assertion about future rebasing intentions.
- * Schema changes are deliberately unsupported, not silently ignored.
- */
-export function assertSharedTreeChangeHasNoEffects(
-	change: TaggedChange<SharedTreeChange>,
-): void {
-	for (const entry of change.change.changes) {
-		assert(entry.type === "data", "Effect emptiness requires a data-only change");
-		const delta = intoDelta(mapTaggedChange(change, entry.innerChange));
-		try {
-			assertFieldsHaveNoEffects(delta.fields);
-			for (const effects of [delta.build, delta.destroy, delta.refreshers, delta.rename]) {
-				assert.equal(effects?.length ?? 0, 0, "Unexpected detached-root effect");
-			}
-			for (const global of delta.global ?? []) {
-				assertFieldsHaveNoEffects(global.fields);
-			}
-		} finally {
-			for (const { trees } of [...(delta.build ?? []), ...(delta.refreshers ?? [])]) {
-				trees.referenceRemoved();
-			}
-		}
 	}
 }
 

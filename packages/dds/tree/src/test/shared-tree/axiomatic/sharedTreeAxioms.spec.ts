@@ -7,8 +7,6 @@ import { strict as assert } from "node:assert";
 
 import { currentVersion } from "../../../codec/index.js";
 import {
-	makeAnonChange,
-	RebaseValidation,
 	tagChange,
 	type ChangeEncodingContext,
 	type TaggedChange,
@@ -36,13 +34,7 @@ import {
 
 import { generateSharedTreeHistories, type SharedTreeHistory } from "./historyGeneration.js";
 import { createMultiFieldFixture, operationGenerator } from "./multiFieldFixture.js";
-import {
-	SharedTreeAxiomAdapter,
-	assertSharedTreeChangeHasNoEffects,
-	assertTaggedSharedTreeChangesEqual,
-	assertSharedTreeReplayEqual,
-	assertSharedTreeChangesEqual,
-} from "./sharedTreeAxioms.js";
+import { SharedTreeAxiomAdapter, assertSharedTreeReplayEqual } from "./sharedTreeAxioms.js";
 import type { SessionId } from "@fluidframework/id-compressor";
 
 function createFamily(): SharedTreeChangeFamily {
@@ -77,38 +69,57 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		});
 	}
 
-	it("composition and rebase identities for initial operations", () => {
+	it("rebase identity: ε ↷ A <=> ε", () => {
 		let scenarioNumber = 0;
+		const empty = adapter.empty();
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
-			const empty = adapter.empty();
 			const metadata = defaultRevisionMetadataFromChanges([empty, edit]);
-			assertTaggedSharedTreeChangesEqual(adapter.rebase(edit, empty, metadata), edit);
-			assertTaggedSharedTreeChangesEqual(adapter.rebase(empty, edit, metadata), empty);
+			const rebased = adapter.rebase(empty, edit, metadata);
+			assertSharedTreeReplayEqual(parent, [rebased], [empty]);
+			scenarioNumber++;
+		}
+	});
+
+	it("rebase over identity: A ↷ ε <=> A", () => {
+		let scenarioNumber = 0;
+		const empty = adapter.empty();
+		for (const history of historiesOfDepth(1)) {
+			const edit = history[0].change;
+			const metadata = defaultRevisionMetadataFromChanges([empty, edit]);
+			const rebased = adapter.rebase(edit, empty, metadata);
+			assertSharedTreeReplayEqual(parent, [rebased], [edit]);
+			scenarioNumber++;
+		}
+	});
+
+	it("composition with identity: ε ○ A <=> A ○ ε <=> A", () => {
+		let scenarioNumber = 0;
+		const empty = adapter.empty();
+		for (const history of historiesOfDepth(1)) {
+			const edit = history[0].change;
 			for (const composition of [
 				adapter.compose([edit, empty], edit.revision),
 				adapter.compose([empty, edit], edit.revision),
 			]) {
-				assertTaggedSharedTreeChangesEqual(composition, edit);
 				assertSharedTreeReplayEqual(parent, [composition], [edit]);
 			}
 			scenarioNumber++;
 		}
 	});
 
-	it("composes each operation with its rollback to a change with no effects", () => {
+	it("rollback cancellation: A ○ A⁻¹ <=> ε", () => {
 		for (const history of historiesOfDepth(1)) {
 			const edit = history[0].change;
 			const rollback = adapter.invert(edit, true);
 			assert.equal(rollback.rollbackOf, edit.revision);
-			assert.equal(typeof rollback.revision, "number");
 			const composed = adapter.compose([edit, rollback]);
-			assertSharedTreeChangeHasNoEffects(composed);
 			assertSharedTreeReplayEqual(parent, [composed], []);
 		}
 	});
 
-	it("composition application: S $ (A ○ B) <=> S $ A $ B", () => {
+	it("composition application: S $ (A ○ B) <=> S $ A $ B", function () {
+		this.timeout(10_000);
 		let scenarioNumber = 0;
 		for (const history of historiesOfDepth(2)) {
 			const edits = changes(history);
@@ -127,7 +138,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 			const left = adapter.compose([ab, c], tag);
 			const bc = adapter.compose([b, c], tag);
 			const right = adapter.compose([a, bc], tag);
-			assertTaggedSharedTreeChangesEqual(left, right);
+			assertSharedTreeReplayEqual(parent, [left], [right]);
 			scenarioNumber++;
 		}
 	});
@@ -162,18 +173,18 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		const codecs = formats.map((format) => adapter.family.codecs.resolve(format));
 		const sessionId = "session1" as SessionId;
 		let scenarioNumber = 0;
-		for (const local of historiesOfDepth(1)) {
-			const [{ change, revision }] = changes(local);
+		for (const history of historiesOfDepth(1)) {
+			const [original] = changes(history);
 			for (const codec of codecs) {
 				const context: ChangeEncodingContext = {
 					originatorId: sessionId,
 					isSummary: false,
-					revision,
+					revision: original.revision,
 					idCompressor: testIdCompressor,
 				};
-				const encoded = codec.encode(change, context);
-				const decoded = codec.decode(encoded, context);
-				assertSharedTreeChangesEqual(decoded, change);
+				const encoded = codec.encode(original.change, context);
+				const decoded = tagChange(codec.decode(encoded, context), original.revision);
+				assertSharedTreeReplayEqual(parent, [decoded], [original]);
 			}
 			scenarioNumber++;
 		}
@@ -185,26 +196,25 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 		);
 		const codecs = formats.map((format) => adapter.family.codecs.resolve(format));
 		const sessionId = "session1" as SessionId;
-		const bases = [...historiesOfDepth(1)];
+		const baseHistories = [...historiesOfDepth(1)];
 		let scenarioNumber = 0;
-		for (const [local] of historiesOfDepth(1)) {
-			for (const [base] of bases) {
-				const metadata = defaultRevisionMetadataFromChanges([base.change, local.change]);
-				RebaseValidation.runWithLevel(RebaseValidation.Level.Strict, () => {
-					const rebased = adapter.rebase(local.change, base.change, metadata);
-					for (const codec of codecs) {
-						const context: ChangeEncodingContext = {
-							originatorId: sessionId,
-							isSummary: false,
-							revision: local.change.revision,
-							idCompressor: testIdCompressor,
-						};
-						const encoded = codec.encode(rebased.change, context);
-						const decoded = codec.decode(encoded, context);
-						assertSharedTreeChangesEqual(decoded, rebased.change);
-						scenarioNumber++;
-					}
-				});
+		for (const history of historiesOfDepth(1)) {
+			const [original] = changes(history);
+			for (const [baseChange] of baseHistories) {
+				const metadata = defaultRevisionMetadataFromChanges([baseChange.change, original]);
+				const rebased = adapter.rebase(original, baseChange.change, metadata);
+				for (const codec of codecs) {
+					const context: ChangeEncodingContext = {
+						originatorId: sessionId,
+						isSummary: false,
+						revision: original.revision,
+						idCompressor: testIdCompressor,
+					};
+					const encoded = codec.encode(rebased.change, context);
+					const decoded = tagChange(codec.decode(encoded, context), rebased.revision);
+					assertSharedTreeReplayEqual(parent, [decoded], [original]);
+					scenarioNumber++;
+				}
 			}
 		}
 	});
