@@ -25,6 +25,10 @@
 			"types": "./lib/internal.d.ts",
 			"default": "./lib/internal.js"
 		},
+		"./internal/usageErrorLookup": {
+			"development": "./lib/usageErrorDiagnostics.js",
+			"default": "./lib/noUsageErrorLookup.js"
+		},
 		"./beta/usageErrorDiagnostics": {
 			"types": "./lib/usageErrorDiagnostics.d.ts",
 			"default": "./lib/usageErrorDiagnostics.js"

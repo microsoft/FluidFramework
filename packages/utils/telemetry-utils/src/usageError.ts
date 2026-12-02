@@ -5,9 +5,10 @@
 
 import type { ITelemetryBaseProperties } from "@fluidframework/core-interfaces";
 import { skipInProduction } from "@fluidframework/core-utils/internal";
+// eslint-disable-next-line import-x/no-internal-modules -- Package conditions select the catalog only in development.
+import { lookupUsageError } from "@fluidframework/telemetry-utils/internal/usageErrorLookup";
 
 import { UsageError } from "./error.js";
-import { lookupUsageError } from "./usageErrorDiagnostics.js";
 
 let details: WeakMap<UsageError, string> | undefined;
 
@@ -27,7 +28,7 @@ export function usageError(
 	let explanation = code ?? String(message);
 	skipInProduction(() => {
 		if (code !== undefined) {
-			explanation = lookupUsageError(code) ?? code;
+			explanation = lookupUsageError?.(code) ?? code;
 		}
 	});
 	const error = new UsageError(explanation, { ...props, diagnosticCode: code });

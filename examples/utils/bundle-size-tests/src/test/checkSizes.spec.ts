@@ -4,7 +4,7 @@
  */
 
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 // Since bundle size analysis doesn't block regressions, do a sanity check here.
 // This bundle should remain its current tiny size for the foreseeable future so putting a hard limit on its size should be ok.
@@ -20,8 +20,12 @@ describe("checkSizes", () => {
 		assert(bundle.length < 1000);
 	});
 
-	it("SharedTree does not ship the optional usage error explanations", () => {
-		const bundle = readFileSync("./build/sharedTree.js", "utf-8");
-		assert.ok(!bundle.includes("Cannot rewind to an unrecognized revision id."));
+	it("production bundles do not ship the usage error catalog", () => {
+		const assets = readdirSync("./build").filter((file) => file.endsWith(".js"));
+		assert.ok(assets.includes("sharedTree.js"));
+		for (const file of assets) {
+			const bundle = readFileSync(`./build/${file}`, "utf-8");
+			assert.ok(!bundle.includes("Cannot rewind to an unrecognized revision id."), file);
+		}
 	});
 });
