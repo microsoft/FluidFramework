@@ -15,4 +15,4 @@ const tree = createSharedTree(runtime);
 
 Once you have the tree, `ISharedTree` describes its instance API, including its handle, connection state, and lifecycle methods.
 This addition leaves existing APIs and persisted data formats unchanged.
-See [issue #26691](https://github.com/microsoft/FluidFramework/issues/26691) for the API cleanup context.
+See [issue #28630](https://github.com/microsoft/FluidFramework/issues/28630).
