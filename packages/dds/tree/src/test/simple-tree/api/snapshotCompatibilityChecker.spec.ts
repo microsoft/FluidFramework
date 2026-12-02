@@ -58,6 +58,62 @@ const nodeFileSystem = {
 };
 
 describe("snapshotCompatibilityChecker", () => {
+	it("allows rollback upgrades without composing versions into configuration snapshots", () => {
+		// Both releases allow the same content; only their configured version maps differ.
+		const document = new TreeViewConfigurationAlpha({
+			schema: SchemaFactory.number,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
+		});
+		const rollback = new TreeViewConfigurationAlpha({
+			schema: SchemaFactory.number,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 1 } }),
+		});
+		const snapshot = exportCompatibilitySchemaSnapshot(document);
+		const parsed = importCompatibilitySchemaSnapshot(snapshot);
+		const result = getCompatibility(rollback, parsed);
+		// Check both deployment orders: rollback after the newer release and the newer release after rollback.
+		// Versions differ, but each view can read and upgrade documents initialized by the other.
+		for (const direction of [
+			result.currentViewOfSnapshotDocument,
+			result.snapshotViewOfCurrentDocument,
+		]) {
+			assert.equal(direction.canView, true);
+			assert.equal(direction.canUpgrade, true);
+			assert.equal(direction.isEquivalent, false);
+		}
+		assert.equal(result.identicalCompatibility, false);
+		assert.equal(checkCompatibility(document, rollback).canUpgrade, true);
+		// Compatibility checks must not rewrite either configuration's snapshot with document-specific composed versions.
+		assert.deepEqual(exportCompatibilitySchemaSnapshot(document), snapshot);
+		assert.deepEqual(
+			importCompatibilitySchemaSnapshot(exportCompatibilitySchemaSnapshot(rollback))
+				.schemaIdentity?.schemaVersion,
+			new Map([["A", 1]]),
+		);
+	});
+
+	it("rejects a string-to-identifier upgrade when snapshot versions decrease one identifier", () => {
+		// Changing the field kind preserves string content but needs an authorized version increase.
+		const factory = new SchemaFactory("snapshotNonMonotonic");
+		const document = new TreeViewConfigurationAlpha({
+			schema: SchemaFactory.string,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
+		});
+		const stale = new TreeViewConfigurationAlpha({
+			schema: factory.identifier,
+			schemaIdentity: identifySchema({ schemaVersion: { A: 1, B: 2 } }),
+		});
+		const parsed = importCompatibilitySchemaSnapshot(
+			exportCompatibilitySchemaSnapshot(document),
+		);
+		// Raising B cannot authorize the change while A decreases, even though composition would retain A: 2.
+		// The identifier view needs this field-kind upgrade before it can open the document.
+		const compatibility = getCompatibility(stale, parsed).currentViewOfSnapshotDocument;
+		assert.equal(compatibility.canView, false);
+		assert.equal(compatibility.canUpgrade, false);
+		assert.equal(checkCompatibility(document, stale).canUpgrade, false);
+	});
+
 	it("exposes upgrade diagnostics when neither viewing nor upgrading is possible", () => {
 		const sf = new SchemaFactoryAlpha("snapshotDiagnostics");
 		const status = checkCompatibility(
@@ -776,7 +832,7 @@ describe("snapshotCompatibilityChecker", () => {
        - Cannot view the root field: the stored schema allows node types ["com.fluidframework.leaf.number"] that the view does not allow.`,
 				},
 				{
-					name: "distinct viewing and application-version upgrade blockers",
+					name: "viewing failure despite composing application versions",
 					historical: new TreeViewConfigurationAlpha({
 						schema: [factory.number, factory.string],
 						schemaIdentity: identifySchema({ schemaVersion: { app: 1 } }),
@@ -786,12 +842,8 @@ describe("snapshotCompatibilityChecker", () => {
 						schemaIdentity: identifySchema({ schemaVersion: { app: 2 } }),
 					}),
 					minVersionForCollaboration: "1.0.0",
-					failures: `${currentFailure}
- - Historical version "1.0.0" can neither view nor upgrade documents from "2.0.0": these versions are expected to be able to collaborate due to the selected \`minVersionForCollaboration\` "1.0.0".
-   - Viewing failed:
-     - Cannot view the root field: the view allows node types ["com.fluidframework.leaf.string"] that the stored schema does not allow.
-   - Upgrade failed:
-     - Cannot upgrade: application-defined schema versions must not decrease or be removed (stored: {"app":2}; proposed: {"app":1}).`,
+					// The historical view can add strings while retaining app: 2; only the current view remains blocked.
+					failures: currentFailure,
 				},
 				{
 					name: "multiple viewing blockers",
@@ -892,7 +944,8 @@ Snapshots exist for versions: [
 				[1, 2],
 				[2, 1],
 			]) {
-				it(`accepts viewable schemas despite blocked upgrades (${historicalVersion} to ${currentVersion})`, () => {
+				it(`allows version-only rollback upgrades (${historicalVersion} to ${currentVersion})`, () => {
+					// A lower configured version retains the stored higher version instead of blocking an unchanged schema.
 					const historical = new TreeViewConfigurationAlpha({
 						schema: factory.number,
 						schemaIdentity: identifySchema({ schemaVersion: historicalVersion }),
@@ -902,12 +955,12 @@ Snapshots exist for versions: [
 						schemaIdentity: identifySchema({ schemaVersion: currentVersion }),
 					});
 					const result = getCompatibility(current, historical);
-					const blocked =
+					const rollback =
 						historicalVersion > currentVersion
 							? result.currentViewOfSnapshotDocument
 							: result.snapshotViewOfCurrentDocument;
-					assert.equal(blocked.view.isCompatible, true);
-					assert.equal(blocked.upgrade.isCompatible, false);
+					assert.equal(rollback.view.isCompatible, true);
+					assert.equal(rollback.upgrade.isCompatible, true);
 					const [fileSystem, snapshots] = inMemorySnapshotFileSystem();
 					const historicalSnapshot = JSON.stringify(
 						exportCompatibilitySchemaSnapshot(historical),
