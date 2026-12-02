@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 
 import { currentVersion } from "../../../codec/index.js";
 import {
+	CommitKind,
 	tagChange,
 	type ChangeEncodingContext,
 	type TaggedChange,
@@ -212,7 +213,10 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 					};
 					const encoded = codec.encode(rebased.change, context);
 					const decoded = tagChange(codec.decode(encoded, context), rebased.revision);
-					assertSharedTreeReplayEqual(parent, [decoded], [original]);
+					const fork = parent.fork();
+					fork.mainBranch.apply(baseChange.change, CommitKind.Default, undefined);
+					assertSharedTreeReplayEqual(fork, [decoded], [rebased]);
+					fork.dispose();
 					scenarioNumber++;
 				}
 			}
