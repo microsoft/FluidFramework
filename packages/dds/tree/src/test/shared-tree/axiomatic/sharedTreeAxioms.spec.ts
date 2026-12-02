@@ -146,24 +146,58 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 
 	it("rebase left-distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2", function () {
 		this.timeout(10_000);
-		const branchHistories = [...historiesOfDepth(1)];
 		const trunkHistories = [...historiesOfDepth(2)];
+		const branchHistories = [...historiesOfDepth(1)];
 		let scenarioNumber = 1;
-		for (const branchHistory of branchHistories) {
-			for (const trunkHistory of trunkHistories) {
+		for (const trunkHistory of trunkHistories) {
+			const trunkEdits = changes(trunkHistory);
+			const composed = adapter.compose(trunkEdits);
+			const fork = parent.fork();
+			fork.mainBranch.apply(composed, CommitKind.Default, undefined);
+			for (const branchHistory of branchHistories) {
 				const branchEdit = changes(branchHistory)[0];
-				const trunkEdits = changes(trunkHistory);
 				const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
-				const composed = adapter.compose(trunkEdits);
 
 				// Act: compute B1 ↷ (T1 ○ T2)
 				const overComposed = adapter.rebase(branchEdit, composed, metadata);
 
 				// Verify: check that applying B1 ↷ (T1 ○ T2) has the same effect as applying (B1 ↷ T1) ↷ T2
 				const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
-				assertSharedTreeReplayEqual(parent, [composed, overComposed], [composed, overSingles]);
+				assertSharedTreeReplayEqual(fork, [overComposed], [overSingles]);
 				scenarioNumber++;
 			}
+			fork.dispose();
+		}
+	});
+
+	it("rebase right-distributivity: (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))", function () {
+		this.timeout(10_000);
+		const trunkHistories = [...historiesOfDepth(1)];
+		const branchHistories = [...historiesOfDepth(2)];
+		let scenarioNumber = 1;
+		for (const trunkHistory of trunkHistories) {
+			const [trunkEdit] = changes(trunkHistory);
+			const fork = parent.fork();
+			fork.mainBranch.apply(trunkEdit, CommitKind.Default, undefined);
+			for (const branchHistory of branchHistories) {
+				const branchEdits = changes(branchHistory);
+				const metadata = defaultRevisionMetadataFromChanges([trunkEdit, ...branchEdits]);
+
+				const composed = adapter.compose(branchEdits);
+
+				// Act: rebase composed branch edits over trunk edit
+				const composedAndRebased = adapter.rebase(composed, trunkEdit, metadata);
+
+				// Verify: check that applying (B1 ○ B2) ↷ T has the same effect as applying (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))
+				const b1Rebased = adapter.rebase(branchEdits[0], trunkEdit, metadata);
+				const b1Rollback = adapter.invert(branchEdits[0], true);
+				const sandwich = adapter.compose([b1Rollback, trunkEdit, b1Rebased]);
+				const b2Rebased = adapter.rebase(branchEdits[1], sandwich, metadata);
+				const rebasedAndComposed = adapter.compose([b1Rebased, b2Rebased]);
+				assertSharedTreeReplayEqual(fork, [composedAndRebased], [rebasedAndComposed]);
+				scenarioNumber++;
+			}
+			fork.dispose();
 		}
 	});
 
@@ -186,8 +220,8 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 				const encoded = codec.encode(original.change, context);
 				const decoded = tagChange(codec.decode(encoded, context), original.revision);
 				assertSharedTreeReplayEqual(parent, [decoded], [original]);
+				scenarioNumber++;
 			}
-			scenarioNumber++;
 		}
 	});
 
