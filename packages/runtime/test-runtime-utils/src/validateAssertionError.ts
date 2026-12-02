@@ -8,6 +8,7 @@ import {
 	getUsageErrorDebugDetail,
 	UsageError,
 } from "@fluidframework/telemetry-utils/internal";
+// eslint-disable-next-line import-x/no-internal-modules -- Use the version-matched catalog's opt-in package entry point.
 import { lookupUsageError } from "@fluidframework/telemetry-utils/usageErrorDiagnostics";
 
 import { shortCodeMap } from "./assertionShortCodesMap.js";
