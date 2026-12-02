@@ -133,6 +133,57 @@ export * from "./barrel.js";`,
 		assert.equal(records.unknown.size, 0);
 	});
 
+	for (const exportKind of ["direct", "named", "star"] as const) {
+		it(`distinguishes type-only, nested, value, and merged namespaces in ${exportKind} exports`, () => {
+			const project = new Project({ useInMemoryFileSystem: true });
+			const namespaces = project.createSourceFile(
+				"/namespaces.ts",
+				`/** @public */
+export namespace TypeOnlyNamespace { export interface Shape {} }
+/** @public */
+export namespace NestedTypeOnlyNamespace {
+	export namespace Nested { export interface Shape {} }
+}
+/** @public */
+export namespace ValueNamespace { export const value = 1; }
+/** @public */
+export namespace MergedNamespace { export interface Shape {} }
+/** @public */
+export namespace MergedNamespace { export const value = 1; }`,
+			);
+			const source =
+				exportKind === "direct"
+					? namespaces
+					: project.createSourceFile(
+							"/index.ts",
+							exportKind === "named"
+								? `export {
+	TypeOnlyNamespace as TypeOnlyAlias,
+	NestedTypeOnlyNamespace,
+	ValueNamespace,
+	MergedNamespace,
+} from "./namespaces.js";`
+								: 'export * from "./namespaces.js";',
+						);
+
+			assert.deepEqual(
+				project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+				[],
+			);
+			const records = getApiExports(source, "throwForMissing", logger);
+			assert.deepEqual(
+				new Map(records["@public"].map(({ name, isTypeOnly }) => [name, isTypeOnly])),
+				new Map([
+					[exportKind === "named" ? "TypeOnlyAlias" : "TypeOnlyNamespace", true],
+					["NestedTypeOnlyNamespace", true],
+					["ValueNamespace", false],
+					["MergedNamespace", false],
+				]),
+			);
+			assert.equal(records.unknown.size, 0);
+		});
+	}
+
 	it("reads release and legacy tags from declarations and variable statements", () => {
 		const project = new Project({ useInMemoryFileSystem: true });
 		const source = project.createSourceFile(

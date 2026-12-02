@@ -446,7 +446,9 @@ export * from "../index.js";
 		});
 	}
 
-	const typeOnlyReexport = 'export type * from "./types.js";';
+	const typeOnlyReexport = `export type * from "./types.js";
+/** @public */
+export namespace TypeOnlyNamespace { export interface Shape {} }`;
 	const valueReexport = 'export * from "./values.js";';
 	for (const [exportKind, mainSource] of [
 		["type-only", typeOnlyReexport],
@@ -501,10 +503,10 @@ export * from "../index.js";
 				);
 				const consumerExports =
 					exportKind === "type-only"
-						? "type TypeOnlyClass, type LegacyTypeOnlyClass"
+						? "type TypeOnlyClass, type TypeOnlyNamespace, type LegacyTypeOnlyClass"
 						: exportKind === "value-only"
 							? "ValueClass, LegacyValueClass"
-							: "type TypeOnlyClass, type LegacyTypeOnlyClass, ValueClass, LegacyValueClass";
+							: "type TypeOnlyClass, type TypeOnlyNamespace, type LegacyTypeOnlyClass, ValueClass, LegacyValueClass";
 				await writeFile(
 					path.join(directory, "source/consumer.ts"),
 					`export { ${consumerExports} } from "./entrypoints/internal.js";\n`,
@@ -513,11 +515,15 @@ export * from "../index.js";
 				const project = new Project({ tsConfigFilePath: tsconfigPath });
 				const expectedNamedExports =
 					exportKind === "type-only"
-						? [["TypeOnlyClass", false]]
+						? [
+								["TypeOnlyClass", false],
+								["TypeOnlyNamespace", false],
+							]
 						: exportKind === "value-only"
 							? [["ValueClass", false]]
 							: [
 									["TypeOnlyClass", true],
+									["TypeOnlyNamespace", true],
 									["ValueClass", false],
 								];
 				for (const entrypoint of entrypoints) {

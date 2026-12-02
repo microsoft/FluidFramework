@@ -46,7 +46,6 @@ export type RecognizedApiTagSets = Exclude<keyof ExportRecords, "unknown">;
  * Classifies exports while preserving type-only modifiers across re-export paths.
  */
 class TypeOnlyExportChecker {
-	private readonly declarations: ReadonlyMap<string, ExportedDeclarations[]>;
 	private readonly exportSymbols: Map<string, Symbol>;
 	private readonly exportsBySourceFile: Map<SourceFile, Map<string, Symbol>>;
 
@@ -54,7 +53,6 @@ class TypeOnlyExportChecker {
 	 * Captures the main module's exports and initializes the per-module symbol cache.
 	 */
 	public constructor(private readonly mainSourceFile: SourceFile) {
-		this.declarations = mainSourceFile.getExportedDeclarations();
 		this.exportSymbols = new Map(
 			mainSourceFile.getExportSymbols().map((symbol) => [symbol.getName(), symbol]),
 		);
@@ -165,21 +163,22 @@ class TypeOnlyExportChecker {
 	}
 
 	/**
-	 * Checks a main-module export using alias modifiers, type declarations, and star paths.
+	 * Checks a main-module export using alias modifiers, symbol value declarations, and star paths.
 	 */
 	public isTypeOnly(name: string): boolean {
 		if (this.isTypeOnlySymbol(this.exportSymbols.get(name), new Set())) {
 			return true;
 		}
-		const exported = this.declarations.get(name);
+		const symbol = this.exportSymbols.get(name);
+		// A merged symbol can carry a value alongside an alias to a type-only declaration.
+		const resolvedSymbol =
+			symbol?.isAlias() && symbol.getValueDeclaration() === undefined
+				? symbol.getAliasedSymbol()
+				: symbol;
 		return (
-			(exported !== undefined &&
-				exported.length > 0 &&
-				exported.every(
-					(declaration) =>
-						Node.isInterfaceDeclaration(declaration) ||
-						Node.isTypeAliasDeclaration(declaration),
-				)) ||
+			(resolvedSymbol !== undefined &&
+				resolvedSymbol.getDeclarations().length > 0 &&
+				resolvedSymbol.getValueDeclaration() === undefined) ||
 			this.isTypeOnlyStarExport(this.mainSourceFile, name, new Set()) === true
 		);
 	}
