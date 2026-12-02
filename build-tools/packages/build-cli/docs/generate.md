@@ -459,6 +459,9 @@ LOGGING FLAGS
 
 DESCRIPTION
   Generates TypeScript entrypoint sources defined by package.json "exports", with contents determined by API tags.
+
+  Exports for any given entrypoint source is determined by the API tags present in its file name, separated by dots,
+  hyphens, or underscores. For example "legacy.beta.js" would correspond to the "@legacy @beta" tag set.
 ```
 
 _See code: [src/commands/generate/entrypointSources.ts](https://github.com/microsoft/FluidFramework/blob/main/build-tools/packages/build-cli/src/commands/generate/entrypointSources.ts)_

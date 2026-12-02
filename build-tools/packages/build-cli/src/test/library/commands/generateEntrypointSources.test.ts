@@ -462,16 +462,16 @@ export * from "../index.js";
 						: verbatimModuleSyntax
 							? "expanded named type/value exports for public and internal"
 							: "named type/value exports for public and export * for internal";
-			it(`emits ${expectation} from ${exportKind} re-exports with verbatimModuleSyntax=${verbatimModuleSyntax}`, async () => {
+			it(`emits ${expectation}, retaining legacy APIs internally, from ${exportKind} re-exports with verbatimModuleSyntax=${verbatimModuleSyntax}`, async () => {
 				const main = path.join(directory, "source/index.ts");
 				const tsconfigPath = path.join(directory, "tsconfig.json");
 				await writeFile(
 					path.join(directory, "source/types.ts"),
-					"/** @public */\nexport class TypeOnlyClass {}\n",
+					"/** @public */\nexport class TypeOnlyClass {}\n/** @legacy @beta */\nexport class LegacyTypeOnlyClass {}\n",
 				);
 				await writeFile(
 					path.join(directory, "source/values.ts"),
-					"/** @public */\nexport class ValueClass {}\n",
+					"/** @public */\nexport class ValueClass {}\n/** @legacy @beta */\nexport class LegacyValueClass {}\n",
 				);
 				await writeFile(main, mainSource);
 				await writeFile(
@@ -498,6 +498,16 @@ export * from "../index.js";
 					"test",
 					logger,
 					tsconfigPath,
+				);
+				const consumerExports =
+					exportKind === "type-only"
+						? "type TypeOnlyClass, type LegacyTypeOnlyClass"
+						: exportKind === "value-only"
+							? "ValueClass, LegacyValueClass"
+							: "type TypeOnlyClass, type LegacyTypeOnlyClass, ValueClass, LegacyValueClass";
+				await writeFile(
+					path.join(directory, "source/consumer.ts"),
+					`export { ${consumerExports} } from "./entrypoints/internal.js";\n`,
 				);
 
 				const project = new Project({ tsConfigFilePath: tsconfigPath });
@@ -534,7 +544,13 @@ export * from "../index.js";
 							declaration
 								.getNamedExports()
 								.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
-							expectedNamedExports,
+							entrypoint === "internal"
+								? [
+										...expectedNamedExports,
+										["LegacyTypeOnlyClass", true],
+										["LegacyValueClass", false],
+									]
+								: expectedNamedExports,
 							entrypoint,
 						);
 					}

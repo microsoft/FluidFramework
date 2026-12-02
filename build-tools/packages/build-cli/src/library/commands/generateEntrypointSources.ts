@@ -24,7 +24,10 @@ export class GenerateEntrypointSourcesCommand extends BaseCommand<
 	typeof GenerateEntrypointSourcesCommand
 > {
 	static readonly description =
-		`Generates TypeScript entrypoint sources defined by package.json "exports", with contents determined by API tags.`;
+		`Generates TypeScript entrypoint sources defined by package.json "exports", with contents determined by API tags.
+
+		Exports for any given entrypoint source is determined by the API tags present in its file name, separated by dots, hyphens, or underscores. For example "legacy.beta.js" would correspond to the "@legacy @beta" tag set.
+`;
 
 	static readonly flags = {
 		mainEntrypoint: Flags.file({
@@ -76,7 +79,9 @@ export async function generateEntrypointSources(
 	tsconfigPath?: string,
 ): Promise<void> {
 	const mainPath = path.resolve(mainEntrypoint);
-	// `outputs` file names are expected to composed of a set of tags.
+	// `outputs` file names are expected to composed of a set of tags separated
+	// by dots, hyphens, or underscores (since these are common separators in
+	// file names and are not supported in tags that must be ASCII.)
 	const outputsByTagSet = new Map<RecognizedApiTagSets, Set<string>>();
 	const tagSetsBySortedTagNames = new Map<string, RecognizedApiTagSets>([
 		["public", "@public"],
@@ -93,7 +98,7 @@ export async function generateEntrypointSources(
 		if (path.resolve(file) === mainPath) {
 			throw new Error(`Cannot overwrite the main entrypoint: ${mainPath}`);
 		}
-		const tags = path.basename(file, path.extname(file)).split(".").sort().join(".");
+		const tags = path.basename(file, path.extname(file)).split(/[._-]/).sort().join(".");
 		const tagSet = tagSetsBySortedTagNames.get(tags);
 		if (tagSet === undefined) {
 			throw new Error(
@@ -173,6 +178,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 		}
 
 		const isLegacyTagSet = tagSet.includes("@legacy");
+		const isInternalTagSet = tagSet === "@internal";
 
 		// Accumulate exports for the current API tag set to cummulative tag sets
 		// Legacy exports accumulate all additions
@@ -183,7 +189,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 		}
 
 		// Emit source files for the current API tag set, if any
-		const setExports = isLegacyTagSet ? legacyExports : semVerExports;
+		const setExports = isLegacyTagSet || isInternalTagSet ? legacyExports : semVerExports;
 		const allAreTypeOnly = setExports.every((e) => e.isTypeOnly);
 		const namedExports = allAreTypeOnly
 			? // When using type-only export block, remove type-only from individual specifiers
@@ -199,16 +205,15 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			if (!moduleSpecifier.startsWith(".")) {
 				moduleSpecifier = `./${moduleSpecifier}`;
 			}
-			const leadingTrivia =
-				tagSet === "@internal"
-					? `// This file provides one module of indirection from ${path.basename(mainEntrypoint)} to control
+			const leadingTrivia = isInternalTagSet
+				? `// This file provides one module of indirection from ${path.basename(mainEntrypoint)} to control
 // TypeScript import spec generation in consumer packages' .d.ts output. Importantly,
 // if alpha / beta / public entrypoints need to search to import spec and those
 // reference ${path.basename(mainJsPath)}, then package exports should not also reference ${path.basename(mainJsPath)},
 // or that path will be chosen.
 
 `
-					: undefined;
+				: undefined;
 			// Use a short-hand re-export all for `@internal` indirection file when possible.
 			// If verbatimModuleSyntax is enabled then `*` export is only viable if all exports
 			// are type-only or none are. Otherwise, named exports must be used.
@@ -216,7 +221,7 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			// which may not represent the settings for the current output file. But if used
 			// for main, then likely intent is to use for the current output file as well.
 			if (
-				tagSet === "@internal" &&
+				isInternalTagSet &&
 				(allAreTypeOnly /* Okay if all exports are type-only */ ||
 					// Okay if not using verbatimModuleSyntax
 					project.getCompilerOptions().verbatimModuleSyntax !== true ||
