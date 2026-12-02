@@ -61,6 +61,7 @@ import {
 	type TreeNodeSchemaIdentifier,
 	type TreeNodeStoredSchema,
 	LeafNodeStoredSchema,
+	schemaDataIsEmpty,
 	diffHistories,
 	type ChangeMetadata,
 	type LabelTree,
@@ -427,6 +428,7 @@ export function createTreeCheckout(
 			},
 			changeFamily,
 			() => idCompressor.generateCompressedId(),
+			{ trimmedCommitCount: 0 },
 		);
 
 	return new TreeCheckout({
@@ -1334,6 +1336,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		return false;
 	}
 
+	public get unknownFieldSchemas(): undefined {
+		// A checkout has no view schema.
+		return undefined;
+	}
+
 	public runTransaction<TSuccessValue, TFailureValue>(
 		transaction: () => TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>,
 		params?: RunTransactionParamsAlpha,
@@ -1466,11 +1473,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 				// They will however be rebased over the rollback of the schema change. This rebasing will
 				// ensure that these data changes are muted if they would render some trees invalid under the
 				// original (reinstated) schema.
-				const newSchema = innerChange.innerChange.schema.new;
+				const newSchema = innerChange.innerChange.output;
 				const telemetryMetrics = getSchemaChangeTelemetryMetrics(
 					this.storedSchema,
 					newSchema,
-					innerChange.innerChange.isInverse,
+					innerChange.innerChange.isRollback,
 				);
 				this.storedSchema.apply(newSchema);
 				this.logger?.sendTelemetryEvent({
@@ -1491,6 +1498,15 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	private readonly onAncestryTrimmed = (revisions: RevisionTag[]): void => {
 		// When the branch is trimmed, we can garbage collect any repair data whose latest relevant revision is one of the
 		// trimmed revisions.
+		// Commits without repair data (such as inserts) need no edit to the forest.
+		const hasRepairData = revisions.some(
+			(revision) =>
+				this._removedRoots.getRootsLastTouchedByRevision(revision)[Symbol.iterator]().next()
+					.done !== true,
+		);
+		if (!hasRepairData) {
+			return;
+		}
 		this.withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
 				// get all the roots last created or used by the revision
@@ -1661,7 +1677,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	 * @param disposeCheckoutOnViewDispose - Whether disposing the view also disposes this checkout.
 	 * Defaults to this checkout's {@link CheckoutBase.disposesWithView} policy.
 	 * @remarks
-	 * Extends {@link ViewTree.viewWith} to include `disposeCheckoutOnViewDispose` parameter.
+	 * Extends {@link ViewableTree.viewWith} to include the `disposeCheckoutOnViewDispose` parameter.
 	 */
 	@throwIfBroken
 	public viewWithInternal<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
@@ -1792,7 +1808,6 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 		this.#transaction = this.createTransactionStack(branch);
 		this.branch = branch;
-		this._branchHistory?.dispose();
 		this._branchHistory = undefined;
 		this.disposeLocations();
 		this.locationRevisionSource = undefined;
@@ -1825,7 +1840,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		}
 		this.checkCanSwitchBranch();
 		this.breaker.run(() => {
-			switchBranch(this.#transaction.branch.fork(targetCommit));
+			const oldBranch = this.#transaction.branch;
+			switchBranch(oldBranch.fork(targetCommit));
+			oldBranch.dispose();
 		});
 	}
 
@@ -1867,10 +1884,8 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		}
 		const revisionForInvert = this.mintRevisionTag();
 		const toUndo = this.changeFamily.rebaser.compose(commitsToUndo);
-		const inverse = this.changeFamily.rebaser.invert(
-			makeAnonChange(toUndo),
-			false,
-			revisionForInvert,
+		const inverse = this.changeFamily.rebaser.ensureCompatibility(
+			this.changeFamily.rebaser.invert(makeAnonChange(toUndo), false, revisionForInvert),
 		);
 		this.#transaction.branch.apply(
 			tagChange(inverse, revisionForInvert),
@@ -2039,7 +2054,6 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			view.dispose();
 		}
 		this.#events.emit("dispose");
-		this._branchHistory?.dispose();
 		this._branchHistory = undefined;
 		this.disposeLocations();
 	}
@@ -2103,7 +2117,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		const revisionForInvert = this.mintRevisionTag();
 
 		let change = tagChange(
-			this.changeFamily.rebaser.invert(commitToRevert, false, revisionForInvert),
+			this.changeFamily.rebaser.ensureCompatibility(
+				this.changeFamily.rebaser.invert(commitToRevert, false, revisionForInvert),
+			),
 			revisionForInvert,
 		);
 
@@ -2400,7 +2416,7 @@ function getSchemaChangeTelemetryMetrics(
 	return {
 		changeKind: isInverse
 			? "rollback"
-			: oldSchema.nodeSchema.size === 0
+			: schemaDataIsEmpty(oldSchema)
 				? "initialize"
 				: allowsRepoSuperset(defaultSchemaPolicy, oldSchema, newSchema)
 					? "upgrade"

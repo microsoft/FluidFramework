@@ -11,6 +11,7 @@ import {
 	type IEphemeralSummaryAccessRecord,
 	type IEphemeralSummaryAccessStore,
 	type ISummaryAccessContext,
+	type IDocumentAccessProof,
 	MalformedEphemeralSummaryAccessRecordError,
 } from "../services";
 import {
@@ -28,23 +29,36 @@ export interface IResolveSummaryAccessArgs extends IValidateSummaryDocumentArgs 
 
 function contextFromDocument(
 	document: IDocument,
-	source: ISummaryAccessContext["source"],
 	ignoreEphemeralFlag: boolean,
 ): ISummaryAccessContext {
+	const isEphemeralContainer = !ignoreEphemeralFlag && document.isEphemeralContainer === true;
 	return {
 		tenantId: document.tenantId,
 		documentId: document.documentId,
-		isEphemeralContainer: !ignoreEphemeralFlag && document.isEphemeralContainer === true,
+		isEphemeralContainer,
 		createTime: document.createTime,
 		storageName: document.storageName ?? undefined,
-		source,
+		source: "alfred",
+	};
+}
+
+function createEphemeralAccessProof(context: ISummaryAccessContext): IDocumentAccessProof {
+	return {
+		tenantId: context.tenantId,
+		documentId: context.documentId,
+		operation: "read",
+		source: "ec-lifecycle-redis",
+		containerType: "ephemeral",
+		ephemeralCreateTime: context.createTime,
+		lifecycleVersion: String(context.createTime),
+		state: "active",
 	};
 }
 
 function logAllowed(
 	args: IResolveSummaryAccessArgs,
 	documentId: string,
-	source: ISummaryAccessContext["source"],
+	source: "localEphemeral" | "alfred",
 	details: Omit<ISummaryOwnershipTelemetryDetails, "source"> = {},
 ): void {
 	logOwnershipOutcome(
@@ -58,9 +72,17 @@ function logAllowed(
 	);
 }
 
+export function resolveSummaryAccess(
+	args: IResolveSummaryAccessArgs,
+): Promise<ISummaryAccessContext>;
+export function resolveSummaryAccess(
+	args: IResolveSummaryAccessArgs,
+	localOnly: true,
+): Promise<ISummaryAccessContext | undefined>;
 export async function resolveSummaryAccess(
 	args: IResolveSummaryAccessArgs,
-): Promise<ISummaryAccessContext> {
+	localOnly = false,
+): Promise<ISummaryAccessContext | undefined> {
 	const identity = getTokenDocumentIdentity(args.tenantId, args.authorization);
 	const expiresAtFor = (createTime: number): number =>
 		createTime + args.ephemeralDocumentTTLSec * 1000;
@@ -120,7 +142,7 @@ export async function resolveSummaryAccess(
 			logAllowed(args, identity.documentId, "localEphemeral", {
 				localOutcome: "active",
 			});
-			return {
+			const context: ISummaryAccessContext = {
 				tenantId: args.tenantId,
 				documentId: identity.documentId,
 				isEphemeralContainer: true,
@@ -128,8 +150,13 @@ export async function resolveSummaryAccess(
 				storageName: undefined,
 				source: "localEphemeral",
 			};
+			context.accessProof = createEphemeralAccessProof(context);
+			return context;
 		}
 
+		if (localOnly) {
+			return undefined;
+		}
 		const fallbackDetails: Omit<ISummaryOwnershipTelemetryDetails, "source"> = {
 			localOutcome: localFailureOutcome ?? "miss",
 			fallbackReason:
@@ -142,7 +169,7 @@ export async function resolveSummaryAccess(
 		});
 		if (document.isEphemeralContainer !== true) {
 			logAllowed(args, identity.documentId, "alfred", fallbackDetails);
-			return contextFromDocument(document, "alfred", args.ignoreEphemeralFlag ?? false);
+			return contextFromDocument(document, args.ignoreEphemeralFlag ?? false);
 		}
 		if (localFailureOutcome !== undefined) {
 			throw new NetworkError(503, "Ephemeral summary access state is unavailable.");
@@ -210,14 +237,21 @@ export async function resolveSummaryAccess(
 			...fallbackDetails,
 			activationOutcome: activation,
 		});
-		return contextFromDocument(document, "alfred", args.ignoreEphemeralFlag ?? false);
+		const context = contextFromDocument(document, args.ignoreEphemeralFlag ?? false);
+		if (activation !== "writeError") {
+			context.accessProof = createEphemeralAccessProof(context);
+		}
+		return context;
 	}
 
+	if (localOnly) {
+		return undefined;
+	}
 	const document = await validateSummaryDocument({
 		...args,
 		telemetryDetails: { source: "alfred" },
 		logAllowedOutcome: false,
 	});
 	logAllowed(args, identity.documentId, "alfred");
-	return contextFromDocument(document, "alfred", args.ignoreEphemeralFlag ?? false);
+	return contextFromDocument(document, args.ignoreEphemeralFlag ?? false);
 }

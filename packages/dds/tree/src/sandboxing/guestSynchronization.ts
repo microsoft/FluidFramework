@@ -33,7 +33,7 @@ import type { GuestBranchInitialization } from "./hostSynchronization.js";
  * A failure moves synchronization to `Stopped`, leaving both checkouts available until disposal.
  * Disposal also stops synchronization before releasing the checkouts and ID space shard.
  */
-enum GuestSynchronizationState {
+const enum GuestSynchronizationState {
 	/**
 	 * Accepts new Guest edits and processes synchronization messages.
 	 */
