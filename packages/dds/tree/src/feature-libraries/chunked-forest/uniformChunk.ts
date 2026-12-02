@@ -124,7 +124,10 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 		assert(!this.isShared(), 0xe13 /* Editing requires exclusive chunk ownership */);
 		const scope = edit ?? this.acquireEditor(true);
 		scope.assertFor(this);
-		assert(scope.preserveLength, "Uniform editing cursors require stable chunk length");
+		assert(
+			scope.preserveLength,
+			0xe69 /* Uniform editing cursors require stable chunk length */,
+		);
 		return new Cursor(this, scope);
 	}
 
@@ -136,24 +139,24 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 		idCompressor?: Pick<IIdCompressor, "decompress">,
 	): void {
 		edit.assertFor(this);
-		assert(!edit.preserveLength, "Length-preserving edits cannot append nodes");
+		assert(!edit.preserveLength, 0xe6a /* Length-preserving edits cannot append nodes */);
 		assert(
 			Number.isSafeInteger(length) &&
 				length > 0 &&
 				values.length === length * this.shape.treeShape.valuesPerTopLevelNode,
-			"Invalid appended values for chunk shape",
+			0xe6b /* Invalid appended values for chunk shape */,
 		);
 		assert(
 			this.idCompressor === undefined ||
 				idCompressor === undefined ||
 				this.idCompressor === idCompressor,
-			"Incompatible chunk compressors",
+			0xe6c /* Incompatible chunk compressors */,
 		);
 		edit.mutate(() => {
 			const count = values.length;
 			for (let index = 0; index < count; index++) {
 				const value = values[index];
-				assert(value !== undefined, "Missing appended chunk value");
+				assert(value !== undefined, 0xe6d /* Missing appended chunk value */);
 				this.chunkValues.push(value);
 			}
 			this.chunkShape = this.shape.treeShape.withTopLevelLength(this.topLevelLength + length);
@@ -168,7 +171,7 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 		edit.assertFor(this);
 		assert(
 			start >= 0 && start + values.length <= this.chunkValues.length,
-			"Invalid value range",
+			0xe6e /* Invalid value range */,
 		);
 		edit.mutate(() => {
 			for (let index = 0; index < values.length; index++) {
@@ -184,7 +187,7 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 		edit.assertFor(this);
 		assert(
 			start >= 0 && start + incoming.values.length <= this.values.length,
-			"Invalid value range",
+			0xe6f /* Invalid value range */,
 		);
 		const incomingEdit = incoming.acquireEditor(true);
 		try {
@@ -540,7 +543,7 @@ class Cursor
 	}
 
 	public fork(): Cursor {
-		assert(this.edit === undefined, "Editing navigation must not be forked");
+		assert(this.edit === undefined, 0xe70 /* Editing navigation must not be forked */);
 		const cursor = new Cursor(this.chunk);
 		cursor.mode = this.mode;
 		cursor.fieldKey = this.fieldKey;
@@ -681,7 +684,7 @@ class Cursor
 	 * An owning parent's generic splice can use this to replace top-level leaves without splitting the {@link UniformChunk}.
 	 */
 	public trySplice(range: Range, content: readonly TreeChunk[]): TreeChunk[] | undefined {
-		assert(this.edit !== undefined, "An editing scope is required");
+		assert(this.edit !== undefined, 0xe71 /* An editing scope is required */);
 		this.edit.assertFor(this.chunk);
 		assert(!this.chunk.isShared(), 0xe14 /* Editing requires exclusive chunk ownership */);
 		validateChunkEditRange(range, this.getFieldLength());

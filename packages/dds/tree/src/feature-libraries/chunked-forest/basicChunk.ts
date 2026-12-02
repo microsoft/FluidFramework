@@ -101,7 +101,7 @@ export class BasicChunk extends MutableChunk implements EditableChunk, Composite
 
 	public createField(editor: ChunkEdit, key: FieldKey, chunks: readonly TreeChunk[]): void {
 		editor.assertFor(this);
-		assert(!this.fieldData.has(key), "Field already exists");
+		assert(!this.fieldData.has(key), 0xe23 /* Field already exists */);
 		const field = this.acquireField(editor, key);
 		try {
 			field.splice(0, 0, chunks);
@@ -234,9 +234,9 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	public getFieldEditor(): ChunkSequenceEditor | undefined {
-		assert(this.edit !== undefined, "An editing scope is required");
+		assert(this.edit !== undefined, 0xe24 /* An editing scope is required */);
 		this.edit.assertFor(this.chunk);
-		assert(this.mode === CursorLocationType.Fields, "Expected a field");
+		assert(this.mode === CursorLocationType.Fields, 0xe25 /* Expected a field */);
 		if (this.depth === 0) {
 			return undefined;
 		}
@@ -336,7 +336,7 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	public fork(): BasicChunkLocalCursor {
-		assert(this.edit === undefined, "Editing navigation must not be forked");
+		assert(this.edit === undefined, 0xe26 /* Editing navigation must not be forked */);
 		const cursor = new BasicChunkLocalCursor(this.chunk);
 		cursor.depth = this.depth;
 		// Navigation replaces key arrays rather than modifying them, so forks can share the enumeration snapshot.

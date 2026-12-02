@@ -61,7 +61,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 
 	public get roots(): BasicChunk {
 		const root = this.rootSequence.chunks[0];
-		assert(root instanceof BasicChunk, "Forest root must be a basic chunk");
+		assert(root instanceof BasicChunk, 0xe27 /* Forest root must be a basic chunk */);
 		return root;
 	}
 
@@ -93,7 +93,10 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 
 	public clone(schema: TreeStoredSchemaSubscription, breaker?: Breakable): ChunkedForest {
 		this.breaker.use();
-		assert(this.activeVisitor === undefined, "Cannot clone a forest with an acquired visitor");
+		assert(
+			this.activeVisitor === undefined,
+			0xe28 /* Cannot clone a forest with an acquired visitor */,
+		);
 		this.roots.referenceAdded();
 		return new ChunkedForest(
 			this.roots,

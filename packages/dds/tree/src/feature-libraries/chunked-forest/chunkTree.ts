@@ -723,7 +723,10 @@ export function groupChunks(chunks: TreeChunk[], policy: ChunkPolicy): TreeChunk
 		const chunk = next.value;
 		const nextHeight = chunk instanceof SequenceChunk ? chunk.getBalancedHeight(maximum) : 0;
 		if (nextHeight === undefined) {
-			assert(chunk instanceof SequenceChunk, "Only sequences can have unbalanced children");
+			assert(
+				chunk instanceof SequenceChunk,
+				0xe62 /* Only sequences can have unbalanced children */,
+			);
 			pending.push(chunk.takeChildren().values());
 			continue;
 		}
@@ -776,7 +779,7 @@ function wrapChunkGroups(chunks: TreeChunk[], maximum: number): TreeChunk[] {
 		output.push(new SequenceChunk(chunks.slice(start, end)));
 		start = end;
 	}
-	assert(start === chunks.length, "Groups must contain all input chunks");
+	assert(start === chunks.length, 0xe63 /* Groups must contain all input chunks */);
 	return output;
 }
 
@@ -794,7 +797,7 @@ function joinChunks(
 	if (leftHeight === rightHeight) {
 		assert(
 			left instanceof SequenceChunk && right instanceof SequenceChunk,
-			"Non-leaf roots must be sequences",
+			0xe64 /* Non-leaf roots must be sequences */,
 		);
 		const minimum = Math.ceil(maximum / 2);
 		if (
@@ -807,13 +810,13 @@ function joinChunks(
 		return wrapChunkGroups([...left.takeChildren(), ...right.takeChildren()], maximum);
 	}
 	if (leftHeight > rightHeight) {
-		assert(left instanceof SequenceChunk, "A taller root must be a sequence");
+		assert(left instanceof SequenceChunk, 0xe65 /* A taller root must be a sequence */);
 		const leftChildren = left.takeChildren();
 		const last = leftChildren.pop() ?? oob();
 		leftChildren.push(...joinChunks(last, leftHeight - 1, right, rightHeight, maximum));
 		return wrapChunkGroups(leftChildren, maximum);
 	}
-	assert(right instanceof SequenceChunk, "A taller root must be a sequence");
+	assert(right instanceof SequenceChunk, 0xe66 /* A taller root must be a sequence */);
 	const children = right.takeChildren();
 	const first = children.shift() ?? oob();
 	return wrapChunkGroups(
@@ -878,7 +881,7 @@ export function splitFieldAtIndex(
 	const chunks = field instanceof ChunkSequenceEditor ? field.chunks : field;
 	assertNonNegativeSafeInteger(nodeIndex);
 	const length = getFieldLength(chunks);
-	assert(nodeIndex <= length, "nodeIndex exceeds total node count in field");
+	assert(nodeIndex <= length, 0xe67 /* nodeIndex exceeds total node count in field */);
 	if (nodeIndex === 0) {
 		return 0;
 	}
