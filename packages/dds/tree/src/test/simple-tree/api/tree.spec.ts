@@ -347,9 +347,10 @@ describe("simple-tree tree", () => {
 			viewA.root = 4;
 
 			const c = change ?? assert.fail("change not captured");
-			assert.throws(() => {
-				viewB.applyChange(c);
-			}, /cannot apply change.*same sharedtree/i);
+			assert.throws(
+				() => viewB.applyChange(c),
+				validateUsageError(/cannot apply change.*same sharedtree/i),
+			);
 		});
 
 		it("error if malformed", () => {
