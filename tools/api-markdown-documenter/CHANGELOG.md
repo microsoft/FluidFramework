@@ -4,16 +4,15 @@
 
 ### Features
 
+#### Override links in member signatures
+
+Class and interface members now include an **Overrides** link in their signatures when they replace one unambiguous, visible base declaration.
+
 #### Inherited members in summary tables
 
 Set `includeInheritedMembers: true` to list inherited properties, events, and methods alongside declared members, with links to their original declarations.
 Class pages also list inherited static members in their static tables; interfaces and forwarding type aliases list only instance members.
 Inherited rows are disabled by default.
-
-#### Override links in member signatures
-
-Class and interface members now include an **Overrides** link in their signatures when they replace one unambiguous, visible base declaration.
-No configuration is required for these links.
 
 ## 0.24.0
 
