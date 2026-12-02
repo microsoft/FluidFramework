@@ -5,9 +5,6 @@
 ```ts
 
 // @beta
-export function enableUsageErrorDiagnostics(): void;
-
-// @beta
 export function lookupUsageError(code: string): string | undefined;
 
 // (No @packageDocumentation comment for this package)

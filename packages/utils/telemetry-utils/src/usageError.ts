@@ -7,14 +7,9 @@ import type { ITelemetryBaseProperties } from "@fluidframework/core-interfaces";
 import { skipInProduction } from "@fluidframework/core-utils/internal";
 
 import { UsageError } from "./error.js";
+import { lookupUsageError } from "./usageErrorDiagnostics.js";
 
-let lookup: ((code: string) => string | undefined) | undefined;
 let details: WeakMap<UsageError, string> | undefined;
-
-/** Install the matching diagnostic catalog for synchronous development messages. @internal */
-export function setUsageErrorLookup(resolve: typeof lookup): void {
-	lookup = resolve;
-}
 
 /**
  * Creates a usage error. Pass a telemetry-safe string literal; the assert tagger replaces it with a stable numeric code.
@@ -32,7 +27,7 @@ export function usageError(
 	let explanation = code ?? String(message);
 	skipInProduction(() => {
 		if (code !== undefined) {
-			explanation = lookup?.(code) ?? code;
+			explanation = lookupUsageError(code) ?? code;
 		}
 	});
 	const error = new UsageError(explanation, { ...props, diagnosticCode: code });
