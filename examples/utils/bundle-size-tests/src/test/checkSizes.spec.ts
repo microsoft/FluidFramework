@@ -19,4 +19,9 @@ describe("checkSizes", () => {
 		// Make sure does not contain a lot more than just the attributes.
 		assert(bundle.length < 1000);
 	});
+
+	it("SharedTree does not ship the optional usage error explanations", () => {
+		const bundle = readFileSync("./build/sharedTree.js", "utf-8");
+		assert.ok(!bundle.includes("Cannot rewind to an unrecognized revision id."));
+	});
 });
