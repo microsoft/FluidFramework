@@ -293,8 +293,6 @@ function isPlainSkip(mark: Mark): boolean {
 	return isNoopMark(mark) && mark.cellId === undefined && mark.changes === undefined;
 }
 
-// Starting at the front of one queue, which marks can I pass straight to the result,
-// and how much of the other queue’s skip does that use?
 function takeReusablePrefix(
 	source: MarkQueue,
 	skipQueue: MarkQueue,
@@ -348,7 +346,14 @@ export class ComposeQueue {
 		return this.baseMarks.isEmpty() && this.newMarks.isEmpty();
 	}
 
-	/** Takes a prefix that needs no mark composition, or leaves both queues in place. */
+	/**
+	 * Takes a prefix that can be appended unchanged and advances both queues as needed.
+	 * Returns `undefined` without consuming any marks if no prefix can be reused.
+	 *
+	 * @remarks
+	 * This interface is intended for a future changeset representation that can take and append whole ranges efficiently.
+	 * The array-backed implementation still visits each mark, so it does not improve the asymptotic cost of compose.
+	 */
 	public tryTakeReusablePrefix(): readonly Mark[] | undefined {
 		const baseMark = this.baseMarks.peek();
 		const newMark = this.newMarks.peek();

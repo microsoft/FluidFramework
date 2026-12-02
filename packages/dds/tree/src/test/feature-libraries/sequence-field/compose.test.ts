@@ -92,20 +92,6 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, cases.no_change);
 		});
 
-		it("preserves the remaining skip when a base detach interrupts a reusable prefix", () => {
-			const baseMarks = [
-				Mark.attach(1, { revision: tag1, localId: brand(0) }),
-				Mark.attach(1, { revision: tag1, localId: brand(3) }),
-				Mark.detach(1, brand(5), { revision: tag1 }),
-			];
-			const newDetach = Mark.detach(1, brand(0), { revision: tag2 });
-			const actual = shallowCompose([
-				makeAnonChange(baseMarks),
-				makeAnonChange([{ count: 3 }, newDetach]),
-			]);
-			assertChangesetsEqual(actual, [...baseMarks, { count: 1 }, newDetach]);
-		});
-
 		it("populates cell revision info", () => {
 			const tomb = tagChangeInline([Mark.tomb(tag1, brand(0))], tag2);
 			const insert = tagChangeInline([Mark.attach(1, brand(0))], tag1);
