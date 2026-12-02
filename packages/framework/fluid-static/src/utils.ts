@@ -15,7 +15,7 @@ import type {
 	NamedFluidDataStoreRegistryEntry,
 } from "@fluidframework/runtime-definitions/internal";
 import type { ISharedObjectKind } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { SharedTreeFactoryType } from "@fluidframework/tree/internal";
 
 import type { ContainerSchema, LoadableObjectKind, TreeContainerSchema } from "./types.js";
@@ -51,7 +51,7 @@ export function isDataObjectKind(
 	) {
 		// TODO: Currently nothing in the types or docs requires an actual DataObjectClass to not have a member called "getFactory" so there is a risk of this being a false positive.
 		// Refactoring the use of LoadableObjectClass such that explicit down casting is not required (for example by having a single factory API shared by both cases) could avoid problems like this.
-		throw new UsageError("Invalid LoadableObjectClass");
+		throw usageError(0xf2f /* Invalid LoadableObjectClass */);
 	}
 
 	return isDataObject;

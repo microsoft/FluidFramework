@@ -4,7 +4,7 @@
  */
 
 import { assert, fail, oob, unreachableCase } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { SchemaVersions } from "../../core/index.js";
 import { getOrCreate } from "../../util/index.js";
@@ -269,9 +269,11 @@ export class TreeViewConfiguration<
 		});
 
 		if (ambiguityErrors.length > 0) {
-			// Duplicate errors are common since when two types conflict, both orders error:
-			const deduplicated = new Set(ambiguityErrors);
-			throw new UsageError(`Ambiguous schema found:\n${[...deduplicated].join("\n")}`);
+			throw usageError(
+				0xedf /* Ambiguous schema found: {…} */,
+				// Duplicate errors are common since when two types conflict, both orders error.
+				() => `Ambiguous schema found:\n${[...new Set(ambiguityErrors)].join("\n")}`,
+			);
 		}
 	}
 }
@@ -372,7 +374,10 @@ export function checkUnion(
 
 	for (const schema of union) {
 		if (checked.has(schema)) {
-			throw new UsageError(`Duplicate schema in allowed types: ${schema.identifier}`);
+			throw usageError(
+				0xee0 /* Duplicate schema in allowed types: {…} */,
+				() => `Duplicate schema in allowed types: ${schema.identifier}`,
+			);
 		}
 		checked.add(schema);
 

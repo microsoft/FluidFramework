@@ -7,7 +7,10 @@
 
 import { strict as assert } from "node:assert";
 
-import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
+import {
+	validateUsageError,
+	validateAssertionError,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	EmptyKey,
@@ -104,7 +107,7 @@ describe("LazyField", () => {
 		assert.throws(() => field.getFieldPath());
 		assert.throws(
 			() => field.getFieldPathForEditing(),
-			/only allowed on fields with TreeStatus.InDocument status/,
+			validateUsageError(/only allowed on fields with TreeStatus.InDocument status/),
 		);
 	});
 

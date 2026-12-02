@@ -5,7 +5,7 @@
 
 import { assert } from "@fluidframework/core-utils/internal";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	extractJsonValidator,
@@ -148,8 +148,8 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 	private checkUsable(): void {
 		this.checkout.breaker.use();
 		if (this.disposed || this.checkout.disposed) {
-			throw new UsageError(
-				"Cannot use location resolution after the view has been disposed or switched branches.",
+			throw usageError(
+				0xe6a /* Cannot use location resolution after the view has been disposed or switched branches. */,
 			);
 		}
 	}
@@ -166,16 +166,18 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 		this.checkUsable();
 		const source = this.checkout.getLocationRevisionSource();
 		if (source === undefined) {
-			throw new UsageError(
-				"Location capture and resolution are only supported on the main view.",
+			throw usageError(
+				0xe6b /* Location capture and resolution are only supported on the main view. */,
 			);
 		}
 		if (!source.isAttached) {
-			throw new UsageError("Location capture and resolution require an attached SharedTree.");
+			throw usageError(
+				0xe6c /* Location capture and resolution require an attached SharedTree. */,
+			);
 		}
 		if (this.checkout.transaction.size > 0) {
-			throw new UsageError(
-				"Location capture and resolution are not supported during a transaction.",
+			throw usageError(
+				0xe6d /* Location capture and resolution are not supported during a transaction. */,
 			);
 		}
 		return source;
@@ -188,22 +190,22 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 	): CapturedTreeLocation | CapturedTreeLocation[] {
 		const source = this.getMainSource();
 		if (source.head !== this.checkout.getLocationHead()) {
-			throw new UsageError(
-				"Cannot capture locations while the main view has pending local edits.",
+			throw usageError(
+				0xe6e /* Cannot capture locations while the main view has pending local edits. */,
 			);
 		}
 		if (source.head.revision === "root") {
-			throw new UsageError(
-				"Cannot capture locations before the main view has a sequenced revision.",
+			throw usageError(
+				0xe6f /* Cannot capture locations before the main view has a sequenced revision. */,
 			);
 		}
 		const revision = this.revisionKey(source.head);
 		const captureOne = (location: TreeLocation): CapturedTreeLocation => {
 			if (!isTreeNode(location.node)) {
-				throw new UsageError("A captured location requires a SimpleTree node.");
+				throw usageError(0xe70 /* A captured location requires a SimpleTree node. */);
 			}
 			if (location.kind !== "node" && location.kind !== "sequence") {
-				throw new UsageError("Unrecognized tree location kind.");
+				throw usageError(0xe71 /* Unrecognized tree location kind. */);
 			}
 			let target = location.node;
 			let text = false;
@@ -217,14 +219,14 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 				kernel.anchorNode.anchorSet !== this.checkout.forest.anchors ||
 				kernel.getStatus() !== TreeStatus.InDocument
 			) {
-				throw new UsageError("The captured node must belong to this view's document.");
+				throw usageError(0xe72 /* The captured node must belong to this view's document. */);
 			}
 			if (
 				location.kind !== "node" &&
 				location.movePolicy !== undefined &&
 				location.movePolicy !== "follow"
 			) {
-				throw new UsageError('Only the "follow" move policy is supported.');
+				throw usageError(0xe73 /* Only the "follow" move policy is supported. */);
 			}
 			const length =
 				isArrayNodeSchema(kernel.schema) && treeNodeApi.is(target, kernel.schema)
@@ -240,8 +242,8 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 						location.affinity !== "before" &&
 						location.affinity !== "after"))
 			) {
-				throw new UsageError(
-					"A sequence location requires an array or supported text node, an in-bounds gap index, and a valid affinity if provided.",
+				throw usageError(
+					0xe74 /* A sequence location requires an array or supported text node, an in-bounds gap index, and a valid affinity if provided. */,
 				);
 			}
 			const node: CapturedNodeReference = {

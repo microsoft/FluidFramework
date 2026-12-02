@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import type {
 	SharedTreeChatModel,
 	TreeAgentChatMessage,
@@ -57,7 +57,7 @@ class LangchainChatModel implements SharedTreeChatModel {
 			tool_choice: "auto",
 		});
 		if (runnable === undefined) {
-			throw new UsageError("LLM client must support function calling or tool use.");
+			throw usageError(0xf3c /* LLM client must support function calling or tool use. */);
 		}
 
 		const responseMessage = await runnable.invoke(messages);

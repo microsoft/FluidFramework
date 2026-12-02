@@ -9,7 +9,7 @@ import type {
 	IFluidDataStoreRegistry,
 	NamedFluidDataStoreRegistryEntries,
 } from "@fluidframework/runtime-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * @internal
@@ -28,7 +28,7 @@ export class FluidDataStoreRegistry implements IFluidDataStoreRegistry {
 		this.map = new Map();
 		for (const entry of namedEntries) {
 			if (this.map.has(entry[0])) {
-				throw new UsageError("Duplicate entry names exist");
+				throw usageError(0xf73 /* Duplicate entry names exist */);
 			}
 			this.map.set(entry[0], entry[1]);
 		}

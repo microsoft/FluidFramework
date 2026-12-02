@@ -14,7 +14,7 @@ import {
 } from "@fluidframework/container-runtime/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
 import type { FluidObject } from "@fluidframework/core-interfaces";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import {
 	// eslint-disable-next-line import-x/no-deprecated
 	type RuntimeRequestHandler,
@@ -130,8 +130,8 @@ export class BaseContainerRuntimeFactory
 			props.oldestSupportedClient !== undefined &&
 			deprecatedMinVersionForCollab !== undefined
 		) {
-			throw new UsageError(
-				"Specify only one of oldestSupportedClient or minVersionForCollab (deprecated), not both.",
+			throw usageError(
+				0xf2a /* Specify only one of oldestSupportedClient or minVersionForCollab (deprecated), not both. */,
 			);
 		}
 		this.oldestSupportedClient = props.oldestSupportedClient ?? deprecatedMinVersionForCollab;

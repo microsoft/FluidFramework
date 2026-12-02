@@ -17,7 +17,7 @@ import type { IFluidSerializer } from "@fluidframework/shared-object-base/intern
 import {
 	createChildLogger,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import type { Client } from "./client.js";
@@ -319,8 +319,8 @@ export class SnapshotLoader {
 		if (chunk.attribution) {
 			const { attributionPolicy } = this.mergeTree;
 			if (attributionPolicy === undefined) {
-				throw new UsageError(
-					"Attribution policy must be provided when loading a document with attribution information.",
+				throw usageError(
+					0xe3a /* Attribution policy must be provided when loading a document with attribution information. */,
 				);
 			}
 

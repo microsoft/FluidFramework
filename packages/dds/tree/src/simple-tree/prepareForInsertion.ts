@@ -4,7 +4,7 @@
  */
 
 import { debugAssert, fail, oob } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type {
 	SchemaAndPolicy,
@@ -160,8 +160,10 @@ function validateAndPrepare(
 	const seenRoots = new Set<UnhydratedFlexTreeNode>();
 	for (const node of mapTrees) {
 		if (seenRoots.has(node)) {
-			throw new UsageError(
-				`A ${JSON.stringify(node.type)} node was provided more than once in a single insertion. A node may not be in more than one place in the tree.`,
+			throw usageError(
+				0xeb4 /* A {…} node was provided more than once in a single insertion. A node may not be in more than one place in the tree. */,
+				() =>
+					`A ${JSON.stringify(node.type)} node was provided more than once in a single insertion. A node may not be in more than one place in the tree.`,
 			);
 		}
 		seenRoots.add(node);
@@ -261,8 +263,8 @@ function walkMapTree(
 	context: FlexTreeHydratedContextMinimal,
 ): void {
 	if (root.parentField.parent.parent !== undefined) {
-		throw new UsageError(
-			"Attempted to insert a node which is already under a parent. If this is desired, remove the node from its parent before inserting it elsewhere.",
+		throw usageError(
+			0xeb5 /* Attempted to insert a node which is already under a parent. If this is desired, remove the node from its parent before inserting it elsewhere. */,
 		);
 	}
 

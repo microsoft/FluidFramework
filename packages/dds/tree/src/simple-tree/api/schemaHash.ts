@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { fail } from "@fluidframework/core-utils/internal";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
@@ -157,7 +157,7 @@ function serializeNode(schema: TreeNodeStoredSchema): JsonCompatibleReadOnly {
  */
 function canonicalize(value: JsonCompatibleReadOnly | undefined): string {
 	if (value === undefined) {
-		throw new UsageError("Canonical schema hash input cannot contain undefined.");
+		throw usageError(0xee9 /* Canonical schema hash input cannot contain undefined. */);
 	}
 	if (value === null || typeof value !== "object") {
 		return JSON.stringify(value);

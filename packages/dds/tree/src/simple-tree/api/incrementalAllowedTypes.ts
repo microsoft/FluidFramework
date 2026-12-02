@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { FieldKey } from "../../core/index.js";
 import type { IncrementalEncodingPolicy } from "../../feature-libraries/index.js";
@@ -87,8 +87,10 @@ export function incrementalEncodingPolicyForAllowedTypes(
 
 		if (isObjectNodeSchema(targetNode)) {
 			if (targetFieldKey === undefined) {
-				throw new UsageError(
-					`Field key must be provided for object or array node '${targetNodeIdentifier}'`,
+				throw usageError(
+					0xee4 /* Field key must be provided for object or array node '{…}' */,
+					() =>
+						`Field key must be provided for object or array node '${targetNodeIdentifier}'`,
 				);
 			}
 			const targetPropertyKey = targetNode.storedKeyToPropertyKey.get(
@@ -108,8 +110,10 @@ export function incrementalEncodingPolicyForAllowedTypes(
 		}
 
 		if (targetFieldKey !== undefined && !isArrayNodeSchema(targetNode)) {
-			throw new UsageError(
-				`Field key must not be provided for leaf, map or record node '${targetNodeIdentifier}'`,
+			throw usageError(
+				0xee5 /* Field key must not be provided for leaf, map or record node '{…}' */,
+				() =>
+					`Field key must not be provided for leaf, map or record node '${targetNodeIdentifier}'`,
 			);
 		}
 

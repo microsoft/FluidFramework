@@ -27,6 +27,7 @@ import {
 	LocalDeltaConnectionServer,
 	type ILocalDeltaConnectionServer,
 } from "@fluidframework/server-local-server";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	defaultTestOldestSupportedClient,
 	TestFluidObjectFactory,
@@ -308,18 +309,12 @@ describe("loadFrozenContainerFromPendingState", () => {
 			frozenEntryPoint.ITestFluidObject !== undefined,
 			"Expected frozen container entrypoint to be a valid TestFluidObject, but it was undefined",
 		);
-		try {
-			await frozenEntryPoint.ITestFluidObject.runtime.uploadBlob(
+		await assert.rejects(
+			frozenEntryPoint.ITestFluidObject.runtime.uploadBlob(
 				stringToBuffer("some random text", "utf-8"),
-			);
-			assert.fail("uploadBlob should have failed");
-		} catch (error: any) {
-			assert.strictEqual(
-				error.message,
-				"Operations are not supported on the FrozenDocumentStorageService.",
-				"Error message mismatch",
-			);
-		}
+			),
+			validateUsageError("Operations are not supported on the FrozenDocumentStorageService."),
+		);
 	});
 
 	it("trying to attach a frozen container", async () => {
@@ -348,16 +343,12 @@ describe("loadFrozenContainerFromPendingState", () => {
 			frozenEntryPoint.ITestFluidObject !== undefined,
 			"Expected frozen container entrypoint to be a valid TestFluidObject, but it was undefined",
 		);
-		try {
-			await frozenContainer.attach(urlResolver.createCreateNewRequest("test"));
-			assert.fail("attach should have failed");
-		} catch (error: any) {
-			assert.strictEqual(
-				error.message,
+		await assert.rejects(
+			frozenContainer.attach(urlResolver.createCreateNewRequest("test")),
+			validateUsageError(
 				"The Container is not in a valid state for attach [loaded] and [Attached]",
-				"Error message mismatch",
-			);
-		}
+			),
+		);
 	});
 
 	describe("readOnly: false (writable frozen container)", () => {
@@ -1286,7 +1277,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 
 			await assert.rejects(
 				async () => frozenContainer.getAbsoluteUrl(""),
-				/getAbsoluteUrl requires/,
+				validateUsageError(/getAbsoluteUrl requires/),
 				"Expected getAbsoluteUrl on an offline-loaded container to throw",
 			);
 		});
@@ -1318,7 +1309,9 @@ describe("loadFrozenContainerFromPendingState", () => {
 						codeLoader,
 						pendingLocalState: malformedPending,
 					}),
-				/pending state URL is not in a parseable form/,
+				validateUsageError(
+					/pending state URL is not in a parseable form \(fluid:\/\/example\.com\/onlyonesegment\)/,
+				),
 				"Expected offline load to reject a pending state whose URL fails tryParseCompatibleResolvedUrl",
 			);
 		});
@@ -1351,7 +1344,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 					loadFrozenContainerFromPendingState(
 						mixedProps as unknown as Parameters<typeof loadFrozenContainerFromPendingState>[0],
 					),
-				/must all be provided or all omitted/,
+				validateUsageError(/must all be provided or all omitted/),
 				"Expected mixed driver wiring to throw a usage error",
 			);
 		});

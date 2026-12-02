@@ -17,6 +17,7 @@ import type {
 	IFluidDataStoreFactory,
 } from "@fluidframework/runtime-definitions/internal";
 import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { TestFluidObjectFactory } from "@fluidframework/test-utils/internal";
 import type { ITestFluidObject } from "@fluidframework/test-utils/internal";
 
@@ -158,8 +159,7 @@ describe("Submit during stashed-op apply (end-to-end)", () => {
 				request: { url },
 				pendingLocalState,
 			}),
-			(error: Error & { message?: string }) =>
-				error.message?.includes("Local op submitted during stashed-op apply window") === true,
+			validateUsageError("Local op submitted during stashed-op apply window"),
 		);
 	});
 });

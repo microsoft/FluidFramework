@@ -80,7 +80,7 @@ import {
 	LoggingError,
 	type MonitoringContext,
 	ThresholdCounter,
-	UsageError,
+	usageError,
 	createChildMonitoringContext,
 	extractSafePropertiesFromMessage,
 	generateStack,
@@ -650,15 +650,20 @@ export abstract class FluidDataStoreContext
 		const diffInstance = maybe?.IFluidDataStoreFactory !== childFactory;
 
 		if (isUndefined || diffInstance) {
-			throw new UsageError(
-				"The provided factory instance must be synchronously available as a child of this datastore",
+			throw usageError(
+				0xf71 /* The provided factory instance must be synchronously available as a child of this datastore */,
+				undefined,
 				{ isUndefined, diffInstance },
 			);
 		}
 		if (childFactory?.createDataStore === undefined) {
-			throw new UsageError("createDataStore must exist on the provided factory", {
-				noCreateDataStore: true,
-			});
+			throw usageError(
+				0xf72 /* createDataStore must exist on the provided factory */,
+				undefined,
+				{
+					noCreateDataStore: true,
+				},
+			);
 		}
 
 		const context = this._containerRuntime.createDetachedDataStore([

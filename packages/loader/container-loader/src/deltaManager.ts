@@ -45,7 +45,7 @@ import {
 	normalizeError,
 	safeRaiseEvent,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
@@ -810,7 +810,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			return;
 		}
 		if (error !== undefined && !isFluidError(error)) {
-			throw new UsageError("Error must be a Fluid error");
+			throw usageError(0xf51 /* Error must be a Fluid error */);
 		}
 
 		this._disposed = true;

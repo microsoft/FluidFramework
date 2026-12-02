@@ -10,7 +10,10 @@ import {
 	TelemetryDataTag,
 	UsageError,
 } from "@fluidframework/telemetry-utils/internal";
-import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+import {
+	usageErrorMessageForTest,
+	validateUsageError,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha, asBeta } from "../../api.js";
 import {
@@ -1196,7 +1199,7 @@ describe("SchematizingSimpleTreeView", () => {
 			(error) => {
 				assert(error instanceof UsageError);
 				assert.equal(
-					error.message,
+					usageErrorMessageForTest(error),
 					"TreeView.root is unavailable because the view schema is incompatible with the stored schema. The stored schema can be upgraded; call TreeView.upgradeSchema() before reading or writing TreeView.root.",
 				);
 				assert.deepEqual(error.getTelemetryProperties().schemaViewIncompatibilityDetails, {
@@ -1253,7 +1256,7 @@ describe("SchematizingSimpleTreeView", () => {
 			(error) => {
 				assert(error instanceof UsageError);
 				assert.equal(
-					error.message,
+					usageErrorMessageForTest(error),
 					"TreeView.root is unavailable because the view schema is incompatible with the stored schema. The schemas cannot be upgraded automatically. Use a compatible view schema or explicitly migrate the document schema and data.",
 				);
 				assert.deepEqual(error.getTelemetryProperties().schemaViewIncompatibilityDetails, {
@@ -1449,7 +1452,7 @@ describe("SchematizingSimpleTreeView", () => {
 		const validateIncompatibleSchemaError = (error: unknown): boolean => {
 			assert(error instanceof UsageError);
 			assert.equal(
-				error.message,
+				usageErrorMessageForTest(error),
 				"TreeView.root is unavailable because the view schema is incompatible with the stored schema. The schemas cannot be upgraded automatically. Use a compatible view schema or explicitly migrate the document schema and data.",
 			);
 			assert.deepEqual(error.getTelemetryProperties().schemaViewIncompatibilityDetails, {
@@ -1811,7 +1814,7 @@ describe("SchematizingSimpleTreeView", () => {
 					(e) => {
 						return (
 							e instanceof UsageError &&
-							e.message.startsWith(
+							usageErrorMessageForTest(e).startsWith(
 								`Attempted to add a "nodeInDocument" constraint, but the node is not currently in the document`,
 							)
 						);
@@ -1889,7 +1892,7 @@ describe("SchematizingSimpleTreeView", () => {
 					(e) => {
 						return (
 							e instanceof UsageError &&
-							e.message.startsWith(
+							usageErrorMessageForTest(e).startsWith(
 								`Attempted to add a "nodeInDocument" constraint on revert, but the node is not currently in the document`,
 							)
 						);

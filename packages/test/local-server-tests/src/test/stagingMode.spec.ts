@@ -50,6 +50,7 @@ import {
 } from "@fluidframework/server-local-server";
 import type { SharedObject } from "@fluidframework/shared-object-base/internal";
 import { LoggingError, wrapError } from "@fluidframework/telemetry-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import sinon from "sinon";
 
 import {
@@ -807,7 +808,7 @@ describe("Staging Mode", () => {
 
 		await assert.rejects(
 			async () => newDataStore.trySetAlias("staged-alias"),
-			/Cannot set aliases while in staging mode/,
+			validateUsageError("Cannot set aliases while in staging mode"),
 			"Should not be able to set an alias in staging mode",
 		);
 	});

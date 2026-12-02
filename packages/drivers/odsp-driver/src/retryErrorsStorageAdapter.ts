@@ -19,7 +19,7 @@ import type {
 import {
 	LoggingError,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import { runWithRetry } from "./retryUtils.js";
@@ -54,7 +54,7 @@ export class RetryErrorsStorageAdapter implements IDocumentStorageService, IDisp
 			if (this.internalStorageService.getSnapshot !== undefined) {
 				return this.internalStorageService.getSnapshot(snapshotFetchOptions);
 			}
-			throw new UsageError("getSnapshot should exist in storage adapter in ODSP driver");
+			throw usageError(0xf24 /* getSnapshot should exist in storage adapter in ODSP driver */);
 		}, "storage_getSnapshot");
 	}
 

@@ -16,7 +16,7 @@ import {
 	type IFluidErrorBase,
 	LoggingError,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 	wrapErrorAndLog,
 } from "@fluidframework/telemetry-utils/internal";
 
@@ -332,12 +332,12 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 	): Promise<RunningSummarizer> {
 		if (this.runningSummarizer) {
 			if (this.runningSummarizer.disposed) {
-				throw new UsageError("Starting a disposed summarizer");
+				throw usageError(0xf7a /* Starting a disposed summarizer */);
 			}
 			return this.runningSummarizer;
 		}
 		if (this.starting) {
-			throw new UsageError("Attempting to start a summarizer that is already starting");
+			throw usageError(0xf7b /* Attempting to start a summarizer that is already starting */);
 		}
 		this.starting = true;
 		// Initialize values and first ack (time is not exact)
@@ -351,7 +351,7 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 		// Summarizing container ID (with clientType === "summarizer")
 		const clientId = this.runtime.clientId;
 		if (clientId === undefined) {
-			throw new UsageError("clientId should be defined if connected.");
+			throw usageError(0xf7c /* clientId should be defined if connected. */);
 		}
 
 		// Start the scheduling clock when summarization starts, preserving the catch-up counts.
@@ -401,7 +401,7 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 	public summarizeOnDemand(options: IOnDemandSummarizeOptions): ISummarizeResults {
 		try {
 			if (this._disposed || this.runningSummarizer?.disposed === true) {
-				throw new UsageError("Summarizer is already disposed.");
+				throw usageError(0xf7d /* Summarizer is already disposed. */);
 			}
 			if (
 				this.runtime.summarizerClientId !== undefined &&
@@ -410,8 +410,8 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 				// If there is an elected summarizer, and it's not this one, don't allow on-demand summary.
 				// This is to prevent the on-demand summary and heuristic-based summary from stepping on
 				// each other.
-				throw new UsageError(
-					"On-demand summary attempted while an elected summarizer is present",
+				throw usageError(
+					0xf7e /* On-demand summary attempted while an elected summarizer is present */,
 				);
 			}
 			const builder = new SummarizeResultBuilder();
@@ -478,7 +478,7 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 			this.runningSummarizer === undefined ||
 			this.runningSummarizer.disposed
 		) {
-			throw new UsageError("Summarizer is not running or already disposed.");
+			throw usageError(0xf7f /* Summarizer is not running or already disposed. */);
 		}
 		return this.runningSummarizer.enqueueSummarize(options);
 	}

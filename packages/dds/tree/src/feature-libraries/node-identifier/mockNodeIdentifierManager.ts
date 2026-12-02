@@ -6,7 +6,7 @@
 import { assert, fail } from "@fluidframework/core-utils/internal";
 import type { SessionSpaceCompressedId, StableId } from "@fluidframework/id-compressor";
 import { assertIsStableId } from "@fluidframework/id-compressor/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { brand, extractFromOpaque } from "../../util/index.js";
 
@@ -59,7 +59,7 @@ export class MockNodeIdentifierManager implements NodeIdentifierManager {
 				`a110ca7e-add1-4000-8000-${Math.round(offset).toString(16).padStart(12, "0")}`,
 			);
 		} else {
-			throw new UsageError("Local ID offset out of bounds");
+			throw usageError(0xedb /* Local ID offset out of bounds */);
 		}
 	}
 }

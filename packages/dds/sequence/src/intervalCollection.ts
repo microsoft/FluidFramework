@@ -33,7 +33,7 @@ import {
 	createLocalReconnectingPerspective,
 	SlidingPreference,
 } from "@fluidframework/merge-tree/internal";
-import { LoggingError, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { LoggingError, usageError } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
 import type {
@@ -1162,8 +1162,8 @@ export class IntervalCollection
 			!(typeof start === "number" && typeof end === "number") &&
 			!this.options.intervalStickinessEnabled
 		) {
-			throw new UsageError(
-				"attempted to set interval stickiness without enabling `intervalStickinessEnabled` feature flag",
+			throw usageError(
+				0xe3b /* attempted to set interval stickiness without enabling `intervalStickinessEnabled` feature flag */,
 			);
 		}
 	}
@@ -1308,21 +1308,21 @@ export class IntervalCollection
 
 		// Force id to be a string.
 		if (typeof id !== "string") {
-			throw new UsageError("Change API requires an ID that is a string");
+			throw usageError(0xe3c /* Change API requires an ID that is a string */);
 		}
 
 		// Ensure that both start and end are defined or both are undefined.
 		if ((start === undefined) !== (end === undefined)) {
-			throw new UsageError(
-				"Change API requires both start and end to be defined or undefined",
+			throw usageError(
+				0xe3d /* Change API requires both start and end to be defined or undefined */,
 			);
 		}
 
 		// prevent the overwriting of an interval label, it should remain unchanged
 		// once it has been inserted into the collection.
 		if (props?.[reservedRangeLabelsKey] !== undefined) {
-			throw new UsageError(
-				"The label property should not be modified once inserted to the collection",
+			throw usageError(
+				0xe3e /* The label property should not be modified once inserted to the collection */,
 			);
 		}
 

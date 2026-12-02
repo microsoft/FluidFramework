@@ -7,7 +7,7 @@ import type { IContainer } from "@fluidframework/container-definitions/internal"
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
 import type { IFluidLoadable } from "@fluidframework/core-interfaces";
 import { ServiceContainerBase } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { BaseDevtools } from "./BaseDevtools.js";
 import type { ContainerKey } from "./CommonInterfaces.js";
@@ -294,7 +294,7 @@ export class FluidDevtools implements IFluidDevtools {
 	 */
 	public static getOrThrow(): FluidDevtools {
 		if (FluidDevtools.I === undefined) {
-			throw new UsageError(accessBeforeInitializeErrorText);
+			throw usageError(0xf8d /* Devtools have not yet been initialized. */);
 		}
 		return FluidDevtools.I;
 	}
@@ -310,13 +310,17 @@ export class FluidDevtools implements IFluidDevtools {
 		props: ContainerDevtoolsProps | FluidContainerDevtoolsProps,
 	): void {
 		if (this.disposed) {
-			throw new UsageError(useAfterDisposeErrorText);
+			throw usageError(
+				0xf8e /* The devtools instance has been disposed. Further operations are invalid. */,
+			);
 		}
 
 		const { containerKey } = props;
 
 		if (this.containers.has(containerKey)) {
-			throw new UsageError(getContainerAlreadyRegisteredErrorText(containerKey));
+			throw usageError(0xf8f /* The container is already registered. */, () =>
+				getContainerAlreadyRegisteredErrorText(containerKey),
+			);
 		}
 
 		const container = props.container;
@@ -345,7 +349,9 @@ export class FluidDevtools implements IFluidDevtools {
 
 		// Check if the container runtime is already registered.
 		if (this.containers.has(containerRuntimeKey)) {
-			throw new UsageError(getContainerAlreadyRegisteredErrorText(containerRuntimeKey));
+			throw usageError(0xf90 /* The container is already registered. */, () =>
+				getContainerAlreadyRegisteredErrorText(containerRuntimeKey),
+			);
 		}
 
 		const containerRuntimeDevtools = new ContainerRuntimeDevtools({
@@ -395,7 +401,9 @@ export class FluidDevtools implements IFluidDevtools {
 
 	public closeContainerDevtools(containerKey: ContainerKey): void {
 		if (this.disposed) {
-			throw new UsageError(useAfterDisposeErrorText);
+			throw usageError(
+				0xf91 /* The devtools instance has been disposed. Further operations are invalid. */,
+			);
 		}
 
 		if (this.containers.has(containerKey)) {
@@ -413,7 +421,9 @@ export class FluidDevtools implements IFluidDevtools {
 	 */
 	public getContainerDevtools(containerKey: ContainerKey): IContainerDevtools | undefined {
 		if (this.disposed) {
-			throw new UsageError(useAfterDisposeErrorText);
+			throw usageError(
+				0xf92 /* The devtools instance has been disposed. Further operations are invalid. */,
+			);
 		}
 
 		return this.containers.get(containerKey);
@@ -424,7 +434,9 @@ export class FluidDevtools implements IFluidDevtools {
 	 */
 	public getAllContainers(): readonly BaseDevtools<DecomposedContainer>[] {
 		if (this.disposed) {
-			throw new UsageError(useAfterDisposeErrorText);
+			throw usageError(
+				0xf93 /* The devtools instance has been disposed. Further operations are invalid. */,
+			);
 		}
 
 		return [...this.containers.values()];
@@ -436,7 +448,9 @@ export class FluidDevtools implements IFluidDevtools {
 
 	public dispose(): void {
 		if (this.disposed) {
-			throw new UsageError(useAfterDisposeErrorText);
+			throw usageError(
+				0xf94 /* The devtools instance has been disposed. Further operations are invalid. */,
+			);
 		}
 
 		// Send close devtool message
@@ -478,7 +492,9 @@ export class FluidDevtools implements IFluidDevtools {
 	 */
 	private removeContainer(containerKey: ContainerKey): void {
 		if (this.disposed) {
-			throw new UsageError(useAfterDisposeErrorText);
+			throw usageError(
+				0xf95 /* The devtools instance has been disposed. Further operations are invalid. */,
+			);
 		}
 
 		const containerDevtools = this.containers.get(containerKey);

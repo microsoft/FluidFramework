@@ -26,7 +26,7 @@ import {
 	type ISignalMessage,
 	type ITokenClaims,
 } from "@fluidframework/driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
 import type { IConnectionStateChangeReason } from "./contracts.js";
@@ -166,7 +166,9 @@ class FrozenDocumentService
 }
 
 const frozenDocumentStorageServiceHandler = (): never => {
-	throw new UsageError("Operations are not supported on the FrozenDocumentStorageService.");
+	throw usageError(
+		0xf52 /* Operations are not supported on the FrozenDocumentStorageService. */,
+	);
 };
 
 /**
@@ -177,8 +179,10 @@ const frozenDocumentStorageServiceHandler = (): never => {
  * missing precondition and the API mode that satisfies it.
  */
 const frozenReadBlobOfflineHandler = async (): Promise<never> => {
-	throw new UsageError(
-		"Attempted to read a blob from a frozen-loaded container without a live storage service. " +
+	throw usageError(
+		0xf53 /* Offline blob reads require a frozen container with a full snapshot. */,
+		() =>
+			"Attempted to read a blob from a frozen-loaded container without a live storage service. " +
 			"Fully-offline frozen loads must use pending state produced by `captureFullContainerState` with the default inline blob capture mode.",
 	);
 };

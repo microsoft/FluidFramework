@@ -11,7 +11,7 @@ import {
 	type MinimumMinorSemanticVersion,
 	type SemanticVersion,
 } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import type { TSchema } from "typebox";
 import { gt } from "semver-ts";
 
@@ -72,8 +72,9 @@ function makeVersionedCodec<
 		): TDecoded => {
 			const versioned = data as Versioned; // Validated by withSchemaValidation
 			if (!supportedVersions.has(versioned.version)) {
-				throw new UsageError(
-					`Unsupported version ${versioned.version} encountered while decoding data. Supported versions for this data are: ${[...supportedVersions].join(", ")}.
+				throw usageError(
+					0xece /* Unsupported version {…} encountered while decoding data. Supported versions for this data are: {…}. The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("{…}"). */,
+					() => `Unsupported version ${versioned.version} encountered while decoding data. Supported versions for this data are: ${[...supportedVersions].join(", ")}.
 The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("${pkgVersion}").`,
 				);
 			}
@@ -137,13 +138,17 @@ export function makeDiscontinuedCodecAndSchema<
 		codec: {
 			schema: JsonCompatibleReadOnlySchema,
 			encode: (_data: TDecoded) => {
-				throw new UsageError(
-					`Cannot encode data to format ${discontinuedVersion}. The codec was discontinued in Fluid Framework client version ${discontinuedSince}.`,
+				throw usageError(
+					0xecf /* Cannot encode data to format {…}. The codec was discontinued in Fluid Framework client version {…}. */,
+					() =>
+						`Cannot encode data to format ${discontinuedVersion}. The codec was discontinued in Fluid Framework client version ${discontinuedSince}.`,
 				);
 			},
 			decode: (data: unknown) => {
-				throw new UsageError(
-					`Cannot decode data in format ${discontinuedVersion}. The codec was discontinued in Fluid Framework client version ${discontinuedSince}.`,
+				throw usageError(
+					0xed0 /* Cannot decode data in format {…}. The codec was discontinued in Fluid Framework client version {…}. */,
+					() =>
+						`Cannot decode data in format ${discontinuedVersion}. The codec was discontinued in Fluid Framework client version ${discontinuedSince}.`,
 				);
 			},
 		},
@@ -474,8 +479,9 @@ export class VersionDispatchingCodecBuilder<
 					const versioned = data as Partial<Versioned>;
 					const codec = fromFormatVersion.get(versioned.version);
 					if (codec === undefined) {
-						throw new UsageError(
-							`Unsupported version ${versioned.version} encountered while decoding ${this.name} data. Supported versions for this data are: ${versionList(applied)}.
+						throw usageError(
+							0xed1 /* Unsupported version {…} encountered while decoding {…} data. Supported versions for this data are: {…}. The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("{…}"). */,
+							() => `Unsupported version ${versioned.version} encountered while decoding ${this.name} data. Supported versions for this data are: ${versionList(applied)}.
 The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("${pkgVersion}").`,
 						);
 					}
@@ -589,18 +595,24 @@ function getWriteVersion<T extends CodecVersionBase>(
 		const selectedFormatVersion = options.writeVersionOverrides.get(name);
 		const selected = versions.find((codec) => codec.formatVersion === selectedFormatVersion);
 		if (selected === undefined) {
-			throw new UsageError(
-				`Codec "${name}" does not support requested format version ${JSON.stringify(selectedFormatVersion)}. Supported versions are: ${versionList(versions)}.`,
+			throw usageError(
+				0xed2 /* Codec "{…}" does not support requested format version {…}. Supported versions are: {…}. */,
+				() =>
+					`Codec "${name}" does not support requested format version ${JSON.stringify(selectedFormatVersion)}. Supported versions are: ${versionList(versions)}.`,
 			);
 		} else if (options.allowPossiblyIncompatibleWriteVersionOverrides !== true) {
 			const selectedMinVersionForCollab = selected.minVersionForCollab;
 			if (selectedMinVersionForCollab === undefined) {
-				throw new UsageError(
-					`Codec "${name}" does not support requested format version ${JSON.stringify(selectedFormatVersion)} because it has minVersionForCollab undefined. Use "allowPossiblyIncompatibleWriteVersionOverrides" to suppress this error if appropriate.`,
+				throw usageError(
+					0xed3 /* Codec "{…}" does not support requested format version {…} because it has minVersionForCollab undefined. Use "allowPossiblyIncompatibleWriteVersionOverrides" to suppress this error if appropriate. */,
+					() =>
+						`Codec "${name}" does not support requested format version ${JSON.stringify(selectedFormatVersion)} because it has minVersionForCollab undefined. Use "allowPossiblyIncompatibleWriteVersionOverrides" to suppress this error if appropriate.`,
 				);
 			} else if (gt(selectedMinVersionForCollab, options.minVersionForCollab)) {
-				throw new UsageError(
-					`Codec "${name}" does not support requested format version ${JSON.stringify(selectedFormatVersion)} because it is only compatible back to client version ${selectedMinVersionForCollab} and the requested oldest compatible client was ${options.minVersionForCollab}. Use "allowPossiblyIncompatibleWriteVersionOverrides" to suppress this error if appropriate.`,
+				throw usageError(
+					0xed4 /* Codec "{…}" does not support requested format version {…} because it is only compatible back to client version {…} and the requested oldest compatible client was {…}. Use "allowPossiblyIncompatibleWriteVersionOverrides" to suppress this error if appropriate. */,
+					() =>
+						`Codec "${name}" does not support requested format version ${JSON.stringify(selectedFormatVersion)} because it is only compatible back to client version ${selectedMinVersionForCollab} and the requested oldest compatible client was ${options.minVersionForCollab}. Use "allowPossiblyIncompatibleWriteVersionOverrides" to suppress this error if appropriate.`,
 				);
 			}
 		}
