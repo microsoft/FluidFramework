@@ -27,33 +27,118 @@ Notice that every run will generate its output on the console window and, also, 
 
 ## SharedTree compaction summary size
 
-[`historyCompaction.spec.ts`](./historyCompaction.spec.ts) compares full channel-summary blob bytes for equivalent uncompacted and compacted histories.
-It uses the selected Fluid service driver, a dedicated summarizer, and a load from the exact uploaded summary version.
-It does not measure retained heap memory.
-It runs two variants: no customer commit metadata, and a 256-byte ASCII note plus operation, edit-index, and row-ID fields per workload commit.
-Both variants use the same single-edit transactions and report decimal MB, captured commits, and customer metadata bytes within history.
-All original metadata records must survive compaction and the summary load.
-Compaction runs on the interactive client's second channel and, independently, on the summarizer's second channel.
-Each client's first channel remains uncompacted as its size-comparison control.
-All channels use `retainHistory: true` and share the same container collaboration context.
-Local sizes come from full channel summaries generated in memory; summarizer sizes come from the uploaded full summary.
-The local compacted blobs are also reloaded with the existing mock channel-storage fixture.
-`local.compactionMs` and `summarizer.compactionMs` time the explicit compaction calls, including internal eligibility checks.
-They exclude pair selection, test assertions, serialization, upload, reload, and collaboration waits.
-This internal prototype uses `NoCompat` and adds no public API or automatic compaction policy.
+[`historyCompaction.spec.ts`](./historyCompaction.spec.ts) measures how compaction reduces retained commit counts and encoded summary size.
+It also verifies that document content and commit metadata are preserved and that compacted summaries reload correctly.
+Each case compares an uncompacted control with compaction performed independently on an interactive local client and a dedicated summarizer.
+It reports before/after commit counts, summary MB, percentage savings, and compaction time.
+These are benchmark measurements and correctness assertions, not measurements of RAM freed or code-coverage percentages.
 
-Build the tree package and its test exports before compiling this package.
-From this package's root, run the full workload (10,000 rows, 1,000 replacements, groups of 100):
+### Test matrix
+
+The tests use one document schema with rows and an acknowledgment field, and two operation sets.
+Each test edit is authored in its own transaction.
+
+| Dimension | Values |
+| --- | --- |
+| Document profile | Small: 10 rows and 12 edits; large: 10,000 rows and 1,000 edits |
+| Operations | Replacements of row values; alternating row insertions and deletions |
+| Customer commit metadata | Absent; or a 256-byte ASCII note plus operation, edit-index, and row-ID fields per edit |
+| `retainHistory` | `true`, `500`, or `1000` |
+| Eligibility | `full`, `partial`, or `fork-protected` |
+| Compaction level | `pair`, `grouped`, or `single` |
+
+With the default sizes, performance mode runs **192 cases** across both profiles.
+Smoke mode runs **108 cases** using only the small profile.
+Each case measures both the local client and summarizer; they are not separate matrix cases.
+Blocked and standalone no-compaction cases are excluded because every case already has an uncompacted control.
+The matrix also excludes retention combinations that cannot guarantee two eligible test-edit commits after the protected suffix and up to ten acknowledgment commits are retained.
+The remaining cases assert that at least one pair is compacted.
+
+#### Eligibility: which commits can be selected
+
+| Value | Meaning |
+| --- | --- |
+| `full` | All retained test-edit commits are eligible. |
+| `partial` | Only an older prefix is eligible; a delayed collaborating client keeps newer edits protected. |
+| `fork-protected` | A fork is held at a selected commit; the benchmark compacts only history before that protected point. |
+
+For `partial` and `fork-protected`, the selected boundary is halfway through the authored test edits.
+Retention can remove older edits before compaction, reducing the eligible prefix.
+The benchmark selects eligible `[current, target]` pairs before calling `compactHistory`.
+The current basic implementation trusts that selection; it does not check collaboration or fork protection.
+Protected commits remain unchanged.
+
+#### Compaction level: how much history is combined
+
+| Value | Meaning |
+| --- | --- |
+| `pair` | Combine two adjacent eligible commits into one, removing one commit. |
+| `grouped` | Combine eligible commits in batches of 5 for the small profile or 100 for the large profile. For example, 1,000 eligible commits become 10. |
+| `single` | Maximal compaction of the selected range: combine all eligible commits into one survivor. |
+
+A **workload commit** is a commit created by a test edit, such as a replacement, insertion, or deletion.
+It is not a special SharedTree commit type.
+Initialization and acknowledgment commits are outside the selected range, and protected test edits are not compacted.
+Thus, `single` means one eligible workload survivor, not necessarily one total retained commit.
+
+For example, the supplied large-profile run with full eligibility and `retainHistory: true` produced:
+
+| Scenario | Workload commits | Total retained commits |
+| --- | ---: | ---: |
+| Uncompacted control | 1,000 | 1,002 |
+| Grouped compaction | 10 | 12 |
+| Maximal compaction | 1 | 3 |
+
+The two additional commits in this example are initialization and acknowledgment.
+Other runs can have different acknowledgment counts.
+
+### Measurements and correctness checks
+
+Compaction runs on the interactive client's second channel and independently on the summarizer's second channel.
+Each client's first channel remains uncompacted as its control, with the same content, retention setting, and collaboration context.
+Normal summarization completes retention trimming before the compaction baseline is captured, so retention removals and compaction removals are reported separately.
+
+Local sizes come from full channel summaries generated in memory.
+Summarizer sizes come from the full uploaded summary.
+The tests reload local compacted blobs through mock channel storage and load the exact uploaded summary version through the service.
+They assert expected commit counts and verify document content, metadata preservation, surviving commits, and unchanged protected history.
+
+Summary measurements count uncompressed blob payloads: total, forest, history, and other SharedTree-owned bytes.
+They include customer metadata but do not separately attribute its byte contribution.
+The runtime-added `.attributes` blob is excluded so local and uploaded summaries have the same measurement scope.
+MB is decimal: 1 MB = 1,000,000 bytes.
+These sizes exclude heap memory, transport overhead, and compression.
+
+The returned metrics include `before.commits`, `after.commits`, `before.workloadCommits`, and `after.workloadCommits`.
+Local-client versions of these metrics have a `local.` prefix; summarizer versions are unprefixed.
+The console prints the counts and a final comparison table with an eligibility and compaction-level legend.
+
+`local.compactionMs` and `summarizer.compactionMs` time only composition and history updates.
+They exclude pair selection, measurement, test assertions, serialization, upload, reload, and collaboration waits.
+Passing a test verifies its correctness assertions; it does not enforce a minimum savings percentage or a performance threshold.
+This internal prototype uses `NoCompat` and adds no application-facing API or automatic compaction policy.
+
+### Running and saving results
+
+Build the tree package and its test exports before compiling the end-to-end tests.
+From the `packages/test/test-end-to-end-tests` directory:
 
 ```bash
 pnpm run build:test:esm
-FLUID_TEST_PERF_MODE=1 \
-MOCHA_SPEC=lib/test/benchmark/historyCompaction.spec.js \
-pnpm exec mocha --driver=local --compatKind=None \
---reporter @fluid-tools/benchmark/dist/mocha/Reporter.js
+pnpm run test:benchmark:local --grep "SharedTree history compaction"
 ```
 
-Use `--driver=t9s` with a running Tinylicious server, or a configured `--driver=odsp` / `--driver=r11s` endpoint.
-Omit `FLUID_TEST_PERF_MODE=1` for the small correctness workload.
-Add `--grep 'metadata=none'` or `--grep 'metadata=256-byte-note'` to select just one variant.
-See [history-compaction-findings.md](./history-compaction-findings.md) for the compaction methodology, Tinylicious's role, and measured results.
+The script enables performance mode, which includes both small and large profiles.
+`FLUID_TEST_COMPACTION_ROW_COUNT` and `FLUID_TEST_COMPACTION_EDIT_COUNT` override the large profile in performance mode, or the sole profile in smoke mode.
+Unset these variables to use the defaults.
+To distinguish retention limits of 500 and 1000, use enough edits to exceed those limits; the small profile does not do so.
+
+To display output while saving the tables, measurements, and errors:
+
+```bash
+set -o pipefail
+pnpm run test:benchmark:local --grep "SharedTree history compaction" \
+  2>&1 | tee history-compaction.log
+```
+
+The local script also configures a JSON report at `benchmarkLocalOutput.json`.

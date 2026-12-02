@@ -55,6 +55,7 @@ import { BranchCommitEnricher } from "./branchCommitEnricher.js";
 import type { ChangeEnricher } from "./changeEnricher.js";
 import { DefaultResubmitMachine } from "./defaultResubmitMachine.js";
 import { EditManager, minimumPossibleSequenceNumber } from "./editManager.js";
+import type { CompactionPairs } from "./compactionTypes.js";
 import { makeEditManagerCodecBuilder } from "./editManagerCodecs.js";
 import type { EditManagerFormatVersion, SeqNumber } from "./editManagerFormatCommons.js";
 import { EditManagerSummarizer } from "./editManagerSummarizer.js";
@@ -290,13 +291,16 @@ export class SharedTreeCore<
 	}
 
 	/**
-	 * Combines an explicitly selected pair of adjacent retained commits.
-	 * @remarks
-	 * Does not validate reader compatibility or update checkout state.
-	 * No application option or automatic summary hook invokes this method.
+	 * Applies caller-validated commit pairs directly, in order.
+	 * The caller is responsible for adjacency and eligibility; no batch preflight is performed.
+	 * Earlier pairs remain applied if a later composition throws.
+	 * @param pairs - Eligible `[current, target]` pairs; the target survives.
+	 * @returns True after all pairs are applied, including an empty array.
+	 * @throws If composition fails.
 	 */
-	public compactHistory(current: GraphCommit<TChange>, target: GraphCommit<TChange>): void {
-		this.editManager.compactHistory(current, target);
+	@throwIfBroken
+	public compactHistory(pairs: CompactionPairs<TChange>): boolean {
+		return this.editManager.compactHistory(pairs);
 	}
 
 	protected async loadInternal(

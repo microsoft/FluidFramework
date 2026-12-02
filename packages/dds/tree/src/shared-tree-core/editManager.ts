@@ -28,6 +28,7 @@ import {
 	tagChange,
 } from "../core/index.js";
 import { type Mutable, brand, getOrCreate, mapIterable } from "../util/index.js";
+import type { CompactionPairs } from "./compactionTypes.js";
 
 import {
 	SharedTreeBranch,
@@ -470,36 +471,6 @@ export class EditManager<
 		this.trimmer.emit("ancestryTrimmed", trimmedRevisions);
 	}
 
-	/**
-	 * Combines an explicitly selected adjacent pair of retained main-trunk commits into the newer commit.
-	 * Preserves the newer commit's identity and combines metadata in commit order.
-	 * @remarks
-	 * Both commits must be sequenced, at or below the minimum sequence number, and before registered fork bases.
-	 * Invalid pairs are rejected before mutation. Composition errors propagate to the caller.
-	 * Does not rebase peers, update checkout state, or invalidate cached history data.
-	 */
-	public compactHistory(
-		current: GraphCommit<TChangeset>,
-		target: GraphCommit<TChangeset>,
-	): void {
-		const mainBranch = this.getSharedBranch("main");
-		const commits = this.getTrunkCommits("main");
-		if (!commits.includes(current) || !commits.includes(target)) {
-			throw new UsageError("Both commits must be retained main-trunk commits");
-		}
-		if (target.parent !== current) {
-			throw new UsageError("Commits must be adjacent and ordered from older to newer");
-		}
-		const bound = minSequenceId(
-			this.getUpperTrimmingBoundForMinimumSequenceNumber(),
-			this.getUpperTrimmingBoundForLocalForks(),
-		);
-		if (sequenceIdComparator(mainBranch.getCommitSequenceId(target.revision), bound) > 0) {
-			throw new UsageError("Commits are still required by collaboration or a registered fork");
-		}
-		mainBranch.combineTrunkCommits(current, target);
-	}
-
 	public isEmpty(): boolean {
 		for (const branch of this.sharedBranches.values()) {
 			if (!branch.isEmpty(this.trunkBase)) {
@@ -508,6 +479,28 @@ export class EditManager<
 		}
 
 		return this.minimumSequenceNumber === minimumPossibleSequenceNumber;
+	}
+
+	/**
+	 * Applies caller-validated pairs directly, in order, without batch preparation or eligibility checks.
+	 * The caller must ensure every pair is adjacent in retained main-trunk history when applied
+	 * and is not required by collaboration, forks, or saved branch bases.
+	 * Pending edits and deferred trimming must be resolved by the caller.
+	 * Earlier pairs remain applied if a later composition throws.
+	 * @param pairs - Eligible `[current, target]` pairs; the target survives with the current commit absorbed.
+	 * @returns True after all pairs are applied, including an empty array.
+	 * @throws If composition fails.
+	 */
+	public compactHistory(pairs: CompactionPairs<TChangeset>): boolean {
+		const mainBranch = this.getSharedBranch("main");
+		for (const [, target] of pairs) {
+			mainBranch.combineTrunkCommits(
+				target as GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
+			);
+			// Count each successful pair even if a later composition throws.
+			this.trimState.trimmedCommitCount++;
+		}
+		return true;
 	}
 
 	public getSummaryData(): SummaryData<TChangeset> {
@@ -1094,46 +1087,35 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	}
 
 	/**
-	 * Replaces an adjacent trunk pair with its composition in `target`, removing `current` from the graph and indexes.
+	 * Combines `target` with its parent, removing the parent from the graph and indexes.
 	 * Keeps the target's object, revision, and sequence ID.
 	 * Metadata is combined in commit order.
 	 * @remarks
 	 * Does not invalidate cached rollback data or notify checkouts.
 	 */
 	public combineTrunkCommits(
-		current: GraphCommit<TChangeset>,
-		target: GraphCommit<TChangeset>,
+		target: GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
 	): void {
-		assert(target.parent === current, "Only adjacent commits can be composed");
-		assert(current.parent !== undefined, "The trunk base cannot be composed away");
-		const currentSequencingMetadata = this.commitMetadata.get(current.revision);
+		const parent = target.parent;
+		assert(parent.parent !== undefined, "The trunk base cannot be composed away");
+		const parentSequencingMetadata = this.commitMetadata.get(parent.revision);
 		assert(
-			currentSequencingMetadata !== undefined,
+			parentSequencingMetadata !== undefined,
 			"Only sequenced trunk commits can be composed",
 		);
 
 		const composed = target as Mutable<GraphCommit<TChangeset>>;
-		composed.change = this.composeTrunkChanges(current, target);
-		composed.customMetadata = composeCustomMetadata(
-			current.customMetadata,
-			target.customMetadata,
-		);
-		composed.parent = current.parent;
-		this.sequenceIdToCommit.delete(currentSequencingMetadata.sequenceId);
-		this.commitMetadata.delete(current.revision);
-	}
-
-	/**
-	 * Composes two tagged changes without mutating their commits or branch indexes.
-	 */
-	private composeTrunkChanges(
-		current: GraphCommit<TChangeset>,
-		target: GraphCommit<TChangeset>,
-	): TChangeset {
-		return this.changeFamily.rebaser.compose([
-			tagChange(current.change, current.revision),
+		composed.change = this.changeFamily.rebaser.compose([
+			tagChange(parent.change, parent.revision),
 			tagChange(target.change, target.revision),
 		]);
+		composed.customMetadata = composeCustomMetadata(
+			parent.customMetadata,
+			target.customMetadata,
+		);
+		composed.parent = parent.parent;
+		this.sequenceIdToCommit.delete(parentSequencingMetadata.sequenceId);
+		this.commitMetadata.delete(parent.revision);
 	}
 
 	public getLocalCommits(): readonly GraphCommit<TChangeset>[] {

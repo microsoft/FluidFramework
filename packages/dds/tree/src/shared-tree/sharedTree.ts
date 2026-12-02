@@ -70,6 +70,7 @@ import {
 	SharedTreeCore,
 	EditManagerFormatVersion,
 	makeEditManagerCodecBuilder,
+	type CompactionPairs,
 } from "../shared-tree-core/index.js";
 import {
 	type ImplicitFieldSchema,
@@ -373,6 +374,35 @@ export class SharedTreeKernel
 
 	public exportSimpleSchema(): SimpleTreeSchema {
 		return exportSimpleSchema(this.storedSchema);
+	}
+
+	/**
+	 * Combines each caller-selected current commit into its target commit.
+	 * @remarks
+	 * The caller chooses every pair; this execution call does not select commits.
+	 * In each `[current, target]` pair, current must immediately precede target in the remaining history.
+	 * The target keeps its identity; the current commit is no longer a separate history entry.
+	 * Pairs are processed in order, so a surviving commit can be used by a later pair.
+	 * The caller must ensure all pairs are eligible and no pending edits or deferred trimming remain.
+	 * This method does not check collaboration, fork, or saved branch-base protection.
+	 * Each pair is composed and applied immediately; earlier pairs remain applied if a later composition throws.
+	 * This call does not generate or upload a summary.
+	 * An empty array (`[]`) changes nothing, but still checks checkout lifecycle constraints.
+	 *
+	 * @param pairs - Caller-validated `[current, target]` pairs containing eligible retained main-trunk commits.
+	 * @returns True after all pairs are applied.
+	 * @throws For disallowed checkout lifecycle states or composition failures.
+	 * @example
+	 * ```typescript
+	 * // The caller selects A, B, and C from retained history, oldest first.
+	 * // base <- A <- B <- C becomes base <- C[combined A+B+C].
+	 * const applied = tree.kernel.compactHistory([[A, B], [B, C]]);
+	 * ```
+	 */
+	@throwIfBroken
+	public override compactHistory(pairs: CompactionPairs<SharedTreeChange>): boolean {
+		this.checkout.checkHistoryCompactionAllowed();
+		return super.compactHistory(pairs);
 	}
 
 	@throwIfBroken

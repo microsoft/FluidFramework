@@ -5,7 +5,9 @@
 
 import { strict as assert } from "node:assert";
 
+import { SummaryType, type ISummaryTree } from "@fluidframework/driver-definitions";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
+import { calculateStats } from "@fluidframework/runtime-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
 import { asAlpha } from "../../api.js";
@@ -23,6 +25,7 @@ import { createTreeCheckout } from "../../shared-tree/index.js";
 import { TreeViewConfiguration } from "../../simple-tree/index.js";
 import { configuredSharedTree } from "../../treeFactory.js";
 import { Breakable, type JsonCompatibleReadOnlyObject } from "../../util/index.js";
+import { measureSharedTreeSummary } from "../summaryMeasurement.js";
 import {
 	createTestUndoRedoStacks,
 	StringArray,
@@ -108,22 +111,22 @@ function setupTree(
 function setupDeletedHistory() {
 	const fixture = setupTree(6);
 	fixture.author((root) => root.removeAt(0));
-	const current = fixture.sequence();
+	const parent = fixture.sequence();
 	fixture.author((root) => root.removeAt(0));
 	const target = fixture.sequence();
 	fixture.advancePast(target);
 	assert.equal(fixture.tree.kernel.checkout.getRemovedRoots().length, 2);
-	return { ...fixture, current, target };
+	return { ...fixture, parent, target };
 }
 
 function setupInsertedHistory(minVersionForCollab: OldestSupportedClientVersion = "3.14.0") {
 	const fixture = setupTree(true, minVersionForCollab);
 	fixture.author((root) => root.insertAtEnd("x"));
-	const current = fixture.sequence();
+	const parent = fixture.sequence();
 	fixture.author((root) => root.insertAtEnd("y"));
 	const target = fixture.sequence();
 	fixture.advancePast(target);
-	return { ...fixture, current, target };
+	return { ...fixture, parent, target };
 }
 
 function createReplayView(fixture: ReturnType<typeof setupTree>) {
@@ -146,7 +149,7 @@ function createReplayView(fixture: ReturnType<typeof setupTree>) {
 type Fixture = ReturnType<typeof setupTree>;
 type Commit = ReturnType<Fixture["sequence"]>;
 
-function replay(view: ReturnType<typeof createReplayView>, commit: Commit): void {
+function replayCommit(view: ReturnType<typeof createReplayView>, commit: Commit): void {
 	view.checkout.mainBranch.apply(
 		tagChange(commit.change, commit.revision),
 		CommitKind.Default,
@@ -154,7 +157,7 @@ function replay(view: ReturnType<typeof createReplayView>, commit: Commit): void
 	);
 }
 
-function snapshot(fixture: Fixture) {
+function captureHistoryState(fixture: Fixture) {
 	const commits = [];
 	for (
 		let commit: Commit | undefined = fixture.tree.kernel.checkout.getLocationHead();
@@ -171,30 +174,258 @@ function snapshot(fixture: Fixture) {
 	return { commits };
 }
 
-describe("compactHistory", () => {
+describe("SharedTree history compaction", () => {
 	// A <-- B <-- ... <-- HEAD becomes A+B <-- ... <-- HEAD.
 	// Initialization is omitted; HEAD marks the newest commit, not an additional commit.
 	// Tests explicitly select A/B before adding collaboration-advancing edits.
 	// A+B keeps B's revision and both original metadata trees.
 	// Skipped cases describe deferred fixes, not guarantees of this draft.
 
-	describe("When a pair can compact", () => {
-		it("rejects a pair inside the collaboration window", () => {
-			// Setup: A inserts x, B inserts y. The peer has not sent an acknowledgment.
-			// A <-- B <-- HEAD must stay unchanged.
-			const fixture = setupTree();
-			fixture.author((root) => root.insertAtEnd("x"));
-			const a = fixture.sequence();
-			fixture.author((root) => root.insertAtEnd("y"));
-			const b = fixture.sequence();
-			assert(fixture.provider.minimumSequenceNumber < fixture.provider.sequenceNumber);
-			const before = snapshot(fixture);
-
-			// Act / Verify
-			assert.throws(() => fixture.tree.kernel.compactHistory(a, b), /still required/);
-			assert.deepEqual(snapshot(fixture), before);
+	describe("caller-selected compaction pairs", () => {
+		// Example: Make serialization throw, then compact A/B successfully without invoking that serializer.
+		it("compacts without serializing history", () => {
+			// Setup
+			const fixture = setupInsertedHistory();
+			const { serializer } = fixture.tree.kernel;
+			const stringify = serializer.stringify;
+			const tree = fixture.tree.kernel;
+			const before = captureHistoryState(fixture).commits.length;
+			serializer.stringify = () => {
+				throw new Error("Compaction must not serialize history");
+			};
+			try {
+				// Act / Verify
+				assert.deepEqual(
+					tree.compactHistory([[fixture.parent, fixture.target] as const]),
+					true,
+				);
+			} finally {
+				serializer.stringify = stringify;
+			}
+			// Verify
+			assert.equal(captureHistoryState(fixture).commits.length, before - 1);
 		});
 
+		// Example: A/B becomes AB, then composing AB/C throws; AB stays applied and C stays unchanged.
+		it("retains completed pairs when a later composition fails", () => {
+			// Setup
+			const fixture = setupTree();
+			const commits: Commit[] = [];
+			for (let index = 0; index < 3; index++) {
+				fixture.author((root) => root.insertAtEnd(`${index}`));
+				commits.push(fixture.sequence());
+			}
+			fixture.advancePast(commits[2]);
+			const pairs = [[commits[0], commits[1]] as const, [commits[1], commits[2]] as const];
+			const before = captureHistoryState(fixture);
+			const historyLength = fixture.view.branchHistory.length;
+			const lastChange = commits[2].change;
+			const rebaser = fixture.tree.kernel.getLocalBranch().changeFamily.rebaser;
+			const compose = rebaser.compose;
+			let calls = 0;
+			rebaser.compose = (...args) => {
+				if (++calls === 2) {
+					throw new Error("Later composition failed");
+				}
+				return compose.apply(rebaser, args);
+			};
+			try {
+				// Act / Verify
+				assert.throws(
+					() => fixture.tree.kernel.compactHistory(pairs),
+					/Later composition failed/,
+				);
+			} finally {
+				rebaser.compose = compose;
+			}
+			// Verify
+			const after = captureHistoryState(fixture);
+			assert.equal(calls, 2);
+			assert.equal(after.commits.length, before.commits.length - 1);
+			assert.equal(fixture.view.branchHistory.length, historyLength - 1);
+			assert(!after.commits.some(({ commit }) => commit === commits[0]));
+			assert.equal(
+				commits[1].parent,
+				before.commits.find(({ commit }) => commit === commits[0])?.parent,
+			);
+			assert.equal(commits[2].parent, commits[1]);
+			assert.equal(commits[2].change, lastChange);
+		});
+
+		// Example: an otherwise eligible A/B pair cannot be accessed inside transaction T.
+		it(`compactHistory rejects access inside an active transaction`, () => {
+			// Setup
+			const fixture = setupInsertedHistory();
+			const tree = fixture.tree.kernel;
+			const pairs = [[fixture.parent, fixture.target] as const];
+			const before = captureHistoryState(fixture);
+			fixture.view.runTransaction(() => {
+				// Act / Verify
+				assert.throws(() => tree.compactHistory(pairs), UsageError);
+			});
+			assert.deepEqual(captureHistoryState(fixture), before);
+			assert.equal(tree.compactHistory(pairs), true);
+		});
+
+		// Example: dispose the only view of A/B; the owning SharedTree remains live.
+		it(`compactHistory remains available after the TreeView is disposed`, () => {
+			// Setup
+			const fixture = setupInsertedHistory();
+			const tree = fixture.tree.kernel;
+			const pairs = [[fixture.parent, fixture.target] as const];
+			const content = [...fixture.view.root];
+			const before = captureHistoryState(fixture).commits.length;
+			fixture.view.dispose();
+
+			// Act
+			const result = tree.compactHistory(pairs);
+			// Verify
+			assert.equal(result, true);
+			assert.equal(captureHistoryState(fixture).commits.length, before - 1);
+			const view = fixture.tree.viewWith(config);
+			try {
+				assert.deepEqual([...view.root], content);
+			} finally {
+				view.dispose();
+			}
+		});
+	});
+
+	describe("measureSharedTreeSummary", () => {
+		for (const suppliedStats of [false, true]) {
+			// Example: forest U+00E9 = 2 bytes, history [1,2,3] = 3, schema "{}" = 2, root "meta" = 4.
+			it(`attributes all 11 blob bytes from a ${suppliedStats ? "summary with statistics" : "raw summary tree"}`, () => {
+				// Setup
+				const summary: ISummaryTree = {
+					type: SummaryType.Tree,
+					tree: {
+						attributes: { type: SummaryType.Blob, content: "meta" },
+						indexes: {
+							type: SummaryType.Tree,
+							tree: {
+								Forest: {
+									type: SummaryType.Tree,
+									tree: { data: { type: SummaryType.Blob, content: "\u00E9" } },
+								},
+								EditManager: {
+									type: SummaryType.Tree,
+									tree: {
+										data: { type: SummaryType.Blob, content: new Uint8Array([1, 2, 3]) },
+									},
+								},
+								Schema: {
+									type: SummaryType.Tree,
+									tree: { data: { type: SummaryType.Blob, content: "{}" } },
+								},
+							},
+						},
+					},
+				};
+				const expected = { totalBytes: 11, forestBytes: 2, historyBytes: 3 };
+				const original = structuredClone(summary);
+				// Act
+				const measured = measureSharedTreeSummary(
+					suppliedStats ? { summary, stats: calculateStats(summary) } : summary,
+				);
+				// Verify
+				assert.deepEqual(measured, expected);
+				assert.deepEqual(summary, original);
+			});
+
+			// Example: uploading adds .attributes, but those runtime bytes are outside SharedTree's scope.
+			it(`excludes runtime .attributes from a ${suppliedStats ? "summary with statistics" : "raw summary tree"}`, async () => {
+				// Setup
+				const { tree } = setupTree();
+				const local = await tree.summarize(true);
+				const expected = measureSharedTreeSummary(local);
+				const uploaded: ISummaryTree = {
+					...local.summary,
+					tree: {
+						...local.summary.tree,
+						".attributes": {
+							type: SummaryType.Blob,
+							content: JSON.stringify(tree.attributes),
+						},
+					},
+				};
+				assert(calculateStats(uploaded).totalBlobSize > local.stats.totalBlobSize);
+				// Act
+				const measured = measureSharedTreeSummary(
+					suppliedStats ? { summary: uploaded, stats: calculateStats(uploaded) } : uploaded,
+				);
+				// Verify
+				assert.deepEqual(measured, expected);
+			});
+		}
+
+		for (const item of [
+			{ type: SummaryType.Handle, handleType: SummaryType.Tree, handle: "/prior/history" },
+			{ type: SummaryType.Attachment, id: "external-blob" },
+		] as const) {
+			for (const suppliedStats of [false, true]) {
+				// Example: a nested /prior/history handle or external-blob attachment has no measurable payload.
+				it(`rejects a nested ${item.type === SummaryType.Handle ? "handle" : "attachment"} with suppliedStats=${suppliedStats}`, async () => {
+					// Setup
+					const { tree, view } = setupTree();
+					const full = await tree.summarize(true);
+					const summary: ISummaryTree = {
+						...full.summary,
+						tree: {
+							...full.summary.tree,
+							nested: { type: SummaryType.Tree, tree: { item } },
+						},
+					};
+					// Act / Verify
+					assert.throws(
+						() => measureSharedTreeSummary(suppliedStats ? { ...full, summary } : summary),
+						UsageError,
+					);
+					assert.equal(measureSharedTreeSummary(full).totalBytes, full.stats.totalBlobSize);
+					assert.doesNotThrow(() => view.root.insertAtEnd("still usable"));
+				});
+			}
+		}
+		for (const missing of ["indexes", "Forest", "EditManager"] as const) {
+			// Example: indexes/Forest without indexes/EditManager is not a full SharedTree snapshot.
+			it(`rejects a summary missing the ${missing} component`, async () => {
+				// Setup
+				const { tree } = setupTree();
+				const full = await tree.summarize(true);
+				const summary = structuredClone(full.summary);
+				if (missing === "indexes") {
+					delete summary.tree.indexes;
+				} else {
+					const indexes = summary.tree.indexes;
+					assert(indexes.type === SummaryType.Tree);
+					if (missing === "Forest") {
+						delete indexes.tree.Forest;
+					} else {
+						delete indexes.tree.EditManager;
+					}
+				}
+				// Act / Verify
+				assert.throws(() => measureSharedTreeSummary(summary), UsageError);
+				assert.equal(measureSharedTreeSummary(full).totalBytes, full.stats.totalBlobSize);
+			});
+		}
+
+		// Example: summary S predates pending insert P; measuring S must neither count nor flush P.
+		it("measures an old snapshot without consulting pending local edits", async () => {
+			// Setup
+			const fixture = setupInsertedHistory();
+			const summary = await fixture.tree.summarize(true);
+			const expected = measureSharedTreeSummary(summary);
+			fixture.author((root) => root.insertAtEnd("pending local edit"));
+			const before = captureHistoryState(fixture);
+			// Act
+			const measured = measureSharedTreeSummary(summary);
+			// Verify
+			assert.deepEqual(measured, expected);
+			assert.deepEqual(captureHistoryState(fixture), before);
+		});
+	});
+
+	describe("When a pair can compact", () => {
 		it("compacts a pair after the collaboration window advances", () => {
 			// Setup: A inserts x, B inserts y. Later C/D acknowledge A/B.
 			// A <-- B <-- C <-- D <-- HEAD becomes A+B <-- C <-- D <-- HEAD.
@@ -209,43 +440,11 @@ describe("compactHistory", () => {
 			const before = [...fixture.view.root];
 
 			// Act
-			fixture.tree.kernel.compactHistory(a, b);
+			fixture.tree.kernel.compactHistory([[a, b]]);
 
 			// Verify
 			assert.equal(b.parent, parent);
 			assert.deepEqual([...fixture.view.root], before);
-		});
-
-		it("rejects an unsequenced commit", () => {
-			// Setup: A is sequenced; B inserts y locally but has not been sequenced.
-			const fixture = setupTree();
-			fixture.author((root) => root.insertAtEnd("x"));
-			const a = fixture.sequence();
-			const b = fixture.author((root) => root.insertAtEnd("y"));
-			const before = snapshot(fixture);
-
-			// Act / Verify
-			assert.throws(() => fixture.tree.kernel.compactHistory(a, b), /retained main-trunk/);
-			assert.deepEqual(snapshot(fixture), before);
-		});
-
-		it("rejects a pair containing a fork base", () => {
-			// Setup: a fork points to B. A/B remain protected even after C/D advance collaboration.
-			const fixture = setupTree();
-			fixture.author((root) => root.insertAtEnd("x"));
-			const a = fixture.sequence();
-			fixture.author((root) => root.insertAtEnd("y"));
-			const b = fixture.sequence();
-			const fork = fixture.view.fork();
-			fixture.advancePast(b);
-			const before = snapshot(fixture);
-			try {
-				// Act / Verify
-				assert.throws(() => fixture.tree.kernel.compactHistory(a, b), /still required/);
-				assert.deepEqual(snapshot(fixture), before);
-			} finally {
-				fork.dispose();
-			}
 		});
 
 		it("compacts a pair after its fork is disposed", () => {
@@ -262,33 +461,11 @@ describe("compactHistory", () => {
 			const content = [...fixture.view.root];
 
 			// Act
-			fixture.tree.kernel.compactHistory(a, b);
+			fixture.tree.kernel.compactHistory([[a, b]]);
 
 			// Verify
 			assert.equal(b.parent, parent);
 			assert.deepEqual([...fixture.view.root], content);
-		});
-
-		it("rejects a pair with a saved undo", () => {
-			// Setup: save A's undo after inserting x, then let B insert y.
-			// A's undo owns a fork, so A/B stay protected after collaboration advances.
-			const fixture = setupTree();
-			const stacks = createTestUndoRedoStacks(fixture.tree.kernel.checkout.events);
-			fixture.author((root) => root.insertAtEnd("x"));
-			const a = fixture.sequence();
-			const undo = stacks.undoStack.pop() ?? assert.fail("Expected A's undo");
-			stacks.unsubscribe();
-			fixture.author((root) => root.insertAtEnd("y"));
-			const b = fixture.sequence();
-			fixture.advancePast(b);
-			const before = snapshot(fixture);
-			try {
-				// Act / Verify
-				assert.throws(() => fixture.tree.kernel.compactHistory(a, b), /still required/);
-				assert.deepEqual(snapshot(fixture), before);
-			} finally {
-				undo.dispose();
-			}
 		});
 	});
 
@@ -372,7 +549,8 @@ describe("compactHistory", () => {
 			},
 		];
 		for (const pair of pairs) {
-			it(pair.name, () => {
+			// Example: each pair's data above spells out the initial, intermediate and expected arrays.
+			it(`replays ${pair.name} as one commit with identical content`, () => {
 				// Setup: the example above defines A's and B's effects on [a,b,c].
 				// A <-- B <-- C <-- D <-- HEAD; C/D only advance collaboration.
 				const fixture = setupTree();
@@ -383,14 +561,14 @@ describe("compactHistory", () => {
 					const a = fixture.sequence();
 					fixture.author(pair.second);
 					const b = fixture.sequence();
-					replay(separate, a);
-					replay(separate, b);
+					replayCommit(separate, a);
+					replayCommit(separate, b);
 					assert.deepEqual([...separate.root], pair.expected, pair.example);
 					fixture.advancePast(b);
 
 					// Act: replace A/B with A+B, then apply that one commit to the initial tree.
-					fixture.tree.kernel.compactHistory(a, b);
-					replay(combined, b);
+					fixture.tree.kernel.compactHistory([[a, b]]);
+					replayCommit(combined, b);
 
 					// Verify
 					assert.deepEqual([...combined.root], pair.expected, pair.example);
@@ -401,7 +579,7 @@ describe("compactHistory", () => {
 			});
 		}
 
-		it("combined commit + next op", () => {
+		it("replays a previously combined insert/move plus its later deletion as one no-op", () => {
 			// Setup: A inserts x, B moves x to the front, C deletes x.
 			// [a,b,c] -> [a,b,c,x] -> [x,a,b,c] -> [a,b,c].
 			// First compact A/B: A+B <-- C <-- ... <-- HEAD.
@@ -415,11 +593,11 @@ describe("compactHistory", () => {
 				fixture.author((root) => root.removeAt(0));
 				const c = fixture.sequence();
 				fixture.advancePast(c);
-				fixture.tree.kernel.compactHistory(a, b);
+				fixture.tree.kernel.compactHistory([[a, b]]);
 
 				// Act: compact A+B with C, then replay A+B+C on the initial tree.
-				fixture.tree.kernel.compactHistory(b, c);
-				replay(combined, c);
+				fixture.tree.kernel.compactHistory([[b, c]]);
+				replayCommit(combined, c);
 
 				// Verify
 				assert.deepEqual([...combined.root], ["a", "b", "c"]);
@@ -431,7 +609,7 @@ describe("compactHistory", () => {
 
 	describe("Compacting undo/redo history", () => {
 		for (const deletion of [false, true]) {
-			it(deletion ? "delete + undo" : "insert + undo", () => {
+			it(`replays ${deletion ? "delete" : "insert"} followed by its undo as one no-op`, () => {
 				// Setup: A inserts x (or deletes a), B undoes A.
 				// [a,b,c] -> [a,b,c,x] (or [b,c]) -> [a,b,c].
 				// A <-- B <-- C <-- D <-- HEAD becomes A+B <-- C <-- D <-- HEAD.
@@ -450,8 +628,8 @@ describe("compactHistory", () => {
 					fixture.advancePast(b);
 
 					// Act
-					fixture.tree.kernel.compactHistory(a, b);
-					replay(combined, b);
+					fixture.tree.kernel.compactHistory([[a, b]]);
+					replayCommit(combined, b);
 
 					// Verify: A+B has no net effect, including when undo restores deleted data.
 					assert.deepEqual([...combined.root], ["a", "b", "c"]);
@@ -462,7 +640,7 @@ describe("compactHistory", () => {
 			});
 		}
 
-		it("undo + redo", () => {
+		it("replays an undo/redo pair without changing the already inserted content", () => {
 			// Setup: A inserts x, B undoes A, C redoes A.
 			// A <-- B <-- C <-- ... <-- HEAD becomes A <-- B+C <-- ... <-- HEAD.
 			// B+C applied after A must keep [a,b,c,x].
@@ -483,8 +661,8 @@ describe("compactHistory", () => {
 				fixture.advancePast(c);
 
 				// Act
-				fixture.tree.kernel.compactHistory(b, c);
-				replay(combined, c);
+				fixture.tree.kernel.compactHistory([[b, c]]);
+				replayCommit(combined, c);
 
 				// Verify
 				assert.deepEqual([...combined.root], ["a", "b", "c", "x"]);
@@ -496,77 +674,99 @@ describe("compactHistory", () => {
 	});
 
 	describe("Using history after compaction", () => {
-		it("compaction safety: preserves active undo and redo while combining older history", () => {
-			const fixture = setupInsertedHistory();
-			const checkout = fixture.tree.kernel.checkout;
-			const stacks = createTestUndoRedoStacks(checkout.events);
-			const forks: ReturnType<typeof checkout.mainBranch.fork>[] = [];
-			const unsubscribeFork = checkout.mainBranch.events.on("fork", (fork) => {
-				forks.push(fork);
-			});
-			try {
-				fixture.view.root.removeAt(0);
-				unsubscribeFork();
-				const protectedCommit = fixture.sequence();
-				const undo = stacks.undoStack.at(-1) ?? assert.fail("Expected the deletion's undo");
-				const retainedFork = forks[0] ?? assert.fail("Expected the revertible's fork");
-				assert.equal(retainedFork.getHead().revision, protectedCommit.revision);
-				let forkDisposed = false;
-				retainedFork.events.on("dispose", () => {
-					forkDisposed = true;
-				});
-				const protectedParent = protectedCommit.parent;
-				const protectedChange = protectedCommit.change;
+		for (const action of ["retain undo", "undo deletion", "redo deletion"] as const) {
+			// Example: compact inserts x/y before deletion D(a); D's undo restores a and its redo removes a.
+			it(
+				action === "retain undo"
+					? "preserves a saved undo and its fork when compacting an older pair"
+					: action === "undo deletion"
+						? "restores a deleted value with its saved undo after older history is compacted"
+						: "reapplies a deletion with redo after older history is compacted",
+				() => {
+					// Setup
+					const fixture = setupInsertedHistory();
+					const checkout = fixture.tree.kernel.checkout;
+					const stacks = createTestUndoRedoStacks(checkout.events);
+					const forks: ReturnType<typeof checkout.mainBranch.fork>[] = [];
+					const unsubscribeFork = checkout.mainBranch.events.on("fork", (fork) => {
+						forks.push(fork);
+					});
+					try {
+						fixture.view.root.removeAt(0);
+						unsubscribeFork();
+						const protectedCommit = fixture.sequence();
+						const undo =
+							stacks.undoStack.at(-1) ?? assert.fail("Expected the deletion's undo");
+						const retainedFork = forks[0] ?? assert.fail("Expected the revertible's fork");
+						assert.equal(retainedFork.getHead().revision, protectedCommit.revision);
+						let forkDisposed = false;
+						retainedFork.events.on("dispose", () => {
+							forkDisposed = true;
+						});
+						const protectedParent = protectedCommit.parent;
+						const protectedChange = protectedCommit.change;
 
-				fixture.author((root) => root.insertAtEnd("z"));
-				fixture.sequence();
-				fixture.advancePast(protectedCommit);
-				const content = [...fixture.view.root];
-				const parent = fixture.current.parent;
-				const sequenceNumber = fixture.provider.sequenceNumber;
-				assert.equal(undo.status, RevertibleStatus.Valid);
-				assert.equal(forkDisposed, false);
+						fixture.author((root) => root.insertAtEnd("z"));
+						fixture.sequence();
+						fixture.advancePast(protectedCommit);
+						const content = [...fixture.view.root];
+						const grandparent = fixture.parent.parent;
+						const sequenceNumber = fixture.provider.sequenceNumber;
+						assert.equal(undo.status, RevertibleStatus.Valid);
+						assert.equal(forkDisposed, false);
 
-				// Only the older pair is combined; the active undo's fork remains retained.
-				fixture.tree.kernel.compactHistory(fixture.current, fixture.target);
+						if (action !== "retain undo") {
+							fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
+						}
+						if (action === "redo deletion") {
+							undo.revert();
+							fixture.sequence();
+						}
 
-				assert.equal(fixture.target.parent, parent);
-				assert.equal(protectedCommit.parent, protectedParent);
-				assert.equal(protectedCommit.change, protectedChange);
-				assert(snapshot(fixture).commits.some(({ commit }) => commit === protectedCommit));
-				assert.equal(retainedFork.getHead().revision, protectedCommit.revision);
-				assert.equal(forkDisposed, false);
-				assert.equal(undo.status, RevertibleStatus.Valid);
-				assert.deepEqual([...fixture.view.root], content);
-				assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
-				assert.equal(fixture.provider.peekNextMessage(), undefined);
+						// Act
+						if (action === "retain undo") {
+							fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
+						} else if (action === "undo deletion") {
+							undo.revert();
+							fixture.sequence();
+						} else {
+							const redo = stacks.redoStack.at(-1) ?? assert.fail("Expected the undo's redo");
+							redo.revert();
+							fixture.sequence();
+						}
 
-				undo.revert();
-				fixture.sequence();
-				assert.equal(forkDisposed, true);
-				const restored = ["a", ...content];
-				assert.deepEqual([...fixture.view.root], restored);
-				assert.deepEqual([...fixture.other.root], restored);
+						// Verify
+						const expected = action === "undo deletion" ? ["a", ...content] : content;
+						assert.deepEqual([...fixture.view.root], expected);
+						assert.deepEqual([...fixture.other.root], expected);
+						assert.equal(fixture.target.parent, grandparent);
+						assert.equal(protectedCommit.parent, protectedParent);
+						assert.equal(protectedCommit.change, protectedChange);
+						assert(
+							captureHistoryState(fixture).commits.some(
+								({ commit }) => commit === protectedCommit,
+							),
+						);
+						assert.equal(forkDisposed, action !== "retain undo");
+						if (action === "retain undo") {
+							assert.equal(retainedFork.getHead().revision, protectedCommit.revision);
+							assert.equal(undo.status, RevertibleStatus.Valid);
+							assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
+							assert.equal(fixture.provider.peekNextMessage(), undefined);
+						}
+					} finally {
+						unsubscribeFork();
+						stacks.unsubscribe();
+						fixture.view.dispose();
+						fixture.other.dispose();
+					}
+				},
+			);
+		}
 
-				const redo = stacks.redoStack.at(-1) ?? assert.fail("Expected the undo's redo");
-				assert.equal(redo.status, RevertibleStatus.Valid);
-				redo.revert();
-				fixture.sequence();
-				assert.deepEqual([...fixture.view.root], content);
-				assert.deepEqual([...fixture.other.root], content);
-				assert.equal(fixture.target.parent, parent);
-				assert.equal(protectedCommit.parent, protectedParent);
-				assert.equal(protectedCommit.change, protectedChange);
-				assert(snapshot(fixture).commits.some(({ commit }) => commit === protectedCommit));
-			} finally {
-				unsubscribeFork();
-				stacks.unsubscribe();
-				fixture.view.dispose();
-				fixture.other.dispose();
-			}
-		});
-
+		// Example: Client 2 compacts inserts x/y; client 1 retains A and sends an undo that removes only x.
 		it("receives an undo from a client whose history was not compacted", () => {
+			// Setup
 			const fixture = setupTree();
 			const stacks = createTestUndoRedoStacks(fixture.tree.kernel.checkout.events);
 			fixture.author((root) => root.insertAtEnd("x"));
@@ -582,25 +782,27 @@ describe("compactHistory", () => {
 				assert.equal(peerB.parent, peerA);
 				fixture.advancePast(b);
 				const before = [...fixture.view.root];
-				const uncompactedHistory = snapshot(fixture);
+				const uncompactedHistory = captureHistoryState(fixture);
 				const sequenceNumber = fixture.provider.sequenceNumber;
 				assert.equal(undo.status, RevertibleStatus.Valid);
 
 				// The peer has no local undo fork, so it can combine the same sequenced edits.
-				fixture.peer.kernel.compactHistory(peerA, peerB);
+				fixture.peer.kernel.compactHistory([[peerA, peerB]]);
 
 				assert.equal(peerB.parent, peerA.parent);
 				assert.deepEqual([...fixture.other.root], before);
-				assert.deepEqual(snapshot(fixture), uncompactedHistory);
+				assert.deepEqual(captureHistoryState(fixture), uncompactedHistory);
 				assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
 				assert.equal(fixture.provider.peekNextMessage(), undefined);
 				assert.equal(undo.status, RevertibleStatus.Valid);
 
 				// The author uses its original commit to submit a new undo edit to the peer.
+				// Act
 				undo.revert();
 				assert(fixture.provider.peekNextMessage() !== undefined);
 				fixture.provider.synchronizeMessages();
 
+				// Verify
 				const expected = before.filter((value) => value !== "x");
 				assert.deepEqual([...fixture.view.root], expected);
 				assert.deepEqual([...fixture.other.root], expected);
@@ -616,41 +818,53 @@ describe("compactHistory", () => {
 			}
 		});
 
-		it("sequences, undo, and redo a later op", () => {
-			const fixture = setupInsertedHistory();
-			fixture.tree.kernel.compactHistory(fixture.current, fixture.target);
-			const before = [...fixture.view.root];
-			const head = fixture.tree.kernel.checkout.getLocationHead();
-			const stacks = createTestUndoRedoStacks(fixture.tree.kernel.checkout.events);
-			try {
-				fixture.author((root) => root.insertAtEnd("z"));
-				const e = fixture.sequence();
-				assert.equal(e.parent, head);
-				assert.deepEqual([...fixture.view.root], [...before, "z"]);
-				assert.deepEqual([...fixture.other.root], [...before, "z"]);
+		for (const action of ["sequence", "undo", "redo"] as const) {
+			// Example: compact x/y, then append z; undo removes only z and redo restores only z.
+			it(`${action === "sequence" ? "sequences" : action === "undo" ? "undoes" : "redoes"} a later insertion without changing the earlier compacted history`, () => {
+				// Setup
+				const fixture = setupInsertedHistory();
+				fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
+				const before = [...fixture.view.root];
+				const head = fixture.tree.kernel.checkout.getLocationHead();
+				const stacks = createTestUndoRedoStacks(fixture.tree.kernel.checkout.events);
+				try {
+					fixture.author((root) => root.insertAtEnd("z"));
+					if (action !== "sequence") {
+						fixture.sequence();
+					}
+					if (action === "redo") {
+						const undo = stacks.undoStack.pop() ?? assert.fail("Expected insertion undo");
+						undo.revert();
+						fixture.sequence();
+					}
+					// Act
+					if (action === "undo") {
+						const undo = stacks.undoStack.pop() ?? assert.fail("Expected insertion undo");
+						undo.revert();
+					} else if (action === "redo") {
+						const redo = stacks.redoStack.pop() ?? assert.fail("Expected insertion redo");
+						redo.revert();
+					}
+					fixture.sequence();
+					// Verify
+					const expected = action === "undo" ? before : [...before, "z"];
+					assert.deepEqual([...fixture.view.root], expected);
+					assert.deepEqual([...fixture.other.root], expected);
+					if (action === "sequence") {
+						assert.equal(fixture.tree.kernel.getTrunkHead().parent, head);
+					}
+				} finally {
+					stacks.unsubscribe();
+				}
+			});
+		}
 
-				const undo = stacks.undoStack.pop() ?? assert.fail("Expected E's undo");
-				undo.revert();
-				fixture.sequence();
-				assert.deepEqual([...fixture.view.root], before);
-				assert.deepEqual([...fixture.other.root], before);
-
-				const redo = stacks.redoStack.pop() ?? assert.fail("Expected redo");
-				redo.revert();
-				fixture.sequence();
-				assert.deepEqual([...fixture.view.root], [...before, "z"]);
-				assert.deepEqual([...fixture.other.root], [...before, "z"]);
-			} finally {
-				stacks.unsubscribe();
-			}
-		});
-
-		it("aborts a later transaction", () => {
+		it("aborting a later transaction preserves the sequenced compacted history", () => {
 			// Setup: A+B contains inserts x/y. T temporarily appends z.
 			const fixture = setupInsertedHistory();
-			fixture.tree.kernel.compactHistory(fixture.current, fixture.target);
+			fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
 			const checkout = fixture.tree.kernel.checkout;
-			const before = snapshot(fixture);
+			const before = captureHistoryState(fixture);
 			const content = [...fixture.view.root];
 			checkout.transaction.start();
 			fixture.view.root.insertAtEnd("z");
@@ -660,12 +874,12 @@ describe("compactHistory", () => {
 			fixture.provider.synchronizeMessages();
 
 			// Verify: T leaves no retained commit or content change.
-			assert.deepEqual(snapshot(fixture), before);
+			assert.deepEqual(captureHistoryState(fixture), before);
 			assert.deepEqual([...fixture.view.root], content);
 			assert.deepEqual([...fixture.other.root], content);
 		});
 
-		it("inverts the combined commit", () => {
+		it("inverts both operations in a composed insert/delete commit", () => {
 			// Setup: A inserts x, B deletes a; A+B changes [a,b,c] to [b,c,x].
 			// Its inverse must remove x AND restore a, not merely undo B.
 			const fixture = setupTree();
@@ -677,8 +891,8 @@ describe("compactHistory", () => {
 				fixture.author((root) => root.removeAt(0));
 				const b = fixture.sequence();
 				// Control: undoing B then A separately restores the initial content.
-				replay(separate, a);
-				replay(separate, b);
+				replayCommit(separate, a);
+				replayCommit(separate, b);
 				for (const commit of [b, a]) {
 					const inverseRevision = fixture.provider
 						.getCompressor(fixture.tree)
@@ -696,8 +910,8 @@ describe("compactHistory", () => {
 				}
 				assert.deepEqual([...separate.root], ["a", "b", "c"]);
 				fixture.advancePast(b);
-				fixture.tree.kernel.compactHistory(a, b);
-				replay(combined, b);
+				fixture.tree.kernel.compactHistory([[a, b]]);
+				replayCommit(combined, b);
 				assert.deepEqual([...combined.root], ["b", "c", "x"]);
 				const revision = fixture.provider.getCompressor(fixture.tree).generateCompressedId();
 
@@ -764,48 +978,82 @@ describe("compactHistory", () => {
 				revision: string,
 				method: "rewindTo" | "revertTo",
 			): string[] {
-				const head = fixture.tree.kernel.getTrunkHead();
 				if (method === "rewindTo") {
-					// Rewind switches a private fork's history, not the shared branch.
-					const before = [...fixture.view.root];
-					const sequenceNumber = fixture.provider.sequenceNumber;
 					const fork = fixture.view.fork();
 					fork.rewindTo(revision);
 					const rewoundContent = [...fork.root];
-					assert.equal(fork.branchHistory.getHead()?.revision, revision);
-					assert.deepEqual([...fixture.view.root], before);
-					assert.deepEqual([...fixture.other.root], before);
-					assert.equal(fixture.tree.kernel.getTrunkHead(), head);
-					assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
-					assert.equal(fixture.provider.peekNextMessage(), undefined);
 					// Dispose only after success so broken-checkout cleanup cannot mask a restore error.
 					fork.dispose();
 					return rewoundContent;
 				}
 
-				// Revert restores content by appending and sequencing a new edit.
 				fixture.view.revertTo(revision);
-				assert(fixture.provider.peekNextMessage() !== undefined);
 				fixture.provider.synchronizeMessages();
-				const newHead = fixture.tree.kernel.getTrunkHead();
-				assert.equal(newHead.parent, head);
-				assert.notEqual(newHead.revision, head.revision);
-				assert(newHead.revision !== "root");
-				assert.notEqual(
-					fixture.provider.getCompressor(fixture.tree).decompress(newHead.revision),
-					revision,
-				);
-				const revertedContent = [...fixture.view.root];
-				assert.deepEqual([...fixture.other.root], revertedContent);
-				return revertedContent;
+				return [...fixture.view.root];
 			}
 
 			for (const pair of ["insert+insert", "delete+delete"] as const) {
+				// Example: A <-- BC <-- D; rewinding a fork to C must not move either shared client.
+				it(`${pair}: rewind to the compacted survivor changes only the private fork`, () => {
+					// Setup
+					const { fixture, b, c, targets } = setupHistory(pair);
+					fixture.tree.kernel.compactHistory([[b, c]]);
+					const content = [...fixture.view.root];
+					const head = fixture.tree.kernel.getTrunkHead();
+					const sequenceNumber = fixture.provider.sequenceNumber;
+					const fork = fixture.view.fork();
+					try {
+						// Act
+						fork.rewindTo(targets.C.revision);
+						// Verify
+						assert.equal(fork.branchHistory.getHead()?.revision, targets.C.revision);
+						assert.deepEqual([...fixture.view.root], content);
+						assert.deepEqual([...fixture.other.root], content);
+						assert.equal(fixture.tree.kernel.getTrunkHead(), head);
+						assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
+						assert.equal(fixture.provider.peekNextMessage(), undefined);
+					} finally {
+						fork.dispose();
+					}
+				});
+
+				// Example: A <-- BC <-- D; reverting to C appends a new commit R after the current head.
+				it(`${pair}: revert to the compacted survivor appends and sequences a new revision`, () => {
+					// Setup
+					const { fixture, b, c, targets } = setupHistory(pair);
+					fixture.tree.kernel.compactHistory([[b, c]]);
+					const head = fixture.tree.kernel.getTrunkHead();
+					// Act
+					fixture.view.revertTo(targets.C.revision);
+					const queued = fixture.provider.peekNextMessage();
+					fixture.provider.synchronizeMessages();
+					// Verify
+					assert(queued !== undefined);
+					const newHead = fixture.tree.kernel.getTrunkHead();
+					assert.equal(newHead.parent, head);
+					assert.notEqual(newHead.revision, head.revision);
+					assert(newHead.revision !== "root");
+					assert.notEqual(
+						fixture.provider.getCompressor(fixture.tree).decompress(newHead.revision),
+						targets.C.revision,
+					);
+					assert.deepEqual([...fixture.other.root], [...fixture.view.root]);
+				});
+
 				for (const method of ["rewindTo", "revertTo"] as const) {
 					for (const target of ["A", "C"] as const) {
-						// Rollback inversion of combined revisions currently asserts 0xdad.
+						/**
+						 * Selects the restore-equivalence cases that the prototype currently supports.
+						 * @remarks
+						 * Both rewindTo(A) cases are skipped: crossing the composed B/C change invokes
+						 * rollback inversion, whose single-revision requirement asserts 0xdad.
+						 * A is still retained, so this is not an unavailable-target failure.
+						 * Re-enable when multi-revision rollback matches the uncompacted control.
+						 */
 						const test = method === "rewindTo" && target === "A" ? it.skip : it;
+						// Example: A <-- B <-- C <-- D becomes A <-- BC <-- D; restore A or C's content.
 						test(`${pair}: ${method} to ${target} matches uncompacted history`, () => {
+							// Setup: establish an uncompacted control before testing the composed history.
 							const baseline = setupHistory(pair);
 							const compacted = setupHistory(pair);
 							try {
@@ -826,24 +1074,26 @@ describe("compactHistory", () => {
 									"Uncompacted restore must succeed first",
 								);
 
-								compacted.fixture.tree.kernel.compactHistory(compacted.b, compacted.c);
+								compacted.fixture.tree.kernel.compactHistory([[compacted.b, compacted.c]]);
 								assert.equal(compacted.c.parent, compacted.a);
 								assert.equal(compacted.d.parent, compacted.c);
 								assert.equal(baseline.c.parent, baseline.b);
 								for (const point of Object.values(compacted.targets)) {
 									assert(
-										snapshot(compacted.fixture).commits.some(
+										captureHistoryState(compacted.fixture).commits.some(
 											({ commit }) => commit === point.commit,
 										),
 										"Both restore targets must remain retained after compaction",
 									);
 								}
 
+								// Act
 								const compactedResult = restore(
 									compacted.fixture,
 									compacted.targets[target].revision,
 									method,
 								);
+								// Verify
 								assert.deepEqual(compactedResult, baselineResult);
 								assert.deepEqual(compactedResult, expected);
 							} finally {
@@ -861,11 +1111,11 @@ describe("compactHistory", () => {
 		it("rejects rewind to an absorbed revision", () => {
 			// Setup: A inserts x, B inserts y. A disappears from A+B's ancestry.
 			const fixture = setupInsertedHistory();
-			assert(fixture.current.revision !== "root");
+			assert(fixture.parent.revision !== "root");
 			const absorbed = fixture.provider
 				.getCompressor(fixture.tree)
-				.decompress(fixture.current.revision);
-			fixture.tree.kernel.compactHistory(fixture.current, fixture.target);
+				.decompress(fixture.parent.revision);
+			fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
 			const fork = fixture.view.fork();
 			const before = [...fork.root];
 			try {
@@ -877,127 +1127,130 @@ describe("compactHistory", () => {
 			}
 		});
 
-		it.skip("insert + insert: rejects a previously saved restore callback", () => {
+		/**
+		 * Verifies that a restore callback cannot use history rewritten after it was obtained.
+		 * @remarks
+		 * Skipped: compaction does not invalidate the callback's captured history.
+		 * Invoking it reaches internal assertion 0x7ce rather than throwing the expected UsageError.
+		 * Re-enable when history invalidation rejects stale callbacks before they apply changes.
+		 */
+		it.skip("rejects a restore callback captured before its history was compacted", () => {
 			// Setup: A inserts x, B inserts y. Save a callback that restores the initial [a,b,c].
-			const { tree, view, current, target } = setupInsertedHistory();
+			const { tree, view, parent, target } = setupInsertedHistory();
 			let initial = view.branchHistory.getHead();
 			while (initial?.getParent() !== undefined) {
 				initial = initial.getParent();
 			}
 			const revert = initial?.revertTo ?? assert.fail("Expected a retained restore callback");
 			const content = [...view.root];
+			tree.kernel.compactHistory([[parent, target]]);
 
-			// Act
-			tree.kernel.compactHistory(current, target);
-
-			// Verify: the saved callback must not use history invalidated by compaction.
+			// Act / Verify: invoking the saved callback must reject the rewritten history.
 			assert.throws(() => revert(), UsageError);
 			assert.deepEqual([...view.root], content);
 		});
 	});
 
-	describe("Compacting annotated history", () => {
-		it("preserves conflicting metadata with newer values taking precedence", () => {
-			const fixture = setupTree();
-			fixture.author((root) => root.insertAtEnd("x"), { group: "a" });
-			const a = fixture.sequence();
-			fixture.author((root) => root.insertAtEnd("y"), { group: "b" });
-			const b = fixture.sequence();
-			const older = a.customMetadata;
-			const newer = b.customMetadata;
-			fixture.advancePast(b);
+	describe("Compacting withMetadata history", () => {
+		for (const check of [
+			"preserves both original metadata trees",
+			"gives target metadata precedence over parent metadata",
+		]) {
+			// Example: A has {group:"a"}, B has {group:"b"}; AB retains both trees and flattens to group:"b".
+			it(check, () => {
+				// Setup
+				const fixture = setupTree();
+				fixture.author((root) => root.insertAtEnd("x"), { group: "a" });
+				const a = fixture.sequence();
+				fixture.author((root) => root.insertAtEnd("y"), { group: "b" });
+				const b = fixture.sequence();
+				const older = a.customMetadata;
+				const newer = b.customMetadata;
+				fixture.advancePast(b);
 
-			fixture.tree.kernel.compactHistory(a, b);
-
-			assert.deepEqual(flattenCustomMetadata(b.customMetadata), { group: "b" });
-			assert.deepEqual(b.customMetadata, {
-				metadata: undefined,
-				children: [older, newer],
+				// Act
+				fixture.tree.kernel.compactHistory([[a, b]]);
+				// Verify
+				if (check === "preserves both original metadata trees") {
+					assert.deepEqual(b.customMetadata, {
+						metadata: undefined,
+						children: [older, newer],
+					});
+				} else {
+					assert.deepEqual(flattenCustomMetadata(b.customMetadata), { group: "b" });
+				}
 			});
-		});
+		}
 	});
 
 	describe("Known lifecycle failures", () => {
-		// Skipped: the kernel's breaking-method wrapper invalidates the tree on UsageError.
-		it.skip("keeps the tree usable after rejecting a pair", () => {
-			// Setup: A inserts x, B inserts y; neither is old enough to compact.
-			const fixture = setupTree();
-			fixture.author((root) => root.insertAtEnd("x"));
-			const a = fixture.sequence();
-			fixture.author((root) => root.insertAtEnd("y"));
-			const b = fixture.sequence();
-			const content = [...fixture.view.root];
-
-			// Act
-			assert.throws(() => fixture.tree.kernel.compactHistory(a, b), /still required/);
-
-			// Verify: a rejected request should leave the document readable and editable.
-			assert.deepEqual([...fixture.view.root], content);
-			fixture.author((root) => root.insertAtEnd("z"));
-			fixture.sequence();
-			assert.deepEqual([...fixture.view.root], [...content, "z"]);
-		});
-
-		it.skip("delete + delete: frees deleted data after trimming", () => {
+		/**
+		 * Verifies that trimming composed deletion history releases its detached content.
+		 * @remarks
+		 * Skipped: compaction does not update checkout cleanup bookkeeping for the absorbed revision.
+		 * The detached root containing "a" remains after the history is trimmed.
+		 * Re-enable when cleanup tracks all detached roots owned by the composed history.
+		 */
+		it.skip("releases both deleted roots when composed deletions leave the retention window", () => {
 			// Setup: A deletes a, B deletes b: [a,b,c] -> [b,c] -> [c].
 			// Retain six commits; later ops will move A+B beyond that limit.
-			const { tree, peer, advanceCollaboration, current, target } = setupDeletedHistory();
+			const { tree, peer, advanceCollaboration, parent, target } = setupDeletedHistory();
 
 			// Act
-			tree.kernel.compactHistory(current, target);
+			tree.kernel.compactHistory([[parent, target]]);
 			advanceCollaboration(10);
 
 			// Verify: trimming A+B must collect both deleted roots.
-			assert.deepEqual(tree.kernel.checkout.getRemovedRoots(), []);
 			assert.deepEqual(peer.kernel.checkout.getRemovedRoots(), []);
+			assert.deepEqual(tree.kernel.checkout.getRemovedRoots(), []);
 		});
 
-		it.skip("delete + delete: frees deleted data after aborting a later transaction", () => {
+		/**
+		 * Verifies detached-content cleanup after compaction during a later transaction.
+		 * @remarks
+		 * Skipped: aborting the later transaction and trimming history still leave the detached root
+		 * containing "a"; cleanup bookkeeping does not follow the absorbed deletion.
+		 * The unified kernel entry point now rejects active transactions before reaching this historical failure.
+		 * Re-enable when compaction and transaction rollback preserve cleanup ownership together.
+		 */
+		it.skip("releases composed deletion roots after aborting a transaction active during compaction", () => {
 			// Setup: A deletes a, B deletes b; T appends "transaction edit".
 			// A <-- B <-- ... <-- T <-- HEAD becomes A+B <-- ... <-- T <-- HEAD.
 			// Aborting T must not restore cleanup ownership to the removed A commit.
-			const { tree, peer, view, advanceCollaboration, current, target } =
-				setupDeletedHistory();
+			const { tree, peer, view, advanceCollaboration, parent, target } = setupDeletedHistory();
 			const checkout = tree.kernel.checkout;
 			checkout.transaction.start();
 			view.root.insertAtEnd("transaction edit");
 
-			// Act
-			tree.kernel.compactHistory(current, target);
+			tree.kernel.compactHistory([[parent, target]]);
 			checkout.transaction.abort();
+			// Act: move the compacted deletions outside the retention window.
 			advanceCollaboration(10);
 
-			// Verify: neither T's insertion nor A/B's deleted roots remain.
-			assert(![...view.root].includes("transaction edit"));
-			assert.deepEqual(checkout.getRemovedRoots(), []);
+			// Verify: collect detached roots just as on the uncompacted peer.
 			assert.deepEqual(peer.kernel.checkout.getRemovedRoots(), []);
+			assert.deepEqual(checkout.getRemovedRoots(), []);
 		});
 	});
 
 	describe("Summary compatibility", () => {
-		it("insert + insert: can summarize the combined commit", async () => {
-			// Setup: A inserts x, B inserts y. The unmodified history can be summarized.
-			// A+B keeps B's graph revision but contains both original revision namespaces.
-			const { tree, current, target } = setupInsertedHistory();
-			await tree.summarize();
-
-			// Act
-			tree.kernel.compactHistory(current, target);
-
-			// Verify
-			await assert.doesNotReject(tree.summarize());
-		});
-
-		it.skip("insert + insert: rejects clients too old for combined history", () => {
+		/**
+		 * Verifies rejection before mutation when the configured readers cannot support combined history.
+		 * @remarks
+		 * Skipped: the compaction entry point has no reader-compatibility gate, so the expected UsageError
+		 * is not thrown for this older format configuration.
+		 * Re-enable after adding a supported-version check that leaves the tree usable on rejection.
+		 */
+		it.skip("rejects compaction before mutation when readers use v2.117", () => {
 			// Setup: A inserts x, B inserts y; collaboration permits a v2.117 reader.
 			// A <-- B <-- ... <-- HEAD must remain unchanged after rejection.
-			const { tree, view, provider, current, target } = setupInsertedHistory(
+			const { tree, view, provider, parent, target } = setupInsertedHistory(
 				FluidClientVersion.v2_117,
 			);
 			const before = view.branchHistory.length;
 
 			// Act / Verify
-			assert.throws(() => tree.kernel.compactHistory(current, target), UsageError);
+			assert.throws(() => tree.kernel.compactHistory([[parent, target]]), UsageError);
 
 			assert.equal(view.branchHistory.length, before);
 			assert.doesNotThrow(() => view.root.insertAtEnd("still usable"));

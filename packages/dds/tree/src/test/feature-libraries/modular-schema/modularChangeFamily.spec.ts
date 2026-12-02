@@ -1343,6 +1343,10 @@ describe("ModularChangeFamily", () => {
 
 				for (const isSummary of [false, true]) {
 					it(`preserves composed revisions with a context tag (isSummary=${isSummary})`, () => {
+						// Example: composing edits tagged tag1 and tag2 then encoding with context tag2
+						// must preserve both revisions, not replace the list with only tag2.
+
+						// Setup
 						const change = family.compose([
 							tagChangeInline(rootChange1a, tag1),
 							tagChangeInline(rootChange2, tag2),
@@ -1352,8 +1356,12 @@ describe("ModularChangeFamily", () => {
 							revision: tag2,
 							isSummary,
 						};
+
+						// Act
 						const encoded = jsonCodec.encode(change, taggedContext);
 						const decoded = jsonCodec.decode(encoded, taggedContext);
+
+						// Verify
 						assert.deepEqual(decoded.revisions, [{ revision: tag1 }, { revision: tag2 }]);
 						assertEquivalent(decoded, change);
 					});
