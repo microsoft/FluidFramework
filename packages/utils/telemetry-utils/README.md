@@ -48,8 +48,8 @@ const { lookupUsageError } = await import("@fluidframework/telemetry-utils/beta/
 const explanation = lookupUsageError(code) ?? code;
 ```
 
-In development, call `enableUsageErrorDiagnostics()` from that same entry point before using Fluid to include static explanations in subsequent messages.
-Importing the normal runtime does not load the catalog.
+Development builds show the static explanation automatically. An unknown code is shown unchanged.
+Optimized builds can tree-shake the lookup and catalog; unbundled consumers load the catalog with the runtime.
 The diagnostic code remains available as `diagnosticCode` on tagged errors; do not rely on exact error message text.
 Site-specific details may contain application data and must not be sent to telemetry.
 

@@ -12,8 +12,8 @@ import { DataCorruptionError, DataProcessingError, UsageError } from "../error.j
 import { LoggingError, isILoggingError, normalizeError } from "../errorLogging.js";
 import { isFluidError } from "../fluidErrorBase.js";
 import { TelemetryLogger } from "../logger.js";
-import { getUsageErrorDebugDetail, setUsageErrorLookup, usageError } from "../usageError.js";
-import { enableUsageErrorDiagnostics, lookupUsageError } from "../usageErrorDiagnostics.js";
+import { getUsageErrorDebugDetail, usageError } from "../usageError.js";
+import { lookupUsageError } from "../usageErrorDiagnostics.js";
 
 describe("Errors", () => {
 	it("keeps local usage error details out of the error, stack and telemetry", () => {
@@ -37,26 +37,21 @@ describe("Errors", () => {
 		}
 	});
 
-	it("resolves known codes only when opted in and preserves unknown codes", () => {
+	it("resolves known codes by default in development and preserves unknown codes", () => {
 		const makeError = usageError;
 		// 0xe22 was assigned to this assertion before tagged usage errors were introduced.
 		const explanation = "Unexpected view implementation";
 		assert.equal(lookupUsageError("0xe22"), explanation);
 		assert.equal(lookupUsageError("constructor"), undefined);
-		assert.equal(makeError(0xe22).message, "0xe22");
-		enableUsageErrorDiagnostics();
+		const error = makeError(0xe22);
+		assert.equal(error.message, explanation);
+		assert.equal(error.diagnosticCode, "0xe22");
+		assert.equal(makeError(0xffffffff).message, "0xffffffff");
+		emulateProductionBuild(true);
 		try {
-			assert.equal(makeError(0xe22).message, explanation);
-			assert.equal(makeError(0xe22).diagnosticCode, "0xe22");
-			assert.equal(makeError(0xffffffff).message, "0xffffffff");
-			emulateProductionBuild(true);
-			try {
-				assert.equal(makeError(0xe22).message, "0xe22");
-			} finally {
-				emulateProductionBuild(false);
-			}
+			assert.equal(makeError(0xe22).message, "0xe22");
 		} finally {
-			setUsageErrorLookup(undefined);
+			emulateProductionBuild(false);
 		}
 	});
 
