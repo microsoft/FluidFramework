@@ -738,8 +738,8 @@ type UnsequencedSignalEnvelope = Omit<ISignalEnvelope, "clientBroadcastSignalSeq
  * This object holds the parameters necessary for the
  * {@link @fluidframework/container-runtime#loadContainerRuntime} function.
  * @remarks
- * Both compatibility properties remain optional in this interface for source compatibility.
- * The beta loader requires exactly one supported compatibility version at runtime.
+ * `oldestSupportedClient` remains optional in this interface for source compatibility.
+ * The beta loader requires it at runtime.
  * @legacy @beta
  */
 export interface LoadContainerRuntimeParams {
@@ -833,64 +833,33 @@ export type LoadContainerRuntime2Params = Omit<
 };
 
 /**
- * Validates and returns the required compatibility choice while both property names remain
- * accepted.
+ * Validates and returns the required compatibility choice.
+ *
+ * @remarks
+ * The public loaders and factories call this function because JavaScript callers and existing
+ * TypeScript declarations can omit {@link LoadContainerRuntimeParams.oldestSupportedClient}.
  *
  * @internal
  */
 export function validateExplicitOldestSupportedClient(
 	params: Readonly<{
 		oldestSupportedClient?: OldestSupportedClientVersion | undefined;
-		minVersionForCollab?: OldestSupportedClientVersion | undefined;
 	}>,
 ): OldestSupportedClientVersion {
-	const { oldestSupportedClient, minVersionForCollab } = params;
-	if (oldestSupportedClient === null || minVersionForCollab === null) {
+	const { oldestSupportedClient } = params;
+	if (oldestSupportedClient === null) {
 		throw new UsageError("Compatibility version must not be null.");
 	}
 	if (oldestSupportedClient === undefined) {
-		if (minVersionForCollab !== undefined) {
-			return minVersionForCollab;
-		}
-		throw new UsageError(
-			"Specify exactly one of oldestSupportedClient or minVersionForCollab (deprecated).",
-		);
-	}
-	if (minVersionForCollab !== undefined) {
-		throw new UsageError(
-			"Specify exactly one of oldestSupportedClient or minVersionForCollab (deprecated).",
-		);
+		throw new UsageError("oldestSupportedClient must be specified.");
 	}
 	return oldestSupportedClient;
 }
 
 /**
- * Enforces the canonical-only alpha input contract for JavaScript and erased TypeScript callers.
- *
- * @remarks
- * This intentionally differs from {@link validateExplicitOldestSupportedClient}, which accepts
- * the deprecated property as a temporary beta migration path.
- */
-function validateAlphaOldestSupportedClient(
-	params: Readonly<{
-		oldestSupportedClient?: OldestSupportedClientVersion | undefined;
-		minVersionForCollab?: OldestSupportedClientVersion | undefined;
-	}>,
-): void {
-	if (params.minVersionForCollab !== undefined) {
-		throw new UsageError(
-			"minVersionForCollab is not supported by loadContainerRuntimeAlpha. Use oldestSupportedClient instead.",
-		);
-	}
-	if (params.oldestSupportedClient === undefined || params.oldestSupportedClient === null) {
-		throw new UsageError("oldestSupportedClient must be specified.");
-	}
-}
-
-/**
  * This is meant to be used by a {@link @fluidframework/container-definitions#IRuntimeFactory} to instantiate a container runtime.
  * @remarks
- * Supply exactly one of {@link LoadContainerRuntimeParams.oldestSupportedClient} or the deprecated {@link LoadContainerRuntimeParams.minVersionForCollab}.
+ * Supply {@link LoadContainerRuntimeParams.oldestSupportedClient}.
  * The loader checks this requirement at runtime so existing parameter declarations remain compatible.
  * @param params - An object which specifies all required and optional params necessary to instantiate a runtime.
  * @returns A runtime which provides all the functionality necessary to bind with the loader layer via the {@link @fluidframework/container-definitions#IRuntime} interface and provide a runtime environment via the {@link @fluidframework/container-runtime-definitions#IContainerRuntime} interface.
@@ -900,7 +869,6 @@ export async function loadContainerRuntime(
 	params: LoadContainerRuntimeParams,
 ): Promise<IContainerRuntime & IRuntime> {
 	// Unlike the internal loader, this public API requires an explicit compatibility choice.
-	// Validate here, then let the internal loader handle either accepted property name.
 	validateExplicitOldestSupportedClient(params);
 	return ContainerRuntime.loadRuntime({
 		...params,
@@ -912,7 +880,7 @@ export async function loadContainerRuntime(
  * Alpha variant of {@link @fluidframework/container-runtime#loadContainerRuntime} that returns
  * the runtime in an extendable object, allowing additional properties to be added in the future.
  * @remarks
- * Unlike the beta loader, this function requires `oldestSupportedClient` in TypeScript and rejects `minVersionForCollab`.
+ * Unlike the beta loader, this function also requires `oldestSupportedClient` in TypeScript.
  *
  * @param params - An object which specifies all required and optional params necessary to instantiate a runtime.
  * @returns An object containing the runtime.
@@ -926,13 +894,12 @@ export async function loadContainerRuntime(
 export async function loadContainerRuntimeAlpha(
 	params: LoadContainerRuntimeParams & {
 		oldestSupportedClient: OldestSupportedClientVersion;
-		minVersionForCollab?: undefined;
 	},
 ): Promise<{
 	runtime: IContainerRuntime & IRuntime;
 }> {
-	// The internal loader accepts deprecated and missing values for compatibility, alpha does not.
-	validateAlphaOldestSupportedClient(params);
+	// The internal loader accepts a missing value for compatibility, alpha does not.
+	validateExplicitOldestSupportedClient(params);
 	return ContainerRuntime.loadRuntime2({
 		...params,
 		registry: new FluidDataStoreRegistry(params.registryEntries),
@@ -1037,7 +1004,7 @@ export class ContainerRuntime
 			oldestSupportedClient: oldestSupportedClientParam,
 		} = params;
 
-		// Both internal names remain available while older Runtime, DataStore, and DDS packages migrate.
+		// Internal callers can omit the compatibility version. The public loaders require it.
 		const minVersionForCollab = oldestSupportedClientParam ?? defaultMinVersionForCollab;
 
 		if (context.taggedLogger === undefined) {

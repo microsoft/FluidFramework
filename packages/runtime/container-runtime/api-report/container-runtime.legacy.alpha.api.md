@@ -351,7 +351,6 @@ export function loadContainerRuntime(params: LoadContainerRuntimeParams): Promis
 // @alpha @legacy
 export function loadContainerRuntimeAlpha(params: LoadContainerRuntimeParams & {
     oldestSupportedClient: OldestSupportedClientVersion;
-    minVersionForCollab?: undefined;
 }): Promise<{
     runtime: IContainerRuntime & IRuntime;
 }>;

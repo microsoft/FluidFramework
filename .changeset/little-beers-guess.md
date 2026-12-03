@@ -23,15 +23,10 @@ const runtime = await loadContainerRuntime({
 });
 ```
 
-Existing beta callers can continue to use the deprecated `minVersionForCollab` property on the same parameter interfaces.
-Both properties remain optional in TypeScript to preserve existing declarations and interface extensions.
-The runtime, rather than the compiler, requires exactly one compatibility property.
-If you supply neither property or both properties, the runtime throws a `UsageError`.
+`oldestSupportedClient` remains optional in TypeScript to preserve existing declarations and interface extensions.
+The runtime, rather than the compiler, requires it.
+If you do not supply it, the runtime throws a `UsageError`.
 See [microsoft/FluidFramework#27180](https://github.com/microsoft/FluidFramework/issues/27180) for the required compatibility choice.
 
 The alpha [`loadContainerRuntimeAlpha`](https://fluidframework.com/docs/api/container-runtime/#loadcontainerruntimealpha-function) entry point has a stricter contract.
-It requires `oldestSupportedClient` in TypeScript and at runtime, and does not accept `minVersionForCollab`.
-
-Internal runtime APIs still accept `minVersionForCollab` to support mixed-version packages.
-This change does not remove that internal support.
-See [microsoft/FluidFramework#27851](https://github.com/microsoft/FluidFramework/issues/27851) for the remaining removal work.
+It requires `oldestSupportedClient` in TypeScript and at runtime.

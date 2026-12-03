@@ -37,8 +37,8 @@ import {
 /**
  * {@link BaseContainerRuntimeFactory} construction properties.
  * @remarks
- * Both compatibility properties remain optional in this interface for source compatibility.
- * The constructor requires exactly one supported compatibility version at runtime.
+ * `oldestSupportedClient` remains optional in this interface for source compatibility.
+ * The constructor requires it at runtime.
  * @input
  * @legacy
  * @beta

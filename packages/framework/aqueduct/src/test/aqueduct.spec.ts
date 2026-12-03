@@ -39,36 +39,24 @@ const createContainerRuntimeFactoryWithDefaultDataStore = (
 	new ContainerRuntimeFactoryWithDefaultDataStore(props);
 
 describe("BaseContainerRuntimeFactory compatibility parameter", () => {
-	for (const property of ["oldestSupportedClient", "minVersionForCollab"] as const) {
-		it(`rejects null for ${property}`, () => {
-			const props: BaseContainerRuntimeFactoryProps = { ...commonProps };
-			// @ts-expect-error A compatibility version must not be null.
-			// eslint-disable-next-line unicorn/no-null -- Test invalid JavaScript input.
-			props[property] = null;
-			assert.throws(() => {
-				new BaseContainerRuntimeFactory(props);
-			}, /Compatibility version must not be null/);
-		});
+	it("rejects null for oldestSupportedClient", () => {
+		const props: BaseContainerRuntimeFactoryProps = { ...commonProps };
+		// @ts-expect-error A compatibility version must not be null.
+		// eslint-disable-next-line unicorn/no-null -- Test invalid JavaScript input.
+		props.oldestSupportedClient = null;
+		assert.throws(() => {
+			new BaseContainerRuntimeFactory(props);
+		}, /Compatibility version must not be null/);
+	});
 
-		it(`preserves extensible construction properties with ${property}`, () => {
-			interface ExtendedProps extends BaseContainerRuntimeFactoryProps {
-				readonly customProperty: boolean;
-			}
-			const props: ExtendedProps = {
-				...commonProps,
-				[property]: defaultTestOldestSupportedClient,
-				customProperty: true,
-			};
-
-			assert.doesNotThrow(() => createBaseContainerRuntimeFactory(props));
-		});
-	}
-
-	it("accepts an explicitly undefined canonical property with the deprecated property", () => {
-		const props: BaseContainerRuntimeFactoryProps = {
+	it("preserves extensible construction properties with oldestSupportedClient", () => {
+		interface ExtendedProps extends BaseContainerRuntimeFactoryProps {
+			readonly customProperty: boolean;
+		}
+		const props: ExtendedProps = {
 			...commonProps,
-			oldestSupportedClient: undefined,
-			minVersionForCollab: defaultTestOldestSupportedClient,
+			oldestSupportedClient: defaultTestOldestSupportedClient,
+			customProperty: true,
 		};
 
 		assert.doesNotThrow(() => createBaseContainerRuntimeFactory(props));
@@ -77,56 +65,33 @@ describe("BaseContainerRuntimeFactory compatibility parameter", () => {
 	it("rejects a missing compatibility parameter", () => {
 		assert.throws(() => {
 			new BaseContainerRuntimeFactory(commonProps);
-		}, /Specify exactly one/);
-	});
-
-	it("rejects both compatibility parameters", () => {
-		assert.throws(() => {
-			new BaseContainerRuntimeFactory({
-				...commonProps,
-				oldestSupportedClient: defaultTestOldestSupportedClient,
-				minVersionForCollab: defaultTestOldestSupportedClient,
-			});
-		}, /Specify exactly one/);
+		}, /oldestSupportedClient must be specified/);
 	});
 });
 
 describe("ContainerRuntimeFactoryWithDefaultDataStore compatibility parameter", () => {
-	for (const property of ["oldestSupportedClient", "minVersionForCollab"] as const) {
-		it(`rejects null for ${property}`, () => {
-			const props: ContainerRuntimeFactoryWithDefaultDataStoreProps = {
-				...commonProps,
-				defaultFactory,
-			};
-			// @ts-expect-error A compatibility version must not be null.
-			// eslint-disable-next-line unicorn/no-null -- Test invalid JavaScript input.
-			props[property] = null;
-			assert.throws(() => {
-				new ContainerRuntimeFactoryWithDefaultDataStore(props);
-			}, /Compatibility version must not be null/);
-		});
-
-		it(`preserves extensible construction properties with ${property}`, () => {
-			interface ExtendedProps extends ContainerRuntimeFactoryWithDefaultDataStoreProps {
-				readonly customProperty: boolean;
-			}
-			const props: ExtendedProps = {
-				...commonProps,
-				defaultFactory,
-				[property]: defaultTestOldestSupportedClient,
-				customProperty: true,
-			};
-
-			assert.doesNotThrow(() => createContainerRuntimeFactoryWithDefaultDataStore(props));
-		});
-	}
-
-	it("accepts an explicitly undefined canonical property with the deprecated property", () => {
+	it("rejects null for oldestSupportedClient", () => {
 		const props: ContainerRuntimeFactoryWithDefaultDataStoreProps = {
 			...commonProps,
 			defaultFactory,
-			oldestSupportedClient: undefined,
-			minVersionForCollab: defaultTestOldestSupportedClient,
+		};
+		// @ts-expect-error A compatibility version must not be null.
+		// eslint-disable-next-line unicorn/no-null -- Test invalid JavaScript input.
+		props.oldestSupportedClient = null;
+		assert.throws(() => {
+			new ContainerRuntimeFactoryWithDefaultDataStore(props);
+		}, /Compatibility version must not be null/);
+	});
+
+	it("preserves extensible construction properties with oldestSupportedClient", () => {
+		interface ExtendedProps extends ContainerRuntimeFactoryWithDefaultDataStoreProps {
+			readonly customProperty: boolean;
+		}
+		const props: ExtendedProps = {
+			...commonProps,
+			defaultFactory,
+			oldestSupportedClient: defaultTestOldestSupportedClient,
+			customProperty: true,
 		};
 
 		assert.doesNotThrow(() => createContainerRuntimeFactoryWithDefaultDataStore(props));
@@ -138,17 +103,6 @@ describe("ContainerRuntimeFactoryWithDefaultDataStore compatibility parameter", 
 				...commonProps,
 				defaultFactory,
 			});
-		}, /Specify exactly one/);
-	});
-
-	it("rejects both compatibility parameters", () => {
-		assert.throws(() => {
-			new ContainerRuntimeFactoryWithDefaultDataStore({
-				...commonProps,
-				defaultFactory,
-				oldestSupportedClient: defaultTestOldestSupportedClient,
-				minVersionForCollab: defaultTestOldestSupportedClient,
-			});
-		}, /Specify exactly one/);
+		}, /oldestSupportedClient must be specified/);
 	});
 });
