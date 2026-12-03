@@ -61,6 +61,7 @@ import {
 	type TreeNodeSchemaIdentifier,
 	type TreeNodeStoredSchema,
 	LeafNodeStoredSchema,
+	schemaDataIsEmpty,
 	diffHistories,
 	type ChangeMetadata,
 	type LabelTree,
@@ -1839,7 +1840,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		}
 		this.checkCanSwitchBranch();
 		this.breaker.run(() => {
-			switchBranch(this.#transaction.branch.fork(targetCommit));
+			const oldBranch = this.#transaction.branch;
+			switchBranch(oldBranch.fork(targetCommit));
+			oldBranch.dispose();
 		});
 	}
 
@@ -2413,7 +2416,7 @@ function getSchemaChangeTelemetryMetrics(
 	return {
 		changeKind: isInverse
 			? "rollback"
-			: oldSchema.nodeSchema.size === 0
+			: schemaDataIsEmpty(oldSchema)
 				? "initialize"
 				: allowsRepoSuperset(defaultSchemaPolicy, oldSchema, newSchema)
 					? "upgrade"
