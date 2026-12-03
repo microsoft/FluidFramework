@@ -317,10 +317,17 @@ describe("ChunkSequence", () => {
 		const edit = root.acquireEditor();
 		const field = root.acquireField(edit, EmptyKey);
 		assert.throws(() => root.acquireField(edit, EmptyKey), /already has an editor/);
+		assert(Array.isArray(chunks));
+		assert.throws(
+			() => edit.acquireField(brand("alias"), chunks, () => assert.fail()),
+			/already owned or edited/,
+		);
 		const childEdit = field.acquireChild(0);
 		child.append(childEdit, [2], 1);
 		assert.throws(() => assertChunksReadable(chunks), /child resize/);
+		assert.throws(() => getChunkSequence(chunks), /child resize/);
 		assert.throws(() => getFieldLength(chunks), /child resize/);
+		assert.throws(() => locateNodeInChunks(chunks, 0), /child resize/);
 		childEdit.close();
 		assert.equal(getFieldLength(chunks), 2);
 		field.splice(1, 0, [packed(3)]);
@@ -331,8 +338,33 @@ describe("ChunkSequence", () => {
 		assert.equal(getChunkSequence(chunks), undefined);
 		assert.equal(getFieldLength(chunks), 3);
 		assert.throws(() => child.acquireEditor(), /through its owner/);
+		const next = root.acquireEditor();
+		const reopened = root.acquireField(next, EmptyKey);
+		assert.equal(reopened.chunks, chunks);
+		reopened.close();
+		next.close();
 		root.referenceRemoved();
 		assert(child.isUnreferenced());
+	});
+
+	it("rejects borrowing indexed storage as an unindexed field", () => {
+		const sequence = new ChunkSequence([packed(1), packed(2)]);
+		const chunks = sequence.chunks;
+		assert(Array.isArray(chunks));
+		const root = new BasicChunk(brand("parent"), new Map());
+		const edit = root.acquireEditor();
+		const borrow = () => edit.acquireField(EmptyKey, chunks, () => assert.fail());
+		assert.throws(borrow, /already owned or edited/);
+		const indexedEditor = sequence.acquireEditor();
+		assert.throws(borrow, /already owned or edited/);
+		indexedEditor.close();
+		assert.throws(borrow, /already owned or edited/);
+		assert.equal(getChunkSequence(chunks), sequence);
+		assert.equal(sequence.length, 2);
+		assert.deepEqual(valuesOf(chunks), [1, 2]);
+		edit.close();
+		root.referenceRemoved();
+		sequence.dispose();
 	});
 
 	it("rejects further reads and edits after a field edit fails", () => {
@@ -353,7 +385,10 @@ describe("ChunkSequence", () => {
 		);
 		field.close();
 		edit.close();
+		assert.throws(() => assertChunksReadable(chunks), /Invalid or expired sequence editor/);
+		assert.throws(() => getChunkSequence(chunks), /Invalid or expired sequence editor/);
 		assert.throws(() => getFieldLength(chunks), /Invalid or expired sequence editor/);
+		assert.throws(() => locateNodeInChunks(chunks, 0), /Invalid or expired sequence editor/);
 		assert.throws(() => root.clone(), /Invalid or expired sequence editor/);
 		const next = root.acquireEditor();
 		assert.throws(() => root.acquireField(next, EmptyKey), /already owned or edited/);
@@ -453,7 +488,129 @@ describe("ChunkSequence", () => {
 		assert(chunks.every((chunk) => chunk.isUnreferenced()));
 	});
 
+	for (const shared of [false, true]) {
+		it(`repairs only the owning path for small grouped edits (shared: ${shared})`, () => {
+			const total = 20000;
+			const leaves = Array.from({ length: total }, (_, index) => numericBasicChunk(index));
+			const root = new BasicChunk(
+				brand("parent"),
+				new Map([[EmptyKey, groupChunks([...leaves], defaultChunkPolicy)]]),
+			);
+			const snapshot = shared ? root.clone() : undefined;
+			const original = new Set<TreeChunk>();
+			forEachChunk(root, (chunk) => original.add(chunk));
+			const editor = new ChunkEditTraversal(root, {
+				policy: defaultChunkPolicy,
+				idCompressor: undefined,
+			});
+			editor.enterField(EmptyKey);
+			const reader = root.cursor();
+			reader.enterNode(0);
+			reader.enterField(EmptyKey);
+			const takeChildren = SequenceChunk.prototype.takeChildren;
+			const balancedHeight = SequenceChunk.prototype.getBalancedHeight;
+			let transfers = 0;
+			let balanceChecks = 0;
+			SequenceChunk.prototype.takeChildren = function () {
+				transfers++;
+				return takeChildren.call(this);
+			};
+			SequenceChunk.prototype.getBalancedHeight = function (maximum) {
+				balanceChecks++;
+				return balancedHeight.call(this, maximum);
+			};
+			try {
+				assert.deepEqual(
+					editor.splice({ start: 10000, end: 10000 }, [numericBasicChunk(-1)]),
+					[],
+				);
+				assert.equal(reader.getFieldLength(), total + 1);
+				reader.enterNode(10000);
+				assert.equal(reader.value, -1);
+				reader.exitNode();
+				assertBalanced(root.fields.get(EmptyKey) ?? []);
+				let replacedGroups = 0;
+				forEachChunk(root, (chunk) => {
+					if (chunk instanceof SequenceChunk && !original.has(chunk)) {
+						replacedGroups++;
+					}
+				});
+				assert(replacedGroups <= 3, `Replaced ${replacedGroups} groups for one insertion`);
+				for (const chunk of editor.splice({ start: 10000, end: 10001 }, [])) {
+					assert.deepEqual(valuesOf([chunk]), [-1]);
+					chunk.referenceRemoved();
+				}
+				assert.equal(reader.getFieldLength(), total);
+				reader.enterNode(10000);
+				assert.equal(reader.value, 10000);
+				assert(transfers <= 12, `Transferred ${transfers} groups for one insert/remove cycle`);
+				assert(
+					balanceChecks <= 200,
+					`Checked ${balanceChecks} groups for one insert/remove cycle`,
+				);
+			} finally {
+				SequenceChunk.prototype.takeChildren = takeChildren;
+				SequenceChunk.prototype.getBalancedHeight = balancedHeight;
+				editor.free();
+			}
+			assertBalanced(root.fields.get(EmptyKey) ?? []);
+			assert.deepEqual(
+				valuesOf(root.fields.get(EmptyKey) ?? []),
+				leaves.map((_, index) => index),
+			);
+			if (snapshot !== undefined) {
+				assert.deepEqual(
+					valuesOf(snapshot.fields.get(EmptyKey) ?? []),
+					leaves.map((_, index) => index),
+				);
+				snapshot.referenceRemoved();
+			}
+			root.referenceRemoved();
+			assert(leaves.every((leaf) => leaf.isUnreferenced()));
+		});
+	}
+
 	for (const maximum of [3, 4, 64]) {
+		it(`splices grouped bulk content across subtree boundaries (limit: ${maximum})`, () => {
+			const policy = { ...defaultChunkPolicy, sequenceChunkSplitThreshold: maximum };
+			const initial = Array.from({ length: 1025 }, (_, index) => numericBasicChunk(index));
+			const root = new BasicChunk(
+				brand("parent"),
+				new Map([[EmptyKey, groupChunks([...initial], policy)]]),
+			);
+			const snapshot = root.clone();
+			const model = initial.map((_, index) => index);
+			const editor = new ChunkEditTraversal(root, { policy, idCompressor: undefined });
+			editor.enterField(EmptyKey);
+			for (const [start, count, added] of [
+				[31, 300, 2048],
+				[0, 1000, 1],
+				[1, 1200, 0],
+				[0, 574, 7],
+			] as const) {
+				const incoming = Array.from({ length: added }, (_, index) => -index - 1);
+				const removed = editor.splice(
+					{ start, end: start + count },
+					groupChunks(incoming.map(numericBasicChunk), policy),
+				);
+				assert.deepEqual(valuesOf(removed), model.splice(start, count, ...incoming));
+				for (const chunk of removed) {
+					chunk.referenceRemoved();
+				}
+				const chunks = root.fields.get(EmptyKey) ?? [];
+				assertBalanced(chunks, maximum);
+				assert.deepEqual(valuesOf(chunks), model);
+			}
+			editor.free();
+			assert.deepEqual(
+				valuesOf(snapshot.fields.get(EmptyKey) ?? []),
+				initial.map((_, index) => index),
+			);
+			root.referenceRemoved();
+			snapshot.referenceRemoved();
+			assert(initial.every((leaf) => leaf.isUnreferenced()));
+		});
+
 		it(`balances repeated appends and bounds fresh lookup depth (limit: ${maximum})`, () => {
 			const total = maximum === 64 ? 16384 : 2048;
 			const leaves = Array.from({ length: total }, (_, index) => numericBasicChunk(index));
@@ -739,6 +896,7 @@ describe("ChunkSequence", () => {
 	it("keeps stable ancestor lengths readable between descendant edits", () => {
 		const parent = new BasicChunk(brand("parent"), new Map([[EmptyKey, [packed(1)]]]));
 		const sequence = new ChunkSequence([parent, numericBasicChunk(2)]);
+		const chunks = sequence.chunks;
 		const ends = sequence.index;
 		sequence.edit((root) => {
 			root.editChild(0, (edit) => {
@@ -747,8 +905,17 @@ describe("ChunkSequence", () => {
 				assert.equal(sequence.length, 2);
 				assert.equal(sequence.index, ends);
 				assert.deepEqual(valuesOf(field.chunks), [1, 3, 4]);
+				const fieldChunks = field.chunks;
 				field.transformRange(0, 1, (owned) => {
 					assert.throws(() => parent.cursor(), /sequence mutation/);
+					assert.throws(() => assertChunksReadable(chunks), /sequence mutation/);
+					assert.throws(() => getChunkSequence(chunks)?.length, /sequence mutation/);
+					assert.throws(() => getFieldLength(chunks), /sequence mutation/);
+					assert.throws(() => locateNodeInChunks(chunks, 0), /sequence mutation/);
+					assert.throws(() => assertChunksReadable(fieldChunks), /sequence mutation/);
+					assert.throws(() => getChunkSequence(fieldChunks), /sequence mutation/);
+					assert.throws(() => getFieldLength(fieldChunks), /sequence mutation/);
+					assert.throws(() => locateNodeInChunks(fieldChunks, 0), /sequence mutation/);
 					assert.throws(() => sequence.length, /sequence mutation/);
 					assert.throws(() => sequence.locateNode(0), /sequence mutation/);
 					return owned;

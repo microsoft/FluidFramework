@@ -9,6 +9,7 @@ import type { IIdCompressor } from "@fluidframework/id-compressor";
 import {
 	CursorLocationType,
 	type FieldKey,
+	type Range,
 	type ITreeCursorSynchronous,
 	LeafNodeStoredSchema,
 	ObjectNodeStoredSchema,
@@ -773,7 +774,10 @@ function wrapChunkGroups(chunks: TreeChunk[], maximum: number): TreeChunk[] {
 	let start = 0;
 	for (let index = 0; index < expectedNumberOfGroups; index++) {
 		const end = start + childrenPerGroup + (index < extra ? 1 : 0);
-		output.push(new SequenceChunk(chunks.slice(start, end)));
+		const group = new SequenceChunk(chunks.slice(start, end));
+		// Cache newly built subtrees now, rather than walking them all on the first edit.
+		group.getBalancedHeight(maximum);
+		output.push(group);
 		start = end;
 	}
 	assert(start === chunks.length, "Incomplete chunk grouping");
@@ -851,6 +855,248 @@ export function balanceField(field: ChunkSequenceEditor, policy: ChunkPolicy): v
 		}
 		return output;
 	});
+}
+
+/** An owned root. Only the root may have fewer than the policy's minimum number of children. */
+interface SequenceRoot {
+	chunk: TreeChunk;
+	height: number;
+}
+
+/** Consumes equal-height, balanced children and removes unnecessary root levels. */
+function sequenceRoot(
+	chunks: TreeChunk[],
+	height: number,
+	maximum: number,
+): SequenceRoot | undefined {
+	let children = chunks;
+	let childHeight = height;
+	if (children.length === 0) {
+		return undefined;
+	}
+	while (children.length > maximum) {
+		children = wrapChunkGroups(children, maximum);
+		childHeight++;
+	}
+	if (children.length > 1) {
+		return { chunk: new SequenceChunk(children), height: childHeight + 1 };
+	}
+	let chunk = children[0] ?? oob();
+	while (chunk instanceof SequenceChunk && chunk.subChunks.length === 1) {
+		chunk = chunk.takeChildren()[0] ?? oob();
+		childHeight--;
+	}
+	return { chunk, height: childHeight };
+}
+
+/** Consumes two roots, repairing only their adjoining paths. */
+function concatenateRoots(
+	left: SequenceRoot | undefined,
+	right: SequenceRoot | undefined,
+	maximum: number,
+): SequenceRoot | undefined {
+	if (left === undefined) {
+		return right;
+	}
+	if (right === undefined) {
+		return left;
+	}
+	return sequenceRoot(
+		joinChunks(left.chunk, left.height, right.chunk, right.height, maximum),
+		Math.max(left.height, right.height),
+		maximum,
+	);
+}
+
+/** Consumes a root and splits exactly at the requested node, retaining whole off-path subtrees. */
+function splitRoot(
+	root: SequenceRoot,
+	index: number,
+	compressor: ChunkCompressor,
+	maximum: number,
+): [SequenceRoot | undefined, SequenceRoot | undefined] {
+	const { chunk, height } = root;
+	if (index === 0) {
+		return [undefined, root];
+	}
+	if (index === chunk.topLevelLength) {
+		return [root, undefined];
+	}
+	if (chunk instanceof SequenceChunk) {
+		const { indexOfChunk, indexWithinChunk } = locateNodeInChunks(chunk.subChunks, index);
+		const children = chunk.takeChildren();
+		const [left, right] = splitRoot(
+			{ chunk: children[indexOfChunk] ?? oob(), height: height - 1 },
+			indexWithinChunk,
+			compressor,
+			maximum,
+		);
+		return [
+			concatenateRoots(
+				sequenceRoot(children.slice(0, indexOfChunk), height - 1, maximum),
+				left,
+				maximum,
+			),
+			concatenateRoots(
+				right,
+				sequenceRoot(children.slice(indexOfChunk + 1), height - 1, maximum),
+				maximum,
+			),
+		];
+	}
+	const chunks = [chunk];
+	const split = splitFieldAtIndex(chunks, index, compressor);
+	return [
+		sequenceRoot(chunks.slice(0, split), 0, maximum),
+		sequenceRoot(chunks.slice(split), 0, maximum),
+	];
+}
+
+/**
+ * Consumes an edited root and incoming content.
+ * Small edits replace the owning path; split/join handles ranges spanning subtrees.
+ */
+function spliceRoot(
+	root: SequenceRoot,
+	range: Range,
+	content: SequenceRoot | undefined,
+	compressor: ChunkCompressor,
+	maximum: number,
+): { root: SequenceRoot | undefined; removed: SequenceRoot | undefined } {
+	const { chunk, height } = root;
+	if (chunk instanceof SequenceChunk && height === 1 && (content?.height ?? 0) <= 1) {
+		const children = chunk.takeChildren();
+		const start = splitFieldAtIndex(children, range.start, compressor);
+		const end = splitFieldAtIndex(children, range.end, compressor);
+		const outgoing = children.slice(start, end);
+		const inserted =
+			content === undefined
+				? []
+				: content.chunk instanceof SequenceChunk
+					? content.chunk.takeChildren()
+					: [content.chunk];
+		replaceArrayRange(children, start, end, inserted);
+		coalesceUniformChunks(children, compressor.policy, {
+			start: Math.max(0, start - 1),
+			end: Math.min(children.length, start + inserted.length + 1),
+		});
+		return {
+			root: sequenceRoot(children, 0, maximum),
+			removed: sequenceRoot(outgoing, 0, maximum),
+		};
+	}
+	if (chunk instanceof SequenceChunk && (content?.height ?? 0) < height) {
+		const at = Math.min(range.start, chunk.topLevelLength - 1);
+		const location = locateNodeInChunks(chunk.subChunks, at);
+		const start = range.start - at + location.indexWithinChunk;
+		if (start + range.end - range.start <= location.chunk.topLevelLength) {
+			const children = chunk.takeChildren();
+			const edited = spliceRoot(
+				{ chunk: children[location.indexOfChunk] ?? oob(), height: height - 1 },
+				{ start, end: start + range.end - range.start },
+				content,
+				compressor,
+				maximum,
+			);
+			let replacement = edited.root;
+			let first = location.indexOfChunk;
+			let count = 1;
+			let inserted: TreeChunk[] = [];
+			if (replacement !== undefined) {
+				if (replacement.height === height) {
+					// Promote an overflowing child's two groups into this parent.
+					assert(replacement.chunk instanceof SequenceChunk, "Expected split root");
+					inserted = replacement.chunk.takeChildren();
+				} else if (
+					children.length > 1 &&
+					(replacement.height < height - 1 ||
+						(replacement.chunk instanceof SequenceChunk &&
+							replacement.chunk.subChunks.length < Math.ceil(maximum / 2)))
+				) {
+					const neighborIndex = first === 0 ? 1 : first - 1;
+					const neighbor = { chunk: children[neighborIndex] ?? oob(), height: height - 1 };
+					replacement =
+						neighborIndex < first
+							? concatenateRoots(neighbor, replacement, maximum)
+							: concatenateRoots(replacement, neighbor, maximum);
+					first = Math.min(first, neighborIndex);
+					count = 2;
+					assert(replacement !== undefined, "Missing repaired root");
+					if (replacement.height === height) {
+						assert(replacement.chunk instanceof SequenceChunk, "Expected repaired groups");
+						inserted = replacement.chunk.takeChildren();
+					} else {
+						inserted = [replacement.chunk];
+					}
+				} else {
+					inserted = [replacement.chunk];
+				}
+			}
+			replaceArrayRange(children, first, first + count, inserted);
+			return {
+				root: sequenceRoot(
+					children,
+					children.length === 1 ? (replacement?.height ?? height - 1) : height - 1,
+					maximum,
+				),
+				removed: edited.removed,
+			};
+		}
+	}
+	const [before, tail] = splitRoot(root, range.start, compressor, maximum);
+	const [removed, after] =
+		tail === undefined
+			? [undefined, undefined]
+			: splitRoot(tail, range.end - range.start, compressor, maximum);
+	return {
+		root: concatenateRoots(concatenateRoots(before, content, maximum), after, maximum),
+		removed,
+	};
+}
+
+/**
+ * Splices balanced grouped storage without exposing boundary fragments to whole-field regrouping.
+ * @remarks
+ * Consumes incoming references and returns owned outgoing references on success.
+ * Returns undefined without consuming references when the field uses another grouping policy or is not balanced.
+ * The caller must validate the node range against the field's length.
+ */
+export function spliceGroupedField(
+	field: ChunkSequenceEditor,
+	range: Range,
+	content: readonly TreeChunk[],
+	compressor: ChunkCompressor,
+): TreeChunk[] | undefined {
+	const maximum = Math.floor(compressor.policy.sequenceChunkSplitThreshold);
+	const chunks = field.chunks;
+	if (
+		!Number.isFinite(maximum) ||
+		maximum <= binarySequenceChunkSplitThreshold ||
+		!chunks.some((chunk) => chunk instanceof SequenceChunk)
+	) {
+		return undefined;
+	}
+	const height = uniformChunkHeight(chunks, maximum);
+	if (height === undefined) {
+		return undefined;
+	}
+	const incoming = groupChunks([...content], compressor.policy);
+	const incomingHeight = uniformChunkHeight(incoming, maximum);
+	assert(incomingHeight !== undefined, "Expected balanced incoming chunks");
+	const insertion = sequenceRoot(incoming, incomingHeight, maximum);
+	let removed: TreeChunk[] = [];
+	field.transformRange(0, chunks.length, (owned) => {
+		const root = sequenceRoot(owned, height, maximum);
+		assert(root !== undefined, "Expected grouped field");
+		const edited = spliceRoot(root, range, insertion, compressor, maximum);
+		removed = edited.removed === undefined ? [] : [edited.removed.chunk];
+		return edited.root === undefined
+			? []
+			: edited.root.chunk instanceof SequenceChunk
+				? edited.root.chunk.takeChildren()
+				: [edited.root.chunk];
+	});
+	return removed;
 }
 
 /**
