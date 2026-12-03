@@ -186,20 +186,20 @@ export class ModularChangeFamily
 
 		return {
 			...change,
-			fieldChanges: this.ensureCompatForFieldChanges(
+			fieldChanges: this.#ensureCompatForFieldChanges(
 				change.fieldChanges,
 				change.rebaseVersion,
 				getInputRootId,
 			),
 			nodeChanges: brand(
 				change.nodeChanges.mapValues((nodeChange) =>
-					this.ensureCompatForNodeChangeset(nodeChange, change.rebaseVersion, getInputRootId),
+					this.#ensureCompatForNodeChangeset(nodeChange, change.rebaseVersion, getInputRootId),
 				),
 			),
 		};
 	}
 
-	private ensureCompatForFieldChanges(
+	#ensureCompatForFieldChanges(
 		change: FieldChangeMap,
 		rebaseVersion: RebaseVersion,
 		getInputRootId: (id: ChangeAtomId, count: number) => RangeQueryResult<ChangeAtomId>,
@@ -208,19 +208,19 @@ export class ModularChangeFamily
 		for (const [field, fieldChange] of change.entries()) {
 			updated.set(
 				field,
-				this.ensureCompatForFieldChange(fieldChange, rebaseVersion, getInputRootId),
+				this.#ensureCompatForFieldChange(fieldChange, rebaseVersion, getInputRootId),
 			);
 		}
 
 		return updated;
 	}
 
-	private ensureCompatForFieldChange(
+	#ensureCompatForFieldChange(
 		change: FieldChange,
 		rebaseVersion: RebaseVersion,
 		getInputRootId: (id: ChangeAtomId, count: number) => RangeQueryResult<ChangeAtomId>,
 	): FieldChange {
-		const updatedChange = this.getChangeHandler(change.fieldKind).ensureCompatibility(
+		const updatedChange = this.#getChangeHandler(change.fieldKind).ensureCompatibility(
 			change.change,
 			rebaseVersion,
 			getInputRootId,
@@ -228,7 +228,7 @@ export class ModularChangeFamily
 		return { ...change, change: brand(updatedChange) };
 	}
 
-	private ensureCompatForNodeChangeset(
+	#ensureCompatForNodeChangeset(
 		change: NodeChangeset,
 		rebaseVersion: RebaseVersion,
 		getInputRootId: (id: ChangeAtomId, count: number) => RangeQueryResult<ChangeAtomId>,
@@ -237,7 +237,7 @@ export class ModularChangeFamily
 			? change
 			: {
 					...change,
-					fieldChanges: this.ensureCompatForFieldChanges(
+					fieldChanges: this.#ensureCompatForFieldChanges(
 						change.fieldChanges,
 						rebaseVersion,
 						getInputRootId,
@@ -253,9 +253,9 @@ export class ModularChangeFamily
 			isChangesetValid(change, this.fieldKinds),
 		);
 
-		const updatedFields = this.replaceFieldMapRevisions(change.fieldChanges, replacer);
+		const updatedFields = this.#replaceFieldMapRevisions(change.fieldChanges, replacer);
 		const updatedNodes = replaceIdMapRevisions(change.nodeChanges, replacer, (nodeChangeset) =>
-			this.replaceNodeChangesetRevisions(nodeChangeset, replacer),
+			this.#replaceNodeChangesetRevisions(nodeChangeset, replacer),
 		);
 		const updatedNodeToParent = replaceIdMapRevisions(
 			change.nodeToParent,
@@ -303,17 +303,17 @@ export class ModularChangeFamily
 		return updated;
 	}
 
-	private getChangeHandler(fieldKind: FieldKindIdentifier): FieldChangeHandler<unknown> {
+	#getChangeHandler(fieldKind: FieldKindIdentifier): FieldChangeHandler<unknown> {
 		return getChangeHandler(this.fieldKinds, fieldKind);
 	}
 
-	private replaceNodeChangesetRevisions(
+	#replaceNodeChangesetRevisions(
 		nodeChangeset: NodeChangeset,
 		replacer: RevisionReplacer,
 	): NodeChangeset {
 		const updated = { ...nodeChangeset };
 		if (nodeChangeset.fieldChanges !== undefined) {
-			updated.fieldChanges = this.replaceFieldMapRevisions(
+			updated.fieldChanges = this.#replaceFieldMapRevisions(
 				nodeChangeset.fieldChanges,
 				replacer,
 			);
@@ -322,7 +322,7 @@ export class ModularChangeFamily
 		return updated;
 	}
 
-	private replaceFieldMapRevisions(
+	#replaceFieldMapRevisions(
 		fields: FieldChangeMap,
 		replacer: RevisionReplacer,
 	): FieldChangeMap {
