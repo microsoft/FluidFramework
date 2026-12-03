@@ -267,12 +267,12 @@ export class SummaryManager
 						stopReasonCanRunLastSummary(parentStateBeforeCreation.stopReason);
 
 					if (!canAttemptLastSummary) {
-						return "early exit before summarizer creation";
+						return `early exit before summarizer creation: ${parentStateBeforeCreation.stopReason}`;
 					}
 				}
 
 				if (this.clientElection.summarizerExistsInQuorum) {
-					return "early exit before summarizer creation";
+					return "early exit before summarizer creation: summarizer already exists in quorum";
 				}
 
 				// Enter Running before requesting the child so its quorum join does not cancel startup.

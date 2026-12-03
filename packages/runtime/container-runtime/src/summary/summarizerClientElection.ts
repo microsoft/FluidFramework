@@ -192,20 +192,20 @@ export class SummarizerClientElection
 	public serialize(): ISerializedElection {
 		// Retain this identity for snapshot compatibility: older readers wait while the recorded summarizer is present.
 		// Current election decisions use only the parent and whether any summarizer is in quorum.
-		let summarizerId: string | undefined;
+		let oldestSummarizerId: string | undefined;
 		let sequenceNumber = Number.POSITIVE_INFINITY;
 		for (const [id, member] of this.quorum.getMembers()) {
 			if (
 				member.client.details?.type === summarizerClientType &&
 				member.sequenceNumber < sequenceNumber
 			) {
-				summarizerId = id;
+				oldestSummarizerId = id;
 				sequenceNumber = member.sequenceNumber;
 			}
 		}
 		return {
 			electionSequenceNumber: this.progressSequenceNumber,
-			electedClientId: summarizerId ?? this.electedParentId,
+			electedClientId: oldestSummarizerId ?? this.electedParentId,
 			electedParentId: this.electedParentId,
 		};
 	}
