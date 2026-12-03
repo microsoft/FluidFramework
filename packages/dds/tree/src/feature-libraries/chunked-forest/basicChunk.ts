@@ -40,7 +40,7 @@ import {
  */
 export class BasicChunk extends MutableChunk implements EditableChunk, CompositeChunk {
 	public readonly topLevelLength: number = 1;
-	private readonly fieldData = new Map<FieldKey, TreeChunk[]>();
+	readonly #fieldData = new Map<FieldKey, TreeChunk[]>();
 
 	public override hasStableTopLevelLength(): boolean {
 		return true;
@@ -52,7 +52,7 @@ export class BasicChunk extends MutableChunk implements EditableChunk, Composite
 
 	public get fields(): ReadonlyMap<FieldKey, readonly TreeChunk[]> {
 		this.assertReadable();
-		return this.fieldData;
+		return this.#fieldData;
 	}
 
 	/**
@@ -74,18 +74,18 @@ export class BasicChunk extends MutableChunk implements EditableChunk, Composite
 	) {
 		super();
 		for (const [key, chunks] of fields) {
-			this.fieldData.set(key, this.adoptChildren(chunks));
+			this.#fieldData.set(key, this.adoptChildren(chunks));
 		}
 	}
 
 	public acquireField(editor: ChunkEdit, key: FieldKey): ChunkSequenceEditor {
 		editor.assertFor(this);
-		const data = this.fieldData.get(key) ?? [];
+		const data = this.#fieldData.get(key) ?? [];
 		return editor.acquireField(key, data, (chunks) => {
 			if (chunks.length === 0) {
-				this.fieldData.delete(key);
+				this.#fieldData.delete(key);
 			} else {
-				this.fieldData.set(key, data);
+				this.#fieldData.set(key, data);
 			}
 		});
 	}
@@ -101,7 +101,7 @@ export class BasicChunk extends MutableChunk implements EditableChunk, Composite
 
 	public createField(editor: ChunkEdit, key: FieldKey, chunks: readonly TreeChunk[]): void {
 		editor.assertFor(this);
-		assert(!this.fieldData.has(key), "Field already exists");
+		assert(!this.#fieldData.has(key), "Field already exists");
 		const field = this.acquireField(editor, key);
 		try {
 			field.splice(0, 0, chunks);
@@ -146,7 +146,7 @@ export class BasicChunk extends MutableChunk implements EditableChunk, Composite
 	}
 
 	protected onUnreferenced(): void {
-		for (const children of this.fieldData.values()) {
+		for (const children of this.#fieldData.values()) {
 			this.disposeChildren(children);
 		}
 	}
@@ -169,7 +169,8 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	private keys: readonly FieldKey[] = [];
 	/** Index of the selected field in {@link BasicChunkLocalCursor.keys}, valid only at depth 2. */
 	private keyIndex = 0;
-	private fieldEditor: ChunkSequenceEditor | undefined;
+	#fieldEditor: ChunkSequenceEditor | undefined;
+	readonly #edit: ChunkEdit | undefined;
 
 	/**
 	 * Starts at the {@link dummyRoot} field containing the supplied {@link BasicChunk}'s node.
@@ -180,8 +181,10 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	public constructor(
 		/** Borrowed node storage, replaced only when the exited adapter is reused. */
 		private chunk: BasicChunk,
-		private readonly edit?: ChunkEdit,
-	) {}
+		edit?: ChunkEdit,
+	) {
+		this.#edit = edit;
+	}
 
 	/**
 	 * Reuses this adapter to navigate another {@link BasicChunk}.
@@ -227,31 +230,31 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 
 	public getFieldChunks(): readonly TreeChunk[] | undefined {
 		assert(this.mode === CursorLocationType.Fields, 0xde9 /* Expected a field */);
-		if (this.edit !== undefined) {
+		if (this.#edit !== undefined) {
 			return this.getFieldEditor()?.chunks;
 		}
 		return this.depth === 0 ? undefined : (this.chunk.fields.get(this.getFieldKey()) ?? []);
 	}
 
 	public getFieldEditor(): ChunkSequenceEditor | undefined {
-		assert(this.edit !== undefined, "Edit scope required");
-		this.edit.assertFor(this.chunk);
+		assert(this.#edit !== undefined, "Edit scope required");
+		this.#edit.assertFor(this.chunk);
 		assert(this.mode === CursorLocationType.Fields, "Expected a field");
 		if (this.depth === 0) {
 			return undefined;
 		}
-		this.fieldEditor ??= this.chunk.acquireField(this.edit, this.getFieldKey());
-		return this.fieldEditor;
+		this.#fieldEditor ??= this.chunk.acquireField(this.#edit, this.getFieldKey());
+		return this.#fieldEditor;
 	}
 
-	private releaseField(): void {
-		this.fieldEditor?.close();
-		this.fieldEditor = undefined;
+	#releaseField(): void {
+		this.#fieldEditor?.close();
+		this.#fieldEditor = undefined;
 	}
 
 	public release(commit = true): void {
-		this.releaseField();
-		this.edit?.close(commit);
+		this.#releaseField();
+		this.#edit?.close(commit);
 	}
 
 	public getFieldLength(): number {
@@ -300,7 +303,7 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 
 	public nextField(): boolean {
 		assert(this.depth === 2, 0xdef /* Expected an owned field */);
-		this.releaseField();
+		this.#releaseField();
 		if (++this.keyIndex < this.keys.length) {
 			return true;
 		}
@@ -310,7 +313,7 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 
 	public exitField(): void {
 		assert(this.depth === 2, 0xdf0 /* Expected an owned field */);
-		this.releaseField();
+		this.#releaseField();
 		this.depth = 1;
 		this.keys = [];
 		this.keyIndex = 0;
@@ -336,7 +339,7 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	public fork(): BasicChunkLocalCursor {
-		assert(this.edit === undefined, "Cannot fork editing cursor");
+		assert(this.#edit === undefined, "Cannot fork editing cursor");
 		const cursor = new BasicChunkLocalCursor(this.chunk);
 		cursor.depth = this.depth;
 		// Navigation replaces key arrays rather than modifying them, so forks can share the enumeration snapshot.

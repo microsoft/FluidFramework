@@ -42,9 +42,13 @@ import {
 /* eslint-enable import-x/no-internal-modules */
 import { numberSchema } from "../../../simple-tree/index.js";
 import { brand } from "../../../util/index.js";
-import { assertStructuralEquality } from "../../utils.js";
 
-import { forEachChunk, getChunkStats, numericBasicChunk } from "./fieldCursorTestUtilities.js";
+import {
+	assertChunkedDataEqual,
+	forEachChunk,
+	getChunkStats,
+	numericBasicChunk,
+} from "./fieldCursorTestUtilities.js";
 
 const shape = new TreeShape(brand(numberSchema.identifier), true, []);
 
@@ -93,8 +97,8 @@ describe("ChunkSequence", () => {
 		const root = make(1);
 		const equal = make(1);
 		const different = make(2);
-		assertStructuralEquality(root, equal);
-		assert.throws(() => assertStructuralEquality(root, different), /not structurally equal/);
+		assertChunkedDataEqual(root, equal);
+		assert.throws(() => assertChunkedDataEqual(root, different), /not structurally equal/);
 		root.referenceRemoved();
 		equal.referenceRemoved();
 		different.referenceRemoved();

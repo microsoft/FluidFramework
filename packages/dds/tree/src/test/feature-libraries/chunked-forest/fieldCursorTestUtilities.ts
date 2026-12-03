@@ -18,8 +18,11 @@ import {
 import { numberSchema } from "../../../simple-tree/index.js";
 import { ReferenceCountedBase, brand } from "../../../util/index.js";
 import { checkFieldTraversal } from "../../cursorTestSuite.js";
+import { assertStructuralEquality } from "../../utils.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { BasicChunk } from "../../../feature-libraries/chunked-forest/basicChunk.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import type { MutableChunk } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { SequenceChunk } from "../../../feature-libraries/chunked-forest/sequenceChunk.js";
 // eslint-disable-next-line import-x/no-internal-modules
@@ -77,6 +80,16 @@ export function assertChunkCursorEquals(chunk: TreeChunk, expected: JsonableTree
 	const result = jsonableTreeFromFieldCursor(chunk.cursor());
 	assert.deepEqual(result, expected);
 	assert.equal(chunk.topLevelLength, expected.length);
+}
+
+/**
+ * Compares the logical tree contents of two mutable chunks.
+ */
+export function assertChunkedDataEqual(actual: MutableChunk, expected: MutableChunk): void {
+	assertStructuralEquality(
+		jsonableTreeFromFieldCursor(actual.cursor()),
+		jsonableTreeFromFieldCursor(expected.cursor()),
+	);
 }
 
 export function assertChunkCursorBatchEquals(

@@ -223,7 +223,7 @@ export class ChunkEditTraversal
 {
 	/** Shared cursor that applies the editor's ownership policy before crossing chunk boundaries. */
 	private readonly navigation: ChunkCursor;
-	private prepared: ChunkEdit | undefined;
+	#prepared: ChunkEdit | undefined;
 
 	/**
 	 * Starts on the supplied root node, ready to enter one of its fields.
@@ -241,15 +241,15 @@ export class ChunkEditTraversal
 			cursorForChunk: (chunk) => this.cursorForChunk(chunk),
 			releaseChunk: (cursor) => {
 				assertEditingCursor(cursor);
-				this.balanceCursorField(cursor);
+				this.#balanceCursorField(cursor);
 				cursor.release();
 			},
-			restoreField: (cursor) => this.balanceCursorField(cursor),
+			restoreField: (cursor) => this.#balanceCursorField(cursor),
 		});
 		this.enterNode(0);
 	}
 
-	private balanceCursorField(cursor: ChunkLocalCursor): void {
+	#balanceCursorField(cursor: ChunkLocalCursor): void {
 		assertEditingCursor(cursor);
 		if (cursor.mode === CursorLocationType.Fields) {
 			const field = cursor.getFieldEditor?.();
@@ -327,17 +327,17 @@ export class ChunkEditTraversal
 			ensureExclusiveBasicChunk(field, index, this.compressor);
 			location = locateNodeInChunks(owned, index);
 		}
-		this.prepared = field.acquireChild(location.indexOfChunk, true);
-		return { ...location, chunk: this.prepared.chunk };
+		this.#prepared = field.acquireChild(location.indexOfChunk, true);
+		return { ...location, chunk: this.#prepared.chunk };
 	}
 
 	/** Obtains the prepared child's {@link ChunkEditCursor} after the ownership check. */
 	private cursorForChunk(chunk: TreeChunk): ChunkLocalCursor {
 		// Editing adapters may carry format-specific mutation state, so do not reuse a read adapter here.
 		assert(isEditableChunk(chunk), 0xe0b /* Expected editable child storage */);
-		const scope = this.prepared;
+		const scope = this.#prepared;
 		assert(scope?.chunk === chunk, "Missing prepared edit scope");
-		this.prepared = undefined;
+		this.#prepared = undefined;
 		return chunk.getEditCursor(scope);
 	}
 

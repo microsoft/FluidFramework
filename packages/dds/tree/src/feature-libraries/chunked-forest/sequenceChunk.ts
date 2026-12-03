@@ -27,7 +27,7 @@ import {
  */
 export class SequenceChunk extends MutableChunk implements CompositeChunk, EditableChunk {
 	public readonly topLevelLength: number;
-	private readonly children: ChunkSequence;
+	readonly #children: ChunkSequence;
 	#balance: { revision: number; maximum: number; height: number | undefined } | undefined;
 
 	public override hasStableTopLevelLength(): boolean {
@@ -39,7 +39,7 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 	}
 
 	public get subChunks(): readonly TreeChunk[] {
-		return this.children.chunks;
+		return this.#children.chunks;
 	}
 
 	/**
@@ -52,7 +52,7 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 	 */
 	public getBalancedHeight(maximum: number): number | undefined {
 		this.assertReadable();
-		const revision = this.children.revision;
+		const revision = this.#children.revision;
 		if (this.#balance?.revision === revision && this.#balance.maximum === maximum) {
 			return this.#balance.height;
 		}
@@ -88,8 +88,8 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 	 */
 	public constructor(subChunks: readonly TreeChunk[]) {
 		super();
-		this.children = new ChunkSequence(subChunks, this, true);
-		this.topLevelLength = this.children.length;
+		this.#children = new ChunkSequence(subChunks, this, true);
+		this.topLevelLength = this.#children.length;
 	}
 
 	public clone(): SequenceChunk {
@@ -115,7 +115,7 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 		assert(!this.isShared(), 0xe0f /* Editing requires exclusive chunk ownership */);
 		const scope = edit ?? this.acquireEditor();
 		scope.assertFor(this);
-		return new SequenceEditCursor(this, this.children.acquireEditor(scope), scope);
+		return new SequenceEditCursor(this, this.#children.acquireEditor(scope), scope);
 	}
 
 	/** Consumes an external reference and returns independently owned child references. */
@@ -130,7 +130,7 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 	}
 
 	protected onUnreferenced(): void {
-		this.children.dispose();
+		this.#children.dispose();
 	}
 }
 
@@ -140,6 +140,9 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
  * Its field owner requires edits to preserve {@link SequenceChunk.topLevelLength}.
  */
 class SequenceEditCursor extends ChunkSequenceCursor implements ChunkEditCursor {
+	readonly #fieldEditor: ChunkSequenceEditor;
+	readonly #edit: ChunkEdit;
+
 	/**
 	 * Starts at an exclusive sequence's root field.
 	 * @remarks
@@ -148,21 +151,23 @@ class SequenceEditCursor extends ChunkSequenceCursor implements ChunkEditCursor 
 	public constructor(
 		/** Borrowed exclusive sequence supplying {@link SequenceChunk.topLevelLength}. */
 		chunk: SequenceChunk,
-		private readonly fieldEditor: ChunkSequenceEditor,
-		private readonly edit: ChunkEdit,
+		fieldEditor: ChunkSequenceEditor,
+		edit: ChunkEdit,
 	) {
 		super(chunk.subChunks, dummyRoot, chunk.topLevelLength);
+		this.#fieldEditor = fieldEditor;
+		this.#edit = edit;
 	}
 	public override getFieldChunks(): readonly TreeChunk[] {
-		return this.fieldEditor.chunks;
+		return this.#fieldEditor.chunks;
 	}
 	public getFieldEditor(): ChunkSequenceEditor {
-		this.fieldEditor.assertActive();
-		return this.fieldEditor;
+		this.#fieldEditor.assertActive();
+		return this.#fieldEditor;
 	}
 	public release(commit = true): void {
-		this.fieldEditor.close();
-		this.edit.close(commit);
+		this.#fieldEditor.close();
+		this.#edit.close(commit);
 	}
 	public override fork(): ChunkSequenceCursor {
 		return fail("Cannot fork editing cursor");

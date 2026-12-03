@@ -57,10 +57,10 @@ function makeRoot(): BasicChunk {
  */
 export class ChunkedForest implements IEditableForest, WithBreakable {
 	private activeVisitor?: DeltaVisitor;
-	private readonly rootSequence: ChunkSequence;
+	readonly #rootSequence: ChunkSequence;
 
 	public get roots(): BasicChunk {
-		const root = this.rootSequence.chunks[0];
+		const root = this.#rootSequence.chunks[0];
 		assert(root instanceof BasicChunk, "Expected basic forest root");
 		return root;
 	}
@@ -83,7 +83,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 		public readonly idCompressor?: IIdCompressor,
 		public readonly breaker: Breakable = new Breakable("ChunkedForest"),
 	) {
-		this.rootSequence = new ChunkSequence([roots]);
+		this.#rootSequence = new ChunkSequence([roots]);
 	}
 
 	public get isEmpty(): boolean {
@@ -136,7 +136,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			0x76a /* Must release existing visitor before acquiring another */,
 		);
 
-		const rootSequenceEditor = this.rootSequence.acquireEditor();
+		const rootSequenceEditor = this.#rootSequence.acquireEditor();
 		const rootEdit = rootSequenceEditor.acquireChild(0);
 		const editor = new ChunkEditTraversal(
 			this.roots,
