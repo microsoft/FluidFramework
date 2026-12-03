@@ -181,7 +181,9 @@ describe("independentView", () => {
 					view: new Map([["test", 1]]),
 					stored: new Map([["test", 2]]),
 				});
-				assert.equal(view.compatibility.canUpgrade, false);
+				assert.equal(view.compatibility.canUpgrade, true);
+				view.upgradeSchema();
+				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
 			} finally {
 				if (!branch.disposed) {
 					branch.dispose();
@@ -293,6 +295,7 @@ describe("independentView", () => {
 				initial.initialize(1);
 				initial.dispose();
 
+				// Metadata alone must not make equal-version clients repeatedly overwrite each other's schema.
 				for (const schema of [b, a, b]) {
 					const view = tree.viewWith(
 						new TreeViewConfigurationAlpha({
@@ -309,6 +312,7 @@ describe("independentView", () => {
 					view.dispose();
 				}
 
+				// Advancing the version permits one metadata update even though allowed content is unchanged.
 				const advanced = tree.viewWith(
 					new TreeViewConfigurationAlpha({
 						schema: b,
@@ -324,19 +328,25 @@ describe("independentView", () => {
 				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
 				advanced.dispose();
 
+				// The older configuration retains the newer metadata and version instead of undoing that update.
 				const older = tree.viewWith(
 					new TreeViewConfigurationAlpha({
 						schema: a,
 						schemaIdentity: identifySchema({ schemaVersion }),
 					}),
 				);
-				assert.equal(older.compatibility.canUpgrade, false);
-				assert.throws(() => older.upgradeSchema(), /cannot be upgraded/);
+				let olderChanges = 0;
+				older.events.on("schemaChanged", () => olderChanges++);
+				assert.equal(older.compatibility.canUpgrade, true);
+				older.upgradeSchema();
+				assert.equal(olderChanges, 0);
 				assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
+				older.dispose();
 			});
 		}
 
 		it("allows metadata changes alongside an additive schema upgrade without increasing versions", () => {
+			// Unlike a metadata-only update, adding strings changes allowed content and can carry new metadata.
 			const factory = new SchemaFactoryAlpha("additive-metadata-upgrade");
 			const a = factory.required(factory.number, { persistedMetadata: { app: "A" } });
 			const b = factory.required([factory.number, factory.string], {

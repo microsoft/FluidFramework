@@ -2819,7 +2819,7 @@ export interface TreeAlpha {
         idCompressor?: IIdCompressor_2;
     } & ICodecOptions): Unhydrated<TreeFieldFromImplicitField<TSchema>>;
     importConcise<const TSchema extends ImplicitFieldSchema | UnsafeUnknownSchema>(schema: UnsafeUnknownSchema extends TSchema ? ImplicitFieldSchema : TSchema & ImplicitFieldSchema, data: ConciseTree | undefined): Unhydrated<TSchema extends ImplicitFieldSchema ? TreeFieldFromImplicitField<TSchema> : TreeNode | TreeLeafValue | undefined>;
-    importVerbose<const TSchema extends ImplicitFieldSchema>(schema: TSchema, data: VerboseTree | undefined, options?: TreeParsingOptions): Unhydrated<TreeFieldFromImplicitField<TSchema>>;
+    importVerbose<const TSchema extends ImplicitFieldSchema>(schema: TSchema, data: VerboseTree | undefined, options?: TreeImportOptions): Unhydrated<TreeFieldFromImplicitField<TSchema>>;
     key2(node: TreeNode): string | number | undefined;
     // @deprecated
     on<K extends keyof TreeChangeEventsBeta<TNode>, TNode extends TreeNode>(node: TNode, eventName: K, listener: NoInfer<TreeChangeEventsBeta<TNode>[K]>): () => void;
@@ -2992,6 +2992,13 @@ export interface TreeIdentifierUtils {
     lengthen(view: UntypedTreeView, nodeIdentifier: number): string;
     shorten(view: UntypedTreeView, nodeIdentifier: string): number | undefined;
 }
+
+// @alpha @input
+export type TreeImportOptions = (TreeParsingOptions & {
+    readonly view?: never;
+}) | (Required<TreeEncodingOptions<KeyEncodingOptions.allStoredKeys>> & {
+    readonly view: UntypedTreeViewAlpha;
+});
 
 // @beta @sealed
 export interface TreeIndex<TKey, TValue> extends FluidReadonlyMap<TKey, TValue> {
@@ -3177,6 +3184,12 @@ export interface TreeViewAlpha<in out TSchema extends ImplicitFieldSchema | Unsa
     get root(): ReadableField<TSchema>;
     set root(newRoot: InsertableField<TSchema>);
     readonly schemaVersion: TreeViewSchemaVersions;
+}
+
+// @alpha
+export namespace TreeViewAlpha {
+    export function initializeNew<TRoot extends ImplicitFieldSchema>(tree: ITree, config: TreeViewConfiguration<TRoot>, initialContent: InsertableTreeFieldFromImplicitField<TRoot>): TreeViewAlpha<TRoot>;
+    export function openExisting<TRoot extends ImplicitFieldSchema>(tree: ITree, config: TreeViewConfiguration<TRoot>): ViewExistingResult<TRoot>;
 }
 
 // @beta @sealed
@@ -3366,6 +3379,27 @@ export interface ViewContent {
     readonly idCompressor: IIdCompressor;
     readonly schema: JsonCompatible;
     readonly tree: JsonCompatible<IFluidHandle>;
+}
+
+// @alpha @sealed
+export interface ViewExistingFailure {
+    readonly canView: false;
+    readonly incompatibilities: ViewTreeIncompatibilities;
+}
+
+// @alpha @sealed
+export type ViewExistingResult<TRoot extends ImplicitFieldSchema> = ViewExistingSuccess<TRoot> | ViewExistingFailure;
+
+// @alpha @sealed
+export interface ViewExistingSuccess<in out TRoot extends ImplicitFieldSchema> {
+    readonly canView: true;
+    readonly view: TreeViewAlpha<TRoot>;
+}
+
+// @alpha @sealed
+export interface ViewTreeIncompatibilities {
+    readonly upgrade: readonly SchemaUpgradeIncompatibility[];
+    readonly view: readonly SchemaViewIncompatibility[];
 }
 
 // @alpha @input

@@ -190,7 +190,11 @@ export {
 	type AnnotateAllowedTypesListUnsafe,
 	type FieldHasDefaultAlphaUnsafe,
 	type InsertableObjectFromSchemaRecordAlphaUnsafe,
-	type TreeViewAlpha,
+	TreeViewAlpha,
+	type ViewExistingFailure,
+	type ViewExistingResult,
+	type ViewExistingSuccess,
+	type ViewTreeIncompatibilities,
 	type TreeViewBeta,
 	type UntypedTreeView,
 	type UntypedTreeViewAlpha,
@@ -256,6 +260,8 @@ export {
 	type NodeSchemaOptionsAlpha,
 	KeyEncodingOptions,
 	type TreeParsingOptions,
+	type TreeImportOptions,
+	type TreeFieldFilter,
 	incrementalSummaryHint,
 	incrementalEncodingPolicyForAllowedTypes,
 	type SchemaFactory_base,
@@ -369,7 +375,10 @@ export {
 	nullSchema,
 } from "./leafNodeSchema.js";
 export type { LeafSchema, StringSchema } from "./leafNodeSchema.js";
-export { getUnhydratedContext } from "./createContext.js";
+export {
+	getUnhydratedContext,
+	getUnhydratedContextWithStoredSchema,
+} from "./createContext.js";
 export {
 	type TreeSchema,
 	type TransitiveSchemaInfo,
