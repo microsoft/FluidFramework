@@ -14,9 +14,15 @@ import {
 	TreeAlpha,
 	TreeBeta,
 } from "../../shared-tree/index.js";
-import { getKernel, SchemaFactory, TreeViewConfiguration } from "../../simple-tree/index.js";
+import {
+	createIdentifierIndex,
+	getKernel,
+	SchemaFactory,
+	TreeViewConfiguration,
+} from "../../simple-tree/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { simpleTreeNodeSlot } from "../../simple-tree/core/treeNodeKernel.js";
+import { brand } from "../../util/index.js";
 import { createTestUndoRedoStacks, getView } from "../utils.js";
 
 const sf = new SchemaFactory("release");
@@ -399,6 +405,60 @@ describe("TreeAlpha.release", () => {
 		offChanging();
 		assert(validateUsageError(/while the tree is being changed/)(releaseError as Error));
 		assert.equal(target.label, "item 1");
+		view.dispose();
+	});
+
+	it("releases a node with more anchored children than a function call can take as arguments", () => {
+		class Wide extends sf.object("Wide", { entries: sf.map(sf.number) }) {}
+		const view = getView(new TreeViewConfiguration({ schema: Wide }));
+		const entryCount = 200_000;
+		view.initialize({
+			entries: new Map(Array.from({ length: entryCount }, (_, index) => [`${index}`, index])),
+		});
+		const entries = view.root.entries;
+		const anchorNode = getKernel(entries).anchorNode;
+		assert(anchorNode !== undefined);
+		// Each map entry is its own field, so anchoring every entry gives the map node that many anchored children.
+		const anchorSet = view.checkout.forest.anchors;
+		const anchors = Array.from({ length: entryCount }, (_, index) =>
+			anchorSet.track({
+				parent: anchorNode,
+				parentField: brand(`${index}`),
+				parentIndex: 0,
+			}),
+		);
+		TreeAlpha.release(entries);
+		assert.equal(view.root.entries.get("7"), 7);
+		for (const anchor of anchors) {
+			anchorSet.forget(anchor);
+		}
+		view.dispose();
+	});
+
+	it("does not keep fields created to find the parent of a node read without its parent", () => {
+		class Tagged extends sf.object("Tagged", { id: sf.identifier, value: sf.number }) {}
+		class Holder extends sf.object("Holder", { tagged: Tagged }) {}
+		class Holders extends sf.object("Holders", { holders: sf.array(Holder) }) {}
+		const view = getView(new TreeViewConfiguration({ schema: Holders }));
+		view.initialize({ holders: [{ tagged: { value: 1 } }, { tagged: { value: 2 } }] });
+		const holder = view.root.holders[1];
+		const id = holder.tagged.id;
+		TreeAlpha.release(holder);
+		const context = view.checkout.forest.anchors.slots.get(ContextSlot);
+		assert(context !== undefined);
+		const index = createIdentifierIndex(view);
+		const notRead = context.withAnchors.size;
+		for (let round = 0; round < 5; round++) {
+			// The index creates the node from its anchor, without reading its parent.
+			const tagged = index.get(id);
+			assert(tagged instanceof Tagged);
+			const parent = Tree.parent(tagged);
+			assert(parent instanceof Holder);
+			assert.equal(Tree.parent(tagged), parent);
+			TreeAlpha.release(parent);
+			assert.equal(context.withAnchors.size, notRead);
+		}
+		index.dispose();
 		view.dispose();
 	});
 });

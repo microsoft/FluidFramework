@@ -7,7 +7,7 @@
 
 import { createEmitter } from "@fluid-internal/client-utils";
 import type { HasListeners, Listenable } from "@fluidframework/core-interfaces/internal";
-import { assert, fail } from "@fluidframework/core-utils/internal";
+import { assert, fail, oob } from "@fluidframework/core-utils/internal";
 
 import {
 	type Brand,
@@ -1247,9 +1247,8 @@ class PathNode extends ReferenceCountedBase implements AnchorNode {
 		assert(this.status === Status.Alive, 0x40e /* PathNode must be alive */);
 		const key = child.parentField;
 		const field = this.children.get(key);
-		// TODO: should do more optimized search (ex: binary search or better) using child.parentIndex()
 		// Note that this is the index in the list of child paths, not the index within the field
-		const childIndex = field?.indexOf(child) ?? -1;
+		const childIndex = field === undefined ? -1 : positionOfChild(field, child);
 		assert(childIndex !== -1, 0x35c /* child must be parented to be removed */);
 		field?.splice(childIndex, 1);
 		if (field?.length === 0) {
@@ -1285,6 +1284,31 @@ class PathNode extends ReferenceCountedBase implements AnchorNode {
 			this.status = Status.Disposed;
 		}
 	}
+}
+
+/**
+ * Finds the position of `child` in `children`, the children of a field, which are normally sorted by parentIndex.
+ * @returns The position, or -1 if `child` is not in `children`.
+ * @remarks
+ * Looks for `child` by its parentIndex, then searches the whole array if `children` are not sorted.
+ */
+function positionOfChild(children: readonly PathNode[], child: PathNode): number {
+	const index = child.parentIndex;
+	// When every node of the field is anchored, each child's position is its index.
+	if (children[index] === child) {
+		return index;
+	}
+	let min = 0;
+	let max = children.length;
+	while (min < max) {
+		const mid = Math.floor((min + max) / 2);
+		if ((children[mid] ?? oob()).parentIndex < index) {
+			min = mid + 1;
+		} else {
+			max = mid;
+		}
+	}
+	return children[min] === child ? min : children.indexOf(child);
 }
 
 /**

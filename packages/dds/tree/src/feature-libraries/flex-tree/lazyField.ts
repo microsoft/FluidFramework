@@ -131,12 +131,8 @@ export function makeField(
 		fail(0xb10 /* missing anchor */);
 
 	// Since anchor-set could be reused across a flex tree context getting disposed, key off the flex tree node not the anchor.
-	const cacheKey = anchorNode.slots.get(flexTreeSlot);
-
-	// If there is no flex tree parent node, skip caching: this is not expected to be a hot path, but should probably be fixed at some point.
-	if (cacheKey === undefined) {
-		return makeFlexTreeField();
-	}
+	// The parent's flex tree node is created if needed, so that the field is cached, and disposed with the parent.
+	const cacheKey = anchorNode.slots.get(flexTreeSlot) ?? createParentNode(context, cursor);
 
 	const innerCache = getOrCreate(fieldCache, cacheKey, () => new Map<FieldKey, LazyField>());
 	const result = getOrCreate(innerCache, fieldAnchor.fieldKey, makeFlexTreeField);
@@ -146,6 +142,20 @@ export function makeField(
 		context.checkout.forest.anchors.forget(fieldAnchor.parent);
 	}
 	return result;
+}
+
+/**
+ * Creates the flex tree node of the node which contains the field `cursor` is in, leaving `cursor` in that field.
+ */
+function createParentNode(
+	context: Context,
+	cursor: ITreeSubscriptionCursor,
+): HydratedFlexTreeNode {
+	const key = cursor.getFieldKey();
+	cursor.exitField();
+	const parent = getOrCreateHydratedFlexTreeNode(context, cursor);
+	cursor.enterField(key);
+	return parent;
 }
 
 /**

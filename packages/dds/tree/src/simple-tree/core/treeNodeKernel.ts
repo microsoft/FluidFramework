@@ -772,7 +772,10 @@ export function releaseTreeNode(node: TreeNode): void {
 				"Nodes cannot be released while they, or nodes under them, have event listeners. Remove the listeners first.",
 			);
 		}
-		anchorNodes.push(...anchorNode.anchoredChildren());
+		// Not `push(...children)`: a node can have more children than a function call can take as arguments.
+		for (const child of anchorNode.anchoredChildren()) {
+			anchorNodes.push(child);
+		}
 	}
 
 	// Release descendants first: an anchor node is disposed once it has no children and nothing references it.

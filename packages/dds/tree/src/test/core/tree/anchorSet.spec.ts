@@ -584,6 +584,40 @@ describe("AnchorSet", () => {
 		assert.deepEqual([...node1.anchoredChildren()], []);
 	});
 
+	for (const [name, indices] of [
+		["dense", Array.from({ length: 40 }, (_, index) => index)],
+		["sparse", Array.from({ length: 40 }, (_, index) => index * 3 + 1)],
+	] as const) {
+		it(`children of a field can be removed in any order (${name} indices)`, () => {
+			const removalOrders: number[][] = [
+				[...indices.keys()].reverse(),
+				[...indices.keys()],
+				[...indices.keys()].map((_, position) =>
+					position % 2 === 0 ? position / 2 : indices.length - 1 - (position - 1) / 2,
+				),
+			];
+			for (const order of removalOrders) {
+				const anchors = new AnchorSet();
+				const parentAnchor = anchors.track(makePath([rootFieldKey, 0]));
+				const parent = anchors.locate(parentAnchor) ?? assert.fail();
+				const children = indices.map((index) =>
+					anchors.track({ parent, parentField: fieldFoo, parentIndex: index }),
+				);
+				const remaining = new Set(order);
+				for (const position of order) {
+					anchors.forget(children[position] ?? assert.fail());
+					remaining.delete(position);
+					assert.deepEqual(
+						[...parent.anchoredChildren()].map((child) => child.parentIndex),
+						[...remaining].sort((a, b) => a - b).map((p) => indices[p]),
+					);
+				}
+				anchors.forget(parentAnchor);
+				assert(anchors.isEmpty());
+			}
+		});
+	}
+
 	it("isUpdating is true while a visitor is in use", () => {
 		const anchors = new AnchorSet();
 		assert.equal(anchors.isUpdating(), false);
