@@ -732,9 +732,7 @@ class Cursor
 		}
 		this.mode = CursorLocationType.Nodes;
 		this.fieldKey = undefined;
-		this.#moveToPosition(
-			this.positionIndex + f.offset + childIndex * f.shape.nodeCount,
-		);
+		this.#moveToPosition(this.positionIndex + f.offset + childIndex * f.shape.nodeCount);
 		assert(this.fieldIndex === childIndex, 0x4cc /* should be at selected child */);
 		return true;
 	}
