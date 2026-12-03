@@ -9,6 +9,7 @@ import {
 	type DeltaVisitor,
 	type FieldKey,
 	type TreeChunk,
+	type TreeValue,
 	type TreeNodeSchemaIdentifier,
 	type TreeStoredSchema,
 	type TreeStoredSchemaSubscription,
@@ -21,6 +22,7 @@ import {
 	type ShapeInfo,
 	Chunker,
 	defaultChunkPolicy,
+	groupChunks,
 	makeTreeChunker,
 	polymorphic,
 	tryShapeFromNodeSchema,
@@ -35,6 +37,13 @@ import {
 } from "../../../feature-libraries/chunked-forest/chunkedForest.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { SequenceChunk } from "../../../feature-libraries/chunked-forest/sequenceChunk.js";
+import {
+	getFieldLength,
+	locateNodeInChunks,
+	// eslint-disable-next-line import-x/no-internal-modules
+} from "../../../feature-libraries/chunked-forest/chunkEditing.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { getChunkSequence } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
 import {
 	TreeShape,
 	UniformChunk,
@@ -52,6 +61,7 @@ import {
 } from "../../../simple-tree/index.js";
 import { brand, makeArray } from "../../../util/index.js";
 import { testForest } from "../../forestTestSuite.js";
+import { forEachChunk, numericBasicChunk } from "./fieldCursorTestUtilities.js";
 
 function forestWithFields(
 	chunker: IChunker,
@@ -232,6 +242,288 @@ describe("ChunkedForest", () => {
 		true,
 		[],
 	);
+
+	describe("owned sequence cache coherence", () => {
+		const maximum = 4;
+		const source: FieldKey = brand("incoming");
+		const destination: FieldKey = brand("outgoing");
+
+		/** Reads this fixture's leaf content without using lengths, offsets, or indexed lookup. */
+		function contentOf(chunks: readonly TreeChunk[]): TreeValue[] {
+			return chunks.flatMap((chunk) => {
+				if (chunk instanceof SequenceChunk) {
+					return contentOf(chunk.subChunks);
+				}
+				if (chunk instanceof UniformChunk) {
+					assert.equal(chunk.shape.treeShape.fieldsArray.length, 0);
+					return [...chunk.values];
+				}
+				assert(chunk instanceof BasicChunk && chunk.fields.size === 0);
+				assert(chunk.value !== undefined);
+				return [chunk.value];
+			});
+		}
+
+		/** Compares every cached length and indexed child location with independently read content. */
+		function checkIndexes(chunks: readonly TreeChunk[]): number {
+			assert(chunks.length <= maximum);
+			const children = chunks.map((chunk) => contentOf([chunk]));
+			const expected = children.flat();
+			assert.equal(getFieldLength(chunks), expected.length);
+			const sequence = getChunkSequence(chunks);
+			let end = 0;
+			const ends = children.map((values) => (end += values.length));
+			if (sequence !== undefined) {
+				assert.equal(sequence.length, expected.length);
+				assert.deepEqual(sequence.index, chunks.length < 2 ? undefined : ends);
+			}
+			let start = 0;
+			let height: number | undefined;
+			for (const [index, chunk] of chunks.entries()) {
+				const values = children[index];
+				assert.equal(chunk.topLevelLength, values.length);
+				for (let offset = 0; offset < values.length; offset++) {
+					const location = locateNodeInChunks(chunks, start + offset);
+					assert.equal(location.chunk, chunk);
+					assert.equal(location.indexOfChunk, index);
+					assert.equal(location.indexWithinChunk, offset);
+				}
+				start += values.length;
+				let nextHeight = 0;
+				if (chunk instanceof SequenceChunk) {
+					assert(chunk.subChunks.length >= Math.ceil(maximum / 2));
+					nextHeight = checkIndexes(chunk.subChunks) + 1;
+					assert.equal(chunk.getBalancedHeight(maximum), nextHeight);
+				}
+				assert(height === undefined || height === nextHeight);
+				height = nextHeight;
+			}
+			return height ?? 0;
+		}
+
+		function setup(chunks: TreeChunk[], uniform = false) {
+			const schema = new TreeStoredSchemaRepository(toInitialSchema(numberSchema));
+			const chunker = new Chunker(
+				schema,
+				defaultSchemaPolicy,
+				maximum,
+				1,
+				uniform ? 64 : 0,
+				64,
+				() => (uniform ? numberShape : polymorphic),
+			);
+			const forest = forestWithFields(chunker, new Map([[rootFieldKey, chunks]]));
+			return forest;
+		}
+
+		/** Warms balance/index caches and retains their identities to check an unchanged shared ancestor. */
+		function warm(forest: ChunkedForest) {
+			const groups: {
+				chunk: SequenceChunk;
+				length: number;
+				index: readonly number[] | undefined;
+				ends: readonly number[] | undefined;
+				revision: number;
+				height: number | undefined;
+			}[] = [];
+			forEachChunk(forest.roots, (chunk) => {
+				if (chunk instanceof SequenceChunk) {
+					const sequence = getChunkSequence(chunk.subChunks);
+					assert(sequence !== undefined);
+					groups.push({
+						chunk,
+						length: chunk.topLevelLength,
+						index: sequence.index,
+						ends: sequence.index === undefined ? undefined : [...sequence.index],
+						revision: sequence.revision,
+						height: chunk.getBalancedHeight(maximum),
+					});
+				}
+			});
+			checkIndexes(forest.roots.fields.get(rootFieldKey) ?? []);
+			return groups;
+		}
+
+		function check(forest: ChunkedForest, expected: readonly TreeValue[]): void {
+			const chunks = forest.roots.fields.get(rootFieldKey) ?? [];
+			assert.deepEqual(contentOf(chunks), expected);
+			checkIndexes(chunks);
+			const reader = forest.allocateCursor();
+			forest.tryMoveCursorToField({ fieldKey: rootFieldKey, parent: undefined }, reader);
+			assert.equal(reader.getFieldLength(), expected.length);
+			for (const [index, value] of expected.entries()) {
+				reader.enterNode(index);
+				assert.equal(reader.value, value);
+				reader.exitNode();
+			}
+			const scanned: TreeValue[] = [];
+			for (let next = reader.firstNode(); next; next = reader.nextNode()) {
+				assert(reader.value !== undefined);
+				scanned.push(reader.value);
+			}
+			assert.deepEqual(scanned, expected);
+			reader.free();
+		}
+
+		function checkUnchanged(cached: ReturnType<typeof warm>): void {
+			for (const item of cached) {
+				const sequence = getChunkSequence(item.chunk.subChunks);
+				assert(sequence !== undefined);
+				assert.equal(item.chunk.topLevelLength, item.length);
+				assert.equal(sequence.index, item.index);
+				assert.deepEqual(sequence.index, item.ends);
+				assert.equal(sequence.revision, item.revision);
+				assert.equal(item.chunk.getBalancedHeight(maximum), item.height);
+			}
+		}
+
+		function create(visitor: DeltaVisitor, value: number): void {
+			const chunk = new UniformChunk(numberShape.withTopLevelLength(1), [value]);
+			const cursor = chunk.cursor();
+			cursor.enterNode(0);
+			visitor.create([cursor], source);
+			chunk.referenceRemoved();
+		}
+
+		for (const shared of [false, true]) {
+			it(`publishes in-place uniform growth through replaced owning paths before visitor.free (shared: ${shared})`, () => {
+				const original = new UniformChunk(numberShape.withTopLevelLength(2), [0, 1]);
+				const forest = setup(
+					groupChunks([original, ...makeArray(63, (index) => numericBasicChunk(index + 2))], {
+						...defaultChunkPolicy,
+						sequenceChunkSplitThreshold: maximum,
+					}),
+					true,
+				);
+				const before = contentOf(forest.roots.fields.get(rootFieldKey) ?? []);
+				const cached = warm(forest);
+				assert(cached.length > 4);
+				assert(cached.every(({ height }) => height !== undefined));
+				const retained = shared ? forest.clone(forest.schema) : undefined;
+				assert.equal(
+					original.isShared(),
+					false,
+					"Sharing starts only at the retained ancestor",
+				);
+				const visitor = forest.acquireVisitor();
+				visitor.enterField(rootFieldKey);
+				const expected = [...before];
+				let accumulator: UniformChunk | undefined;
+				for (const [offset, value] of [100, 101].entries()) {
+					create(visitor, value);
+					visitor.attach(source, 1, 2 + offset);
+					expected.splice(2 + offset, 0, value);
+					check(forest, expected);
+					let first = forest.roots.fields.get(rootFieldKey)?.[0];
+					while (first instanceof SequenceChunk) {
+						first = first.subChunks[0];
+					}
+					assert(first instanceof UniformChunk);
+					if (accumulator === undefined) {
+						assert.equal(first === original, !shared);
+						accumulator = first;
+					} else {
+						assert.equal(first, accumulator, "The now-exclusive chunk must grow in place");
+					}
+					assert.deepEqual(first.values, [0, 1, ...[100, 101].slice(0, offset + 1)]);
+					assert.equal(first.topLevelLength, offset + 3);
+					if (retained !== undefined) {
+						check(retained, before);
+						assert.deepEqual(original.values, [0, 1]);
+						checkUnchanged(cached);
+					}
+				}
+				visitor.detach({ start: 2, end: 4 }, destination, { minor: 0 }, false);
+				check(forest, before);
+				checkIndexes(forest.roots.fields.get(destination) ?? []);
+				assert.deepEqual(contentOf(forest.roots.fields.get(destination) ?? []), [100, 101]);
+				visitor.destroy(destination, 2);
+				visitor.exitField(rootFieldKey);
+				visitor.free();
+				const cleanup = forest.acquireVisitor();
+				cleanup.destroy(rootFieldKey, before.length);
+				cleanup.free();
+				if (retained !== undefined) {
+					const release = retained.acquireVisitor();
+					release.destroy(rootFieldKey, before.length);
+					release.free();
+				}
+				assert(original.isUnreferenced());
+			});
+
+			for (const repair of ["split", "redistribute", "merge", "collapse"] as const) {
+				it(`publishes nested indexes after ${repair} before visitor.free (shared: ${shared})`, () => {
+					let next = 0;
+					const group = (count: number): SequenceChunk =>
+						new SequenceChunk(makeArray(count, () => numericBasicChunk(next++)));
+					const firstCounts =
+						repair === "split"
+							? [4, 4, 4, 4]
+							: repair === "redistribute"
+								? [2, 4, 2, 2]
+								: [2, 2, 2, 2];
+					const chunks =
+						repair === "collapse"
+							? [group(2), group(2)]
+							: [
+									new SequenceChunk(firstCounts.map(group)),
+									new SequenceChunk(makeArray(4, () => group(4))),
+								];
+					const forest = setup(chunks);
+					const before = contentOf(chunks);
+					const cached = warm(forest);
+					const retained = shared ? forest.clone(forest.schema) : undefined;
+					const visitor = forest.acquireVisitor();
+					visitor.enterField(rootFieldKey);
+					const expected = [...before];
+					if (repair === "split") {
+						create(visitor, -1);
+						visitor.attach(source, 1, 2);
+						expected.splice(2, 0, -1);
+					} else {
+						visitor.detach({ start: 0, end: 1 }, destination, { minor: 0 }, false);
+						expected.splice(0, 1);
+					}
+					check(forest, expected);
+					const edited = forest.roots.fields.get(rootFieldKey) ?? [];
+					if (repair === "split") {
+						assert.equal(edited.length, 3, "Overflow must split both levels on the path");
+					} else if (repair === "collapse") {
+						assert(edited.every((chunk) => chunk instanceof BasicChunk));
+					} else {
+						const parent = edited[0];
+						assert(parent instanceof SequenceChunk);
+						assert.equal(parent.subChunks.length, repair === "merge" ? 3 : 4);
+						const child = parent.subChunks[0];
+						assert(child instanceof SequenceChunk);
+						assert.equal(child.subChunks.length, 3);
+					}
+					if (retained !== undefined) {
+						check(retained, before);
+						checkUnchanged(cached);
+					}
+					if (repair !== "split") {
+						assert.deepEqual(
+							contentOf(forest.roots.fields.get(destination) ?? []),
+							before.slice(0, 1),
+						);
+						visitor.destroy(destination, 1);
+						check(forest, expected);
+					}
+					visitor.exitField(rootFieldKey);
+					visitor.free();
+					const cleanup = forest.acquireVisitor();
+					cleanup.destroy(rootFieldKey, expected.length);
+					cleanup.free();
+					if (retained !== undefined) {
+						const release = retained.acquireVisitor();
+						release.destroy(rootFieldKey, before.length);
+						release.free();
+					}
+				});
+			}
+		}
+	});
 
 	describe("uniform editing", () => {
 		const schemaFactory = new SchemaFactory("uniform-edit-tests");
