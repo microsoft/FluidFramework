@@ -41,7 +41,7 @@ interface NodeComparisonDiagnostics extends ComparisonDiagnostics {
  *
  * @remarks
  * These modes separate content compatibility from the ordering needed to prevent upgrade cycles.
- * Neither mode compares schema versions itself.
+ * These modes do not compare schema versions themselves.
  */
 export enum SchemaComparisonMode {
 	/**
@@ -61,6 +61,18 @@ export enum SchemaComparisonMode {
 	 * These conditions can be checked with {@link compareSchemaVersions}.
 	 */
 	ContentOnly,
+
+	/**
+	 * Requires monotonic upgrades and rejects field-kind changes that preserve {@link Multiplicity}.
+	 *
+	 * @remarks
+	 * Required and identifier fields both require exactly one child node, so this mode rejects changes between them.
+	 * Allowed node types are checked separately and must still include all previously allowed types.
+	 *
+	 * Used for versioned schemas without an authorized version increase, so an equal or older configuration cannot reverse a version-ordered field-kind change.
+	 * Changes that widen multiplicity, such as making a required field optional, remain permitted.
+	 */
+	MonotonicWithoutVersionIncrease,
 }
 
 /**
@@ -205,7 +217,7 @@ function reportUnsatisfiedNodeSchemaRequirement(
 	}
 	assert(
 		proposed instanceof ObjectNodeStoredSchema,
-		"Only object and map node requirements can prevent construction of a defined node.",
+		0xe18 /* Only object and map node requirements can prevent construction of a defined node. */,
 	);
 	for (const [fieldKey, field] of proposed.objectNodeFields) {
 		if (isNeverField(policy, originalData, field)) {
@@ -221,7 +233,9 @@ function reportUnsatisfiedNodeSchemaRequirement(
 			return;
 		}
 	}
-	fail("A node that cannot be constructed must have an unsatisfied schema requirement.");
+	fail(
+		0xe19 /* A node that cannot be constructed must have an unsatisfied schema requirement. */,
+	);
 }
 
 function reportNodeKindMismatch(
@@ -302,14 +316,18 @@ export function allowsFieldSuperset(
 
 	const supersetKind = policy.fieldKinds.get(superset.kind) ?? fail(0xb1b /* missing kind */);
 
-	const kindCompatible =
-		comparisonMode === SchemaComparisonMode.Monotonic
-			? supersetKind.options.allowMonotonicUpgradeFrom.has(original.kind)
-			: allowsMultiplicitySuperset(
-					(policy.fieldKinds.get(original.kind) ?? fail(0xcab /* missing kind */))
-						.multiplicity,
-					supersetKind.multiplicity,
-				);
+	let kindCompatible: boolean;
+	if (comparisonMode === SchemaComparisonMode.Monotonic) {
+		kindCompatible = supersetKind.options.allowMonotonicUpgradeFrom.has(original.kind);
+	} else {
+		const originalKind =
+			policy.fieldKinds.get(original.kind) ?? fail(0xcab /* missing kind */);
+		kindCompatible =
+			comparisonMode === SchemaComparisonMode.MonotonicWithoutVersionIncrease
+				? supersetKind.options.allowMonotonicUpgradeFrom.has(original.kind) &&
+					originalKind.multiplicity !== supersetKind.multiplicity
+				: allowsMultiplicitySuperset(originalKind.multiplicity, supersetKind.multiplicity);
+	}
 	if (!kindCompatible && diagnostics !== undefined) {
 		diagnostics.incompatibilities.push({
 			mismatch: "fieldKind",

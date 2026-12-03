@@ -534,8 +534,45 @@ export function getSchemaUpgradeCandidate(
 			}
 		}
 
-		return { rootFieldSchema, nodeSchema, schemaVersion: viewSchema.schemaVersion };
+		return {
+			rootFieldSchema,
+			nodeSchema,
+			schemaVersion: composeSchemaVersions(
+				storedSchema.schemaVersion,
+				viewSchema.schemaVersion,
+			),
+		};
 	});
+}
+
+/**
+ * Combines stored and configured schema versions, keeping the highest value for each identifier and retaining omitted stored identifiers.
+ *
+ * @remarks
+ * Neither input is modified.
+ * The result preserves version history but does not authorize an upgrade:
+ * {@link isSchemaUpgradeAllowed} must also check the original configured versions before permitting changes that require a version increase.
+ *
+ * @param stored - Versions already stored in the document, or `undefined` if it is unversioned.
+ * @param requested - Versions configured by the view, which may omit or decrease stored versions during rollback.
+ * @returns The combined versions, or `undefined` if neither input has a version map.
+ * An empty map remains distinct from `undefined`.
+ */
+export function composeSchemaVersions(
+	stored: SchemaVersions | undefined,
+	requested: SchemaVersions | undefined,
+): SchemaVersions | undefined {
+	if (stored === undefined) {
+		return requested;
+	}
+	if (requested === undefined) {
+		return stored;
+	}
+	const composed = new Map(stored);
+	for (const [identifier, version] of requested) {
+		composed.set(identifier, Math.max(composed.get(identifier) ?? version, version));
+	}
+	return composed;
 }
 
 /**
@@ -770,9 +807,8 @@ function getOrCreateSchemaComponent(root: TreeNodeSchema): SchemaComponent {
 
 					// Optional-field staging
 					if (isObjectNodeSchema(schema)) {
-						// Read from the normalized field schema (which ObjectNodeSchema.fields entries copy), so that `fields` is not created here.
-						for (const { schema: field } of schema.flexKeyMap.values()) {
-							hasStagedSchema ||= (field as FieldSchemaAlpha).isStagedOptional !== false;
+						for (const field of schema.fields.values()) {
+							hasStagedSchema ||= field.isStagedOptional !== false;
 						}
 					}
 				}

@@ -73,7 +73,8 @@ export type SchemaVersionMap = Readonly<Record<string, number>>;
  * These states are distinct: adding or removing even an empty map changes version ordering.
  *
  * Once versions are stored in a document, schema upgrades must retain every identifier without decreasing its value.
- * Within that constraint, monotonic schema changes do not require a version increase.
+ * Monotonic schema changes generally do not require a version increase.
+ * For versioned documents, switching between a required string field and an identifier field requires a version increase in either direction, even when the upgrade also adds allowed content.
  * Other content-preserving changes require both the stored and proposed schemas to have version maps,
  * with at least one increased value or added identifier to prevent inverse upgrades.
  * Adding the first version map alone does not permit these changes, and no version increase permits discarding previously allowed content.

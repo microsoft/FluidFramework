@@ -1735,6 +1735,24 @@ describe("sharedTreeView", () => {
 			},
 		);
 
+		it("disposing a stale view again leaves its replacement active", () => {
+			const tree = new TestTreeProviderLite().trees[0];
+			const config = new TreeViewConfiguration({ schema: SchemaFactory.number });
+			const first = tree.viewWith(config);
+			first.initialize(1);
+			first.dispose();
+
+			// The replacement now owns the checkout's only view slot.
+			const replacement = tree.viewWith(config);
+			first.dispose(); // Dispose the original view again - this should not affect the replacement
+
+			// A third view must be rejected normally, without breaking the active view.
+			assert.throws(() => tree.viewWith(config), validateUsageError(/second tree view/));
+			replacement.root = 2;
+			assert.equal(replacement.root, 2);
+			replacement.dispose();
+		});
+
 		it("views should not be double-disposed on schema upgrade", () => {
 			const provider = new TestTreeProviderLite(1);
 
@@ -3053,11 +3071,8 @@ describe("sharedTreeView", () => {
 			view.initialize(5);
 			const fork = view.fork();
 
-			// Break the fork by calling initialize() on an already-initialized tree.
-			assert.throws(
-				() => fork.initialize(10),
-				validateUsageError("Tree cannot be initialized more than once."),
-			);
+			// Break the fork directly: this test is about which checkouts share its broken state.
+			assert.throws(() => fork.checkout.breaker.break(new Error("broken fork")));
 
 			// Fork should now be broken.
 			assert.throws(() => fork.root, validateUsageError(/invalid state/));
@@ -3073,10 +3088,7 @@ describe("sharedTreeView", () => {
 			const fork2 = view.fork();
 
 			// Break fork1.
-			assert.throws(
-				() => fork1.initialize(10),
-				validateUsageError("Tree cannot be initialized more than once."),
-			);
+			assert.throws(() => fork1.checkout.breaker.break(new Error("broken fork")));
 			assert.throws(() => fork1.root, validateUsageError(/invalid state/));
 
 			// Sibling fork should still be usable.
@@ -3091,10 +3103,7 @@ describe("sharedTreeView", () => {
 			const fork2 = fork1.checkout.fork().viewWith(config);
 
 			// Break the transitive fork.
-			assert.throws(
-				() => fork2.initialize(10),
-				validateUsageError("Tree cannot be initialized more than once."),
-			);
+			assert.throws(() => fork2.checkout.breaker.break(new Error("broken fork")));
 			assert.throws(() => fork2.root, validateUsageError(/invalid state/));
 
 			// fork1 should still be usable.
