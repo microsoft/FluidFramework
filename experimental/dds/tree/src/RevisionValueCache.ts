@@ -5,7 +5,6 @@
 
 import { assert } from '@fluidframework/core-utils/internal';
 import { BTree } from '@tylerbu/sorted-btree-es6';
-import LRU from 'lru-cache';
 
 import { compareFiniteNumbers, fail } from './Common.js';
 
@@ -21,6 +20,24 @@ import { compareFiniteNumbers, fail } from './Common.js';
  * @alpha
  */
 export type Revision = number;
+
+/** An evictable entry in circular recency order. A detached entry links to itself. */
+class EvictableEntry<TValue> {
+	public older: EvictableEntry<TValue> = this;
+	public newer: EvictableEntry<TValue> = this;
+
+	public constructor(
+		public readonly revision: Revision,
+		public value: TValue
+	) {}
+
+	public unlink(): void {
+		this.older.newer = this.newer;
+		this.newer.older = this.older;
+		this.older = this;
+		this.newer = this;
+	}
+}
 
 /**
  * A cache of `TValue`s corresponding to `Revision`s.
@@ -44,12 +61,13 @@ export class RevisionValueCache<TValue> {
 	private readonly sortedEntries = new BTree<Revision, TValue>(undefined, compareFiniteNumbers);
 
 	/**
-	 * Cache of most recently used evictable entries.
-	 * Subset of `sortedValues` eligible for eviction:
-	 * All entries are also in `sortedValues`, and are removed from `sortedValues` when evicted from this cache.
-	 * Evicts least recently used entries.
+	 * Index for exact hits outside the retention window.
+	 * A hit moves the entry in the ring without deleting and reinserting its map key.
 	 */
-	private readonly evictableRevisions: LRU<Revision, TValue>;
+	private readonly evictableRevisions = new Map<Revision, EvictableEntry<TValue>>();
+	/** The next entry after the newest is the oldest. */
+	private newest?: EvictableEntry<TValue>;
+	private readonly maxEvictableEntries: number;
 
 	/**
 	 * The oldest revision that must be retained in memory.
@@ -59,6 +77,7 @@ export class RevisionValueCache<TValue> {
 	public constructor(
 		/**
 		 * Maximum capacity for evictable cache entries (those neither marked as retained nor within the retention window).
+		 * Zero means unlimited.
 		 */
 		evictableSize: number,
 		/**
@@ -72,19 +91,10 @@ export class RevisionValueCache<TValue> {
 		retainedRevision?: [Revision, TValue]
 	) {
 		assert(retentionWindowStart >= 0, 0x62c /* retentionWindowStart must be initialized >= 0 */);
-		this.evictableRevisions = new LRU({
-			max: evictableSize,
-			noDisposeOnSet: true,
-			dispose: (revision) => {
-				if (revision >= this.retentionWindowStart) {
-					fail('Entries in retention window should never be evicted.');
-				}
-				if (this.retainedRevision === revision) {
-					fail('Retained entries should not be evicted');
-				}
-				this.sortedEntries.delete(revision);
-			},
-		});
+		if (evictableSize && (typeof evictableSize !== 'number' || evictableSize < 0)) {
+			throw new TypeError('max must be a non-negative number');
+		}
+		this.maxEvictableEntries = evictableSize || Infinity;
 
 		if (retainedRevision !== undefined) {
 			this.cacheRetainedValue(retainedRevision[0], retainedRevision[1]);
@@ -96,6 +106,51 @@ export class RevisionValueCache<TValue> {
 	 */
 	public isWithinRetentionWindow(revision: Revision): boolean {
 		return revision >= this.retentionWindowStart;
+	}
+
+	private markRecentlyUsed(entry: EvictableEntry<TValue>): void {
+		if (entry === this.newest) {
+			return;
+		}
+		// If entry is the oldest, rotating the ring needs no link updates.
+		if (this.newest !== undefined && this.newest.newer !== entry) {
+			entry.unlink();
+			entry.older = this.newest;
+			entry.newer = this.newest.newer;
+			entry.newer.older = entry;
+			this.newest.newer = entry;
+		}
+		this.newest = entry;
+	}
+
+	private cacheEvictable(revision: Revision, value: TValue): void {
+		let entry = this.evictableRevisions.get(revision);
+		if (entry !== undefined) {
+			entry.value = value;
+		} else {
+			entry = new EvictableEntry(revision, value);
+			this.evictableRevisions.set(revision, entry);
+		}
+		this.markRecentlyUsed(entry);
+		if (this.evictableRevisions.size > this.maxEvictableEntries) {
+			const oldest = entry.newer;
+			if (oldest.revision >= this.retentionWindowStart) {
+				fail('Entries in retention window should never be evicted.');
+			}
+			if (this.retainedRevision === oldest.revision) {
+				fail('Retained entries should not be evicted');
+			}
+			this.sortedEntries.delete(oldest.revision);
+			this.removeEvictable(oldest);
+		}
+	}
+
+	private removeEvictable(entry: EvictableEntry<TValue>): void {
+		if (entry === this.newest) {
+			this.newest = entry.older === entry ? undefined : entry.older;
+		}
+		entry.unlink();
+		this.evictableRevisions.delete(entry.revision);
 	}
 
 	/**
@@ -122,7 +177,7 @@ export class RevisionValueCache<TValue> {
 			}
 		);
 		oldWindowEntries.forEach(([revision, value]) => {
-			this.evictableRevisions.set(revision, value);
+			this.cacheEvictable(revision, value);
 		});
 	}
 
@@ -131,20 +186,25 @@ export class RevisionValueCache<TValue> {
 	 * is cached.
 	 */
 	public getClosestEntry(requestedRevision: Revision): [revision: Revision, value: TValue] | undefined {
-		const fromLRU = this.evictableRevisions.get(requestedRevision);
-		if (fromLRU !== undefined) {
-			return [requestedRevision, fromLRU];
+		const entry = this.evictableRevisions.get(requestedRevision);
+		if (entry !== undefined) {
+			this.markRecentlyUsed(entry);
+			return [requestedRevision, entry.value];
 		}
 		return this.sortedEntries.getPairOrNextLower(requestedRevision) ?? undefined;
 	}
 
 	/**
 	 * Caches the supplied value and guarantees it will never be evicted.
-	 * This will make the previously retained value evictable.
+	 * Replaces the previously retained value.
 	 */
 	public cacheRetainedValue(revision: Revision, value: TValue): void {
 		if (this.retainedRevision !== undefined) {
 			this.sortedEntries.delete(this.retainedRevision);
+		}
+		const entry = this.evictableRevisions.get(revision);
+		if (entry !== undefined) {
+			this.removeEvictable(entry);
 		}
 		this.retainedRevision = revision;
 		this.sortedEntries.set(revision, value);
@@ -163,7 +223,7 @@ export class RevisionValueCache<TValue> {
 		}
 		this.sortedEntries.set(revision, value);
 		if (revision < this.retentionWindowStart) {
-			this.evictableRevisions.set(revision, value);
+			this.cacheEvictable(revision, value);
 		}
 	}
 }
