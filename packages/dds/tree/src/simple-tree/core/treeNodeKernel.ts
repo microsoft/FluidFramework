@@ -196,7 +196,9 @@ export class TreeNodeKernel {
 		if (state.innerNode === undefined) {
 			throw releasedNodeError();
 		}
-		return this.initialContext ?? fail("An unhydrated node must have its initial context");
+		return (
+			this.initialContext ?? fail(0xe1f /* An unhydrated node must have its initial context */)
+		);
 	}
 
 	/**
