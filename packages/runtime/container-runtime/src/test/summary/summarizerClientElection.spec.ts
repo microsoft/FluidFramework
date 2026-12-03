@@ -34,6 +34,7 @@ describe("Summarizer Client Election", () => {
 	const testQuorum = new TestQuorumClients();
 	let currentSequenceNumber: number = 0;
 	const testDeltaManager = {
+		lastMessage: undefined,
 		get lastSequenceNumber() {
 			return currentSequenceNumber;
 		},
@@ -246,6 +247,138 @@ describe("Summarizer Client Election", () => {
 		for (const manager of summaryManagers.splice(0)) {
 			manager.dispose();
 		}
+	});
+
+	describe("Summarizer quorum telemetry", () => {
+		const membershipEvent = "SummarizerClientElection:UnelectedSummarizerMembership";
+
+		it("omits ordinary election and membership changes with no unelected summarizer", () => {
+			createElection();
+			addClient("parent", 1);
+			addClient("next-parent", 2);
+			removeClient("parent");
+			addClient("incumbent", 4, false, summarizerClientType);
+			removeClient("incumbent");
+			mockLogger.assertMatchNone([{ eventName: membershipEvent }]);
+		});
+
+		it("reports loaded membership with the restored interactive election and bounds the client ID list", () => {
+			addClient("parent", 1);
+			const summarizerIds = Array.from({ length: 11 }, (_, i) => `summarizer-${i}`);
+			for (const [index, id] of summarizerIds.entries()) {
+				addClient(id, index + 2, false, summarizerClientType);
+			}
+			const election = createElection([], {
+				electedClientId: "parent",
+				electedParentId: "parent",
+				electionSequenceNumber: 20,
+			});
+			assertState(election, "parent", "parent", 20, "recorded parent remains elected");
+			mockLogger.assertMatch([
+				{
+					eventName: membershipEvent,
+					trigger: "initial",
+					sequenceNumber: 20,
+					summarizerCount: 11,
+					summarizerClientIds: JSON.stringify(summarizerIds.slice(0, 10)),
+					summarizerClientIdsTruncated: true,
+					electedClientId: "parent",
+					electedParentId: "parent",
+					electedClientIsSummarizerInQuorum: false,
+					presenceRuleWouldPreventCreation: true,
+				},
+			]);
+		});
+
+		it("reports the resulting election when a summarizer joins or remains after the incumbent leaves", () => {
+			addClient("parent", 1);
+			addClient("next-parent", 2);
+			addClient("incumbent", 3, false, summarizerClientType);
+			const election = createElection();
+			addClient("non-summarizer", 4, false);
+			addClient("remaining", 5, false, summarizerClientType);
+			removeClient("non-summarizer");
+			removeClient("parent");
+			removeClient("incumbent");
+			removeClient("remaining");
+			assertState(
+				election,
+				"next-parent",
+				"next-parent",
+				8,
+				"the parent was elected when the incumbent left",
+			);
+			assert.equal(
+				mockLogger.events.filter(({ eventName }) => eventName === membershipEvent).length,
+				4,
+			);
+			mockLogger.assertMatch([
+				{
+					eventName: membershipEvent,
+					trigger: "membershipChange",
+					sequenceNumber: 5,
+					summarizerCount: 2,
+					summarizerClientIds: '["incumbent","remaining"]',
+					electedClientId: "incumbent",
+					electedClientIsSummarizerInQuorum: true,
+					presenceRuleWouldPreventCreation: false,
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "electionChange",
+					sequenceNumber: 7,
+					electedParentId: "next-parent",
+					electedClientId: "incumbent",
+					summarizerCount: 2,
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "electionChange",
+					sequenceNumber: 8,
+					summarizerCount: 1,
+					summarizerClientIds: '["remaining"]',
+					electedClientId: "next-parent",
+					presenceRuleWouldPreventCreation: true,
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "membershipChange",
+					sequenceNumber: 9,
+					summarizerCount: 0,
+					summarizerClientIds: "[]",
+					presenceRuleWouldPreventCreation: false,
+				},
+			]);
+		});
+
+		it("reports the end of overlap when only the elected summarizer remains", () => {
+			addClient("parent", 1);
+			addClient("incumbent", 2, false, summarizerClientType);
+			addClient("other", 3, false, summarizerClientType);
+			createElection();
+			removeClient("other");
+			removeClient("incumbent");
+			assert.equal(
+				mockLogger.events.filter(({ eventName }) => eventName === membershipEvent).length,
+				2,
+			);
+			mockLogger.assertMatch([
+				{
+					eventName: membershipEvent,
+					trigger: "initial",
+					summarizerCount: 2,
+					electedClientId: "incumbent",
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "membershipChange",
+					sequenceNumber: 4,
+					summarizerCount: 1,
+					summarizerClientIds: '["incumbent"]',
+					electedClientIsSummarizerInQuorum: true,
+				},
+			]);
+		});
 	});
 
 	describe("Oldest eligible client election", () => {
