@@ -90,6 +90,11 @@ function composeMarkLists(
 	const factory = new MarkListFactory();
 	const queue = new ComposeQueue(baseMarkList, newMarkList, moveEffects, revisionMetadata);
 	while (!queue.isEmpty()) {
+		const span = queue.tryTakeReusablePrefix();
+		if (span !== undefined) {
+			factory.appendSpan(span);
+			continue;
+		}
 		const { baseMark, newMark } = queue.pop();
 		const composedMark = composeMarks(baseMark, newMark, composeChild, moveEffects);
 		factory.push(composedMark);
@@ -137,7 +142,7 @@ function composeMarksIgnoreChild(
 		assert(isAttach(newMark), 0x9f1 /* Unexpected mark type */);
 		assert(
 			baseMark.cellId !== undefined && newMark.cellId !== undefined,
-			"Expected marks to target an empty cell",
+			0xdc4 /* Expected marks to target an empty cell */,
 		);
 		return { ...newMark, cellId: baseMark.cellId };
 	} else if (isRename(newMark)) {
@@ -146,7 +151,7 @@ function composeMarksIgnoreChild(
 	}
 
 	if (!markHasCellEffect(baseMark)) {
-		assert(baseMark.type === "Attach", "Expected baseMark to be a pin");
+		assert(baseMark.type === "Attach", 0xdc5 /* Expected baseMark to be a pin */);
 
 		// `newMark` can be either a remove or another pin.
 		// A pin is treated as a detach and attach, so we call `composeAttachDetach` in either case.
@@ -184,7 +189,7 @@ function composeMarksIgnoreChild(
 				return composed;
 			}
 			default: {
-				fail("Expected a mark type which can have a cell effect");
+				fail(0xdc6 /* Expected a mark type which can have a cell effect */);
 			}
 		}
 	} else if (!markHasCellEffect(newMark)) {
@@ -223,8 +228,8 @@ function composeMarksIgnoreChild(
 		}
 		return normalizeCellRename(baseMark.cellId, baseMark.count, attach, detach);
 	} else {
-		assert(baseMark.type === "Detach", "Unexpected mark type");
-		assert(newMark.type === "Attach", "Unexpected mark type");
+		assert(baseMark.type === "Detach", 0xdc7 /* Unexpected mark type */);
+		assert(newMark.type === "Attach", 0xdc8 /* Unexpected mark type */);
 		const detachId = getDetachedRootId(baseMark);
 
 		// The composition has no net effect, but we preserve the intention to pin the nodes here.
@@ -284,6 +289,36 @@ function composeChildChanges(
 	return composeChild(baseChange, newChange);
 }
 
+function isPlainSkip(mark: Mark): boolean {
+	return isNoopMark(mark) && mark.cellId === undefined && mark.changes === undefined;
+}
+
+function takeReusablePrefix(
+	source: MarkQueue,
+	skipQueue: MarkQueue,
+	skip: Mark | undefined,
+	canReuse: (mark: Mark) => boolean,
+): readonly Mark[] | undefined {
+	const span: Mark[] = [];
+	let remaining = skip?.count ?? Number.POSITIVE_INFINITY;
+	while (remaining > 0) {
+		const mark = source.peek();
+		if (mark === undefined || !canReuse(mark)) {
+			break;
+		}
+		const part = source.dequeueUpTo(remaining);
+		span.push(part);
+		remaining -= part.count;
+	}
+	if (span.length === 0) {
+		return undefined;
+	}
+	if (skip !== undefined) {
+		skipQueue.dequeueUpTo(skip.count - remaining);
+	}
+	return span;
+}
+
 export class ComposeQueue {
 	private readonly baseMarks: MarkQueue;
 	private readonly newMarks: MarkQueue;
@@ -311,11 +346,50 @@ export class ComposeQueue {
 		return this.baseMarks.isEmpty() && this.newMarks.isEmpty();
 	}
 
+	/**
+	 * Takes a prefix that can be appended unchanged and advances both queues as needed.
+	 * Returns `undefined` without consuming any marks if no prefix can be reused.
+	 *
+	 * @remarks
+	 * This interface is intended for a future changeset representation that can take and append whole ranges efficiently.
+	 * The array-backed implementation still visits each mark, so it does not improve the asymptotic cost of compose.
+	 */
+	public tryTakeReusablePrefix(): readonly Mark[] | undefined {
+		const baseMark = this.baseMarks.peek();
+		const newMark = this.newMarks.peek();
+		// take a span of reusable marks from the peek of baseMarks queue.
+		// we do it if the new mark is undefined (no new marks to compose with the base mark)
+		// or the new mark is a plain skip
+		if (baseMark !== undefined && (newMark === undefined || isPlainSkip(newMark))) {
+			return takeReusablePrefix(
+				this.baseMarks,
+				this.newMarks,
+				newMark,
+				(mark) =>
+					mark.changes === undefined &&
+					!isDetach(mark) &&
+					!isPin(mark) &&
+					(newMark === undefined || !areOutputCellsEmpty(mark)),
+			);
+		}
+		// take a span of reusable marks from the peek of newMarks queue.
+		if (newMark !== undefined && (baseMark === undefined || isPlainSkip(baseMark))) {
+			return takeReusablePrefix(
+				this.newMarks,
+				this.baseMarks,
+				baseMark,
+				(mark) =>
+					mark.changes === undefined && (baseMark === undefined || !areInputCellsEmpty(mark)),
+			);
+		}
+		return undefined;
+	}
+
 	public pop(): ComposeMarks {
 		const baseMark = this.baseMarks.peek();
 		const newMark = this.newMarks.peek();
 		if (baseMark === undefined && newMark === undefined) {
-			fail("Should not pop when queue is empty");
+			fail(0xdc9 /* Should not pop when queue is empty */);
 		} else if (baseMark === undefined) {
 			return this.dequeueNew();
 		} else if (newMark === undefined) {

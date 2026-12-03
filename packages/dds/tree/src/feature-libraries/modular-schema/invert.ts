@@ -55,6 +55,7 @@ import {
 	newRootTable,
 	normalizeFieldId,
 	updateConstraints,
+	getFirstFieldForAttach,
 } from "./modularChangeUtils.js";
 import type { FlexFieldKind } from "./fieldKind.js";
 import {
@@ -94,7 +95,9 @@ export function invertModularChange(
 	const revInfos: readonly RevisionInfo[] = isRollback
 		? getRevInfosForRollback(
 				change.change.revisions ?? [
-					{ revision: change.revision ?? fail("Expected change to have a revision") },
+					{
+						revision: change.revision ?? fail(0xdab /* Expected change to have a revision */),
+					},
 				],
 				revisionForInvert,
 			)
@@ -356,7 +359,7 @@ class InvertNodeManagerI implements InvertNodeManager {
 		countProcessed = attachIdEntry.length;
 
 		if (nodeChange !== undefined) {
-			assert(count === 1, "A node change should only affect one node");
+			assert(count === 1, 0xdac /* A node change should only affect one node */);
 
 			const attachFieldEntry = getFirstAttachField(
 				this.table.change.crossFieldKeys,
@@ -457,6 +460,44 @@ class InvertNodeManagerI implements InvertNodeManager {
 			this.table.isRollback,
 			this.table.genId,
 		);
+	}
+
+	public getInvertedRenameForRoot(
+		rootId: ChangeAtomId,
+		count: number,
+	): RangeQueryResult<ChangeAtomId | undefined> {
+		let countProcessed = count;
+		const inputRootIdEntry = firstDetachIdFromAttachId(
+			this.table.change.rootNodes,
+			rootId,
+			countProcessed,
+		);
+		const inputRootId = inputRootIdEntry.value;
+		countProcessed = inputRootIdEntry.length;
+
+		if (this.table.isRollback) {
+			const inputId = this.getInvertedMoveId(inputRootId);
+			return { value: inputId, length: countProcessed };
+		}
+
+		const detachEntry = getFirstFieldForDetach(this.table.change, inputRootId, countProcessed);
+		countProcessed = detachEntry.length;
+
+		if (detachEntry.value === undefined) {
+			// A reverted change only has renames for roots that it attaches.
+			// Since the original change did not detach this root, there will be no rename in the revert.
+			return { value: undefined, length: countProcessed };
+		}
+
+		const attachEntry = getFirstFieldForAttach(this.table.change, rootId, countProcessed);
+		countProcessed = attachEntry.length;
+
+		if (attachEntry.value !== undefined) {
+			return { value: undefined, length: countProcessed };
+		}
+
+		const attachId = this.getInvertedMoveId(inputRootId);
+		return { value: attachId, length: countProcessed };
 	}
 }
 
@@ -685,6 +726,6 @@ function getRevInfosForRollback(
 	revisions: readonly RevisionInfo[],
 	revisionForInvert: RevisionTag,
 ): readonly RevisionInfo[] {
-	assert(hasSingle(revisions), "Can only roll back a single revision at a time");
+	assert(hasSingle(revisions), 0xdad /* Can only roll back a single revision at a time */);
 	return [{ revision: revisionForInvert, rollbackOf: revisions[0].revision }];
 }
