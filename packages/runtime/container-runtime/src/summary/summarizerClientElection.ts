@@ -33,8 +33,8 @@ export interface ISerializedElection {
 	 */
 	readonly electionSequenceNumber: number;
 	/**
-	 * Compatibility only: readers starting with 3.12 ignore this field on load.
-	 * Keep writing it while 3.11-or-earlier readers remain supported.
+	 * Compatibility only: current readers ignore this field on load.
+	 * Keep writing it while supported older readers use it to restore an elected summarizer.
 	 * Records the oldest summarizer, or the parent if none exists.
 	 */
 	readonly electedClientId: string | undefined;
