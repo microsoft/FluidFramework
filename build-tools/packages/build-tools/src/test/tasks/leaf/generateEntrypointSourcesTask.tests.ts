@@ -120,6 +120,7 @@ describe("GenerateEntrypointSourcesTask", () => {
 	});
 
 	it("invalidates state for inherited configs, edited outputs, and deleted outputs", async () => {
+		// Setup: capture the state before changing configuration or generated outputs.
 		const initial = await getEntrypointSourcesFileState(directory, command);
 
 		// Act: change the inherited output directory configuration.
