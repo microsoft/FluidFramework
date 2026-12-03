@@ -103,7 +103,10 @@ export interface DocumentSharedTreeInfo {
 	retainHistory?: true | number;
 }
 
-interface DocumentInfoByType {
+/**
+ * @internal
+ */
+export interface DocumentInfoByType {
 	DocumentMap: DocumentMapInfo;
 	DocumentMultipleDataStores: DocumentMultipleDataStoresInfo;
 	DocumentMatrix: DocumentMatrixInfo;

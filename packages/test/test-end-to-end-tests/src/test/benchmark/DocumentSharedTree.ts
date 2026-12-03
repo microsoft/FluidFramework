@@ -199,7 +199,10 @@ export class DocumentSharedTree implements IDocumentLoaderAndSummarizer {
 	): Promise<ISummarizeResult> {
 		const result = await this.createSummarizer(container, summaryVersion);
 		try {
-			const summary = await this.summarizeNow(result.summarizer, { fullTree: true });
+			const summary = await this.summarizeNow(result.summarizer, {
+				reason: "SharedTree document benchmark",
+				fullTree: true,
+			});
 			if (closeContainer) {
 				result.summarizer.close();
 			}

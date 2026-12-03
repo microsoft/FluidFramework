@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils";
-import type { SessionId } from "@fluidframework/id-compressor";
+import type { SessionId, SessionSpaceCompressedId } from "@fluidframework/id-compressor";
 import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
 
 import {
@@ -1595,12 +1595,13 @@ export function testCorrectness(): void {
 				it("preserves a saved shared branch base while compacting older history", () => {
 					const source = setupRetainedHistory(4, 4);
 					const summary = source.getSummaryData();
+					const branchId = 1 as SessionSpaceCompressedId;
 					const { manager } = testChangeEditManagerFactory({ historyRetention: true });
 					manager.loadSummaryData({
 						...summary,
 						branches: new Map([
 							[
-								brand(1),
+								branchId,
 								{
 									base: summary.main.trunk[2].revision,
 									trunk: [],
@@ -1620,7 +1621,7 @@ export function testCorrectness(): void {
 						1,
 					);
 					assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4]]);
-					assert.equal(manager.getSummaryData().branches?.get(brand(1))?.base, c.revision);
+					assert.equal(manager.getSummaryData().branches?.get(branchId)?.base, c.revision);
 				});
 
 				it("absorbs the next commit into an already-combined pair", () => {

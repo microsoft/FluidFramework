@@ -24,6 +24,7 @@ export {
 	describeE2EDocs,
 	DocumentType,
 	DocumentTypeInfo,
+	DocumentInfoByType,
 	DescribeE2EDocInfo,
 	DocumentMapInfo,
 	DocumentMultipleDataStoresInfo,

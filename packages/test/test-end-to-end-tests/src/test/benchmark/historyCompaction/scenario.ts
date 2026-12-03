@@ -324,8 +324,8 @@ export async function prepareBenchmarkBaseline(
 	const summaryTrees = await loadTrees(summaryObject);
 	// Capture the baseline after normal summarization has completed retention trimming.
 	await Promise.all(
-		[...Object.values(trees), ...Object.values(summaryTrees)].map(async (tree) =>
-			tree.summarize(true),
+		[...pairKeys.map((key) => trees[key]), ...pairKeys.map((key) => summaryTrees[key])].map(
+			async (tree) => tree.summarize(true),
 		),
 	);
 	const histories = captureHistories(summaryTrees);
