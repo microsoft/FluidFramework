@@ -58,9 +58,13 @@ import {
 } from "../changeAtomIdBTree.js";
 import { makeDummyChunk } from "./chunkUtils.js";
 import { NodeMoveType } from "./crossFieldQueries.js";
-import type { FieldChangeHandler } from "./fieldChangeHandler.js";
-import { NodeAttachState } from "./fieldChangeHandler.js";
-import { removeAllAttachesFilter, removeAllDetachesFilter } from "./filterEdits.js";
+import {
+	EditFilterStatus,
+	NodeAttachState,
+	type FieldChangeHandler,
+	type FilterAttachResult,
+	type FilterDetachResult,
+} from "./fieldChangeHandler.js";
 import type { FlexFieldKind } from "./fieldKind.js";
 import type { FieldKindConfiguration } from "./fieldKindConfiguration.js";
 import { convertGenericChange, genericFieldKind } from "./genericFieldKind.js";
@@ -1475,6 +1479,23 @@ function muteFieldChange(
 			}),
 		),
 	};
+}
+
+function removeAllDetachesFilter(
+	_id: ChangeAtomId,
+	count: number,
+): RangeQueryResult<FilterDetachResult> {
+	return {
+		value: { action: EditFilterStatus.Remove },
+		length: count,
+	};
+}
+
+function removeAllAttachesFilter(
+	_id: ChangeAtomId,
+	count: number,
+): RangeQueryResult<FilterAttachResult> {
+	return { value: { action: EditFilterStatus.Remove }, length: count };
 }
 
 export function removeUnnecessaryDetachLocations(
