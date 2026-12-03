@@ -832,5 +832,98 @@ describe("independentView", () => {
 			assert.deepEqual(run(3), expected);
 			assert.deepEqual(run(Number.POSITIVE_INFINITY), expected);
 		});
+
+		it("reverts a revertible without disposing it when the revert's own revertible exceeds the limit", () => {
+			const { view } = createView(1);
+			const { revertibles } = collectRevertibles(view);
+			view.root.insertAtEnd("A");
+			load(view, "B");
+			const original = revertibles[0] ?? assert.fail("missing revertible");
+			// Obtaining the undo's revertible disposes the original, and the undo is followed by trimming.
+			original.revert(false);
+			assert.deepEqual([...view.root], ["B"]);
+			assert.equal(original.status, RevertibleStatus.Disposed);
+			const redo = revertibles[1] ?? assert.fail("missing revertible");
+			assert.equal(redo.status, RevertibleStatus.Valid);
+			redo.revert();
+			assert.deepEqual([...view.root], ["A", "B"]);
+		});
+
+		it("releases the commit events of trimmed commits", () => {
+			const { checkout, view } = createView(1);
+			for (let i = 0; i < 10; i++) {
+				view.root.insertAtEnd(`${i}`);
+			}
+			assert.equal(checkout.mainBranch.getCommitCount(), 1);
+			// Only the retained commit can still emit commit events.
+			// eslint-disable-next-line @typescript-eslint/dot-notation -- The emitters are private.
+			assert.equal(checkout["localCommitEventEmitters"].size, 1);
+		});
+
+		it("does not search retained history again after each commit", () => {
+			const { checkout, view } = createView(1);
+			const { revertibles } = collectRevertibles(view);
+			view.root.insertAtEnd("A");
+			load(view, "B");
+			const commitB = checkout.mainBranch.getHead();
+			const commitA = commitB.parent;
+			assert(commitA !== undefined);
+			let parentReads = 0;
+			Reflect.defineProperty(commitB, "parent", {
+				get: () => {
+					parentReads++;
+					return commitA;
+				},
+			});
+			const commits = 50;
+			for (let i = 0; i < commits; i++) {
+				load(view, `${i}`);
+			}
+			assert.equal(checkout.mainBranch.getCommitCount(), commits + 2);
+			// Searching from the head for the revertible's commit would read this parent once per commit.
+			assert(parentReads < 5, `read the parent of a retained commit ${parentReads} times`);
+			const undo = revertibles[0] ?? assert.fail("missing revertible");
+			undo.revert();
+			assert.equal(view.root[0], "B");
+			assert.equal(view.root.length, commits + 1);
+		});
+
+		it("counts revertibles cloned into the tree toward the limit", () => {
+			const { checkout, view } = createView(1);
+			const fork = view.fork();
+			const forkRevertibles: RevertibleAlpha[] = [];
+			fork.events.on("changed", (_data, getRevertible) => {
+				if (getRevertible !== undefined) {
+					forkRevertibles.push(getRevertible());
+				}
+			});
+			fork.root.insertAtEnd("A");
+			fork.root.insertAtEnd("B");
+			view.merge(fork, false);
+			const clones = forkRevertibles.map((revertible) => revertible.clone(view));
+			assert.deepEqual(
+				clones.map((clone) => clone.status),
+				[RevertibleStatus.Disposed, RevertibleStatus.Valid],
+			);
+			fork.dispose();
+			view.root.insertAtEnd("C");
+			// Only the commit of the valid clone and the commits after it are retained.
+			assert.equal(checkout.mainBranch.getCommitCount(), 2);
+			clones[1]?.revert();
+			assert.deepEqual([...view.root], ["A", "C"]);
+		});
+
+		it("keeps the registration of a revertible cloned into its own tree", () => {
+			const { view } = createView(1);
+			const { revertibles, disposed } = collectRevertibles(view);
+			view.root.insertAtEnd("A");
+			const original = revertibles[0] ?? assert.fail("missing revertible");
+			const clone = original.clone(view);
+			assert.equal(original.status, RevertibleStatus.Valid);
+			view.root.insertAtEnd("B");
+			// The original and its clone share one registration, which the limit disposes through the original.
+			assert.deepEqual(disposed, [original]);
+			assert.equal(clone.status, RevertibleStatus.Disposed);
+		});
 	});
 });

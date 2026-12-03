@@ -77,6 +77,7 @@ export interface IndependentTreeHistoryOptions {
 	 * When a revertible is obtained from a `changed` event while this many are valid, the oldest valid revertible is disposed
 	 * (which calls its `onRevertibleDisposed` callback, if any).
 	 * Reverting a revertible disposed this way throws a `UsageError`.
+	 * Revertibles cloned into the tree with {@link RevertibleAlpha.clone} count toward this limit like any other.
 	 * A revertible being reverted does not count toward this limit until the revert completes,
 	 * so undo and redo never cause another revertible to be disposed.
 	 *
