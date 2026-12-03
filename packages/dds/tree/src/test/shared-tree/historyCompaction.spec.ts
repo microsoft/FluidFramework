@@ -195,10 +195,7 @@ describe("SharedTree history compaction", () => {
 			};
 			try {
 				// Act / Verify
-				assert.deepEqual(
-					tree.compactHistory([[fixture.parent, fixture.target] as const]),
-					true,
-				);
+				assert.deepEqual(tree.compactHistory([[fixture.parent, fixture.target] as const]), 1);
 			} finally {
 				serializer.stringify = stringify;
 			}
@@ -253,7 +250,7 @@ describe("SharedTree history compaction", () => {
 		});
 
 		// Example: an otherwise eligible A/B pair cannot be accessed inside transaction T.
-		it(`compactHistory rejects access inside an active transaction`, () => {
+		it("skips compaction inside an active transaction and allows retry afterward", () => {
 			// Setup
 			const fixture = setupInsertedHistory();
 			const tree = fixture.tree.kernel;
@@ -261,10 +258,10 @@ describe("SharedTree history compaction", () => {
 			const before = captureHistoryState(fixture);
 			fixture.view.runTransaction(() => {
 				// Act / Verify
-				assert.throws(() => tree.compactHistory(pairs), UsageError);
+				assert.equal(tree.compactHistory(pairs), 0);
 			});
 			assert.deepEqual(captureHistoryState(fixture), before);
-			assert.equal(tree.compactHistory(pairs), true);
+			assert.equal(tree.compactHistory(pairs), 1);
 		});
 
 		// Example: dispose the only view of A/B; the owning SharedTree remains live.
@@ -280,7 +277,7 @@ describe("SharedTree history compaction", () => {
 			// Act
 			const result = tree.compactHistory(pairs);
 			// Verify
-			assert.equal(result, true);
+			assert.equal(result, 1);
 			assert.equal(captureHistoryState(fixture).commits.length, before - 1);
 			const view = fixture.tree.viewWith(config);
 			try {
@@ -1210,7 +1207,7 @@ describe("SharedTree history compaction", () => {
 		 * @remarks
 		 * Skipped: aborting the later transaction and trimming history still leave the detached root
 		 * containing "a"; cleanup bookkeeping does not follow the absorbed deletion.
-		 * The unified kernel entry point now rejects active transactions before reaching this historical failure.
+		 * The kernel now skips compaction during active transactions before reaching this historical failure.
 		 * Re-enable when compaction and transaction rollback preserve cleanup ownership together.
 		 */
 		it.skip("releases composed deletion roots after aborting a transaction active during compaction", () => {

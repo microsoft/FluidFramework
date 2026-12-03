@@ -83,9 +83,9 @@ describe("SharedTreeCore rollback", () => {
 		};
 	}
 
-	it("compacts sequenced history without changing or submitting a pending edit", () => {
+	it("skips compaction without changing or submitting a pending edit", () => {
 		// Example: child=1, 2, and 3 are sequenced; child=4 is still pending.
-		// Combining the edits for 1/2 leaves the pending edit and visible value 4 untouched.
+		// Compaction is skipped, leaving sequenced history and the pending value 4 untouched.
 
 		// Setup
 		const {
@@ -97,15 +97,14 @@ describe("SharedTreeCore rollback", () => {
 			sequencedHead,
 			pending,
 			sequenceNumber,
-			parent,
 		} = setupPendingEditAfterSequencedHistory();
 		const pendingChange = pending.change;
 
 		// Act
-		tree.kernel.compactHistory([[first, second]]);
+		assert.equal(tree.kernel.compactHistory([[first, second]]), 0);
 
 		// Verify
-		assert.equal(second.parent, parent);
+		assert.equal(second.parent, first);
 		assert.equal(tree.kernel.getTrunkHead(), sequencedHead);
 		assert.equal(tree.kernel.getLocalBranch().getHead(), pending);
 		assert.equal(pending.parent, sequencedHead);
@@ -116,32 +115,30 @@ describe("SharedTreeCore rollback", () => {
 		view.dispose();
 	});
 
-	it("rolls back a pending edit while retaining compacted sequenced history", () => {
-		// Example: after combining sequenced edits 1/2, rolling back pending child=4
-		// restores child=3 without undoing or replacing the combined sequenced change.
+	it("allows compaction after a pending edit is rolled back", () => {
+		// Rolling back pending child=4 restores child=3 and allows sequenced edits 1/2 to compact.
 
 		// Setup
 		const { tree, view, containerRuntime, first, second, sequencedHead, parent } =
 			setupPendingEditAfterSequencedHistory();
-		tree.kernel.compactHistory([[first, second]]);
-		const compactedChange = second.change;
+		assert.equal(tree.kernel.compactHistory([[first, second]]), 0);
 		assert(containerRuntime.rollback !== undefined, "Expected runtime rollback support");
 
 		// Act
 		containerRuntime.rollback();
+		assert.equal(tree.kernel.compactHistory([[first, second]]), 1);
 
 		// Verify
 		assert.equal(tree.kernel.getLocalBranch().getHead(), sequencedHead);
 		assert.equal(tree.kernel.getTrunkHead(), sequencedHead);
 		assert.equal(sequencedHead.parent, second);
 		assert.equal(second.parent, parent);
-		assert.equal(second.change, compactedChange);
 		assert.equal(view.root.child, 3);
 		view.dispose();
 	});
 
-	it("flushes only ID allocation after rolling back an edit over compacted history", () => {
-		// Example: child=4 is rolled back after sequenced edits 1/2 are combined.
+	it("flushes only ID allocation after rollback and retried compaction", () => {
+		// Example: child=4 is rolled back before sequenced edits 1/2 are combined.
 		// The next flush submits one ID-allocation message, not the rolled-back tree edit.
 
 		// Setup
@@ -155,9 +152,10 @@ describe("SharedTreeCore rollback", () => {
 			sequencedHead,
 			sequenceNumber,
 		} = setupPendingEditAfterSequencedHistory();
-		tree.kernel.compactHistory([[first, second]]);
+		assert.equal(tree.kernel.compactHistory([[first, second]]), 0);
 		assert(containerRuntime.rollback !== undefined, "Expected runtime rollback support");
 		containerRuntime.rollback();
+		assert.equal(tree.kernel.compactHistory([[first, second]]), 1);
 		const submitted: IDocumentMessage[] = [];
 		const onPush = (messages: IDocumentMessage[]): void => {
 			submitted.push(...messages);

@@ -1529,6 +1529,100 @@ export function testCorrectness(): void {
 			}
 
 			describe("Pair shape", () => {
+				it("skips invalid pairs and rechecks chained pairs after earlier pairs", () => {
+					const manager = setupRetainedHistory(5, 5);
+					const [a, b, c, d, e] = manager.getTrunkCommits("main");
+					const foreign = setupRetainedHistory(2, 2).getTrunkCommits("main");
+
+					assert.equal(
+						manager.compactHistory([
+							[foreign[0], foreign[1]],
+							[a, c],
+							[b, a],
+							[a, b],
+							[a, c],
+							[b, c],
+							[d, e],
+						]),
+						3,
+					);
+					assert.deepEqual(manager.getTrunkCommits("main"), [c, e]);
+					assert.deepEqual(getTrunkIntentions(manager), [
+						[1, 2, 3],
+						[4, 5],
+					]);
+					assert.equal(manager.compactHistory([]), 0);
+					assert.equal(manager.compactHistory([[a, b]]), 0);
+				});
+
+				it("skips collaboration-protected pairs and continues with eligible older pairs", () => {
+					const manager = setupRetainedHistory(4, 2);
+					const [a, b, c, d] = manager.getTrunkCommits("main");
+					assert.equal(
+						manager.compactHistory([
+							[c, d],
+							[a, b],
+						]),
+						1,
+					);
+					assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4]]);
+				});
+
+				it("rebases internal peers before compacting chained pairs", () => {
+					const { manager } = testChangeEditManagerFactory({ historyRetention: true });
+					sequencePeerCommits(manager, 1, 1, 1, peer2);
+					sequencePeerCommits(manager, 3, 2, 2, peer1);
+					manager.advanceMinimumSequenceNumber(brand(4));
+					const [a, b, c] = manager.getTrunkCommits("main");
+					assert.equal(
+						manager.compactHistory([
+							[a, b],
+							[b, c],
+						]),
+						2,
+					);
+					assert.deepEqual(getTrunkIntentions(manager), [[1, 2, 3], [4]]);
+					const survivor = manager.getSummaryData().main.trunk[0];
+					assert.equal(survivor.revision, c.revision);
+					assert.equal(survivor.sequenceNumber, 3);
+
+					sequencePeerCommits(manager, 1, 5, 5, peer2);
+					sequencePeerCommits(manager, 1, 6, 6, peer1);
+					checkChangeList(manager, [1, 2, 3, 4, 5, 6]);
+					assert.deepEqual(getTrunkIntentions(manager), [[1, 2, 3], [4], [5], [6]]);
+				});
+
+				it("preserves a saved shared branch base while compacting older history", () => {
+					const source = setupRetainedHistory(4, 4);
+					const summary = source.getSummaryData();
+					const { manager } = testChangeEditManagerFactory({ historyRetention: true });
+					manager.loadSummaryData({
+						...summary,
+						branches: new Map([
+							[
+								brand(1),
+								{
+									base: summary.main.trunk[2].revision,
+									trunk: [],
+									peerLocalBranches: new Map(),
+								},
+							],
+						]),
+					});
+					manager.advanceMinimumSequenceNumber(brand(4));
+					const [a, b, c, d] = manager.getTrunkCommits("main");
+					assert.equal(
+						manager.compactHistory([
+							[c, d],
+							[b, c],
+							[a, b],
+						]),
+						1,
+					);
+					assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4]]);
+					assert.equal(manager.getSummaryData().branches?.get(brand(1))?.base, c.revision);
+				});
+
 				it("absorbs the next commit into an already-combined pair", () => {
 					// Before: A <-- B <-- C <-- HEAD.
 					// First merge: A+B <-- C <-- HEAD; A's separate commit leaves the trunk and indexes.
@@ -1731,11 +1825,12 @@ export function testCorrectness(): void {
 					const fork = manager.getLocalBranch("main").fork();
 					const [a, b] = manager.getTrunkCommits("main");
 					assert(a !== undefined && b !== undefined);
+					assert.equal(manager.compactHistory([[a, b]]), 0);
 					assert.deepEqual(getTrunkIntentions(manager), [[1], [2]]);
 
 					// Act
 					fork.dispose();
-					manager.compactHistory([[a, b]]);
+					assert.equal(manager.compactHistory([[a, b]]), 1);
 
 					// Verify
 					assert.deepEqual(getTrunkIntentions(manager), [[1, 2]]);
@@ -1751,51 +1846,44 @@ export function testCorrectness(): void {
 					const base = a.parent;
 
 					// Act / Verify
-					assert.throws(
-						() => manager.compactHistory([[base, a]]),
-						/trunk base cannot be composed/,
-					);
+					assert.equal(manager.compactHistory([[base, a]]), 0);
 					assert.deepEqual(manager.getTrunkCommits("main"), [a, b]);
 					assert.equal(a.parent, base);
 				});
 			});
 
+			/**
+			 * Verifies that a returning peer does not replay an absorbed edit.
+			 * @see {@link https://github.com/microsoft/FluidFramework/pull/28820#discussion_r4684990217}
+			 */
+			it("does not replay an absorbed edit when its author returns", () => {
+				// Peer 2 authors A, then peer 1 authors B/C/D.
+				// Before: A <-- B <-- C <-- D <-- HEAD.
+				// Combine A/B: A+B <-- C <-- D <-- HEAD, keeping B's revision.
+				// Peer 2 returns with E: A+B <-- C <-- D <-- E <-- HEAD.
+				// A is already included in A+B and must not be replayed.
+
+				// Setup
+				const { manager } = testChangeEditManagerFactory({ historyRetention: true });
+				sequencePeerCommits(manager, 1, 1, 1, peer2);
+				sequencePeerCommits(manager, 3, 2, 2, peer1);
+				manager.advanceMinimumSequenceNumber(brand(4));
+				const [a, b] = manager.getTrunkCommits("main");
+				assert(a !== undefined && b !== undefined);
+				const revision = b.revision;
+
+				// Act
+				assert.equal(manager.compactHistory([[a, b]]), 1);
+				assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4]]);
+				sequencePeerCommits(manager, 1, 5, 5, peer2);
+
+				// Verify
+				assert.equal(b.revision, revision);
+				checkChangeList(manager, [1, 2, 3, 4, 5]);
+				assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4], [5]]);
+			});
+
 			describe("Known failures after compaction", () => {
-				/**
-				 * Verifies that a returning peer does not replay an absorbed edit.
-				 * @remarks
-				 * Skipped: compaction leaves the internal peer branch at A after absorbing A into B.
-				 * The next peer message tries to replay intention 1 and fails a TestChange context assertion.
-				 * Re-enable after rebasing peers onto the unmodified target without deleting its sequencing metadata.
-				 * @see {@link https://github.com/microsoft/FluidFramework/pull/28820#discussion_r4684990217}
-				 */
-				it.skip("does not replay an absorbed edit when its author returns", () => {
-					// Peer 2 authors A, then peer 1 authors B/C/D.
-					// Before: A <-- B <-- C <-- D <-- HEAD.
-					// Combine A/B: A+B <-- C <-- D <-- HEAD, keeping B's revision.
-					// Peer 2 returns with E: A+B <-- C <-- D <-- E <-- HEAD.
-					// A is already included in A+B and must not be replayed.
-
-					// Setup
-					const { manager } = testChangeEditManagerFactory({ historyRetention: true });
-					sequencePeerCommits(manager, 1, 1, 1, peer2);
-					sequencePeerCommits(manager, 3, 2, 2, peer1);
-					manager.advanceMinimumSequenceNumber(brand(4));
-					const [a, b] = manager.getTrunkCommits("main");
-					assert(a !== undefined && b !== undefined);
-					const revision = b.revision;
-
-					// Act
-					manager.compactHistory([[a, b]]);
-					assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4]]);
-					sequencePeerCommits(manager, 1, 5, 5, peer2);
-
-					// Verify
-					assert.equal(b.revision, revision);
-					checkChangeList(manager, [1, 2, 3, 4, 5]);
-					assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4], [5]]);
-				});
-
 				/**
 				 * Verifies that an already-read branch count reflects compaction.
 				 * @remarks

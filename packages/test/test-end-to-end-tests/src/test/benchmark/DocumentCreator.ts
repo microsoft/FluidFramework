@@ -25,6 +25,7 @@ import { DocumentMap } from "./DocumentMap.js";
 import { DocumentMatrix } from "./DocumentMatrix.js";
 import { DocumentMatrixPlain } from "./DocumentMatrixPlain.js";
 import { DocumentMultipleDds } from "./DocumentMultipleDataStores.js";
+import { DocumentSharedTree, type DocumentSharedTreeOptions } from "./DocumentSharedTree.js";
 
 export interface IDocumentCreatorProps {
 	testName: string;
@@ -58,10 +59,18 @@ export interface IDocumentLoaderAndSummarizer extends IDocumentLoader {
 }
 
 /**
- * Creates a new {@link DocumentMap} using configuration parameters.
+ * Creates a document using the selected document type and configuration.
  * @param props - Properties for initializing the Document Creator.
  */
-export function createDocument(props: IDocumentCreatorProps): IDocumentLoaderAndSummarizer {
+export function createDocument(
+	props: IDocumentCreatorProps & { documentType: "DocumentSharedTree" },
+	sharedTreeOptions?: DocumentSharedTreeOptions,
+): DocumentSharedTree;
+export function createDocument(props: IDocumentCreatorProps): IDocumentLoaderAndSummarizer;
+export function createDocument(
+	props: IDocumentCreatorProps,
+	sharedTreeOptions?: DocumentSharedTreeOptions,
+): IDocumentLoaderAndSummarizer {
 	const logger = createChildLogger({
 		logger: getTestLogger?.(),
 		properties: {
@@ -86,6 +95,8 @@ export function createDocument(props: IDocumentCreatorProps): IDocumentLoaderAnd
 			return new DocumentMatrix(documentProps);
 		case "DocumentMatrixPlain":
 			return new DocumentMatrixPlain(documentProps);
+		case "DocumentSharedTree":
+			return new DocumentSharedTree(documentProps, sharedTreeOptions);
 		default:
 			throw new Error("Invalid document type");
 	}

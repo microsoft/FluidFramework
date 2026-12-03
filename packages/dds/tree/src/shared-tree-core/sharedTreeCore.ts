@@ -291,15 +291,15 @@ export class SharedTreeCore<
 	}
 
 	/**
-	 * Applies caller-validated commit pairs directly, in order.
-	 * The caller is responsible for adjacency and eligibility; no batch preflight is performed.
+	 * Checks and applies candidate pairs in order, skipping ineligible pairs.
+	 * Pending local edits prevent compaction; deferred trimming is completed internally.
 	 * Earlier pairs remain applied if a later composition throws.
-	 * @param pairs - Eligible `[current, target]` pairs; the target survives.
-	 * @returns True after all pairs are applied, including an empty array.
+	 * @param pairs - Candidate `[current, target]` pairs; the target survives.
+	 * @returns The number of pairs compacted.
 	 * @throws If composition fails.
 	 */
 	@throwIfBroken
-	public compactHistory(pairs: CompactionPairs<TChange>): boolean {
+	public compactHistory(pairs: CompactionPairs<TChange>): number {
 		return this.editManager.compactHistory(pairs);
 	}
 

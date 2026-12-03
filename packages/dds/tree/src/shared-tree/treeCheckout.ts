@@ -869,14 +869,12 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	/**
-	 * Checks checkout lifecycle constraints before the owning SharedTree accesses compaction APIs.
+	 * Checks lifecycle constraints and whether compaction can run outside a transaction.
 	 */
-	public checkHistoryCompactionAllowed(): void {
+	public checkHistoryCompactionAllowed(): boolean {
 		this.checkNotDisposed("Cannot compact history after the checkout has been disposed.");
 		this.editLock.checkUnlocked("Accessing history compaction APIs");
-		if (this.#transaction.size > 0) {
-			throw new UsageError("History compaction APIs cannot be used during a transaction");
-		}
+		return this.#transaction.size === 0;
 	}
 
 	public get locations(): DefaultTreeLocationResolver {

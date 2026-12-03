@@ -8,7 +8,7 @@ import type { GraphCommit } from "../core/index.js";
 /**
  * Caller-selected `[current, target]` pairs of retained main-trunk commits, interpreted in order.
  * The current commit immediately precedes the target after earlier pairs have been applied; the target survives.
- * The caller validates adjacency and eligibility before execution.
+ * EditManager checks adjacency and eligibility immediately before applying each pair.
  */
 export type CompactionPairs<TChange> = readonly (readonly [
 	current: GraphCommit<TChange>,

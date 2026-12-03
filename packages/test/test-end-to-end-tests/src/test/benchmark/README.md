@@ -33,6 +33,24 @@ Each case compares an uncompacted control with compaction performed independentl
 It reports before/after commit counts, summary MB, percentage savings, and compaction time.
 These are benchmark measurements and correctness assertions, not measurements of RAM freed or code-coverage percentages.
 
+The spec registers cases and runs the benchmark flow.
+[`DocumentSharedTree.ts`](./DocumentSharedTree.ts) implements the existing `DocumentCreator` lifecycle for SharedTree.
+It initializes row documents, loads a selected summary version, and creates and runs summarizers.
+The compaction benchmark uses it with two channels and a synchronization callback that excludes the deliberately paused writer.
+Every created container is registered for cleanup before further initialization.
+Compaction-specific modules live in [`historyCompaction/`](./historyCompaction/), with types beside their owning functionality.
+The spec imports them through the folder's [`index.ts`](./historyCompaction/index.ts) entry point.
+[`scenario.ts`](./historyCompaction/scenario.ts) handles setup, workload authoring, baseline capture, scenario correctness checks, and reload verification.
+`prepareBenchmarkBaseline` establishes the test's collaboration and fork conditions and captures retained history; EditManager still owns compaction eligibility checks.
+[`measurements.ts`](./historyCompaction/measurements.ts) inspects retained history, selects pairs, times compaction, and validates measurement values.
+[`cases.ts`](./historyCompaction/cases.ts) defines the profiles and case matrix.
+[`documents.ts`](./historyCompaction/documents.ts) defines the document workloads.
+[`reporting.ts`](./historyCompaction/reporting.ts) formats already-validated measurements as JSON metrics and console tables; it does not check scenario correctness.
+
+The existing load and summarization benchmarks can also select `"documentType": "DocumentSharedTree"` in their document configuration.
+Its `documentTypeInfo` requires `rowCount` and accepts `retainHistory` (`true` by default).
+The adapter uses the current SharedTree API and does not add SharedTree cases to the default document matrix.
+
 ### Test matrix
 
 The tests use one document schema with rows and an acknowledgment field, and two operation sets.
@@ -65,7 +83,13 @@ The remaining cases assert that at least one pair is compacted.
 For `partial` and `fork-protected`, the selected boundary is halfway through the authored test edits.
 Retention can remove older edits before compaction, reducing the eligible prefix.
 The benchmark selects eligible `[current, target]` pairs before calling `compactHistory`.
-The current basic implementation trusts that selection; it does not check collaboration or fork protection.
+EditManager checks retained membership, adjacency, collaboration, registered forks, and shared branch bases before applying each pair.
+Before composing an eligible pair, it rebases internal peers onto the unmodified target, using the same peer-rebasing operation as retention trimming.
+Unlike trimming, compaction preserves the surviving target's sequencing metadata.
+Unsafe pairs are skipped independently; later pairs are checked against the history left by earlier successful pairs.
+`compactHistory` returns the number of pairs actually compacted, and the benchmark asserts that all its selected pairs were applied.
+Pending local edits or an active checkout transaction return zero without compaction.
+Deferred trimming is completed internally before retained membership is checked.
 Protected commits remain unchanged.
 
 #### Compaction level: how much history is combined
@@ -111,16 +135,16 @@ These sizes exclude heap memory, transport overhead, and compression.
 
 The returned metrics include `before.commits`, `after.commits`, `before.workloadCommits`, and `after.workloadCommits`.
 Local-client versions of these metrics have a `local.` prefix; summarizer versions are unprefixed.
-The console prints the counts and a final comparison table with an eligibility and compaction-level legend.
+The console prints per-case component sizes, commit counts, and compaction timings.
 
-`local.compactionMs` and `summarizer.compactionMs` time only composition and history updates.
+`local.compactionMs` and `summarizer.compactionMs` include eligibility checks, deferred trimming, peer rebasing, composition, and history updates.
 They exclude pair selection, measurement, test assertions, serialization, upload, reload, and collaboration waits.
 Passing a test verifies its correctness assertions; it does not enforce a minimum savings percentage or a performance threshold.
 This internal prototype uses `NoCompat` and adds no application-facing API or automatic compaction policy.
 
 ### Running and saving results
 
-Build the tree package and its test exports before compiling the end-to-end tests.
+Build the tree package (including its test exports) and `@fluid-private/test-version-utils` before compiling the end-to-end tests.
 From the `packages/test/test-end-to-end-tests` directory:
 
 ```bash
