@@ -159,7 +159,8 @@ export class SummarizerClientElection
 					this.findOldestEligibleParent(),
 					sequenceNumber,
 				);
-			} else {
+			} else if (this.lastReportedUnelectedSummarizerCount > 0) {
+				// A departure that leaves the election unchanged cannot introduce an unelected summarizer.
 				this.reportUnelectedSummarizerMembership("membershipChange");
 			}
 		});

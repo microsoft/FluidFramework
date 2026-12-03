@@ -15,6 +15,7 @@ import { Deferred } from "@fluidframework/core-utils/internal";
 import type { ISequencedClient } from "@fluidframework/driver-definitions";
 import { MessageType } from "@fluidframework/driver-definitions/internal";
 import { MockLogger } from "@fluidframework/telemetry-utils/internal";
+import sinon from "sinon";
 
 import {
 	type IConnectedEvents,
@@ -258,6 +259,14 @@ describe("Summarizer Client Election", () => {
 			addClient("next-parent", 2);
 			removeClient("parent");
 			addClient("incumbent", 4, false, summarizerClientType);
+			addClient("unrelated", 5);
+			const getMembers = sinon.spy(testQuorum, "getMembers");
+			try {
+				removeClient("unrelated");
+				sinon.assert.notCalled(getMembers);
+			} finally {
+				getMembers.restore();
+			}
 			removeClient("incumbent");
 			mockLogger.assertMatchNone([{ eventName: membershipEvent }]);
 		});
