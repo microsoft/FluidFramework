@@ -86,7 +86,7 @@ export class UniformChunk extends ReferenceCountedBase implements EditableChunk 
 	}
 
 	public getEditCursor(): ChunkEditCursor {
-		assert(!this.isShared(), "Editing requires exclusive chunk ownership");
+		assert(!this.isShared(), 0xe13 /* Editing requires exclusive chunk ownership */);
 		return this.cursor();
 	}
 
@@ -439,7 +439,7 @@ class Cursor
 		this.nodeLength = this.treeShape.nodeCount;
 		this.stride = this.treeShape.valuesPerTopLevelNode;
 		this.fieldKey = dummyRoot;
-		this.moveToPosition(0);
+		this.#moveToPosition(0);
 	}
 
 	public get [cursorChunk](): UniformChunk | undefined {
@@ -462,7 +462,7 @@ class Cursor
 		cursor.mode = this.mode;
 		cursor.fieldKey = this.fieldKey;
 		cursor.indexOfField = this.indexOfField;
-		cursor.moveToPosition(this.positionIndex);
+		cursor.#moveToPosition(this.positionIndex);
 		return cursor;
 	}
 
@@ -477,14 +477,14 @@ class Cursor
 	 * See `nodeInfo` for getting data about the current node.
 	 *
 	 */
-	private moveToPosition(positionIndex: number): void {
+	#moveToPosition(positionIndex: number): void {
 		this.positionIndex = positionIndex;
 		if (positionIndex === 0) {
 			this.nodePositionInfo = undefined;
 			assert(this.mode === CursorLocationType.Fields, 0x562 /* expected root to be a field */);
 			return;
 		}
-		const decoded = this.decodePosition(positionIndex);
+		const decoded = this.#decodePosition(positionIndex);
 		this.topLevelIndex = decoded.topLevelIndex;
 		this.nodePositionInfo = decoded.info;
 	}
@@ -496,7 +496,7 @@ class Cursor
 	 * @returns the node's index within {@link TreeShape.positions} (`withinTree`), which top-level
 	 * tree holds it (`topLevelIndex`), and the corresponding shared {@link NodePositionInfo} (`info`).
 	 */
-	private decodePosition(positionIndex: number): {
+	#decodePosition(positionIndex: number): {
 		withinTree: number;
 		topLevelIndex: number;
 		info: NodePositionInfo;
@@ -516,17 +516,17 @@ class Cursor
 	 * walks the shared per-tree {@link TreeShape.positions} and applies the top-level index
 	 * at each level. Mirrors how the `BasicChunk` cursor allocates paths.
 	 */
-	private materializePath(positionIndex: number): UpPath | undefined {
+	#materializePath(positionIndex: number): UpPath | undefined {
 		if (positionIndex === 0) {
 			return undefined;
 		}
-		const { withinTree, topLevelIndex, info } = this.decodePosition(positionIndex);
+		const { withinTree, topLevelIndex, info } = this.#decodePosition(positionIndex);
 		if (info.parent === undefined) {
 			// Top-level node: its parent is the (prefixed) chunk root.
 			return { parent: undefined, parentField: info.parentField, parentIndex: topLevelIndex };
 		}
 		return {
-			parent: this.materializePath(
+			parent: this.#materializePath(
 				positionIndex - withinTree + (info.indexOfParentPosition ?? oob()),
 			),
 			parentField: info.parentField,
@@ -544,7 +544,7 @@ class Cursor
 	 * @param requiredMode - asserts that the mode matches this. Since the semantics of this function are somewhat mode dependent,
 	 * providing this ensures that the caller knows what the results will mean.
 	 */
-	private nodeInfo(requiredMode: CursorLocationType): NodePositionInfo {
+	#nodeInfo(requiredMode: CursorLocationType): NodePositionInfo {
 		assert(this.mode === requiredMode, 0x4c8 /* tried to access cursor when in wrong mode */);
 		assert(
 			this.nodePositionInfo !== undefined,
@@ -555,7 +555,7 @@ class Cursor
 
 	public nextField(): boolean {
 		this.indexOfField++;
-		const fields = this.nodeInfo(CursorLocationType.Fields).shape.fieldsArray;
+		const fields = this.#nodeInfo(CursorLocationType.Fields).shape.fieldsArray;
 		if (this.indexOfField < fields.length) {
 			const fieldArr = fields[this.indexOfField] ?? oob();
 			this.fieldKey = fieldArr[0];
@@ -598,7 +598,7 @@ class Cursor
 	 * An owning parent's generic splice can use this to replace top-level leaves without splitting the {@link UniformChunk}.
 	 */
 	public trySplice(range: Range, content: readonly TreeChunk[]): TreeChunk[] | undefined {
-		assert(!this.chunk.isShared(), "Editing requires exclusive chunk ownership");
+		assert(!this.chunk.isShared(), 0xe14 /* Editing requires exclusive chunk ownership */);
 		validateChunkEditRange(range, this.getFieldLength());
 		const count = range.end - range.start;
 		if (getFieldLength(content) !== count) {
@@ -641,7 +641,10 @@ class Cursor
 			for (let offset = 0; offset < count; offset++) {
 				const oldValue = this.chunk.values[valueOffset + offset];
 				const newValue = incoming.values[offset];
-				assert(oldValue !== undefined && newValue !== undefined, "Missing leaf value");
+				assert(
+					oldValue !== undefined && newValue !== undefined,
+					0xe15 /* Missing leaf value */,
+				);
 				this.chunk.values[valueOffset + offset] = newValue;
 				incoming.values[offset] = oldValue;
 			}
@@ -658,7 +661,7 @@ class Cursor
 					return undefined;
 				}
 				const value = cursor.value;
-				assert(value !== undefined, "Leaf replacement must have a value");
+				assert(value !== undefined, 0xe16 /* Leaf replacement must have a value */);
 				values.push(value);
 				cursor.exitNode();
 			}
@@ -671,7 +674,7 @@ class Cursor
 		);
 		for (let offset = 0; offset < count; offset++) {
 			const value = values[offset];
-			assert(value !== undefined, "Missing replacement value");
+			assert(value !== undefined, 0xe17 /* Missing replacement value */);
 			this.chunk.values[valueOffset + offset] = value;
 		}
 		for (const chunk of content) {
@@ -688,10 +691,10 @@ class Cursor
 
 		if (this.nodePositionInfo === undefined) {
 			// Root field is not allowed to be empty, so we can skip handling that case.
-			this.enterRootNodeInner(0);
+			this.#enterRootNodeInner(0);
 			return true;
 		} else {
-			return this.enterNodeInner(this.nodePositionInfo, 0);
+			return this.#enterNodeInner(this.nodePositionInfo, 0);
 		}
 	}
 
@@ -706,9 +709,9 @@ class Cursor
 				childIndex < this.shape.topLevelLength,
 				0x542 /* index must not be past the end of the field */,
 			);
-			this.enterRootNodeInner(childIndex);
+			this.#enterRootNodeInner(childIndex);
 		} else {
-			const moved = this.enterNodeInner(this.nodePositionInfo, childIndex);
+			const moved = this.#enterNodeInner(this.nodePositionInfo, childIndex);
 			assert(moved, 0x4cb /* index must not be past the end of the field */);
 		}
 	}
@@ -717,7 +720,7 @@ class Cursor
 	 * Enter the current field, at `childIndex`.
 	 * @param childIndex - index into current field to navigate to. Must be non-negative integer.
 	 */
-	private enterNodeInner(currentPosition: NodePositionInfo, childIndex: number): boolean {
+	#enterNodeInner(currentPosition: NodePositionInfo, childIndex: number): boolean {
 		const shape = currentPosition.shape;
 		const fields = shape.fieldsOffsetArray;
 		if (this.indexOfField >= fields.length) {
@@ -729,33 +732,33 @@ class Cursor
 		}
 		this.mode = CursorLocationType.Nodes;
 		this.fieldKey = undefined;
-		this.moveToPosition(this.positionIndex + f.offset + childIndex * f.shape.nodeCount);
+		this.#moveToPosition(this.positionIndex + f.offset + childIndex * f.shape.nodeCount);
 		assert(this.fieldIndex === childIndex, 0x4cc /* should be at selected child */);
 		return true;
 	}
 
-	private enterRootNodeInner(childIndex: number): void {
+	#enterRootNodeInner(childIndex: number): void {
 		this.mode = CursorLocationType.Nodes;
 		this.fieldKey = undefined;
 		// 1 for the "undefined" root-field marker at position 0, then stride by one top-level tree (nodeLength).
-		this.moveToPosition(1 + childIndex * this.nodeLength);
+		this.#moveToPosition(1 + childIndex * this.nodeLength);
 		assert(this.fieldIndex === childIndex, 0x543 /* should be at selected child */);
 	}
 
 	public getFieldPath(prefix?: PathRootPrefix): FieldUpPath {
 		return prefixFieldPath(prefix, {
 			field: this.getFieldKey(),
-			parent: this.materializePath(this.positionIndex),
+			parent: this.#materializePath(this.positionIndex),
 		});
 	}
 
 	public getPath(prefix?: PathRootPrefix): UpPath | undefined {
-		this.nodeInfo(CursorLocationType.Nodes); // assert: in nodes mode at a node
-		return prefixPath(prefix, this.materializePath(this.positionIndex));
+		this.#nodeInfo(CursorLocationType.Nodes); // assert: in nodes mode at a node
+		return prefixPath(prefix, this.#materializePath(this.positionIndex));
 	}
 
 	public get fieldIndex(): number {
-		const info = this.nodeInfo(CursorLocationType.Nodes);
+		const info = this.#nodeInfo(CursorLocationType.Nodes);
 		return info.parent === undefined ? this.topLevelIndex : info.parentIndex;
 	}
 
@@ -770,19 +773,19 @@ class Cursor
 	 * chunk length; the root entry's own `topLevelLength` field is unused. Nested nodes use the
 	 * field length stored on the node.
 	 */
-	private siblingCount(info: NodePositionInfo): number {
+	#siblingCount(info: NodePositionInfo): number {
 		return info.parent === undefined ? this.shape.topLevelLength : info.topLevelLength;
 	}
 
 	public get chunkLength(): number {
-		return this.siblingCount(this.nodeInfo(CursorLocationType.Nodes));
+		return this.#siblingCount(this.#nodeInfo(CursorLocationType.Nodes));
 	}
 
 	public seekNodes(offset: number): boolean {
-		const info = this.nodeInfo(CursorLocationType.Nodes);
+		const info = this.#nodeInfo(CursorLocationType.Nodes);
 		const index = offset + this.fieldIndex;
-		if (index >= 0 && index < this.siblingCount(info)) {
-			this.moveToPosition(this.positionIndex + offset * info.shape.nodeCount);
+		if (index >= 0 && index < this.#siblingCount(info)) {
+			this.#moveToPosition(this.positionIndex + offset * info.shape.nodeCount);
 			return true;
 		}
 		this.exitNode();
@@ -792,25 +795,25 @@ class Cursor
 	public nextNode(): boolean {
 		// This is the same as `return this.seekNodes(1);` but slightly faster.
 
-		const info = this.nodeInfo(CursorLocationType.Nodes);
+		const info = this.#nodeInfo(CursorLocationType.Nodes);
 		const index = this.fieldIndex + 1;
-		if (index === this.siblingCount(info)) {
+		if (index === this.#siblingCount(info)) {
 			this.exitNode();
 			return false;
 		}
-		this.moveToPosition(this.positionIndex + info.shape.nodeCount);
+		this.#moveToPosition(this.positionIndex + info.shape.nodeCount);
 		return true;
 	}
 
 	public exitNode(): void {
-		const info = this.nodeInfo(CursorLocationType.Nodes);
+		const info = this.#nodeInfo(CursorLocationType.Nodes);
 		const withinTree = this.positionIndex - 1 - this.topLevelIndex * this.nodeLength;
 		// Top-level nodes (no parent) exit to the root field at position 0;
 		// nested nodes' parent is `indexOfParentPosition` within the same top-level instance.
 		this.indexOfField = info.indexOfParentField ?? 0;
 		this.fieldKey = info.parentField;
 		this.mode = CursorLocationType.Fields;
-		this.moveToPosition(
+		this.#moveToPosition(
 			info.indexOfParentPosition === undefined
 				? 0
 				: this.positionIndex - withinTree + info.indexOfParentPosition,
@@ -818,7 +821,7 @@ class Cursor
 	}
 
 	public firstField(): boolean {
-		const fieldsArray = this.nodeInfo(CursorLocationType.Nodes).shape.fieldsArray;
+		const fieldsArray = this.#nodeInfo(CursorLocationType.Nodes).shape.fieldsArray;
 		if (!hasSome(fieldsArray)) {
 			return false;
 		}
@@ -830,7 +833,7 @@ class Cursor
 	}
 
 	public enterField(key: FieldKey): void {
-		const fieldMap = this.nodeInfo(CursorLocationType.Nodes).shape.fields;
+		const fieldMap = this.#nodeInfo(CursorLocationType.Nodes).shape.fields;
 		const fieldInfo = fieldMap.get(key);
 		this.indexOfField =
 			fieldInfo === undefined
@@ -841,11 +844,11 @@ class Cursor
 	}
 
 	public get type(): TreeNodeSchemaIdentifier {
-		return this.nodeInfo(CursorLocationType.Nodes).shape.type;
+		return this.#nodeInfo(CursorLocationType.Nodes).shape.type;
 	}
 
 	public get value(): Value {
-		const info = this.nodeInfo(CursorLocationType.Nodes);
+		const info = this.#nodeInfo(CursorLocationType.Nodes);
 		if (info.shape.hasValue) {
 			const value = this.chunk.values[info.valueOffset + this.topLevelIndex * this.stride];
 			// If mayContainCompressedIds is set, check if the value is a number (i.e. a compressed ID that needs decompression).
