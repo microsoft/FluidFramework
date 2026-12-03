@@ -38,6 +38,19 @@ Read the **@fluidframework/ordered-collection** API documentation at <https://fl
 <!-- prettier-ignore-end -->
 <!-- markdown-magic:end -->
 
+## Creation and instance types
+
+Use `ConsensusQueue.create(runtime)` to create a queue. Use `ConsensusQueue.getFactory()` to register its factory. For instance annotations, use `IConsensusOrderedCollection<T>`.
+
+```typescript
+import {
+	ConsensusQueue,
+	type IConsensusOrderedCollection,
+} from "@fluidframework/ordered-collection/legacy";
+
+const queue: IConsensusOrderedCollection<string> = ConsensusQueue.create(runtime);
+```
+
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->
