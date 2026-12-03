@@ -11,6 +11,7 @@ import {
 	FluidDataStoreRegistry,
 	loadContainerRuntime,
 	type IContainerRuntimeOptions,
+	validateExplicitOldestSupportedClient,
 } from "@fluidframework/container-runtime/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
 import type { FluidObject } from "@fluidframework/core-interfaces";
@@ -35,6 +36,9 @@ import {
 
 /**
  * {@link BaseContainerRuntimeFactory} construction properties.
+ * @remarks
+ * Both compatibility properties remain optional in this interface for source compatibility.
+ * The constructor requires exactly one supported compatibility version at runtime.
  * @input
  * @legacy
  * @beta
@@ -97,7 +101,7 @@ export class BaseContainerRuntimeFactory
 	// eslint-disable-next-line import-x/no-deprecated
 	private readonly requestHandlers: RuntimeRequestHandler[];
 	private readonly provideEntryPoint: (runtime: IContainerRuntime) => Promise<FluidObject>;
-	private readonly oldestSupportedClient: OldestSupportedClientVersion | undefined;
+	private readonly oldestSupportedClient: OldestSupportedClientVersion;
 
 	public constructor(props: BaseContainerRuntimeFactoryProps) {
 		super();
@@ -108,7 +112,7 @@ export class BaseContainerRuntimeFactory
 		this.provideEntryPoint = props.provideEntryPoint;
 		this.requestHandlers = props.requestHandlers ?? [];
 		this.registry = new FluidDataStoreRegistry(this.registryEntries);
-		this.oldestSupportedClient = props.oldestSupportedClient;
+		this.oldestSupportedClient = validateExplicitOldestSupportedClient(props);
 	}
 
 	/**
