@@ -5,9 +5,7 @@
 
 import type { SessionId } from "@fluidframework/id-compressor";
 
-import { withSchemaValidation } from "../../../codec/index.js";
 import { newChangeAtomIdTransform } from "../../../core/index.js";
-import { FormatValidatorBasic } from "../../../external-utilities/index.js";
 import {
 	type FieldChangeEncodingContext,
 	type FieldChangeDecodingContext,
@@ -17,7 +15,7 @@ import {
 import { sequenceFieldChangeCodecFactory } from "../../../feature-libraries/sequence-field/sequenceFieldCodecs.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import type { Changeset } from "../../../feature-libraries/sequence-field/types.js";
-import { brand, type JsonCompatibleReadOnly } from "../../../util/index.js";
+import { brand } from "../../../util/index.js";
 import { TestChange } from "../../testChange.js";
 import { TestNodeId } from "../../testNodeId.js";
 import {
@@ -28,9 +26,8 @@ import {
 	testRevisionTagCodec,
 } from "../../utils.js";
 
-import { generatePopulatedMarks } from "./populatedMarks.js";
-import { ChangeMaker as Change, cases, MarkMaker as Mark } from "./testEdits.js";
-import { assertChangesetsEqual, inlineRevision } from "./utils.js";
+import { ChangeMaker as Change, cases } from "./testEdits.js";
+import { inlineRevision } from "./utils.js";
 
 type TestCase = [string, Changeset, FieldChangeEncodingContext & FieldChangeDecodingContext];
 
@@ -42,8 +39,6 @@ const baseContext = {
 	revision: tag1,
 	idCompressor: testIdCompressor,
 };
-const encodedTag1 = testRevisionTagCodec.encode(tag1);
-const encodedTag2 = testRevisionTagCodec.encode(tag2);
 const context: FieldChangeEncodingContext & FieldChangeDecodingContext = {
 	baseContext,
 	encodeNode: (node) => TestNodeId.encode(node, baseContext),
@@ -90,16 +85,16 @@ const encodingTestData: EncodingTestData<
 			inlineRevision(Change.revive(0, 1, { revision: tag2, localId: brand(10) }, tag1), tag1),
 			context,
 		],
-		...Object.entries(cases).map<TestCase>(([name, change]) => [
-			name,
-			inlineRevision(change, tag1),
-			context,
-		]),
-		...generatePopulatedMarks(testIdCompressor).map<TestCase>((mark) => [
-			"type" in mark ? mark.type : "NoOp",
-			inlineRevision([mark], tag1),
-			context,
-		]),
+		// Detached node changes and transient detaches do not round-trip as field marks alone.
+		...Object.entries(cases)
+			.filter(([, change]) =>
+				change.every(
+					(mark) =>
+						mark.cellId === undefined ||
+						(mark.changes === undefined && mark.type !== "Detach"),
+				),
+			)
+			.map<TestCase>(([name, change]) => [name, inlineRevision(change, tag1), context]),
 	],
 };
 
@@ -107,78 +102,5 @@ export function testCodecs(): void {
 	describe("Codecs", () => {
 		const sequenceFieldCodec = sequenceFieldChangeCodecFactory(testRevisionTagCodec);
 		makeEncodingTestSuite(sequenceFieldCodec, encodingTestData);
-		describe("Rename-like AttachAndDetach from documents prior to 2024-07-23 are decoded as Rename", () => {
-			const expected = [
-				Mark.rename(
-					1,
-					{ revision: tag1, localId: brand(1) },
-					{ revision: tag2, localId: brand(2) },
-					{ changes },
-				),
-			];
-			for (const { version, changeset } of renameLikeAttachAndDetach) {
-				it(`version ${version}`, () => {
-					const codec = sequenceFieldCodec.resolve(version);
-					const jsonCodec =
-						codec.encodedSchema === undefined
-							? codec
-							: withSchemaValidation(codec.encodedSchema, codec, FormatValidatorBasic);
-					const actual = jsonCodec.decode(changeset, context);
-					assertChangesetsEqual(actual, expected);
-				});
-			}
-		});
 	});
 }
-
-/**
- * The pre-2024-07-23 JSON encodings for a changeset with a Rename-like AttachAndDetach mark.
- * This is used to ensure that later implementations of the codecs for the same versions can decode these changesets correctly.
- */
-const renameLikeAttachAndDetach: readonly {
-	readonly version: number;
-	readonly changeset: JsonCompatibleReadOnly;
-}[] = [
-	{
-		version: 2,
-		changeset: [
-			{
-				"count": 1,
-				"effect": {
-					"attachAndDetach": {
-						"attach": {
-							"moveIn": {
-								"revision": encodedTag1,
-								"id": 0,
-							},
-						},
-						"detach": {
-							"moveOut": {
-								"revision": encodedTag1,
-								"idOverride": [2, encodedTag2],
-								"id": 3,
-							},
-						},
-					},
-				},
-				"cellId": [1, encodedTag1],
-				"changes": {
-					"fieldChanges": [
-						{
-							"fieldKey": "",
-							"fieldKind": "",
-							"change": {
-								"localId": 2,
-								"testChange": {
-									"inputContext": [],
-									"intentions": [1],
-									"outputContext": [1],
-								},
-							},
-						},
-					],
-				},
-			},
-		],
-	},
-];

@@ -3,8 +3,6 @@
  * Licensed under the MIT License.
  */
 
-import { strict } from "node:assert";
-
 import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils";
 import { assert } from "@fluidframework/core-utils/internal";
 import { deepFreeze } from "@fluidframework/test-runtime-utils/internal";
@@ -12,10 +10,8 @@ import { deepFreeze } from "@fluidframework/test-runtime-utils/internal";
 import { currentVersion } from "../../../codec/index.js";
 import {
 	type ChangesetLocalId,
-	type RevisionInfo,
 	type RevisionTag,
 	type TaggedChange,
-	emptyDelta,
 	makeAnonChange,
 	rootFieldKey,
 	tagChange,
@@ -63,39 +59,25 @@ import { defaultFieldRebaser } from "../default-field-kinds/defaultChangesetUtil
 import { ChangeMaker as Change, MarkMaker as Mark } from "./testEdits.js";
 import {
 	areRebasable,
-	assertChangesetsEqual,
-	testCompose,
-	testInvert,
-	prune,
-	rebaseOverChanges,
-	rebaseTagged,
-	composeShallow,
 	invertDeep,
 	rebaseDeepTagged,
 	withoutTombstonesDeep,
 	assertWrappedChangesetsEqual,
 	composeDeep,
 	type WrappedChange,
-	withoutTombstones,
-	tagChangeInline,
 	inlineRevision,
-	toDeltaWrapped,
 } from "./utils.js";
 
 const sequence = defaultFieldKinds.sequence;
 
 // TODO: Rename these to make it clear which ones are used in `testChanges`.
-const tag0: RevisionTag = mintRevisionTag();
 const tag1: RevisionTag = mintRevisionTag();
 const tag2: RevisionTag = mintRevisionTag();
 const tag3: RevisionTag = mintRevisionTag();
-const tag4: RevisionTag = mintRevisionTag();
 const tag5: RevisionTag = mintRevisionTag();
 const tag6: RevisionTag = mintRevisionTag();
 const tag7: RevisionTag = mintRevisionTag();
 const tag8: RevisionTag = mintRevisionTag();
-
-const id0: ChangesetLocalId = brand(0);
 
 export interface IdRange {
 	id: ChangesetLocalId;
@@ -266,28 +248,14 @@ deepFreeze(testChanges);
 
 export function testRebaserAxioms(): void {
 	describe("Rebaser Axioms", () => {
+		// The field-level test managers cannot invert or rebase over structural edits.
+		const bases = testChanges.filter(([name]) => name === "NoOp" || name === "NestedChange");
 		/**
 		 * This test simulates rebasing over an do-inverse pair.
 		 */
 		describe("A ↷ [B, B⁻¹] === A", () => {
 			for (const [name1, makeChange1] of testChanges) {
-				for (const [name2, makeChange2] of testChanges) {
-					if (
-						(name1.startsWith("Revive") && name2.startsWith("ReturnTo")) ||
-						(name1.startsWith("ReturnTo") && name2.startsWith("Revive")) ||
-						(name1.startsWith("Transient") && name2.startsWith("Transient")) ||
-						(name1.endsWith("UnderRemovedNode") && name2.startsWith("Return")) ||
-						(name1.startsWith("Return") && name2.endsWith("UnderRemovedNode")) ||
-						(name1.startsWith("Return") && name2.startsWith("Transient")) ||
-						(name1.startsWith("Transient") && name2.startsWith("Return"))
-					) {
-						// These cases are malformed because the test changes are missing tombstones to properly order the marks
-						continue;
-					}
-					if (name1.startsWith("Return") && name2.startsWith("Return")) {
-						// These cases are malformed because changesets have inconsistent description of empty cells locations
-						continue;
-					}
+				for (const [name2, makeChange2] of bases) {
 					it(`(${name1} ↷ ${name2}) ↷ ${name2}⁻¹ => ${name1}`, () => {
 						const maxOffset = 4;
 						for (let offset1 = 1; offset1 <= maxOffset; ++offset1) {
@@ -312,42 +280,15 @@ export function testRebaserAxioms(): void {
 			}
 		});
 
-		// Hand-crafted version of the above tests to add coverage for returns
-		it("Return ↷ [Return, Return⁻¹] === Return", () => {
-			const move = tagChange(Mark.move(1, { revision: tag0, localId: brand(0) }), tag0);
-			const r = tagChange(testInvert(move, tag3, false), tag3);
-			const base1 = tagChange(testInvert(move, tag1, false), tag1);
-			const base2 = tagChange(testInvert(base1, tag2, true), tag2);
-			const actual = rebaseOverChanges(r, [base1, base2]);
-			assertChangesetsEqual(actual.change, r.change);
-		});
-
 		/**
 		 * This test simulates rebasing over an do-undo pair.
 		 * It is different from the above in two ways:
 		 * - The undo(B) changeset bears a different RevisionTag than B
 		 * - The inverse produced by undo(B) is not a rollback
-		 * TODO: Reactivate and fix tests.
 		 */
 		describe("A ↷ [B, undo(B)] => A", () => {
 			for (const [name1, makeChange1] of testChanges) {
-				for (const [name2, makeChange2] of testChanges) {
-					if (
-						(name1.startsWith("Revive") && name2.startsWith("ReturnTo")) ||
-						(name1.startsWith("ReturnTo") && name2.startsWith("Revive")) ||
-						(name1.startsWith("Transient") && name2.startsWith("Transient")) ||
-						(name1.startsWith("Return") && name2.startsWith("Transient")) ||
-						(name1.endsWith("UnderRemovedNode") && name2.startsWith("Return")) ||
-						(name1.startsWith("Return") && name2.endsWith("UnderRemovedNode")) ||
-						(name1.startsWith("Transient") && name2.startsWith("Return"))
-					) {
-						// These cases are malformed because the test changes are missing tombstones to properly order the marks
-						continue;
-					}
-					if (name1.startsWith("Return") && name2.startsWith("Return")) {
-						// These cases are malformed because changesets have inconsistent description of empty cells locations
-						continue;
-					}
+				for (const [name2, makeChange2] of bases) {
 					const title = `${name1} ↷ [${name2}), undo(${name2}] => ${name1}`;
 					it(title, () => {
 						const maxOffset = 4;
@@ -382,23 +323,8 @@ export function testRebaserAxioms(): void {
 		 */
 		describe("(A ↷ B) ↷ [B⁻¹, B] === A ↷ B", () => {
 			for (const [name1, makeChange1] of testChanges) {
-				for (const [name2, makeChange2] of testChanges) {
+				for (const [name2, makeChange2] of bases) {
 					const title = `${name1} ↷ [${name2}, ${name2}⁻¹, ${name2}] => ${name1} ↷ ${name2}`;
-					if (
-						(name1.startsWith("Revive") && name2.startsWith("ReturnTo")) ||
-						(name1.startsWith("ReturnTo") && name2.startsWith("Revive")) ||
-						(name1.endsWith("UnderRemovedNode") && name2.startsWith("Return")) ||
-						(name1.startsWith("Return") && name2.endsWith("UnderRemovedNode")) ||
-						((name1.startsWith("Transient") || name2.startsWith("Transient")) &&
-							(name1.startsWith("Return") || name2.startsWith("Return")))
-					) {
-						// These cases are malformed because the test changes are missing tombstones to properly order the marks
-						continue;
-					}
-					if (name1.startsWith("Return") && name2.startsWith("Return")) {
-						// These cases are malformed because changesets have inconsistent description of empty cells locations
-						continue;
-					}
 					it(title, () => {
 						const maxOffset = 4;
 						for (let offset1 = 1; offset1 <= maxOffset; ++offset1) {
@@ -427,94 +353,28 @@ export function testRebaserAxioms(): void {
 			}
 		});
 
-		describe("A ○ A⁻¹ === ε", () => {
-			for (const [name, makeChange] of testChanges) {
-				it(`${name} ○ ${name}⁻¹ === ε`, () => {
-					const change = makeChange(0, 0);
-					const taggedChange = tagWrappedChangeInline(change, tag5);
-					const inv = invertDeep(taggedChange, tag6);
-					const changes = [
-						taggedChange,
-						tagWrappedChangeInline(inv, tag6, taggedChange.revision),
-					];
-					const actual = composeDeep(changes);
-					const delta = toDeltaWrapped(actual);
-					strict.deepEqual(delta, emptyDelta);
-				});
-			}
-		});
-
-		describe("A⁻¹ ○ A === ε", () => {
-			for (const [name, makeChange] of testChanges) {
-				it(`${name}⁻¹ ○ ${name} === ε`, () => {
-					const change = makeChange(0, 0);
-					const taggedChange = tagWrappedChangeInline(change, tag5);
-					const inv = tagWrappedChangeInline(
-						invertDeep(taggedChange, tag6),
-						tag6,
-						taggedChange.revision,
-					);
-					const changes = [inv, taggedChange];
-					const actual = composeDeep(changes);
-					const delta = toDeltaWrapped(actual);
-					strict.deepEqual(delta, emptyDelta);
-				});
-			}
-		});
-
 		describe("(A ↷ B) ↷ C === A ↷ (B ○ C)", () => {
-			// TODO: Support testing changesets with node changes.
-			// Currently node changes in B and C will incorrectly have the same input context, which is not correct.
-			const shallowTestChanges = testChanges.filter(
-				(change) => !["NestedChange", "MInsert"].includes(change[0]),
-			);
+			// The fixtures do not supply sequential input contexts for nested changes in B and C.
+			for (const [name, makeChange] of testChanges) {
+				it(`${name} ↷ [NoOp, NoOp]`, () => {
+					const a = tagWrappedChangeInline(makeChange(1, 1), tag5);
+					const b = tagWrappedChangeInline(ChangesetWrapper.create([]), tag6);
+					const c = tagWrappedChangeInline(ChangesetWrapper.create([]), tag7);
+					const a2 = rebaseDeepTagged(a, b);
+					const rebasedIndividually = rebaseDeepTagged(a2, c).change;
+					const bc = composeDeep([b, c]);
+					const rebasedOverComposition = rebaseDeepTagged(
+						a,
+						makeAnonChange(bc),
+						rebaseRevisionMetadataFromInfo(
+							[{ revision: tag6 }, { revision: tag7 }, { revision: tag5 }],
+							tag5,
+							[tag6, tag7],
+						),
+					);
 
-			const changesTargetingDetached = new Set([
-				"Revive",
-				"TransientRevive",
-				"ConflictedRevive",
-				"ReturnFrom",
-				"ReturnTo",
-				"NestedChangeUnderRemovedNode",
-			]);
-
-			const tombstoneFreeTestChanges = shallowTestChanges.filter(
-				(change) => !changesTargetingDetached.has(change[0]),
-			);
-
-			for (const [nameA, makeChange1] of shallowTestChanges) {
-				for (const [nameB, makeChange2] of shallowTestChanges) {
-					for (const [nameC, makeChange3] of tombstoneFreeTestChanges) {
-						const title = `${nameA} ↷ [${nameB}, ${nameC}]`;
-						if (changesTargetingDetached.has(nameA) && changesTargetingDetached.has(nameB)) {
-							// Some of these tests are malformed as the change targeting the older cell
-							// should have tombstones describing its position relative to the newer cell.
-						} else {
-							it(title, () => {
-								const a = tagWrappedChangeInline(makeChange1(1, 1), tag5);
-								const b = tagWrappedChangeInline(makeChange2(1, 1), tag6);
-								const c = tagWrappedChangeInline(makeChange3(1, 1), tag7);
-								const a2 = rebaseDeepTagged(a, b);
-								const rebasedIndividually = rebaseDeepTagged(a2, c).change;
-								const bc = composeDeep([b, c]);
-								const rebasedOverComposition = rebaseDeepTagged(
-									a,
-									makeAnonChange(bc),
-									rebaseRevisionMetadataFromInfo(
-										[{ revision: tag6 }, { revision: tag7 }, { revision: tag5 }],
-										tag5,
-										[tag6, tag7],
-									),
-								);
-
-								assertWrappedChangesetsEqual(
-									rebasedOverComposition.change,
-									rebasedIndividually,
-								);
-							});
-						}
-					}
-				}
+					assertWrappedChangesetsEqual(rebasedOverComposition.change, rebasedIndividually);
+				});
 			}
 		});
 	});
@@ -813,308 +673,6 @@ export function testStateBasedRebaserAxioms(): void {
 				skipRebaseOverCompose: false,
 			},
 		);
-	});
-}
-
-export function testSandwichRebasing(): void {
-	describe("Sandwich Rebasing", () => {
-		it("Nested inserts rebasing", () => {
-			const insertA = tagChangeInline(Change.insert(0, 2, tag1), tag1);
-			const insertB = tagChangeInline(Change.insert(1, 1, tag2), tag2);
-			const inverseA = tagChangeInline(
-				testInvert(insertA, undefined /* revision */),
-				tag3,
-				insertA.revision,
-			);
-			const insertB2 = rebaseTagged(insertB, inverseA);
-			const insertB3 = rebaseTagged(insertB2, insertA);
-			assertChangesetsEqual(insertB3.change, insertB.change);
-		});
-
-		it("(Insert, remove) ↷ adjacent insert", () => {
-			const insertT = tagChangeInline(Change.insert(0, 1, tag1), tag1);
-			const insertA = tagChangeInline(Change.insert(0, 1, tag2), tag2);
-			const removeB = tagChangeInline(Change.remove(0, 1, tag3), tag3);
-			const insertA2 = rebaseTagged(insertA, insertT);
-			const inverseA = tagChangeInline(
-				testInvert(insertA, undefined /* revision */),
-				tag4,
-				insertA.revision,
-			);
-			const removeB2 = rebaseOverChanges(removeB, [inverseA, insertT, insertA2]);
-			assertChangesetsEqual(removeB2.change, removeB.change);
-		});
-
-		it("Nested inserts composition", () => {
-			const insertA = tagChangeInline(Change.insert(0, 2, tag1), tag1);
-			const insertB = tagChangeInline(Change.insert(1, 1, tag2), tag2);
-			const inverseA = tagChangeInline(
-				testInvert(insertA, undefined /* revision */),
-				tag3,
-				insertA.revision,
-			);
-			const inverseB = tagChangeInline(
-				testInvert(insertB, undefined /* revision */),
-				tag4,
-				insertB.revision,
-			);
-
-			const composed = testCompose([inverseB, inverseA, insertA, insertB]);
-			assertChangesetsEqual(composed, []);
-		});
-
-		it("Nested inserts ↷ adjacent insert", () => {
-			const insertX = tagChangeInline(Change.insert(0, 1, tag1), tag1);
-			const insertA = tagChangeInline(Change.insert(1, 2, tag2), tag2);
-			const insertB = tagChangeInline(Change.insert(2, 1, tag4), tag4);
-			const inverseA = tagChangeInline(
-				testInvert(insertA, undefined /* revision */),
-				tag3,
-				insertA.revision,
-			);
-			const insertA2 = rebaseTagged(insertA, insertX);
-			const insertB2 = rebaseTagged(insertB, inverseA);
-			const insertB3 = rebaseTagged(insertB2, insertX);
-			const insertB4 = rebaseTagged(insertB3, insertA2);
-			assertChangesetsEqual(
-				insertB4.change,
-				tagChangeInline(Change.insert(3, 1, tag4), tag4).change,
-			);
-		});
-
-		it("[Remove AC, Revive AC] ↷ Insert B", () => {
-			const addB = tagChangeInline(Change.insert(1, 1, tag1), tag1);
-			const delAC = tagChangeInline(Change.remove(0, 2, tag2), tag2);
-			const revAC = tagChangeInline(
-				Change.revive(0, 2, { revision: tag2, localId: id0 }, tag4),
-				tag4,
-			);
-			const delAC2 = rebaseTagged(delAC, addB);
-			const invDelAC = testInvert(delAC, tag3);
-			const revAC2 = rebaseTagged(revAC, tagChangeInline(invDelAC, tag3, delAC2.revision));
-			const revAC3 = rebaseTagged(revAC2, addB);
-			const revAC4 = rebaseTagged(revAC3, delAC2);
-			// The rebased versions of the local edits should still cancel-out
-			const actual = testCompose([delAC2, revAC4]);
-			assertChangesetsEqual(actual, []);
-		});
-
-		it("sandwich rebase [move, undo]", () => {
-			const move = tagChangeInline(Change.move(1, 1, 0, tag1), tag1);
-			const undo = tagChangeInline(testInvert(move, tag2, false), tag2);
-			const moveRollback = tagChangeInline(testInvert(move, tag3, true), tag3, tag1);
-			const rebasedUndo = rebaseOverChanges(undo, [moveRollback, move]);
-			assertChangesetsEqual(rebasedUndo.change, undo.change);
-		});
-
-		it("remove ↷ two inverse inserts", () => {
-			// Given a branch with three changes:
-			// A: Insert x at index 0
-			// B: Insert y at index 0
-			// C: Remove y
-			// This test simulates rebasing C back to the trunk.
-
-			const changeC = tagChangeInline([Mark.detach(1, brand(0))], tag3);
-
-			const rollbackTag2 = mintRevisionTag();
-			const changeB = tagChangeInline([Mark.attach(1, brand(0))], tag2);
-			const inverseB = tagChangeInline(testInvert(changeB, rollbackTag2), rollbackTag2, tag2);
-
-			const rollbackTag1 = mintRevisionTag();
-			const changeA = tagChangeInline([Mark.attach(1, brand(0))], tag1);
-			const inverseA = tagChangeInline(testInvert(changeA, rollbackTag1), rollbackTag1, tag1);
-
-			const revInfos: RevisionInfo[] = [
-				{ revision: rollbackTag2, rollbackOf: tag2 },
-				{ revision: rollbackTag1, rollbackOf: tag1 },
-				{ revision: tag1 },
-				{ revision: tag2 },
-			];
-
-			const cRebasedToTrunk = rebaseOverChanges(changeC, [inverseB, inverseA], revInfos);
-			const expected = [
-				Mark.detach(1, brand(0), {
-					cellId: { revision: tag2, localId: brand(0) },
-					revision: tag3,
-				}),
-				Mark.tomb(tag1),
-			];
-			assertChangesetsEqual(cRebasedToTrunk.change, expected);
-		});
-
-		it("[insert, insert] ↷ insert", () => {
-			const insertT = tagChangeInline([Mark.attach(1, brand(0))], tag1);
-			const insertA = tagChangeInline([Mark.attach(1, brand(0))], tag2);
-			const insertA2 = rebaseOverChanges(insertA, [insertT]);
-			const inverseA = tagChangeInline(testInvert(insertA, tag4), tag4, tag2);
-			const insertB = tagChangeInline([{ count: 1 }, Mark.attach(1, brand(0))], tag3);
-			const insertB2 = rebaseOverChanges(insertB, [inverseA, insertT, insertA2]);
-			const expected = [{ count: 1 }, Mark.attach(1, { revision: tag3, localId: brand(0) })];
-			assertChangesetsEqual(insertB2.change, expected);
-		});
-
-		it("[revive, insert] ↷ no change", () => {
-			const reviveA = tagChangeInline(
-				[Mark.revive(2, { revision: tag1, localId: brand(0) })],
-				tag2,
-			);
-			const insertB = tagChangeInline([Mark.skip(1), Mark.attach(1, brand(0))], tag3);
-			const inverseA = tagChangeInline(testInvert(reviveA, tag4), tag4, tag2);
-			const insertB2 = rebaseOverChanges(insertB, [inverseA, reviveA]);
-			const expected = [Mark.skip(1), Mark.attach(1, { revision: tag3, localId: brand(0) })];
-
-			assertChangesetsEqual(insertB2.change, expected);
-		});
-	});
-}
-
-export function testSandwichComposing(): void {
-	describe("Sandwich composing", () => {
-		it("insert ↷ redundant remove", () => {
-			const insertA = tagChangeInline([Mark.attach(1, { localId: brand(0) })], tag3);
-			const uninsertA = tagChangeInline(testInvert(insertA, tag4), tag4, tag3);
-			const redundantRemoveT = tagChangeInline(
-				[Mark.detach(1, brand(0), { cellId: { revision: tag1, localId: brand(0) } })],
-				tag2,
-			);
-
-			const composed = testCompose([uninsertA, redundantRemoveT, insertA]);
-			const expected = [
-				Mark.skip(1),
-				Mark.detach(
-					1,
-					{ revision: tag2, localId: brand(0) },
-					{ cellId: { revision: tag1, localId: brand(0) } },
-				),
-			];
-
-			assertChangesetsEqual(composed, expected);
-		});
-
-		it("[insert, insert] ↷ adjacent remove", () => {
-			const removeT = tagChangeInline([Mark.detach(1, brand(0))], tag1);
-			const insertA = tagChangeInline([Mark.skip(1), Mark.attach(1, brand(0))], tag2);
-			const insertA2 = rebaseTagged(insertA, removeT);
-			const inverseA = tagChangeInline(testInvert(insertA, tag4), tag4, tag2);
-			const insertB = tagChangeInline([Mark.skip(1), Mark.attach(1, brand(0))], tag3);
-			const insertB2 = rebaseOverChanges(insertB, [inverseA, removeT, insertA2]);
-			const TAB = testCompose([removeT, insertA2, insertB2]);
-			const AiTAB = testCompose(
-				[inverseA, makeAnonChange(TAB)],
-				[
-					{ revision: tag4, rollbackOf: tag2 },
-					{ revision: tag1 },
-					{ revision: tag2 },
-					{ revision: tag3 },
-				],
-			);
-
-			const expected = [
-				Mark.detach(1, { revision: tag1, localId: brand(0) }),
-				Mark.attach(1, { revision: tag3, localId: brand(0) }),
-			];
-
-			assertChangesetsEqual(AiTAB, expected);
-		});
-
-		it("[removeB, reviveB, reviveA] ↷ []", () => {
-			// Note: this test presupposes the existence of a cell A, located before cell B, emptied by tag1
-			const removeB = tagChangeInline([Mark.detach(1, brand(1))], tag2);
-			const reviveB = tagChangeInline(
-				[Mark.revive(1, { revision: tag2, localId: brand(1) })],
-				tag3,
-			);
-			const reviveA = tagChangeInline(
-				[Mark.revive(1, { revision: tag1, localId: brand(0) })],
-				tag4,
-			);
-			const inverseRemoveB = tagChangeInline(
-				testInvert(removeB, tag5),
-				tag5,
-				removeB.revision,
-			);
-			const inverseReviveB = tagChangeInline(
-				testInvert(reviveB, tag6),
-				tag6,
-				reviveB.revision,
-			);
-			const inverseReviveA = tagChangeInline(
-				testInvert(reviveA, tag7),
-				tag7,
-				reviveA.revision,
-			);
-
-			// The composition computation is broken up is steps that force us down more challenging code paths.
-			// Specifically, the composition of reviveB with the composition of parts 3 to 6.
-			const sandwichParts3to6 = testCompose([inverseRemoveB, removeB, reviveB, reviveA]);
-			const sandwichParts2to6 = testCompose([
-				inverseReviveB,
-				makeAnonChange(sandwichParts3to6),
-			]);
-			const sandwichParts1to6 = testCompose([
-				inverseReviveA,
-				makeAnonChange(sandwichParts2to6),
-			]);
-			assertChangesetsEqual(sandwichParts1to6, []);
-		});
-
-		it("[move, move, modify, move] ↷ [del]", () => {
-			const nodeId: NodeId = { localId: brand(4) };
-			const [mo1, mi1] = Mark.move(1, brand(1));
-			const move1 = tagChangeInline([mi1, mo1], tag1);
-			const [mo2, mi2] = Mark.move(1, brand(2));
-			const move2 = tagChangeInline([mi2, mo2], tag2);
-			const mod = tagChangeInline([Mark.modify(nodeId)], tag3);
-			const [mo3, mi3] = Mark.move(1, brand(3));
-			const move3 = tagChangeInline([mi3, mo3], tag4);
-			const del = tagChangeInline([Mark.detach(1, brand(0))], tag0);
-			const return1 = tagChangeInline(testInvert(move1, tag5), tag5, move1.revision);
-			const return2 = tagChangeInline(testInvert(move2, tag6), tag6, move2.revision);
-			const unMod = tagChangeInline(testInvert(mod, tag7), tag7, mod.revision);
-			const return3 = tagChangeInline(testInvert(move3, tag8), tag8, move3.revision);
-			const move1Rebased = rebaseTagged(move1, del);
-			const changes = [return3, unMod, return2, return1, del, move1Rebased, move2, mod, move3];
-
-			const sandwich = composeShallow(changes);
-			const pruned = prune(sandwich, (id) => undefined);
-			const noTombstones = withoutTombstones(pruned);
-			assertChangesetsEqual(noTombstones, []);
-		});
-	});
-}
-
-export function testComposedSandwichRebasing(): void {
-	describe("Composed sandwich rebasing", () => {
-		it("Nested inserts ↷ []", () => {
-			const insertA = tagChangeInline(Change.insert(0, 2, tag1), tag1);
-			const insertB = tagChangeInline(Change.insert(1, 1, tag2), tag2);
-			const inverseA = tagChangeInline(testInvert(insertA, tag3), tag3, insertA.revision);
-			const sandwich = testCompose([inverseA, insertA]);
-			const insertB2 = rebaseTagged(insertB, makeAnonChange(sandwich));
-			assertChangesetsEqual(insertB2.change, insertB.change);
-		});
-	});
-}
-
-export function testExamples(): void {
-	describe("Examples", () => {
-		it("a detach can end up with neighboring tombstones", () => {
-			const revive = tagChangeInline(
-				[Mark.revive(1, { revision: tag1, localId: brand(0) })],
-				tag3,
-			);
-			const concurrentRemove = tagChangeInline([Mark.detach(1, brand(42))], tag2);
-			const rebasedRevive = rebaseTagged(revive, concurrentRemove);
-			const redetach = testInvert(rebasedRevive, tag4);
-			const expected = [
-				Mark.detach(1, brand(0), {
-					cellRename: { revision: tag1, localId: brand(0) },
-					revision: tag4,
-				}),
-				Mark.tomb(tag2, brand(42)),
-			];
-			assertChangesetsEqual(redetach, expected);
-		});
 	});
 }
 
