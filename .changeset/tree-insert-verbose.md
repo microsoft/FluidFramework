@@ -13,6 +13,7 @@ The edit, its events, and its behavior in transactions and when reverted are tho
 
 The content uses stored keys, as produced by `TreeAlpha.exportVerbose` with `KeyEncodingOptions.allStoredKeys`.
 Identifier fields without content get new identifiers.
+Numbers are stored as when constructing nodes: -0 as 0, and NaN and ±Infinity as `null` where `null` is allowed.
 Since the content is only checked against the stored schema, checks which node constructors run from the view schema (for example, those of tables made by `TableSchema`) do not run.
 
 ```typescript
@@ -20,5 +21,5 @@ const data = TreeAlpha.exportVerbose(section, { keys: KeyEncodingOptions.allStor
 TreeAlpha.insertVerbose(view.root.sections, index, [data]);
 ```
 
-Inserting each section of a synthetic 200-section document (about 640 nodes per section) took 9.3 to 10.0 ms with `importVerbose` and `insertAt`, and 1.2 ms with `insertVerbose`, with `ForestTypeOptimized`; with `ForestTypeReference`, 12.5 to 13.2 ms and 4.0 to 4.3 ms.
+Inserting each section of a synthetic 200-section document (about 640 nodes per section) took a median of 1.5 ms with `insertVerbose`, instead of 12.0 ms with `importVerbose` (stored keys, with a view) and `insertAt`, with `ForestTypeOptimized`; with `ForestTypeReference`, 4.8 ms instead of 13.9 ms.
 Measured in Node.js 22 with production asserts; results depend on the schema and workload.

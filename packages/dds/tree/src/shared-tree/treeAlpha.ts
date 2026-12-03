@@ -616,7 +616,7 @@ export interface TreeAlpha {
 	 *
 	 * @remarks
 	 * Inserting content built with {@link (TreeAlpha:interface).importVerbose} checks it against the schema twice:
-	 * against its view schema (allowing {@link SchemaStaticsBeta.staged | staged} types, since unhydrated nodes do not belong to a document),
+	 * when importing it (against its view schema, or against the stored schema of a view's document when importing with a view),
 	 * then against the stored schema of the tree it is inserted into.
 	 * It also creates a {@link TreeNode} for every node of the content, which inserting it hydrates.
 	 * This function checks the content once, against the stored schema of the tree `array` is in,
@@ -629,6 +629,7 @@ export interface TreeAlpha {
 	 * for example, the invariants checked by the constructors of tables made by `TableSchema` are not enforced.
 	 * Since keys are stored keys, the content can include {@link ObjectSchemaOptions.allowUnknownOptionalFields | unknown optional fields} the stored schema has.
 	 * An identifier field without content gets a new identifier, as when constructing a node.
+	 * Numbers are also stored as when constructing a node: -0 as 0, and NaN and ±Infinity as `null` where `null` is allowed.
 	 * The content is not modified.
 	 *
 	 * @throws A `UsageError` if `array` is not an array node in the document of a tree, if `index` is out of bounds, or if `content` is out of schema.

@@ -296,6 +296,60 @@ for (const [forestName, forest] of forests) {
 			assert.deepEqual(log, []);
 		});
 
+		it("stores numbers JSON cannot represent as node construction does", () => {
+			const tree = createTree(forest);
+			const root = tree.view.root;
+			const unsupported = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+
+			// Where null is allowed, NaN and ±Infinity are stored as null.
+			TreeAlpha.insertVerbose(
+				root.items,
+				0,
+				unsupported.map((value, index) => ({
+					type: Item.identifier,
+					fields: { id: `item ${index}`, value },
+				})),
+			);
+			for (const [index, value] of unsupported.entries()) {
+				assert.equal(root.items[index]?.value, null);
+				assert.equal(new Item({ value }).value, null);
+			}
+			const item = root.items[0] ?? assert.fail();
+			TreeAlpha.setVerbose(item, "value", 1);
+			TreeAlpha.setVerbose(item, "value", Number.NaN);
+			assert.equal(item.value, null);
+
+			// -0 is stored as 0, without modifying the content.
+			const fields = { x: -0, y: 1 };
+			TreeAlpha.setVerbose(root, "featured", { type: Point.identifier, fields });
+			assert(root.featured instanceof Point);
+			assert(Object.is(root.featured.x, 0));
+			assert(Object.is(new Point({ x: -0, y: 1 }).x, 0));
+			assert(Object.is(fields.x, -0));
+
+			// Where null is not allowed, they are rejected and the tree is unchanged.
+			const before = exportTree(tree);
+			for (const value of unsupported) {
+				assert.throws(
+					() => TreeAlpha.setVerbose(root, "featured", pointData(value, 1)),
+					validateUsageError(/unsupported numeric value/),
+				);
+				assert.throws(
+					() => new Point({ x: value, y: 1 }),
+					validateUsageError(/unsupported numeric value/),
+				);
+				const withPoint = itemData(1);
+				assert.throws(
+					() =>
+						TreeAlpha.insertVerbose(root.items, 0, [
+							{ ...withPoint, fields: { ...withPoint.fields, point: pointData(1, value) } },
+						]),
+					validateUsageError(/unsupported numeric value/),
+				);
+			}
+			assert.deepEqual(exportTree(tree), before);
+		});
+
 		it("rejects invalid targets", () => {
 			const tree = createTree(forest);
 			const root = tree.view.root;

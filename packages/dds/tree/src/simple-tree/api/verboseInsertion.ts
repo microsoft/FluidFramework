@@ -41,6 +41,7 @@ import {
 } from "../../feature-libraries/index.js";
 import { brand, getOrCreate, validateIndex } from "../../util/index.js";
 import { getInnerNode, getKernel, NodeKind, type TreeNode } from "../core/index.js";
+import { nullSchema } from "../leafNodeSchema.js";
 import { isObjectNodeSchema } from "../node-kinds/index.js";
 
 import { verboseTreeAdapter, type VerboseTree, type VerboseTreeNode } from "./verboseTree.js";
@@ -269,7 +270,7 @@ class VerboseContentChecker {
 
 	/**
 	 * Checks that each of `children` is a node of one of `types` in schema.
-	 * @returns `children`, or a copy of it holding nodes which got identifiers.
+	 * @returns `children`, or a copy of it holding nodes which got identifiers and numbers stored differently (see {@link storableNumber}).
 	 */
 	public checkChildren(
 		children: readonly VerboseTree[],
@@ -278,7 +279,8 @@ class VerboseContentChecker {
 		let result: VerboseTree[] | undefined;
 		for (let index = 0; index < children.length; index++) {
 			// Not `?? oob()`: a child can be `null` (a null leaf).
-			const child = children[index] as VerboseTree;
+			const original = children[index] as VerboseTree;
+			const child = typeof original === "number" ? storableNumber(original, types) : original;
 			this.path.push(index);
 			const type = storedKeyAdapter.type(child);
 			if (!types.has(type)) {
@@ -289,7 +291,8 @@ class VerboseContentChecker {
 			}
 			const checked = this.checkNode(child, type);
 			this.path.pop();
-			if (checked !== child) {
+			// Not `!==`, which does not distinguish -0 from 0.
+			if (!Object.is(checked, original)) {
 				result ??= [...children];
 				result[index] = checked;
 			}
@@ -440,6 +443,23 @@ class VerboseContentChecker {
 			telemetryProperties: { ...tagSchemaArtifacts(schemaArtifacts), ...properties },
 		});
 	}
+}
+
+/**
+ * The value a tree stores for the number `value` in a field which allows `types`, as node construction stores it.
+ * @remarks
+ * The tree's serialized formats do not support -0, NaN or ±Infinity, as JSON does not.
+ * -0 is stored as 0, and NaN and ±Infinity are stored as `null` if the field allows it.
+ * @throws A `UsageError` if `value` is NaN or ±Infinity and the field does not allow `null`.
+ */
+function storableNumber(value: number, types: TreeTypeSet): VerboseTree {
+	if (Number.isFinite(value)) {
+		return Object.is(value, -0) ? 0 : value;
+	}
+	if (types.has(brand(nullSchema.identifier))) {
+		return null;
+	}
+	throw new UsageError(`Received unsupported numeric value: ${value}.`);
 }
 
 /**
