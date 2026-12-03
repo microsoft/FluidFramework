@@ -13,7 +13,26 @@ import {
 } from "../../util/index.js";
 
 const ownershipKey = Symbol("chunk ownership");
-const sequences = new WeakMap<readonly TreeChunk[], ChunkSequence | ChunkSequenceEditor>();
+/**
+ * Maps arrays of tree chunks to their current owning sequence, if one exists.
+ * See remarks on {@link fieldEditors}.
+ */
+const sequences = new WeakMap<readonly TreeChunk[], ChunkSequence>();
+
+/**
+ * Maps each array of tree chunks to its current owning field editor, if one exists.
+ * @remarks
+ * Using separate weak maps for field editors and sequences (rather than a single one that maps an array of chunks to its current owned scope)
+ * has been shown to have better performance characteristics, and generally doesn't make a significant difference in code complexity.
+ *
+ * The reason for this is because usage patterns between field editors and sequences are different:
+ * field editors are short-lived and frequently created and discarded along editing/rebalancing paths,
+ * whereas sequences have longer lifetimes (e.g. they are retained at rest as part of the forest data).
+ *
+ * V8's WeakMap implementation can incur rehashing costs which scale with backing table's capacity on map updates (get/set).
+ * Because field editors are short-lived, this map is typically small, and therefore rehashing costs are minimized.
+ */
+const fieldEditors = new WeakMap<readonly TreeChunk[], ChunkSequenceEditor>();
 
 /**
  * A mutable chunk whose editing authority follows its owning references.
@@ -198,7 +217,10 @@ export class ChunkEdit {
 		this.assertReadable();
 		const fields = (this.fields ??= []);
 		assert(!fields.includes(key), "Field already has an editor");
-		assert(!sequences.has(chunks), "Field already owned or edited");
+		assert(
+			!sequences.has(chunks) && !fieldEditors.has(chunks),
+			"Field already owned or edited",
+		);
 		const editor = new ChunkSequenceEditor(
 			ownershipKey,
 			undefined,
@@ -210,7 +232,7 @@ export class ChunkEdit {
 			onChange,
 		);
 		fields.push(key);
-		sequences.set(chunks, editor);
+		fieldEditors.set(chunks, editor);
 		return editor;
 	}
 
@@ -624,7 +646,7 @@ export class ChunkSequenceEditor {
 		this.active = false;
 		this.sequence?.closeEditor(ownershipKey, this);
 		if (this.sequence === undefined && !this.failed) {
-			sequences.delete(this.data);
+			fieldEditors.delete(this.data);
 		}
 		this.parent?.changeChildScopes(ownershipKey, -1);
 		if (!this.failed) {
@@ -649,19 +671,18 @@ function release(chunk: TreeChunk): void {
  * Rejects reads while an edit is incomplete or after an edit has failed.
  */
 export function assertChunksReadable(chunks: readonly TreeChunk[]): void {
-	sequences.get(chunks)?.assertReadable();
+	(sequences.get(chunks) ?? fieldEditors.get(chunks))?.assertReadable();
 }
 
 /**
  * Resolves an indexed owner and checks any active unindexed field editor.
  */
 export function getChunkSequence(chunks: readonly TreeChunk[]): ChunkSequence | undefined {
-	const owner = sequences.get(chunks);
-	if (owner instanceof ChunkSequenceEditor) {
-		owner.assertReadable();
-		return undefined;
+	const sequence = sequences.get(chunks);
+	if (sequence === undefined) {
+		fieldEditors.get(chunks)?.assertReadable();
 	}
-	return owner;
+	return sequence;
 }
 
 /**
