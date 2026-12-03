@@ -22,7 +22,10 @@ import {
 	testRevisionTagCodec,
 } from "../../utils.js";
 
-import { generateSharedTreeHistories } from "./historyGeneration.js";
+import {
+	generateSharedTreeHistories,
+	type SharedTreeOperationGenerator,
+} from "./historyGeneration.js";
 import { createMultiFieldFixture, operationGenerator } from "./multiFieldFixture.js";
 import { SharedTreeAxiomAdapter, assertSharedTreeReplayEqual } from "./sharedTreeAxioms.js";
 import type { SessionId } from "@fluidframework/id-compressor";
@@ -39,10 +42,29 @@ function createFamily(): SharedTreeChangeFamily {
 }
 
 describe("SharedTree axioms: bounded multi-field histories", () => {
+	testSharedTreeAxioms(
+		() => createMultiFieldFixture(ForestTypeOptimized),
+		operationGenerator,
+		{ removeMovedNode: true },
+	);
+});
+
+/**
+ * Register the axiom tests in the current suite using the supplied generator and configuration.
+ * @param createCheckout - Create a fresh checkout with the initial tree and schema for each test.
+ * The suite disposes the checkout after the test.
+ * @param generateOperations - Generate operations compatible with the supplied checkout's schema.
+ * @param config - Configuration passed to the operation generator.
+ */
+function testSharedTreeAxioms<TConfig>(
+	createCheckout: () => TreeCheckout,
+	generateOperations: SharedTreeOperationGenerator<TConfig>,
+	config: TConfig,
+): void {
 	let parent: TreeCheckout;
 	let adapter: SharedTreeAxiomAdapter;
 	beforeEach(() => {
-		parent = createMultiFieldFixture(ForestTypeOptimized);
+		parent = createCheckout();
 		adapter = new SharedTreeAxiomAdapter(createFamily(), mintRevisionTag);
 	});
 	afterEach(() => {
@@ -50,9 +72,7 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 	});
 
 	function historiesOfDepth(depth: number, checkout: TreeCheckout = parent) {
-		return generateSharedTreeHistories(checkout, operationGenerator, depth, {
-			removeMovedNode: true,
-		});
+		return generateSharedTreeHistories(checkout, generateOperations, depth, config);
 	}
 
 	it("rebase identity: ε ↷ A <=> ε", () => {
@@ -295,4 +315,4 @@ describe("SharedTree axioms: bounded multi-field histories", () => {
 			}
 		}
 	});
-});
+}

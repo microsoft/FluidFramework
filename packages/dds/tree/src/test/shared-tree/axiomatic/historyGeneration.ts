@@ -12,7 +12,15 @@ import {
 	generateSharedTreeChanges,
 	type SharedTreeTestOperation,
 } from "./changeGeneration.js";
-import type { OperationGeneratorConfig } from "./multiFieldFixture.js";
+
+/**
+ * Generate candidate operations from a checkout, a zero-based depth, and a configuration.
+ */
+export type SharedTreeOperationGenerator<TConfig> = (
+	state: TreeCheckout,
+	depth: number,
+	config: TConfig,
+) => Iterable<SharedTreeTestOperation>;
 
 /**
  * A complete committed change and the description of the operation that authored it.
@@ -31,21 +39,18 @@ export type SharedTreeHistory = readonly NamedSharedTreeChange[];
  * @param parent - The initial checkout, which is not edited or disposed by this function.
  * @param operations - Candidates derived from the current checkout and zero-based depth.
  * @param length - A nonnegative integer. Zero yields one empty history.
+ * @param config - Configuration passed to the operation generator at each depth.
  * @remarks
  * Candidates must submit exactly one commit; invalid candidates fail enumeration.
  * Each descendant is explored before advancing the owning change iterator, so its ancestor forks remain alive.
  * Completion, failure, and iterator closure release all exploration forks.
  * Captured changes are borrowed data; do not mutate them or release their chunk references.
  */
-export function* generateSharedTreeHistories(
+export function* generateSharedTreeHistories<TConfig>(
 	parent: TreeCheckout,
-	operations: (
-		state: TreeCheckout,
-		depth: number,
-		config: OperationGeneratorConfig,
-	) => Iterable<SharedTreeTestOperation>,
+	operations: SharedTreeOperationGenerator<TConfig>,
 	length: number,
-	config: OperationGeneratorConfig,
+	config: TConfig,
 ): IterableIterator<SharedTreeHistory> {
 	assert(
 		Number.isInteger(length) && length >= 0,

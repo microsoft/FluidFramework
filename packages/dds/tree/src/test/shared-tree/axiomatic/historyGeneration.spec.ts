@@ -8,23 +8,20 @@ import { strict as assert } from "node:assert";
 import { ForestTypeOptimized, type TreeCheckout } from "../../../shared-tree/index.js";
 
 import type { SharedTreeTestOperation } from "./changeGeneration.js";
-import { generateSharedTreeHistories } from "./historyGeneration.js";
+import {
+	generateSharedTreeHistories,
+	type SharedTreeOperationGenerator,
+} from "./historyGeneration.js";
 import {
 	createMultiFieldFixture,
 	operationDescriptorsFromCheckout,
 	operationGenerator,
 } from "./multiFieldFixture.js";
 
-type OperationSource<TConfig> = (
-	state: TreeCheckout,
-	depth: number,
-	config: TConfig,
-) => Iterable<SharedTreeTestOperation>;
-
 function observeForks<TConfig>(
-	source: OperationSource<TConfig>,
+	source: SharedTreeOperationGenerator<TConfig>,
 	events: string[],
-): OperationSource<TConfig> {
+): SharedTreeOperationGenerator<TConfig> {
 	return function* (state, depth, config) {
 		for (const operation of source(state, depth, config)) {
 			yield {
