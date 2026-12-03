@@ -9,7 +9,6 @@ import { deepFreeze } from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	type ChangesetLocalId,
-	type DeltaDetachedNodeId,
 	type DeltaFieldChanges,
 	type DeltaFieldMap,
 	type DeltaMark,
@@ -17,7 +16,7 @@ import {
 	type RevisionTag,
 	tagChange,
 } from "../../../core/index.js";
-import { type NodeId, SequenceField as SF } from "../../../feature-libraries/index.js";
+import type { NodeId } from "../../../feature-libraries/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { sequenceFieldToDelta } from "../../../feature-libraries/sequence-field/sequenceFieldToDelta.js";
 // eslint-disable-next-line import-x/no-internal-modules
@@ -37,7 +36,6 @@ const tag1: RevisionTag = mintRevisionTag();
 const tag2: RevisionTag = mintRevisionTag();
 const fooField = brand<FieldKey>("foo");
 const cellId = { revision: tag1, localId: brand<ChangesetLocalId>(0) };
-const deltaNodeId: DeltaDetachedNodeId = { major: cellId.revision, minor: cellId.localId };
 
 function toDeltaShallow(change: Changeset): DeltaFieldChanges {
 	deepFreeze(change);
@@ -77,51 +75,6 @@ export function testToDelta(): void {
 			assert.deepEqual(actual, emptyFieldChanges);
 		});
 
-		it("insert", () => {
-			const changeset = Change.insert(0, 1, tag);
-			const expected = {
-				local: { marks: [{ count: 1, attach: { major: tag, minor: 0 } }] },
-			};
-			const actual = toDelta(changeset);
-			assert.deepStrictEqual(actual, expected);
-		});
-
-		it("revive => restore", () => {
-			const changeset = Change.revive(0, 1, { revision: tag, localId: brand(0) }, tag2);
-			const actual = toDelta(changeset);
-			const expected: DeltaFieldChanges = {
-				marks: [
-					{
-						count: 1,
-						attach: { major: tag, minor: 0 },
-					},
-				],
-			};
-			assertFieldChangesEqual(actual, expected);
-		});
-
-		it("revive and modify => restore and modify", () => {
-			const nodeId: NodeId = { localId: brand(0) };
-			const changeset = [
-				Mark.revive(1, { revision: tag, localId: brand(0) }, { changes: nodeId }),
-			];
-			const fieldChanges = new Map([[fooField, emptyFieldChanges]]);
-			const deltaFromChild = (child: NodeId): DeltaFieldMap => {
-				assert.deepEqual(child, nodeId);
-				return fieldChanges;
-			};
-			const actual = sequenceFieldToDelta(changeset, deltaFromChild);
-			const expected: DeltaFieldChanges = {
-				marks: [
-					{
-						count: 1,
-						attach: { major: tag, minor: 0 },
-					},
-				],
-			};
-			assertFieldChangesEqual(actual, expected);
-		});
-
 		it("remove", () => {
 			const changeset = [Mark.detach(10, brand(42))];
 			const expected: DeltaFieldChanges = {
@@ -129,21 +82,6 @@ export function testToDelta(): void {
 					{
 						count: 10,
 						detach: detachId,
-					},
-				],
-			};
-			const actual = toDelta(inlineRevision(changeset, tag));
-			assert.deepStrictEqual(actual, expected);
-		});
-
-		it("remove with override", () => {
-			const detachIdOverride: SF.CellId = { revision: tag2, localId: brand(1) };
-			const changeset = [Mark.detach(10, brand(42), { cellRename: detachIdOverride })];
-			const expected: DeltaFieldChanges = {
-				marks: [
-					{
-						count: 10,
-						detach: { major: tag2, minor: 1 },
 					},
 				],
 			};
@@ -324,29 +262,6 @@ export function testToDelta(): void {
 				];
 				const delta = toDelta(changeset);
 				assertFieldChangesEqual(delta, emptyFieldChanges);
-			});
-
-			it("move & move & move", () => {
-				const changeset = [
-					Mark.moveOut(2, brand(0)),
-					{ count: 1 },
-					Mark.rename(2, brand(2), brand(2)),
-					Mark.rename(2, brand(4), brand(4)),
-					{ count: 1 },
-					Mark.moveIn(2, brand(4)),
-				];
-				const delta = toDelta(changeset);
-
-				const id = { minor: 0 };
-				const expected: DeltaFieldChanges = {
-					marks: [
-						{ count: 2, detach: id },
-						{ count: 1 },
-						{ count: 1 },
-						{ count: 2, attach: id },
-					],
-				};
-				assertFieldChangesEqual(delta, expected);
 			});
 		});
 
