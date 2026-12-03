@@ -3541,17 +3541,17 @@ function deleteNodeRenameTo(roots: RootNodeTable, id: ChangeAtomId, count: numbe
 	}
 }
 
-enum RenameSource {
+const enum RenameSource {
 	Change2,
 	AttachDetach,
 }
 
-enum RenameCollisionType {
+const enum RenameCollisionType {
 	Source,
 	Destination,
 }
 
-enum RenameCollisionPolicy {
+const enum RenameCollisionPolicy {
 	DropNew,
 	OverwriteOld,
 }

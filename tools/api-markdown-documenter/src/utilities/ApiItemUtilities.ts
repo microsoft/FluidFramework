@@ -8,6 +8,7 @@ import {
 	type ApiClass,
 	type ApiConstructSignature,
 	type ApiConstructor,
+	type ApiDeclaredItem,
 	ApiDocumentedItem,
 	type ApiEntryPoint,
 	type ApiFunction,
@@ -72,6 +73,18 @@ export function getApiItemKind(apiItem: ApiItem): ValidApiItemKind {
 			return apiItem.kind;
 		}
 	}
+}
+
+/**
+ * Identifies API items that can supply their declaration signature.
+ */
+export function hasDeclarationExcerpt(
+	apiItem: ApiItem,
+): apiItem is ApiItem & Pick<ApiDeclaredItem, "getExcerptWithModifiers"> {
+	return (
+		"getExcerptWithModifiers" in apiItem &&
+		typeof apiItem.getExcerptWithModifiers === "function"
+	);
 }
 
 /**

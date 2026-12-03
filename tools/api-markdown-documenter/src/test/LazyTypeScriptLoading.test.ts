@@ -44,8 +44,8 @@ function checkCompilerLoading(): void {
 	const apiModel = new ApiModel();
 	apiModel.addMember(createPackage("test-api", box, strings));
 
-	// Both calls see `Strings extends Box<string>`. Its presence alone must not load TypeScript;
-	// opting in asks the documenter to specialize the inherited `value: T` as `value: string`.
+	// `Strings` has no declarations to check for overrides. Its generic base need not be inspected
+	// until the transform is asked to show the inherited `value: T` as `value: string`.
 	transformApiModel({ apiModel });
 	expect(require.cache[compilerPath], "after default transform").to.be.undefined;
 
