@@ -4,6 +4,10 @@
 
 For packages using the shared Mocha configuration, see [Running tests](packages/test/mocha-test-setup/README.md#running-tests) for commands, test selection, and performance measurements.
 
+## How do I run contributor evals?
+
+See the [container-runtime development guide](packages/runtime/container-runtime/DEV.md#how-do-i-run-the-evals) for the package's Vally eval commands.
+
 ## Git Hooks (hk)
 
 This repo uses [hk](https://hk.jdx.dev/) to manage git hooks. Hooks are configured in `hk.pkl` at the repo root. Currently, a pre-commit hook runs `biome format` on staged files and auto-stages the formatted results.

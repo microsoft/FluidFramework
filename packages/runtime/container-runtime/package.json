@@ -85,7 +85,6 @@
 		"eslint:fix": "eslint --quiet --format stylish src --fix --fix-type problem,suggestion,layout",
 		"eval": "node ./evals/run.mjs eval",
 		"eval:lint": "node ./evals/run.mjs lint --strict",
-		"eval:oracle": "node ./evals/run.mjs oracle",
 		"format": "npm run format:biome",
 		"format:biome": "biome check . --write",
 		"lint": "fluid-build . --task lint",
