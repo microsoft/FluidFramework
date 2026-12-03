@@ -31,6 +31,7 @@ import {
 	basicChunkTree,
 	splitFieldAtIndex,
 	coalesceUniformChunks,
+	spliceGroupedField,
 } from "./chunkTree.js";
 
 /** Narrows the additional contract supplied by editing adapters. */
@@ -126,6 +127,10 @@ function spliceChunkField(
 				return replaced;
 			}
 		}
+	}
+	const grouped = spliceGroupedField(field, range, content, compressor);
+	if (grouped !== undefined) {
+		return grouped;
 	}
 	// Splitting the start first prevents the end split from shifting its saved chunk index.
 	const start = splitFieldAtIndex(field, range.start, compressor);

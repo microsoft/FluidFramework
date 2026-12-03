@@ -453,7 +453,129 @@ describe("ChunkSequence", () => {
 		assert(chunks.every((chunk) => chunk.isUnreferenced()));
 	});
 
+	for (const shared of [false, true]) {
+		it(`repairs only the owning path for small grouped edits (shared: ${shared})`, () => {
+			const total = 20000;
+			const leaves = Array.from({ length: total }, (_, index) => numericBasicChunk(index));
+			const root = new BasicChunk(
+				brand("parent"),
+				new Map([[EmptyKey, groupChunks([...leaves], defaultChunkPolicy)]]),
+			);
+			const snapshot = shared ? root.clone() : undefined;
+			const original = new Set<TreeChunk>();
+			forEachChunk(root, (chunk) => original.add(chunk));
+			const editor = new ChunkEditTraversal(root, {
+				policy: defaultChunkPolicy,
+				idCompressor: undefined,
+			});
+			editor.enterField(EmptyKey);
+			const reader = root.cursor();
+			reader.enterNode(0);
+			reader.enterField(EmptyKey);
+			const takeChildren = SequenceChunk.prototype.takeChildren;
+			const balancedHeight = SequenceChunk.prototype.getBalancedHeight;
+			let transfers = 0;
+			let balanceChecks = 0;
+			SequenceChunk.prototype.takeChildren = function () {
+				transfers++;
+				return takeChildren.call(this);
+			};
+			SequenceChunk.prototype.getBalancedHeight = function (maximum) {
+				balanceChecks++;
+				return balancedHeight.call(this, maximum);
+			};
+			try {
+				assert.deepEqual(
+					editor.splice({ start: 10000, end: 10000 }, [numericBasicChunk(-1)]),
+					[],
+				);
+				assert.equal(reader.getFieldLength(), total + 1);
+				reader.enterNode(10000);
+				assert.equal(reader.value, -1);
+				reader.exitNode();
+				assertBalanced(root.fields.get(EmptyKey) ?? []);
+				let replacedGroups = 0;
+				forEachChunk(root, (chunk) => {
+					if (chunk instanceof SequenceChunk && !original.has(chunk)) {
+						replacedGroups++;
+					}
+				});
+				assert(replacedGroups <= 3, `Replaced ${replacedGroups} groups for one insertion`);
+				for (const chunk of editor.splice({ start: 10000, end: 10001 }, [])) {
+					assert.deepEqual(valuesOf([chunk]), [-1]);
+					chunk.referenceRemoved();
+				}
+				assert.equal(reader.getFieldLength(), total);
+				reader.enterNode(10000);
+				assert.equal(reader.value, 10000);
+				assert(transfers <= 12, `Transferred ${transfers} groups for one insert/remove cycle`);
+				assert(
+					balanceChecks <= 200,
+					`Checked ${balanceChecks} groups for one insert/remove cycle`,
+				);
+			} finally {
+				SequenceChunk.prototype.takeChildren = takeChildren;
+				SequenceChunk.prototype.getBalancedHeight = balancedHeight;
+				editor.free();
+			}
+			assertBalanced(root.fields.get(EmptyKey) ?? []);
+			assert.deepEqual(
+				valuesOf(root.fields.get(EmptyKey) ?? []),
+				leaves.map((_, index) => index),
+			);
+			if (snapshot !== undefined) {
+				assert.deepEqual(
+					valuesOf(snapshot.fields.get(EmptyKey) ?? []),
+					leaves.map((_, index) => index),
+				);
+				snapshot.referenceRemoved();
+			}
+			root.referenceRemoved();
+			assert(leaves.every((leaf) => leaf.isUnreferenced()));
+		});
+	}
+
 	for (const maximum of [3, 4, 64]) {
+		it(`splices grouped bulk content across subtree boundaries (limit: ${maximum})`, () => {
+			const policy = { ...defaultChunkPolicy, sequenceChunkSplitThreshold: maximum };
+			const initial = Array.from({ length: 1025 }, (_, index) => numericBasicChunk(index));
+			const root = new BasicChunk(
+				brand("parent"),
+				new Map([[EmptyKey, groupChunks([...initial], policy)]]),
+			);
+			const snapshot = root.clone();
+			const model = initial.map((_, index) => index);
+			const editor = new ChunkEditTraversal(root, { policy, idCompressor: undefined });
+			editor.enterField(EmptyKey);
+			for (const [start, count, added] of [
+				[31, 300, 2048],
+				[0, 1000, 1],
+				[1, 1200, 0],
+				[0, 574, 7],
+			] as const) {
+				const incoming = Array.from({ length: added }, (_, index) => -index - 1);
+				const removed = editor.splice(
+					{ start, end: start + count },
+					groupChunks(incoming.map(numericBasicChunk), policy),
+				);
+				assert.deepEqual(valuesOf(removed), model.splice(start, count, ...incoming));
+				for (const chunk of removed) {
+					chunk.referenceRemoved();
+				}
+				const chunks = root.fields.get(EmptyKey) ?? [];
+				assertBalanced(chunks, maximum);
+				assert.deepEqual(valuesOf(chunks), model);
+			}
+			editor.free();
+			assert.deepEqual(
+				valuesOf(snapshot.fields.get(EmptyKey) ?? []),
+				initial.map((_, index) => index),
+			);
+			root.referenceRemoved();
+			snapshot.referenceRemoved();
+			assert(initial.every((leaf) => leaf.isUnreferenced()));
+		});
+
 		it(`balances repeated appends and bounds fresh lookup depth (limit: ${maximum})`, () => {
 			const total = maximum === 64 ? 16384 : 2048;
 			const leaves = Array.from({ length: total }, (_, index) => numericBasicChunk(index));
