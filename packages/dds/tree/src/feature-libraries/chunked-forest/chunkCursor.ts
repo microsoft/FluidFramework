@@ -503,6 +503,7 @@ export abstract class ChunkTraversal
 		while (this.parentStack.length > 0) {
 			const frame = this.restoreParent();
 			const fieldIndex = frame.chunkStartIndex + index;
+			// Long scans (anything over length 1 per `index` checks below) avoid O(#chunks) linear walk by using the chunk sequence index.
 			const owner =
 				index < -1 || index > exited.rootLength ? getChunkSequence(frame.chunks) : undefined;
 			if (owner !== undefined || this.navigationHooks !== undefined) {
