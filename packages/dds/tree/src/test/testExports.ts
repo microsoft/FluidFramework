@@ -18,5 +18,12 @@
 
 export { baseTreeModel } from "./shared-tree/index.js";
 
+export type { ISharedTree } from "../treeFactory.js";
+export type { CompactionPairs } from "../shared-tree-core/index.js";
+export {
+	measureSharedTreeSummary,
+	type SharedTreeSummarySizeStats,
+} from "./summaryMeasurement.js";
+
 // eslint-disable-next-line import-x/no-internal-modules
 export { createCompatFuzzSuite } from "./shared-tree/fuzz/compatFuzzUtils.js";

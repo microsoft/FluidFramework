@@ -70,6 +70,7 @@ import {
 	SharedTreeCore,
 	EditManagerFormatVersion,
 	makeEditManagerCodecBuilder,
+	type CompactionPairs,
 } from "../shared-tree-core/index.js";
 import {
 	type ImplicitFieldSchema,
@@ -373,6 +374,34 @@ export class SharedTreeKernel
 
 	public exportSimpleSchema(): SimpleTreeSchema {
 		return exportSimpleSchema(this.storedSchema);
+	}
+
+	/**
+	 * Combines each caller-selected current commit into its target commit.
+	 * @remarks
+	 * Uses {@link SharedTreeCore.compactHistory} to check and apply the pairs.
+	 * Checks checkout lifecycle constraints even for an empty array.
+	 * Returns zero during an active transaction, so its abort state is not affected.
+	 * Cached inverses and previously captured restore callbacks are not invalidated.
+	 * Restoring across compacted history is therefore not supported in every case.
+	 * This call does not generate or upload a summary.
+	 *
+	 * @param pairs - Candidate `[current, target]` pairs of retained main-trunk commits.
+	 * @returns The number of pairs compacted.
+	 * @throws For disallowed checkout lifecycle states or composition failures.
+	 * @example
+	 * ```typescript
+	 * // The caller selects A, B, and C from retained history, oldest first.
+	 * // base <- A <- B <- C becomes base <- C[combined A+B+C].
+	 * const compactedPairCount = tree.kernel.compactHistory([[A, B], [B, C]]);
+	 * ```
+	 */
+	@throwIfBroken
+	public override compactHistory(pairs: CompactionPairs<SharedTreeChange>): number {
+		if (!this.checkout.checkHistoryCompactionAllowed()) {
+			return 0;
+		}
+		return super.compactHistory(pairs);
 	}
 
 	@throwIfBroken
@@ -687,7 +716,7 @@ export interface SharedTreeOptions
 	shouldEncodeIncrementally?: IncrementalEncodingPolicy;
 
 	/**
-	 * Configures the minimum amount of available sequenced edit history this SharedTree instance retains.
+	 * Configures the minimum amount of available sequenced edit history protected from automatic trimming on this SharedTree instance.
 	 *
 	 * @defaultValue `false`
 	 *
@@ -699,12 +728,15 @@ export interface SharedTreeOptions
 	 * - While the container is detached, commits are only trimmed when a summary is generated.
 	 * - When a summary is loaded, no trimming is performed until the client receives information about the current collaboration window from the service.
 	 *
+	 * This policy controls automatic history trimming, not explicit history compaction.
+	 * Compaction can combine retained commits and reduce the number of separate history entries below the configured minimum.
+	 *
 	 * This policy is local to each SharedTree instance; it is not stored in the document or propagated to other clients.
 	 * Increasing retention cannot recover history that has already been removed.
 	 * By default, SharedTree evicts trunk commits once all peers have acknowledged them (i.e. once they
 	 * are outside the collaboration window), and they are not otherwise retained (e.g. by revertibles or
 	 * local branches), to bound memory usage and document size.
-	 * Setting this option to `true` retains all available trunk commits - this increases memory usage and document size
+	 * Setting this option to `true` protects all available trunk commits from automatic trimming - this increases memory usage and document size
 	 * over time and should be used with care.
 	 */
 	readonly retainHistory?: boolean | number;

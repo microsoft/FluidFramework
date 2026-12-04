@@ -868,6 +868,15 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		return this._branchHistory;
 	}
 
+	/**
+	 * Checks lifecycle constraints and whether compaction can run outside a transaction.
+	 */
+	public checkHistoryCompactionAllowed(): boolean {
+		this.checkNotDisposed("Cannot compact history after the checkout has been disposed.");
+		this.editLock.checkUnlocked("Accessing history compaction APIs");
+		return this.#transaction.size === 0;
+	}
+
 	public get locations(): DefaultTreeLocationResolver {
 		this.checkNotDisposed("Cannot use location resolution after the view has been disposed.");
 		this._locations ??= new DefaultTreeLocationResolver(

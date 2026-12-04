@@ -24,16 +24,19 @@ export {
 	describeE2EDocs,
 	DocumentType,
 	DocumentTypeInfo,
+	DocumentInfoByType,
 	DescribeE2EDocInfo,
 	DocumentMapInfo,
 	DocumentMultipleDataStoresInfo,
 	DocumentMatrixInfo,
 	DocumentMatrixPlainInfo,
+	DocumentSharedTreeInfo,
 	assertDocumentTypeInfo,
 	isDocumentMapInfo,
 	isDocumentMultipleDataStoresInfo,
 	isDocumentMatrixInfo,
 	isDocumentMatrixPlainInfo,
+	isDocumentSharedTreeInfo,
 } from "./describeE2eDocs.js";
 export { ExpectedEvents, ExpectsTest, itExpects } from "./itExpects.js";
 export {
