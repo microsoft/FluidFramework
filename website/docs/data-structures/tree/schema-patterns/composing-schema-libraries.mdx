@@ -60,7 +60,7 @@ Encapsulation hides representation, not necessarily logical structure.
 
 Place these contracts in a module that does not import any item implementation:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":42,"end":67} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":44,"end":69} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -105,7 +105,7 @@ Those getters defer schema creation until the application has selected all contr
 The text library adds a readable `text` property and `replaceText()`.
 It has no logical children and no dependency on the final item set, so its schema can be defined once:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":72,"end":110} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":74,"end":112} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -165,7 +165,7 @@ It is a standalone schema example, not a migration or replacement of that guide'
 A row needs the final item set, which is not yet available when its component factory runs.
 Capture that dependency in a memoized schema getter:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":115,"end":145} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":117,"end":147} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -225,7 +225,7 @@ Both `items` and the component-specific `rowSchema` export refer to that getter,
 The independently authored column library uses the same public operations with a vertical orientation and its own fixed identifiers.
 It depends on the shared contracts, not on the row implementation:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":150,"end":178} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":152,"end":180} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -290,7 +290,7 @@ The application selects the libraries and calls <ApiLink package="fluid-framewor
 Only after composition does it obtain the public schemas and define the root and view configuration.
 Application code can then export `EditorText`, `EditorRow`, and `EditorColumn` for consumers that need those runtime schema values:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":183,"end":203} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":185,"end":205} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -334,7 +334,7 @@ For other cached, configuration-dependent results, see <ApiLink package="fluid-f
 Consumers need only public item contracts and the public text schema.
 Use `Tree.is` to narrow an item to text; otherwise traverse its logical children:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":208,"end":220} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":210,"end":222} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -358,7 +358,7 @@ function findText(item: Item, schema: TextItemSchema): TextItem | undefined {
 
 The following consumer gets its starting item from an existing view, reports missing text explicitly, displays the current value, subscribes, and edits:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":225,"end":242} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":227,"end":244} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 

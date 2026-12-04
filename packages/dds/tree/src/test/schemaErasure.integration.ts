@@ -121,21 +121,24 @@ function createDocumentView(text: string) {
 	return view;
 }
 
-function editAndObserveItem(
+function bindTextItem(
 	view: TreeView<typeof Document>,
 	display: (text: string, cssColor: string) => void,
-): void {
+): {
+	replaceText(text: string): void;
+	setColor(color: string): void;
+	dispose(): void;
+} {
 	const item = view.root.item;
 	const refresh = () => display(item.text, item.getCssColor());
 	refresh();
 
 	const unsubscribe = Tree.on(item, "treeChanged", refresh);
-	try {
-		item.replaceText("Updated");
-		item.setColor("red");
-	} finally {
-		unsubscribe();
-	}
+	return {
+		replaceText: (text) => item.replaceText(text),
+		setColor: (color) => item.setColor(color),
+		dispose: unsubscribe,
+	};
 }
 
 describe("Schema erasure library walkthrough", () => {
@@ -151,12 +154,21 @@ describe("Schema erasure library walkthrough", () => {
 	it("reads, edits, and observes an existing item without accessing stored fields", () => {
 		const view = createDocumentView("Hello");
 		const observed: string[] = [];
-		editAndObserveItem(view, (text, cssColor) => {
+		const binding = bindTextItem(view, (text, cssColor) => {
 			observed.push(`${text}: ${cssColor}`);
 		});
-		assert.equal(view.root.item.text, "Updated");
-		assert.equal(view.root.item.getCssColor(), "red");
-		assert.deepEqual(observed, ["Hello: black", "Updated: black", "Updated: red"]);
+		try {
+			assert.deepEqual(observed, ["Hello: black"]);
+			binding.replaceText("Updated");
+			binding.setColor("red");
+			assert.equal(view.root.item.text, "Updated");
+			assert.equal(view.root.item.getCssColor(), "red");
+			assert.deepEqual(observed, ["Hello: black", "Updated: black", "Updated: red"]);
+			view.root.item.replaceText("Changed elsewhere");
+			assert.equal(observed.at(-1), "Changed elsewhere: red");
+		} finally {
+			binding.dispose();
+		}
 		const observationCount = observed.length;
 		view.root.item.replaceText("After unsubscribe");
 		assert.equal(observed.length, observationCount);

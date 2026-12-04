@@ -7,6 +7,8 @@
  * Executable example of independently authored, mutually recursive, encapsulated schema components.
  * The example editor has text, rows, and columns; rows and columns accept the application's final
  * selected item types without importing each other's implementations.
+ * For a fully known type set, ordinary recursive schema definitions suffice; recursion alone
+ * does not require the Component utilities.
  *
  * The regions represent separate modules kept together here for readability and testing.
  * Item libraries import the shared contracts; application composition imports the libraries.
@@ -326,6 +328,8 @@ describe("Component library walkthrough", () => {
 		// Widen to the shared contract to model an application that discovers contributed schemas
 		// rather than naming EditorText or EditorRow. A creation menu can use this same contract,
 		// optionally extended with labels, without importing each implementation.
+		// Contributions are selected before configuration, not registered into a live model.
+		// Adding allowed types for existing documents requires schema-evolution planning.
 		const contributions: readonly Component.Factory<ItemComponent>[] = [
 			textComponent,
 			rowComponent,

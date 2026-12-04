@@ -191,37 +191,44 @@ Only that contract is needed for the consumer below; its stored fields and const
 This example accesses the item through the view, as a consumer opening an existing document would.
 Read its initial public state, then subscribe with <ApiLink package="fluid-framework" api="TreeNodeApi.on">`Tree.on`</ApiLink> to refresh that state after changes.
 The following consumer function takes an already-obtained view and a `display` callback that updates your UI.
-It obtains the existing item through `view.root.item`, displays its current state, and then performs two edits:
+`Document` is the application's root schema containing the item, not a Fluid API.
+Import `Tree` and the `TreeView` type from `@fluidframework/tree`; the application supplies its `Document` schema.
+The function obtains the existing item through `view.root.item`, displays its current state, and returns editing callbacks and cleanup while leaving the subscription active:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":123,"end":139} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":123,"end":142} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
-function editAndObserveItem(
+function bindTextItem(
 	view: TreeView<typeof Document>,
 	display: (text: string, cssColor: string) => void,
-): void {
+): {
+	replaceText(text: string): void;
+	setColor(color: string): void;
+	dispose(): void;
+} {
 	const item = view.root.item;
 	const refresh = () => display(item.text, item.getCssColor());
 	refresh();
 
 	const unsubscribe = Tree.on(item, "treeChanged", refresh);
-	try {
-		item.replaceText("Updated");
-		item.setColor("red");
-	} finally {
-		unsubscribe();
-	}
+	return {
+		replaceText: (text) => item.replaceText(text),
+		setColor: (color) => item.setColor(color),
+		dispose: unsubscribe,
+	};
 }
 ```
 
 {/* prettier-ignore-end */}
 {/* markdown-magic:end */}
 
-Call `editAndObserveItem(view, display)` with your application view and UI update callback; `display` is not a SharedTree API.
-This short example performs the edits synchronously and then unsubscribes.
-In an interactive UI, keep the subscription for the consumer's lifetime, make edits in response to user actions, and unsubscribe when that consumer is torn down.
+Call `const binding = bindTextItem(view, display)` when the consumer starts displaying the item; `display` is your UI update callback, not a SharedTree API.
+Call `binding.replaceText(...)` and `binding.setColor(...)` from user-action handlers.
+The subscription continues to refresh the display for later edits, including edits made elsewhere.
+Call `binding.dispose()` when the consumer is torn down, and remove its UI event handlers as part of that teardown.
+This releases the consumer's subscription, not the application-owned view.
 The walkthrough tests the initial display, subsequent updates, and cleanup separately from this consumer code.
 
 The consumer knows neither the stored field names nor how a color is represented.
@@ -232,11 +239,11 @@ The walkthrough's RGB tests exercise this case.
 
 The callback can run for other changes in the subtree; it is not a property-specific notification.
 Read the current public state rather than relying on one event per operation, and do not edit the tree inside the callback.
-Call the returned unsubscribe function when the consumer no longer needs notifications.
+The binding's `dispose()` calls the unsubscribe function returned by `Tree.on`.
 See [Events](../events.mdx) for the event semantics.
 
 The subscription observes that particular node; it does not automatically follow replacement of `view.root.item`.
-When the application supplies a different item or view, unsubscribe and bind the consumer to the replacement.
+When the application supplies a different item or view, dispose the old binding and call `bindTextItem` with the replacement's view.
 For schema changes that invalidate view compatibility, follow the [shared initialization guidance](../recommended-init-flow.mdx#shared-configuration-and-schema-change-handling).
 
 ## Preserve compatibility and invariants
