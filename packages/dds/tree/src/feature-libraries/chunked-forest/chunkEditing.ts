@@ -11,8 +11,8 @@ import { assertNonNegativeSafeInteger } from "../../util/index.js";
 import type { ChunkCompressor } from "./chunkTree.js";
 import type { ChunkLocalCursor } from "./chunkCursor.js";
 import {
-	type ChunkEdit,
-	type ChunkSequence,
+	type ChunkEditScope,
+	type ChunkSequenceStorage,
 	type ChunkSequenceEditor,
 	MutableChunk,
 	getChunkSequence,
@@ -36,15 +36,15 @@ export interface EditableChunk extends MutableChunk {
 	/**
 	 * Creates a {@link ChunkEditCursor} in the chunk's root field.
 	 * @remarks
-	 * Contained chunks require an editor obtained from their owning sequence.
-	 * If `edit` is omitted, an external owning reference supplies the editing authority.
+	 * Contained chunks require an edit scope obtained from their owning sequence.
+	 * If `scope` is omitted, an external owning reference supplies the editing authority.
 	 * The caller must call `release()` on the returned cursor when finished.
-	 * This also closes the chunk's edit scope, including a supplied `edit`.
+	 * This also closes the chunk's edit scope, including a supplied `scope`.
 	 * Release the cursor before closing the owning sequence's editor or releasing the external owning reference.
 	 * The adapter can expose field editors through {@link ChunkEditCursor.getFieldEditor},
 	 * support format-specific splices through {@link ChunkEditCursor.trySplice}, or both.
 	 */
-	getEditCursor(edit?: ChunkEdit): ChunkEditCursor;
+	getEditCursor(scope?: ChunkEditScope): ChunkEditCursor;
 }
 
 /**
@@ -113,7 +113,7 @@ export function getFieldLength(chunks: readonly TreeChunk[]): number {
 export function locateNodeInChunks(
 	chunks: readonly TreeChunk[],
 	index: number,
-): ReturnType<ChunkSequence["locateNode"]> {
+): ReturnType<ChunkSequenceStorage["locateNode"]> {
 	const sequence = getChunkSequence(chunks);
 	if (sequence !== undefined) {
 		return sequence.locateNode(index);

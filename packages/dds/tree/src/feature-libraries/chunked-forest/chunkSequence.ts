@@ -17,7 +17,7 @@ const ownershipKey = Symbol("chunk ownership");
  * Maps arrays of tree chunks to their current owning sequence, if one exists.
  * See remarks on {@link fieldEditors}.
  */
-const sequences = new WeakMap<readonly TreeChunk[], ChunkSequence>();
+const sequences = new WeakMap<readonly TreeChunk[], ChunkSequenceStorage>();
 
 /**
  * Maps each array of tree chunks to its current owning field editor, if one exists.
@@ -45,7 +45,7 @@ const fieldEditors = new WeakMap<readonly TreeChunk[], ChunkSequenceEditor>();
  */
 export abstract class MutableChunk extends ReferenceCountedBase implements TreeChunk {
 	#externalReferences = 1;
-	#editor: ChunkEdit | undefined;
+	#scope: ChunkEditScope | undefined;
 
 	public abstract readonly topLevelLength: number;
 	public abstract cursor(): ChunkedCursor;
@@ -53,14 +53,14 @@ export abstract class MutableChunk extends ReferenceCountedBase implements TreeC
 	public abstract hasStableTopLevelLength(): boolean;
 
 	public override referenceAdded(count = 1): void {
-		assert(this.#editor === undefined, "Share during chunk edit");
+		assert(this.#scope === undefined, "Share during chunk edit");
 		assert(!this.isUnreferenced(), "Retain released chunk");
 		super.referenceAdded(count);
 		this.#externalReferences += count;
 	}
 
 	public override referenceRemoved(count = 1): void {
-		assert(this.#editor === undefined, "Release during chunk edit");
+		assert(this.#scope === undefined, "Release during chunk edit");
 		assert(count <= this.#externalReferences, "Release sequence-owned reference");
 		this.#externalReferences -= count;
 		super.referenceRemoved(count);
@@ -68,21 +68,21 @@ export abstract class MutableChunk extends ReferenceCountedBase implements TreeC
 
 	public assertExternalOwnership(): void {
 		assert(this.#externalReferences > 0, "Edit chunk through its owner");
-		assert(this.#editor === undefined, "Transfer during chunk edit");
+		assert(this.#scope === undefined, "Transfer during chunk edit");
 	}
 
 	/**
-	 * Borrows an editor from an exclusive external reference.
+	 * Borrows an edit scope from an exclusive external reference.
 	 * Contained chunks must instead be edited through their owning sequence.
 	 */
-	public acquireEditor(preserveLength = this.hasStableTopLevelLength()): ChunkEdit {
+	public acquireEditScope(preserveLength = this.hasStableTopLevelLength()): ChunkEditScope {
 		this.assertExternalOwnership();
 		return this.openEditor(ownershipKey, undefined, undefined, preserveLength);
 	}
 
 	public changeOwnership(key: typeof ownershipKey, delta: number): void {
 		assert(key === ownershipKey, "Invalid ownership key");
-		assert(this.#editor === undefined, "Transfer during chunk edit");
+		assert(this.#scope === undefined, "Transfer during chunk edit");
 		assert(this.#externalReferences + delta >= 0, "Reference already transferred");
 		this.#externalReferences += delta;
 	}
@@ -92,29 +92,29 @@ export abstract class MutableChunk extends ReferenceCountedBase implements TreeC
 		parent?: ChunkSequenceEditor,
 		index?: number,
 		preserveLength = this.hasStableTopLevelLength(),
-	): ChunkEdit {
+	): ChunkEditScope {
 		assert(key === ownershipKey, "Invalid ownership key");
 		assert(!this.isUnreferenced() && !this.isShared(), "Edit released or shared chunk");
-		assert(this.#editor === undefined, "Chunk already has an editor");
-		this.#editor = new ChunkEdit(ownershipKey, this, preserveLength, parent, index);
-		return this.#editor;
+		assert(this.#scope === undefined, "Chunk already has an editor");
+		this.#scope = new ChunkEditScope(ownershipKey, this, preserveLength, parent, index);
+		return this.#scope;
 	}
 
-	public closeEditor(key: typeof ownershipKey, editor: ChunkEdit): void {
-		assert(key === ownershipKey && this.#editor === editor, "Invalid chunk editor");
-		this.#editor = undefined;
+	public closeEditor(key: typeof ownershipKey, scope: ChunkEditScope): void {
+		assert(key === ownershipKey && this.#scope === scope, "Invalid chunk editor");
+		this.#scope = undefined;
 	}
 
 	protected assertReadable(): void {
 		assert(
-			this.#editor === undefined || this.#editor.preserveLength,
+			this.#scope === undefined || this.#scope.preserveLength,
 			"Read during chunk resize",
 		);
-		this.#editor?.assertReadable();
+		this.#scope?.assertReadable();
 	}
 
 	protected assertCloneable(): void {
-		assert(this.#editor === undefined, "Clone during chunk edit");
+		assert(this.#scope === undefined, "Clone during chunk edit");
 	}
 
 	/** Copies a child array and takes ownership of its references without allocating an index. */
@@ -151,7 +151,7 @@ class MutationState {
 /**
  * Synchronous editing authority for one chunk, revoked on close.
  */
-export class ChunkEdit {
+export class ChunkEditScope {
 	#active = true;
 	#childScopes = 0;
 	#fields: FieldKey[] | undefined;
@@ -276,7 +276,7 @@ export class ChunkEdit {
  *
  * Input arrays are copied; their owning references are transferred.
  */
-export class ChunkSequence {
+export class ChunkSequenceStorage {
 	/** Keep the owning back-reference out of structural comparisons and deep freezes of chunks. */
 	readonly #owner: MutableChunk | undefined;
 	readonly #data: TreeChunk[];
@@ -318,7 +318,7 @@ export class ChunkSequence {
 
 	/**
 	 * Locates a top-level node within this sequence.
-	 * @param index - Non-negative safe integer less than {@link ChunkSequence.length}.
+	 * @param index - Non-negative safe integer less than {@link ChunkSequenceStorage.length}.
 	 * @returns The containing chunk, its index in this sequence, and the node's index among that chunk's top-level nodes.
 	 */
 	public locateNode(index: number): {
@@ -355,7 +355,7 @@ export class ChunkSequence {
 	}
 
 	public acquireEditor(
-		parent?: ChunkEdit,
+		parent?: ChunkEditScope,
 		onClose?: () => void,
 		onChange?: (chunks: readonly TreeChunk[]) => void,
 	): ChunkSequenceEditor {
@@ -378,7 +378,7 @@ export class ChunkSequence {
 		return this.#editor;
 	}
 
-	public edit<T>(callback: (editor: ChunkSequenceEditor) => T, parent?: ChunkEdit): T {
+	public edit<T>(callback: (editor: ChunkSequenceEditor) => T, parent?: ChunkEditScope): T {
 		const editor = this.acquireEditor(parent);
 		try {
 			return callback(editor);
@@ -452,18 +452,18 @@ export class ChunkSequenceEditor {
 	#mutating = false;
 	#failed = false;
 	#edits = 0;
-	readonly #sequence: ChunkSequence | undefined;
+	readonly #sequence: ChunkSequenceStorage | undefined;
 	readonly #data: TreeChunk[];
-	readonly #parent: ChunkEdit | undefined;
+	readonly #parent: ChunkEditScope | undefined;
 	readonly #onClose: (() => void) | undefined;
 	readonly #onChange: ((chunks: readonly TreeChunk[]) => void) | undefined;
 	public readonly mutationState: MutationState;
 
 	public constructor(
 		key: typeof ownershipKey,
-		sequence: ChunkSequence | undefined,
+		sequence: ChunkSequenceStorage | undefined,
 		data: TreeChunk[],
-		parent?: ChunkEdit,
+		parent?: ChunkEditScope,
 		onClose?: () => void,
 		onChange?: (chunks: readonly TreeChunk[]) => void,
 	) {
@@ -582,7 +582,7 @@ export class ChunkSequenceEditor {
 		index: number,
 		preserveLength?: boolean,
 		speculative = false,
-	): ChunkEdit {
+	): ChunkEditScope {
 		this.assertReadable();
 		assert(this.#childScopes === 0, "Child editor already active");
 		const chunk = this.#data[index] ?? oob();
@@ -607,20 +607,20 @@ export class ChunkSequenceEditor {
 		return exclusive.openEditor(ownershipKey, this, index, stable);
 	}
 
-	public editChild<T>(index: number, callback: (editor: ChunkEdit) => T): T {
-		const editor = this.acquireChild(index);
+	public editChild<T>(index: number, callback: (scope: ChunkEditScope) => T): T {
+		const scope = this.acquireChild(index);
 		try {
-			return callback(editor);
+			return callback(scope);
 		} finally {
-			editor.close();
+			scope.close();
 		}
 	}
 
-	public openChild(key: typeof ownershipKey, edit: ChunkEdit): void {
+	public openChild(key: typeof ownershipKey, scope: ChunkEditScope): void {
 		assert(key === ownershipKey, "Invalid ownership key");
 		this.assertActive();
 		this.#childScopes++;
-		if (!edit.preserveLength) {
+		if (!scope.preserveLength) {
 			this.#unstableChildren++;
 		}
 	}
@@ -700,7 +700,9 @@ export function assertChunksReadable(chunks: readonly TreeChunk[]): void {
 /**
  * Resolves an indexed owner and checks any active unindexed field editor.
  */
-export function getChunkSequence(chunks: readonly TreeChunk[]): ChunkSequence | undefined {
+export function getChunkSequence(
+	chunks: readonly TreeChunk[],
+): ChunkSequenceStorage | undefined {
 	const sequence = sequences.get(chunks);
 	if (sequence === undefined) {
 		fieldEditors.get(chunks)?.assertReadable();

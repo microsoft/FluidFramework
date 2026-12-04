@@ -945,14 +945,14 @@ describe("chunked-forest coalescing benchmarks", () => {
 									}
 									if (forceBasic) {
 										// Conversion stays inside the timer because it is the additional work this comparison measures.
-										const edit = root.acquireEditor();
-										const roots = root.acquireField(edit, rootFieldKey);
+										const scope = root.acquireEditScope();
+										const roots = root.acquireField(scope, rootFieldKey);
 										ensureExclusiveBasicChunk(roots, 500, {
 											policy: chunker,
 											idCompressor: undefined,
 										});
 										roots.close();
-										edit.close();
+										scope.close();
 									}
 									forest = new ChunkedForest(root, schema, chunker);
 									const visitor = forest.acquireVisitor();

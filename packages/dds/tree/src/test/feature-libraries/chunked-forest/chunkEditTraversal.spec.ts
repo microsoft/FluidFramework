@@ -32,7 +32,7 @@ import {
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../../feature-libraries/chunked-forest/chunkEditing.js";
 // eslint-disable-next-line import-x/no-internal-modules
-import type { ChunkEdit } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
+import type { ChunkEditScope } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
 import {
 	basicOnlyChunkPolicy,
 	defaultChunkPolicy,
@@ -464,10 +464,12 @@ describe("chunkEditTraversal", () => {
 			}
 
 			public override getEditCursor(
-				edit?: ChunkEdit,
+				scope?: ChunkEditScope,
 			): BasicChunkLocalCursor & ChunkEditCursor {
-				const scope = edit ?? this.acquireEditor();
-				const cursor: BasicChunkLocalCursor & ChunkEditCursor = super.getEditCursor(scope);
+				const activeScope = scope ?? this.acquireEditScope();
+				const cursor: BasicChunkLocalCursor & ChunkEditCursor = super.getEditCursor(
+					activeScope,
+				);
 				cursor.trySplice = (range, content, compressor) => {
 					this.calls++;
 					assert.equal(cursor.mode, CursorLocationType.Fields);
@@ -484,7 +486,7 @@ describe("chunkEditTraversal", () => {
 					const reader = source.cursor();
 					reader.enterNode(0);
 					const removed = new BasicChunk(this.type, new Map(), this.value);
-					scope.mutate(() => {
+					activeScope.mutate(() => {
 						this.value = reader.value;
 					});
 					source.referenceRemoved();

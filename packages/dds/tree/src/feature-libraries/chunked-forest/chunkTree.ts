@@ -1359,11 +1359,11 @@ export function tryCoalesceUniformChunks(
 	if (!left.isShared()) {
 		// In-place: grow `left` to absorb `right`. `left`'s sole array-slot ref is preserved
 		// and returned; `right`'s slot ref is released.
-		const edit = left.acquireEditor();
+		const scope = left.acquireEditScope();
 		try {
-			left.append(edit, right.values, right.topLevelLength, rightCompressor);
+			left.append(scope, right.values, right.topLevelLength, rightCompressor);
 		} finally {
-			edit.close();
+			scope.close();
 		}
 		right.referenceRemoved();
 		return left;

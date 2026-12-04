@@ -31,7 +31,7 @@ import {
 	getFieldLength,
 	validateChunkEditRange,
 } from "./chunkEditing.js";
-import { type ChunkEdit, MutableChunk } from "./chunkSequence.js";
+import { type ChunkEditScope, MutableChunk } from "./chunkSequence.js";
 
 const ownedValues = Symbol("owned uniform values");
 
@@ -120,23 +120,23 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 		return new Cursor(this);
 	}
 
-	public getEditCursor(edit?: ChunkEdit): Cursor & ChunkEditCursor {
+	public getEditCursor(scope?: ChunkEditScope): Cursor & ChunkEditCursor {
 		assert(!this.isShared(), 0xe13 /* Editing requires exclusive chunk ownership */);
-		const scope = edit ?? this.acquireEditor(true);
-		scope.assertFor(this);
-		assert(scope.preserveLength, "Uniform cursor requires fixed length");
-		return new Cursor(this, scope);
+		const activeScope = scope ?? this.acquireEditScope(true);
+		activeScope.assertFor(this);
+		assert(activeScope.preserveLength, "Uniform cursor requires fixed length");
+		return new Cursor(this, activeScope);
 	}
 
 	/** Appends compatible values through a length-changing editing scope. */
 	public append(
-		edit: ChunkEdit,
+		scope: ChunkEditScope,
 		values: readonly TreeValue[],
 		length: number,
 		idCompressor?: Pick<IIdCompressor, "decompress">,
 	): void {
-		edit.assertFor(this);
-		assert(!edit.preserveLength, "Append in fixed-length edit");
+		scope.assertFor(this);
+		assert(!scope.preserveLength, "Append in fixed-length edit");
 		assert(
 			Number.isSafeInteger(length) &&
 				length > 0 &&
@@ -149,7 +149,7 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 				this.idCompressor === idCompressor,
 			"Incompatible chunk compressors",
 		);
-		edit.mutate(() => {
+		scope.mutate(() => {
 			const count = values.length;
 			for (let index = 0; index < count; index++) {
 				const value = values[index];
@@ -164,13 +164,17 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 	}
 
 	/** Writes a prevalidated, shape-preserving range of leaf values. */
-	public replaceValues(edit: ChunkEdit, start: number, values: readonly TreeValue[]): void {
-		edit.assertFor(this);
+	public replaceValues(
+		scope: ChunkEditScope,
+		start: number,
+		values: readonly TreeValue[],
+	): void {
+		scope.assertFor(this);
 		assert(
 			start >= 0 && start + values.length <= this.#chunkValues.length,
 			"Invalid value range",
 		);
-		edit.mutate(() => {
+		scope.mutate(() => {
 			for (let index = 0; index < values.length; index++) {
 				const value = values[index];
 				assert(value !== undefined, 0xe17 /* Missing replacement value */);
@@ -180,16 +184,16 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 	}
 
 	/** Swaps a prevalidated leaf range with an externally owned incoming chunk. */
-	public swapValues(edit: ChunkEdit, start: number, incoming: UniformChunk): void {
-		edit.assertFor(this);
+	public swapValues(scope: ChunkEditScope, start: number, incoming: UniformChunk): void {
+		scope.assertFor(this);
 		assert(
 			start >= 0 && start + incoming.values.length <= this.values.length,
 			"Invalid value range",
 		);
-		const incomingEdit = incoming.acquireEditor(true);
+		const incomingScope = incoming.acquireEditScope(true);
 		try {
-			edit.mutate(() =>
-				incomingEdit.mutate(() => {
+			scope.mutate(() =>
+				incomingScope.mutate(() => {
 					for (let index = 0; index < incoming.#chunkValues.length; index++) {
 						const previous = this.#chunkValues[start + index];
 						const value = incoming.#chunkValues[index];
@@ -203,7 +207,7 @@ export class UniformChunk extends MutableChunk implements EditableChunk {
 				}),
 			);
 		} finally {
-			incomingEdit.close();
+			incomingScope.close();
 		}
 	}
 
@@ -510,13 +514,13 @@ class Cursor
 	// This is redundant with fieldKey above (but might be worth keeping for perf), and could be removed.
 	private indexOfField: number = 0;
 	readonly #chunk: UniformChunk;
-	readonly #edit: ChunkEdit | undefined;
+	readonly #scope: ChunkEditScope | undefined;
 
 	// TODO: support prefix (path above root, including index offset of chunk in its containing field)
-	public constructor(chunk: UniformChunk, edit?: ChunkEdit) {
+	public constructor(chunk: UniformChunk, scope?: ChunkEditScope) {
 		super();
 		this.#chunk = chunk;
-		this.#edit = edit;
+		this.#scope = scope;
 		this.shape = this.#chunk.shape;
 		this.treeShape = this.shape.treeShape;
 		this.nodeLength = this.treeShape.positions.length;
@@ -541,7 +545,7 @@ class Cursor
 	}
 
 	public fork(): Cursor {
-		assert(this.#edit === undefined, "Cannot fork editing cursor");
+		assert(this.#scope === undefined, "Cannot fork editing cursor");
 		const cursor = new Cursor(this.#chunk);
 		cursor.mode = this.mode;
 		cursor.fieldKey = this.fieldKey;
@@ -682,8 +686,8 @@ class Cursor
 	 * An owning parent's generic splice can use this to replace top-level leaves without splitting the {@link UniformChunk}.
 	 */
 	public trySplice(range: Range, content: readonly TreeChunk[]): TreeChunk[] | undefined {
-		assert(this.#edit !== undefined, "Edit scope required");
-		this.#edit.assertFor(this.#chunk);
+		assert(this.#scope !== undefined, "Edit scope required");
+		this.#scope.assertFor(this.#chunk);
 		assert(!this.#chunk.isShared(), 0xe14 /* Editing requires exclusive chunk ownership */);
 		validateChunkEditRange(range, this.getFieldLength());
 		const count = range.end - range.start;
@@ -724,7 +728,7 @@ class Cursor
 		) {
 			// Reuse the exclusively owned incoming chunk as the outgoing content by swapping value slots.
 			// Matching shapes and compressor identities make raw values interchangeable, including compressed IDs.
-			this.#chunk.swapValues(this.#edit, valueOffset, incoming);
+			this.#chunk.swapValues(this.#scope, valueOffset, incoming);
 			return [incoming];
 		}
 		// Validate and read every incoming leaf before mutating storage or consuming references.
@@ -749,7 +753,7 @@ class Cursor
 			this.#chunk.values.slice(valueOffset, valueOffset + count),
 			this.#chunk.idCompressor,
 		);
-		this.#chunk.replaceValues(this.#edit, valueOffset, values);
+		this.#chunk.replaceValues(this.#scope, valueOffset, values);
 		for (const chunk of content) {
 			chunk.referenceRemoved();
 		}
@@ -757,7 +761,7 @@ class Cursor
 	}
 
 	public release(commit = true): void {
-		this.#edit?.close(commit);
+		this.#scope?.close(commit);
 	}
 
 	public firstNode(): boolean {

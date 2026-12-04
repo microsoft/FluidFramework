@@ -24,7 +24,7 @@ import {
 	locateNodeInChunks,
 	validateChunkEditRange,
 } from "./chunkEditing.js";
-import { type ChunkEdit, ChunkSequenceEditor } from "./chunkSequence.js";
+import { type ChunkEditScope, ChunkSequenceEditor } from "./chunkSequence.js";
 import {
 	type ChunkCompressor,
 	balanceField,
@@ -223,7 +223,7 @@ export class ChunkEditTraversal
 {
 	/** Shared cursor that applies the editor's ownership policy before crossing chunk boundaries. */
 	private readonly navigation: ChunkCursor;
-	#prepared: ChunkEdit | undefined;
+	#prepared: ChunkEditScope | undefined;
 
 	/**
 	 * Starts on the supplied root node, ready to enter one of its fields.
@@ -234,9 +234,9 @@ export class ChunkEditTraversal
 		root: BasicChunk,
 		/** Chunking and ID-compression context used for all edits during this traversal. */
 		private readonly compressor: ChunkCompressor,
-		rootEdit?: ChunkEdit,
+		rootScope?: ChunkEditScope,
 	) {
-		this.navigation = new ChunkCursor(root.getEditCursor(rootEdit), {
+		this.navigation = new ChunkCursor(root.getEditCursor(rootScope), {
 			prepareChunk: (chunks, index, location) => this.prepareChunk(chunks, index, location),
 			cursorForChunk: (chunk) => this.cursorForChunk(chunk),
 			releaseChunk: (cursor) => {

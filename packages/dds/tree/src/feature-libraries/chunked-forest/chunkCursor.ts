@@ -160,13 +160,13 @@ export interface ChunkNavigationHooks {
 	cursorForChunk(chunk: TreeChunk): ChunkLocalCursor;
 	/** Releases editing scopes when a chunk is exited or navigation is freed. */
 	releaseChunk?(cursor: ChunkLocalCursor): void;
-/**
- * Repairs a restored field after its child scope closes; may change its chunk boundaries.
- * @remarks
- * Called after releasing the child and resuming the parent cursor.
- * Must preserve the field's nodes and their order, updating the existing chunk array in place.
- * Regrouping may invalidate saved chunk slots, but must not change node indices within the field.
- */
+	/**
+	 * Repairs a restored field after its child scope closes; may change its chunk boundaries.
+	 * @remarks
+	 * Called after releasing the child and resuming the parent cursor.
+	 * Must preserve the field's nodes and their order, updating the existing chunk array in place.
+	 * Regrouping may invalidate saved chunk slots, but must not change node indices within the field.
+	 */
 	restoreField?(cursor: ChunkLocalCursor): void;
 }
 
@@ -447,7 +447,14 @@ export abstract class ChunkTraversal
 	 * Pops a frame and restores its suspended cursor and saved traversal state.
 	 * @remarks
 	 * Requires a nonempty {@link ChunkTraversal.parentStack}.
-	 * @returns The popped {@link ChunkCursorFrame}, identifying the chunk that was exited.
+	 * Releases the active child before resuming the parent and invoking {@link ChunkNavigationHooks.restoreField}.
+	 *
+	 * The hook may regroup the restored field's chunks.
+	 * The returned frame's {@link ChunkCursorFrame.chunkStartIndex} remains the exited chunk's original first-node index within the field,
+	 * but {@link ChunkCursorFrame.indexOfChunk} may no longer identify that chunk.
+	 * After regrouping, callers must resolve destinations by node index rather than reuse the saved chunk slot.
+	 *
+	 * @returns The popped frame, recording where the exited chunk was entered before any regrouping.
 	 */
 	protected restoreParent(): ChunkCursorFrame {
 		this.navigationHooks?.releaseChunk?.(this.local);

@@ -40,7 +40,7 @@ import { BasicChunk } from "./basicChunk.js";
 import { ChunkCursor, ChunkSequenceCursor } from "./chunkCursor.js";
 import { ChunkEditTraversal } from "./chunkEditTraversal.js";
 import { getFieldLength } from "./chunkEditing.js";
-import { ChunkSequence } from "./chunkSequence.js";
+import { ChunkSequenceStorage } from "./chunkSequence.js";
 import { type IChunker, chunkField, chunkTree, groupChunks } from "./chunkTree.js";
 
 export { ensureExclusiveBasicChunk } from "./chunkEditTraversal.js";
@@ -57,7 +57,7 @@ function makeRoot(): BasicChunk {
  */
 export class ChunkedForest implements IEditableForest, WithBreakable {
 	private activeVisitor?: DeltaVisitor;
-	readonly #rootSequence: ChunkSequence;
+	readonly #rootSequence: ChunkSequenceStorage;
 
 	public get roots(): BasicChunk {
 		const root = this.#rootSequence.chunks[0];
@@ -83,7 +83,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 		public readonly idCompressor?: IIdCompressor,
 		public readonly breaker: Breakable = new Breakable("ChunkedForest"),
 	) {
-		this.#rootSequence = new ChunkSequence([roots]);
+		this.#rootSequence = new ChunkSequenceStorage([roots]);
 	}
 
 	public get isEmpty(): boolean {
@@ -137,14 +137,14 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 		);
 
 		const rootSequenceEditor = this.#rootSequence.acquireEditor();
-		const rootEdit = rootSequenceEditor.acquireChild(0);
+		const rootScope = rootSequenceEditor.acquireChild(0);
 		const editor = new ChunkEditTraversal(
 			this.roots,
 			{
 				policy: this.chunker,
 				idCompressor: this.idCompressor,
 			},
-			rootEdit,
+			rootScope,
 		);
 		const forestVisitor = {
 			forest: this,
@@ -165,7 +165,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 					getFieldLength(field) === count,
 					0xd1e /* Destroy count must match field length */,
 				);
-				for (const chunk of this.forest.roots.takeField(rootEdit, detachedField)) {
+				for (const chunk of this.forest.roots.takeField(rootScope, detachedField)) {
 					chunk.referenceRemoved();
 				}
 			},
@@ -183,7 +183,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 					}),
 				);
 				this.forest.roots.createField(
-					rootEdit,
+					rootScope,
 					destination,
 					groupChunks(chunks, this.forest.chunker),
 				);
@@ -226,10 +226,10 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 					getFieldLength(content) === range.end - range.start,
 					0xe03 /* Replacement lengths must match */,
 				);
-				const removed = editor.splice(range, this.forest.roots.takeField(rootEdit, source));
+				const removed = editor.splice(range, this.forest.roots.takeField(rootScope, source));
 				if (removed.length > 0) {
 					this.forest.roots.createField(
-						rootEdit,
+						rootScope,
 						destination,
 						groupChunks(removed, this.forest.chunker),
 					);
@@ -258,7 +258,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 				);
 				editor.splice(
 					{ start: destination, end: destination },
-					this.forest.roots.takeField(rootEdit, source),
+					this.forest.roots.takeField(rootScope, source),
 				);
 			},
 			/**
@@ -293,7 +293,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 				} else {
 					if (newField.length > 0) {
 						this.forest.roots.createField(
-							rootEdit,
+							rootScope,
 							destination,
 							groupChunks(newField, this.forest.chunker),
 						);

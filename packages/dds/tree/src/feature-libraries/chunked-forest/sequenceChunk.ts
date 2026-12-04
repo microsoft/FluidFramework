@@ -10,8 +10,8 @@ import { dummyRoot, type ChunkedCursor, type TreeChunk } from "../../core/index.
 import { ChunkCursor, ChunkSequenceCursor, type CompositeChunk } from "./chunkCursor.js";
 import type { EditableChunk, ChunkEditCursor } from "./chunkEditing.js";
 import {
-	type ChunkEdit,
-	ChunkSequence,
+	type ChunkEditScope,
+	ChunkSequenceStorage,
 	type ChunkSequenceEditor,
 	MutableChunk,
 } from "./chunkSequence.js";
@@ -27,7 +27,7 @@ import {
  */
 export class SequenceChunk extends MutableChunk implements CompositeChunk, EditableChunk {
 	public readonly topLevelLength: number;
-	readonly #children: ChunkSequence;
+	readonly #children: ChunkSequenceStorage;
 	#balance: { revision: number; maximum: number; height: number | undefined } | undefined;
 
 	public override hasStableTopLevelLength(): boolean {
@@ -88,7 +88,7 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 	 */
 	public constructor(subChunks: readonly TreeChunk[]) {
 		super();
-		this.#children = new ChunkSequence(subChunks, this, true);
+		this.#children = new ChunkSequenceStorage(subChunks, this, true);
 		this.topLevelLength = this.#children.length;
 	}
 
@@ -111,11 +111,15 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
 		return new ChunkSequenceCursor(this.subChunks, dummyRoot, this.topLevelLength);
 	}
 
-	public getEditCursor(edit?: ChunkEdit): ChunkEditCursor {
+	public getEditCursor(scope?: ChunkEditScope): ChunkEditCursor {
 		assert(!this.isShared(), 0xe0f /* Editing requires exclusive chunk ownership */);
-		const scope = edit ?? this.acquireEditor();
-		scope.assertFor(this);
-		return new SequenceEditCursor(this, this.#children.acquireEditor(scope), scope);
+		const activeScope = scope ?? this.acquireEditScope();
+		activeScope.assertFor(this);
+		return new SequenceEditCursor(
+			this,
+			this.#children.acquireEditor(activeScope),
+			activeScope,
+		);
 	}
 
 	/** Consumes an external reference and returns independently owned child references. */
@@ -141,7 +145,7 @@ export class SequenceChunk extends MutableChunk implements CompositeChunk, Edita
  */
 class SequenceEditCursor extends ChunkSequenceCursor implements ChunkEditCursor {
 	readonly #fieldEditor: ChunkSequenceEditor;
-	readonly #edit: ChunkEdit;
+	readonly #scope: ChunkEditScope;
 
 	/**
 	 * Starts at an exclusive sequence's root field.
@@ -152,11 +156,11 @@ class SequenceEditCursor extends ChunkSequenceCursor implements ChunkEditCursor 
 		/** Borrowed exclusive sequence supplying {@link SequenceChunk.topLevelLength}. */
 		chunk: SequenceChunk,
 		fieldEditor: ChunkSequenceEditor,
-		edit: ChunkEdit,
+		scope: ChunkEditScope,
 	) {
 		super(chunk.subChunks, dummyRoot, chunk.topLevelLength);
 		this.#fieldEditor = fieldEditor;
-		this.#edit = edit;
+		this.#scope = scope;
 	}
 	public override getFieldChunks(): readonly TreeChunk[] {
 		return this.#fieldEditor.chunks;
@@ -167,7 +171,7 @@ class SequenceEditCursor extends ChunkSequenceCursor implements ChunkEditCursor 
 	}
 	public release(commit = true): void {
 		this.#fieldEditor.close();
-		this.#edit.close(commit);
+		this.#scope.close(commit);
 	}
 	public override fork(): ChunkSequenceCursor {
 		return fail("Cannot fork editing cursor");
