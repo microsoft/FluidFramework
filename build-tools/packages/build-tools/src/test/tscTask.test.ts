@@ -5,7 +5,37 @@
 
 import { strict as assert } from "node:assert/strict";
 import { describe, it } from "mocha";
-import { normalizeTsBuildInfo } from "../fluidBuild/tasks/leaf/tscTask.js";
+import type { BuildPackage } from "../fluidBuild/buildGraph.js";
+import { normalizeTsBuildInfo, TscTask } from "../fluidBuild/tasks/leaf/tscTask.js";
+
+describe("TscTask", () => {
+	it("rejects build mode during task creation, before cache checks or execution", () => {
+		const packageNode = {
+			pkg: {
+				name: "test-tsc",
+				nameColored: "test-tsc",
+				directory: process.cwd(),
+			},
+			context: { taskStats: { leafTotalCount: 0 } },
+		};
+		const node = packageNode as BuildPackage;
+		for (const command of ["tsc -b", "fluid-tsc module --build tsconfig.json"]) {
+			assert.throws(
+				() => new TscTask(node, command, node.context, "compile"),
+				/TypeScript build mode.*not supported.*--project/,
+			);
+		}
+		assert.doesNotThrow(
+			() =>
+				new TscTask(
+					node,
+					"tsc --project tsconfig.json --incremental",
+					node.context,
+					"compile",
+				),
+		);
+	});
+});
 
 describe("normalizeTsBuildInfo", () => {
 	it("parses TS5.x format with program wrapper", () => {
