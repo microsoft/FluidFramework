@@ -286,9 +286,7 @@ export class OdspClient {
 				siteUrl: connection.siteUrl,
 				driveId: connection.driveId,
 				fileName: odspProps?.fileName ?? uuid(),
-				...(specialFolder === undefined
-					? { filePath: filePath ?? "" }
-					: { specialFolder }),
+				...(specialFolder === undefined ? { filePath: filePath ?? "" } : { specialFolder }),
 			});
 			if (container.attachState !== AttachState.Detached) {
 				throw new Error("Cannot attach container. Container is not in detached state");

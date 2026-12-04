@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { strict as assert } from "node:assert";
+import { strict as assert } from "assert";
 
 import { bufferToString, stringToBuffer } from "@fluid-internal/client-utils";
 import { OdspTestDriver } from "@fluid-private/test-drivers";
@@ -86,11 +86,7 @@ describeCompat("ODSP special folder creation", "NoCompat", (getTestObjectProvide
 	afterEach(async () => {
 		// Attachment can fail after the service has already created the file.
 		const resolved = containers[0]?.resolvedUrl;
-		if (
-			resolved !== undefined &&
-			isOdspResolvedUrl(resolved) &&
-			resolved.itemId !== ""
-		) {
+		if (resolved !== undefined && isOdspResolvedUrl(resolved) && resolved.itemId !== "") {
 			createdFile = resolved;
 		}
 		for (const container of containers) {
@@ -127,9 +123,7 @@ describeCompat("ODSP special folder creation", "NoCompat", (getTestObjectProvide
 					fileName,
 				}),
 			);
-			assert(
-				container.resolvedUrl !== undefined && isOdspResolvedUrl(container.resolvedUrl),
-			);
+			assert(container.resolvedUrl !== undefined && isOdspResolvedUrl(container.resolvedUrl));
 			createdFile = container.resolvedUrl;
 			assert.notStrictEqual(createdFile.itemId, "");
 

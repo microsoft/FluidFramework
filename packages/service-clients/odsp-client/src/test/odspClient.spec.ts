@@ -129,7 +129,10 @@ describe("OdspClient", () => {
 			container.container.attach = async (request) => {
 				const query = new URLSearchParams(request.url.split("?")[1]);
 				assert.strictEqual(query.get(folderParam), folderValue);
-				assert.strictEqual(query.has(folderParam === "path" ? "specialFolder" : "path"), false);
+				assert.strictEqual(
+					query.has(folderParam === "path" ? "specialFolder" : "path"),
+					false,
+				);
 				throw intercepted;
 			};
 			try {

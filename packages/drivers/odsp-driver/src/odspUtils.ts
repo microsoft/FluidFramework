@@ -381,9 +381,7 @@ export function tryGetNewFileParentFolderId(
  * @returns The alias, or `undefined` if the parameters don't include one.
  * An empty alias is returned as is, so that callers can reject it.
  */
-export function tryGetNewFileSpecialFolder(
-	searchParams: URLSearchParams,
-): string | undefined {
+export function tryGetNewFileSpecialFolder(searchParams: URLSearchParams): string | undefined {
 	return searchParams.get("specialFolder") ?? undefined;
 }
 
