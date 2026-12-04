@@ -15,7 +15,7 @@ import { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommo
 import { FormatRange } from "./detachedFieldIndexFormatRange.js";
 import type {
 	DetachedFieldSummaryData,
-	DetachedFieldSummaryField,
+	DetachedFieldSummary,
 	DetachedNodeRange,
 	ForestRootId,
 	Major,
@@ -88,7 +88,7 @@ export function makeDetachedNodeToFieldCodecRange(
 					field.push({ id: makeDetachedNodeId(major, minor), index, count });
 				}
 			}
-			const summaryFields: DetachedFieldSummaryField[] = [];
+			const summaryFields: DetachedFieldSummary[] = [];
 			for (const [root, records] of fields) {
 				records.sort((a, b) => a.index - b.index);
 				const ranges: DetachedNodeRange[] = [];

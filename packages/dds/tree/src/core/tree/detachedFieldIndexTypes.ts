@@ -12,33 +12,55 @@ export type Major = RevisionTag | undefined;
 export type Minor = number;
 
 /**
- * In-memory data for summarizing a detached field index.
- * Each forest field appears once. Field order is unspecified.
+ * The node-identity mappings and allocator state needed to summarize a detached field index.
  */
 export interface DetachedFieldSummaryData {
-	readonly fields: readonly DetachedFieldSummaryField[];
 	/**
-	 * The allocator high-water mark, including fields that have been deleted.
+	 * The detached fields tracked by the index.
+	 * Each forest field appears once. Field order is unspecified.
+	 */
+	readonly fields: readonly DetachedFieldSummary[];
+	/**
+	 * The largest forest-field ID allocated so far, or -1 if none have been allocated.
+	 *
+	 * @remarks
+	 * This preserves the allocator state when loading.
+	 * It can exceed every ID in {@link DetachedFieldSummaryData.fields | fields} because previously allocated fields may no longer be tracked.
 	 */
 	readonly maxId: ForestRootId;
 }
 
 /**
- * A detached forest field represented by nonempty ranges covering its entire contents in node order.
- * Node indices are implicit cumulative counts, starting at zero.
- * Ranges in a field can have different major IDs.
- * Lifetime information is not persisted.
+ * Associates the nodes in one forest field with their detached node IDs.
+ *
+ * @remarks
+ * This describes node identities and their positions, not node contents or lifetime information.
  */
-export interface DetachedFieldSummaryField {
+export interface DetachedFieldSummary {
+	/**
+	 * The ID of the forest field containing the nodes.
+	 */
 	readonly root: ForestRootId;
+	/**
+	 * Detached node ID ranges, listed in the order of the nodes they identify in the field.
+	 * The array must be nonempty and cover all nodes in the field.
+	 * A range's starting node index is the sum of the preceding ranges' counts, so the first range starts at zero.
+	 * Ranges can have different major IDs and need not be ordered by minor ID.
+	 */
 	readonly ranges: readonly DetachedNodeRange[];
 }
 
 /**
- * A nonempty run of consecutive detached node IDs with the same major ID.
+ * A nonempty sequence of detached node IDs with the same major ID and consecutive minor IDs.
  */
 export interface DetachedNodeRange {
+	/**
+	 * The detached node ID of the first node in the range.
+	 */
 	readonly id: DetachedNodeId;
+	/**
+	 * The number of nodes in the range. Must be a positive integer.
+	 */
 	readonly count: number;
 }
 

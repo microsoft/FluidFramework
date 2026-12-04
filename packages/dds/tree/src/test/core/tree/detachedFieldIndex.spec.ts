@@ -15,7 +15,7 @@ import {
 import { FluidClientVersion, type CodecWriteOptions } from "../../../codec/index.js";
 import {
 	DetachedFieldIndex,
-	type DetachedFieldSummaryField,
+	type DetachedFieldSummary,
 	type ForestRootId,
 	makeDetachedFieldIndex,
 	makeDetachedNodeId,
@@ -172,7 +172,7 @@ function generateTestCases(
 	const makeFields = (
 		major: RevisionTag,
 		entries: readonly (readonly [minor: number, root: number])[],
-	): DetachedFieldSummaryField[] =>
+	): DetachedFieldSummary[] =>
 		entries.map(([minor, root]) => ({
 			root: brand(root),
 			ranges: [{ id: makeDetachedNodeId(major, minor), count: 1 }],
@@ -357,7 +357,7 @@ describe("DetachedFieldIndex Codecs", () => {
 			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
 				const majorA = mintRevisionTag();
 				const majorB = mintRevisionTag();
-				const fields: DetachedFieldSummaryField[] = [
+				const fields: DetachedFieldSummary[] = [
 					{ root: brand(2), ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
 					{ root: brand(0), ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
 					{ root: brand(1), ranges: [{ id: makeDetachedNodeId(majorA, 1), count: 1 }] },
@@ -370,7 +370,7 @@ describe("DetachedFieldIndex Codecs", () => {
 			it(`rejects grouped or duplicate fields when encoding version ${format.formatVersion}`, () => {
 				const id = makeDetachedNodeId(mintRevisionTag(), 0);
 				const otherId = makeDetachedNodeId(id.major, 1);
-				const invalidFields: DetachedFieldSummaryField[][] = [
+				const invalidFields: DetachedFieldSummary[][] = [
 					[{ root: brand(0), ranges: [] }],
 					[{ root: brand(0), ranges: [{ id, count: 2 }] }],
 					[
@@ -626,7 +626,7 @@ describe("DetachedFieldIndex methods", () => {
 		index.createEntry(id, revision);
 		const before = index.getSummaryData();
 		const entriesBefore = [...index.entries()];
-		const invalidFields: DetachedFieldSummaryField[][] = [
+		const invalidFields: DetachedFieldSummary[][] = [
 			[{ root: brand(0), ranges: [] }],
 			[{ root: brand(0), ranges: [{ id, count: 2 }] }],
 			[

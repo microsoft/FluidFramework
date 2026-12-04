@@ -52,9 +52,16 @@ const SingleRevisionAffectedRanges = Type.Tuple([
 
 /**
  * Compact detached field ranges.
- * Each field's records collectively cover consecutive node indices starting at zero.
- * Within each revision, records for a field occur in node-index order; fields can occur in any order.
- * Node indices determine the order of ranges from different revisions in the same field.
+ * `data` contains at most one entry per revision, in no prescribed revision order.
+ * A field's records can be spread across multiple revision entries.
+ * This can happen in practice, for example, when one client deletes a range (allocating a new detached field)
+ * while another client concurrently moves content into that range.
+ *
+ * Within a revision's range array, records for different fields can interleave.
+ * For each fixed revision and field, the records occur in increasing node-index order, not necessarily minor-ID order.
+ * These records can have gaps in node-index coverage that are filled by records from other revisions.
+ * Across all revisions, each field's records must cover consecutive node indices starting at zero, without overlaps.
+ * There is no global field order or requirement that a field's records appear consecutively in `data`.
  */
 export const FormatRange = Type.Object(
 	{

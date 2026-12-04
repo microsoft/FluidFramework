@@ -134,7 +134,7 @@ export {
 
 export {
 	type DetachedFieldSummaryData,
-	type DetachedFieldSummaryField,
+	type DetachedFieldSummary,
 } from "./detachedFieldIndexTypes.js";
 
 export { detachedFieldIndexCodecBuilder } from "./detachedFieldIndexCodecs.js";

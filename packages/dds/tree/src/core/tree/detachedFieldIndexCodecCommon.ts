@@ -19,7 +19,7 @@ import {
 } from "./detachedFieldIndexFormatCommon.js";
 import type {
 	DetachedFieldSummaryData,
-	DetachedFieldSummaryField,
+	DetachedFieldSummary,
 	ForestRootId,
 	Major,
 } from "./detachedFieldIndexTypes.js";
@@ -95,7 +95,7 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 				const revision = rootsForRevision[0];
 				map.set(majorCodec.decode(revision), innerMap);
 			}
-			const fields: DetachedFieldSummaryField[] = [];
+			const fields: DetachedFieldSummary[] = [];
 			const roots = new Set<ForestRootId>();
 			for (const [major, entries] of map) {
 				for (const [minor, root] of entries) {

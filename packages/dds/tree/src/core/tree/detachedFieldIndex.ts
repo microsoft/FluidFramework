@@ -23,7 +23,7 @@ import type * as Delta from "./delta.js";
 import type {
 	DetachedField,
 	DetachedFieldSummaryData,
-	DetachedFieldSummaryField,
+	DetachedFieldSummary,
 	ForestRootId,
 	Major,
 	Minor,
@@ -281,7 +281,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public getSummaryData(): DetachedFieldSummaryData {
-		const fields: DetachedFieldSummaryField[] = [];
+		const fields: DetachedFieldSummary[] = [];
 		for (const { id, root } of this.entries()) {
 			fields.push({ root, ranges: [{ id, count: 1 }] });
 		}
