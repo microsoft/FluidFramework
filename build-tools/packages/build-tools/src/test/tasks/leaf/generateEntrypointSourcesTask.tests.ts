@@ -49,7 +49,7 @@ describe("GenerateEntrypointSourcesTask", () => {
 		await rm(directory, { recursive: true, force: true });
 	});
 
-	it("tracks only exports, configurations, and exact outputs, including missing entrypoints", async () => {
+	it("tracks only exports, effective compiler options, and exact outputs, including missing entrypoints", async () => {
 		// Act: capture state before all generated entrypoints exist.
 		const state = await getEntrypointSourcesFileState(directory, command);
 
@@ -58,12 +58,8 @@ describe("GenerateEntrypointSourcesTask", () => {
 			state.map(([file]) => file),
 			[
 				"package.json:exports",
-				...[
-					baseConfig,
-					path.join(directory, "tsconfig.json"),
-					output,
-					path.join(outDir, "nested/beta.ts"),
-				].sort(),
+				"verbatimModuleSyntax",
+				...[output, path.join(outDir, "nested/beta.ts")].sort(),
 			],
 		);
 		assert.deepEqual(
@@ -128,6 +124,14 @@ describe("GenerateEntrypointSourcesTask", () => {
 		// Verify: an inherited configuration change invalidates the initial state.
 		assert.notDeepEqual(await getEntrypointSourcesFileState(directory, command), initial);
 
+		// Act: change the effective compiler option without changing output paths.
+		await writeFile(
+			baseConfig,
+			initialConfig.replace('"noLib":true', '"noLib":true,"verbatimModuleSyntax":true'),
+		);
+		// Verify: inherited verbatim module syntax invalidates the initial state.
+		assert.notDeepEqual(await getEntrypointSourcesFileState(directory, command), initial);
+
 		// Act: restore the configuration and edit the generated output.
 		await writeFile(baseConfig, initialConfig);
 		await writeFile(output, "export {};");
@@ -159,14 +163,7 @@ describe("GenerateEntrypointSourcesTask", () => {
 		// Verify: the old file still exists but is no longer an output of the task.
 		assert.deepEqual(
 			state.map(([file]) => file),
-			[
-				"package.json:exports",
-				...[
-					baseConfig,
-					path.join(directory, "tsconfig.json"),
-					path.join(outDir, "alpha.ts"),
-				].sort(),
-			],
+			["package.json:exports", "verbatimModuleSyntax", path.join(outDir, "alpha.ts")],
 		);
 	});
 });

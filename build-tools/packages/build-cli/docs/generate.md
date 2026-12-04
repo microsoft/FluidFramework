@@ -445,13 +445,17 @@ Generates TypeScript entrypoint sources defined by package.json "exports", with 
 
 ```
 USAGE
-  $ flub generate entrypointSources [-v | --quiet] [--mainEntrypoint <value>] [--outDir <value>] [--tsconfig <value>]
+  $ flub generate entrypointSources [-v | --quiet] [--mainEntrypoint <value>] [--outDir <value>] [--tsconfigMain <value>]
+    [--tsconfigEntrypoints <value>]
 
 FLAGS
-  --mainEntrypoint=<value>  [default: ./src/index.ts] Main source file containing all untrimmed exports.
-  --outDir=<value>          [default: ./src/entrypoints] Directory to contain the generated entrypoint sources.
-  --tsconfig=<value>        TypeScript configuration file for the given mainEntrypoint file. Defaults to searching from
-                            outDir up for tsconfig.json.
+  --mainEntrypoint=<value>       [default: ./src/index.ts] Main source file containing all untrimmed exports.
+  --outDir=<value>               [default: ./src/entrypoints] Directory to contain the generated entrypoint sources.
+  --tsconfigEntrypoints=<value>  TypeScript configuration file for output sources. Defaults to searching for
+                                 "<outDir>/tsconfig.json", "./tsconfig.entrypoints.json", then a "tsconfig.json" from
+                                 outDir up.
+  --tsconfigMain=<value>         TypeScript configuration file for the given mainEntrypoint file. Defaults to searching
+                                 from mainEntrypoint directory up for tsconfig.json.
 
 LOGGING FLAGS
   -v, --verbose  Enable verbose logging.

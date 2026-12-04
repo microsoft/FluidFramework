@@ -29,18 +29,30 @@ function isWithinDirectory(relativePath: string): boolean {
  * Source paths are inferred without requiring existing files, then checked against
  * TypeScript's emit paths.
  */
-export function getOutputConfiguration(
+export function getEntrypointSourcesOutputConfiguration(
 	packageJson: Pick<PackageJson, "exports">,
-	options: { outDir: string; tsconfig?: string | undefined },
+	options: { outDir: string; tsconfigEntrypoints: string | undefined },
 	packageDir = process.cwd(),
-): Set<string> {
+): { paths: Set<string>; verbatimModuleSyntax: boolean | undefined } {
 	const sourceDir = path.resolve(packageDir, options.outDir);
 	const tscUtils = getTscUtils(packageDir);
 	const ts = tscUtils.baseTs(tscUtils.tsLib);
+	function getEntrypointsTsConfig(): string | undefined {
+		const inSourceDir = path.join(sourceDir, "tsconfig.json");
+		if (ts.sys.fileExists(inSourceDir)) {
+			return inSourceDir;
+		}
+		const inPackageDir = path.join(packageDir, "tsconfig.entrypoints.json");
+		if (ts.sys.fileExists(inPackageDir)) {
+			return inPackageDir;
+		}
+		return ts.findConfigFile(sourceDir, ts.sys.fileExists);
+	}
+
 	const tsconfigPath =
-		options.tsconfig === undefined
-			? ts.findConfigFile(sourceDir, ts.sys.fileExists)
-			: path.resolve(packageDir, options.tsconfig);
+		options.tsconfigEntrypoints === undefined
+			? getEntrypointsTsConfig()
+			: path.resolve(packageDir, options.tsconfigEntrypoints);
 	if (tsconfigPath === undefined) {
 		throw new Error(`Could not find tsconfig.json from ${sourceDir}`);
 	}
@@ -121,7 +133,7 @@ export function getOutputConfiguration(
 
 		outputs.add(absoluteSourcePath);
 	}
-	return outputs;
+	return { paths: outputs, verbatimModuleSyntax: compilerOptions.verbatimModuleSyntax };
 }
 
 /**
@@ -132,25 +144,27 @@ export function getGenerateEntrypointSourcesOutput(
 	packageJson: Pick<PackageJson, "exports">,
 	commandLine: string,
 	packageDir: string,
-): string[] {
+): { paths: Set<string>; verbatimModuleSyntax: boolean | undefined } {
 	const { values } = parseArgs({
 		args: (commandLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((arg: string) =>
 			arg.replace(/["']/g, ""),
 		),
 		options: {
-			outDir: { type: "string", default: "src/entrypoints" },
-			tsconfig: { type: "string" },
+			outDir: { type: "string", default: "./src/entrypoints" },
+			tsconfigEntrypoints: { type: "string" },
 		},
 		allowPositionals: true,
 		strict: false,
 	});
-	const outputs = getOutputConfiguration(
+	const outDir = typeof values.outDir === "string" ? values.outDir : "./src/entrypoints";
+	const tsconfigEntrypoints =
+		typeof values.tsconfigEntrypoints === "string" ? values.tsconfigEntrypoints : undefined;
+	return getEntrypointSourcesOutputConfiguration(
 		packageJson,
 		{
-			outDir: typeof values.outDir === "string" ? values.outDir : "src/entrypoints",
-			tsconfig: typeof values.tsconfig === "string" ? values.tsconfig : undefined,
+			outDir,
+			tsconfigEntrypoints,
 		},
 		packageDir,
 	);
-	return [...outputs];
 }

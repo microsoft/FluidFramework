@@ -11,8 +11,8 @@ export {
 	type PackageJson,
 } from "./common/npmPackage.js";
 export {
+	getEntrypointSourcesOutputConfiguration,
 	getGenerateEntrypointSourcesOutput,
-	getOutputConfiguration,
 } from "./common/packageEntrypoints.js";
 export {
 	type ExportData,
@@ -39,6 +39,10 @@ export {
 	normalizeGlobalTaskDefinitions,
 } from "./fluidBuild/fluidTaskDefinitions.js";
 export { getFluidBuildConfig, getResolvedFluidRoot } from "./fluidBuild/fluidUtils.js";
+export {
+	isConcurrentlyCommand,
+	parseConcurrentlyCommand,
+} from "./fluidBuild/parseCommands.js";
 export {
 	getApiExtractorConfigFilePath,
 	getEsLintConfigFilePath,

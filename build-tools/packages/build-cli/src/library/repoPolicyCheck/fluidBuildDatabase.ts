@@ -60,7 +60,10 @@ function flubOutput(
 ): { files: AbsoluteFilePath[]; type: ModuleType | undefined } | undefined {
 	if (/^flub generate entrypointSources(?:\s|$)/.test(commandLine)) {
 		return {
-			files: getGenerateEntrypointSourcesOutput(pkg.packageJson, commandLine, pkg.directory),
+			files: [
+				...getGenerateEntrypointSourcesOutput(pkg.packageJson, commandLine, pkg.directory)
+					.paths,
+			],
 			type: undefined,
 		};
 	}

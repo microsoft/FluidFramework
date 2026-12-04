@@ -6,7 +6,10 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
-import { getOutputConfiguration, TscUtils } from "@fluidframework/build-tools";
+import {
+	getEntrypointSourcesOutputConfiguration,
+	TscUtils,
+} from "@fluidframework/build-tools";
 import { Flags } from "@oclif/core";
 import type { ExportSpecifierStructure } from "ts-morph";
 import { IndentationText, ModuleKind, Project, ts } from "ts-morph";
@@ -39,9 +42,14 @@ export class GenerateEntrypointSourcesCommand extends BaseCommand<
 			description: "Directory to contain the generated entrypoint sources.",
 			default: "./src/entrypoints",
 		}),
-		tsconfig: Flags.file({
+		tsconfigMain: Flags.file({
 			description:
-				"TypeScript configuration file for the given mainEntrypoint file. Defaults to searching from outDir up for tsconfig.json.",
+				"TypeScript configuration file for the given mainEntrypoint file. Defaults to searching from mainEntrypoint directory up for tsconfig.json.",
+			exists: true,
+		}),
+		tsconfigEntrypoints: Flags.file({
+			description:
+				'TypeScript configuration file for output sources. Defaults to searching for "<outDir>/tsconfig.json", "./tsconfig.entrypoints.json", then a "tsconfig.json" from outDir up.',
 			exists: true,
 		}),
 		...BaseCommand.flags,
@@ -49,21 +57,30 @@ export class GenerateEntrypointSourcesCommand extends BaseCommand<
 
 	public async run(): Promise<void> {
 		const packageJson = await readPackageJson();
-		const outputs = getOutputConfiguration(packageJson, this.flags);
+		const { paths: outputs, verbatimModuleSyntax } = getEntrypointSourcesOutputConfiguration(
+			packageJson,
+			this.flags,
+		);
 		if (outputs.size === 0) {
 			throw new Error(
 				"There are no package exports matching the requested entrypoint sources",
 			);
 		}
 		const ts = TscUtils.getTscUtils(process.cwd()).tsLib;
-		await generateEntrypointSources(
-			this.flags.mainEntrypoint,
+		const tsconfigMainPath =
+			this.flags.tsconfigMain ??
+			ts.findConfigFile(
+				path.dirname(path.resolve(this.flags.mainEntrypoint)),
+				ts.sys.fileExists,
+			);
+		await generateEntrypointSources({
+			mainEntrypoint: this.flags.mainEntrypoint,
+			tsconfigMainPath: tsconfigMainPath,
+			verbatimModuleSyntax,
 			outputs,
-			`flub generate entrypointSources${this.commandLineArgs()}`,
-			this.logger,
-			this.flags.tsconfig ??
-				ts.findConfigFile(path.resolve(this.flags.outDir), ts.sys.fileExists),
-		);
+			commandLine: `flub generate entrypointSources${this.commandLineArgs()}`,
+			log: this.logger,
+		});
 	}
 }
 
@@ -71,13 +88,21 @@ export class GenerateEntrypointSourcesCommand extends BaseCommand<
  * Generates rollups from source, preserving package documentation and API support levels.
  * @privateRemarks Exported for testing.
  */
-export async function generateEntrypointSources(
-	mainEntrypoint: string,
-	outputs: ReadonlySet<string>,
-	commandLine: string,
-	log: CommandLogger,
-	tsconfigPath?: string,
-): Promise<void> {
+export async function generateEntrypointSources({
+	mainEntrypoint,
+	tsconfigMainPath,
+	verbatimModuleSyntax,
+	outputs,
+	commandLine,
+	log,
+}: {
+	mainEntrypoint: string;
+	tsconfigMainPath: string | undefined;
+	verbatimModuleSyntax: boolean | undefined;
+	outputs: ReadonlySet<string>;
+	commandLine: string;
+	log: CommandLogger;
+}): Promise<void> {
 	const mainPath = path.resolve(mainEntrypoint);
 	// `outputs` file names are expected to composed of a set of tags separated
 	// by dots, hyphens, or underscores (since these are common separators in
@@ -111,10 +136,10 @@ export async function generateEntrypointSources(
 	}
 	const project = new Project({
 		manipulationSettings: { indentationText: IndentationText.Tab },
-		tsConfigFilePath: tsconfigPath,
+		tsConfigFilePath: tsconfigMainPath,
 		skipAddingFilesFromTsConfig: true,
 		compilerOptions:
-			tsconfigPath === undefined
+			tsconfigMainPath === undefined
 				? {
 						module: ModuleKind.Node20,
 						jsx: ts.JsxEmit.React,
@@ -217,14 +242,11 @@ ${packageDocumentation === "" ? "" : `\n${packageDocumentation}`}
 			// Use a short-hand re-export all for `@internal` indirection file when possible.
 			// If verbatimModuleSyntax is enabled then `*` export is only viable if all exports
 			// are type-only or none are. Otherwise, named exports must be used.
-			// Note that verbatimModuleSyntax is checked on the settings for the mainEntrypoint
-			// which may not represent the settings for the current output file. But if used
-			// for main, then likely intent is to use for the current output file as well.
 			if (
 				isInternalTagSet &&
 				(allAreTypeOnly /* Okay if all exports are type-only */ ||
 					// Okay if not using verbatimModuleSyntax
-					project.getCompilerOptions().verbatimModuleSyntax !== true ||
+					verbatimModuleSyntax !== true ||
 					// Okay if there are no type-only exports
 					!setExports.some((e) => e.isTypeOnly))
 			) {

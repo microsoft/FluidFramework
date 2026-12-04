@@ -9,8 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PackageJson } from "@fluidframework/build-tools";
 import {
+	getEntrypointSourcesOutputConfiguration,
 	getGenerateEntrypointSourcesOutput,
-	getOutputConfiguration,
 	Package,
 } from "@fluidframework/build-tools";
 import execa from "execa";
@@ -31,6 +31,11 @@ const logger: CommandLogger = {
 };
 
 describe("generate entrypoint sources", () => {
+	const commonGetConfigOptions = {
+		outDir: "source/entrypoints",
+		tsconfigEntrypoints: "tsconfig.entrypoints.json",
+	} as const;
+
 	let directory: string;
 	let packageJson: PackageJson;
 	beforeEach(async () => {
@@ -52,7 +57,21 @@ describe("generate entrypoint sources", () => {
 		);
 		await writeFile(
 			path.join(directory, "tsconfig.json"),
-			JSON.stringify({ extends: "./config/base.json", include: ["source/**/*.ts"] }),
+			JSON.stringify({
+				extends: "./config/base.json",
+				include: ["source/**/*.ts"],
+				// Generated entrypoint sources should generally be excluded
+				// from the main compilation to allow TscDependentTask to
+				// best manage need to rerun generated entrypoint sources task.
+				exclude: ["source/entrypoints/**/*"],
+			}),
+		);
+		await writeFile(
+			path.join(directory, "tsconfig.entrypoints.json"),
+			JSON.stringify({
+				extends: "./config/base.json",
+				include: ["source/entrypoints/**/*.ts"],
+			}),
 		);
 		packageJson = {
 			name: "test-entrypoint-sources",
@@ -83,17 +102,106 @@ describe("generate entrypoint sources", () => {
 		await rm(directory, { recursive: true, force: true });
 	});
 
-	describe("@fluidframework/build-tools:getOutputConfiguration", () => {
+	describe("@fluidframework/build-tools:getEntrypointSourcesOutputConfiguration", () => {
+		for (const { description, configs, selected, explicit } of [
+			{
+				description: "uses an explicit tsconfigEntrypoints before all default candidates",
+				configs: [
+					"config/custom.json",
+					"source/entrypoints/tsconfig.json",
+					"tsconfig.entrypoints.json",
+					"source/tsconfig.json",
+					"tsconfig.json",
+				],
+				selected: "config/custom.json",
+				explicit: "config/custom.json",
+			},
+			{
+				description: "prefers the outDir tsconfig over package and ancestor configs",
+				configs: [
+					"source/entrypoints/tsconfig.json",
+					"tsconfig.entrypoints.json",
+					"source/tsconfig.json",
+					"tsconfig.json",
+				],
+				selected: "source/entrypoints/tsconfig.json",
+				explicit: undefined,
+			},
+			{
+				description: "prefers the package entrypoints config over a nearer ancestor tsconfig",
+				configs: ["tsconfig.entrypoints.json", "source/tsconfig.json", "tsconfig.json"],
+				selected: "tsconfig.entrypoints.json",
+				explicit: undefined,
+			},
+			{
+				description: "falls back to the nearest ancestor tsconfig when outDir does not exist",
+				configs: ["source/tsconfig.json", "tsconfig.json"],
+				selected: "source/tsconfig.json",
+				explicit: undefined,
+			},
+			{
+				description: "falls back to the package tsconfig when no nearer config exists",
+				configs: ["tsconfig.json"],
+				selected: "tsconfig.json",
+				explicit: undefined,
+			},
+		]) {
+			it(description, async () => {
+				// Setup competing configs whose distinct emit directories identify the selected one.
+				await rm(path.join(directory, "tsconfig.entrypoints.json"));
+				for (const [index, config] of configs.entries()) {
+					const configPath = path.join(directory, config);
+					await mkdir(path.dirname(configPath), { recursive: true });
+					await writeFile(
+						configPath,
+						JSON.stringify({
+							compilerOptions: {
+								rootDir: path.join(directory, "source/entrypoints"),
+								outDir: path.join(directory, `output/candidate-${index}`),
+								verbatimModuleSyntax: config === selected,
+							},
+							include: ["**/*.ts"],
+						}),
+					);
+				}
+				packageJson.exports = {
+					".": `./output/candidate-${configs.indexOf(selected)}/public.js`,
+				};
+
+				// Act through both the CLI's discovery helper and build dependency inference.
+				const result = getEntrypointSourcesOutputConfiguration(
+					packageJson,
+					{ outDir: "source/entrypoints", tsconfigEntrypoints: explicit },
+					directory,
+				);
+				const inferred = getGenerateEntrypointSourcesOutput(
+					packageJson,
+					`flub generate entrypointSources --outDir source/entrypoints${
+						explicit === undefined ? "" : ` --tsconfigEntrypoints ${explicit}`
+					}`,
+					directory,
+				);
+
+				// Verify that both callers use the selected config's paths and compiler option.
+				assert.deepEqual(result, {
+					paths: new Set([path.join(directory, "source/entrypoints/public.ts")]),
+					verbatimModuleSyntax: true,
+				});
+				assert.deepEqual(inferred, result);
+			});
+		}
+
 		it("maps all custom conditions using inherited directories without requiring existing output", () => {
 			// Act
-			const outputs = getOutputConfiguration(
+			const outputs = getEntrypointSourcesOutputConfiguration(
 				packageJson,
-				{ outDir: "source/entrypoints" },
+				commonGetConfigOptions,
 				directory,
 			);
+
 			// Verify that every matching condition maps to an entrypoint source.
 			assert.deepEqual(
-				outputs,
+				outputs.paths,
 				new Set([
 					path.join(directory, "source/entrypoints/browser/public.ts"),
 					path.join(directory, "source/entrypoints/public.ts"),
@@ -101,7 +209,38 @@ describe("generate entrypoint sources", () => {
 					path.join(directory, "source/entrypoints/alpha.ts"),
 				]),
 			);
+			assert.equal(outputs.verbatimModuleSyntax, undefined);
 		});
+
+		for (const verbatimModuleSyntax of [false, true]) {
+			it(`returns inherited verbatimModuleSyntax=${verbatimModuleSyntax}`, async () => {
+				// Setup an inherited compiler option for the entrypoint sources.
+				await writeFile(
+					path.join(directory, "config/verbatim.json"),
+					JSON.stringify({
+						extends: "./base.json",
+						compilerOptions: { verbatimModuleSyntax },
+					}),
+				);
+				await writeFile(
+					path.join(directory, "tsconfig.entrypoints.json"),
+					JSON.stringify({
+						extends: "./config/verbatim.json",
+						include: ["source/entrypoints/**/*.ts"],
+					}),
+				);
+
+				// Act
+				const outputs = getEntrypointSourcesOutputConfiguration(
+					packageJson,
+					commonGetConfigOptions,
+					directory,
+				);
+
+				// Verify that the parsed compiler option is preserved without coercion.
+				assert.equal(outputs.verbatimModuleSyntax, verbatimModuleSyntax);
+			});
+		}
 
 		it("uses an explicit tsconfig and declaration-only output, including .mts and .cts", async () => {
 			// Setup
@@ -118,17 +257,21 @@ describe("generate entrypoint sources", () => {
 				"./legacy": { types: "./declarations/entrypoints/legacy.d.cts" },
 				"./beta": { default: "./output/entrypoints/beta.js" },
 			};
-			// Act and verify that only enabled declaration outputs map to sources.
+
+			// Act
+			const result = getGenerateEntrypointSourcesOutput(
+				packageJson,
+				`flub generate entrypointSources --outDir="source/entrypoints" --tsconfigMain config/entrypoints.json  --tsconfigEntrypoints config/entrypoints.json`,
+				directory,
+			);
+
+			// Verify that only enabled declaration outputs map to sources.
 			assert.deepEqual(
-				getGenerateEntrypointSourcesOutput(
-					packageJson,
-					`flub generate entrypointSources --outDir="source/entrypoints" --tsconfig config/entrypoints.json`,
-					directory,
-				),
-				[
+				result.paths,
+				new Set([
 					path.join(directory, "source/entrypoints/public.mts"),
 					path.join(directory, "source/entrypoints/legacy.cts"),
-				],
+				]),
 			);
 		});
 
@@ -139,11 +282,16 @@ describe("generate entrypoint sources", () => {
 				"./beta": "./output/entrypoints-other/beta.js",
 				"./alpha": null,
 			};
-			// Act and verify that unrelated exports produce no entrypoint sources.
-			assert.equal(
-				getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory).size,
-				0,
+
+			// Act
+			const result = getEntrypointSourcesOutputConfiguration(
+				packageJson,
+				commonGetConfigOptions,
+				directory,
 			);
+
+			// Verify that unrelated exports produce no entrypoint sources.
+			assert.equal(result.paths.size, 0);
 		});
 
 		it("deduplicates shared entrypoint source files", () => {
@@ -152,9 +300,17 @@ describe("generate entrypoint sources", () => {
 				".": "./output/entrypoints/shared.js",
 				"./beta": "./output/entrypoints/shared.js",
 			};
-			// Act and verify that the shared source appears only once.
+
+			// Act
+			const result = getEntrypointSourcesOutputConfiguration(
+				packageJson,
+				commonGetConfigOptions,
+				directory,
+			);
+
+			// Verify that the shared source appears only once.
 			assert.deepEqual(
-				getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
+				result.paths,
 				new Set([path.join(directory, "source/entrypoints/shared.ts")]),
 			);
 		});
@@ -162,20 +318,28 @@ describe("generate entrypoint sources", () => {
 		it("ignores declaration targets when the TypeScript config does not emit declarations", async () => {
 			// Setup
 			await writeFile(
-				path.join(directory, "tsconfig.json"),
+				path.join(directory, "tsconfig.entrypoints.json"),
 				JSON.stringify({
 					extends: "./config/base.json",
 					compilerOptions: { declaration: false },
-					include: ["source/**/*.ts"],
+					include: ["source/entrypoints/**/*"],
 				}),
 			);
 			packageJson.exports = {
 				".": { types: "./declarations/entrypoints/public.d.ts" },
 				"./beta": { default: "./output/entrypoints/beta.js" },
 			};
-			// Act and verify that only runtime output contributes a source.
+
+			// Act
+			const result = getEntrypointSourcesOutputConfiguration(
+				packageJson,
+				commonGetConfigOptions,
+				directory,
+			);
+
+			// Verify that only runtime output contributes a source.
 			assert.deepEqual(
-				getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
+				result.paths,
 				new Set([path.join(directory, "source/entrypoints/beta.ts")]),
 			);
 		});
@@ -188,33 +352,50 @@ describe("generate entrypoint sources", () => {
 					extends: "./config/base.json",
 					compilerOptions: { jsx: "react" },
 					include: ["source/**/*"],
+					// no exclusion for the entrypoints directory
+					exclude: [],
 				}),
 			);
-			const options = { outDir: "source/entrypoints" };
-			const before = getOutputConfiguration(packageJson, options, directory);
+			const options = {
+				outDir: "source/entrypoints",
+				tsconfigEntrypoints: "tsconfig.json",
+			} as const;
 
-			// Act: add compiler inputs after discovering the expected sources.
+			// Act: result before adding compiler inputs
+			const before = getEntrypointSourcesOutputConfiguration(packageJson, options, directory);
+
+			// Setup: add compiler inputs after discovering the expected sources.
 			await mkdir(path.join(directory, "source/entrypoints"));
 			await writeFile(path.join(directory, "source/entrypoints/public.tsx"), "export {};");
 			await writeFile(path.join(directory, "source/entrypoints/beta.ts"), "export {};");
+
+			// Act: result after adding compiler inputs
+			const after = getEntrypointSourcesOutputConfiguration(packageJson, options, directory);
+
 			// Verify that existing files do not affect source discovery.
-			assert.deepEqual(getOutputConfiguration(packageJson, options, directory), before);
+			assert.deepEqual(after, before);
 		});
 
 		it("rejects bundled output without an individual source mapping", async () => {
 			// Setup
 			await writeFile(
-				path.join(directory, "tsconfig.json"),
+				path.join(directory, "tsconfig.entrypoints.json"),
 				JSON.stringify({
 					extends: "./config/base.json",
 					compilerOptions: { outFile: "./output/entrypoints/public.js", module: "amd" },
 					include: ["source/**/*.ts"],
+					exclude: ["source/entrypoints/**/*"],
 				}),
 			);
 
 			// Act and verify that bundled output is rejected with an actionable error.
 			assert.throws(
-				() => getOutputConfiguration(packageJson, { outDir: "source/entrypoints" }, directory),
+				() =>
+					getEntrypointSourcesOutputConfiguration(
+						packageJson,
+						commonGetConfigOptions,
+						directory,
+					),
 				/must not specify outFile: bundled output cannot be mapped to individual entrypoint sources/,
 			);
 		});
@@ -276,10 +457,10 @@ describe("generate entrypoint sources", () => {
 					"entrypointSources",
 					"--mainEntrypoint",
 					"source/index.ts",
+					"--tsconfigMain",
+					"tsconfig.json",
 					"--outDir",
 					"source/entrypoints",
-					"--tsconfig",
-					"tsconfig.json",
 				],
 				{ cwd: directory },
 			);
@@ -314,9 +495,9 @@ export const legacyValue = 4;
 export const internalValue = 5;
 `,
 			);
-			const outputs = getOutputConfiguration(
+			const { paths: outputs } = getEntrypointSourcesOutputConfiguration(
 				packageJson,
-				{ outDir: "source/entrypoints" },
+				commonGetConfigOptions,
 				directory,
 			);
 			for (const name of [
@@ -330,12 +511,14 @@ export const internalValue = 5;
 			}
 
 			// Act
-			await generateEntrypointSources(
-				main,
+			await generateEntrypointSources({
+				mainEntrypoint: main,
+				tsconfigMainPath: undefined,
+				verbatimModuleSyntax: undefined,
 				outputs,
-				"flub generate entrypointSources",
-				logger,
-			);
+				commandLine: "flub generate entrypointSources",
+				log: logger,
+			});
 
 			// Verify API selection, cumulative ordering, documentation, and relative imports.
 			const publicSource = await readFile(
@@ -460,17 +643,18 @@ export * from "../index.js";
 				const entrypoints = ["public", "nested/internal"];
 
 				// Act
-				await generateEntrypointSources(
-					main,
-					new Set(
+				await generateEntrypointSources({
+					mainEntrypoint: main,
+					tsconfigMainPath: tsconfigPath,
+					verbatimModuleSyntax: undefined,
+					outputs: new Set(
 						entrypoints.map((entrypoint) =>
 							path.join(directory, `source/entrypoints/${entrypoint}.ts`),
 						),
 					),
-					"test",
-					logger,
-					tsconfigPath,
-				);
+					commandLine: "test",
+					log: logger,
+				});
 
 				// Verify that generated imports resolve to files actually emitted by TypeScript.
 				const project = new Project({ tsConfigFilePath: tsconfigPath });
@@ -528,7 +712,7 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 				it(`emits ${expectation}, retaining legacy APIs internally, from ${exportKind} re-exports with verbatimModuleSyntax=${verbatimModuleSyntax}`, async () => {
 					// Setup type-only, value, default, and legacy exports for this compiler mode.
 					const main = path.join(directory, "source/index.ts");
-					const tsconfigPath = path.join(directory, "tsconfig.json");
+					const tsconfigMainPath = path.join(directory, "tsconfig.json");
 					await writeFile(
 						path.join(directory, "source/types.ts"),
 						"/** @public */\nexport class TypeOnlyClass {}\n/** @public */\nexport default class DefaultClass {}\n/** @legacy @beta */\nexport class LegacyTypeOnlyClass {}\n",
@@ -538,36 +722,62 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 						"/** @public */\nexport class ValueClass {}\n/** @public */\nexport default class DefaultClass {}\n/** @legacy @beta */\nexport class LegacyValueClass {}\n",
 					);
 					await writeFile(main, mainSource);
+					const commonConfig = {
+						extends: "./config/base.json",
+						compilerOptions: {
+							module: "NodeNext",
+							verbatimModuleSyntax,
+							types: [],
+							skipLibCheck: true,
+						},
+					} as const;
 					await writeFile(
-						tsconfigPath,
+						tsconfigMainPath,
 						JSON.stringify({
-							extends: "./config/base.json",
+							...commonConfig,
 							compilerOptions: {
-								module: "NodeNext",
-								verbatimModuleSyntax,
-								types: [],
-								skipLibCheck: true,
+								...commonConfig.compilerOptions,
+								verbatimModuleSyntax: !verbatimModuleSyntax,
 							},
 							include: ["source/**/*.ts"],
+							exclude: ["source/entrypoints/**/*", "source/test/**/*"],
+						}),
+					);
+					const tsconfigEntrypointsPath = path.join(directory, "tsconfig.entrypoints.json");
+					await writeFile(
+						tsconfigEntrypointsPath,
+						JSON.stringify({
+							...commonConfig,
+							include: ["source/entrypoints/**/*", "source/test/**/*"],
 						}),
 					);
 					const entrypoints = ["public", "internal"];
+					const { verbatimModuleSyntax: outputVerbatimModuleSyntax } =
+						getEntrypointSourcesOutputConfiguration(
+							packageJson,
+							commonGetConfigOptions,
+							directory,
+						);
+					assert.equal(outputVerbatimModuleSyntax, verbatimModuleSyntax);
 
 					// Act
-					await generateEntrypointSources(
-						main,
-						new Set(
+					await generateEntrypointSources({
+						mainEntrypoint: main,
+						tsconfigMainPath,
+						verbatimModuleSyntax,
+						outputs: new Set(
 							entrypoints.map((entrypoint) =>
 								path.join(directory, `source/entrypoints/${entrypoint}.ts`),
 							),
 						),
-						"test",
-						logger,
-						tsconfigPath,
-					);
+						commandLine: "test",
+						log: logger,
+					});
 
 					// Verify
 					// Setup a consumer to check availability through internal entrypoints.
+					// This file is picked up by the entrypoints tsconfig as a matter of convenience.
+					await mkdir(path.join(directory, "source/test"));
 					const consumerExports =
 						exportKind === "type-only"
 							? "type TypeOnlyClass, type TypeOnlyNamespace, type LegacyTypeOnlyClass"
@@ -575,11 +785,11 @@ export namespace TypeOnlyNamespace { export interface Shape {} }`;
 								? "ValueClass, LegacyValueClass"
 								: "type TypeOnlyClass, type TypeOnlyNamespace, type LegacyTypeOnlyClass, ValueClass, LegacyValueClass";
 					await writeFile(
-						path.join(directory, "source/consumer.ts"),
-						`export { ${exportKind === "value-only" ? "" : "type "}default, ${consumerExports} } from "./entrypoints/internal.js";\n`,
+						path.join(directory, "source/test/consumer.ts"),
+						`export { ${exportKind === "value-only" ? "" : "type "}default, ${consumerExports} } from "../entrypoints/internal.js";\n`,
 					);
 
-					const project = new Project({ tsConfigFilePath: tsconfigPath });
+					const project = new Project({ tsConfigFilePath: tsconfigEntrypointsPath });
 					const expectedNamedExports =
 						exportKind === "type-only"
 							? [
@@ -671,7 +881,14 @@ export type { Foo as foo };
 			);
 
 			// Act
-			await generateEntrypointSources(main, new Set([output]), "test", logger);
+			await generateEntrypointSources({
+				mainEntrypoint: main,
+				tsconfigMainPath: undefined,
+				verbatimModuleSyntax: undefined,
+				outputs: new Set([output]),
+				commandLine: "test",
+				log: logger,
+			});
 
 			// Setup verification of usability of the generated entrypoint
 			await writeFile(
@@ -719,14 +936,28 @@ const literal: false = foo.value;
 			const output = path.join(directory, "source/entrypoints/public.ts");
 
 			// Act
-			await generateEntrypointSources(main, new Set([output]), "test", logger);
+			await generateEntrypointSources({
+				mainEntrypoint: main,
+				tsconfigMainPath: undefined,
+				verbatimModuleSyntax: undefined,
+				outputs: new Set([output]),
+				commandLine: "test",
+				log: logger,
+			});
 
 			// Verify that the empty public entrypoint remains a module.
 			assert.match(await readFile(output, "utf8"), /export {};/);
 
 			// Act and verify that generation cannot overwrite the main source.
 			await assert.rejects(
-				generateEntrypointSources(main, new Set([main]), "test", logger),
+				generateEntrypointSources({
+					mainEntrypoint: main,
+					tsconfigMainPath: undefined,
+					verbatimModuleSyntax: undefined,
+					outputs: new Set([main]),
+					commandLine: "test",
+					log: logger,
+				}),
 				/Cannot overwrite the main entrypoint/,
 			);
 		});
@@ -738,7 +969,14 @@ const literal: false = foo.value;
 			const output = path.join(directory, "source/entrypoints/nested/internal.ts");
 
 			// Act
-			await generateEntrypointSources(main, new Set([output]), "test", logger);
+			await generateEntrypointSources({
+				mainEntrypoint: main,
+				tsconfigMainPath: undefined,
+				verbatimModuleSyntax: undefined,
+				outputs: new Set([output]),
+				commandLine: "test",
+				log: logger,
+			});
 
 			// Verify that internal indirection targets the emitted .mjs module.
 			const source = await readFile(output, "utf8");
@@ -753,9 +991,9 @@ const literal: false = foo.value;
 					".": `./output/entrypoints/${name}.js`,
 				};
 				// discover sources without interpreting their filename tags.
-				const outputs = getOutputConfiguration(
+				const { paths: outputs } = getEntrypointSourcesOutputConfiguration(
 					packageJson,
-					{ outDir: "source/entrypoints" },
+					commonGetConfigOptions,
 					directory,
 				);
 				// Self verify that discovery retains the target.
@@ -766,12 +1004,14 @@ const literal: false = foo.value;
 
 				// Act and verify that generation rejects the unrecognized tag combination.
 				await assert.rejects(
-					generateEntrypointSources(
-						path.join(directory, "source/index.ts"),
+					generateEntrypointSources({
+						mainEntrypoint: path.join(directory, "source/index.ts"),
+						tsconfigMainPath: undefined,
+						verbatimModuleSyntax: undefined,
 						outputs,
-						"test",
-						logger,
-					),
+						commandLine: "test",
+						log: logger,
+					}),
 					/Unrecognized API tag combination/,
 				);
 			}

@@ -9,7 +9,6 @@ import path from "node:path";
 import type { PackageJson } from "../../../common/npmPackage.js";
 import { getGenerateEntrypointSourcesOutput } from "../../../common/packageEntrypoints.js";
 import { sha256 } from "../../hash.js";
-import { getTscUtils } from "../../tscUtils.js";
 import { getInstalledPackageVersion } from "../taskUtils.js";
 import { TscDependentTask } from "./tscTask.js";
 
@@ -21,53 +20,16 @@ export async function getEntrypointSourcesFileState(
 	packageDir: string,
 	command: string,
 ): Promise<[string, string | undefined][]> {
-	function option(name: string): string | undefined {
-		const match = new RegExp(
-			`(?:^|\\s)--${name}(?:=|\\s+)(?:"([^"]+)"|'([^']+)'|(\\S+))`,
-		).exec(command);
-		return match?.[1] ?? match?.[2] ?? match?.[3];
-	}
-	const outDir = path.resolve(packageDir, option("outDir") ?? "src/entrypoints");
-	const tscUtils = getTscUtils(packageDir);
-	const ts = tscUtils.baseTs(tscUtils.tsLib);
-	const tsconfigOption = option("tsconfig");
-	// Match the generator's config selection, not the prerequisite compiler's config.
-	const configPath =
-		tsconfigOption === undefined
-			? ts.findConfigFile(outDir, ts.sys.fileExists)
-			: path.resolve(packageDir, tsconfigOption);
-	if (configPath === undefined) {
-		throw new Error(`Could not find tsconfig.json from ${outDir}`);
-	}
-	const inputs = new Set([configPath]);
-	const readConfig = (file: string): string | undefined => {
-		inputs.add(file);
-		return ts.sys.readFile(file);
-	};
-	const config = ts.readConfigFile(configPath, readConfig);
-	if (config.error !== undefined) {
-		throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, "\n"));
-	}
-	// Follow the extends chain so readConfig records inherited configs for hashing.
-	// Only those reads are needed here; output discovery resolves compiler options separately.
-	ts.parseJsonConfigFileContent(
-		config.config,
-		{ ...ts.sys, readFile: readConfig },
-		path.dirname(configPath),
-		undefined,
-		configPath,
-	);
 	const packageJson = JSON.parse(
 		await readFile(path.join(packageDir, "package.json"), "utf8"),
 	) as PackageJson;
 	// Derive expected outputs from package exports, including files not yet generated.
 	// Other files under outDir are not task outputs and must not affect this state.
-	const outputs = new Set(
-		getGenerateEntrypointSourcesOutput(packageJson, command, packageDir),
-	);
+	const outputConfig = getGenerateEntrypointSourcesOutput(packageJson, command, packageDir);
+	const outputs = new Set(outputConfig.paths);
 	// Sort paths so filesystem enumeration order cannot change the serialized state.
 	const files = await Promise.all(
-		[...new Set([...inputs, ...outputs])]
+		[...new Set([...outputs])]
 			.sort()
 			.map(async (file): Promise<[string, string | undefined]> => {
 				try {
@@ -81,8 +43,13 @@ export async function getEntrypointSourcesFileState(
 				}
 			}),
 	);
-	// package "export" is only property that affects entrypoint generation.
-	return [["package.json:exports", JSON.stringify(packageJson.exports)], ...files];
+	return [
+		// package "export" is only property that affects entrypoint generation.
+		["package.json:exports", JSON.stringify(packageJson.exports)],
+		// from tsconfig only verbatimModuleSyntax can affect entrypoint generation.
+		["verbatimModuleSyntax", String(outputConfig.verbatimModuleSyntax)],
+		...files,
+	];
 }
 
 export class GenerateEntrypointSourcesTask extends TscDependentTask {
