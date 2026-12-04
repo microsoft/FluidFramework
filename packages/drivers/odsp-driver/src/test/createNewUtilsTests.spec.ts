@@ -775,5 +775,37 @@ describe("Create New Utils Tests", () => {
 				`${driveUrl}/items/id%2F..%2Fx%3Fy:/filename:/opStream/snapshots/snapshot`,
 			);
 		});
+
+		for (const withSummary of [true, false]) {
+			it(`Should create a file directly in a special folder (withSummary: ${withSummary})`, async () => {
+				const filename = "file name #&.fluid";
+				const itemPath = `${driveUrl}/special/approot:/${encodeURIComponent(filename)}`;
+				assert.strictEqual(
+					await createFileAndGetUrl(
+						{ type: "New", driveId, siteUrl, specialFolder: "approot", filename },
+						withSummary ? createSummary() : undefined,
+					),
+					withSummary
+						? `${itemPath}:/opStream/snapshots/snapshot`
+						: `${itemPath}.tmp:/content?@name.conflictBehavior=rename&select=id,name,parentReference`,
+				);
+			});
+		}
+
+		it("Should encode a special-folder alias as a single path segment", async () => {
+			assert.strictEqual(
+				await createFileAndGetUrl(
+					{
+						type: "New",
+						driveId,
+						siteUrl,
+						specialFolder: "app/root?x=1",
+						filename: "filename",
+					},
+					createSummary(),
+				),
+				`${driveUrl}/special/app%2Froot%3Fx%3D1:/filename:/opStream/snapshots/snapshot`,
+			);
+		});
 	});
 });

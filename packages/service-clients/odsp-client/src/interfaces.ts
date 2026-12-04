@@ -72,9 +72,18 @@ export interface OdspClientProps {
  */
 export interface OdspContainerAttachProps {
 	/**
-	 * The file path where Fluid containers are created. If undefined, the file is created at the root.
+	 * The drive-relative folder path where Fluid containers are created.
+	 * If neither this nor `specialFolder` is provided, the file is created at the drive root.
+	 * Cannot be provided together with `specialFolder`.
 	 */
-	filePath: string | undefined;
+	filePath?: string | undefined;
+
+	/**
+	 * Special-folder alias, such as `approot`, in which to create the Fluid file.
+	 * Must not be empty or provided together with `filePath`.
+	 * Supported aliases and permissions depend on the drive and the ODSP service.
+	 */
+	specialFolder?: string | undefined;
 
 	/**
 	 * The file name of the Fluid file. If undefined, the file is named with a GUID.

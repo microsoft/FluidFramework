@@ -66,7 +66,8 @@ export interface OdspConnectionConfig {
 // @beta (undocumented)
 export interface OdspContainerAttachProps {
     fileName: string | undefined;
-    filePath: string | undefined;
+    filePath?: string | undefined;
+    specialFolder?: string | undefined;
 }
 
 // @beta @sealed

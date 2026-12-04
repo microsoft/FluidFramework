@@ -608,26 +608,84 @@ describe("Odsp Driver Resolver", () => {
 			assert.strictEqual(searchParams.has("path"), false, "path should be absent");
 		});
 
+		it("Should preserve a special-folder destination and the other create options", async () => {
+			const specialFolderRequest = createOdspCreateContainerRequestFromOptions({
+				siteUrl,
+				driveId,
+				specialFolder: "approot",
+				fileName,
+				createShareLinkType: {
+					scope: SharingLinkScope.organization,
+					role: SharingLinkRole.edit,
+				},
+				containerPackageInfo: { name: packageName },
+			});
+			assert.strictEqual(
+				specialFolderRequest.url,
+				`${siteUrl}?driveId=${driveId}&specialFolder=approot` +
+					`&containerPackageName=${packageName}&createLinkScope=organization&createLinkRole=edit`,
+			);
+			const resolvedUrl = await resolver.resolve(specialFolderRequest);
+			assert.strictEqual(resolvedUrl.fileName, fileName);
+			assert.strictEqual(resolvedUrl.driveId, driveId);
+			assert.strictEqual(resolvedUrl.siteUrl, siteUrl);
+			assert.strictEqual(resolvedUrl.itemId, "");
+			assert.strictEqual(
+				new URLSearchParams(resolvedUrl.url.split("?")[1]).get("specialFolder"),
+				"approot",
+			);
+		});
+
+		it("Encodes the special-folder alias so that it can't add query params", async () => {
+			const specialFolder = "app&path=other";
+			const { searchParams } = new URL(
+				createOdspCreateContainerRequestFromOptions({
+					siteUrl,
+					driveId,
+					specialFolder,
+					fileName,
+				}).url,
+			);
+			assert.strictEqual(searchParams.get("specialFolder"), specialFolder);
+			assert.strictEqual(searchParams.has("path"), false);
+			assert.strictEqual(searchParams.has("parentFolderId"), false);
+		});
+
 		const invalidOptions: { description: string; options: object; message: string }[] = [
 			{
 				description: "both filePath and parentFolderId",
 				options: { siteUrl, driveId, fileName, filePath, parentFolderId },
-				message: "Only one of filePath or parentFolderId can be provided",
+				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
 			},
 			{
 				description: "filePath and an empty parentFolderId",
 				options: { siteUrl, driveId, fileName, filePath, parentFolderId: "" },
-				message: "Only one of filePath or parentFolderId can be provided",
+				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
 			},
 			{
-				description: "neither filePath nor parentFolderId",
+				description: "no folder selector",
 				options: { siteUrl, driveId, fileName },
-				message: "Either filePath or parentFolderId must be provided",
+				message: "Either filePath, parentFolderId or specialFolder must be provided",
 			},
 			{
 				description: "an empty parentFolderId",
 				options: { siteUrl, driveId, fileName, parentFolderId: "" },
 				message: "parentFolderId must not be empty",
+			},
+			{
+				description: "an empty specialFolder",
+				options: { siteUrl, driveId, fileName, specialFolder: "" },
+				message: "specialFolder must not be empty",
+			},
+			{
+				description: "both specialFolder and an empty filePath",
+				options: { siteUrl, driveId, fileName, specialFolder: "approot", filePath: "" },
+				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
+			},
+			{
+				description: "both specialFolder and parentFolderId",
+				options: { siteUrl, driveId, fileName, specialFolder: "approot", parentFolderId },
+				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
 			},
 		];
 		for (const { description, options, message } of invalidOptions) {
@@ -665,7 +723,16 @@ describe("Odsp Driver Resolver", () => {
 				query: "path=path&parentFolderId=",
 			},
 			{ description: "an empty parent folder ID", query: "parentFolderId=" },
-			{ description: "neither a path nor a parent folder ID", query: "" },
+			{ description: "an empty special-folder alias", query: "specialFolder=" },
+			{
+				description: "both a special folder and an empty path",
+				query: "specialFolder=approot&path=",
+			},
+			{
+				description: "both a special folder and a parent folder ID",
+				query: "specialFolder=approot&parentFolderId=id",
+			},
+			{ description: "no folder selector", query: "" },
 		];
 		for (const { description, query } of invalidFolderQueries) {
 			it(`Should reject a request with ${description}`, async () => {

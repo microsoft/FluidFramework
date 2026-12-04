@@ -188,9 +188,15 @@ export interface OdspCreateContainerRequestBaseOptions {
 export type OdspCreateContainerRequestOptions = OdspCreateContainerRequestBaseOptions & ({
     readonly filePath: string;
     readonly parentFolderId?: undefined;
+    readonly specialFolder?: undefined;
 } | {
     readonly parentFolderId: string;
     readonly filePath?: undefined;
+    readonly specialFolder?: undefined;
+} | {
+    readonly specialFolder: string;
+    readonly filePath?: undefined;
+    readonly parentFolderId?: undefined;
 });
 
 // @beta @legacy
