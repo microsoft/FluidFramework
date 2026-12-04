@@ -16,6 +16,11 @@ import type { ForestRootId } from "./detachedFieldIndexTypes.js";
 export const DetachedFieldIndexFormatVersion = strictEnum("DetachedFieldIndexFormatVersion", {
 	v1: 1,
 	v2: 2,
+	/**
+	 * Experimental ranges of detached node IDs within forest fields.
+	 * Not registered with the production codec builder.
+	 */
+	vRangeExperimental: "vRangeExperimental",
 });
 export type DetachedFieldIndexFormatVersion = Values<typeof DetachedFieldIndexFormatVersion>;
 

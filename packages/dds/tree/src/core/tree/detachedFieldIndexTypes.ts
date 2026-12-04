@@ -15,6 +15,27 @@ export interface DetachedFieldSummaryData {
 }
 
 /**
+ * Summary data for the standalone experimental range codec.
+ * Records are keyed by their starting detached node ID.
+ * Decoding returns records in node-index order within each forest field.
+ */
+export interface DetachedFieldRangeSummaryData {
+	readonly data: ReadonlyNestedMap<Major, Minor, DetachedFieldSummaryEntry>;
+	readonly maxId: ForestRootId;
+}
+
+/**
+ * A range of consecutive detached node IDs at consecutive node indices in one forest field.
+ * Omitted range metadata denotes a singleton forest field.
+ * Latest relevant revisions are not persisted.
+ */
+export type DetachedFieldSummaryEntry = DetachedField &
+	(
+		| { readonly index?: never; readonly count?: never }
+		| { readonly index: number; readonly count: number }
+	);
+
+/**
  * ID used to create a detached field key for a removed subtree.
  *
  * TODO: Move to Forest once forests can support multiple roots.
