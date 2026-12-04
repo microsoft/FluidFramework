@@ -52,15 +52,14 @@ const SingleRevisionAffectedRanges = Type.Tuple([
 
 /**
  * Compact detached field ranges.
- * Each field belongs to one revision and its records cover consecutive node indices starting at zero.
- * Records for a field occur in node-index order; fields can occur in any order.
+ * Each field's records collectively cover consecutive node indices starting at zero.
+ * Within each revision, records for a field occur in node-index order; fields can occur in any order.
+ * Node indices determine the order of ranges from different revisions in the same field.
  */
 export const FormatRange = Type.Object(
 	{
 		version: Type.Literal(DetachedFieldIndexFormatVersion.vRangeExperimental),
-		data: Type.Array(
-			SingleRevisionAffectedRanges,
-		),
+		data: Type.Array(SingleRevisionAffectedRanges),
 		maxId: forestFieldId,
 	},
 	{ additionalProperties: false },

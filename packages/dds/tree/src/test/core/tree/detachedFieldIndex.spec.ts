@@ -15,9 +15,11 @@ import {
 import { FluidClientVersion, type CodecWriteOptions } from "../../../codec/index.js";
 import {
 	DetachedFieldIndex,
+	type DetachedFieldSummaryField,
 	type ForestRootId,
 	makeDetachedFieldIndex,
 	makeDetachedNodeId,
+	type RevisionTag,
 	RevisionTagCodec,
 } from "../../../core/index.js";
 import {
@@ -167,12 +169,20 @@ function generateTestCases(
 	const finalizedRevision = finalizedCompressor.generateCompressedId();
 	const unfinalizedRevision = unfinalizedCompressor.generateCompressedId();
 	const maxId: ForestRootId = brand(42);
+	const makeFields = (
+		major: RevisionTag,
+		entries: readonly (readonly [minor: number, root: number])[],
+	): DetachedFieldSummaryField[] =>
+		entries.map(([minor, root]) => ({
+			root: brand(root),
+			ranges: [{ id: makeDetachedNodeId(major, minor), count: 1 }],
+		}));
 	return [
 		{
 			name: "empty",
 			data: {
 				maxId,
-				data: new Map(),
+				fields: [],
 			},
 			idCompressor: finalizedCompressor,
 		},
@@ -180,7 +190,7 @@ function generateTestCases(
 			name: "single range with single node",
 			data: {
 				maxId,
-				data: new Map([[finalizedRevision, new Map([[0, { root: 1 }]])]]),
+				fields: makeFields(finalizedRevision, [[0, 1]]),
 			},
 			idCompressor: finalizedCompressor,
 		},
@@ -188,15 +198,10 @@ function generateTestCases(
 			name: "multiple nodes that do not form a single range",
 			data: {
 				maxId,
-				data: new Map([
-					[
-						finalizedRevision,
-						new Map([
-							[2, { root: 1 }],
-							[0, { root: 2 }],
-							[1, { root: 4 }],
-						]),
-					],
+				fields: makeFields(finalizedRevision, [
+					[2, 1],
+					[0, 2],
+					[1, 4],
 				]),
 			},
 			idCompressor: finalizedCompressor,
@@ -205,17 +210,12 @@ function generateTestCases(
 			name: "multiple nodes that form ranges",
 			data: {
 				maxId,
-				data: new Map([
-					[
-						finalizedRevision,
-						new Map([
-							[1, { root: 2 }],
-							[3, { root: 4 }],
-							[2, { root: 3 }],
-							[7, { root: 6 }],
-							[6, { root: 5 }],
-						]),
-					],
+				fields: makeFields(finalizedRevision, [
+					[1, 2],
+					[3, 4],
+					[2, 3],
+					[7, 6],
+					[6, 5],
 				]),
 			},
 			idCompressor: finalizedCompressor,
@@ -225,7 +225,7 @@ function generateTestCases(
 			validFor: new Set([DetachedFieldIndexFormatVersion.v2]),
 			data: {
 				maxId,
-				data: new Map([[unfinalizedRevision, new Map([[0, { root: brand(1) }]])]]),
+				fields: makeFields(unfinalizedRevision, [[0, 1]]),
 			},
 			idCompressor: unfinalizedCompressor,
 		},
@@ -290,6 +290,131 @@ describe("DetachedFieldIndex Codecs", () => {
 						assert.deepEqual(decoded, data);
 					});
 				}
+			});
+		}
+	});
+
+	describe("singleton summary compatibility", () => {
+		for (const format of detachedFieldIndexCodecBuilder.registry) {
+			const codec = format.codec({
+				...defaultCodecWriteOptions,
+				revisionTagCodec: testRevisionTagCodec,
+				idCompressor: testIdCompressor,
+			});
+
+			it(`preserves wire order and allocator state in version ${format.formatVersion}`, () => {
+				const index = makeDetachedFieldIndex();
+				const majorA = mintRevisionTag();
+				const majorB = mintRevisionTag();
+				index.createEntry(makeDetachedNodeId(majorA, 2), majorA);
+				index.createEntry(makeDetachedNodeId(majorB, 0), majorB);
+				index.createEntry(makeDetachedNodeId(majorA, 0), majorA);
+				const deletedId = makeDetachedNodeId(majorA, 1);
+				index.createEntry(deletedId, majorB);
+				index.deleteEntry(deletedId);
+				const summary = index.getSummaryData();
+				assert.deepEqual(summary, {
+					fields: [
+						{ root: 0, ranges: [{ id: makeDetachedNodeId(majorA, 2), count: 1 }] },
+						{ root: 2, ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
+						{ root: 1, ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
+					],
+					maxId: 3,
+				});
+				const encoded = codec.encode(summary);
+				assert.deepEqual(encoded, {
+					version: format.formatVersion,
+					data: [
+						[
+							testRevisionTagCodec.encode(majorA),
+							[
+								[2, 0],
+								[0, 2],
+							],
+						],
+						[testRevisionTagCodec.encode(majorB), 0, 1],
+					],
+					maxId: 3,
+				});
+				const decoded = codec.decode(encoded);
+				assert.deepEqual(decoded, summary);
+
+				const loaded = makeDetachedFieldIndex();
+				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
+				assert.deepEqual(new Set(loaded.getSummaryData().fields), new Set(summary.fields));
+				assert(
+					[...loaded.entries()].every((entry) => entry.latestRelevantRevision === undefined),
+				);
+				const latestRevision = mintRevisionTag();
+				loaded.setRevisionsForLoadedData(latestRevision);
+				assert.deepEqual(
+					new Set(loaded.getRootsLastTouchedByRevision(latestRevision)),
+					new Set([0, 1, 2]),
+				);
+				assert.equal(loaded.createEntry(), 4);
+			});
+
+			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
+				const majorA = mintRevisionTag();
+				const majorB = mintRevisionTag();
+				const fields: DetachedFieldSummaryField[] = [
+					{ root: brand(2), ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
+					{ root: brand(0), ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
+					{ root: brand(1), ranges: [{ id: makeDetachedNodeId(majorA, 1), count: 1 }] },
+				];
+				const decoded = codec.decode(codec.encode({ fields, maxId: brand(5) }));
+				assert.deepEqual(new Set(decoded.fields), new Set(fields));
+				assert.equal(decoded.maxId, 5);
+			});
+
+			it(`rejects grouped or duplicate fields when encoding version ${format.formatVersion}`, () => {
+				const id = makeDetachedNodeId(mintRevisionTag(), 0);
+				const otherId = makeDetachedNodeId(id.major, 1);
+				const invalidFields: DetachedFieldSummaryField[][] = [
+					[{ root: brand(0), ranges: [] }],
+					[{ root: brand(0), ranges: [{ id, count: 2 }] }],
+					[
+						{
+							root: brand(0),
+							ranges: [
+								{ id, count: 1 },
+								{ id: otherId, count: 1 },
+							],
+						},
+					],
+					[
+						{ root: brand(0), ranges: [{ id, count: 1 }] },
+						{ root: brand(0), ranges: [{ id: otherId, count: 1 }] },
+					],
+					[
+						{ root: brand(0), ranges: [{ id, count: 1 }] },
+						{ root: brand(1), ranges: [{ id, count: 1 }] },
+					],
+				];
+				for (const fields of invalidFields) {
+					assert.throws(() => codec.encode({ fields, maxId: brand(1) }));
+				}
+			});
+
+			it(`preserves legacy duplicate-ID replacement in version ${format.formatVersion}`, () => {
+				const decoded = codec.decode({
+					version: format.formatVersion,
+					data: [
+						["root", 5, 0],
+						[
+							"root",
+							[
+								[1, 1],
+								[1, 2],
+							],
+						],
+					],
+					maxId: 2,
+				});
+				assert.deepEqual(decoded, {
+					fields: [{ root: 2, ranges: [{ id: makeDetachedNodeId("root", 1), count: 1 }] }],
+					maxId: 2,
+				});
 			});
 		}
 	});
@@ -491,6 +616,44 @@ describe("DetachedFieldIndex methods", () => {
 		// Check that the maxId is preserved, and doesn't reset
 		const emptyId = detachedIndex2.createEntry(undefined, undefined);
 		assert.equal(rootId + 1, emptyId);
+	});
+
+	it("loadData rejects non-singleton or duplicate fields without changing the index", () => {
+		const index = makeDetachedFieldIndex();
+		const revision = mintRevisionTag();
+		const id = makeDetachedNodeId(revision, 0);
+		const otherId = makeDetachedNodeId(revision, 1);
+		index.createEntry(id, revision);
+		const before = index.getSummaryData();
+		const entriesBefore = [...index.entries()];
+		const invalidFields: DetachedFieldSummaryField[][] = [
+			[{ root: brand(0), ranges: [] }],
+			[{ root: brand(0), ranges: [{ id, count: 2 }] }],
+			[
+				{
+					root: brand(0),
+					ranges: [
+						{ id, count: 1 },
+						{ id: otherId, count: 1 },
+					],
+				},
+			],
+			[
+				{ root: brand(0), ranges: [{ id, count: 1 }] },
+				{ root: brand(0), ranges: [{ id: otherId, count: 1 }] },
+			],
+			[
+				{ root: brand(0), ranges: [{ id, count: 1 }] },
+				{ root: brand(1), ranges: [{ id, count: 1 }] },
+			],
+		];
+		for (const fields of invalidFields) {
+			assert.throws(() => index.loadData({ fields, maxId: brand(42) }));
+			assert.deepEqual(index.getSummaryData(), before);
+			assert.deepEqual([...index.entries()], entriesBefore);
+		}
+		assert.throws(() => index.setRevisionsForLoadedData(revision));
+		assert.equal(index.createEntry(), 1);
 	});
 
 	it("setRevisionsForLoadedData sets latestRelevantRevision, and throws if called more than once.", () => {

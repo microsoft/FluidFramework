@@ -3,37 +3,44 @@
  * Licensed under the MIT License.
  */
 
-import type { Brand, ReadonlyNestedMap } from "../../util/index.js";
+import type { Brand } from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
+
+import type { DetachedNodeId } from "./delta.js";
 
 export type Major = RevisionTag | undefined;
 export type Minor = number;
 
+/**
+ * In-memory data for summarizing a detached field index.
+ * Each forest field appears once. Field order is unspecified.
+ */
 export interface DetachedFieldSummaryData {
-	readonly data: ReadonlyNestedMap<Major, Minor, DetachedField>;
+	readonly fields: readonly DetachedFieldSummaryField[];
+	/**
+	 * The allocator high-water mark, including fields that have been deleted.
+	 */
 	readonly maxId: ForestRootId;
 }
 
 /**
- * Summary data for the standalone experimental range codec.
- * Records are keyed by their starting detached node ID.
- * Decoding returns records in node-index order within each forest field.
+ * A detached forest field represented by nonempty ranges covering its entire contents in node order.
+ * Node indices are implicit cumulative counts, starting at zero.
+ * Ranges in a field can have different major IDs.
+ * Lifetime information is not persisted.
  */
-export interface DetachedFieldRangeSummaryData {
-	readonly data: ReadonlyNestedMap<Major, Minor, DetachedFieldSummaryEntry>;
-	readonly maxId: ForestRootId;
+export interface DetachedFieldSummaryField {
+	readonly root: ForestRootId;
+	readonly ranges: readonly DetachedNodeRange[];
 }
 
 /**
- * A range of consecutive detached node IDs at consecutive node indices in one forest field.
- * Omitted range metadata denotes a singleton forest field.
- * Latest relevant revisions are not persisted.
+ * A nonempty run of consecutive detached node IDs with the same major ID.
  */
-export type DetachedFieldSummaryEntry = DetachedField &
-	(
-		| { readonly index?: never; readonly count?: never }
-		| { readonly index: number; readonly count: number }
-	);
+export interface DetachedNodeRange {
+	readonly id: DetachedNodeId;
+	readonly count: number;
+}
 
 /**
  * ID used to create a detached field key for a removed subtree.

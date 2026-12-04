@@ -3,12 +3,14 @@
  * Licensed under the MIT License.
  */
 
+import { assert } from "@fluidframework/core-utils/internal";
 import type { Static, TSchema } from "typebox";
 import * as Type from "typebox/type";
 
 import type { IJsonCodec } from "../../codec/index.js";
-import { hasSingle } from "../../util/index.js";
+import { getOrCreate, hasSingle } from "../../util/index.js";
 
+import { makeDetachedNodeId } from "./deltaUtil.js";
 import {
 	Format,
 	type DetachedFieldIndexFormatVersion,
@@ -16,8 +18,9 @@ import {
 	type RootRanges,
 } from "./detachedFieldIndexFormatCommon.js";
 import type {
-	DetachedField,
 	DetachedFieldSummaryData,
+	DetachedFieldSummaryField,
+	ForestRootId,
 	Major,
 } from "./detachedFieldIndexTypes.js";
 
@@ -38,13 +41,23 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 	return {
 		schema: formatSchema,
 		encode: (data: DetachedFieldSummaryData): Static<typeof formatSchema> => {
+			const fields = new Set<ForestRootId>();
+			const rootsByRevision = new Map<Major, Map<number, ForestRootId>>();
+			for (const { root, ranges } of data.fields) {
+				assert(
+					hasSingle(ranges) && ranges[0].count === 1 && !fields.has(root),
+					"Legacy detached field formats cannot encode grouped fields",
+				);
+				fields.add(root);
+				const { id } = ranges[0];
+				const roots = getOrCreate(rootsByRevision, id.major, () => new Map());
+				assert(!roots.has(id.minor), "Summary contains a duplicate detached node ID");
+				roots.set(id.minor, root);
+			}
 			const rootsForRevisions: EncodedRootsForRevision<typeof revisionTagSchema>[] = [];
-			for (const [major, innerMap] of data.data) {
+			for (const [major, roots] of rootsByRevision) {
 				const encodedRevision = majorCodec.encode(major);
-				const rootRanges: RootRanges = [];
-				for (const [minor, detachedField] of innerMap) {
-					rootRanges.push([minor, detachedField.root]);
-				}
+				const rootRanges: RootRanges = [...roots];
 				if (hasSingle(rootRanges)) {
 					const firstRootRange = rootRanges[0];
 					const rootsForRevision: EncodedRootsForRevision<typeof revisionTagSchema> = [
@@ -69,21 +82,36 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 			return encoded;
 		},
 		decode: (parsed: Static<typeof formatSchema>): DetachedFieldSummaryData => {
-			const map = new Map();
+			const map = new Map<Major, Map<number, ForestRootId>>();
 			for (const rootsForRevision of parsed.data) {
-				const innerMap = new Map<number, DetachedField>();
+				const innerMap = new Map<number, ForestRootId>();
 				if (rootsForRevision.length === 2) {
 					for (const [minor, root] of rootsForRevision[1]) {
-						innerMap.set(minor, { root });
+						innerMap.set(minor, root);
 					}
 				} else {
-					innerMap.set(rootsForRevision[1], { root: rootsForRevision[2] });
+					innerMap.set(rootsForRevision[1], rootsForRevision[2]);
 				}
 				const revision = rootsForRevision[0];
 				map.set(majorCodec.decode(revision), innerMap);
 			}
+			const fields: DetachedFieldSummaryField[] = [];
+			const roots = new Set<ForestRootId>();
+			for (const [major, entries] of map) {
+				for (const [minor, root] of entries) {
+					assert(
+						!roots.has(root),
+						"Legacy detached field formats cannot contain grouped fields",
+					);
+					roots.add(root);
+					fields.push({
+						root,
+						ranges: [{ id: makeDetachedNodeId(major, minor), count: 1 }],
+					});
+				}
+			}
 			return {
-				data: map,
+				fields,
 				maxId: parsed.maxId,
 			};
 		},

@@ -132,7 +132,10 @@ export {
 	type ReadOnlyDetachedFieldIndex,
 } from "./detachedFieldIndex.js";
 
-export { type DetachedFieldSummaryData } from "./detachedFieldIndexTypes.js";
+export {
+	type DetachedFieldSummaryData,
+	type DetachedFieldSummaryField,
+} from "./detachedFieldIndexTypes.js";
 
 export { detachedFieldIndexCodecBuilder } from "./detachedFieldIndexCodecs.js";
 export { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommon.js";
