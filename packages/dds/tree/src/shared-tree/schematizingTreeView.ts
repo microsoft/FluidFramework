@@ -555,7 +555,7 @@ export class SchematizingSimpleTreeView<
 	 * If implicit initialization (or some other edit) is desired, it should be done outside of this method.
 	 */
 	private update(): void {
-		this.disposeFlexView();
+		this.#disposeFlexView();
 
 		this.currentUnknownFieldSchemas = undefined;
 		const compatibility = this.computeCompatibility();
@@ -651,7 +651,7 @@ export class SchematizingSimpleTreeView<
 		this.events.emit("rootChanged");
 	}
 
-	private disposeFlexView(): void {
+	#disposeFlexView(): void {
 		const anchors = this.checkout.forest.anchors;
 		if (this.flexTreeContext !== undefined) {
 			// Cleanup any TreeNodes cached in the AnchorSet when disposing the flex-tree which they wrap.
@@ -685,13 +685,23 @@ export class SchematizingSimpleTreeView<
 		return this.currentCompatibility;
 	}
 
-	public dispose(): void {
+	// Use an instance field so `@breakingClass` does not reject cleanup after a failed initialization or upgrade.
+	public readonly dispose = (): void => {
+		if (!this.disposed && this.breaker.isBroken) {
+			this.#dispose();
+		} else {
+			// Preserve the normal breaker checks, including marking a healthy checkout broken if cleanup fails.
+			this.breaker.run(() => this.#dispose());
+		}
+	};
+
+	#dispose(): void {
 		if (this.disposed) {
 			return;
 		}
 		this.disposed = true;
 		this.checkout.disposeLocations();
-		this.disposeFlexView();
+		this.#disposeFlexView();
 		for (const unregister of this.unregisterCallbacks) {
 			unregister();
 		}
