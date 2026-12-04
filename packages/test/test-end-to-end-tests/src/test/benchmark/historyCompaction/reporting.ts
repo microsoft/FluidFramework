@@ -25,15 +25,7 @@ export function reportCompactionMeasurements(
 	measurements: readonly [local: CompactionMeasurement, summarizer: CompactionMeasurement],
 ): CollectedData {
 	const {
-		testCase: {
-			profile,
-			document,
-			eligibility,
-			reduction,
-			groupSize,
-			withMetadata,
-			retainHistory,
-		},
+		testCase: { profile, document, eligibility, reduction, withMetadata, retainHistory },
 		driver,
 		workloadSequence,
 		retainedWorkloadCount,
@@ -42,6 +34,7 @@ export function reportCompactionMeasurements(
 		selectedCount,
 		collaborationProtected,
 	} = context;
+	const { testCase } = context;
 	const { rowCount, opCount } = profile;
 	const data = measurements.map((measurement): CollectedData => {
 		const { location, beforeCommits, afterCommits, pairCount, before, after } = measurement;
@@ -56,9 +49,22 @@ export function reportCompactionMeasurements(
 		});
 		const savingsBytes = before.totalBytes - after.totalBytes;
 		const savingsPercent = (100 * savingsBytes) / before.totalBytes;
+		const ageLines =
+			testCase.reduction === "age"
+				? [
+						`Age policy: ${testCase.age.distribution}; fixed now: ${new Date(testCase.age.now).toISOString()}; month=30 days; year=365 days.`,
+						"Age ranges include their lower bound and exclude their upper bound; time buckets start at each tier's lower bound.",
+						"| Age | Before commits | After commits |",
+						"| --- | ---: | ---: |",
+						...(measurement.ageTiers ?? []).map(
+							(tier) => `| ${tier.tier} | ${tier.beforeCommits} | ${tier.afterCommits} |`,
+						),
+						"Timestamp metadata is preserved, including absorbed edits; its encoded bytes are included in both sizes.",
+					]
+				: [];
 		process.stdout.write(
 			[
-				`\nprofile: ${profile.name}; retainHistory: ${retainHistory}; rows: ${rowCount}; ops: ${opCount}; ${document.name}; ${location}; reduction: ${reduction}; eligibility: ${eligibility}; metadata: ${withMetadata ? "256-byte-note" : "none"}; driver: ${driver}; workload sequence: ${workloadSequence}; MSN: ${measurement.minimumSequenceNumber}`,
+				`\nprofile: ${profile.name}; retainHistory: ${retainHistory}; rows: ${rowCount}; ops: ${opCount}; ${document.name}; ${location}; reduction: ${reduction}; eligibility: ${eligibility}; metadata: ${reduction === "age" ? "timestamp" : withMetadata ? "256-byte-note" : "none"}; driver: ${driver}; workload sequence: ${workloadSequence}; MSN: ${measurement.minimumSequenceNumber}`,
 				"| Component | Before (bytes) | After (bytes) | Savings (bytes) |",
 				"| --- | ---: | ---: | ---: |",
 				...components.map(
@@ -70,8 +76,11 @@ export function reportCompactionMeasurements(
 				"Summary bytes include customer metadata; they do not measure retained client heap memory.",
 				`Retained commits: ${beforeCommits} -> ${afterCommits}`,
 				`Authored workload commits: ${opCount}; trimmed by retention before measurement: ${trimmedWorkloadCount}`,
-				`Retained workload commits: ${retainedWorkloadCount} -> ${remainingWorkload}; eligible commits: ${eligibleCount} -> ${remainingEligible}; ${selectedCount} selected, ${retainedWorkloadCount - eligibleCount} protected, ${pairCount} removed by compaction`,
-				"Initialization and acknowledgment commits are retained separately; single means one eligible-workload survivor, not one total retained commit.",
+				`Retained workload commits: ${retainedWorkloadCount} -> ${remainingWorkload}; eligible commits: ${eligibleCount} -> ${remainingEligible}; ${selectedCount} ${reduction === "age" ? "examined by age policy" : "selected"}, ${retainedWorkloadCount - eligibleCount} protected, ${pairCount} removed by compaction`,
+				reduction === "age"
+					? "Y counts retained workload commits; initialization and acknowledgment commits are additional and are not compacted."
+					: "Initialization and acknowledgment commits are retained separately; single means one eligible-workload survivor, not one total retained commit.",
+				...ageLines,
 				`Compaction: ${measurement.compactionMs.toFixed(3)} ms for ${pairCount} caller-selected pairs (includes eligibility checks, deferred trimming, composition and history updates; excludes pair selection, measurement, test assertions, serialization and service waits)\n`,
 			].join("\n"),
 		);
@@ -148,7 +157,37 @@ export function reportCompactionMeasurements(
 				value: eligibility === "fork-protected" ? retainedWorkloadCount - eligibleCount : 0,
 				units: "count",
 			},
-			{ name: `${location}.groupSize`, value: groupSize, units: "count" },
+			...(testCase.reduction === "age"
+				? [
+						{
+							name: `${prefix}savings.historyBytes`,
+							value: before.historyBytes - after.historyBytes,
+							units: "bytes",
+							type: ValueType.LargerIsBetter,
+						},
+						{
+							name: `${prefix}savings.historyPercent`,
+							value:
+								before.historyBytes === 0
+									? 0
+									: (100 * (before.historyBytes - after.historyBytes)) / before.historyBytes,
+							units: "%",
+							type: ValueType.LargerIsBetter,
+						},
+						...(measurement.ageTiers ?? []).flatMap((tier) => [
+							{
+								name: `${location}.age.${tier.tier}.beforeCommits`,
+								value: tier.beforeCommits,
+								units: "count",
+							},
+							{
+								name: `${location}.age.${tier.tier}.afterCommits`,
+								value: tier.afterCommits,
+								units: "count",
+							},
+						]),
+					]
+				: [{ name: `${location}.groupSize`, value: testCase.groupSize, units: "count" }]),
 		];
 	});
 	return [...data[0], ...data[1]];

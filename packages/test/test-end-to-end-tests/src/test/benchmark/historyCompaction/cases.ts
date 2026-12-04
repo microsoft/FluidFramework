@@ -6,21 +6,25 @@
 import { strict as assert } from "assert";
 
 import { createCompactionDocuments, type CompactionDocument } from "./documents.js";
+import { createAgeProfile, type AgeProfile } from "./agePolicy.js";
 
-export interface CompactionBenchmarkCase {
+interface CompactionCaseBase {
 	profile: {
 		name: string;
 		rowCount: number;
 		opCount: number;
-		groupedSize: number;
 	};
 	document: CompactionDocument;
 	eligibility: "partial" | "full" | "fork-protected";
-	reduction: "pair" | "grouped" | "single";
-	groupSize: number;
 	withMetadata: boolean;
 	retainHistory: true | number;
 }
+
+export type CompactionBenchmarkCase = CompactionCaseBase &
+	(
+		| { reduction: "pair" | "grouped" | "single"; groupSize: number }
+		| { reduction: "age"; age: AgeProfile }
+	);
 
 export const maxCompactionAcknowledgmentCount = 10;
 
@@ -89,4 +93,28 @@ export function createCompactionBenchmarkCases(
 						profile.opCount - eligiblePrefix + maxCompactionAcknowledgmentCount + 2)
 			);
 		});
+}
+
+/** Adds age-based cases without changing the count-based matrix or its overrides. */
+export function createAgeCompactionBenchmarkCases(
+	performanceMode: boolean,
+): CompactionBenchmarkCase[] {
+	return (performanceMode ? [100, 1000, 10_000] : [100]).flatMap((opCount) =>
+		(["uniform", "bursty"] as const).flatMap((distribution) => {
+			const age = createAgeProfile(opCount, distribution);
+			return createCompactionDocuments(10, opCount).flatMap((document) =>
+				(["full", "partial", "fork-protected"] as const).map(
+					(eligibility): CompactionBenchmarkCase => ({
+						profile: { name: `age-${distribution}`, rowCount: 10, opCount },
+						document,
+						eligibility,
+						reduction: "age",
+						age,
+						withMetadata: false,
+						retainHistory: true,
+					}),
+				),
+			);
+		}),
+	);
 }

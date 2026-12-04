@@ -16,6 +16,7 @@ import {
 import {
 	applyWorkload,
 	createCompactionBenchmarkCases,
+	createAgeCompactionBenchmarkCases,
 	getRetainedCommits,
 	prepareBenchmarkBaseline,
 	reportCompactionMeasurements,
@@ -31,22 +32,23 @@ describeCompat(
 	"SharedTree history compaction summary size",
 	"NoCompat",
 	(getTestObjectProvider) => {
-		const cases = createCompactionBenchmarkCases(
-			currentBenchmarkMode === BenchmarkMode.Performance,
-		);
+		const performanceMode = currentBenchmarkMode === BenchmarkMode.Performance;
+		const cases = [
+			...createCompactionBenchmarkCases(performanceMode),
+			...createAgeCompactionBenchmarkCases(performanceMode),
+		];
 		for (const testCase of cases) {
-			const {
-				profile,
-				document,
-				reduction,
-				eligibility,
-				groupSize,
-				withMetadata,
-				retainHistory,
-			} = testCase;
+			const { profile, document, reduction, eligibility, withMetadata, retainHistory } =
+				testCase;
 			const { rowCount, opCount } = profile;
+			const selection =
+				testCase.reduction === "age"
+					? `ageDistribution=${testCase.age.distribution}`
+					: `group=${testCase.groupSize}`;
+			const metadata =
+				testCase.reduction === "age" ? "timestamp" : withMetadata ? "256-byte-note" : "none";
 			benchmarkIt({
-				title: `profile=${profile.name} ${document.name} reduction=${reduction} eligibility=${eligibility} rows=${rowCount} ops=${opCount} group=${groupSize} retainHistory=${retainHistory} metadata=${withMetadata ? "256-byte-note" : "none"}`,
+				title: `profile=${profile.name} ${document.name} reduction=${reduction} eligibility=${eligibility} rows=${rowCount} ops=${opCount} ${selection} retainHistory=${retainHistory} metadata=${metadata}`,
 				run: async (): Promise<CollectedData> => {
 					const resources: BenchmarkResources = { containers: [], forks: [] };
 					try {
@@ -61,7 +63,7 @@ describeCompat(
 						const localTiming = await runCompactionBenchmark(
 							baseline.local.trees.compacted,
 							baseline.local.workloads.compacted,
-							groupSize,
+							testCase,
 							baseline.selectedCount,
 							baseline.local.sizes.compacted,
 						);
@@ -72,12 +74,12 @@ describeCompat(
 						const summarizerTiming = await runCompactionBenchmark(
 							baseline.summary.trees.compacted,
 							baseline.summary.workloads.compacted,
-							groupSize,
+							testCase,
 							baseline.selectedCount,
 							baseline.summary.sizes.compacted,
 						);
 						const timings = { local: localTiming, summarizer: summarizerTiming };
-						await verifyCompaction(scenario, baseline, timings, groupSize);
+						await verifyCompaction(scenario, baseline, timings, testCase);
 						const measurements = await verifyReloadsAndMeasure(scenario, baseline, timings);
 						verifyMeasurements(measurements);
 						const data = reportCompactionMeasurements(

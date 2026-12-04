@@ -13,6 +13,14 @@ import {
 	type SharedTreeSummarySizeStats,
 } from "@fluidframework/tree/internal/test";
 
+import {
+	ageTiers,
+	getAgeBucket,
+	groupCommitsByAge,
+	type AgeTierMeasurement,
+} from "./agePolicy.js";
+import type { CompactionBenchmarkCase } from "./cases.js";
+
 export type Commit = ReturnType<ISharedTree["kernel"]["getTrunkHead"]>;
 
 export interface CompactionSummarySize extends SharedTreeSummarySizeStats {
@@ -35,6 +43,7 @@ export interface CompactionTiming {
 	pairs: CompactionPairs<Commit["change"]>;
 	before: { size: CompactionSummarySize };
 	after: { summary: ISummaryTree; size: CompactionSummarySize };
+	ageTiers?: AgeTierMeasurement[];
 }
 
 export interface CompactionMeasurement {
@@ -48,6 +57,7 @@ export interface CompactionMeasurement {
 	compactionMs: number;
 	pairCount: number;
 	minimumSequenceNumber: number;
+	ageTiers?: AgeTierMeasurement[];
 }
 
 export function getRetainedCommits(tree: ISharedTree): Commit[] {
@@ -117,36 +127,84 @@ export function selectCompactionPairs<T>(
 	return pairs;
 }
 
+/**
+ * Reads the newest authored timestamp from a workload commit, including composed metadata.
+ * The benchmark preserves every authored metadata record rather than replacing it with a bucket label.
+ */
+export function getCommitTimestamp(commit: Commit): number {
+	const metadata = collectCustomMetadata([commit]);
+	assert(metadata.length > 0, "Age workloads must persist timestamps on every commit");
+	let newest = -Infinity;
+	for (const record of metadata) {
+		assert(record !== null && typeof record === "object" && "timestamp" in record);
+		assert(typeof record.timestamp === "number" && Number.isSafeInteger(record.timestamp));
+		newest = Math.max(newest, record.timestamp);
+	}
+	return newest;
+}
+
 /** Times only production compaction; snapshots and assertions are outside the timer. */
 export async function runCompactionBenchmark(
 	tree: ISharedTree,
 	workload: Commit[],
-	groupSize: number,
+	testCase: CompactionBenchmarkCase,
 	selectedCount: number,
 	beforeSize: CompactionSummarySize,
 ): Promise<CompactionTiming> {
 	const beforeCommits = getRetainedCommits(tree);
-	const unchangedState = workload.slice(selectedCount).map((commit) => ({
-		commit,
-		parent: commit.parent,
-		change: commit.change,
-		customMetadata: commit.customMetadata,
-	}));
-	const pairs = selectCompactionPairs(workload, groupSize, selectedCount);
+	const timestamps =
+		testCase.reduction === "age" ? workload.map(getCommitTimestamp) : undefined;
+	const pairs =
+		testCase.reduction === "age"
+			? groupCommitsByAge(timestamps ?? [], testCase.age.now, selectedCount).flatMap(
+					({ start, end }) =>
+						selectCompactionPairs(
+							workload.slice(start, end),
+							Math.max(2, end - start),
+							end - start,
+						),
+				)
+			: selectCompactionPairs(workload, testCase.groupSize, selectedCount);
+	const changedCommits = new Set(pairs.flatMap(([current, target]) => [current, target]));
+	const unchangedState = workload
+		.filter((commit) => !changedCommits.has(commit))
+		.map((commit) => ({
+			commit,
+			parent: commit.parent,
+			change: commit.change,
+			customMetadata: commit.customMetadata,
+		}));
 	const absorbed = new Set(pairs.map(([current]) => current.revision));
 	// Pair selection, measurement, and verification are outside the timed production call.
 	const startTime = performance.now();
 	const result = tree.kernel.compactHistory(pairs);
 	const compactionMs = performance.now() - startTime;
 	assert.equal(result, pairs.length, "Every benchmark-selected pair must be eligible");
+	const afterCommits = getRetainedCommits(tree);
 	assert.deepEqual(
-		getRetainedCommits(tree),
+		afterCommits,
 		beforeCommits.filter((commit) => !absorbed.has(commit.revision)),
 	);
 	for (const { commit, parent, change, customMetadata } of unchangedState) {
 		assert.equal(commit.parent, parent);
 		assert.equal(commit.change, change);
 		assert.equal(commit.customMetadata, customMetadata);
+	}
+	let tierMeasurements: AgeTierMeasurement[] | undefined;
+	if (testCase.reduction === "age") {
+		assert(timestamps !== undefined);
+		const workloadRevisions = new Set(workload.map((commit) => commit.revision));
+		const afterTimestamps = afterCommits
+			.filter((commit) => workloadRevisions.has(commit.revision))
+			.map(getCommitTimestamp);
+		const countTier = (values: readonly number[], tier: (typeof ageTiers)[number]): number =>
+			values.filter((timestamp) => getAgeBucket(timestamp, testCase.age.now).tier === tier)
+				.length;
+		tierMeasurements = ageTiers.map((tier) => ({
+			tier: tier.name,
+			beforeCommits: countTier(timestamps, tier),
+			afterCommits: countTier(afterTimestamps, tier),
+		}));
 	}
 	const afterSummary = await tree.summarize(true);
 	return {
@@ -157,6 +215,7 @@ export async function runCompactionBenchmark(
 			summary: afterSummary.summary,
 			size: measureSummary(afterSummary),
 		},
+		...(tierMeasurements === undefined ? {} : { ageTiers: tierMeasurements }),
 	};
 }
 
@@ -167,7 +226,7 @@ export function validateCompactionMeasurements(
 	for (const measurement of measurements) {
 		const { before, after } = measurement;
 		assert(before.totalBytes > 0);
-		assert(measurement.pairCount > 0, "Benchmark cases must compact at least one pair");
+		assert(measurement.pairCount >= 0);
 		assert(Number.isFinite(measurement.compactionMs) && measurement.compactionMs >= 0);
 		for (const name of Object.keys(before) as (keyof typeof before)[]) {
 			const beforeBytes = before[name];

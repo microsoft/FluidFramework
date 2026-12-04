@@ -152,7 +152,16 @@ export async function setupScenario(
 function editMetadata(
 	testCase: CompactionBenchmarkCase,
 	index: number,
-): { operation: string; editIndex: number; rowId: number; note: string } {
+):
+	| { timestamp: number }
+	| { operation: string; editIndex: number; rowId: number; note: string }
+	| undefined {
+	if (testCase.reduction === "age") {
+		return { timestamp: testCase.age.timestamps[index] };
+	}
+	if (!testCase.withMetadata) {
+		return undefined;
+	}
 	return {
 		operation: testCase.document.edits[index].operation,
 		editIndex: index,
@@ -166,7 +175,7 @@ export async function applyWorkload(
 	testCase: CompactionBenchmarkCase,
 ): Promise<{ prefixSequence: number; workloadSequence: number }> {
 	const { provider, container, trees, views, laggingContainer, initialCounts } = scenario;
-	const { document, eligibility, profile, withMetadata, retainHistory } = testCase;
+	const { document, eligibility, profile, retainHistory } = testCase;
 	const eligiblePrefix =
 		eligibility === "full" ? profile.opCount : Math.floor(profile.opCount / 2);
 	let prefixSequence = container.deltaManager.lastSequenceNumber;
@@ -181,6 +190,7 @@ export async function applyWorkload(
 			assert(laggingContainer.deltaManager.active, "The delayed client must be a writer");
 		}
 		const edit = document.edits[index];
+		const customMetadata = editMetadata(testCase, index);
 		for (const key of pairKeys) {
 			const view = views[key];
 			view.runTransaction(
@@ -199,7 +209,7 @@ export async function applyWorkload(
 							assert.fail("Unknown example edit");
 					}
 				},
-				withMetadata ? { customMetadata: editMetadata(testCase, index) } : undefined,
+				customMetadata === undefined ? undefined : { customMetadata },
 			);
 		}
 	}
@@ -338,11 +348,12 @@ export async function prepareBenchmarkBaseline(
 	const eligibleCount = Math.max(0, eligiblePrefix - trimmedWorkloadCount);
 	const selectedCount = reduction === "pair" ? Math.min(2, eligibleCount) : eligibleCount;
 	assert(selectedCount >= 2, "Benchmark cases must retain a compactable pair");
-	const expectedMetadata = withMetadata
-		? Array.from({ length: profile.opCount }, (_, index) =>
-				editMetadata(testCase, index),
-			).slice(trimmedWorkloadCount)
-		: [];
+	const expectedMetadata =
+		withMetadata || reduction === "age"
+			? Array.from({ length: profile.opCount }, (_, index) =>
+					editMetadata(testCase, index),
+				).slice(trimmedWorkloadCount)
+			: [];
 	if (eligibility === "fork-protected") {
 		for (const [tree, commits] of [
 			[trees.compacted, localWorkloads.compacted],

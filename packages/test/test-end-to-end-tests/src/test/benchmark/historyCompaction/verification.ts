@@ -15,6 +15,7 @@ import type { ITestFluidObject } from "@fluidframework/test-utils/internal";
 import { TreeBeta } from "@fluidframework/tree/internal";
 import type { ISharedTree } from "@fluidframework/tree/internal/test";
 
+import type { CompactionBenchmarkCase } from "./cases.js";
 import {
 	collectCustomMetadata,
 	getRetainedCommits,
@@ -40,13 +41,37 @@ export async function verifyCompaction(
 	scenario: Scenario,
 	baseline: BenchmarkBaseline,
 	timings: CompactionTimings,
-	groupSize: number,
+	testCase: CompactionBenchmarkCase,
 ): Promise<void> {
 	const { local, summary, expected, expectedMetadata, selectedCount } = baseline;
-	assert.equal(
-		timings.local.pairs.length,
-		selectedCount - Math.ceil(selectedCount / groupSize),
-	);
+	if (testCase.reduction !== "age") {
+		assert.equal(
+			timings.local.pairs.length,
+			selectedCount - Math.ceil(selectedCount / testCase.groupSize),
+		);
+		assert(timings.local.pairs.length > 0);
+	} else {
+		assert.equal(baseline.trimmedWorkloadCount, 0);
+		assert.equal(baseline.retainedWorkloadCount, testCase.profile.opCount);
+		assert.deepEqual(timings.local.ageTiers, timings.summarizer.ageTiers);
+		for (const timing of [timings.local, timings.summarizer]) {
+			assert(timing.ageTiers !== undefined);
+			const [recent] = timing.ageTiers;
+			assert.equal(
+				recent.afterCommits,
+				recent.beforeCommits,
+				"Keep every edit under one hour old",
+			);
+			assert.equal(
+				timing.ageTiers.reduce((sum, tier) => sum + tier.beforeCommits, 0),
+				baseline.retainedWorkloadCount,
+			);
+			assert.equal(
+				timing.ageTiers.reduce((sum, tier) => sum + tier.beforeCommits - tier.afterCommits, 0),
+				timing.pairs.length,
+			);
+		}
+	}
 	assert.equal(timings.summarizer.pairs.length, timings.local.pairs.length);
 	assert.equal(scenario.container.deltaManager.lastSequenceNumber, local.lastSequenceNumber);
 	assert.equal(
@@ -154,6 +179,7 @@ export async function verifyReloadsAndMeasure(
 			compactionMs: timings.local.compactionMs,
 			pairCount: timings.local.pairs.length,
 			minimumSequenceNumber: local.minimumSequenceNumber,
+			...(timings.local.ageTiers === undefined ? {} : { ageTiers: timings.local.ageTiers }),
 		},
 		{
 			location: "summarizer",
@@ -164,6 +190,9 @@ export async function verifyReloadsAndMeasure(
 			compactionMs: timings.summarizer.compactionMs,
 			pairCount: timings.summarizer.pairs.length,
 			minimumSequenceNumber: summary.minimumSequenceNumber,
+			...(timings.summarizer.ageTiers === undefined
+				? {}
+				: { ageTiers: timings.summarizer.ageTiers }),
 		},
 	];
 	for (const [index, timing] of [timings.local, timings.summarizer].entries()) {

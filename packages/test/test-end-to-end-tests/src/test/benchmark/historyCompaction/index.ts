@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-export { createCompactionBenchmarkCases } from "./cases.js";
+export { createCompactionBenchmarkCases, createAgeCompactionBenchmarkCases } from "./cases.js";
 export { getRetainedCommits, runCompactionBenchmark } from "./measurements.js";
 export { reportCompactionMeasurements } from "./reporting.js";
 export {
