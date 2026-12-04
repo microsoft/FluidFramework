@@ -31,15 +31,17 @@ import {
 	type TreeView,
 } from "@fluidframework/tree";
 import {
-	createIndependentTreeBeta,
 	eraseSchemaDetails,
-	SchemaFactoryAlpha,
 	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 	type ErasedNode,
 	type ErasedSchema,
 } from "@fluidframework/tree/alpha";
-import { createIndependentTreeView } from "@fluidframework/tree/beta";
+import {
+	createIndependentTreeBeta,
+	createIndependentTreeView,
+	SchemaFactoryBeta,
+} from "@fluidframework/tree/beta";
 
 // #region Library public API: these are the declarations consumers import
 
@@ -192,7 +194,7 @@ describe("Schema erasure library walkthrough", () => {
 
 // #region A later library release: same identifier and fields, an additional color representation
 
-const rgbFactory = new SchemaFactoryAlpha("com.example.editor");
+const rgbFactory = new SchemaFactoryBeta("com.example.editor");
 class RgbColor extends rgbFactory.object("RgbColor", {
 	r: rgbFactory.number,
 	g: rgbFactory.number,
@@ -285,7 +287,7 @@ const rgbEnabledConfiguration = new TreeViewConfigurationAlpha({
 	schema: RgbTextItem,
 	stagedUpgradePolicy: rgbUpgradePolicy,
 });
-const rgbDisabledConfiguration = new TreeViewConfigurationAlpha({ schema: RgbTextItem });
+const rgbDisabledConfiguration = new TreeViewConfiguration({ schema: RgbTextItem });
 
 describe("Encapsulated text schema rollout", () => {
 	for (const state of ["new", "existing"] as const) {
@@ -317,7 +319,7 @@ describe("Encapsulated text schema rollout", () => {
 	for (const state of ["original", "upgraded-string", "upgraded-rgb"] as const) {
 		it(`opens ${state} documents with the supported consumer contracts`, () => {
 			const consumers = [
-				["string-only", new TreeViewConfigurationAlpha({ schema: TextItem })],
+				["string-only", new TreeViewConfiguration({ schema: TextItem })],
 				["RGB disabled", rgbDisabledConfiguration],
 				["RGB enabled", rgbEnabledConfiguration],
 			] as const;

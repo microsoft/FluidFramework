@@ -57,7 +57,7 @@ Consumers can read text, replace it, obtain a CSS color, and set a string color.
 They create new items through `create`, not by constructing the stored object shape.
 `ErasedNode` retains the node identity needed for embedding, type checks, and change subscriptions:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":45,"end":66} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":47,"end":68} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -94,7 +94,7 @@ Implement that contract on a schema class the library does not export.
 The `text` getter reads the stored `content` field; editing methods update stored data.
 `getCssColor()` handles the absent-color case in one place:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":71,"end":100} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":73,"end":102} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -138,7 +138,7 @@ class TextItemImplementation
 Export that same runtime schema with an explicit public type.
 The exported value retains `create`, but its type does not expose the stored `content` or `color` fields or their constructor:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":105,"end":109} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":107,"end":111} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -163,7 +163,7 @@ Obtain existing nodes, including their domain methods, through the view or a par
 The application embeds the exported `TextItem` schema in its own root.
 Define that root once, then reuse it for each view:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":114,"end":122} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":116,"end":124} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -195,7 +195,7 @@ The following consumer function takes an already-obtained view and a `display` c
 Import `Tree` and the `TreeView` type from `@fluidframework/tree`; the application supplies its `Document` schema.
 The function obtains the existing item through `view.root.item`, displays its current state, and returns editing callbacks and cleanup while leaving the subscription active:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":123,"end":142} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":125,"end":144} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 

@@ -42,7 +42,7 @@ The library documents how the application can opt into the upgrade.
 
 The RGB-capable release retains the existing text and string-color operations and adds this member:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":208,"end":211} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":210,"end":213} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -74,7 +74,7 @@ In the [executable walkthrough](https://github.com/microsoft/FluidFramework/blob
 `RgbColor`, the stored fields, and the token remain private; the public policy selects that upgrade.
 Both the policy type and its factory are named `StagedSchemaUpgradePolicy` and come from `@fluidframework/tree/alpha`:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":266,"end":271} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":268,"end":273} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
@@ -92,7 +92,7 @@ export const rgbUpgradePolicy: StagedSchemaUpgradePolicy =
 The application imports `RgbTextItem` and `rgbUpgradePolicy` from the library.
 When its rollout is ready, it uses that policy in one shared configuration for both new and existing documents:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":274,"end":280} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":276,"end":282} */}
 {/* prettier-ignore-start */}
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
