@@ -337,27 +337,48 @@ describe("DetachedFieldIndex Codecs", () => {
 				idCompressor: testIdCompressor,
 			});
 
-			it(`preserves legacy wire order in version ${format.formatVersion}`, () => {
-				const index = makeDetachedFieldIndex();
-				const majorA = mintRevisionTag();
-				const majorB = mintRevisionTag();
-				index.createEntry(makeDetachedNodeId(majorA, 2), majorA);
-				index.createEntry(makeDetachedNodeId(majorB, 0), majorB);
-				index.createEntry(makeDetachedNodeId(majorA, 0), majorA);
-				assert.deepEqual(codec.encode(index.getSummaryData()), {
-					version: format.formatVersion,
-					data: [
-						[
-							testRevisionTagCodec.encode(majorA),
-							[
-								[2, 0],
-								[0, 2],
-							],
-						],
-						[testRevisionTagCodec.encode(majorB), 0, 1],
-					],
-					maxId: 2,
-				});
+			describe(`loads version ${format.formatVersion} independently of entry order`, () => {
+				const expected = new Map([
+					[makeDetachedNodeId(mintedTag, 2), 5],
+					[makeDetachedNodeId(mintedTag, 0), 1],
+					[makeDetachedNodeId("root", 3), 6],
+					[makeDetachedNodeId("root", 1), 4],
+				]);
+				for (const [name, reverseRevisions, reversePairs] of [
+					["original order", false, false],
+					["reversed revision entries", true, false],
+					["reversed minor/root pairs", false, true],
+					["both reversed", true, true],
+				] as const) {
+					it(name, () => {
+						const revisionPairs = [
+							[2, 5],
+							[0, 1],
+						];
+						const rootPairs = [
+							[3, 6],
+							[1, 4],
+						];
+						if (reversePairs) {
+							revisionPairs.reverse();
+							rootPairs.reverse();
+						}
+						const data = [
+							[finalizedTag, revisionPairs],
+							["root", rootPairs],
+						];
+						if (reverseRevisions) {
+							data.reverse();
+						}
+						const index = makeDetachedFieldIndex();
+						index.loadData(codec.decode({ version: format.formatVersion, data, maxId: 7 }));
+						assert.deepEqual(
+							new Map([...index.entries()].map(({ id, root }) => [id, root])),
+							expected,
+						);
+						assert.equal(index.getSummaryData().maxId, 7);
+					});
+				}
 			});
 
 			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
