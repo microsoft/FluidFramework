@@ -320,30 +320,34 @@ function takeReusablePrefix(
 }
 
 export class ComposeQueue {
-	private readonly baseMarks: MarkQueue;
-	private readonly newMarks: MarkQueue;
-	private readonly baseMarksCellSources: ReadonlySet<RevisionTag | undefined>;
-	private readonly newMarksCellSources: ReadonlySet<RevisionTag | undefined>;
+	readonly #baseMarks: MarkQueue;
+	readonly #newMarks: MarkQueue;
+	readonly #baseMarksCellSources: ReadonlySet<RevisionTag | undefined>;
+	readonly #newMarksCellSources: ReadonlySet<RevisionTag | undefined>;
+	readonly #moveEffects: ComposeNodeManager;
+	readonly #revisionMetadata: RevisionMetadataSource;
 
 	public constructor(
 		baseMarks: Changeset,
 		newMarks: Changeset,
-		private readonly moveEffects: ComposeNodeManager,
-		private readonly revisionMetadata: RevisionMetadataSource,
+		moveEffects: ComposeNodeManager,
+		revisionMetadata: RevisionMetadataSource,
 	) {
+		this.#moveEffects = moveEffects;
+		this.#revisionMetadata = revisionMetadata;
 		const queryFunc: NodeRangeQueryFunc = (mark) =>
 			isDetach(mark) || isPin(mark)
 				? moveEffects.getNewChangesForBaseDetach(getMovedNodeId(mark), mark.count).length
 				: mark.count;
 
-		this.baseMarks = new MarkQueue(baseMarks, queryFunc);
-		this.newMarks = new MarkQueue(newMarks, (mark) => mark.count);
-		this.baseMarksCellSources = cellSourcesFromMarks(baseMarks, getOutputCellId);
-		this.newMarksCellSources = cellSourcesFromMarks(newMarks, getInputCellId);
+		this.#baseMarks = new MarkQueue(baseMarks, queryFunc);
+		this.#newMarks = new MarkQueue(newMarks, (mark) => mark.count);
+		this.#baseMarksCellSources = cellSourcesFromMarks(baseMarks, getOutputCellId);
+		this.#newMarksCellSources = cellSourcesFromMarks(newMarks, getInputCellId);
 	}
 
 	public isEmpty(): boolean {
-		return this.baseMarks.isEmpty() && this.newMarks.isEmpty();
+		return this.#baseMarks.isEmpty() && this.#newMarks.isEmpty();
 	}
 
 	/**
@@ -355,15 +359,15 @@ export class ComposeQueue {
 	 * The array-backed implementation still visits each mark, so it does not improve the asymptotic cost of compose.
 	 */
 	public tryTakeReusablePrefix(): readonly Mark[] | undefined {
-		const baseMark = this.baseMarks.peek();
-		const newMark = this.newMarks.peek();
+		const baseMark = this.#baseMarks.peek();
+		const newMark = this.#newMarks.peek();
 		// take a span of reusable marks from the peek of baseMarks queue.
 		// we do it if the new mark is undefined (no new marks to compose with the base mark)
 		// or the new mark is a plain skip
 		if (baseMark !== undefined && (newMark === undefined || isPlainSkip(newMark))) {
 			return takeReusablePrefix(
-				this.baseMarks,
-				this.newMarks,
+				this.#baseMarks,
+				this.#newMarks,
 				newMark,
 				(mark) =>
 					mark.changes === undefined &&
@@ -375,8 +379,8 @@ export class ComposeQueue {
 		// take a span of reusable marks from the peek of newMarks queue.
 		if (newMark !== undefined && (baseMark === undefined || isPlainSkip(baseMark))) {
 			return takeReusablePrefix(
-				this.newMarks,
-				this.baseMarks,
+				this.#newMarks,
+				this.#baseMarks,
 				baseMark,
 				(mark) =>
 					mark.changes === undefined && (baseMark === undefined || !areInputCellsEmpty(mark)),
@@ -386,14 +390,14 @@ export class ComposeQueue {
 	}
 
 	public pop(): ComposeMarks {
-		const baseMark = this.baseMarks.peek();
-		const newMark = this.newMarks.peek();
+		const baseMark = this.#baseMarks.peek();
+		const newMark = this.#newMarks.peek();
 		if (baseMark === undefined && newMark === undefined) {
 			fail(0xdc9 /* Should not pop when queue is empty */);
 		} else if (baseMark === undefined) {
-			return this.dequeueNew();
+			return this.#dequeueNew();
 		} else if (newMark === undefined) {
-			return this.dequeueBase();
+			return this.#dequeueBase();
 		} else if (areOutputCellsEmpty(baseMark) && areInputCellsEmpty(newMark)) {
 			const baseCellId: ChangeAtomId =
 				getOutputCellId(baseMark) ?? fail(0xb29 /* Expected defined output ID */);
@@ -407,7 +411,7 @@ export class ComposeQueue {
 					isNewAttach(newMark),
 					0x695 /* TODO: Assign revision tags to each change in a transaction */,
 				);
-				return this.dequeueNew();
+				return this.#dequeueNew();
 			}
 
 			const newCellId = getInputCellId(newMark);
@@ -415,42 +419,42 @@ export class ComposeQueue {
 			const comparison = compareCellPositionsUsingTombstones(
 				baseCellId,
 				newCellId,
-				this.baseMarksCellSources,
-				this.newMarksCellSources,
-				this.revisionMetadata,
+				this.#baseMarksCellSources,
+				this.#newMarksCellSources,
+				this.#revisionMetadata,
 			);
 			switch (comparison) {
 				case CellOrder.SameCell: {
-					return this.dequeueBoth();
+					return this.#dequeueBoth();
 				}
 				case CellOrder.OldThenNew: {
-					return this.dequeueBase();
+					return this.#dequeueBase();
 				}
 				case CellOrder.NewThenOld: {
-					return this.dequeueNew();
+					return this.#dequeueNew();
 				}
 				default: {
 					unreachableCase(comparison);
 				}
 			}
 		} else if (areOutputCellsEmpty(baseMark)) {
-			return this.dequeueBase();
+			return this.#dequeueBase();
 		} else if (areInputCellsEmpty(newMark)) {
-			return this.dequeueNew();
+			return this.#dequeueNew();
 		} else {
-			return this.dequeueBoth();
+			return this.#dequeueBoth();
 		}
 	}
 
-	private dequeueBase(length: number = Number.POSITIVE_INFINITY): ComposeMarks {
-		const baseMark = this.baseMarks.dequeueUpTo(length);
-		const movedChanges = getMovedChangesFromMark(this.moveEffects, baseMark);
+	#dequeueBase(length: number = Number.POSITIVE_INFINITY): ComposeMarks {
+		const baseMark = this.#baseMarks.dequeueUpTo(length);
+		const movedChanges = getMovedChangesFromMark(this.#moveEffects, baseMark);
 		const newMark = createNoopMark(baseMark.count, movedChanges, getOutputCellId(baseMark));
 		return { baseMark, newMark };
 	}
 
-	private dequeueNew(length: number = Number.POSITIVE_INFINITY): ComposeMarks {
-		const newMark = this.newMarks.dequeueUpTo(length);
+	#dequeueNew(length: number = Number.POSITIVE_INFINITY): ComposeMarks {
+		const newMark = this.#newMarks.dequeueUpTo(length);
 		const baseMark = createNoopMark(newMark.count, undefined, getInputCellId(newMark));
 
 		return {
@@ -459,11 +463,11 @@ export class ComposeQueue {
 		};
 	}
 
-	private dequeueBoth(): ComposeMarks {
-		const length = this.peekMinLength();
-		const baseMark = this.baseMarks.dequeueUpTo(length);
-		let newMark = this.newMarks.dequeueUpTo(length);
-		const movedChanges = getMovedChangesFromMark(this.moveEffects, baseMark);
+	#dequeueBoth(): ComposeMarks {
+		const length = this.#peekMinLength();
+		const baseMark = this.#baseMarks.dequeueUpTo(length);
+		let newMark = this.#newMarks.dequeueUpTo(length);
+		const movedChanges = getMovedChangesFromMark(this.#moveEffects, baseMark);
 
 		if (movedChanges !== undefined) {
 			assert(newMark.changes === undefined, 0x8da /* Unexpected node changeset collision */);
@@ -476,9 +480,9 @@ export class ComposeQueue {
 		};
 	}
 
-	private peekMinLength(): number {
-		const baseMark = this.baseMarks.peek();
-		const newMark = this.newMarks.peek();
+	#peekMinLength(): number {
+		const baseMark = this.#baseMarks.peek();
+		const newMark = this.#newMarks.peek();
 		assert(
 			baseMark !== undefined && newMark !== undefined,
 			0x8db /* Cannot peek length unless both mark queues are non-empty */,

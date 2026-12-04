@@ -168,11 +168,11 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	/** Local position: 0 is the synthetic root field, 1 is the chunk's node, and 2 is a field owned by that node. */
-	private depth = 0;
+	#depth = 0;
 	/** Field enumeration snapshot, or the single key selected by {@link BasicChunkLocalCursor.enterField}; empty outside the node's fields. */
-	private keys: readonly FieldKey[] = [];
-	/** Index of the selected field in {@link BasicChunkLocalCursor.keys}, valid only at depth 2. */
-	private keyIndex = 0;
+	#keys: readonly FieldKey[] = [];
+	/** Index of the selected field in `#keys`, valid only at depth 2. */
+	#keyIndex = 0;
 	#fieldEditor: ChunkSequenceEditor | undefined;
 	readonly #scope: ChunkEditScope | undefined;
 
@@ -197,29 +197,29 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	 * @param chunk - Borrowed storage to navigate. The caller must keep it alive while using the cursor.
 	 */
 	public reset(chunk: BasicChunk): void {
-		assert(this.depth === 0, 0xde3 /* Only an exited adapter can be reused */);
+		assert(this.#depth === 0, 0xde3 /* Only an exited adapter can be reused */);
 		this.chunk = chunk;
 	}
 	public get mode(): CursorLocationType {
-		return this.depth === 1 ? CursorLocationType.Nodes : CursorLocationType.Fields;
+		return this.#depth === 1 ? CursorLocationType.Nodes : CursorLocationType.Fields;
 	}
 	public atChunkRoot(): boolean {
-		return this.depth < 2;
+		return this.#depth < 2;
 	}
 	public get [cursorChunk](): BasicChunk {
-		assert(this.depth === 1, 0xde4 /* Expected a node */);
+		assert(this.#depth === 1, 0xde4 /* Expected a node */);
 		return this.chunk;
 	}
 	public get value(): Value {
-		assert(this.depth === 1, 0xde5 /* Expected a node */);
+		assert(this.#depth === 1, 0xde5 /* Expected a node */);
 		return this.chunk.value;
 	}
 	public get type(): TreeType {
-		assert(this.depth === 1, 0xde6 /* Expected a node */);
+		assert(this.#depth === 1, 0xde6 /* Expected a node */);
 		return this.chunk.type;
 	}
 	public get fieldIndex(): number {
-		assert(this.depth === 1, 0xde7 /* Expected a node */);
+		assert(this.#depth === 1, 0xde7 /* Expected a node */);
 		return 0;
 	}
 	public get chunkStart(): number {
@@ -229,7 +229,7 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 
 	public getFieldKey(): FieldKey {
 		assert(this.mode === CursorLocationType.Fields, 0xde8 /* Expected a field */);
-		return this.depth === 0 ? dummyRoot : (this.keys[this.keyIndex] ?? oob());
+		return this.#depth === 0 ? dummyRoot : (this.#keys[this.#keyIndex] ?? oob());
 	}
 
 	public getFieldChunks(): readonly TreeChunk[] | undefined {
@@ -237,14 +237,14 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 		if (this.#scope !== undefined) {
 			return this.getFieldEditor()?.chunks;
 		}
-		return this.depth === 0 ? undefined : (this.chunk.fields.get(this.getFieldKey()) ?? []);
+		return this.#depth === 0 ? undefined : (this.chunk.fields.get(this.getFieldKey()) ?? []);
 	}
 
 	public getFieldEditor(): ChunkSequenceEditor | undefined {
 		assert(this.#scope !== undefined, "Edit scope required");
 		this.#scope.assertFor(this.chunk);
 		assert(this.mode === CursorLocationType.Fields, "Expected a field");
-		if (this.depth === 0) {
+		if (this.#depth === 0) {
 			return undefined;
 		}
 		this.#fieldEditor ??= this.chunk.acquireField(this.#scope, this.getFieldKey());
@@ -262,16 +262,16 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	public getFieldLength(): number {
-		return this.depth === 0 ? 1 : getFieldLength(this.getFieldChunks() ?? oob());
+		return this.#depth === 0 ? 1 : getFieldLength(this.getFieldChunks() ?? oob());
 	}
 
 	public enterNode(index: number): void {
-		assert(this.depth === 0 && index === 0, 0xdea /* Only the root node is stored inline */);
-		this.depth = 1;
+		assert(this.#depth === 0 && index === 0, 0xdea /* Only the root node is stored inline */);
+		this.#depth = 1;
 	}
 
 	public seekNodes(offset: number): boolean {
-		assert(this.depth === 1, 0xdeb /* Expected a node */);
+		assert(this.#depth === 1, 0xdeb /* Expected a node */);
 		if (offset === 0) {
 			return true;
 		}
@@ -280,35 +280,35 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	public exitNode(): void {
-		assert(this.depth === 1, 0xdec /* Expected a node */);
-		this.depth = 0;
+		assert(this.#depth === 1, 0xdec /* Expected a node */);
+		this.#depth = 0;
 	}
 
 	public enterField(key: FieldKey): void {
-		assert(this.depth === 1, 0xded /* Expected a node */);
+		assert(this.#depth === 1, 0xded /* Expected a node */);
 		// A one-key array uses the same state as field enumeration, trading an allocation on explicit entry
 		// for a single representation shared by enterField, firstField, and nextField.
-		this.keys = [key];
-		this.keyIndex = 0;
-		this.depth = 2;
+		this.#keys = [key];
+		this.#keyIndex = 0;
+		this.#depth = 2;
 	}
 
 	public firstField(): boolean {
-		assert(this.depth === 1, 0xdee /* Expected a node */);
+		assert(this.#depth === 1, 0xdee /* Expected a node */);
 		if (this.chunk.fields.size === 0) {
 			return false;
 		}
 		// TODO: Avoid this key copy if field enumeration and independently forked positions can be preserved.
-		this.keys = [...this.chunk.fields.keys()];
-		this.keyIndex = 0;
-		this.depth = 2;
+		this.#keys = [...this.chunk.fields.keys()];
+		this.#keyIndex = 0;
+		this.#depth = 2;
 		return true;
 	}
 
 	public nextField(): boolean {
-		assert(this.depth === 2, 0xdef /* Expected an owned field */);
+		assert(this.#depth === 2, 0xdef /* Expected an owned field */);
 		this.#releaseField();
-		if (++this.keyIndex < this.keys.length) {
+		if (++this.#keyIndex < this.#keys.length) {
 			return true;
 		}
 		this.exitField();
@@ -316,15 +316,15 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	}
 
 	public exitField(): void {
-		assert(this.depth === 2, 0xdf0 /* Expected an owned field */);
+		assert(this.#depth === 2, 0xdf0 /* Expected an owned field */);
 		this.#releaseField();
-		this.depth = 1;
-		this.keys = [];
-		this.keyIndex = 0;
+		this.#depth = 1;
+		this.#keys = [];
+		this.#keyIndex = 0;
 	}
 
 	public getPath(prefix?: PathRootPrefix): UpPath {
-		assert(this.depth === 1, 0xdf1 /* Expected a node */);
+		assert(this.#depth === 1, 0xdf1 /* Expected a node */);
 		return (
 			prefixPath(prefix, { parent: undefined, parentField: dummyRoot, parentIndex: 0 }) ??
 			fail(0xdf2 /* Expected a node path */)
@@ -336,7 +336,7 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 		return prefixFieldPath(prefix, {
 			field: this.getFieldKey(),
 			parent:
-				this.depth === 0
+				this.#depth === 0
 					? undefined
 					: { parent: undefined, parentField: dummyRoot, parentIndex: 0 },
 		});
@@ -345,10 +345,10 @@ export class BasicChunkLocalCursor implements ChunkInlineCursor, ChunkEditCursor
 	public fork(): BasicChunkLocalCursor {
 		assert(this.#scope === undefined, "Cannot fork editing cursor");
 		const cursor = new BasicChunkLocalCursor(this.chunk);
-		cursor.depth = this.depth;
+		cursor.#depth = this.#depth;
 		// Navigation replaces key arrays rather than modifying them, so forks can share the enumeration snapshot.
-		cursor.keys = this.keys;
-		cursor.keyIndex = this.keyIndex;
+		cursor.#keys = this.#keys;
+		cursor.#keyIndex = this.#keyIndex;
 		return cursor;
 	}
 }
