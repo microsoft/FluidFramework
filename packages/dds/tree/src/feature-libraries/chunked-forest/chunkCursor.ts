@@ -160,7 +160,13 @@ export interface ChunkNavigationHooks {
 	cursorForChunk(chunk: TreeChunk): ChunkLocalCursor;
 	/** Releases editing scopes when a chunk is exited or navigation is freed. */
 	releaseChunk?(cursor: ChunkLocalCursor): void;
-	/** Repairs a restored field after its child scope closes; may change its chunk boundaries. */
+/**
+ * Repairs a restored field after its child scope closes; may change its chunk boundaries.
+ * @remarks
+ * Called after releasing the child and resuming the parent cursor.
+ * Must preserve the field's nodes and their order, updating the existing chunk array in place.
+ * Regrouping may invalidate saved chunk slots, but must not change node indices within the field.
+ */
 	restoreField?(cursor: ChunkLocalCursor): void;
 }
 
