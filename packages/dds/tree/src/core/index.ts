@@ -90,7 +90,7 @@ export {
 	DetachedFieldIndex,
 	expandDetachedFieldRanges,
 	type DetachedFieldSummaryData,
-	type DetachedFieldSummaryEntry,
+	type DetachedFieldSummaryField,
 	type DetachedFieldRange,
 	type DetachedNodeLocation,
 	type DetachedNodeRange,

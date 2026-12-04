@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import type { Brand, ReadonlyNestedMap } from "../../util/index.js";
+import type { Brand } from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
 
 import type * as Delta from "./delta.js";
@@ -14,23 +14,21 @@ export type Minor = number;
 
 export interface DetachedFieldSummaryData {
 	/**
-	 * Entries for each forest field must cover its nodes in node-index order, without gaps or overlaps.
-	 * Order between fields is unspecified.
+	 * Each forest field appears once. Field order is unspecified.
 	 */
-	readonly data: ReadonlyNestedMap<Major, Minor, DetachedFieldSummaryEntry>;
+	readonly fields: readonly DetachedFieldSummaryField[];
 	readonly maxId: ForestRootId;
 }
 
 /**
- * A summary record keyed by its starting detached node ID.
- * Omitted range metadata denotes a legacy singleton forest field.
- * Latest relevant revisions are not persisted by the codecs.
+ * A forest field described by nonempty detached node ID ranges in node-index order.
+ * The ranges cover the whole field; node indices are the sums of preceding range counts.
+ * Lifetime information is not persisted.
  */
-export type DetachedFieldSummaryEntry = DetachedField &
-	(
-		| { readonly index?: never; readonly count?: never }
-		| { readonly index: NodeIndex; readonly count: number }
-	);
+export interface DetachedFieldSummaryField {
+	readonly root: ForestRootId;
+	readonly ranges: readonly DetachedNodeRange[];
+}
 
 /**
  * ID used to create a detached field key for a removed subtree.

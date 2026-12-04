@@ -6,13 +6,10 @@
 import { assert } from "@fluidframework/core-utils/internal";
 import {
 	type IdAllocator,
-	type NestedMap,
 	type RangeQueryResult,
 	RangeMap,
 	brand,
-	getOrCreate,
 	idAllocatorFromMaxId,
-	setInNestedMap,
 } from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
 import type { FieldKey } from "../schema-stored/index.js";
@@ -23,12 +20,10 @@ import type {
 	DetachedField,
 	DetachedFieldRange,
 	DetachedFieldSummaryData,
-	DetachedFieldSummaryEntry,
+	DetachedFieldSummaryField,
 	DetachedNodeLocation,
 	DetachedNodeRange,
 	ForestRootId,
-	Major,
-	Minor,
 } from "./detachedFieldIndexTypes.js";
 import { makeDetachedNodeId, offsetDetachId, subtractDetachedNodeId } from "./deltaUtil.js";
 import type { Range } from "./pathTree.js";
@@ -535,41 +530,23 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Returns compact summary records without persisting lifetime boundaries.
-	 * Singleton fields retain the legacy summary representation.
-	 * Field order is unspecified; entries for each field are in node-index order.
+	 * Field order is unspecified; ranges within each field are in node-index order.
 	 */
 	public getSummaryData(): DetachedFieldSummaryData {
-		const data: NestedMap<Major, Minor, DetachedFieldSummaryEntry> = new Map();
+		const fields: DetachedFieldSummaryField[] = [];
 		for (const [root, records] of this.fieldToRanges) {
-			const first = records[0];
-			assert(first !== undefined, "Detached field must not be empty");
-			if (records.length === 1 && first.count === 1) {
-				const { id, latestRelevantRevision } = first;
-				setInNestedMap(
-					data,
-					id.major,
-					id.minor,
-					latestRelevantRevision === undefined ? { root } : { root, latestRelevantRevision },
-				);
-			} else {
-				const last = records[records.length - 1];
-				assert(last !== undefined, "Detached field must not be empty");
-				let index = 0;
-				for (const range of this.getFieldRanges(root, {
+			const last = records[records.length - 1];
+			assert(last !== undefined, "Detached field must not be empty");
+			fields.push({
+				root,
+				ranges: this.getFieldRanges(root, {
 					start: 0,
 					end: last.index + last.count,
-				})) {
-					setInNestedMap(data, range.id.major, range.id.minor, {
-						root,
-						index,
-						count: range.count,
-					});
-					index += range.count;
-				}
-			}
+				}),
+			});
 		}
 		return {
-			data,
+			fields,
 			maxId: this.rootIdAllocator.getMaxId(),
 		};
 	}
@@ -580,24 +557,24 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Summary data must come from a codec or {@link getSummaryData}.
 	 */
 	public loadData(detachedFieldIndex: DetachedFieldSummaryData): void {
-		const fields = new Map<ForestRootId, DetachedFieldRange[]>();
-		for (const [major, entries] of detachedFieldIndex.data) {
-			for (const [minor, { root, index = 0, count = 1 }] of entries) {
-				getOrCreate(fields, root, () => []).push({
-					id: makeDetachedNodeId(major, minor),
-					root,
-					index,
-					count,
-				});
-			}
-		}
 		this.rootIdAllocator = idAllocatorFromMaxId(
 			detachedFieldIndex.maxId,
 		) as IdAllocator<ForestRootId>;
 
 		this.purge();
 		this.isFullyLoaded = false;
-		for (const [root, records] of fields) {
+		for (const { root, ranges } of detachedFieldIndex.fields) {
+			const records: DetachedFieldRange[] = [];
+			let index = 0;
+			for (const { id, count } of ranges) {
+				records.push({
+					id: makeDetachedNodeId(id.major, id.minor),
+					root,
+					index,
+					count,
+				});
+				index += count;
+			}
 			this.replaceField(root, records);
 		}
 	}
