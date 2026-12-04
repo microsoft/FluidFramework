@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert/strict";
 import { describe, it } from "mocha";
 import type { BuildPackage } from "../fluidBuild/buildGraph.js";
 import { normalizeTsBuildInfo, TscTask } from "../fluidBuild/tasks/leaf/tscTask.js";
+import { TaskFactory } from "../fluidBuild/tasks/taskFactory.js";
 
 describe("TscTask", () => {
 	it("rejects build mode during task creation, before cache checks or execution", () => {
@@ -34,6 +35,36 @@ describe("TscTask", () => {
 					"compile",
 				),
 		);
+	});
+
+	it("rejects build mode through task-handler lookup despite command whitespace", () => {
+		const packageNode = {
+			pkg: {
+				name: "test-tsc",
+				nameColored: "test-tsc",
+				directory: process.cwd(),
+				packageJson: { scripts: {} },
+			},
+			context: { taskStats: { leafTotalCount: 0 } },
+		};
+		const node = packageNode as BuildPackage;
+		for (const command of [
+			"tsc\t--build",
+			" tsc --build",
+			"\t tsc \t-b ",
+			"fluid-tsc\tmodule\t--build",
+			" fluid-tsc commonjs -b",
+		]) {
+			assert.throws(
+				() => TaskFactory.Create(node, command, node.context, [], "compile"),
+				/TypeScript build mode.*not supported.*--project/,
+				JSON.stringify(command),
+			);
+		}
+		const command = " \ttsc\t--project tsconfig.json --incremental ";
+		const task = TaskFactory.Create(node, command, node.context, [], "compile");
+		assert.ok(task instanceof TscTask);
+		assert.equal(task.command, command);
 	});
 });
 
