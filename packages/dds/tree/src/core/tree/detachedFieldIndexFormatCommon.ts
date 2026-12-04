@@ -17,8 +17,8 @@ export const DetachedFieldIndexFormatVersion = strictEnum("DetachedFieldIndexFor
 	v1: 1,
 	v2: 2,
 	/**
-	 * Experimental ranges of detached node IDs within forest fields.
-	 * Not registered with the production codec builder.
+	 * Experimental: this codec supports encoding ranges of detached node IDs as runs.
+	 * Not yet registered with the production codec builder.
 	 */
 	vRangeExperimental: "vRangeExperimental",
 });

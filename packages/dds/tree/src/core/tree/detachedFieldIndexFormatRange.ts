@@ -14,19 +14,44 @@ import { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommo
 import { StableOrFinalRevisionTag } from "./detachedFieldIndexFormatV2.js";
 import type { ForestRootId } from "./detachedFieldIndexTypes.js";
 
+const forestFieldId = brandedIntegerType<ForestRootId>({
+	minimum: -1,
+	maximum: Number.MAX_SAFE_INTEGER,
+});
+
+const nonnegativeInteger = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+const positiveInteger = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+
 /**
- * Starting detached node ID, forest field ID, starting node index, and node count.
- * The containing tuple supplies the revision for the detached node IDs.
+ * An encoded association that a range of detached node IDs maps to a (same-length) range of nodes in a forest field.
+ *
+ * Index 0: starting detached minor ID
+ * Index 1: forest field ID
+ * Index 2: starting node index within that field
+ * Index 3: node count
+ *
+ * The containing tuple supplies the revision (i.e. major ID) for the detached node IDs.
  */
 const FieldRange = Type.Tuple([
-	Type.Integer({ minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER }),
-	brandedIntegerType<ForestRootId>({ minimum: -1, maximum: Number.MAX_SAFE_INTEGER }),
-	Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-	Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+	Type.Integer(),
+	forestFieldId,
+	nonnegativeInteger,
+	positiveInteger,
 ]);
 
 /**
- * Compact detached field ranges. Lifetimes are assigned by the checkout after loading.
+ * Represents all field ranges that a single revision affects.
+ *
+ * Index 0: the revision tag for the detached node IDs
+ * Index 1: the array of field ranges that were changed, encoded as an array of {@link FieldRange}s.
+ */
+const SingleRevisionAffectedRanges = Type.Tuple([
+	Type.Unsafe<EncodedRevisionTag | StableId>(StableOrFinalRevisionTag),
+	Type.Array(FieldRange),
+]);
+
+/**
+ * Compact detached field ranges.
  * Each field belongs to one revision and its records cover consecutive node indices starting at zero.
  * Records for a field occur in node-index order; fields can occur in any order.
  */
@@ -34,15 +59,9 @@ export const FormatRange = Type.Object(
 	{
 		version: Type.Literal(DetachedFieldIndexFormatVersion.vRangeExperimental),
 		data: Type.Array(
-			Type.Tuple([
-				Type.Unsafe<EncodedRevisionTag | StableId>(StableOrFinalRevisionTag),
-				Type.Array(FieldRange),
-			]),
+			SingleRevisionAffectedRanges,
 		),
-		maxId: brandedIntegerType<ForestRootId>({
-			minimum: -1,
-			maximum: Number.MAX_SAFE_INTEGER,
-		}),
+		maxId: forestFieldId,
 	},
 	{ additionalProperties: false },
 );
