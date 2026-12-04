@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import { type ChangeAtomId, type RevisionTag, makeAnonChange } from "../../../core/index.js";
 import type { NodeId, SequenceField as SF } from "../../../feature-libraries/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
-import { rebaseRevisionMetadataFromInfo } from "../../../feature-libraries/modular-schema/modularChangeFamily.js";
+import { rebaseRevisionMetadataFromInfo } from "../../../feature-libraries/modular-schema/rebase.js";
 import type {
 	Changeset,
 	// eslint-disable-next-line import-x/no-internal-modules
