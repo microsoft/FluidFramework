@@ -5,6 +5,8 @@
 
 import * as base64js from "base64-js";
 
+import { assert } from "@fluidframework/core-utils/internal";
+
 import type {
 	IsoBufferConstructor,
 	IsoBufferEncoding,
@@ -63,7 +65,7 @@ export function Uint8ArrayToString(arr: Uint8Array, encoding?: IsoBufferEncoding
  * @internal
  */
 export const stringToBuffer = (input: string, encoding: IsoBufferEncoding): ArrayBuffer =>
-	IsoBuffer.from(input, encoding).buffer;
+	stringToUint8Array(input, encoding).buffer;
 
 /**
  * Convert binary blob to string format
@@ -71,43 +73,36 @@ export const stringToBuffer = (input: string, encoding: IsoBufferEncoding): Arra
  * @param blob - the binary blob
  * @param encoding - output string's encoding
  * @returns the blob in string format
+ * @throws If `blob` is neither a `Uint8Array` nor an `ArrayBufferLike`.
  *
  * @internal
  */
 export const bufferToString = (
 	blob: ArrayBufferLike | Uint8Array,
 	encoding: IsoBufferEncoding,
-): string =>
-	Uint8ArrayToString(blob instanceof Uint8Array ? blob : IsoBuffer.from(blob), encoding);
+): string => {
+	if (blob instanceof Uint8Array) {
+		return Uint8ArrayToString(blob, encoding);
+	}
+	assertArrayBufferLike(blob);
+	return Uint8ArrayToString(new Uint8Array(blob), encoding);
+};
 
 /**
- * Determines if an object is an array buffer.
- *
- * @remarks Will detect and reject TypedArrays, like Uint8Array.
- * Reason - they can be viewport into Array, they can be accepted, but caller has to deal with
- * math properly (i.e. Take into account byteOffset at minimum).
- * For example, construction of new TypedArray can be in the form of new TypedArray(typedArray) or
- * new TypedArray(buffer, byteOffset, length), but passing TypedArray will result in fist path (and
- * ignoring byteOffice, length).
- *
- * @param obj - The object to determine if it is `ArrayBufferLike`.
- *
- * @privateRemarks
- * This function preserves runtime functionality as it has been in the past.
- * Typing has been adjusted to reflect the only use that remains and (assuming
- * is called as expected) will always return true as the input is already
- * expected to be `ArrayBufferLike`.
+ * Checks that an input narrowed to `ArrayBufferLike` is buffer-like at runtime.
+ * Callers handle typed array views separately to respect their offset and length.
  */
-function isArrayBufferLike(obj: ArrayBufferLike): obj is ArrayBufferLike {
+function assertArrayBufferLike(obj: ArrayBufferLike): void {
 	const maybe = obj as (Partial<ArrayBufferLike> & Partial<Uint8Array>) | undefined;
-	return (
+	assert(
 		obj instanceof ArrayBuffer ||
-		(typeof maybe === "object" &&
-			maybe !== null &&
-			typeof maybe.byteLength === "number" &&
-			typeof maybe.slice === "function" &&
-			maybe.byteOffset === undefined &&
-			maybe.buffer === undefined)
+			(typeof maybe === "object" &&
+				maybe !== null &&
+				typeof maybe.byteLength === "number" &&
+				typeof maybe.slice === "function" &&
+				maybe.byteOffset === undefined &&
+				maybe.buffer === undefined),
+		"Expected an ArrayBufferLike.",
 	);
 }
 
@@ -151,28 +146,25 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		length?: number,
 	): IsoBufferInterface<ArrayBufferLike> {
 		if (typeof value === "string") {
-			return IsoBuffer.fromString(
+			const view = stringToUint8Array(
 				value,
 				encodingOrOffset as IsoBufferEncoding | undefined,
-			) satisfies IsoBufferInterface<ArrayBuffer>;
-			// Capture any typed arrays, including Uint8Array (and thus - IsoBuffer!)
-		} else if (value instanceof Uint8Array) {
-			// The version of the from function for the node buffer, which takes a buffer or typed array
-			// as first parameter, does not have any offset or length parameters. Those are just silently
-			// ignored and not taken into account
-			const copy = new Uint8Array(value.byteLength);
-			copy.set(value);
-			return new IsoBuffer<ArrayBuffer>(copy.buffer) satisfies IsoBufferInterface<ArrayBuffer>;
-		} else if (isArrayBufferLike(value)) {
-			return IsoBuffer.fromArrayBuffer(value, encodingOrOffset as number | undefined, length);
-		} else {
-			throw new TypeError(
-				"Input value was neither a string, a Uint8Array, nor an ArrayBuffer.",
 			);
+			return new IsoBuffer(view.buffer, view.byteOffset, view.byteLength);
 		}
+		if (value instanceof Uint8Array) {
+			// Like Buffer.from(view), copy the visible elements and ignore offset and length.
+			return new IsoBuffer(value);
+		}
+		assertArrayBufferLike(value);
+		return IsoBuffer.fromArrayBuffer(value, encodingOrOffset as number | undefined, length);
 	}
 
-	public static fromArrayBuffer<TFArrayBuffer extends ArrayBufferLike>(
+	/**
+	 * Creates a view as specified by {@link IsoBufferConstructor.(from:3)}.
+	 * @throws RangeError if the requested range lies outside the buffer.
+	 */
+	private static fromArrayBuffer<TFArrayBuffer extends ArrayBufferLike>(
 		arrayBuffer: TFArrayBuffer,
 		byteOffset?: number,
 		byteLength?: number,
@@ -187,60 +179,62 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 		) {
 			throw new RangeError("Invalid range specified.");
 		}
-
-		return new IsoBuffer<TFArrayBuffer>(arrayBuffer, offset, validLength);
-	}
-
-	public static fromString(
-		str: string,
-		encoding?: IsoBufferEncoding,
-	): IsoBufferInterface<ArrayBuffer> {
-		switch (encoding) {
-			case "base64": {
-				const sanitizedString = this.sanitizeBase64(str);
-				// base64-js will always return a Uint8Array<ArrayBuffer>, but typing has not
-				// been updated to reflect that yet.  Cast to the correct type here.
-				const encoded = base64js.toByteArray(sanitizedString) as Uint8Array<ArrayBuffer>;
-				return new IsoBuffer(encoded.buffer, encoded.byteOffset, encoded.byteLength);
-			}
-			case "utf8":
-			// eslint-disable-next-line unicorn/text-encoding-identifier-case -- this value is supported, just discouraged
-			case "utf-8":
-			case undefined: {
-				const encoded = new TextEncoder().encode(str);
-				return new IsoBuffer(encoded.buffer, encoded.byteOffset, encoded.byteLength);
-			}
-			default: {
-				throw new Error("invalid/unsupported encoding");
-			}
-		}
+		return new IsoBuffer(arrayBuffer, offset, validLength);
 	}
 
 	public static isBuffer(obj: unknown): obj is IsoBuffer {
 		return obj instanceof IsoBuffer;
 	}
-
-	/**
-	 * Sanitize a base64 string to provide to base64-js library.
-	 * {@link https://www.npmjs.com/package/base64-js} is not as tolerant of the same malformed base64 as Node'
-	 * Buffer is.
-	 */
-	private static sanitizeBase64(str: string): string {
-		let sanitizedStr = str;
-		// Remove everything after padding - Node buffer ignores everything
-		// after any padding whereas base64-js does not
-		sanitizedStr = sanitizedStr.split("=")[0];
-
-		// Remove invalid characters - Node buffer strips invalid characters
-		// whereas base64-js replaces them with "A"
-		sanitizedStr = sanitizedStr.replace(/[^\w+-/]/g, "");
-
-		// Check for missing padding - Node buffer tolerates missing padding
-		// whereas base64-js does not
-		if (sanitizedStr.length % 4 !== 0) {
-			const paddingArray = ["", "===", "==", "="];
-			sanitizedStr += paddingArray[sanitizedStr.length % 4];
-		}
-		return sanitizedStr;
-	}
 } satisfies IsoBufferConstructor;
+
+/**
+ * Converts `str` using the specified `encoding` (default: `"utf8"`), as in
+ * {@link IsoBufferConstructor.(from:1) | IsoBuffer.from(string, encoding)}.
+ * The returned `Uint8Array` spans its entire newly allocated `ArrayBuffer`.
+ */
+export function stringToUint8Array(
+	str: string,
+	encoding?: IsoBufferEncoding,
+): Uint8Array<ArrayBuffer> {
+	switch (encoding) {
+		case "base64": {
+			const sanitizedString = sanitizeBase64(str);
+			// base64-js will always return a Uint8Array<ArrayBuffer>, but typing has not
+			// been updated to reflect that yet. Cast to the correct type here.
+			return base64js.toByteArray(sanitizedString) as Uint8Array<ArrayBuffer>;
+		}
+		case "utf8":
+		// eslint-disable-next-line unicorn/text-encoding-identifier-case -- this value is supported, just discouraged
+		case "utf-8":
+		case undefined: {
+			return new TextEncoder().encode(str);
+		}
+		default: {
+			throw new Error("invalid/unsupported encoding");
+		}
+	}
+}
+
+/**
+ * Sanitizes a base64 string before passing it to {@link https://www.npmjs.com/package/base64-js | base64-js}.
+ * Unlike Node.js `Buffer`, the library does not ignore trailing data after padding or tolerate missing padding,
+ * and it replaces invalid characters with `"A"` instead of skipping them.
+ */
+function sanitizeBase64(str: string): string {
+	let sanitizedStr = str;
+	// Remove everything after padding - Node buffer ignores everything
+	// after any padding whereas base64-js does not
+	sanitizedStr = sanitizedStr.split("=")[0];
+
+	// Remove invalid characters - Node buffer strips invalid characters
+	// whereas base64-js replaces them with "A"
+	sanitizedStr = sanitizedStr.replace(/[^\w+-/]/g, "");
+
+	// Check for missing padding - Node buffer tolerates missing padding
+	// whereas base64-js does not
+	if (sanitizedStr.length % 4 !== 0) {
+		const paddingArray = ["", "===", "==", "="];
+		sanitizedStr += paddingArray[sanitizedStr.length % 4];
+	}
+	return sanitizedStr;
+}
