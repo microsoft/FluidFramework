@@ -280,9 +280,7 @@ describe("OdspDocumentDeltaConnection tests", () => {
 				assert(socket !== undefined);
 				const { promise, nonce } = startFlush(connection);
 				const cause =
-					disconnect === "dispose"
-						? createOdspNetworkError("Not authorized during flush", 401)
-						: undefined;
+					disconnect === "dispose" ? createOdspNetworkError("test error", 401) : undefined;
 				let disconnectReason: IAnyDriverError | undefined;
 				let disconnectCount = 0;
 				connection.on("disconnect", (reason: IAnyDriverError) => {
