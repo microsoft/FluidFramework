@@ -58,7 +58,7 @@ export function isSchemaUpgradeAllowed(
 	storedSchema: TreeStoredSchema,
 	candidate: TreeStoredSchema,
 ): boolean {
-	const comparisonMode = getSchemaUpgradeComparisonMode(storedSchema, candidate);
+	const comparisonMode = getSchemaUpgradeComparisonMode(viewSchema, storedSchema, candidate);
 	return (
 		comparisonMode !== undefined &&
 		allowsRepoSuperset(defaultSchemaPolicy, storedSchema, candidate, comparisonMode) &&
@@ -68,6 +68,7 @@ export function isSchemaUpgradeAllowed(
 }
 
 function getSchemaUpgradeComparisonMode(
+	viewSchema: TreeSchema,
 	storedSchema: TreeStoredSchema,
 	candidate: TreeStoredSchema,
 ): SchemaComparisonMode | undefined {
@@ -82,11 +83,24 @@ function getSchemaUpgradeComparisonMode(
 		return undefined;
 	}
 
-	return comparison === SchemaVersionComparison.Increase &&
+	// Composed versions must not authorize field-kind changes without an original requested increase.
+	const requestedComparison = compareSchemaVersions(
+		storedSchema.schemaVersion,
+		viewSchema.schemaVersion,
+	);
+	let comparisonMode =
+		storedSchema.schemaVersion === undefined
+			? SchemaComparisonMode.Monotonic
+			: SchemaComparisonMode.MonotonicWithoutVersionIncrease;
+	if (
+		comparison === SchemaVersionComparison.Increase &&
+		requestedComparison === SchemaVersionComparison.Increase &&
 		storedSchema.schemaVersion !== undefined &&
-		candidate.schemaVersion !== undefined
-		? SchemaComparisonMode.ContentOnly
-		: SchemaComparisonMode.Monotonic;
+		viewSchema.schemaVersion !== undefined
+	) {
+		comparisonMode = SchemaComparisonMode.ContentOnly;
+	}
+	return comparisonMode;
 }
 
 function formatSchemaVersionIncompatibility(
@@ -287,7 +301,7 @@ function getSchemaUpgradeIncompatibilityDetails(
 	stored: TreeStoredSchema,
 	proposed: TreeStoredSchema,
 ): readonly SchemaUpgradeIncompatibility[] | undefined {
-	const comparisonMode = getSchemaUpgradeComparisonMode(stored, proposed);
+	const comparisonMode = getSchemaUpgradeComparisonMode(viewSchema, stored, proposed);
 	if (comparisonMode === undefined) {
 		return [formatSchemaVersionIncompatibility(stored, proposed)];
 	}
@@ -604,7 +618,7 @@ export function checkSchemaCompatibility(
 	const upgradeIncompatibilities: StoredSchemaUpgradeIncompatibility[] | undefined = canView
 		? undefined
 		: [];
-	const comparisonMode = getSchemaUpgradeComparisonMode(stored, wouldUpgradeTo);
+	const comparisonMode = getSchemaUpgradeComparisonMode(viewSchema, stored, wouldUpgradeTo);
 	// The upgrade must continue to allow all content permitted by the stored schema and let this view read and edit the resulting schema.
 	const canUpgradeStored =
 		comparisonMode !== undefined &&

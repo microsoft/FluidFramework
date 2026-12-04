@@ -61,7 +61,7 @@ import {
 	type TreeNodeSchemaIdentifier,
 	type TreeNodeStoredSchema,
 	LeafNodeStoredSchema,
-	storedEmptyFieldSchema,
+	schemaDataIsEmpty,
 	diffHistories,
 	type ChangeMetadata,
 	type LabelTree,
@@ -1523,7 +1523,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 				// get the detached field for the root and delete it from the removed roots
 				for (const root of roots) {
-					visitor.destroy(this._removedRoots.toFieldKey(root), 1);
+					visitor.destroy(this._removedRoots.toFieldKey(root), { start: 0, end: 1 });
 				}
 
 				this._removedRoots.deleteRootsLastTouchedByRevision(revision);
@@ -2425,7 +2425,7 @@ function getSchemaChangeTelemetryMetrics(
 	return {
 		changeKind: isInverse
 			? "rollback"
-			: isInitialStoredSchema(oldSchema)
+			: schemaDataIsEmpty(oldSchema)
 				? "initialize"
 				: allowsRepoSuperset(defaultSchemaPolicy, oldSchema, newSchema)
 					? "upgrade"
@@ -2439,25 +2439,6 @@ function getSchemaChangeTelemetryMetrics(
 		oldRootAllowedTypeCount: oldSchema.rootFieldSchema.types.size,
 		newRootAllowedTypeCount: newSchema.rootFieldSchema.types.size,
 	};
-}
-
-/**
- * Returns whether the stored schema is still in its initial state.
- *
- * @remarks
- * Schema-change telemetry classifies an edit from this state as initialization rather than an upgrade.
- * An empty node collection alone is not enough to identify it: changes to the root field, its metadata,
- * or application versions also mean that stored schema has already been set.
- */
-function isInitialStoredSchema(schema: TreeStoredSchema): boolean {
-	const root = schema.rootFieldSchema;
-	return (
-		schema.schemaVersion === undefined &&
-		schema.nodeSchema.size === 0 &&
-		root.kind === storedEmptyFieldSchema.kind &&
-		root.types.size === 0 &&
-		root.persistedMetadata === undefined
-	);
 }
 
 /**

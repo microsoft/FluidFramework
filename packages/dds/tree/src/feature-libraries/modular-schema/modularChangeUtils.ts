@@ -3,18 +3,26 @@
  * Licensed under the MIT License.
  */
 
-import { assert, fail, skipInProduction } from "@fluidframework/core-utils/internal";
+import {
+	assert,
+	fail,
+	skipInProduction,
+	unreachableCase,
+} from "@fluidframework/core-utils/internal";
 import { BTree } from "@tylerbu/sorted-btree-es6";
 import {
+	RebaseValidation,
 	areEqualChangeAtomIdOpts,
 	areEqualChangeAtomIds,
+	comparePartialChangesetLocalIds,
+	comparePartialRevisions,
 	makeChangeAtomId,
 	newChangeAtomIdRangeMap,
 	newChangeAtomIdTransform,
 	offsetChangeAtomId,
+	strictRebaseValidation,
 	type ChangeAtomId,
 	type ChangeAtomIdMap,
-	RebaseValidation,
 	type ChangesetLocalId,
 	type FieldKey,
 	type FieldKindIdentifier,
@@ -22,8 +30,6 @@ import {
 	type RevisionTag,
 	type TaggedChange,
 	type TreeChunk,
-	comparePartialRevisions,
-	comparePartialChangesetLocalIds,
 } from "../../core/index.js";
 import {
 	brand,
@@ -50,12 +56,19 @@ import {
 	setInChangeAtomIdMap,
 	type ChangeAtomIdBTree,
 } from "../changeAtomIdBTree.js";
+import { makeDummyChunk } from "./chunkUtils.js";
 import { NodeMoveType } from "./crossFieldQueries.js";
-import type { FieldChangeHandler } from "./fieldChangeHandler.js";
-import type { FieldKindConfiguration } from "./fieldKindConfiguration.js";
-import { NodeAttachState } from "./fieldChangeHandler.js";
+import {
+	EditFilterStatus,
+	NodeAttachState,
+	type FieldChangeHandler,
+	type FilterAttachResult,
+	type FilterDetachResult,
+} from "./fieldChangeHandler.js";
 import type { FlexFieldKind } from "./fieldKind.js";
-import { genericFieldKind } from "./genericFieldKind.js";
+import type { FieldKindConfiguration } from "./fieldKindConfiguration.js";
+import { convertGenericChange, genericFieldKind } from "./genericFieldKind.js";
+import type { GenericChangeset } from "./genericFieldKindTypes.js";
 import {
 	newCrossFieldRangeTable,
 	type CrossFieldKey,
@@ -63,6 +76,7 @@ import {
 	type CrossFieldRangeTable,
 	type FieldChange,
 	type FieldChangeMap,
+	type FieldChangeset,
 	type FieldId,
 	type ModularChangeset,
 	type NodeChangeset,
@@ -71,7 +85,6 @@ import {
 	type RebaseVersion,
 	type RootNodeTable,
 } from "./modularChangeTypes.js";
-import { makeDummyChunk } from "./chunkUtils.js";
 
 export function hasConflicts(change: ModularChangeset): boolean {
 	return (change.constraintViolationCount ?? 0) > 0;
@@ -1337,3 +1350,447 @@ const compareFieldIdKeys = createTupleComparator([
 	comparePartialChangesetLocalIds,
 	compareStrings<FieldKey>,
 ]);
+
+/**
+ * Produces equivalent `FieldChangeset`s that target the same {@link FlexFieldKind}.
+ * @param change1 - The first field change to normalize.
+ * @param change2 - The second field change to normalize.
+ * @param fieldKinds - The field kinds to delegate to.
+ * @returns The normalized changesets, their field kind, and the change handler.
+ * The returned `FieldChangeset`s may be a shallow copy of the input `FieldChange`s.
+ */
+export function normalizeFieldChanges(
+	change1: FieldChange,
+	change2: FieldChange,
+	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+): {
+	fieldKind: FieldKindIdentifier;
+	changeHandler: FieldChangeHandler<unknown>;
+	change1: FieldChangeset;
+	change2: FieldChangeset;
+} {
+	// TODO: Handle the case where changes have conflicting field kinds
+	const kind =
+		change1.fieldKind === genericFieldKind.identifier ? change2.fieldKind : change1.fieldKind;
+
+	if (kind === genericFieldKind.identifier) {
+		// Both changes are generic
+		return {
+			fieldKind: genericFieldKind.identifier,
+			changeHandler: genericFieldKind.changeHandler,
+			change1: change1.change,
+			change2: change2.change,
+		};
+	}
+
+	const changeHandler = getChangeHandler(fieldKinds, kind);
+	const normalizedChange1 = normalizeFieldChange(change1, changeHandler);
+	const normalizedChange2 = normalizeFieldChange(change2, changeHandler);
+	return {
+		fieldKind: kind,
+		changeHandler,
+		change1: normalizedChange1,
+		change2: normalizedChange2,
+	};
+}
+
+function normalizeFieldChange<T>(
+	fieldChange: FieldChange,
+	handler: FieldChangeHandler<T>,
+): FieldChangeset {
+	if (fieldChange.fieldKind !== genericFieldKind.identifier) {
+		return fieldChange.change;
+	}
+
+	// The cast is based on the `fieldKind` check above
+	const genericChange = fieldChange.change as unknown as GenericChangeset;
+	const convertedChange = convertGenericChange(genericChange, handler) as FieldChangeset;
+
+	return convertedChange;
+}
+
+export function getEffectiveChange(
+	change: ModularChangeset,
+	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+): ModularChangeset {
+	if (hasConflicts(change)) {
+		return muteChange(change, fieldKinds);
+	}
+	return change;
+}
+
+/**
+ * Returns a copy of the given changeset with the same declarations (e.g., new cells) but no actual changes.
+ */
+function muteChange(
+	change: ModularChangeset,
+	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+): ModularChangeset {
+	strictRebaseValidation("Malformed muteChange input", () =>
+		isChangesetValid(change, fieldKinds),
+	);
+	const muted: Mutable<ModularChangeset> = {
+		...change,
+		rootNodes: muteRootChanges(change.rootNodes),
+		crossFieldKeys: newCrossFieldRangeTable(),
+		fieldChanges: muteFieldChanges(change.fieldChanges, fieldKinds),
+		nodeChanges: brand(change.nodeChanges.mapValues((v) => muteNodeChange(v, fieldKinds))),
+	};
+	strictRebaseValidation("Malformed muteChange output", () =>
+		isChangesetValid(muted, fieldKinds),
+	);
+	return muted;
+}
+
+function muteNodeChange(
+	change: NodeChangeset,
+	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+): NodeChangeset {
+	if (change.fieldChanges === undefined) {
+		return change;
+	}
+	return {
+		...change,
+		fieldChanges: muteFieldChanges(change.fieldChanges, fieldKinds),
+	};
+}
+
+function muteFieldChanges(
+	change: FieldChangeMap,
+	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+): FieldChangeMap {
+	return new Map(
+		Array.from(change.entries(), ([key, value]) => [key, muteFieldChange(value, fieldKinds)]),
+	);
+}
+
+function muteFieldChange(
+	change: FieldChange,
+	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+): FieldChange {
+	const handler = getChangeHandler(fieldKinds, change.fieldKind);
+	return {
+		fieldKind: change.fieldKind,
+		change: brand(
+			handler.rebaser.filterEdits(change.change, {
+				filterDetach: removeAllDetachesFilter,
+				filterAttach: removeAllAttachesFilter,
+				preserveOtherEdits: false,
+			}),
+		),
+	};
+}
+
+function removeAllDetachesFilter(
+	_id: ChangeAtomId,
+	count: number,
+): RangeQueryResult<FilterDetachResult> {
+	return {
+		value: { action: EditFilterStatus.Remove },
+		length: count,
+	};
+}
+
+function removeAllAttachesFilter(
+	_id: ChangeAtomId,
+	count: number,
+): RangeQueryResult<FilterAttachResult> {
+	return { value: { action: EditFilterStatus.Remove }, length: count };
+}
+
+export function removeUnnecessaryDetachLocations(
+	roots: RootNodeTable,
+	rebaseVersion: RebaseVersion,
+): void {
+	if (rebaseVersion > 1) {
+		// Detach locations are not needed in newer rebase versions.
+		// We delete the detach location entries as a normalization.
+		roots.detachLocations.clear();
+		roots.outputDetachLocations.clear();
+	}
+}
+
+export function fieldIdFromFieldIdKey([revision, localId, field]: FieldIdKey): FieldId {
+	const nodeId = localId === undefined ? undefined : { revision, localId };
+	return { nodeId, field };
+}
+
+export function cloneNodeChangeset(nodeChangeset: NodeChangeset): NodeChangeset {
+	if (nodeChangeset.fieldChanges !== undefined) {
+		return { ...nodeChangeset, fieldChanges: new Map(nodeChangeset.fieldChanges) };
+	}
+
+	return { ...nodeChangeset };
+}
+
+/**
+ * Deletes any renames from `id`.
+ */
+function deleteNodeRenameFrom(roots: RootNodeTable, id: ChangeAtomId, count: number): void {
+	for (const entry of roots.oldToNewId.getAll(id, count)) {
+		if (entry.value !== undefined) {
+			deleteNodeRenameEntry(
+				roots,
+				offsetChangeAtomId(id, entry.offset),
+				entry.value,
+				entry.length,
+			);
+		}
+	}
+}
+
+/**
+ * Deletes any renames to `id`.
+ */
+function deleteNodeRenameTo(roots: RootNodeTable, id: ChangeAtomId, count: number): void {
+	for (const entry of roots.newToOldId.getAll(id, count)) {
+		if (entry.value !== undefined) {
+			deleteNodeRenameEntry(
+				roots,
+				entry.value,
+				offsetChangeAtomId(id, entry.offset),
+				entry.length,
+			);
+		}
+	}
+}
+
+export const enum RenameCollisionType {
+	Source,
+	Destination,
+}
+
+export const enum RenameCollisionPolicy {
+	DropNew,
+	OverwriteOld,
+}
+
+/**
+ * Adds to a rename table, composing with renames which should be applied before or after the inserted rename.
+ * @param table - The table to insert the rename into.
+ * @param oldId - The root ID to rename from.
+ * @param newId - The root ID to rename to.
+ * @param newIntermediateId - The first intermediate ID to rename to.
+ * @param count - The length of the range of roots being renames.
+ * @param renamesBefore - If renamesBefore has a rename from X to `oldId`, the inserted rename will compose to a rename from X to `newId`.
+ * @param renamesAfter - If renamesAfter has a rename from `newId` to X, the inserted rename will compose to a rename from `oldId` to X.
+ * @param getDetachLocation - A function which provides the detach location for the rename, given the composed ID to rename from.
+ */
+export function insertRootRename(
+	table: RootNodeTable,
+	oldId: ChangeAtomId,
+	newId: ChangeAtomId,
+	newIntermediateId: ChangeAtomId | undefined,
+	getOutputDetachLocation: (
+		composedOldId: ChangeAtomId,
+		composedNewId: ChangeAtomId,
+		count: number,
+	) => RangeQueryResult<FieldId | undefined>,
+	count: number,
+	renamesBefore: RootNodeTable | undefined,
+	renamesAfter: RootNodeTable | undefined,
+	getDetachLocation: (
+		oldId: ChangeAtomId,
+		count: number,
+	) => RangeQueryResult<FieldId | undefined>,
+	getCollisionPolicy: (collisionType: RenameCollisionType) => RenameCollisionPolicy,
+): void {
+	let countProcessed = count;
+
+	let composedOldId = oldId;
+	if (renamesBefore !== undefined) {
+		const rename1Entry = renamesBefore.newToOldId.getFirst(oldId, countProcessed);
+		countProcessed = rename1Entry.length;
+
+		if (rename1Entry.value !== undefined) {
+			composedOldId = rename1Entry.value;
+		}
+	}
+
+	const intermediateRenameEntry = table.firstIntermediateRenames.getFirst(
+		composedOldId,
+		countProcessed,
+	);
+	countProcessed = intermediateRenameEntry.length;
+
+	let composedNewId = newId;
+	if (renamesAfter !== undefined) {
+		const rename2Entry = renamesAfter.oldToNewId.getFirst(newId, countProcessed);
+		countProcessed = rename2Entry.length;
+
+		if (rename2Entry.value !== undefined) {
+			composedNewId = rename2Entry.value;
+		}
+	}
+
+	const detachLocationEntry = getDetachLocation(composedOldId, countProcessed);
+	countProcessed = detachLocationEntry.length;
+
+	const outputDetachEntry = getOutputDetachLocation(
+		composedOldId,
+		composedNewId,
+		countProcessed,
+	);
+	countProcessed = outputDetachEntry.length;
+
+	const renameToOldId = areEqualChangeAtomIds(oldId, composedOldId) ? undefined : oldId;
+	const firstRenameId =
+		intermediateRenameEntry.value ?? renameToOldId ?? newIntermediateId ?? newId;
+
+	countProcessed = applyComposedRename(
+		table,
+		composedOldId,
+		oldId,
+		newId,
+		composedNewId,
+		countProcessed,
+		detachLocationEntry.value,
+		outputDetachEntry.value,
+		firstRenameId,
+		getCollisionPolicy,
+	);
+
+	const countRemaining = count - countProcessed;
+	if (countRemaining > 0) {
+		const offsetIntermediateRename =
+			newIntermediateId === undefined
+				? undefined
+				: offsetChangeAtomId(newIntermediateId, countProcessed);
+
+		insertRootRename(
+			table,
+			offsetChangeAtomId(oldId, countProcessed),
+			offsetChangeAtomId(newId, countProcessed),
+			offsetIntermediateRename,
+			getOutputDetachLocation,
+			countRemaining,
+			renamesBefore,
+			renamesAfter,
+			getDetachLocation,
+			getCollisionPolicy,
+		);
+	}
+}
+
+function applyComposedRename(
+	table: RootNodeTable,
+	composedOldId: ChangeAtomId,
+	oldId: ChangeAtomId,
+	newId: ChangeAtomId,
+	composedNewId: ChangeAtomId,
+	count: number,
+	detachLocation: FieldId | undefined,
+	outputDetachLocation: FieldId | undefined,
+	firstRenameId: ChangeAtomId,
+	getCollisionPolicy: (collisionType: RenameCollisionType) => RenameCollisionPolicy,
+): number {
+	let countProcessed = count;
+	const existingRenameEntryFromOld = table.oldToNewId.getFirst(composedOldId, countProcessed);
+	countProcessed = existingRenameEntryFromOld.length;
+
+	const existingRenameEntryToNew = table.newToOldId.getFirst(composedNewId, countProcessed);
+	countProcessed = existingRenameEntryToNew.length;
+
+	// Beyond this point we do not make new queries which would change `countProcessed`.
+	// Now that we know the range of IDs we're processing, we apply edits to the table.
+	if (!areEqualChangeAtomIds(composedOldId, oldId)) {
+		// The rename we're inserting composed with a rename from `composedOldId`.
+		// We delete that existing rename here before adding the composed entry.
+		deleteNodeRenameFrom(table, composedOldId, countProcessed);
+
+		// We remove any existing output detach location entry, since the final output ID for this root is now `composedNewId`.
+		table.outputDetachLocations.delete(oldId, countProcessed);
+	}
+
+	if (!areEqualChangeAtomIds(composedNewId, newId)) {
+		// The rename we're inserting composed with a rename from `composedNewId`.
+		// We delete that existing rename here before adding the composed entry.
+		deleteNodeRenameTo(table, composedNewId, countProcessed);
+		table.outputDetachLocations.delete(composedNewId, countProcessed);
+	}
+
+	if (areEqualChangeAtomIds(composedOldId, composedNewId)) {
+		return countProcessed;
+	}
+
+	if (
+		existingRenameEntryFromOld.value !== undefined &&
+		!areEqualChangeAtomIds(existingRenameEntryFromOld.value, oldId) &&
+		!areEqualChangeAtomIds(existingRenameEntryFromOld.value, composedNewId)
+	) {
+		const policy = getCollisionPolicy(RenameCollisionType.Source);
+		switch (policy) {
+			case RenameCollisionPolicy.OverwriteOld: {
+				deleteNodeRenameFrom(table, composedOldId, countProcessed);
+				break;
+			}
+			case RenameCollisionPolicy.DropNew: {
+				return countProcessed;
+			}
+			default: {
+				unreachableCase(policy);
+			}
+		}
+	}
+
+	if (
+		existingRenameEntryToNew.value !== undefined &&
+		!areEqualChangeAtomIds(existingRenameEntryToNew.value, newId) &&
+		!areEqualChangeAtomIds(existingRenameEntryToNew.value, composedOldId)
+	) {
+		const policy = getCollisionPolicy(RenameCollisionType.Destination);
+		switch (policy) {
+			case RenameCollisionPolicy.OverwriteOld: {
+				deleteNodeRenameTo(table, composedNewId, countProcessed);
+				break;
+			}
+			case RenameCollisionPolicy.DropNew: {
+				return countProcessed;
+			}
+			default: {
+				unreachableCase(policy);
+			}
+		}
+	}
+
+	addNodeRename(table, composedOldId, composedNewId, countProcessed, detachLocation);
+
+	if (outputDetachLocation !== undefined) {
+		table.outputDetachLocations.set(composedNewId, countProcessed, outputDetachLocation);
+	}
+
+	if (!areEqualChangeAtomIds(firstRenameId, composedNewId)) {
+		table.firstIntermediateRenames.set(composedOldId, countProcessed, firstRenameId);
+	}
+
+	tryRemoveDetachLocation(table, composedOldId, countProcessed);
+	tryRemoveDetachLocation(table, oldId, countProcessed);
+	return countProcessed;
+}
+
+/**
+ * Deletes the entry renaming the ID range of length `count` from `oldId` to `newId`.
+ * This function assumes that such an entry exists.
+ */
+function deleteNodeRenameEntry(
+	roots: RootNodeTable,
+	oldId: ChangeAtomId,
+	newId: ChangeAtomId,
+	count: number,
+): void {
+	roots.oldToNewId.delete(oldId, count);
+	roots.newToOldId.delete(newId, count);
+	roots.firstIntermediateRenames.delete(oldId, count);
+	tryRemoveDetachLocation(roots, oldId, count);
+}
+
+function muteRootChanges(roots: RootNodeTable): RootNodeTable {
+	return {
+		oldToNewId: newChangeAtomIdTransform(),
+		newToOldId: newChangeAtomIdTransform(),
+		firstIntermediateRenames: newChangeAtomIdTransform(),
+		nodeChanges: brand(roots.nodeChanges.clone()),
+		detachLocations: roots.detachLocations.clone(),
+		outputDetachLocations: newChangeAtomIdRangeMap(),
+	};
+}
