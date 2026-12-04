@@ -8,21 +8,12 @@ import { strict as assert } from "assert";
 import type { ITestObjectProviderOptions } from "@fluid-private/test-version-utils";
 import type { IContainer } from "@fluidframework/container-definitions/internal";
 import type { ContainerRuntime } from "@fluidframework/container-runtime/internal";
-import { SummaryType } from "@fluidframework/driver-definitions";
-import { channelsTreeName } from "@fluidframework/runtime-definitions/internal";
-import {
-	MockFluidDataStoreRuntime,
-	MockStorage,
-} from "@fluidframework/test-runtime-utils/internal";
 import type {
 	ITestFluidObject,
 	ITestObjectProvider,
 } from "@fluidframework/test-utils/internal";
 import { TreeBeta } from "@fluidframework/tree/internal";
-import {
-	measureSharedTreeSummary,
-	type ISharedTree,
-} from "@fluidframework/tree/internal/test";
+import type { ISharedTree } from "@fluidframework/tree/internal/test";
 
 import { createDocument } from "../DocumentCreator.js";
 import type { DocumentSharedTree } from "../DocumentSharedTree.js";
@@ -32,10 +23,9 @@ import type { CompactionDocumentRow } from "./documents.js";
 import {
 	collectCustomMetadata,
 	getRetainedCommits,
-	validateCompactionMeasurements,
+	measureSummary,
 	type Commit,
-	type CompactionMeasurement,
-	type CompactionTiming,
+	type CompactionSummarySize,
 } from "./measurements.js";
 
 interface Paired<T> {
@@ -50,20 +40,16 @@ export interface BenchmarkResources {
 	forks: ReturnType<ISharedTree["kernel"]["getLocalBranch"]>[];
 }
 
-interface CompactionTimings {
-	local: CompactionTiming;
-	summarizer: CompactionTiming;
-}
-
 interface ClientHistory {
 	trees: Paired<ISharedTree>;
 	commits: Paired<Commit[]>;
 	workloads: Paired<Commit[]>;
+	sizes: Paired<CompactionSummarySize>;
 	minimumSequenceNumber: number;
 	lastSequenceNumber: number;
 }
 
-interface BenchmarkBaseline {
+export interface BenchmarkBaseline {
 	local: ClientHistory;
 	summary: ClientHistory;
 	summaryContainer: IContainer;
@@ -92,7 +78,7 @@ function captureHistories(trees: Paired<ISharedTree>): Paired<Commit[]> {
 	};
 }
 
-interface Scenario {
+export interface Scenario {
 	provider: ITestObjectProvider;
 	document: DocumentSharedTree;
 	container: IContainer;
@@ -238,7 +224,7 @@ export async function applyWorkload(
 	return { prefixSequence, workloadSequence };
 }
 
-function assertContent(
+export function assertContent(
 	document: DocumentSharedTree,
 	tree: ISharedTree,
 	expected: BenchmarkBaseline["expected"],
@@ -323,11 +309,16 @@ export async function prepareBenchmarkBaseline(
 	const summaryObject = (await entryPoint.get()) as ITestFluidObject;
 	const summaryTrees = await loadTrees(summaryObject);
 	// Capture the baseline after normal summarization has completed retention trimming.
-	await Promise.all(
-		[...pairKeys.map((key) => trees[key]), ...pairKeys.map((key) => summaryTrees[key])].map(
-			async (tree) => tree.summarize(true),
-		),
-	);
+	const captureSizes = async (clientTrees: Paired<ISharedTree>) => {
+		const [control, compacted] = await Promise.all(
+			pairKeys.map(async (key) => measureSummary(await clientTrees[key].summarize(true))),
+		);
+		return { control, compacted };
+	};
+	const [localSizes, summarySizes] = await Promise.all([
+		captureSizes(trees),
+		captureSizes(summaryTrees),
+	]);
 	const histories = captureHistories(summaryTrees);
 	const localHistories = captureHistories(trees);
 	const getWorkload = (history: Commit[]): Commit[] =>
@@ -404,6 +395,7 @@ export async function prepareBenchmarkBaseline(
 			trees,
 			commits: localHistories,
 			workloads: localWorkloads,
+			sizes: localSizes,
 			minimumSequenceNumber: container.deltaManager.minimumSequenceNumber,
 			lastSequenceNumber: container.deltaManager.lastSequenceNumber,
 		},
@@ -411,6 +403,7 @@ export async function prepareBenchmarkBaseline(
 			trees: summaryTrees,
 			commits: histories,
 			workloads: summaryWorkloads,
+			sizes: summarySizes,
 			minimumSequenceNumber: summaryContainer.deltaManager.minimumSequenceNumber,
 			lastSequenceNumber: summaryContainer.deltaManager.lastSequenceNumber,
 		},
@@ -425,169 +418,4 @@ export async function prepareBenchmarkBaseline(
 		selectedCount,
 		assertPausedWriter,
 	};
-}
-
-export async function verifyCompaction(
-	scenario: Scenario,
-	baseline: BenchmarkBaseline,
-	timings: CompactionTimings,
-	groupSize: number,
-): Promise<void> {
-	const { local, summary, expected, expectedMetadata, selectedCount } = baseline;
-	assert.equal(
-		timings.local.pairs.length,
-		selectedCount - Math.ceil(selectedCount / groupSize),
-	);
-	assert.equal(timings.summarizer.pairs.length, timings.local.pairs.length);
-	assert.equal(scenario.container.deltaManager.lastSequenceNumber, local.lastSequenceNumber);
-	assert.equal(
-		scenario.container.deltaManager.minimumSequenceNumber,
-		local.minimumSequenceNumber,
-	);
-	assert.deepEqual(getRetainedCommits(local.trees.control), local.commits.control);
-	for (const key of pairKeys) {
-		assert.deepEqual(TreeBeta.exportConcise(scenario.views[key].root), expected);
-		assert.deepEqual(
-			collectCustomMetadata(getRetainedCommits(local.trees[key])),
-			expectedMetadata,
-		);
-	}
-	assert.equal(
-		baseline.summaryContainer.deltaManager.lastSequenceNumber,
-		summary.lastSequenceNumber,
-	);
-	assert.equal(
-		baseline.summaryContainer.deltaManager.minimumSequenceNumber,
-		summary.minimumSequenceNumber,
-	);
-	assert.deepEqual(getRetainedCommits(summary.trees.control), summary.commits.control);
-	assert.deepEqual(
-		collectCustomMetadata(getRetainedCommits(summary.trees.compacted)),
-		expectedMetadata,
-	);
-	Object.values(summary.trees).forEach((tree) =>
-		assertContent(scenario.document, tree, expected),
-	);
-	await scenario.synchronizeActive();
-	assert.deepEqual(getRetainedCommits(local.trees.control), local.commits.control);
-	assert.deepEqual(getRetainedCommits(summary.trees.control), summary.commits.control);
-}
-
-export async function verifyReloads(
-	scenario: Scenario,
-	baseline: BenchmarkBaseline,
-	timings: CompactionTimings,
-): Promise<[CompactionMeasurement, CompactionMeasurement]> {
-	const { local, summary, expected, expectedMetadata, summaryObject } = baseline;
-	const { document } = scenario;
-	const { factory } = document;
-	const localBeforeSummary = await local.trees.control.summarize(true);
-	assert(scenario.dataObject.runtime.idCompressor !== undefined);
-	const localRuntime = new MockFluidDataStoreRuntime({
-		idCompressor: scenario.dataObject.runtime.idCompressor,
-	});
-	const localReload = (await factory.load(
-		localRuntime,
-		"local-reloaded",
-		{
-			deltaConnection: localRuntime.createDeltaConnection(),
-			objectStorage: MockStorage.createFromSummary(timings.local.after.summary),
-		},
-		factory.attributes,
-	)) as ISharedTree;
-	const localReloadView = localReload.viewWith(document.viewConfig);
-	try {
-		assert.deepEqual(TreeBeta.exportConcise(localReloadView.root), expected);
-		assert.deepEqual(collectCustomMetadata(getRetainedCommits(localReload)), expectedMetadata);
-		assert.equal(
-			getRetainedCommits(localReload).length,
-			getRetainedCommits(local.trees.compacted).length,
-		);
-	} finally {
-		localReloadView.dispose();
-	}
-	const { summaryTree, summaryVersion } = await document.summarizeNow(baseline.summarizer, {
-		reason: "history compaction size",
-		fullTree: true,
-	});
-	const loaded = await document.loadDocument(summaryVersion);
-	const loadedObject = (await loaded.getEntryPoint()) as ITestFluidObject;
-	for (const key of pairKeys) {
-		const tree = await loadedObject.getSharedObject<ISharedTree>(channelIds[key]);
-		assert.deepEqual(collectCustomMetadata(getRetainedCommits(tree)), expectedMetadata);
-		assert.equal(
-			getRetainedCommits(tree).length,
-			getRetainedCommits(summary.trees[key]).length,
-		);
-		assertContent(document, tree, expected);
-	}
-	const channelSummaries = pairKeys.map((key) => {
-		let channel = summaryTree;
-		for (const part of [
-			channelsTreeName,
-			summaryObject.runtime.id,
-			channelsTreeName,
-			channelIds[key],
-		]) {
-			const child = channel.tree[part];
-			assert(child?.type === SummaryType.Tree, `Expected full summary tree at ${part}`);
-			channel = child;
-		}
-		return channel;
-	});
-	const measurements: [CompactionMeasurement, CompactionMeasurement] = [
-		{
-			location: "local",
-			before: measureSharedTreeSummary(localBeforeSummary),
-			after: timings.local.after.size,
-			beforeCommits: local.commits.control.length,
-			afterCommits: getRetainedCommits(local.trees.compacted).length,
-			compactionMs: timings.local.compactionMs,
-			pairSelectionMs: timings.local.pairSelectionMs,
-			pairCount: timings.local.pairs.length,
-			minimumSequenceNumber: local.minimumSequenceNumber,
-		},
-		{
-			location: "summarizer",
-			before: measureSharedTreeSummary(channelSummaries[0]),
-			after: measureSharedTreeSummary(channelSummaries[1]),
-			beforeCommits: summary.commits.control.length,
-			afterCommits: getRetainedCommits(summary.trees.compacted).length,
-			compactionMs: timings.summarizer.compactionMs,
-			pairSelectionMs: timings.summarizer.pairSelectionMs,
-			pairCount: timings.summarizer.pairs.length,
-			minimumSequenceNumber: summary.minimumSequenceNumber,
-		},
-	];
-	for (const [index, timing] of [timings.local, timings.summarizer].entries()) {
-		assert.deepEqual(measurements[index].before, timing.before.size);
-		assert.deepEqual(measurements[index].after, timing.after.size);
-	}
-	return measurements;
-}
-
-/** Checks scenario outcomes before they are passed to the reporter. */
-export function verifyMeasurements(
-	testCase: CompactionBenchmarkCase,
-	baseline: BenchmarkBaseline,
-	measurements: readonly [local: CompactionMeasurement, summarizer: CompactionMeasurement],
-): void {
-	const { retainedWorkloadCount, eligibleCount } = baseline;
-	const [, summary] = measurements;
-	for (const { beforeCommits, afterCommits, pairCount } of measurements) {
-		assert.equal(beforeCommits, summary.beforeCommits);
-		assert.equal(afterCommits, summary.afterCommits);
-		assert.equal(afterCommits, beforeCommits - pairCount);
-		const remainingWorkload = retainedWorkloadCount - pairCount;
-		const remainingEligible = eligibleCount - pairCount;
-		if (testCase.reduction === "pair" && eligibleCount >= 2) {
-			assert.equal(pairCount, 1, "Only one selected commit should be absorbed");
-			assert.equal(remainingWorkload, retainedWorkloadCount - 1);
-		}
-		if (testCase.reduction === "single" && eligibleCount > 0) {
-			assert.equal(remainingEligible, 1, "The eligible prefix must have one survivor");
-			assert.equal(remainingWorkload, retainedWorkloadCount - eligibleCount + 1);
-		}
-	}
-	validateCompactionMeasurements(measurements);
 }

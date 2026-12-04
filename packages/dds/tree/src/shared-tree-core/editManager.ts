@@ -110,11 +110,10 @@ export class EditManager<
 	private minimumSequenceNumber = minimumPossibleSequenceNumber;
 
 	/**
-	 * Local policy for automatic history trimming, always a boolean or a nonnegative safe integer.
+	 * Local retention policy, always a boolean or a nonnegative safe integer.
 	 * `false` or zero disables extra retention; `true` retains all available history.
 	 * A positive safe integer retains the newest specified number of available sequenced main-branch commits.
 	 * Collaboration and registered branches can require retaining additional history.
-	 * Explicit compaction can combine retained commits regardless of this policy.
 	 */
 	private historyRetention: boolean | number = false;
 
@@ -182,7 +181,7 @@ export class EditManager<
 	}
 
 	/**
-	 * Sets this manager's local policy for automatically trimming sequenced main-branch commits.
+	 * Sets this manager's local retention policy for sequenced main-branch commits.
 	 *
 	 * @param value - `true` to retain all available history, `false` or zero to disable extra retention,
 	 * or a positive safe integer to retain the newest specified number of available commits.
@@ -194,7 +193,6 @@ export class EditManager<
 	 * Collaboration and local branches can require retaining more commits than the policy specifies.
 	 * Commits that are sequenced in batches are individually counted toward the retention limit.
 	 * Unsequenced local commits do not count toward the retention limit.
-	 * Explicit compaction can combine retained commits and leave fewer separate history entries than this policy specifies.
 	 *
 	 * Calling this method immediately checks for history that can be trimmed.
 	 * Increasing retention preserves available history but does not recover trimmed commits.
@@ -362,7 +360,8 @@ export class EditManager<
 	}
 
 	/**
-	 * Advances the minimum sequence number and, when allowed, trims history according to the retention policy and registered branch bounds.
+	 * Advances the minimum sequence number, and removes all commits from the trunk which lie outside the collaboration window,
+	 * if they are not retained by revertibles or local branches.
 	 * @param minimumSequenceNumber - the sequence number of the newest commit that all peers (including this one) have received and applied to their trunks.
 	 * @param allowHistoryTrimming - Whether this call may trim history according to the retention policy.
 	 *
@@ -483,19 +482,18 @@ export class EditManager<
 	}
 
 	/**
-	 * Checks and applies candidate pairs in order, skipping ineligible pairs without mutation.
-	 * Completes deferred trimming before checking retained membership, adjacency, collaboration,
-	 * registered forks, and shared branch bases.
-	 * Rebases internal peers onto each eligible target before composing its changes.
-	 * Returns zero without trimming or compacting if any shared branch has pending local edits.
-	 * Earlier pairs remain applied if a later composition throws.
-	 * Trimming and peer rebasing are not rolled back if composition fails.
-	 * @param pairs - Candidate `[current, target]` pairs; the target survives with the current commit absorbed.
-	 * @returns The number of pairs compacted.
+	 * Compacts eligible adjacent pairs in order, keeping each target commit.
+	 *
+	 * @remarks
+	 * Trims history first and rebases internal peers before composing each eligible pair.
+	 * If composition throws, changes already made are not undone.
+	 *
+	 * @param pairs - Candidate `[current, target]` pairs. An empty list does nothing.
+	 * @returns The number of pairs compacted; ineligible pairs are skipped.
 	 * @throws If composition fails.
 	 */
 	public compactHistory(pairs: CompactionPairs<TChangeset>): number {
-		if (pairs.length === 0 || this.hasPendingLocalEdits()) {
+		if (pairs.length === 0) {
 			return 0;
 		}
 		this.trimHistory();
@@ -524,15 +522,14 @@ export class EditManager<
 		return compacted;
 	}
 
-	private hasPendingLocalEdits(): boolean {
-		for (const branch of this.sharedBranches.values()) {
-			if (branch.localBranch.getHead() !== branch.trunk.getHead()) {
-				return true;
-			}
-		}
-		return false;
-	}
-
+	/**
+	 * Checks that both commits are retained and adjacent, and the target is within `bound`.
+	 *
+	 * @param current - Older commit to absorb into `target`.
+	 * @param target - Newer commit to keep.
+	 * @param retained - Commits still in main history.
+	 * @param bound - Latest allowed sequence ID for the target.
+	 */
 	private isCompactionPairEligible(
 		current: GraphCommit<TChangeset>,
 		target: GraphCommit<TChangeset>,
@@ -544,29 +541,8 @@ export class EditManager<
 			retained.has(current) &&
 			retained.has(target) &&
 			target.parent === current &&
-			sequenceIdComparator(mainBranch.getCommitSequenceId(target.revision), bound) <= 0 &&
-			!this.isCompactionTargetProtected(target)
+			sequenceIdComparator(mainBranch.getCommitSequenceId(target.revision), bound) <= 0
 		);
-	}
-
-	private isCompactionTargetProtected(target: GraphCommit<TChangeset>): boolean {
-		const mainBranch = this.getSharedBranch("main");
-		const targetSequenceId = mainBranch.getCommitSequenceId(target.revision);
-		for (const branch of this.sharedBranches.values()) {
-			if (branch !== mainBranch) {
-				const base = findCommonAncestor(branch.trunk.getHead(), mainBranch.trunk.getHead());
-				if (
-					base === undefined ||
-					sequenceIdComparator(
-						mainBranch.getCommitSequenceId(base.revision),
-						targetSequenceId,
-					) <= 0
-				) {
-					return true;
-				}
-			}
-		}
-		return false;
 	}
 
 	public getSummaryData(): SummaryData<TChangeset> {

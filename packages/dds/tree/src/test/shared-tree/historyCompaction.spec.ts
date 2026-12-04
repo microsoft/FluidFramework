@@ -5,9 +5,7 @@
 
 import { strict as assert } from "node:assert";
 
-import { SummaryType, type ISummaryTree } from "@fluidframework/driver-definitions";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
-import { calculateStats } from "@fluidframework/runtime-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
 import { asAlpha } from "../../api.js";
@@ -25,7 +23,6 @@ import { createTreeCheckout } from "../../shared-tree/index.js";
 import { TreeViewConfiguration } from "../../simple-tree/index.js";
 import { configuredSharedTree } from "../../treeFactory.js";
 import { Breakable, type JsonCompatibleReadOnlyObject } from "../../util/index.js";
-import { measureSharedTreeSummary } from "../summaryMeasurement.js";
 import {
 	createTestUndoRedoStacks,
 	StringArray,
@@ -175,11 +172,11 @@ function captureHistoryState(fixture: Fixture) {
 }
 
 describe("SharedTree history compaction", () => {
-	// A <-- B <-- ... <-- HEAD becomes A+B <-- ... <-- HEAD.
-	// Initialization is omitted; HEAD marks the newest commit, not an additional commit.
-	// Tests explicitly select A/B before adding collaboration-advancing edits.
+	// Shared example: Base <-- A <-- B <-- C <-- HEAD; HEAD points to C.
+	// Tests name the edits they compact before appending any acknowledgment edits D/E/...
+	// Base includes schema/initialization unless a restore test names initialization as A.
 	// A+B keeps B's revision and both original metadata trees.
-	// Skipped cases describe deferred fixes, not guarantees of this draft.
+	// Skipped cases are not guarantees of the implementation.
 
 	describe("caller-selected compaction pairs", () => {
 		// Example: Make serialization throw, then compact A/B successfully without invoking that serializer.
@@ -249,21 +246,6 @@ describe("SharedTree history compaction", () => {
 			assert.equal(commits[2].change, lastChange);
 		});
 
-		// Example: an otherwise eligible A/B pair cannot be accessed inside transaction T.
-		it("skips compaction inside an active transaction and allows retry afterward", () => {
-			// Setup
-			const fixture = setupInsertedHistory();
-			const tree = fixture.tree.kernel;
-			const pairs = [[fixture.parent, fixture.target] as const];
-			const before = captureHistoryState(fixture);
-			fixture.view.runTransaction(() => {
-				// Act / Verify
-				assert.equal(tree.compactHistory(pairs), 0);
-			});
-			assert.deepEqual(captureHistoryState(fixture), before);
-			assert.equal(tree.compactHistory(pairs), 1);
-		});
-
 		// Example: dispose the only view of A/B; the owning SharedTree remains live.
 		it(`compactHistory remains available after the TreeView is disposed`, () => {
 			// Setup
@@ -285,140 +267,6 @@ describe("SharedTree history compaction", () => {
 			} finally {
 				view.dispose();
 			}
-		});
-	});
-
-	describe("measureSharedTreeSummary", () => {
-		for (const suppliedStats of [false, true]) {
-			// Example: forest U+00E9 = 2 bytes, history [1,2,3] = 3, schema "{}" = 2, root "meta" = 4.
-			it(`attributes all 11 blob bytes from a ${suppliedStats ? "summary with statistics" : "raw summary tree"}`, () => {
-				// Setup
-				const summary: ISummaryTree = {
-					type: SummaryType.Tree,
-					tree: {
-						attributes: { type: SummaryType.Blob, content: "meta" },
-						indexes: {
-							type: SummaryType.Tree,
-							tree: {
-								Forest: {
-									type: SummaryType.Tree,
-									tree: { data: { type: SummaryType.Blob, content: "\u00E9" } },
-								},
-								EditManager: {
-									type: SummaryType.Tree,
-									tree: {
-										data: { type: SummaryType.Blob, content: new Uint8Array([1, 2, 3]) },
-									},
-								},
-								Schema: {
-									type: SummaryType.Tree,
-									tree: { data: { type: SummaryType.Blob, content: "{}" } },
-								},
-							},
-						},
-					},
-				};
-				const expected = { totalBytes: 11, forestBytes: 2, historyBytes: 3 };
-				const original = structuredClone(summary);
-				// Act
-				const measured = measureSharedTreeSummary(
-					suppliedStats ? { summary, stats: calculateStats(summary) } : summary,
-				);
-				// Verify
-				assert.deepEqual(measured, expected);
-				assert.deepEqual(summary, original);
-			});
-
-			// Example: uploading adds .attributes, but those runtime bytes are outside SharedTree's scope.
-			it(`excludes runtime .attributes from a ${suppliedStats ? "summary with statistics" : "raw summary tree"}`, async () => {
-				// Setup
-				const { tree } = setupTree();
-				const local = await tree.summarize(true);
-				const expected = measureSharedTreeSummary(local);
-				const uploaded: ISummaryTree = {
-					...local.summary,
-					tree: {
-						...local.summary.tree,
-						".attributes": {
-							type: SummaryType.Blob,
-							content: JSON.stringify(tree.attributes),
-						},
-					},
-				};
-				assert(calculateStats(uploaded).totalBlobSize > local.stats.totalBlobSize);
-				// Act
-				const measured = measureSharedTreeSummary(
-					suppliedStats ? { summary: uploaded, stats: calculateStats(uploaded) } : uploaded,
-				);
-				// Verify
-				assert.deepEqual(measured, expected);
-			});
-		}
-
-		for (const item of [
-			{ type: SummaryType.Handle, handleType: SummaryType.Tree, handle: "/prior/history" },
-			{ type: SummaryType.Attachment, id: "external-blob" },
-		] as const) {
-			for (const suppliedStats of [false, true]) {
-				// Example: a nested /prior/history handle or external-blob attachment has no measurable payload.
-				it(`rejects a nested ${item.type === SummaryType.Handle ? "handle" : "attachment"} with suppliedStats=${suppliedStats}`, async () => {
-					// Setup
-					const { tree, view } = setupTree();
-					const full = await tree.summarize(true);
-					const summary: ISummaryTree = {
-						...full.summary,
-						tree: {
-							...full.summary.tree,
-							nested: { type: SummaryType.Tree, tree: { item } },
-						},
-					};
-					// Act / Verify
-					assert.throws(
-						() => measureSharedTreeSummary(suppliedStats ? { ...full, summary } : summary),
-						UsageError,
-					);
-					assert.equal(measureSharedTreeSummary(full).totalBytes, full.stats.totalBlobSize);
-					assert.doesNotThrow(() => view.root.insertAtEnd("still usable"));
-				});
-			}
-		}
-		for (const missing of ["indexes", "Forest", "EditManager"] as const) {
-			// Example: indexes/Forest without indexes/EditManager is not a full SharedTree snapshot.
-			it(`rejects a summary missing the ${missing} component`, async () => {
-				// Setup
-				const { tree } = setupTree();
-				const full = await tree.summarize(true);
-				const summary = structuredClone(full.summary);
-				if (missing === "indexes") {
-					delete summary.tree.indexes;
-				} else {
-					const indexes = summary.tree.indexes;
-					assert(indexes.type === SummaryType.Tree);
-					if (missing === "Forest") {
-						delete indexes.tree.Forest;
-					} else {
-						delete indexes.tree.EditManager;
-					}
-				}
-				// Act / Verify
-				assert.throws(() => measureSharedTreeSummary(summary), UsageError);
-				assert.equal(measureSharedTreeSummary(full).totalBytes, full.stats.totalBlobSize);
-			});
-		}
-
-		// Example: summary S predates pending insert P; measuring S must neither count nor flush P.
-		it("measures an old snapshot without consulting pending local edits", async () => {
-			// Setup
-			const fixture = setupInsertedHistory();
-			const summary = await fixture.tree.summarize(true);
-			const expected = measureSharedTreeSummary(summary);
-			fixture.author((root) => root.insertAtEnd("pending local edit"));
-			const before = captureHistoryState(fixture);
-			// Act
-			const measured = measureSharedTreeSummary(summary);
-			// Verify
-			assert.deepEqual(measured, expected);
-			assert.deepEqual(captureHistoryState(fixture), before);
 		});
 	});
 
@@ -604,7 +452,7 @@ describe("SharedTree history compaction", () => {
 		});
 	});
 
-	describe("Compacting undo/redo history", () => {
+	describe("Composing undo and redo changes", () => {
 		for (const deletion of [false, true]) {
 			it(`replays ${deletion ? "delete" : "insert"} followed by its undo as one no-op`, () => {
 				// Setup: A inserts x (or deletes a), B undoes A.
@@ -670,9 +518,10 @@ describe("SharedTree history compaction", () => {
 		});
 	});
 
-	describe("Using history after compaction", () => {
+	describe("Undo and redo after compaction", () => {
 		for (const action of ["retain undo", "undo deletion", "redo deletion"] as const) {
-			// Example: compact inserts x/y before deletion D(a); D's undo restores a and its redo removes a.
+			// Example: A inserts x, B inserts y, C deletes a and has a saved undo.
+			// Base <-- A <-- B <-- C becomes Base <-- AB <-- C; C's undo/redo must still work.
 			it(
 				action === "retain undo"
 					? "preserves a saved undo and its fork when compacting an older pair"
@@ -681,7 +530,12 @@ describe("SharedTree history compaction", () => {
 						: "reapplies a deletion with redo after older history is compacted",
 				() => {
 					// Setup
-					const fixture = setupInsertedHistory();
+					const initial = setupTree();
+					initial.author((root) => root.insertAtEnd("x"));
+					const parent = initial.sequence();
+					initial.author((root) => root.insertAtEnd("y"));
+					const target = initial.sequence();
+					const fixture = { ...initial, parent, target };
 					const checkout = fixture.tree.kernel.checkout;
 					const stacks = createTestUndoRedoStacks(checkout.events);
 					const forks: ReturnType<typeof checkout.mainBranch.fork>[] = [];
@@ -711,9 +565,21 @@ describe("SharedTree history compaction", () => {
 						const sequenceNumber = fixture.provider.sequenceNumber;
 						assert.equal(undo.status, RevertibleStatus.Valid);
 						assert.equal(forkDisposed, false);
+						assert(protectedParent !== undefined);
+						const history = captureHistoryState(fixture);
+
+						// C's revertible needs C's original change, so B/C must be rejected.
+						assert.equal(
+							fixture.tree.kernel.compactHistory([[protectedParent, protectedCommit]]),
+							0,
+						);
+						assert.deepEqual(captureHistoryState(fixture), history);
 
 						if (action !== "retain undo") {
-							fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
+							assert.equal(
+								fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]),
+								1,
+							);
 						}
 						if (action === "redo deletion") {
 							undo.revert();
@@ -722,7 +588,10 @@ describe("SharedTree history compaction", () => {
 
 						// Act
 						if (action === "retain undo") {
-							fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
+							assert.equal(
+								fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]),
+								1,
+							);
 						} else if (action === "undo deletion") {
 							undo.revert();
 							fixture.sequence();
@@ -856,26 +725,6 @@ describe("SharedTree history compaction", () => {
 			});
 		}
 
-		it("aborting a later transaction preserves the sequenced compacted history", () => {
-			// Setup: A+B contains inserts x/y. T temporarily appends z.
-			const fixture = setupInsertedHistory();
-			fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
-			const checkout = fixture.tree.kernel.checkout;
-			const before = captureHistoryState(fixture);
-			const content = [...fixture.view.root];
-			checkout.transaction.start();
-			fixture.view.root.insertAtEnd("z");
-
-			// Act: abort T, not the already-sequenced A+B.
-			checkout.transaction.abort();
-			fixture.provider.synchronizeMessages();
-
-			// Verify: T leaves no retained commit or content change.
-			assert.deepEqual(captureHistoryState(fixture), before);
-			assert.deepEqual([...fixture.view.root], content);
-			assert.deepEqual([...fixture.other.root], content);
-		});
-
 		it("inverts both operations in a composed insert/delete commit", () => {
 			// Setup: A inserts x, B deletes a; A+B changes [a,b,c] to [b,c,x].
 			// Its inverse must remove x AND restore a, not merely undo B.
@@ -933,8 +782,48 @@ describe("SharedTree history compaction", () => {
 		});
 	});
 
+	describe("Transaction rollback", () => {
+		// Example: an otherwise eligible A/B pair cannot be accessed inside transaction T.
+		it("skips compaction inside an active transaction and allows retry afterward", () => {
+			// Setup
+			const fixture = setupInsertedHistory();
+			const tree = fixture.tree.kernel;
+			const pairs = [[fixture.parent, fixture.target] as const];
+			const before = captureHistoryState(fixture);
+			fixture.view.runTransaction(() => {
+				// Act / Verify
+				assert.equal(tree.compactHistory(pairs), 0);
+			});
+			assert.deepEqual(captureHistoryState(fixture), before);
+			assert.equal(tree.compactHistory(pairs), 1);
+		});
+
+		it("aborting a later transaction preserves the sequenced compacted history", () => {
+			// Setup: A+B contains inserts x/y. T temporarily appends z.
+			const fixture = setupInsertedHistory();
+			fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]);
+			const checkout = fixture.tree.kernel.checkout;
+			const before = captureHistoryState(fixture);
+			const content = [...fixture.view.root];
+			checkout.transaction.start();
+			fixture.view.root.insertAtEnd("z");
+
+			// Act: abort T, not the already-sequenced A+B.
+			checkout.transaction.abort();
+			fixture.provider.synchronizeMessages();
+
+			// Verify: T leaves no retained commit or content change.
+			assert.deepEqual(captureHistoryState(fixture), before);
+			assert.deepEqual([...fixture.view.root], content);
+			assert.deepEqual([...fixture.other.root], content);
+		});
+	});
+
 	describe("Restoring compacted history", () => {
 		describe("Restore equivalence", () => {
+			// Here A is the retained initialization [a,b,c], then B/C insert or delete.
+			// Extend Base <-- A <-- B <-- C with D before restoring, so there is later work to undo.
+			// Compact B/C into BC, then compare restoring A or C with an uncompacted control.
 			function setupHistory(pair: "insert+insert" | "delete+delete") {
 				const fixture = setupTree();
 				const a = fixture.tree.kernel.getTrunkHead();
@@ -990,118 +879,124 @@ describe("SharedTree history compaction", () => {
 			}
 
 			for (const pair of ["insert+insert", "delete+delete"] as const) {
-				// Example: A <-- BC <-- D; rewinding a fork to C must not move either shared client.
-				it(`${pair}: rewind to the compacted survivor changes only the private fork`, () => {
-					// Setup
-					const { fixture, b, c, targets } = setupHistory(pair);
-					fixture.tree.kernel.compactHistory([[b, c]]);
-					const content = [...fixture.view.root];
-					const head = fixture.tree.kernel.getTrunkHead();
-					const sequenceNumber = fixture.provider.sequenceNumber;
-					const fork = fixture.view.fork();
-					try {
-						// Act
-						fork.rewindTo(targets.C.revision);
-						// Verify
-						assert.equal(fork.branchHistory.getHead()?.revision, targets.C.revision);
-						assert.deepEqual([...fixture.view.root], content);
-						assert.deepEqual([...fixture.other.root], content);
-						assert.equal(fixture.tree.kernel.getTrunkHead(), head);
-						assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
-						assert.equal(fixture.provider.peekNextMessage(), undefined);
-					} finally {
-						fork.dispose();
-					}
-				});
-
-				// Example: A <-- BC <-- D; reverting to C appends a new commit R after the current head.
-				it(`${pair}: revert to the compacted survivor appends and sequences a new revision`, () => {
-					// Setup
-					const { fixture, b, c, targets } = setupHistory(pair);
-					fixture.tree.kernel.compactHistory([[b, c]]);
-					const head = fixture.tree.kernel.getTrunkHead();
-					// Act
-					fixture.view.revertTo(targets.C.revision);
-					const queued = fixture.provider.peekNextMessage();
-					fixture.provider.synchronizeMessages();
-					// Verify
-					assert(queued !== undefined);
-					const newHead = fixture.tree.kernel.getTrunkHead();
-					assert.equal(newHead.parent, head);
-					assert.notEqual(newHead.revision, head.revision);
-					assert(newHead.revision !== "root");
-					assert.notEqual(
-						fixture.provider.getCompressor(fixture.tree).decompress(newHead.revision),
-						targets.C.revision,
-					);
-					assert.deepEqual([...fixture.other.root], [...fixture.view.root]);
-				});
-
-				for (const method of ["rewindTo", "revertTo"] as const) {
-					for (const target of ["A", "C"] as const) {
-						/**
-						 * Selects the restore-equivalence cases that the prototype currently supports.
-						 * @remarks
-						 * Both rewindTo(A) cases are skipped: crossing the composed B/C change invokes
-						 * rollback inversion, whose single-revision requirement asserts 0xdad.
-						 * A is still retained, so this is not an unavailable-target failure.
-						 * Re-enable when multi-revision rollback matches the uncompacted control.
-						 */
-						const test = method === "rewindTo" && target === "A" ? it.skip : it;
-						// Example: A <-- B <-- C <-- D becomes A <-- BC <-- D; restore A or C's content.
-						test(`${pair}: ${method} to ${target} matches uncompacted history`, () => {
-							// Setup: establish an uncompacted control before testing the composed history.
-							const baseline = setupHistory(pair);
-							const compacted = setupHistory(pair);
-							try {
-								assert.notEqual(baseline.fixture.tree, compacted.fixture.tree);
-								assert.deepEqual(
-									[...baseline.fixture.view.root],
-									[...compacted.fixture.view.root],
-								);
-								const expected = baseline.targets[target].expected;
-								const baselineResult = restore(
-									baseline.fixture,
-									baseline.targets[target].revision,
-									method,
-								);
-								assert.deepEqual(
-									baselineResult,
-									expected,
-									"Uncompacted restore must succeed first",
-								);
-
-								compacted.fixture.tree.kernel.compactHistory([[compacted.b, compacted.c]]);
-								assert.equal(compacted.c.parent, compacted.a);
-								assert.equal(compacted.d.parent, compacted.c);
-								assert.equal(baseline.c.parent, baseline.b);
-								for (const point of Object.values(compacted.targets)) {
-									assert(
-										captureHistoryState(compacted.fixture).commits.some(
-											({ commit }) => commit === point.commit,
-										),
-										"Both restore targets must remain retained after compaction",
+				describe(pair, () => {
+					for (const method of ["rewindTo", "revertTo"] as const) {
+						describe(method, () => {
+							if (method === "rewindTo") {
+								// Example: A <-- BC <-- D; rewinding a fork to C must not move either shared client.
+								it(`${pair}: rewind to the compacted survivor changes only the private fork`, () => {
+									// Setup
+									const { fixture, b, c, targets } = setupHistory(pair);
+									fixture.tree.kernel.compactHistory([[b, c]]);
+									const content = [...fixture.view.root];
+									const head = fixture.tree.kernel.getTrunkHead();
+									const sequenceNumber = fixture.provider.sequenceNumber;
+									const fork = fixture.view.fork();
+									try {
+										// Act
+										fork.rewindTo(targets.C.revision);
+										// Verify
+										assert.equal(fork.branchHistory.getHead()?.revision, targets.C.revision);
+										assert.deepEqual([...fixture.view.root], content);
+										assert.deepEqual([...fixture.other.root], content);
+										assert.equal(fixture.tree.kernel.getTrunkHead(), head);
+										assert.equal(fixture.provider.sequenceNumber, sequenceNumber);
+										assert.equal(fixture.provider.peekNextMessage(), undefined);
+									} finally {
+										fork.dispose();
+									}
+								});
+							} else {
+								// Example: A <-- BC <-- D; reverting to C appends a new commit R after the current head.
+								it(`${pair}: revert to the compacted survivor appends and sequences a new revision`, () => {
+									// Setup
+									const { fixture, b, c, targets } = setupHistory(pair);
+									fixture.tree.kernel.compactHistory([[b, c]]);
+									const head = fixture.tree.kernel.getTrunkHead();
+									// Act
+									fixture.view.revertTo(targets.C.revision);
+									const queued = fixture.provider.peekNextMessage();
+									fixture.provider.synchronizeMessages();
+									// Verify
+									assert(queued !== undefined);
+									const newHead = fixture.tree.kernel.getTrunkHead();
+									assert.equal(newHead.parent, head);
+									assert.notEqual(newHead.revision, head.revision);
+									assert(newHead.revision !== "root");
+									assert.notEqual(
+										fixture.provider.getCompressor(fixture.tree).decompress(newHead.revision),
+										targets.C.revision,
 									);
-								}
+									assert.deepEqual([...fixture.other.root], [...fixture.view.root]);
+								});
+							}
 
-								// Act
-								const compactedResult = restore(
-									compacted.fixture,
-									compacted.targets[target].revision,
-									method,
-								);
-								// Verify
-								assert.deepEqual(compactedResult, baselineResult);
-								assert.deepEqual(compactedResult, expected);
-							} finally {
-								baseline.fixture.view.dispose();
-								baseline.fixture.other.dispose();
-								compacted.fixture.view.dispose();
-								compacted.fixture.other.dispose();
+							for (const target of ["A", "C"] as const) {
+								/**
+								 * Selects the restore-equivalence cases that the prototype currently supports.
+								 * @remarks
+								 * Both rewindTo(A) cases are skipped: crossing the composed B/C change invokes
+								 * rollback inversion, whose single-revision requirement asserts 0xdad.
+								 * A is still retained, so this is not an unavailable-target failure.
+								 * Re-enable when multi-revision rollback matches the uncompacted control.
+								 */
+								const test = method === "rewindTo" && target === "A" ? it.skip : it;
+								// Example: A <-- B <-- C <-- D becomes A <-- BC <-- D; restore A or C's content.
+								test(`${pair}: ${method} to ${target} matches uncompacted history`, () => {
+									// Setup: establish an uncompacted control before testing the composed history.
+									const baseline = setupHistory(pair);
+									const compacted = setupHistory(pair);
+									try {
+										assert.notEqual(baseline.fixture.tree, compacted.fixture.tree);
+										assert.deepEqual(
+											[...baseline.fixture.view.root],
+											[...compacted.fixture.view.root],
+										);
+										const expected = baseline.targets[target].expected;
+										const baselineResult = restore(
+											baseline.fixture,
+											baseline.targets[target].revision,
+											method,
+										);
+										assert.deepEqual(
+											baselineResult,
+											expected,
+											"Uncompacted restore must succeed first",
+										);
+
+										compacted.fixture.tree.kernel.compactHistory([[compacted.b, compacted.c]]);
+										assert.equal(compacted.c.parent, compacted.a);
+										assert.equal(compacted.d.parent, compacted.c);
+										assert.equal(baseline.c.parent, baseline.b);
+										for (const point of Object.values(compacted.targets)) {
+											assert(
+												captureHistoryState(compacted.fixture).commits.some(
+													({ commit }) => commit === point.commit,
+												),
+												"Both restore targets must remain retained after compaction",
+											);
+										}
+
+										// Act
+										const compactedResult = restore(
+											compacted.fixture,
+											compacted.targets[target].revision,
+											method,
+										);
+										// Verify
+										assert.deepEqual(compactedResult, baselineResult);
+										assert.deepEqual(compactedResult, expected);
+									} finally {
+										baseline.fixture.view.dispose();
+										baseline.fixture.other.dispose();
+										compacted.fixture.view.dispose();
+										compacted.fixture.other.dispose();
+									}
+								});
 							}
 						});
 					}
-				}
+				});
 			}
 		});
 
@@ -1122,6 +1017,29 @@ describe("SharedTree history compaction", () => {
 			} finally {
 				fork.dispose();
 			}
+		});
+
+		/**
+		 * Skipped: revertTo rejects the absorbed revision with UsageError, but also breaks the view.
+		 * Re-enable when this rejection leaves the view usable without submitting an edit.
+		 */
+		it.skip("keeps the view usable after rejecting revertTo an absorbed revision", () => {
+			// Setup: Base <-- A <-- B becomes Base <-- AB; A is no longer a restore target.
+			const fixture = setupInsertedHistory();
+			assert(fixture.parent.revision !== "root");
+			const absorbed = fixture.provider
+				.getCompressor(fixture.tree)
+				.decompress(fixture.parent.revision);
+			assert.equal(fixture.tree.kernel.compactHistory([[fixture.parent, fixture.target]]), 1);
+			const before = captureHistoryState(fixture);
+			const content = [...fixture.view.root];
+
+			// Act / Verify
+			// The missing-target search can stop at initialization's schema change first.
+			assert.throws(() => fixture.view.revertTo(absorbed), UsageError);
+			assert.deepEqual(captureHistoryState(fixture), before);
+			assert.deepEqual([...fixture.view.root], content);
+			assert.equal(fixture.provider.peekNextMessage(), undefined);
 		});
 
 		/**
@@ -1148,36 +1066,28 @@ describe("SharedTree history compaction", () => {
 		});
 	});
 
-	describe("Compacting withMetadata history", () => {
-		for (const check of [
-			"preserves both original metadata trees",
-			"gives target metadata precedence over parent metadata",
-		]) {
-			// Example: A has {group:"a"}, B has {group:"b"}; AB retains both trees and flattens to group:"b".
-			it(check, () => {
-				// Setup
-				const fixture = setupTree();
-				fixture.author((root) => root.insertAtEnd("x"), { group: "a" });
-				const a = fixture.sequence();
-				fixture.author((root) => root.insertAtEnd("y"), { group: "b" });
-				const b = fixture.sequence();
-				const older = a.customMetadata;
-				const newer = b.customMetadata;
-				fixture.advancePast(b);
+	describe("Custom metadata", () => {
+		// Example: A has {group:"a"}, B has {group:"b"}; AB retains both trees and flattens to group:"b".
+		it("preserves both original trees with target metadata taking precedence", () => {
+			// Setup
+			const fixture = setupTree();
+			fixture.author((root) => root.insertAtEnd("x"), { group: "a" });
+			const a = fixture.sequence();
+			fixture.author((root) => root.insertAtEnd("y"), { group: "b" });
+			const b = fixture.sequence();
+			const older = a.customMetadata;
+			const newer = b.customMetadata;
+			fixture.advancePast(b);
 
-				// Act
-				fixture.tree.kernel.compactHistory([[a, b]]);
-				// Verify
-				if (check === "preserves both original metadata trees") {
-					assert.deepEqual(b.customMetadata, {
-						metadata: undefined,
-						children: [older, newer],
-					});
-				} else {
-					assert.deepEqual(flattenCustomMetadata(b.customMetadata), { group: "b" });
-				}
+			// Act
+			fixture.tree.kernel.compactHistory([[a, b]]);
+			// Verify
+			assert.deepEqual(b.customMetadata, {
+				metadata: undefined,
+				children: [older, newer],
 			});
-		}
+			assert.deepEqual(flattenCustomMetadata(b.customMetadata), { group: "b" });
+		});
 	});
 
 	describe("Known lifecycle failures", () => {

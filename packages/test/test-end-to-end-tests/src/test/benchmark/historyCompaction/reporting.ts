@@ -44,11 +44,7 @@ export function reportCompactionMeasurements(
 	} = context;
 	const { rowCount, opCount } = profile;
 	const data = measurements.map((measurement): CollectedData => {
-		const { location, beforeCommits, afterCommits, pairCount } = measurement;
-		const [before, after] = [measurement.before, measurement.after].map((size) => ({
-			...size,
-			otherBytes: size.totalBytes - size.forestBytes - size.historyBytes,
-		}));
+		const { location, beforeCommits, afterCommits, pairCount, before, after } = measurement;
 		const remainingWorkload = retainedWorkloadCount - pairCount;
 		const remainingEligible = eligibleCount - pairCount;
 		// Preserve existing summarizer metric names for report consumers.
@@ -130,11 +126,6 @@ export function reportCompactionMeasurements(
 			},
 			{ name: `${location}.pairCount`, value: pairCount, units: "count" },
 			{
-				name: `${location}.pairSelectionMs`,
-				value: measurement.pairSelectionMs,
-				units: "ms",
-			},
-			{
 				name: `${location}.minimumSequenceNumber`,
 				value: measurement.minimumSequenceNumber,
 				units: "count",
@@ -155,11 +146,6 @@ export function reportCompactionMeasurements(
 			{
 				name: `${location}.forkProtectedCommits`,
 				value: eligibility === "fork-protected" ? retainedWorkloadCount - eligibleCount : 0,
-				units: "count",
-			},
-			{
-				name: `${location}.remainingWorkloadCommits`,
-				value: remainingWorkload,
 				units: "count",
 			},
 			{ name: `${location}.groupSize`, value: groupSize, units: "count" },

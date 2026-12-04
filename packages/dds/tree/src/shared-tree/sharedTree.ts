@@ -379,16 +379,12 @@ export class SharedTreeKernel
 	/**
 	 * Combines each caller-selected current commit into its target commit.
 	 * @remarks
-	 * The caller chooses every pair; this execution call does not select commits.
-	 * In each `[current, target]` pair, current must immediately precede target in the remaining history.
-	 * The target keeps its identity; the current commit is no longer a separate history entry.
-	 * Pairs are processed in order, so a surviving commit can be used by a later pair.
-	 * EditManager checks eligibility immediately before each pair and skips unsafe pairs.
-	 * Active transactions or pending local edits return zero without compacting.
-	 * Deferred trimming is completed internally before retained membership is checked.
-	 * Each pair is composed and applied immediately; earlier pairs remain applied if a later composition throws.
+	 * Uses {@link SharedTreeCore.compactHistory} to check and apply the pairs.
+	 * Checks checkout lifecycle constraints even for an empty array.
+	 * Returns zero during an active transaction, so its abort state is not affected.
+	 * Cached inverses and previously captured restore callbacks are not invalidated.
+	 * Restoring across compacted history is therefore not supported in every case.
 	 * This call does not generate or upload a summary.
-	 * An empty array (`[]`) changes nothing, but still checks checkout lifecycle constraints.
 	 *
 	 * @param pairs - Candidate `[current, target]` pairs of retained main-trunk commits.
 	 * @returns The number of pairs compacted.

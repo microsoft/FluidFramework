@@ -51,7 +51,7 @@ export class DocumentSharedTree implements IDocumentLoaderAndSummarizer {
 	public readonly factory: ReturnType<ReturnType<typeof configuredSharedTree>["getFactory"]>;
 	public readonly config: ITestContainerConfig;
 	public readonly channelIds: readonly string[];
-	private readonly containers: IContainer[] = [];
+	private readonly containers = new Set<IContainer>();
 	private _mainContainer: IContainer | undefined;
 
 	public constructor(
@@ -96,7 +96,16 @@ export class DocumentSharedTree implements IDocumentLoaderAndSummarizer {
 	}
 
 	private trackContainer(container: IContainer): void {
-		this.containers.push(container);
+		if (!container.closed && !container.disposed) {
+			this.containers.add(container);
+			const untrack = (): void => {
+				this.containers.delete(container);
+				container.off("closed", untrack);
+				container.off("disposed", untrack);
+			};
+			container.once("closed", untrack);
+			container.once("disposed", untrack);
+		}
 		this.options.onContainerCreated?.(container);
 	}
 
@@ -104,9 +113,8 @@ export class DocumentSharedTree implements IDocumentLoaderAndSummarizer {
 		if (this.options.synchronize !== undefined) {
 			await this.options.synchronize();
 		} else {
-			const containers = this.containers.filter((container) => !container.closed);
-			if (containers.length > 0) {
-				await this.props.provider.ensureSynchronized(...containers);
+			if (this.containers.size > 0) {
+				await this.props.provider.ensureSynchronized(...this.containers);
 			}
 		}
 	}

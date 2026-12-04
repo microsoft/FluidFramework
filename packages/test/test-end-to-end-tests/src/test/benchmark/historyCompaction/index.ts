@@ -10,8 +10,10 @@ export {
 	applyWorkload,
 	prepareBenchmarkBaseline,
 	setupScenario,
-	verifyCompaction,
-	verifyMeasurements,
-	verifyReloads,
 	type BenchmarkResources,
 } from "./scenario.js";
+export {
+	verifyCompaction,
+	verifyMeasurements,
+	verifyReloadsAndMeasure,
+} from "./verification.js";

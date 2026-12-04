@@ -292,7 +292,13 @@ export class SharedTreeCore<
 
 	/**
 	 * Checks and applies candidate pairs in order, skipping ineligible pairs.
-	 * Pending local edits prevent compaction; deferred trimming is completed internally.
+	 * @remarks
+	 * Each current commit must immediately precede its target in retained main history.
+	 * The target keeps its identity and contains both changes after compaction.
+	 * Collaboration and registered-fork bounds preserve history needed by incoming edits,
+	 * branch rebasing, and undo/redo revertibles.
+	 * Pending local edits are not candidates and do not block eligible sequenced history.
+	 * Deferred trimming is completed internally.
 	 * Earlier pairs remain applied if a later composition throws.
 	 * @param pairs - Candidate `[current, target]` pairs; the target survives.
 	 * @returns The number of pairs compacted.

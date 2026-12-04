@@ -23,7 +23,7 @@ import {
 	setupScenario,
 	verifyCompaction,
 	verifyMeasurements,
-	verifyReloads,
+	verifyReloadsAndMeasure,
 	type BenchmarkResources,
 } from "./historyCompaction/index.js";
 
@@ -63,6 +63,7 @@ describeCompat(
 							baseline.local.workloads.compacted,
 							groupSize,
 							baseline.selectedCount,
+							baseline.local.sizes.compacted,
 						);
 						assert.deepEqual(
 							getRetainedCommits(baseline.summary.trees.compacted),
@@ -73,11 +74,12 @@ describeCompat(
 							baseline.summary.workloads.compacted,
 							groupSize,
 							baseline.selectedCount,
+							baseline.summary.sizes.compacted,
 						);
 						const timings = { local: localTiming, summarizer: summarizerTiming };
 						await verifyCompaction(scenario, baseline, timings, groupSize);
-						const measurements = await verifyReloads(scenario, baseline, timings);
-						verifyMeasurements(testCase, baseline, measurements);
+						const measurements = await verifyReloadsAndMeasure(scenario, baseline, timings);
+						verifyMeasurements(measurements);
 						const data = reportCompactionMeasurements(
 							{
 								testCase,
