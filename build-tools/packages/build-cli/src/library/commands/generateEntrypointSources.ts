@@ -137,7 +137,6 @@ export async function generateEntrypointSources({
 	const project = new Project({
 		manipulationSettings: { indentationText: IndentationText.Tab },
 		tsConfigFilePath: tsconfigMainPath,
-		skipAddingFilesFromTsConfig: true,
 		compilerOptions:
 			tsconfigMainPath === undefined
 				? {
@@ -146,6 +145,7 @@ export async function generateEntrypointSources({
 					}
 				: undefined,
 	});
+	// `add` is used instead of `get` here in case that tsconfig is not provided/found.
 	const mainSourceFile = project.addSourceFileAtPath(mainPath);
 	const mainJsPath = mainPath.replace(
 		/\.(?:d\.)?([cm]?)tsx?$/,

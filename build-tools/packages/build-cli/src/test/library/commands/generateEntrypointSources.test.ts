@@ -929,6 +929,72 @@ const literal: false = foo.value;
 			);
 		});
 
+		it("resolves ambient module exports included by the main configuration", async () => {
+			const main = path.join(directory, "source/index.ts");
+			const tsconfigMainPath = path.join(directory, "tsconfig.json");
+			await writeFile(
+				tsconfigMainPath,
+				JSON.stringify({
+					extends: "./config/base.json",
+					compilerOptions: { module: "NodeNext", types: [], skipLibCheck: true },
+					include: ["source/**/*.ts"],
+					exclude: ["source/entrypoints/**/*"],
+				}),
+			);
+			await writeFile(
+				path.join(directory, "source/ambient.d.ts"),
+				`declare module "virtual" {
+	/** @public */
+	export interface Value { value: number; }
+	/** @beta */
+	export const betaValue: Value;
+}`,
+			);
+			await writeFile(main, 'export { type Value, betaValue } from "virtual";');
+			const project = new Project({ tsConfigFilePath: tsconfigMainPath });
+			assert.deepEqual(
+				project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+				[],
+			);
+			const publicPath = path.join(directory, "source/entrypoints/public.ts");
+			const betaPath = path.join(directory, "source/entrypoints/beta.ts");
+			const outputs = new Set([publicPath, betaPath]);
+
+			await generateEntrypointSources({
+				mainEntrypoint: main,
+				tsconfigMainPath,
+				verbatimModuleSyntax: true,
+				outputs,
+				commandLine: "test",
+				log: logger,
+			});
+
+			project.addSourceFilesAtPaths([...outputs]);
+			const publicExport = project.getSourceFileOrThrow(publicPath).getExportDeclarations()[0];
+			assert(publicExport !== undefined);
+			assert.equal(publicExport.isTypeOnly(), true);
+			assert.deepEqual(
+				publicExport.getNamedExports().map((specifier) => specifier.getName()),
+				["Value"],
+			);
+			const betaExport = project.getSourceFileOrThrow(betaPath).getExportDeclarations()[0];
+			assert(betaExport !== undefined);
+			assert.equal(betaExport.isTypeOnly(), false);
+			assert.deepEqual(
+				betaExport
+					.getNamedExports()
+					.map((specifier) => [specifier.getName(), specifier.isTypeOnly()]),
+				[
+					["Value", true],
+					["betaValue", false],
+				],
+			);
+			assert.deepEqual(
+				project.getPreEmitDiagnostics().map((diagnostic) => diagnostic.getMessageText()),
+				[],
+			);
+		});
+
 		it("emits an empty module and does not overwrite the input", async () => {
 			// Setup a main module without public APIs.
 			const main = path.join(directory, "source/index.ts");
