@@ -506,6 +506,7 @@ export abstract class ChunkTraversal
 			// Long scans (anything over length 1 per `index` checks below) avoid O(#chunks) linear walk by using the chunk sequence index.
 			const owner =
 				index < -1 || index > exited.rootLength ? getChunkSequence(frame.chunks) : undefined;
+			// The chunk sequence also needs to be used when this cursor is being used for editing: restoring the parent may have rebalanced the field and invalidated `frame.indexOfChunk`
 			if (owner !== undefined || this.navigationHooks !== undefined) {
 				const length = owner?.length ?? this.local.getFieldLength();
 				if (fieldIndex >= 0 && fieldIndex < length) {
