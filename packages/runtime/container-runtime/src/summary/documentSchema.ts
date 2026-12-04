@@ -234,14 +234,18 @@ class TrueOrUndefinedMax extends TrueOrUndefined {
 }
 
 class MultiChoice implements IProperty<string | undefined> {
-	constructor(private readonly choices: string[]) {}
+	readonly #choices: string[];
+
+	constructor(choices: string[]) {
+		this.#choices = choices;
+	}
 
 	public and(persistedSchema?: string, providedSchema?: string): string | undefined {
 		if (persistedSchema === undefined || providedSchema === undefined) {
 			return undefined;
 		}
-		return this.choices[
-			Math.min(this.choices.indexOf(persistedSchema), this.choices.indexOf(providedSchema))
+		return this.#choices[
+			Math.min(this.#choices.indexOf(persistedSchema), this.#choices.indexOf(providedSchema))
 		];
 	}
 
@@ -252,13 +256,13 @@ class MultiChoice implements IProperty<string | undefined> {
 		if (providedSchema === undefined) {
 			return persistedSchema;
 		}
-		return this.choices[
-			Math.max(this.choices.indexOf(persistedSchema), this.choices.indexOf(providedSchema))
+		return this.#choices[
+			Math.max(this.#choices.indexOf(persistedSchema), this.#choices.indexOf(providedSchema))
 		];
 	}
 
 	public validate(t: unknown): boolean {
-		return t === undefined || (typeof t === "string" && this.choices.includes(t));
+		return t === undefined || (typeof t === "string" && this.#choices.includes(t));
 	}
 }
 

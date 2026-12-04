@@ -70,32 +70,39 @@ function getContentsWithStashedOpHandling(
 }
 
 export class ChannelDeltaConnection implements IDeltaConnection {
-	private _handler: IDeltaHandler | undefined;
-	private stashedOpMd: StashedOpMetadata | undefined;
+	#attachedHandler: IDeltaHandler | undefined;
+	#stashedOpMd: StashedOpMetadata | undefined;
 
-	private get handler(): IDeltaHandler {
-		assert(!!this._handler, 0x177 /* "Missing delta handler" */);
-		return this._handler;
+	get #handler(): IDeltaHandler {
+		assert(!!this.#attachedHandler, 0x177 /* "Missing delta handler" */);
+		return this.#attachedHandler;
 	}
 	public get connected(): boolean {
-		return this._connected;
+		return this.#connected;
 	}
+	#connected: boolean;
+	readonly #submitFn: (content: unknown, localOpMetadata: unknown) => void;
+	readonly #isAttachedAndVisible: () => boolean;
 
 	constructor(
-		private _connected: boolean,
-		private readonly submitFn: (content: unknown, localOpMetadata: unknown) => void,
+		_connected: boolean,
+		submitFn: (content: unknown, localOpMetadata: unknown) => void,
 		public readonly dirty: () => void,
-		private readonly isAttachedAndVisible: () => boolean,
-	) {}
+		isAttachedAndVisible: () => boolean,
+	) {
+		this.#connected = _connected;
+		this.#submitFn = submitFn;
+		this.#isAttachedAndVisible = isAttachedAndVisible;
+	}
 
 	public attach(handler: IDeltaHandler): void {
-		assert(this._handler === undefined, 0x178 /* "Missing delta handler on attach" */);
-		this._handler = handler;
+		assert(this.#attachedHandler === undefined, 0x178 /* "Missing delta handler on attach" */);
+		this.#attachedHandler = handler;
 	}
 
 	public setConnectionState(connected: boolean): void {
-		this._connected = connected;
-		this.handler.setConnectionState(connected);
+		this.#connected = connected;
+		this.#handler.setConnectionState(connected);
 	}
 
 	public processMessages(messageCollection: IRuntimeMessageCollection): void {
@@ -104,7 +111,7 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 			const newMessagesContent = getContentsWithStashedOpHandling(
 				messageCollection.messagesContent,
 			);
-			this.handler.processMessages({
+			this.#handler.processMessages({
 				...messageCollection,
 				messagesContent: newMessagesContent,
 			});
@@ -119,36 +126,36 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 
 	public reSubmit(content: unknown, localOpMetadata: unknown, squash: boolean): void {
 		processWithStashedOpMetadataHandling(content, localOpMetadata, (contents, metadata) =>
-			this.handler.reSubmit(contents, metadata, squash),
+			this.#handler.reSubmit(contents, metadata, squash),
 		);
 	}
 
 	public rollback(content: unknown, localOpMetadata: unknown): void {
-		if (this.handler.rollback === undefined) {
+		if (this.#handler.rollback === undefined) {
 			throw new Error("Handler doesn't support rollback");
 		}
 		processWithStashedOpMetadataHandling(
 			content,
 			localOpMetadata,
-			this.handler.rollback.bind(this.handler),
+			this.#handler.rollback.bind(this.#handler),
 		);
 	}
 
 	public applyStashedOp(content: unknown): unknown {
 		try {
-			this.stashedOpMd = this.isAttachedAndVisible() ? createStashedOpMetadata() : undefined;
-			this.handler.applyStashedOp(content);
-			return this.stashedOpMd;
+			this.#stashedOpMd = this.#isAttachedAndVisible() ? createStashedOpMetadata() : undefined;
+			this.#handler.applyStashedOp(content);
+			return this.#stashedOpMd;
 		} finally {
-			this.stashedOpMd = undefined;
+			this.#stashedOpMd = undefined;
 		}
 	}
 
 	public submit(contents: unknown, metadata: unknown): void {
-		if (this.stashedOpMd === undefined) {
-			this.submitFn(contents, metadata);
+		if (this.#stashedOpMd === undefined) {
+			this.#submitFn(contents, metadata);
 		} else {
-			this.stashedOpMd.push({ contents, metadata });
+			this.#stashedOpMd.push({ contents, metadata });
 		}
 	}
 }
