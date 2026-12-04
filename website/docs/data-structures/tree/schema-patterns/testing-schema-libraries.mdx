@@ -1,0 +1,83 @@
+---
+title: Testing Schema Libraries
+sidebar_position: 5
+---
+
+import { ApiLink } from "@site/src/components/shortLinks";
+
+A schema library can pass its own tests and still fail when an application installs it, embeds its schema, or opens an existing document.
+Its public operations, package exports, persisted schema, and supported application configurations are separate promises.
+Start with the library's [compatibility policy](../schema-evolution/schema-libraries.mdx), then choose evidence for each promise.
+
+This guide covers reusable and encapsulated models, including libraries that do not use staged upgrades.
+For future stored states and upgrade policies, use [Testing Schema Upgrades](../schema-evolution/testing-schema-upgrades.mdx).
+
+## Match promises to test evidence
+
+| Problem                                                     | Promise to verify                                                               | Practical evidence                                                                                                       |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| A private representation changes.                           | Public construction, reads, edits, and observations still work.                 | Exercise domain operations on new nodes and nodes obtained from a view; assert public results and subscription cleanup.  |
+| Source imports work, but the installed package fails.       | Every supported entry point exposes usable runtime values and types.            | Compile and run a consumer against the built or packed package, including declaration emission and negative type checks. |
+| A configuration changes identifiers or allowed child types. | Supported configurations compose without collisions or unintended shared state. | Test representative child schemas and scopes, reuse within a root, and independent document instances.                   |
+| A release changes the stored schema or supported data.      | Promised old documents and representation variants remain usable.               | Pair compatibility snapshots with representative documents and domain-operation tests.                                   |
+| Another client upgrades a document or edits concurrently.   | Supported client versions and rollback builds can collaborate.                  | Use multiple clients with the application's actual composition; check resulting data and observable behavior.            |
+
+Passing one row does not establish the others.
+An independent-tree test is not a network test, and a source-file example is not an installed-package test.
+
+## Library behavior
+
+Test construction, initialization, edits, events, and invariants through the public contract.
+Use <ApiLink package="fluid-framework" api="createIndependentTreeView" newApi /> for isolated tests on nodes in a view, as well as tests on newly constructed nodes where relevant.
+Include adapter subscriptions and cleanup when those are supported.
+
+For an [encapsulated text item](./encapsulation-and-exports.mdx), assert the results of `replaceText()` and `getCssColor()` rather than relying on private field names.
+If `treeChanged` is the promised notification boundary, test an edit to a descendant as well as replacement of a direct value.
+The [schema-erasure walkthrough tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts) exercise this with an RGB child and check that unsubscribing stops notifications.
+
+## Supported configurations
+
+Cover [configuration features](./configuration-and-composition.mdx) that the library promises: representative child schemas, empty extension sets where supported, multiple child types, recursion, and two scoped configurations in one root.
+Check schema reuse within a composition and configuration-dependent state isolation between compositions.
+Do not treat an unchanged factory signature as proof that its resulting stored schema is unchanged.
+
+## Package and type contracts
+
+For every supported installed or packed package entry point, not just source-relative imports:
+
+-   Compile a consumer that embeds schemas, constructs nodes, calls domain APIs, and subclasses where supported.
+-   Check compile-time rejection of hidden members, unsupported inputs, and unsupported construction paths.
+-   Emit declarations with supported settings, including `isolatedDeclarations` for consumer re-exports or specializations.
+    Check for stripped declarations, local paths, and unavailable dependencies.
+-   Execute imports and construction to detect missing runtime exports and duplicate configured schema classes.
+
+See [Package export boundaries](./encapsulation-and-exports.mdx#package-export-boundaries) and [Isolated declarations](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md).
+The walkthrough's public-entry-point imports and hidden-field type check are useful examples, but they do not prove that a separately packaged text-item library emits usable declarations.
+
+## Persisted compatibility
+
+Use <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility" /> with representative configurations whose child schemas and scopes stay stable across releases.
+Review snapshot changes as persisted-contract changes, and pair them with representative documents and domain-operation tests.
+A schema compatibility result does not verify the library's display logic or editing behavior.
+
+Test current code on old data, and the supported pre-rollout library on future stored states, including absent fields and supported representation variants.
+Use [staged-upgrade fixtures and consumer tests](../schema-evolution/testing-schema-upgrades.mdx#creating-test-documents-with-future-schema) to distinguish fixture creation from validation of the consumer that must read it.
+Test disabled and enabled write states separately.
+Simulating another policy in current code does not replace testing actual supported older library versions.
+
+## Application composition and collaboration
+
+Repeat checks on the actual root schema, scopes, child schemas, components, and upgrade policy.
+The library's isolated tests cannot establish compatibility for the application's final composition.
+
+Test promised client-version combinations, including rollback builds against upgraded documents, concurrent operations, and upgrades observed by another client.
+Check shared data and domain or adapter responses using multiple clients in the application's [Fluid testing setup](../../../testing/testing.mdx).
+`createIndependentTreeView` does not test message delivery or merging.
+
+## See Also
+
+-   [Encapsulation and Exports](./encapsulation-and-exports.mdx)
+-   [Configurable Schema Libraries](./configuration-and-composition.mdx)
+-   [Composing Schema Libraries](./composing-schema-libraries.mdx)
+-   [Schema Libraries and Versioning](../schema-evolution/schema-libraries.mdx)
+-   [Testing Schema Upgrades](../schema-evolution/testing-schema-upgrades.mdx)
