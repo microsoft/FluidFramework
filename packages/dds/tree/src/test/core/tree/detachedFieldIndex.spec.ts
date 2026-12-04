@@ -357,6 +357,27 @@ describe("DetachedFieldIndex Codecs", () => {
 			});
 		}
 		describe("throws on receiving malformed data", () => {
+			for (const version of validData.keys()) {
+				for (const sameRevision of [true, false]) {
+					it(`rejects reused forest fields in version ${version} (${sameRevision ? "same" : "different"} revisions)`, () => {
+						const data = sameRevision
+							? [
+									[
+										finalizedTag,
+										[
+											[0, 0],
+											[1, 0],
+										],
+									],
+								]
+							: [
+									[finalizedTag, 0, 0],
+									["root", 1, 0],
+								];
+						assert.throws(() => codec.decode({ version, data, maxId: 0 }));
+					});
+				}
+			}
 			for (const [name, data] of malformedData) {
 				it(name, () => {
 					assert.throws(
@@ -959,6 +980,28 @@ describe("DetachedFieldIndex methods", () => {
 				root,
 				index: 2,
 			});
+		});
+
+		it("round-trips fragmented fields in node-index order", () => {
+			const index = makeDetachedFieldIndex();
+			const id = makeDetachedNodeId(undefined, 0);
+			const root = index.createRange(id, undefined, 5);
+			index.deleteRange(root, { start: 1, end: 3 });
+			const summary = index.getSummaryData();
+			assert.deepEqual(
+				[...(summary.data.get(undefined) ?? [])],
+				[
+					[0, { root, index: 0, count: 1 }],
+					[3, { root, index: 1, count: 2 }],
+				],
+			);
+
+			const loaded = makeDetachedFieldIndex();
+			loaded.loadData(summary);
+			assert.deepEqual(loaded.getFieldRanges(root, { start: 0, end: 3 }), [
+				{ id, count: 1 },
+				{ id: makeDetachedNodeId(undefined, 3), count: 2 },
+			]);
 		});
 
 		for (const format of detachedFieldIndexCodecBuilder.registry) {

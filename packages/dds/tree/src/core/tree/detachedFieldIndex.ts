@@ -10,6 +10,7 @@ import {
 	type RangeQueryResult,
 	RangeMap,
 	brand,
+	getOrCreate,
 	idAllocatorFromMaxId,
 	setInNestedMap,
 } from "../../util/index.js";
@@ -31,7 +32,6 @@ import type {
 } from "./detachedFieldIndexTypes.js";
 import { makeDetachedNodeId, offsetDetachId, subtractDetachedNodeId } from "./deltaUtil.js";
 import type { Range } from "./pathTree.js";
-import { getDetachedFieldSummaryRanges } from "./detachedFieldIndexValidation.js";
 
 /**
  * Readonly view of the detached-node identity and forest-location mapping described by {@link DetachedFieldIndex}.
@@ -536,7 +536,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	/**
 	 * Returns compact summary records without persisting lifetime boundaries.
 	 * Singleton fields retain the legacy summary representation.
-	 * Entry order is unspecified and does not affect the mapping.
+	 * Field order is unspecified; entries for each field are in node-index order.
 	 */
 	public getSummaryData(): DetachedFieldSummaryData {
 		const data: NestedMap<Major, Minor, DetachedFieldSummaryEntry> = new Map();
@@ -576,9 +576,21 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Loads the tree index from summary data, this overrides any existing data.
+	 * @remarks
+	 * Summary data must come from a codec or {@link getSummaryData}.
 	 */
 	public loadData(detachedFieldIndex: DetachedFieldSummaryData): void {
-		const fields = getDetachedFieldSummaryRanges(detachedFieldIndex);
+		const fields = new Map<ForestRootId, DetachedFieldRange[]>();
+		for (const [major, entries] of detachedFieldIndex.data) {
+			for (const [minor, { root, index = 0, count = 1 }] of entries) {
+				getOrCreate(fields, root, () => []).push({
+					id: makeDetachedNodeId(major, minor),
+					root,
+					index,
+					count,
+				});
+			}
+		}
 		this.rootIdAllocator = idAllocatorFromMaxId(
 			detachedFieldIndex.maxId,
 		) as IdAllocator<ForestRootId>;

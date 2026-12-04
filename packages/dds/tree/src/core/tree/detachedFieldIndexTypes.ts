@@ -13,6 +13,10 @@ export type Major = RevisionTag | undefined;
 export type Minor = number;
 
 export interface DetachedFieldSummaryData {
+	/**
+	 * Entries for each forest field must cover its nodes in node-index order, without gaps or overlaps.
+	 * Order between fields is unspecified.
+	 */
 	readonly data: ReadonlyNestedMap<Major, Minor, DetachedFieldSummaryEntry>;
 	readonly maxId: ForestRootId;
 }

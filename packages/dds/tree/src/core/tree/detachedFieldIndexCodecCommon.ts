@@ -81,7 +81,7 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 			return encoded;
 		},
 		decode: (parsed: Static<typeof formatSchema>): DetachedFieldSummaryData => {
-			const map = new Map();
+			const map = new Map<Major, Map<number, DetachedField>>();
 			for (const rootsForRevision of parsed.data) {
 				const innerMap = new Map<number, DetachedField>();
 				if (rootsForRevision.length === 2) {
@@ -93,6 +93,16 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 				}
 				const revision = rootsForRevision[0];
 				map.set(majorCodec.decode(revision), innerMap);
+			}
+			const fields = new Set<number>();
+			for (const entries of map.values()) {
+				for (const { root } of entries.values()) {
+					assert(
+						!fields.has(root),
+						"Legacy detached field formats cannot contain grouped fields",
+					);
+					fields.add(root);
+				}
 			}
 			return {
 				data: map,
