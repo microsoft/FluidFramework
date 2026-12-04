@@ -90,7 +90,7 @@ export function trySpliceField(
  * Contained replacements delegate through {@link trySpliceField}; the fallback uses {@link splitFieldAtIndex}
  * and {@link coalesceUniformChunks} to preserve neighboring storage where possible.
  */
-function spliceChunkField(
+export function spliceChunkField(
 	field: ChunkSequenceEditor,
 	range: Range,
 	content: readonly TreeChunk[],
@@ -218,7 +218,13 @@ export class ChunkEditTraversal
 	implements
 		Pick<
 			ITreeCursorSynchronous,
-			"enterNode" | "exitNode" | "enterField" | "exitField" | "getFieldLength" | "value"
+			| "enterNode"
+			| "exitNode"
+			| "enterField"
+			| "exitField"
+			| "getFieldLength"
+			| "value"
+			| "mode"
 		>
 {
 	/** Shared cursor that applies the editor's ownership policy before crossing chunk boundaries. */
@@ -290,6 +296,10 @@ export class ChunkEditTraversal
 
 	public get value(): Value {
 		return this.navigation.value;
+	}
+
+	public get mode(): CursorLocationType {
+		return this.navigation.mode;
 	}
 
 	/**

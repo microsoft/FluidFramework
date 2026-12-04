@@ -959,9 +959,15 @@ describe("chunked-forest coalescing benchmarks", () => {
 									visitor.enterField(rootFieldKey);
 									visitor.enterNode(500);
 									visitor.enterField(field);
-									visitor.replace(incomingField, { start: 0, end: 1 }, outgoingField, {
-										minor: 0,
-									});
+									visitor.replace(
+										incomingField,
+										{ start: 0, end: 1 },
+										{ start: 0, end: 1 },
+										outgoingField,
+										{
+											minor: 0,
+										},
+									);
 									visitor.exitField(field);
 									visitor.exitNode(500);
 									visitor.exitField(rootFieldKey);
@@ -971,10 +977,13 @@ describe("chunked-forest coalescing benchmarks", () => {
 									if (completed !== undefined) {
 										const cleanup = completed.acquireVisitor();
 										for (const [key, chunks] of completed.roots.fields) {
-											cleanup.destroy(
-												key,
-												chunks.reduce((length, chunk) => length + chunk.topLevelLength, 0),
-											);
+											cleanup.destroy(key, {
+												start: 0,
+												end: chunks.reduce(
+													(length, chunk) => length + chunk.topLevelLength,
+													0,
+												),
+											});
 										}
 										cleanup.free();
 										completed.chunker.dispose();

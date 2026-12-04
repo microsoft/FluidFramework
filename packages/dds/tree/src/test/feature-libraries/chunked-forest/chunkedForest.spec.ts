@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
+
 import {
 	type DeltaVisitor,
 	type FieldKey,
@@ -317,6 +319,38 @@ describe("ChunkedForest", () => {
 			visitor.free();
 		}
 
+		it("rejects ancestor-source destruction without releasing the active uniform chunk", () => {
+			const { forest, uniform } = setup();
+			const visitor = forest.acquireVisitor();
+			create(visitor, 99);
+			enterInner(visitor);
+			assert.throws(
+				() => visitor.destroy(rootFieldKey, { start: 0, end: 1 }),
+				validateAssertionError(
+					"Cannot consume roots from the detached field containing an entered node",
+				),
+			);
+			assert.equal(forest.roots.fields.get(rootFieldKey)?.[0], uniform);
+			assert.equal(uniform.isUnreferenced(), false);
+			assert.deepEqual(uniform.values, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+			visitor.enterField(xKey);
+			visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, destination, {
+				minor: 0,
+			});
+			visitor.exitField(xKey);
+			visitor.exitNode(0);
+			visitor.exitField(childKey);
+			visitor.exitNode(1);
+			assert.equal(forest.roots.fields.get(rootFieldKey)?.[0], uniform);
+			assert.deepEqual(uniform.values, [1, 2, 3, 99, 5, 6, 7, 8, 9]);
+			visitor.destroy(rootFieldKey, { start: 0, end: 1 });
+			visitor.exitField(rootFieldKey);
+			visitor.free();
+			const remaining = forest.roots.fields.get(rootFieldKey)?.[0];
+			assert(remaining instanceof UniformChunk);
+			assert.deepEqual(remaining.values, [99, 5, 6, 7, 8, 9]);
+		});
+
 		for (const shared of [false, true]) {
 			it(`preserves representation and exclusive ownership during navigation (shared: ${shared})`, () => {
 				const { forest, uniform } = setup();
@@ -351,7 +385,9 @@ describe("ChunkedForest", () => {
 				// Capture identities after navigation's copy-on-write, isolating whether replacement itself reallocates storage.
 				const values = current.values;
 				visitor.enterField(xKey);
-				visitor.replace(source, { start: 0, end: 1 }, destination, { minor: 0 });
+				visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, destination, {
+					minor: 0,
+				});
 				visitor.exitField(xKey);
 				exitInner(visitor);
 				assert.equal(edited.roots.fields.get(rootFieldKey)?.[0], current);
@@ -386,7 +422,9 @@ describe("ChunkedForest", () => {
 			visitor.enterField(childKey);
 			visitor.enterNode(0);
 			visitor.enterField(xKey);
-			visitor.replace(source, { start: 0, end: 1 }, destination, { minor: 0 });
+			visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, destination, {
+				minor: 0,
+			});
 			visitor.exitField(xKey);
 			visitor.exitNode(0);
 			visitor.exitField(childKey);
@@ -411,12 +449,16 @@ describe("ChunkedForest", () => {
 			create(visitor, "changed");
 			enterInner(visitor);
 			visitor.enterField(xKey);
-			visitor.replace(source, { start: 0, end: 1 }, destination, { minor: 0 });
+			visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, destination, {
+				minor: 0,
+			});
 			visitor.exitField(xKey);
 			// The type change replaced the active uniform cursor. A second edit tests the rebuilt traversal state, not just the first edit's result.
 			create(visitor, 100);
 			visitor.enterField(yKey);
-			visitor.replace(source, { start: 0, end: 1 }, brand("outgoingY"), { minor: 1 });
+			visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, brand("outgoingY"), {
+				minor: 1,
+			});
 			visitor.exitField(yKey);
 			exitInner(visitor);
 			const roots = forest.roots.fields.get(rootFieldKey);
@@ -450,12 +492,14 @@ describe("ChunkedForest", () => {
 			create(visitor, 99);
 			enterInner(visitor);
 			visitor.enterField(xKey);
-			visitor.replace(source, { start: 0, end: 1 }, destination, { minor: 0 });
+			visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, destination, {
+				minor: 0,
+			});
 			visitor.exitField(xKey);
 			// Adding absent z forces conversion after x was edited in place. Conversion must read current values, not the original snapshot.
 			create(visitor, 100);
 			visitor.enterField(zKey);
-			visitor.attach(source, 1, 0);
+			visitor.attach(source, { start: 0, end: 1 }, 0);
 			visitor.exitField(zKey);
 			exitInner(visitor);
 			const cursor = forest.allocateCursor();
@@ -482,7 +526,9 @@ describe("ChunkedForest", () => {
 				const visitor = forest.acquireVisitor();
 				create(visitor, compatible ? 99 : "changed");
 				visitor.enterField(rootFieldKey);
-				visitor.replace(source, { start: 2, end: 3 }, destination, { minor: 0 });
+				visitor.replace(source, { start: 0, end: 1 }, { start: 2, end: 3 }, destination, {
+					minor: 0,
+				});
 				visitor.exitField(rootFieldKey);
 				visitor.free();
 				assert.equal(snapshot.roots.fields.get(rootFieldKey)?.[0], uniform);
@@ -516,7 +562,9 @@ describe("ChunkedForest", () => {
 			const visitor = forest.acquireVisitor();
 			create(visitor, 99);
 			visitor.enterField(rootFieldKey);
-			visitor.replace(source, { start: 2, end: 3 }, destination, { minor: 0 });
+			visitor.replace(source, { start: 0, end: 1 }, { start: 2, end: 3 }, destination, {
+				minor: 0,
+			});
 			visitor.exitField(rootFieldKey);
 			visitor.free();
 			assert.deepEqual(forest.roots.fields.get(rootFieldKey), [uniform]);
@@ -587,7 +635,7 @@ describe("ChunkedForest", () => {
 				const edited = editClone ? clone : forest;
 				const remaining = editClone ? forest : clone;
 				const visitor = edited.acquireVisitor();
-				visitor.destroy(rootFieldKey, 1);
+				visitor.destroy(rootFieldKey, { start: 0, end: 1 });
 				visitor.free();
 
 				assert.notEqual(edited.roots, root);
@@ -674,6 +722,67 @@ describe("ChunkedForest", () => {
 			return chunks.reduce((runningTotal, chunk) => runningTotal + chunk.topLevelLength, 0);
 		}
 
+		for (const shared of [false, true]) {
+			it(`preserves chunk storage and ownership through partial source edits (shared: ${shared})`, () => {
+				const source = new UniformChunk(
+					numberShape.withTopLevelLength(6),
+					[100, 101, 102, 103, 104, 105],
+				);
+				const original = setupForest([[detachedKey, [source]]]);
+				const forest = shared ? original.clone(original.schema) : original;
+				const outgoing: FieldKey = brand("outgoing");
+				const read = (field: FieldKey): unknown[] => {
+					const chunks = forest.roots.fields.get(field) ?? [];
+					assert(chunks.every((chunk) => chunk instanceof UniformChunk));
+					const values: unknown[] = [];
+					for (const chunk of chunks) {
+						const cursor = chunk.cursor();
+						for (let hasNode = cursor.firstNode(); hasNode; hasNode = cursor.nextNode()) {
+							values.push(cursor.value);
+						}
+					}
+					return values;
+				};
+				const visitor = forest.acquireVisitor();
+				visitor.enterField(rootFieldKey);
+				visitor.attach(detachedKey, { start: 1, end: 3 }, 1);
+				assert.deepEqual(read(rootFieldKey), [0, 101, 102, 1, 2, 3, 4]);
+				assert.deepEqual(read(detachedKey), [100, 103, 104, 105]);
+				visitor.destroy(detachedKey, { start: 1, end: 2 });
+				assert.deepEqual(read(detachedKey), [100, 104, 105]);
+				visitor.replace(
+					detachedKey,
+					{ start: 1, end: 3 },
+					{ start: 3, end: 5 },
+					outgoing,
+					detachedId,
+				);
+				assert.deepEqual(read(rootFieldKey), [0, 101, 102, 104, 105, 3, 4]);
+				assert.deepEqual(read(detachedKey), [100]);
+				assert.deepEqual(read(outgoing), [1, 2]);
+				visitor.attach(detachedKey, { start: 0, end: 1 }, 7);
+				assert.equal(forest.roots.fields.has(detachedKey), false);
+				assert.deepEqual(read(rootFieldKey), [0, 101, 102, 104, 105, 3, 4, 100]);
+				visitor.exitField(rootFieldKey);
+				const retained = [...forest.roots.fields.values()].flat();
+				visitor.destroy(rootFieldKey, { start: 0, end: 8 });
+				visitor.destroy(outgoing, { start: 0, end: 2 });
+				visitor.free();
+				assert(
+					retained.every((chunk) => chunk instanceof UniformChunk && chunk.isUnreferenced()),
+				);
+				assert.equal(forest.isEmpty, true);
+				assert.equal(source.isUnreferenced(), !shared);
+				if (shared) {
+					assert.deepEqual(original.roots.fields.get(detachedKey), [source]);
+					assert.deepEqual(source.values, [100, 101, 102, 103, 104, 105]);
+					const root = original.roots.fields.get(rootFieldKey)?.[0];
+					assert(root instanceof UniformChunk);
+					assert.deepEqual(root.values, [0, 1, 2, 3, 4]);
+				}
+			});
+		}
+
 		function readValues(forest: ChunkedForest, key: FieldKey = rootFieldKey): unknown[] {
 			const cursor = forest.roots.cursor();
 			cursor.enterNode(0);
@@ -685,6 +794,54 @@ describe("ChunkedForest", () => {
 			return values;
 		}
 
+		for (const shared of [false, true]) {
+			it(`updates indexed source ranges across partial edits (shared: ${shared})`, () => {
+				const source = new SequenceChunk([
+					new UniformChunk(numberShape.withTopLevelLength(2), [10, 11]),
+					new UniformChunk(numberShape.withTopLevelLength(3), [12, 13, 14]),
+					new UniformChunk(numberShape.withTopLevelLength(2), [15, 16]),
+				]);
+				const original = setupForest([[detachedKey, [source]]]);
+				const forest = shared ? original.clone(original.schema) : original;
+				const outgoing: FieldKey = brand("outgoing");
+				const checkSource = (expected: readonly number[]): void => {
+					assert.deepEqual(readValues(forest, detachedKey), expected);
+					const cursor = forest.roots.cursor();
+					cursor.enterNode(0);
+					cursor.enterField(detachedKey);
+					assert.equal(cursor.getFieldLength(), expected.length);
+					for (let index = expected.length - 1; index >= 0; index--) {
+						cursor.enterNode(index);
+						assert.equal(cursor.value, expected[index]);
+						cursor.exitNode();
+					}
+				};
+				const visitor = forest.acquireVisitor();
+				visitor.enterField(rootFieldKey);
+				visitor.attach(detachedKey, { start: 1, end: 4 }, 2);
+				checkSource([10, 14, 15, 16]);
+				assert.deepEqual(readValues(forest), [0, 1, 11, 12, 13, 2, 3, 4]);
+				visitor.destroy(detachedKey, { start: 1, end: 3 });
+				checkSource([10, 16]);
+				visitor.replace(
+					detachedKey,
+					{ start: 1, end: 2 },
+					{ start: 0, end: 1 },
+					outgoing,
+					detachedId,
+				);
+				checkSource([10]);
+				assert.deepEqual(readValues(forest), [16, 1, 11, 12, 13, 2, 3, 4]);
+				assert.deepEqual(readValues(forest, outgoing), [0]);
+				visitor.exitField(rootFieldKey);
+				visitor.free();
+				if (shared) {
+					assert.deepEqual(readValues(original, detachedKey), [10, 11, 12, 13, 14, 15, 16]);
+					assert.deepEqual(readValues(original), [0, 1, 2, 3, 4]);
+				}
+			});
+		}
+
 		it("allows callback-time reads and reads between completed visitor operations", () => {
 			const forest = setupForest();
 			const snapshots: unknown[][] = [];
@@ -694,7 +851,7 @@ describe("ChunkedForest", () => {
 			visitor.detach({ start: 1, end: 3 }, detachedKey, detachedId, false);
 			assert.deepEqual(readValues(forest), [0, 3, 4]);
 			assert.deepEqual(readValues(forest, detachedKey), [1, 2]);
-			visitor.attach(detachedKey, 2, 3);
+			visitor.attach(detachedKey, { start: 0, end: 2 }, 3);
 			assert.deepEqual(readValues(forest), [0, 3, 4, 1, 2]);
 			visitor.free();
 			assert.deepEqual(snapshots, [
@@ -840,7 +997,7 @@ describe("ChunkedForest", () => {
 
 			const visitor = forest.acquireVisitor();
 			visitor.enterField(rootFieldKey);
-			visitor.attach(detachedKey, 1, 2);
+			visitor.attach(detachedKey, { start: 0, end: 1 }, 2);
 			visitor.exitField(rootFieldKey);
 			visitor.free();
 
@@ -956,7 +1113,7 @@ describe("ChunkedForest", () => {
 
 			const visitor = forest.acquireVisitor();
 			visitor.enterField(rootFieldKey);
-			visitor.attach(detachedKey, 1, 2);
+			visitor.attach(detachedKey, { start: 0, end: 1 }, 2);
 			visitor.exitField(rootFieldKey);
 			visitor.free();
 
@@ -972,7 +1129,7 @@ describe("ChunkedForest", () => {
 			const forest = setupForest([[detachedKey, [source]]]);
 
 			const visitor = forest.acquireVisitor();
-			visitor.destroy(detachedKey, 1);
+			visitor.destroy(detachedKey, { start: 0, end: 1 });
 			visitor.free();
 
 			assert.equal(forest.roots.fields.has(detachedKey), false);
