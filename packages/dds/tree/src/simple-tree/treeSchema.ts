@@ -558,7 +558,7 @@ export function getSchemaUpgradeCandidate(
  * @returns The combined versions, or `undefined` if neither input has a version map.
  * An empty map remains distinct from `undefined`.
  */
-function composeSchemaVersions(
+export function composeSchemaVersions(
 	stored: SchemaVersions | undefined,
 	requested: SchemaVersions | undefined,
 ): SchemaVersions | undefined {
@@ -680,7 +680,7 @@ function composeMapNodeSchema(
  *
  * @returns The original candidate if unchanged, or a new field with the combined allowed types, supported optionality, and candidate metadata.
  */
-function composeFieldSchema(
+export function composeFieldSchema(
 	candidate: TreeFieldStoredSchema,
 	stored: TreeFieldStoredSchema,
 	viewField?: SimpleFieldSchema<SchemaType.View>,
