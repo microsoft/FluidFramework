@@ -21,7 +21,7 @@ import {
 	cursorChunk,
 	dummyRoot,
 } from "../../core/index.js";
-import { ReferenceCountedBase, getOrCreate, hasSome } from "../../util/index.js";
+import { getOrCreate, hasSome } from "../../util/index.js";
 import { SynchronousCursor, prefixFieldPath, prefixPath } from "../treeCursorUtils.js";
 import type { ChunkInlineCursor } from "./chunkCursor.js";
 
@@ -31,6 +31,9 @@ import {
 	getFieldLength,
 	validateChunkEditRange,
 } from "./chunkEditing.js";
+import { type ChunkEditScope, MutableChunk } from "./chunkSequence.js";
+
+const ownedValues = Symbol("owned uniform values");
 
 /**
  * Create a tree chunk with ref count 1.
@@ -39,7 +42,7 @@ import {
  * @param values - provides exclusive ownership of this array to this object (which might mutate it in the future).
  */
 export function uniformChunk(shape: ChunkShape, values: TreeValue[]): TreeChunk {
-	return new UniformChunk(shape, values);
+	return UniformChunk.takeValues(shape, values);
 }
 
 /**
@@ -48,21 +51,51 @@ export function uniformChunk(shape: ChunkShape, values: TreeValue[]): TreeChunk 
  * Separates shape from content,
  * allowing deduplication of shape information and storing of content as a flat sequence of values.
  */
-export class UniformChunk extends ReferenceCountedBase implements EditableChunk {
-	public idCompressor: undefined | Pick<IIdCompressor, "decompress">;
+export class UniformChunk extends MutableChunk implements EditableChunk {
+	#compressor: undefined | Pick<IIdCompressor, "decompress">;
+	#chunkShape: ChunkShape;
+	readonly #chunkValues: TreeValue[];
+
+	public override hasStableTopLevelLength(): boolean {
+		return false;
+	}
+
+	public get shape(): ChunkShape {
+		return this.#chunkShape;
+	}
+
+	public get values(): readonly TreeValue[] {
+		return this.#chunkValues;
+	}
+
+	public get idCompressor(): undefined | Pick<IIdCompressor, "decompress"> {
+		return this.#compressor;
+	}
+
+	/** Transfers exclusive ownership of a buffer, including buffers reused by decoding. */
+	public static takeValues(
+		shape: ChunkShape,
+		values: TreeValue[],
+		idCompressor?: Pick<IIdCompressor, "decompress">,
+	): UniformChunk {
+		return new UniformChunk(shape, values, idCompressor, ownedValues);
+	}
 	/**
 	 * Create a tree chunk with ref count 1.
 	 *
 	 * @param shape - describes the semantics and layout of `values`.
-	 * @param values - provides exclusive ownership of this array to this object (which might mutate it in the future).
+	 * @param values - Values copied into the chunk unless transferred by {@link UniformChunk.takeValues}.
 	 */
 	public constructor(
-		public shape: ChunkShape,
-		public values: TreeValue[],
+		shape: ChunkShape,
+		values: TreeValue[],
 		idCompressor?: Pick<IIdCompressor, "decompress">,
+		ownership?: typeof ownedValues,
 	) {
 		super();
-		this.idCompressor = shape.treeShape.mayContainCompressedIds ? idCompressor : undefined;
+		this.#chunkShape = shape;
+		this.#chunkValues = ownership === ownedValues ? values : [...values];
+		this.#compressor = shape.treeShape.mayContainCompressedIds ? idCompressor : undefined;
 		assert(
 			shape.treeShape.valuesPerTopLevelNode * shape.topLevelLength === values.length,
 			0x4c3 /* invalid number of values for shape */,
@@ -78,16 +111,104 @@ export class UniformChunk extends ReferenceCountedBase implements EditableChunk 
 	}
 
 	public clone(): UniformChunk {
-		return new UniformChunk(this.shape, [...this.values], this.idCompressor);
+		this.assertCloneable();
+		return new UniformChunk(this.shape, this.#chunkValues, this.idCompressor);
 	}
 
 	public cursor(): Cursor {
+		this.assertReadable();
 		return new Cursor(this);
 	}
 
-	public getEditCursor(): ChunkEditCursor {
+	public getEditCursor(scope?: ChunkEditScope): Cursor & ChunkEditCursor {
 		assert(!this.isShared(), 0xe13 /* Editing requires exclusive chunk ownership */);
-		return this.cursor();
+		const activeScope = scope ?? this.acquireEditScope(true);
+		activeScope.assertFor(this);
+		assert(activeScope.preserveLength, "Uniform cursor requires fixed length");
+		return new Cursor(this, activeScope);
+	}
+
+	/** Appends compatible values through a length-changing editing scope. */
+	public append(
+		scope: ChunkEditScope,
+		values: readonly TreeValue[],
+		length: number,
+		idCompressor?: Pick<IIdCompressor, "decompress">,
+	): void {
+		scope.assertFor(this);
+		assert(!scope.preserveLength, "Append in fixed-length edit");
+		assert(
+			Number.isSafeInteger(length) &&
+				length > 0 &&
+				values.length === length * this.shape.treeShape.valuesPerTopLevelNode,
+			"Invalid append length or values",
+		);
+		assert(
+			this.idCompressor === undefined ||
+				idCompressor === undefined ||
+				this.idCompressor === idCompressor,
+			"Incompatible chunk compressors",
+		);
+		scope.mutate(() => {
+			const count = values.length;
+			for (let index = 0; index < count; index++) {
+				const value = values[index];
+				assert(value !== undefined, "Missing appended value");
+				this.#chunkValues.push(value);
+			}
+			this.#chunkShape = this.shape.treeShape.withTopLevelLength(this.topLevelLength + length);
+			if (this.shape.treeShape.mayContainCompressedIds) {
+				this.#compressor ??= idCompressor;
+			}
+		});
+	}
+
+	/** Writes a prevalidated, shape-preserving range of leaf values. */
+	public replaceValues(
+		scope: ChunkEditScope,
+		start: number,
+		values: readonly TreeValue[],
+	): void {
+		scope.assertFor(this);
+		assert(
+			start >= 0 && start + values.length <= this.#chunkValues.length,
+			"Invalid value range",
+		);
+		scope.mutate(() => {
+			for (let index = 0; index < values.length; index++) {
+				const value = values[index];
+				assert(value !== undefined, 0xe17 /* Missing replacement value */);
+				this.#chunkValues[start + index] = value;
+			}
+		});
+	}
+
+	/** Swaps a prevalidated leaf range with an externally owned incoming chunk. */
+	public swapValues(scope: ChunkEditScope, start: number, incoming: UniformChunk): void {
+		scope.assertFor(this);
+		assert(
+			start >= 0 && start + incoming.values.length <= this.values.length,
+			"Invalid value range",
+		);
+		const incomingScope = incoming.acquireEditScope(true);
+		try {
+			scope.mutate(() =>
+				incomingScope.mutate(() => {
+					for (let index = 0; index < incoming.#chunkValues.length; index++) {
+						const previous = this.#chunkValues[start + index];
+						const value = incoming.#chunkValues[index];
+						assert(
+							previous !== undefined && value !== undefined,
+							0xe15 /* Missing leaf value */,
+						);
+						this.#chunkValues[start + index] = value;
+						incoming.#chunkValues[index] = previous;
+					}
+				}),
+			);
+		} finally {
+			incomingScope.close();
+		}
 	}
 
 	protected onUnreferenced(): void {}
@@ -392,11 +513,15 @@ class Cursor
 	// Valid only in fields mode. Can be past end for empty fields.
 	// This is redundant with fieldKey above (but might be worth keeping for perf), and could be removed.
 	private indexOfField: number = 0;
+	readonly #chunk: UniformChunk;
+	readonly #scope: ChunkEditScope | undefined;
 
 	// TODO: support prefix (path above root, including index offset of chunk in its containing field)
-	public constructor(private readonly chunk: UniformChunk) {
+	public constructor(chunk: UniformChunk, scope?: ChunkEditScope) {
 		super();
-		this.shape = this.chunk.shape;
+		this.#chunk = chunk;
+		this.#scope = scope;
+		this.shape = this.#chunk.shape;
 		this.treeShape = this.shape.treeShape;
 		this.nodeLength = this.treeShape.positions.length;
 		this.stride = this.treeShape.valuesPerTopLevelNode;
@@ -405,7 +530,7 @@ class Cursor
 	}
 
 	public get [cursorChunk](): UniformChunk | undefined {
-		return this.atChunkRoot() ? this.chunk : undefined;
+		return this.atChunkRoot() ? this.#chunk : undefined;
 	}
 
 	public atChunkRoot(): boolean {
@@ -420,7 +545,8 @@ class Cursor
 	}
 
 	public fork(): Cursor {
-		const cursor = new Cursor(this.chunk);
+		assert(this.#scope === undefined, "Cannot fork editing cursor");
+		const cursor = new Cursor(this.#chunk);
 		cursor.mode = this.mode;
 		cursor.fieldKey = this.fieldKey;
 		cursor.indexOfField = this.indexOfField;
@@ -560,7 +686,9 @@ class Cursor
 	 * An owning parent's generic splice can use this to replace top-level leaves without splitting the {@link UniformChunk}.
 	 */
 	public trySplice(range: Range, content: readonly TreeChunk[]): TreeChunk[] | undefined {
-		assert(!this.chunk.isShared(), 0xe14 /* Editing requires exclusive chunk ownership */);
+		assert(this.#scope !== undefined, "Edit scope required");
+		this.#scope.assertFor(this.#chunk);
+		assert(!this.#chunk.isShared(), 0xe14 /* Editing requires exclusive chunk ownership */);
 		validateChunkEditRange(range, this.getFieldLength());
 		const count = range.end - range.start;
 		if (getFieldLength(content) !== count) {
@@ -596,20 +724,11 @@ class Cursor
 			incoming instanceof UniformChunk &&
 			!incoming.isShared() &&
 			incoming.shape.treeShape.equals(shape) &&
-			incoming.idCompressor === this.chunk.idCompressor
+			incoming.idCompressor === this.#chunk.idCompressor
 		) {
 			// Reuse the exclusively owned incoming chunk as the outgoing content by swapping value slots.
 			// Matching shapes and compressor identities make raw values interchangeable, including compressed IDs.
-			for (let offset = 0; offset < count; offset++) {
-				const oldValue = this.chunk.values[valueOffset + offset];
-				const newValue = incoming.values[offset];
-				assert(
-					oldValue !== undefined && newValue !== undefined,
-					0xe15 /* Missing leaf value */,
-				);
-				this.chunk.values[valueOffset + offset] = newValue;
-				incoming.values[offset] = oldValue;
-			}
+			this.#chunk.swapValues(this.#scope, valueOffset, incoming);
 			return [incoming];
 		}
 		// Validate and read every incoming leaf before mutating storage or consuming references.
@@ -629,20 +748,20 @@ class Cursor
 			}
 		}
 		// Outgoing values keep their original encoding and compressor; decoded incoming strings can be stored directly.
-		const removed = new UniformChunk(
+		const removed = UniformChunk.takeValues(
 			shape.withTopLevelLength(count),
-			this.chunk.values.slice(valueOffset, valueOffset + count),
-			this.chunk.idCompressor,
+			this.#chunk.values.slice(valueOffset, valueOffset + count),
+			this.#chunk.idCompressor,
 		);
-		for (let offset = 0; offset < count; offset++) {
-			const value = values[offset];
-			assert(value !== undefined, 0xe17 /* Missing replacement value */);
-			this.chunk.values[valueOffset + offset] = value;
-		}
+		this.#chunk.replaceValues(this.#scope, valueOffset, values);
 		for (const chunk of content) {
 			chunk.referenceRemoved();
 		}
 		return [removed];
+	}
+
+	public release(commit = true): void {
+		this.#scope?.close(commit);
 	}
 
 	public firstNode(): boolean {
@@ -814,10 +933,10 @@ class Cursor
 	public get value(): Value {
 		const info = this.#nodeInfo(CursorLocationType.Nodes);
 		if (info.shape.hasValue) {
-			const value = this.chunk.values[info.valueOffset + this.topLevelIndex * this.stride];
+			const value = this.#chunk.values[info.valueOffset + this.topLevelIndex * this.stride];
 			// If mayContainCompressedIds is set, check if the value is a number (i.e. a compressed ID that needs decompression).
 			if (info.shape.mayContainCompressedIds && typeof value === "number") {
-				const idCompressor = this.chunk.idCompressor;
+				const idCompressor = this.#chunk.idCompressor;
 				assert(
 					idCompressor !== undefined,
 					0xcf1 /* chunk required idCompressor but did not provide it */,
