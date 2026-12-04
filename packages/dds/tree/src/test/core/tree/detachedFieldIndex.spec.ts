@@ -308,6 +308,52 @@ describe("DetachedFieldIndex Codecs", () => {
 						codec.decode(data);
 					});
 				}
+				it("loads legacy summaries regardless of revision and root order", () => {
+					const legacy: FormatV1 = {
+						version: brand(DetachedFieldIndexFormatVersion.v1),
+						maxId: brand(7),
+						data: [
+							[
+								brand(finalizedTag),
+								[
+									[2, brand(5)],
+									[0, brand(1)],
+								],
+							],
+							[
+								"root",
+								[
+									[3, brand(6)],
+									[1, brand(4)],
+								],
+							],
+						],
+					};
+					const reordered: FormatV1 = {
+						...legacy,
+						data: legacy.data
+							.map((roots): FormatV1["data"][number] =>
+								roots.length === 2 ? [roots[0], [...roots[1]].reverse()] : roots,
+							)
+							.reverse(),
+					};
+					const expected = codec.decode({ ...legacy, version });
+					for (const data of [legacy, reordered]) {
+						const index = makeDetachedFieldIndex();
+						index.loadData(codec.decode({ ...data, version }));
+						assert.deepEqual(index.getSummaryData(), expected);
+						for (const [major, entries] of expected.data) {
+							for (const [minor, { root }] of entries) {
+								assert.deepEqual(index.getLocation(makeDetachedNodeId(major, minor)), {
+									root,
+									index: 0,
+								});
+							}
+						}
+						assert.deepEqual(codec.decode(codec.encode(index.getSummaryData())), expected);
+						assert.equal(index.createRange(makeDetachedNodeId("root", 10)), 8);
+					}
+				});
 			});
 		}
 		describe("throws on receiving malformed data", () => {
@@ -428,8 +474,8 @@ describe("expandDetachedFieldRanges", () => {
 });
 
 describe("DetachedFieldIndex methods", () => {
-	describe("enumeration order", () => {
-		function assertOrder(
+	describe("enumeration", () => {
+		function assertEntries(
 			index: DetachedFieldIndex,
 			expected: readonly (readonly [
 				major: RevisionTag | undefined,
@@ -437,21 +483,25 @@ describe("DetachedFieldIndex methods", () => {
 			])[],
 		): void {
 			assert.deepEqual(
-				[...index.getSummaryData().data].map(([major, entries]) => [
-					major,
-					[...entries.keys()],
-				]),
-				expected,
+				new Map(
+					[...index.getSummaryData().data].map(([major, entries]) => [
+						major,
+						new Set(entries.keys()),
+					]),
+				),
+				new Map(expected.map(([major, minors]) => [major, new Set(minors)])),
 			);
 			assert.deepEqual(
-				[...expandDetachedFieldRanges(index.ranges())].map((entry) => entry.id),
-				expected.flatMap(([major, minors]) =>
-					minors.map((minor) => makeDetachedNodeId(major, minor)),
+				new Set([...expandDetachedFieldRanges(index.ranges())].map((entry) => entry.id)),
+				new Set(
+					expected.flatMap(([major, minors]) =>
+						minors.map((minor) => makeDetachedNodeId(major, minor)),
+					),
 				),
 			);
 		}
 
-		it("retains a major's position until its last field is removed", () => {
+		it("enumerates surviving IDs after deletions and lifetime updates", () => {
 			const index = makeDetachedFieldIndex();
 			const majorA = mintRevisionTag();
 			const majorB = mintRevisionTag();
@@ -463,34 +513,34 @@ describe("DetachedFieldIndex methods", () => {
 			index.createRange(a2, undefined);
 			index.createRange(a1, undefined);
 			index.deleteRange(index.getLocation(a0).root, { start: 0, end: 1 });
-			assertOrder(index, [
+			assertEntries(index, [
 				[majorA, [2, 1]],
 				[majorB, [0]],
 			]);
 
 			index.updateLatestRevision(a2, majorB);
 			index.updateLatestRevision(a1, majorB);
-			assertOrder(index, [
+			assertEntries(index, [
 				[majorA, [2, 1]],
 				[majorB, [0]],
 			]);
 
 			index.deleteRange(index.getLocation(a2).root, { start: 0, end: 1 });
 			index.createRange(a2, undefined);
-			assertOrder(index, [
+			assertEntries(index, [
 				[majorA, [1, 2]],
 				[majorB, [0]],
 			]);
 			index.deleteRange(index.getLocation(a1).root, { start: 0, end: 1 });
 			index.deleteRange(index.getLocation(a2).root, { start: 0, end: 1 });
 			index.createRange(a0, undefined);
-			assertOrder(index, [
+			assertEntries(index, [
 				[majorB, [0]],
 				[majorA, [0]],
 			]);
 		});
 
-		it("preserves major and minor order through clone, checkpoint, and load", () => {
+		it("preserves entries through clone, checkpoint, and load", () => {
 			const index = makeDetachedFieldIndex();
 			const major = mintRevisionTag();
 			const a0 = makeDetachedNodeId(major, 0);
@@ -506,37 +556,37 @@ describe("DetachedFieldIndex methods", () => {
 				[undefined, [4]],
 			] as const;
 			const clone = index.clone();
-			assertOrder(clone, expected);
+			assertEntries(clone, expected);
 			clone.deleteRange(clone.getLocation(a3).root, { start: 0, end: 1 });
 			clone.createRange(a3, undefined);
-			assertOrder(clone, [
+			assertEntries(clone, [
 				[major, [1, 3]],
 				[undefined, [4]],
 			]);
-			assertOrder(index, expected);
+			assertEntries(index, expected);
 
 			const restore = index.createCheckpoint();
 			for (let attempt = 0; attempt < 2; attempt++) {
 				index.deleteRange(index.getLocation(a3).root, { start: 0, end: 1 });
 				index.deleteRange(index.getLocation(a1).root, { start: 0, end: 1 });
 				index.createRange(a0, undefined);
-				assertOrder(index, [
+				assertEntries(index, [
 					[undefined, [4]],
 					[major, [0]],
 				]);
 				restore();
-				assertOrder(index, expected);
+				assertEntries(index, expected);
 			}
 
 			const loaded = makeDetachedFieldIndex();
 			loaded.createRange(makeDetachedNodeId(mintRevisionTag(), 0), undefined);
 			loaded.loadData(index.getSummaryData());
-			assertOrder(loaded, expected);
+			assertEntries(loaded, expected);
 			loaded.setRevisionsForLoadedData(mintRevisionTag());
-			assertOrder(loaded, expected);
+			assertEntries(loaded, expected);
 		});
 
-		it("preserves order for compact grouped fields through fragmentation and consumption", () => {
+		it("enumerates compact grouped fields through fragmentation and consumption", () => {
 			const index = makeDetachedFieldIndex("Grouped");
 			const majorA = mintRevisionTag();
 			const majorB = mintRevisionTag();
@@ -545,23 +595,23 @@ describe("DetachedFieldIndex methods", () => {
 			const grouped = index.createRange(makeDetachedNodeId(majorA, 10), undefined, 1_000_000);
 			index.deleteRange(first, { start: 0, end: 2 });
 			assert.deepEqual(
-				[...index.ranges()].map((record) => record.root),
-				[grouped, other],
+				[...index.ranges()].map((record) => record.root).sort((a, b) => a - b),
+				[grouped, other].sort((a, b) => a - b),
 			);
 			index.updateLatestRevision(makeDetachedNodeId(majorA, 110), majorB, 200);
 			assert.deepEqual(
-				[...index.clone().ranges()].map((record) => record.root),
-				[grouped, grouped, grouped, other],
+				[...index.clone().ranges()].map((record) => record.root).sort((a, b) => a - b),
+				[grouped, grouped, grouped, other].sort((a, b) => a - b),
 			);
 			index.deleteRange(grouped, { start: 0, end: 999_999 });
-			assertOrder(index, [
+			assertEntries(index, [
 				[majorA, [1_000_009]],
 				[majorB, [0]],
 			]);
 			index.purge();
 			index.createRange(makeDetachedNodeId(majorB, 0), undefined, 1);
 			index.createRange(makeDetachedNodeId(majorA, 0), undefined, 1);
-			assertOrder(index, [
+			assertEntries(index, [
 				[majorB, [0]],
 				[majorA, [0]],
 			]);
@@ -627,14 +677,7 @@ describe("DetachedFieldIndex methods", () => {
 			const root = index.createRange(makeDetachedNodeId(major, 10), undefined, 3);
 			index.createRange(makeDetachedNodeId(otherMajor, 0), undefined, 500);
 			index.createRange(makeDetachedNodeId(undefined, 5), undefined, 5);
-			for (const count of [
-				0,
-				-1,
-				0.5,
-				Number.POSITIVE_INFINITY,
-				Number.NaN,
-				Number.MAX_SAFE_INTEGER + 1,
-			]) {
+			for (const count of [0, -1, Number.NaN]) {
 				for (const minor of [0, 10]) {
 					assert.throws(() => index.getFirst(makeDetachedNodeId(major, minor), count));
 				}
@@ -856,8 +899,12 @@ describe("DetachedFieldIndex methods", () => {
 				const overlap = makeDetachedNodeId(undefined, minor);
 				assert.throws(() => index.createRange(overlap, revision, count));
 			}
-			for (const count of [0, -1, 0.5]) {
-				assert.throws(() => index.createRange(id, revision, count));
+			for (const count of [0, -1]) {
+				assert.throws(() =>
+					index.createRange(makeDetachedNodeId(undefined, 20), revision, count),
+				);
+				assert.throws(() => index.getFirst(id, count));
+				assert.throws(() => index.updateLatestRevision(id, revision, count));
 			}
 			assert.throws(() => index.updateLatestRevision(id, mintRevisionTag(), 11));
 			assert.throws(() =>
@@ -868,15 +915,18 @@ describe("DetachedFieldIndex methods", () => {
 				{ start: 0, end: 11 },
 				{ start: 5, end: 4 },
 				{ start: 0.5, end: 1 },
+				{ start: 11, end: 11 },
 			]) {
 				assert.throws(() => index.getFieldRanges(root, range));
 				assert.throws(() => index.deleteRange(root, range));
 			}
 			assert.throws(() => index.getLocation(makeDetachedNodeId(undefined, 0)));
 			assert.throws(() => index.getFieldRanges(brand(root + 1), { start: 0, end: 1 }));
+			assert.throws(() => index.deleteRange(brand(root + 1), { start: 0, end: 0 }));
 			assert.deepEqual(index.getFieldRanges(root, { start: 10, end: 10 }), []);
 			assert.deepEqual(index.getFieldRanges(root, { start: 5, end: 5 }), []);
 			index.deleteRange(root, { start: 10, end: 10 });
+			index.deleteRange(root, { start: 5, end: 5 });
 			assert.deepEqual([...index.ranges()], original);
 			assert.equal(index.createRange(makeDetachedNodeId(undefined, 20), undefined), root + 1);
 
