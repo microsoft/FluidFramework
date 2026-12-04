@@ -264,7 +264,16 @@ export class ChunkEdit {
 }
 
 /**
- * Owns chunk references and eagerly maintained cumulative end offsets.
+ * Owns chunk references and maintains indexed access to their concatenated top-level nodes.
+ * @remarks
+ * Couples ownership and scoped editing with eagerly maintained cumulative node offsets,
+ * so structural edits update lookup metadata before the storage becomes readable again.
+ *
+ * This is backing storage, not a {@link TreeChunk}.
+ * `SequenceChunk` uses it for its children, while `ChunkedForest` uses it to own its synthetic root.
+ * Separating this machinery from `SequenceChunk` lets both share the same ownership and indexing
+ * guarantees without requiring a sequence-chunk wrapper.
+ *
  * Input arrays are copied; their owning references are transferred.
  */
 export class ChunkSequence {
