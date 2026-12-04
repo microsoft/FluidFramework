@@ -63,7 +63,7 @@ export interface ReadOnlyDetachedFieldIndex {
 	 * Lifetime boundaries do not split the result.
 	 * Within a present prefix, incrementing the detached node ID's minor component increments the node index by the same amount.
 	 * @param id - The first detached node ID to query.
-	 * @param count - The number of detached node IDs to query. Must be a positive safe integer.
+	 * @param count - The number of detached node IDs to query. Must be a positive integer.
 	 */
 	getFirst(
 		id: Delta.DetachedNodeId,
@@ -155,15 +155,12 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	/**
 	 * The contents of each tracked forest field, described by concatenating its immutable runs in array order.
 	 * The runs are in node-index order and cover the field without gaps.
+	 *
+	 * @remarks
+	 * This reverse mapping supports {@link getFieldRanges} and identifies the IDs whose locations in
+	 * {@link detachedNodeToField} must shift when earlier nodes are removed from a field.
 	 */
 	private readonly fieldToRanges = new Map<ForestRootId, readonly DetachedFieldIndexRecord[]>();
-
-	/**
-	 * Preserves legacy major and minor insertion order without expanding grouped fields.
-	 * Each field is created with one major ID, and removing nodes or changing lifetimes does not change it.
-	 * A major keeps its position until its last field is removed.
-	 */
-	private readonly majorToFields = new Map<Major, Set<ForestRootId>>();
 
 	/**
 	 * A map from revisions to all detached spans for which the revision is the latest relevant revision.
@@ -226,10 +223,6 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				records.map((record) => ({ ...record, id: { ...record.id } })),
 			);
 		}
-		this.majorToFields.clear();
-		for (const [major, fields] of source.majorToFields) {
-			this.majorToFields.set(major, new Set(fields));
-		}
 		this.rootIdAllocator = idAllocatorFromMaxId(
 			source.rootIdAllocator.getMaxId(),
 		) as IdAllocator<ForestRootId>;
@@ -237,13 +230,9 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public *ranges(): Iterable<DetachedFieldIndexRecord> {
-		for (const fields of this.majorToFields.values()) {
-			for (const root of fields) {
-				const records = this.fieldToRanges.get(root);
-				assert(records !== undefined, "Unknown detached field");
-				for (const record of records) {
-					yield { ...record, id: { ...record.id } };
-				}
+		for (const records of this.fieldToRanges.values()) {
+			for (const record of records) {
+				yield { ...record, id: { ...record.id } };
 			}
 		}
 	}
@@ -254,7 +243,6 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	public purge(): void {
 		this.detachedNodeToField.clear();
 		this.fieldToRanges.clear();
-		this.majorToFields.clear();
 		this.latestRelevantRevisionToFields.clear();
 	}
 
@@ -276,10 +264,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		id: Delta.DetachedNodeId,
 		count: number,
 	): RangeQueryResult<DetachedNodeLocation | undefined> {
-		assert(
-			Number.isSafeInteger(count) && count > 0,
-			"A query must contain a positive safe-integer count",
-		);
+		this.#assertValidCount(count);
 		const first = this.detachedNodeToField.getFirst(id, count);
 		if (first.value === undefined) {
 			return { value: undefined, length: first.length };
@@ -371,7 +356,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * None of these IDs may already be registered.
 	 * @param revision - The latest relevant revision for every registered node, used for retention.
 	 * This is independent of the major component of `id`.
-	 * @param count - The positive safe-integer number of nodes in the new field.
+	 * @param count - The positive integer number of nodes in the new field.
 	 * @returns The new field ID. Its nodes occupy indices `[0, count)` in detached node ID order.
 	 * This does not append to an existing field or allocate new detached node IDs; the caller supplies those IDs.
 	 */
@@ -380,7 +365,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		revision: RevisionTag | undefined = undefined,
 		count: number = 1,
 	): ForestRootId {
-		this.assertAvailable(id, count);
+		this.#assertAvailableIdRange(id, count);
 		const root = this.rootIdAllocator.allocate(1);
 		this.replaceField(root, [
 			{
@@ -394,8 +379,12 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		return root;
 	}
 
-	private assertAvailable(id: Delta.DetachedNodeId, count: number): void {
-		assert(Number.isSafeInteger(count) && count > 0, "A range must contain a positive count");
+	#assertValidCount(count: number): void {
+		assert(count > 0, "A range must contain a positive count");
+	}
+
+	#assertAvailableIdRange(id: Delta.DetachedNodeId, count: number): void {
+		this.#assertValidCount(count);
 		const first = this.detachedNodeToField.getFirst(id, count);
 		assert(
 			first.value === undefined && first.length === count,
@@ -416,12 +405,11 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Removing the entire field removes its records from the index; an empty interval leaves the index unchanged.
 	 */
 	public deleteRange(root: ForestRootId, range: Range): void {
-		this.getFieldRanges(root, range);
+		const records = this.getCheckedField(root, range);
 		const count = range.end - range.start;
 		if (count === 0) {
 			return;
 		}
-		const records = this.getCheckedField(root, range);
 		const remaining: DetachedFieldIndexRecord[] = [];
 		for (const record of records) {
 			const end = record.index + record.count;
@@ -450,7 +438,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		revision: RevisionTag | undefined,
 		count: number = 1,
 	): void {
-		assert(Number.isSafeInteger(count) && count > 0, "A range must contain a positive count");
+		this.#assertValidCount(count);
 		const roots = new Set<ForestRootId>();
 		for (const fragment of this.detachedNodeToField.getAll(id, count)) {
 			assert(fragment.value !== undefined, "Detached node ID does not exist in the index");
@@ -527,26 +515,10 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				coalesced.push(record);
 			}
 		}
-		const first = coalesced[0];
-		if (first === undefined) {
-			const previous = previousRecords?.[0];
-			assert(previous !== undefined, "Unknown detached field");
-			const fields = this.majorToFields.get(previous.id.major);
-			assert(fields !== undefined, "Missing detached field major");
-			fields.delete(root);
-			if (fields.size === 0) {
-				this.majorToFields.delete(previous.id.major);
-			}
+		if (coalesced.length === 0) {
+			assert(previousRecords !== undefined, "Unknown detached field");
 			this.fieldToRanges.delete(root);
 		} else {
-			if (previousRecords === undefined) {
-				let fields = this.majorToFields.get(first.id.major);
-				if (fields === undefined) {
-					fields = new Set();
-					this.majorToFields.set(first.id.major, fields);
-				}
-				fields.add(root);
-			}
 			this.fieldToRanges.set(root, coalesced);
 		}
 		for (const record of coalesced) {
@@ -570,23 +542,20 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Returns compact summary records without persisting lifetime boundaries.
+	 * Field order is unspecified; ranges within each field are in node-index order.
 	 */
 	public getSummaryData(): DetachedFieldSummaryData {
 		const fields: DetachedFieldSummary[] = [];
-		for (const roots of this.majorToFields.values()) {
-			for (const root of roots) {
-				const records = this.fieldToRanges.get(root);
-				assert(records !== undefined, "Unknown detached field");
-				const last = records[records.length - 1];
-				assert(last !== undefined, "Detached field must not be empty");
-				fields.push({
-					root,
-					ranges: this.getFieldRanges(root, {
-						start: 0,
-						end: last.index + last.count,
-					}),
-				});
-			}
+		for (const [root, records] of this.fieldToRanges) {
+			const last = records[records.length - 1];
+			assert(last !== undefined, "Detached field must not be empty");
+			fields.push({
+				root,
+				ranges: this.getFieldRanges(root, {
+					start: 0,
+					end: last.index + last.count,
+				}),
+			});
 		}
 		return {
 			fields,
