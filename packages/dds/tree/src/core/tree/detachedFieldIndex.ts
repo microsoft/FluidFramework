@@ -10,6 +10,7 @@ import {
 	brand,
 	deleteFromNestedMap,
 	forEachInNestedMap,
+	hasSingle,
 	idAllocatorFromMaxId,
 	populateNestedMap,
 	setInNestedMap,
@@ -22,6 +23,7 @@ import type * as Delta from "./delta.js";
 import type {
 	DetachedField,
 	DetachedFieldSummaryData,
+	DetachedFieldSummary,
 	ForestRootId,
 	Major,
 	Minor,
@@ -279,8 +281,12 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public getSummaryData(): DetachedFieldSummaryData {
+		const fields: DetachedFieldSummary[] = [];
+		for (const { id, root } of this.entries()) {
+			fields.push({ root, ranges: [{ id, count: 1 }] });
+		}
 		return {
-			data: this.detachedNodeToField,
+			fields,
 			maxId: this.rootIdAllocator.getMaxId(),
 		};
 	}
@@ -289,19 +295,30 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Loads the tree index from summary data, this overrides any existing data.
 	 */
 	public loadData(detachedFieldIndex: DetachedFieldSummaryData): void {
+		const detachedNodeToField: NestedMap<Major, Minor, DetachedField> = new Map();
+		const rootMap = new Map<ForestRootId, Delta.DetachedNodeId>();
+		for (const { root, ranges } of detachedFieldIndex.fields) {
+			assert(
+				hasSingle(ranges) && ranges[0].count === 1,
+				"Detached field index only supports singleton fields",
+			);
+			const { id } = ranges[0];
+			assert(!rootMap.has(root), "Summary contains a duplicate forest field ID");
+			assert(
+				tryGetFromNestedMap(detachedNodeToField, id.major, id.minor) === undefined,
+				"Summary contains a duplicate detached node ID",
+			);
+			setInNestedMap(detachedNodeToField, id.major, id.minor, { root });
+			rootMap.set(root, id);
+		}
+
 		this.rootIdAllocator = idAllocatorFromMaxId(
 			detachedFieldIndex.maxId,
 		) as IdAllocator<ForestRootId>;
 
-		this.detachedNodeToField = new Map();
+		this.detachedNodeToField = detachedNodeToField;
 		this.latestRelevantRevisionToFields = new Map();
 		this.isFullyLoaded = false;
-		const rootMap = new Map<ForestRootId, Delta.DetachedNodeId>();
-		forEachInNestedMap(detachedFieldIndex.data, ({ root }, major, minor) => {
-			setInNestedMap(this.detachedNodeToField, major, minor, { root });
-			rootMap.set(root, { major, minor });
-		});
-
 		this.latestRelevantRevisionToFields.set(undefined, rootMap);
 	}
 
