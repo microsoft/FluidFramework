@@ -64,6 +64,15 @@ export interface IClientManager {
 	getClients(tenantId: string, documentId: string): Promise<ISignalClient[]>;
 
 	/**
+	 * Returns the number of connected clients without retrieving their details.
+	 *
+	 * @remarks
+	 * Implementations can omit this method.
+	 * Callers can then use {@link IClientManager.getClients} to determine the count.
+	 */
+	getClientCount?(tenantId: string, documentId: string): Promise<number>;
+
+	/**
 	 * Returns all clients currently connected including a keep alive time.
 	 * Should be used with delis read only client functionality.
 	 */
