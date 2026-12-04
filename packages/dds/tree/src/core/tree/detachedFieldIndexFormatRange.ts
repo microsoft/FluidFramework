@@ -32,12 +32,14 @@ const positiveInteger = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTE
  *
  * The containing tuple supplies the revision (i.e. major ID) for the detached node IDs.
  */
-const FieldRange = Type.Tuple([
+export const FieldRange = Type.Tuple([
 	Type.Integer(),
 	forestFieldId,
 	nonnegativeInteger,
 	positiveInteger,
 ]);
+
+export type FieldRange = Static<typeof FieldRange>;
 
 /**
  * Represents all field ranges that a single revision affects.

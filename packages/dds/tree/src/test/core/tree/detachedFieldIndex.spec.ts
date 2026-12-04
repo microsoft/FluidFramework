@@ -618,42 +618,52 @@ describe("DetachedFieldIndex methods", () => {
 		assert.equal(rootId + 1, emptyId);
 	});
 
-	it("loadData rejects non-singleton or duplicate fields without changing the index", () => {
-		const index = makeDetachedFieldIndex();
+	describe("loadData rejects invalid fields", () => {
 		const revision = mintRevisionTag();
 		const id = makeDetachedNodeId(revision, 0);
 		const otherId = makeDetachedNodeId(revision, 1);
-		index.createEntry(id, revision);
-		const before = index.getSummaryData();
-		const entriesBefore = [...index.entries()];
-		const invalidFields: DetachedFieldSummary[][] = [
-			[{ root: brand(0), ranges: [] }],
-			[{ root: brand(0), ranges: [{ id, count: 2 }] }],
+		const invalidFields: readonly [name: string, fields: DetachedFieldSummary[]][] = [
+			["empty range list", [{ root: brand(0), ranges: [] }]],
+			["multi-node range", [{ root: brand(0), ranges: [{ id, count: 2 }] }]],
 			[
-				{
-					root: brand(0),
-					ranges: [
-						{ id, count: 1 },
-						{ id: otherId, count: 1 },
-					],
-				},
+				"multiple ranges in one field",
+				[
+					{
+						root: brand(0),
+						ranges: [
+							{ id, count: 1 },
+							{ id: otherId, count: 1 },
+						],
+					},
+				],
 			],
 			[
-				{ root: brand(0), ranges: [{ id, count: 1 }] },
-				{ root: brand(0), ranges: [{ id: otherId, count: 1 }] },
+				"duplicate forest-field IDs",
+				[
+					{ root: brand(0), ranges: [{ id, count: 1 }] },
+					{ root: brand(0), ranges: [{ id: otherId, count: 1 }] },
+				],
 			],
 			[
-				{ root: brand(0), ranges: [{ id, count: 1 }] },
-				{ root: brand(1), ranges: [{ id, count: 1 }] },
+				"duplicate detached node IDs",
+				[
+					{ root: brand(0), ranges: [{ id, count: 1 }] },
+					{ root: brand(1), ranges: [{ id, count: 1 }] },
+				],
 			],
 		];
-		for (const fields of invalidFields) {
-			assert.throws(() => index.loadData({ fields, maxId: brand(42) }));
-			assert.deepEqual(index.getSummaryData(), before);
-			assert.deepEqual([...index.entries()], entriesBefore);
+		for (const [name, fields] of invalidFields) {
+			it(name, () => {
+				const index = makeDetachedFieldIndex();
+				index.createEntry(id, revision);
+				const before = index.getSummaryData();
+				const entriesBefore = [...index.entries()];
+				assert.throws(() => index.loadData({ fields, maxId: brand(42) }));
+				assert.deepEqual(index.getSummaryData(), before);
+				assert.deepEqual([...index.entries()], entriesBefore);
+				assert.throws(() => index.setRevisionsForLoadedData(revision));
+			});
 		}
-		assert.throws(() => index.setRevisionsForLoadedData(revision));
-		assert.equal(index.createEntry(), 1);
 	});
 
 	it("setRevisionsForLoadedData sets latestRelevantRevision, and throws if called more than once.", () => {

@@ -12,7 +12,7 @@ import type { RevisionTagCodec } from "../rebase/index.js";
 import { makeDetachedNodeId } from "./deltaUtil.js";
 import { MajorCodec } from "./detachedFieldIndexCodecV2.js";
 import { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommon.js";
-import { FormatRange } from "./detachedFieldIndexFormatRange.js";
+import { FormatRange, type FieldRange } from "./detachedFieldIndexFormatRange.js";
 import type {
 	DetachedFieldSummaryData,
 	DetachedFieldSummary,
@@ -21,7 +21,6 @@ import type {
 	Major,
 } from "./detachedFieldIndexTypes.js";
 
-type FieldRange = FormatRange["data"][number][1][number];
 type IndexedRange = DetachedNodeRange & { readonly index: number };
 
 /**
