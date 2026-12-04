@@ -46,7 +46,7 @@ import {
 	combineVisitors,
 	makeDetachedFieldIndex,
 	expandDetachedFieldRanges,
-	offsetDetachId,
+	destroyDetachedRange,
 	rebaseChange,
 	rootFieldKey,
 	tagChange,
@@ -1516,18 +1516,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 				// Get the detached fields for the ranges and delete them from the removed roots.
 				for (const { id, count } of roots) {
-					for (let offset = 0; offset < count; ) {
-						// Earlier deletions can shift surviving nodes within the same forest field.
-						const { value, length } = this._removedRoots.getFirst(
-							offsetDetachId(id, offset),
-							1,
-						);
-						assert(value !== undefined, "Expected repair data for a trimmed revision");
-						const range = { start: value.index, end: value.index + length };
-						visitor.destroy(this._removedRoots.toFieldKey(value.root), range);
-						this._removedRoots.deleteRange(value.root, range);
-						offset += length;
-					}
+					destroyDetachedRange(id, count, visitor, this._removedRoots);
 				}
 			}
 		});

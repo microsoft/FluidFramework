@@ -128,15 +128,7 @@ export function visitDelta(
 	fixedPointVisitOfRoots(visitor, attachPassRoots, attachConfig);
 	collectDestroys(delta.destroy, attachConfig);
 	for (const { id, count } of rootDestructions) {
-		for (let offset = 0; offset < count; ) {
-			const span = detachedFieldIndex.getFirst(offsetDetachId(id, offset), 1);
-			assert(span.value !== undefined, "Destroyed detached nodes must exist");
-			const { root, index } = span.value;
-			const range = { start: index, end: index + span.length };
-			visitor.destroy(detachedFieldIndex.toFieldKey(root), range);
-			detachedFieldIndex.deleteRange(root, range);
-			offset += span.length;
-		}
+		destroyDetachedRange(id, count, visitor, detachedFieldIndex);
 	}
 	// TODO: AB#89314: Recover cycle content correctly for undo/redo and concurrent edits.
 	// Destroying content that is concurrently made cyclic allows the common case to proceed
@@ -147,6 +139,30 @@ export function visitDelta(
 	// corruption as invalidated nodes will reject edits locally before any ops are submitted.
 	for (const root of cyclicRoots) {
 		visitor.destroy(detachedFieldIndex.toFieldKey(root), { start: 0, end: 1 });
+	}
+}
+
+/**
+ * Destroys a detached node ID range and removes its index entries.
+ *
+ * @remarks
+ * All IDs must be registered, and no affected field may contain a node entered by the visitor.
+ */
+export function destroyDetachedRange(
+	id: Delta.DetachedNodeId,
+	count: number,
+	visitor: DeltaVisitor,
+	detachedFieldIndex: DetachedFieldIndex,
+): void {
+	for (let offset = 0; offset < count; ) {
+		// Earlier deletions can shift surviving nodes within the same forest field.
+		const span = detachedFieldIndex.getFirst(offsetDetachId(id, offset), 1);
+		assert(span.value !== undefined, "Destroyed detached nodes must exist");
+		const { root, index } = span.value;
+		const range = { start: index, end: index + span.length };
+		visitor.destroy(detachedFieldIndex.toFieldKey(root), range);
+		detachedFieldIndex.deleteRange(root, range);
+		offset += span.length;
 	}
 }
 
