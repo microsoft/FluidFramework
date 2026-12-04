@@ -12,15 +12,16 @@ import {
 
 import { currentVersion, type CodecWriteOptions } from "../../codec/index.js";
 import {
+	CommitKind,
 	type DeltaDetachedNodeId,
+	type TaggedChange,
 	type TreeStoredSchema,
 	makeAnonChange,
 	revisionMetadataSourceFromInfo,
 	rootFieldKey,
+	storedEmptyFieldSchema,
 	tagChange,
 } from "../../core/index.js";
-// eslint-disable-next-line import-x/no-internal-modules
-import { forbidden } from "../../feature-libraries/default-schema/defaultFieldKinds.js";
 import {
 	DefaultEditBuilder,
 	ModularChangeFamily,
@@ -46,13 +47,23 @@ import type {
 	SharedTreeInnerChange,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../shared-tree/sharedTreeChangeTypes.js";
+import {
+	SchemaFactory,
+	StagedSchemaUpgradePolicy,
+	toStoredSchema,
+} from "../../simple-tree/index.js";
 import { ajvValidator } from "../codec/index.js";
 import {
+	checkoutWithContent,
 	chunkFromJsonTrees,
+	expectJsonTree,
+	expectSchemaEqual,
 	failCodecFamily,
 	mintRevisionTag,
 	testRevisionTagCodec,
 } from "../utils.js";
+// eslint-disable-next-line import-x/no-internal-modules -- The feature-libraries index does not export the widening changeset.
+import { WideningSchemaChangeset } from "../../feature-libraries/schema-change-family/schemaChangeTypes.js";
 
 const modularChanges: ModularChangeset[] = [];
 const codecOptions: CodecWriteOptions = {
@@ -108,12 +119,20 @@ const treeConstraint: SharedTreeChange = {
 };
 const emptySchema: TreeStoredSchema = {
 	nodeSchema: new Map(),
-	rootFieldSchema: {
-		kind: forbidden.identifier,
-		types: new Set(),
-		persistedMetadata: undefined,
-	},
+	rootFieldSchema: storedEmptyFieldSchema,
 };
+const nullSchema: TreeStoredSchema = toStoredSchema(
+	SchemaFactory.optional(SchemaFactory.null),
+	StagedSchemaUpgradePolicy.restrictive,
+);
+const numberSchema: TreeStoredSchema = toStoredSchema(
+	SchemaFactory.optional(SchemaFactory.number),
+	StagedSchemaUpgradePolicy.restrictive,
+);
+const numberOrStringSchema: TreeStoredSchema = toStoredSchema(
+	SchemaFactory.optional([SchemaFactory.number, SchemaFactory.string]),
+	StagedSchemaUpgradePolicy.restrictive,
+);
 const innerSchemaChange = new CompareAndSwapSchemaChangeset(emptySchema, emptySchema);
 const treeSchemaChange: SharedTreeChange = {
 	changes: [{ type: "schema", innerChange: innerSchemaChange }],
@@ -545,4 +564,214 @@ describe("SharedTreeChangeFamily", () => {
 			assert.equal(status, ConstraintStatus.ImplicitViolation);
 		});
 	});
+
+	it("rebases a data change over a schema change", () => {
+		// Rebase `undefined -> 42` over `[number] -> [number | string]`
+		// The new value 42 is valid in both the original and the widened schema.
+		const { setRootChange, allowStrings } = makeSetRootAndWideningChanges();
+		const rebased = sharedTreeFamily.rebaser.rebase(
+			setRootChange,
+			allowStrings,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
+		checkout.mainBranch.apply(allowStrings, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+		checkout.mainBranch.apply(
+			tagChange(rebased, setRootChange.revision),
+			CommitKind.Default,
+			undefined,
+		);
+
+		// For now, we drop the change, but once rebasing preserves the set across this widening, the root will contain 42.
+		expectJsonTree(checkout, []);
+		assert.equal(getConstraintStatus(rebased), ConstraintStatus.ImplicitViolation);
+	});
+
+	it("rebases a schema change over a data change", () => {
+		// Rebase `[number] -> [number | string]` over `undefined -> 42`.
+		const { setRootChange, allowStrings } = makeSetRootAndWideningChanges();
+		const rebased = sharedTreeFamily.rebaser.rebase(
+			allowStrings,
+			setRootChange,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
+		checkout.mainBranch.apply(setRootChange, CommitKind.Default, undefined);
+		expectJsonTree(checkout, [42]);
+		checkout.mainBranch.apply(
+			tagChange(rebased, allowStrings.revision),
+			CommitKind.Default,
+			undefined,
+		);
+
+		// Once rebasing preserves the widening, the schema will also allow strings.
+		expectSchemaEqual(checkout.storedSchema, numberSchema);
+		expectJsonTree(checkout, [42]);
+		assert.equal(getConstraintStatus(rebased), ConstraintStatus.ImplicitViolation);
+	});
+
+	it("rebases a schema change over a schema change", () => {
+		// Rebase `[] -> [number | string]` over `[] -> [number]`.
+		const allowNumbersAndStrings = makeAnonChange(
+			makeWideningChange(emptySchema, numberOrStringSchema),
+		);
+		const allowNumbers = tagChange(
+			makeWideningChange(emptySchema, numberSchema),
+			mintRevisionTag(),
+		);
+		const rebased = sharedTreeFamily.rebaser.rebase(
+			allowNumbersAndStrings,
+			allowNumbers,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		const checkout = checkoutWithContent({ schema: emptySchema, initialTree: undefined });
+		checkout.mainBranch.apply(allowNumbers, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, numberSchema);
+		checkout.mainBranch.apply(
+			tagChange(rebased, mintRevisionTag()),
+			CommitKind.Default,
+			undefined,
+		);
+
+		// Once rebasing preserves the wider proposal, the schema will also allow strings.
+		expectSchemaEqual(checkout.storedSchema, numberSchema);
+		assert.equal(getConstraintStatus(rebased), ConstraintStatus.ImplicitViolation);
+	});
+
+	it("rebasing a schema change over a temporarily incompatible schema leaves it conflicted", () => {
+		// Rebase `[] -> [number | string]` over `[] -> [null] -> [number]`.
+		// The proposed schema conflicts with [null] but is strictly wider than [number].
+		const rebasingChange = makeAnonChange(
+			makeWideningChange(emptySchema, numberOrStringSchema),
+		);
+
+		const addNullSchema = tagChange(
+			makeWideningChange(emptySchema, nullSchema),
+			mintRevisionTag(),
+		);
+
+		const replaceNullWithNumber = tagChange(
+			{
+				changes: [
+					{
+						type: "schema",
+						innerChange: new CompareAndSwapSchemaChangeset(nullSchema, numberSchema),
+					},
+				],
+			} satisfies SharedTreeChange,
+			mintRevisionTag(),
+		);
+
+		const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
+			rebasingChange,
+			addNullSchema,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+			makeAnonChange(rebasedOverNull),
+			replaceNullWithNumber,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		// Check that a checkout's stored schema evolves as expected as we apply the changes
+		const checkout = checkoutWithContent({ schema: emptySchema, initialTree: undefined });
+		checkout.mainBranch.apply(addNullSchema, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, nullSchema);
+		checkout.mainBranch.apply(replaceNullWithNumber, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, numberSchema);
+		checkout.mainBranch.apply(
+			tagChange(rebasedOverNumber, mintRevisionTag()),
+			CommitKind.Default,
+			undefined,
+		);
+
+		// Once the second rebase can clear the conflict, the final schema will allow number | string.
+		expectSchemaEqual(checkout.storedSchema, numberSchema);
+		assert.equal(getConstraintStatus(rebasedOverNull), ConstraintStatus.ImplicitViolation);
+		assert.equal(getConstraintStatus(rebasedOverNumber), ConstraintStatus.ImplicitViolation);
+	});
+
+	it("rebasing a data change over a temporarily incompatible schema leaves it conflicted", () => {
+		// Rebase `undefined -> 42` over `[number] -> [] -> [number | string]`.
+		const setRootChange = makeSetRootChange();
+		const emptySchemaChange = tagChange(
+			{
+				changes: [
+					{
+						type: "schema",
+						innerChange: new CompareAndSwapSchemaChangeset(numberSchema, emptySchema),
+					},
+				],
+			} satisfies SharedTreeChange,
+			mintRevisionTag(),
+		);
+		const allowNumbersAndStrings = tagChange(
+			makeWideningChange(emptySchema, numberOrStringSchema),
+			mintRevisionTag(),
+		);
+
+		const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
+			setRootChange,
+			emptySchemaChange,
+			revisionMetadataSourceFromInfo([]),
+		);
+		const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
+			tagChange(rebasedOverEmpty, setRootChange.revision),
+			allowNumbersAndStrings,
+			revisionMetadataSourceFromInfo([]),
+		);
+
+		const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
+		checkout.mainBranch.apply(emptySchemaChange, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, emptySchema);
+		checkout.mainBranch.apply(allowNumbersAndStrings, CommitKind.Default, undefined);
+		expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+		checkout.mainBranch.apply(
+			tagChange(rebasedOverNumberOrString, setRootChange.revision),
+			CommitKind.Default,
+			undefined,
+		);
+
+		// In the future, once the second rebase can resolve the conflict, the root will contain 42.
+		expectJsonTree(checkout, []);
+		assert.equal(getConstraintStatus(rebasedOverEmpty), ConstraintStatus.ImplicitViolation);
+		assert.equal(
+			getConstraintStatus(rebasedOverNumberOrString),
+			ConstraintStatus.ImplicitViolation,
+		);
+	});
+
+	function makeWideningChange(
+		input: TreeStoredSchema,
+		proposed: TreeStoredSchema,
+	): SharedTreeChange {
+		return {
+			changes: [{ type: "schema", innerChange: new WideningSchemaChangeset(input, proposed) }],
+		};
+	}
+
+	function makeSetRootChange(): TaggedChange<SharedTreeChange> {
+		let setRootChange: TaggedChange<SharedTreeChange> | undefined;
+		const editor = sharedTreeFamily.buildEditor(mintRevisionTag, (change) => {
+			// Capture the edit from a builder rather than constructing it manually (this does not apply it to any checkout).
+			setRootChange = change;
+		});
+		editor.optionalField(rootField).set(chunkFromJsonTrees([42]), true);
+		assert(setRootChange !== undefined);
+		return setRootChange;
+	}
+
+	function makeSetRootAndWideningChanges() {
+		const setRootChange = makeSetRootChange();
+		const allowStrings = tagChange(
+			makeWideningChange(numberSchema, numberOrStringSchema),
+			mintRevisionTag(),
+		);
+		return { setRootChange, allowStrings };
+	}
 });
