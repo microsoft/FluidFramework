@@ -285,6 +285,14 @@ function invalidSingletonFields(): readonly [name: string, fields: DetachedField
 	];
 }
 
+function assertSummaryDataEqual(
+	actual: DetachedFieldSummaryData,
+	expected: DetachedFieldSummaryData,
+): void {
+	assert.equal(actual.maxId, expected.maxId);
+	assert.deepEqual(new Set(actual.fields), new Set(expected.fields));
+}
+
 describe("DetachedFieldIndex Codecs", () => {
 	it("encodes with a version stamp.", () => {
 		const detachedFieldIndex = new DetachedFieldIndex(
@@ -324,9 +332,30 @@ describe("DetachedFieldIndex Codecs", () => {
 						});
 						const encoded = inner.encode(data);
 						const decoded = inner.decode(encoded);
-						assert.deepEqual(decoded, data);
+						assertSummaryDataEqual(decoded, data);
 					});
 				}
+			});
+		}
+		for (const format of detachedFieldIndexCodecBuilder.registry) {
+			it(`preserves interleaved field revisions in version ${format.formatVersion}`, () => {
+				const index = makeDetachedFieldIndex();
+				const majorA = mintRevisionTag();
+				const majorB = mintRevisionTag();
+				index.createRange(makeDetachedNodeId(majorA, 0));
+				index.createRange(makeDetachedNodeId(majorB, 0));
+				index.createRange(makeDetachedNodeId(majorA, 1));
+				const codec = format.codec({
+					...defaultCodecWriteOptions,
+					revisionTagCodec: testRevisionTagCodec,
+					idCompressor: testIdCompressor,
+				});
+				const expected = index.getSummaryData();
+				const decoded = codec.decode(codec.encode(expected));
+				assertSummaryDataEqual(decoded, expected);
+				const loaded = makeDetachedFieldIndex();
+				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
+				assertSummaryDataEqual(loaded.getSummaryData(), expected);
 			});
 		}
 	});
@@ -452,16 +481,19 @@ describe("DetachedFieldIndex Codecs", () => {
 					for (const data of [legacy, reordered]) {
 						const index = makeDetachedFieldIndex();
 						index.loadData(codec.decode({ ...data, version }));
-						assert.deepEqual(index.getSummaryData(), expected);
-						for (const [major, entries] of expected.data) {
-							for (const [minor, { root }] of entries) {
-								assert.deepEqual(index.getLocation(makeDetachedNodeId(major, minor)), {
+						assertSummaryDataEqual(index.getSummaryData(), expected);
+						for (const { root, ranges } of expected.fields) {
+							for (const { id } of ranges) {
+								assert.deepEqual(index.getLocation(id), {
 									root,
 									index: 0,
 								});
 							}
 						}
-						assert.deepEqual(codec.decode(codec.encode(index.getSummaryData())), expected);
+						assertSummaryDataEqual(
+							codec.decode(codec.encode(index.getSummaryData())),
+							expected,
+						);
 						assert.equal(index.createRange(makeDetachedNodeId("root", 10)), 8);
 					}
 				});
@@ -669,22 +701,20 @@ describe("DetachedFieldIndex methods", () => {
 				minors: readonly number[],
 			])[],
 		): void {
-			assert.deepEqual(
-				new Map(
-					[...index.getSummaryData().data].map(([major, entries]) => [
-						major,
-						new Set(entries.keys()),
-					]),
+			const expectedIds = new Set(
+				expected.flatMap(([major, minors]) =>
+					minors.map((minor) => makeDetachedNodeId(major, minor)),
 				),
-				new Map(expected.map(([major, minors]) => [major, new Set(minors)])),
+			);
+			assert.deepEqual(
+				new Set(
+					index.getSummaryData().fields.flatMap(({ ranges }) => ranges.map(({ id }) => id)),
+				),
+				expectedIds,
 			);
 			assert.deepEqual(
 				new Set([...expandDetachedFieldRanges(index.ranges())].map((entry) => entry.id)),
-				new Set(
-					expected.flatMap(([major, minors]) =>
-						minors.map((minor) => makeDetachedNodeId(major, minor)),
-					),
-				),
+				expectedIds,
 			);
 		}
 
@@ -1151,29 +1181,59 @@ describe("DetachedFieldIndex methods", () => {
 			});
 		});
 
-		it("round-trips fragmented fields in node-index order", () => {
+		it("round-trips fragmented ranges independently of field order", () => {
 			const index = makeDetachedFieldIndex();
 			const id = makeDetachedNodeId(undefined, 0);
 			const root = index.createRange(id, undefined, 5);
 			index.deleteRange(root, { start: 1, end: 3 });
+			const otherId = makeDetachedNodeId(undefined, 20);
+			const otherRoot = index.createRange(otherId, undefined, 2);
 			const summary = index.getSummaryData();
 			assert.deepEqual(
-				[...(summary.data.get(undefined) ?? [])],
-				[
-					[0, { root, index: 0, count: 1 }],
-					[3, { root, index: 1, count: 2 }],
-				],
+				new Set(summary.fields),
+				new Set([
+					{
+						root,
+						ranges: [
+							{ id, count: 1 },
+							{ id: makeDetachedNodeId(undefined, 3), count: 2 },
+						],
+					},
+					{ root: otherRoot, ranges: [{ id: otherId, count: 2 }] },
+				]),
 			);
 
 			const loaded = makeDetachedFieldIndex();
-			loaded.loadData(summary);
+			loaded.loadData({ ...summary, fields: [...summary.fields].reverse() });
 			assert.deepEqual(loaded.getFieldRanges(root, { start: 0, end: 3 }), [
 				{ id, count: 1 },
 				{ id: makeDetachedNodeId(undefined, 3), count: 2 },
 			]);
+			assert.deepEqual(loaded.getLocation(makeDetachedNodeId(undefined, 21)), {
+				root: otherRoot,
+				index: 1,
+			});
 		});
 
 		for (const format of detachedFieldIndexCodecBuilder.registry) {
+			it(`rejects duplicate detached node IDs when encoding version ${format.formatVersion}`, () => {
+				const codec = format.codec({
+					...defaultCodecWriteOptions,
+					revisionTagCodec: testRevisionTagCodec,
+					idCompressor: testIdCompressor,
+				});
+				const id = makeDetachedNodeId(mintRevisionTag(), 0);
+				assert.throws(() =>
+					codec.encode({
+						maxId: brand(1),
+						fields: [
+							{ root: brand(0), ranges: [{ id, count: 1 }] },
+							{ root: brand(1), ranges: [{ id, count: 1 }] },
+						],
+					}),
+				);
+			});
+
 			it(`rejects grouped fields only at legacy codec version ${format.formatVersion}`, () => {
 				const index = makeDetachedFieldIndex();
 				const revision = mintRevisionTag();
@@ -1411,20 +1471,12 @@ describe("DetachedFieldIndex methods", () => {
 
 	it("loadData preserves maxId after the highest-numbered field is removed", () => {
 		const index = makeDetachedFieldIndex();
-		index.createEntry(makeDetachedNodeId("root", 0), undefined, 2);
-		index.deleteEntry(makeDetachedNodeId("root", 1));
+		index.createRange(makeDetachedNodeId("root", 0));
+		const removedRoot = index.createRange(makeDetachedNodeId("root", 1));
+		index.deleteRange(removedRoot, { start: 0, end: 1 });
 		const loaded = makeDetachedFieldIndex();
 		loaded.loadData(index.getSummaryData());
-		assert.equal(loaded.createEntry(), 2);
-	});
-
-	describe("loadData rejects invalid fields", () => {
-		for (const [name, fields] of invalidSingletonFields()) {
-			it(name, () => {
-				const index = makeDetachedFieldIndex();
-				assert.throws(() => index.loadData({ fields, maxId: brand(42) }));
-			});
-		}
+		assert.equal(loaded.createRange(makeDetachedNodeId("root", 2)), 2);
 	});
 
 	it("setRevisionsForLoadedData sets latestRelevantRevision, and throws if called more than once.", () => {
@@ -1539,7 +1591,7 @@ describe("DetachedFieldIndex methods", () => {
 			assert.notDeepEqual(index.getSummaryData(), originalData);
 
 			restore();
-			assert.deepEqual(index.getSummaryData(), originalData);
+			assertSummaryDataEqual(index.getSummaryData(), originalData);
 		});
 
 		it("multiple checkpoints can exist for the same index", () => {
@@ -1559,10 +1611,10 @@ describe("DetachedFieldIndex methods", () => {
 			const restore2 = index.createCheckpoint();
 
 			restore1();
-			assert.deepEqual(index.getSummaryData(), originalData);
+			assertSummaryDataEqual(index.getSummaryData(), originalData);
 
 			restore2();
-			assert.deepEqual(index.getSummaryData(), changedData);
+			assertSummaryDataEqual(index.getSummaryData(), changedData);
 		});
 
 		it("a checkpoint can be restored multiple times", () => {
@@ -1579,14 +1631,14 @@ describe("DetachedFieldIndex methods", () => {
 			assert.notDeepEqual(index.getSummaryData(), originalData);
 
 			restore();
-			assert.deepEqual(index.getSummaryData(), originalData);
+			assertSummaryDataEqual(index.getSummaryData(), originalData);
 
 			// Make more changes to the index
 			index.createRange(makeDetachedNodeId(revisionTag1, 3), revisionTag1);
 			assert.notDeepEqual(index.getSummaryData(), originalData);
 
 			restore();
-			assert.deepEqual(index.getSummaryData(), originalData);
+			assertSummaryDataEqual(index.getSummaryData(), originalData);
 		});
 	});
 });

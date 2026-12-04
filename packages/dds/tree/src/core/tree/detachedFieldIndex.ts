@@ -24,7 +24,6 @@ import type {
 	DetachedNodeLocation,
 	DetachedNodeRange,
 	ForestRootId,
-	Major,
 } from "./detachedFieldIndexTypes.js";
 import { makeDetachedNodeId, offsetDetachId, subtractDetachedNodeId } from "./deltaUtil.js";
 import type { Range } from "./pathTree.js";
