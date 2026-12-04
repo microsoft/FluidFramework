@@ -218,7 +218,13 @@ export class ChunkEditTraversal
 	implements
 		Pick<
 			ITreeCursorSynchronous,
-			"enterNode" | "exitNode" | "enterField" | "exitField" | "getFieldLength" | "value"
+			| "enterNode"
+			| "exitNode"
+			| "enterField"
+			| "exitField"
+			| "getFieldLength"
+			| "value"
+			| "mode"
 		>
 {
 	/** Shared cursor that applies the editor's ownership policy before crossing chunk boundaries. */
@@ -292,15 +298,17 @@ export class ChunkEditTraversal
 		return this.navigation.value;
 	}
 
+	public get mode(): CursorLocationType {
+		return this.navigation.mode;
+	}
+
 	/**
 	 * Tests whether the current location is the named field directly under the supplied root node.
 	 * @remarks
-	 * Returns false outside fields mode; used to reject transfers of a detached field into itself.
+	 * Requires fields mode; used to reject transfers of a detached field into itself.
 	 */
 	public isRootField(key: FieldKey): boolean {
-		return (
-			this.navigation.mode === CursorLocationType.Fields && this.navigation.isRootField(key)
-		);
+		return this.navigation.isRootField(key);
 	}
 
 	/**

@@ -12,6 +12,7 @@ import {
 	type Anchor,
 	AnchorSet,
 	type AnnouncedVisitor,
+	CursorLocationType,
 	type DeltaVisitor,
 	type DetachedField,
 	type FieldAnchor,
@@ -152,18 +153,16 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			const length = getFieldLength(chunks);
 			validateChunkEditRange(range, length);
 			// Destroying the current detached field must reuse its active field editor.
-			if (editor.isRootField(key)) {
+			if (editor.mode === CursorLocationType.Fields && editor.isRootField(key)) {
 				return editor.splice(range, []);
 			}
 			if (range.start === 0 && range.end === length) {
 				return this.roots.takeField(rootScope, key);
 			}
 			const field = this.roots.acquireField(rootScope, key);
-			try {
-				return spliceChunkField(field, range, [], compressor);
-			} finally {
-				field.close();
-			}
+			const removed = spliceChunkField(field, range, [], compressor);
+			field.close();
+			return removed;
 		};
 		const forestVisitor = {
 			forest: this,
