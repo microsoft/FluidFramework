@@ -125,6 +125,8 @@ get abstractPropertyGetter(): TestMappedType;
 
 **Type**: [TestMappedType](/test-suite-a/testmappedtype-typealias)
 
+**Overrides**: [TestAbstractClass.abstractPropertyGetter](/test-suite-a/testabstractclass-class#abstractpropertygetter-property)
+
 <h3 id="testclassgetterproperty-property">testClassGetterProperty</h3>
 
 Test class property with both a getter and a setter.
@@ -183,6 +185,8 @@ A test public abstract method.
 ```typescript
 publicAbstractMethod(): void;
 ```
+
+**Overrides**: [TestAbstractClass.publicAbstractMethod()](/test-suite-a/testabstractclass-class#publicabstractmethod-method)
 
 <h3 id="testclassmethod-method">testClassMethod</h3>
 
@@ -247,6 +251,8 @@ Overrides [virtualMethod()](/test-suite-a/testabstractclass-class#virtualmethod-
 /** @override */
 protected virtualMethod(): number;
 ```
+
+**Overrides**: [TestAbstractClass.virtualMethod()](/test-suite-a/testabstractclass-class#virtualmethod-method)
 
 <h4 id="virtualmethod-returns">Returns</h4>
 

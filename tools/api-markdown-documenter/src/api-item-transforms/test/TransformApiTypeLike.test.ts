@@ -32,7 +32,7 @@ import {
 	HierarchyKind,
 } from "../configuration/index.js";
 import { transformApiTypeLike } from "../default-implementations/index.js";
-import { createFunctionLikeSummaryTable } from "../helpers/index.js";
+import { createFunctionLikeSummaryTable, createSignatureSection } from "../helpers/index.js";
 import { getLinkForApiItem } from "../utilities/index.js";
 
 /**
@@ -566,5 +566,26 @@ describe("transformApiTypeLike", () => {
 				expected,
 			);
 		}
+	});
+
+	describe("override links in member signatures", () => {
+		it("links an interface redeclaration to the original property", () => {
+			const original = createProperty("value");
+			const base = createInterface("Base", { members: [original] });
+			const override = createProperty("value");
+			const derived = createInterface("Derived", {
+				bases: [createReferenceToken("Base", "test-api!Base:interface")],
+				members: [override],
+			});
+			const config = createConfig([base, derived]);
+			expect(createSignatureSection(override, config)?.children.at(-1)).to.deep.equal({
+				type: "paragraph",
+				children: [
+					{ type: "strong", children: [{ type: "text", value: "Overrides" }] },
+					{ type: "text", value: ": " },
+					getLinkForApiItem(original, config, "Base.value"),
+				],
+			});
+		});
 	});
 });

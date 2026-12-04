@@ -21,6 +21,7 @@ import {
 import { SynchronousCursor } from "../treeCursorUtils.js";
 
 import { getFieldLength, locateNodeInChunks } from "./chunkEditing.js";
+import { getChunkSequence } from "./chunkSequence.js";
 
 /**
  * Field navigation within one {@link TreeChunk}, used by {@link ChunkTraversal}.
@@ -157,6 +158,16 @@ export interface ChunkNavigationHooks {
 	): ReturnType<typeof locateNodeInChunks>;
 	/** Creates a {@link ChunkLocalCursor} at the root field of the child prepared by {@link ChunkNavigationHooks.prepareChunk}. */
 	cursorForChunk(chunk: TreeChunk): ChunkLocalCursor;
+	/** Releases editing scopes when a chunk is exited or navigation is freed. */
+	releaseChunk?(cursor: ChunkLocalCursor): void;
+	/**
+	 * Repairs a restored field after its child scope closes; may change its chunk boundaries.
+	 * @remarks
+	 * Called after releasing the child and resuming the parent cursor.
+	 * Must preserve the field's nodes and their order, updating the existing chunk array in place.
+	 * Regrouping may invalidate saved chunk slots, but must not change node indices within the field.
+	 */
+	restoreField?(cursor: ChunkLocalCursor): void;
 }
 
 /**
@@ -237,6 +248,12 @@ export abstract class ChunkTraversal
 
 	/** Discards all adapters and boundary frames. */
 	protected clearTraversal(): void {
+		if (this.navigationHooks !== undefined && this.current !== undefined) {
+			while (this.parentStack.length > 0) {
+				this.restoreParent();
+			}
+			this.navigationHooks.releaseChunk?.(this.local);
+		}
 		this.current = undefined;
 		this.currentInline = undefined;
 		this.parentStack.length = 0;
@@ -430,13 +447,22 @@ export abstract class ChunkTraversal
 	 * Pops a frame and restores its suspended cursor and saved traversal state.
 	 * @remarks
 	 * Requires a nonempty {@link ChunkTraversal.parentStack}.
-	 * @returns The popped {@link ChunkCursorFrame}, identifying the chunk that was exited.
+	 * Releases the active child before resuming the parent and invoking {@link ChunkNavigationHooks.restoreField}.
+	 *
+	 * The hook may regroup the restored field's chunks.
+	 * The returned frame's {@link ChunkCursorFrame.chunkStartIndex} remains the exited chunk's original first-node index within the field,
+	 * but {@link ChunkCursorFrame.indexOfChunk} may no longer identify that chunk.
+	 * After regrouping, callers must resolve destinations by node index rather than reuse the saved chunk slot.
+	 *
+	 * @returns The popped frame, recording where the exited chunk was entered before any regrouping.
 	 */
 	protected restoreParent(): ChunkCursorFrame {
+		this.navigationHooks?.releaseChunk?.(this.local);
 		const frame = this.parentStack.pop() ?? oob();
 		this.local = frame.cursor;
 		this.offset = frame.savedOffset;
 		this.atRoot = frame.savedAtRoot;
+		this.navigationHooks?.restoreField?.(this.local);
 		return frame;
 	}
 
@@ -484,6 +510,27 @@ export abstract class ChunkTraversal
 		while (this.parentStack.length > 0) {
 			const frame = this.restoreParent();
 			const fieldIndex = frame.chunkStartIndex + index;
+			// Long scans (anything over length 1 per `index` checks below) avoid O(#chunks) linear walk by using the chunk sequence index.
+			const owner =
+				index < -1 || index > exited.rootLength ? getChunkSequence(frame.chunks) : undefined;
+			// The chunk sequence also needs to be used when this cursor is being used for editing: restoring the parent may have rebalanced the field and invalidated `frame.indexOfChunk`
+			if (owner !== undefined || this.navigationHooks !== undefined) {
+				const length = owner?.length ?? this.local.getFieldLength();
+				if (fieldIndex >= 0 && fieldIndex < length) {
+					this.enterNodeAt(
+						fieldIndex,
+						locateNodeInChunks(frame.chunks, fieldIndex),
+						exited,
+						frame,
+					);
+					return true;
+				}
+				index = fieldIndex;
+				if (!this.local.atChunkRoot()) {
+					break;
+				}
+				continue;
+			}
 			let slot = frame.indexOfChunk;
 			while (index < 0 && slot > 0) {
 				slot--;
