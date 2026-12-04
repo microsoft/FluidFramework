@@ -565,6 +565,8 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Loads the tree index from summary data, this overrides any existing data.
+	 * @remarks
+	 * Summary data must come from a codec or {@link getSummaryData}.
 	 */
 	public loadData(detachedFieldIndex: DetachedFieldSummaryData): void {
 		this.rootIdAllocator = idAllocatorFromMaxId(
