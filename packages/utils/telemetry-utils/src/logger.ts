@@ -746,12 +746,12 @@ export class PerformanceEvent {
 			logger,
 			event,
 			markers,
-			PerformanceEvent.shouldReport(event, sampleThreshold),
+			PerformanceEvent.#shouldReport(event, sampleThreshold),
 			logLevel,
 		);
 		try {
 			const ret = callback(perfEvent);
-			perfEvent.autoEnd();
+			perfEvent.#autoEnd();
 			return ret;
 		} catch (error) {
 			perfEvent.cancel(undefined, error);
@@ -789,12 +789,12 @@ export class PerformanceEvent {
 			logger,
 			event,
 			markers,
-			PerformanceEvent.shouldReport(event, sampleThreshold),
+			PerformanceEvent.#shouldReport(event, sampleThreshold),
 			logLevel,
 		);
 		try {
 			const ret = await callback(perfEvent);
-			perfEvent.autoEnd();
+			perfEvent.#autoEnd();
 			return ret;
 		} catch (error) {
 			perfEvent.cancel(undefined, error);
@@ -844,7 +844,7 @@ export class PerformanceEvent {
 		this.reportEvent(eventNameSuffix, props);
 	}
 
-	private autoEnd(): void {
+	#autoEnd(): void {
 		// Event might have been cancelled or ended in the callback
 		if (this.event && this.markers.end) {
 			this.reportEvent("end");
@@ -942,14 +942,11 @@ export class PerformanceEvent {
 		return this.logLevel;
 	}
 
-	private static readonly eventHits = new Map<string, number>();
-	private static shouldReport(
-		event: ITelemetryGenericEventExt,
-		sampleThreshold: number,
-	): boolean {
+	static readonly #eventHits = new Map<string, number>();
+	static #shouldReport(event: ITelemetryGenericEventExt, sampleThreshold: number): boolean {
 		const eventKey = `.${event.category}.${event.eventName}`;
-		const hitCount = PerformanceEvent.eventHits.get(eventKey) ?? 0;
-		PerformanceEvent.eventHits.set(eventKey, hitCount >= sampleThreshold ? 1 : hitCount + 1);
+		const hitCount = PerformanceEvent.#eventHits.get(eventKey) ?? 0;
+		PerformanceEvent.#eventHits.set(eventKey, hitCount >= sampleThreshold ? 1 : hitCount + 1);
 		return hitCount % sampleThreshold === 0;
 	}
 }

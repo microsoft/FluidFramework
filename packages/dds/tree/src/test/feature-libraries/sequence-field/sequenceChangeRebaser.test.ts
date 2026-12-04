@@ -33,13 +33,13 @@ import {
 } from "../../../feature-libraries/index.js";
 import {
 	makeModularChangeCodecFamily,
+	rebaseRevisionMetadataFromInfo,
 	type FieldEditDescription,
 	type NodeId,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../../feature-libraries/modular-schema/index.js";
 import {
 	ModularChangeFamily,
-	rebaseRevisionMetadataFromInfo,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../../feature-libraries/modular-schema/modularChangeFamily.js";
 // eslint-disable-next-line import-x/no-internal-modules

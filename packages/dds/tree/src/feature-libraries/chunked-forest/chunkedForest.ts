@@ -41,7 +41,8 @@ import { BasicChunk } from "./basicChunk.js";
 import { ChunkCursor, ChunkSequenceCursor } from "./chunkCursor.js";
 import { ChunkEditTraversal, spliceChunkField } from "./chunkEditTraversal.js";
 import { getFieldLength, validateChunkEditRange } from "./chunkEditing.js";
-import { type IChunker, chunkField, chunkTree } from "./chunkTree.js";
+import { ChunkSequenceStorage } from "./chunkSequence.js";
+import { type IChunker, chunkField, chunkTree, groupChunks } from "./chunkTree.js";
 
 export { ensureExclusiveBasicChunk } from "./chunkEditTraversal.js";
 export { locateNodeInChunks } from "./chunkEditing.js";
@@ -57,6 +58,13 @@ function makeRoot(): BasicChunk {
  */
 export class ChunkedForest implements IEditableForest, WithBreakable {
 	private activeVisitor?: DeltaVisitor;
+	readonly #rootSequence: ChunkSequenceStorage;
+
+	public get roots(): BasicChunk {
+		const root = this.#rootSequence.chunks[0];
+		assert(root instanceof BasicChunk, "Expected basic forest root");
+		return root;
+	}
 
 	private readonly deltaVisitors: Set<() => AnnouncedVisitor> = new Set();
 	readonly #events = createEmitter<ForestEvents>();
@@ -69,13 +77,15 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 	 * @param anchors - anchorSet used to track location in this forest across changes. Callers of applyDelta must ensure this is updated accordingly.
 	 */
 	public constructor(
-		public roots: BasicChunk,
+		roots: BasicChunk,
 		public readonly schema: TreeStoredSchemaSubscription,
 		public readonly chunker: IChunker,
 		public readonly anchors: AnchorSet = new AnchorSet(),
 		public readonly idCompressor?: IIdCompressor,
 		public readonly breaker: Breakable = new Breakable("ChunkedForest"),
-	) {}
+	) {
+		this.#rootSequence = new ChunkSequenceStorage([roots]);
+	}
 
 	public get isEmpty(): boolean {
 		this.breaker.use();
@@ -84,6 +94,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 
 	public clone(schema: TreeStoredSchemaSubscription, breaker?: Breakable): ChunkedForest {
 		this.breaker.use();
+		assert(this.activeVisitor === undefined, "Clone with active forest visitor");
 		this.roots.referenceAdded();
 		return new ChunkedForest(
 			this.roots,
@@ -126,34 +137,39 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			0x76a /* Must release existing visitor before acquiring another */,
 		);
 
-		if (this.roots.isShared()) {
-			const oldRoots = this.roots;
-			this.roots = oldRoots.clone();
-			oldRoots.referenceRemoved();
-		}
-
+		const rootSequenceEditor = this.#rootSequence.acquireEditor();
+		const rootScope = rootSequenceEditor.acquireChild(0);
 		const compressor = {
 			policy: this.chunker,
 			idCompressor: this.idCompressor,
 		};
-		const editor = new ChunkEditTraversal(this.roots, compressor);
+		const editor = new ChunkEditTraversal(this.roots, compressor, rootScope);
 		const takeDetachedRange = (
 			key: FieldKey,
-			chunks: TreeChunk[],
+			chunks: readonly TreeChunk[],
 			range: Range,
 		): TreeChunk[] => {
 			const length = getFieldLength(chunks);
 			validateChunkEditRange(range, length);
-			if (range.start === 0 && range.end === length) {
-				this.roots.fields.delete(key);
-				return chunks;
+			// Destroying the current detached field must reuse its active field editor.
+			if (editor.isRootField(key)) {
+				return editor.splice(range, []);
 			}
-			return spliceChunkField(chunks, range, [], compressor);
+			if (range.start === 0 && range.end === length) {
+				return this.roots.takeField(rootScope, key);
+			}
+			const field = this.roots.acquireField(rootScope, key);
+			try {
+				return spliceChunkField(field, range, [], compressor);
+			} finally {
+				field.close();
+			}
 		};
 		const forestVisitor = {
 			forest: this,
 			free(): void {
 				editor.free();
+				rootSequenceEditor.close();
 				assert(
 					this.forest.activeVisitor !== undefined,
 					0x76b /* Multiple free calls for same visitor */,
@@ -182,7 +198,11 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 						shouldRechunk: () => true,
 					}),
 				);
-				this.forest.roots.fields.set(destination, chunks);
+				this.forest.roots.createField(
+					rootScope,
+					destination,
+					groupChunks(chunks, this.forest.chunker),
+				);
 				this.forest.#events.emit("afterRootFieldCreated", destination);
 			},
 			attach(source: FieldKey, sourceRange: Range, destination: PlaceIndex): void {
@@ -227,7 +247,11 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 				const incoming = takeDetachedRange(source, content, sourceRange);
 				const removed = editor.splice(range, incoming);
 				if (removed.length > 0) {
-					this.forest.roots.fields.set(destination, removed);
+					this.forest.roots.createField(
+						rootScope,
+						destination,
+						groupChunks(removed, this.forest.chunker),
+					);
 				}
 			},
 			/**
@@ -286,7 +310,11 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 					}
 				} else {
 					if (newField.length > 0) {
-						this.forest.roots.fields.set(destination, newField);
+						this.forest.roots.createField(
+							rootScope,
+							destination,
+							groupChunks(newField, this.forest.chunker),
+						);
 					}
 				}
 			},
