@@ -2087,5 +2087,8 @@ export const shortCodeMap = {
 	"0xe1f": "An unhydrated node must have its initial context",
 	"0xe20": "Importing with `allStoredKeys` requires a view.",
 	"0xe21": "A view can be used only when importing with `allStoredKeys`.",
-	"0xe22": "Unexpected view implementation"
+	"0xe22": "Unexpected view implementation",
+	"0xe23": "Unsupported context implementation",
+	"0xe24": "Cannot apply change. Invalid serialized change format.",
+	"0xe25": "Cannot rewind to an unrecognized revision id."
 };
