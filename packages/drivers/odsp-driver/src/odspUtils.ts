@@ -335,16 +335,23 @@ interface INewFileInfoBase extends IFileInfoBase {
 
 /**
  * Location of the folder in which to create a new file:
- * either its path relative to the drive root, or its item ID.
+ * its path relative to the drive root, its item ID, or its special-folder alias.
  */
 export type NewFileLocation =
 	| {
 			filePath: string;
 			parentFolderId?: undefined;
+			specialFolder?: undefined;
 	  }
 	| {
 			parentFolderId: string;
 			filePath?: undefined;
+			specialFolder?: undefined;
+	  }
+	| {
+			specialFolder: string;
+			filePath?: undefined;
+			parentFolderId?: undefined;
 	  };
 
 export type INewFileInfo = INewFileInfoBase & NewFileLocation;
@@ -367,6 +374,17 @@ export function tryGetNewFileParentFolderId(
 	searchParams: URLSearchParams,
 ): string | undefined {
 	return searchParams.get("parentFolderId") ?? undefined;
+}
+
+/**
+ * Reads the special-folder alias from the query parameters of a create-new request URL.
+ * @returns The alias, or `undefined` if the parameters don't include one.
+ * An empty alias is returned as is, so that callers can reject it.
+ */
+export function tryGetNewFileSpecialFolder(
+	searchParams: URLSearchParams,
+): string | undefined {
+	return searchParams.get("specialFolder") ?? undefined;
 }
 
 export interface IExistingFileInfo extends IFileInfoBase {

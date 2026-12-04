@@ -9,6 +9,7 @@
 -   [Debugging](#debugging)
 -   ["Real Service" Tests](#real-service-tests)
     -   [Endpoint names](#endpoint-names)
+    -   [ODSP special-folder creation](#odsp-special-folder-creation)
 
 ## Introduction
 
@@ -92,6 +93,19 @@ npm run test:realsvc:run -- --driver=odsp --odspEndpointName=odsp-df
 npm run test:realsvc:run -- --driver=r11s
 npm run test:realsvc:run -- --driver=r11s --r11sEndpointName=docker
 ```
+
+### ODSP special-folder creation
+
+After configuring ODSP test-tenant credentials, run the focused special-folder suite:
+
+```bash
+pnpm --filter @fluid-private/test-end-to-end-tests test:realsvc:odsp -- --compatVersion=0 --grep "ODSP special folder creation"
+```
+
+The suite creates files directly in `approot` through both initial-summary attachment and detached-blob attachment.
+It resolves the alias only after attachment, checks the file's parent folder and final name, reloads the container by item ID, and exchanges operations between two clients.
+Each test deletes only the file it creates.
+The tests require a drive and application identity that support the native ODSP special-folder endpoints; service or permission failures are not skipped.
 
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->

@@ -8,9 +8,10 @@ import { strict as assert } from "node:assert";
 import { AttachState } from "@fluidframework/container-definitions";
 import type { IConfigProviderBase } from "@fluidframework/core-interfaces";
 import type { ContainerSchema } from "@fluidframework/fluid-static";
+import { isInternalFluidContainer } from "@fluidframework/fluid-static/internal";
 import { SharedMap } from "@fluidframework/map/internal";
 
-import type { OdspConnectionConfig } from "../interfaces.js";
+import type { OdspConnectionConfig, OdspContainerAttachProps } from "../interfaces.js";
 import { OdspClient } from "../odspClient.js";
 
 import { OdspTestTokenProvider } from "./odspTestTokenProvider.js";
@@ -95,6 +96,64 @@ describe("OdspClient", () => {
 			"Container should be detached",
 		);
 	});
+
+	const attachCases: {
+		description: string;
+		props?: OdspContainerAttachProps;
+		folderParam: "path" | "specialFolder";
+		folderValue: string;
+	}[] = [
+		{
+			description: "the drive root by default",
+			folderParam: "path",
+			folderValue: "",
+		},
+		{
+			description: "a drive-relative folder",
+			props: { filePath: "folder name", fileName: "test.fluid" },
+			folderParam: "path",
+			folderValue: "folder name",
+		},
+		{
+			description: "a special folder without a file path",
+			props: { specialFolder: "approot", fileName: "test.fluid" },
+			folderParam: "specialFolder",
+			folderValue: "approot",
+		},
+	];
+	for (const { description, props, folderParam, folderValue } of attachCases) {
+		it(`attaches to ${description}`, async () => {
+			const { container } = await client.createContainer(schema, "2.0.0");
+			assert(isInternalFluidContainer(container));
+			const intercepted = new Error("Attach request intercepted");
+			container.container.attach = async (request) => {
+				const query = new URLSearchParams(request.url.split("?")[1]);
+				assert.strictEqual(query.get(folderParam), folderValue);
+				assert.strictEqual(query.has(folderParam === "path" ? "specialFolder" : "path"), false);
+				throw intercepted;
+			};
+			try {
+				await assert.rejects(container.attach(props), (error) => error === intercepted);
+			} finally {
+				container.dispose();
+			}
+		});
+	}
+
+	for (const props of [
+		{ specialFolder: "", fileName: "test.fluid" },
+		{ specialFolder: "approot", filePath: "", fileName: "test.fluid" },
+	]) {
+		it(`rejects invalid special-folder attach props: ${JSON.stringify(props)}`, async () => {
+			const { container } = await client.createContainer(schema, "2.0.0");
+			try {
+				await assert.rejects(container.attach(props), { errorType: "usageError" });
+				assert.strictEqual(container.attachState, AttachState.Detached);
+			} finally {
+				container.dispose();
+			}
+		});
+	}
 
 	it("GC is disabled by default", async () => {
 		const { container: container_defaultConfig } = await client.createContainer(

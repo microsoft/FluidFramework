@@ -25,6 +25,7 @@ import {
 	getOdspResolvedUrl,
 	tryGetNewFileParentFolderId,
 	tryGetNewFilePath,
+	tryGetNewFileSpecialFolder,
 } from "./odspUtils.js";
 import { pkgVersion } from "./packageVersion.js";
 
@@ -113,13 +114,13 @@ export class OdspDriverUrlResolver implements IUrlResolver {
 			const driveID = searchParams.get("driveId");
 			const filePath = tryGetNewFilePath(searchParams);
 			const parentFolderId = tryGetNewFileParentFolderId(searchParams);
+			const specialFolder = tryGetNewFileSpecialFolder(searchParams);
 			const packageName = searchParams.get("containerPackageName");
-			// Exactly one of the folder's path or item ID must be provided.
-			// An empty path refers to the root of the drive, but an empty item ID is invalid.
 			const hasValidFolder =
-				parentFolderId === undefined
-					? filePath !== undefined
-					: filePath === undefined && parentFolderId !== "";
+				[filePath, parentFolderId, specialFolder].filter((value) => value !== undefined)
+					.length === 1 &&
+				parentFolderId !== "" &&
+				specialFolder !== "";
 			if (!(fileName && siteURL && driveID && hasValidFolder)) {
 				throw new NonRetryableError(
 					"Proper new file params should be there",

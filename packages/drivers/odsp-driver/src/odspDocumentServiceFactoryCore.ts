@@ -57,6 +57,7 @@ import {
 	toInstrumentedOdspTokenFetcher,
 	tryGetNewFileParentFolderId,
 	tryGetNewFilePath,
+	tryGetNewFileSpecialFolder,
 } from "./odspUtils.js";
 import { copyRequestHeaders } from "./requestHeaders.js";
 
@@ -255,6 +256,7 @@ export class OdspDocumentServiceFactoryCore
 				eventName: "CreateNew",
 				isWithSummaryUpload: true,
 				isWithParentFolderId: fileInfo.type === "New" && fileInfo.parentFolderId !== undefined,
+				isWithSpecialFolder: fileInfo.type === "New" && fileInfo.specialFolder !== undefined,
 				createShareLinkParam: createShareLinkParam
 					? JSON.stringify(createShareLinkParam)
 					: undefined,
@@ -460,22 +462,35 @@ export class OdspDocumentServiceFactoryCore
 
 /**
  * Gets the location of the folder in which to create a new file from the query parameters of a create-new request URL.
- * @throws An `Error` if the parameters don't identify exactly one folder by either its path or a non-empty item ID.
+ * @throws An `Error` if the parameters don't identify exactly one folder by its path,
+ * a non-empty item ID, or a non-empty special-folder alias.
  */
 function getNewFileLocation(searchParams: URLSearchParams): NewFileLocation {
 	const filePath = tryGetNewFilePath(searchParams);
 	const parentFolderId = tryGetNewFileParentFolderId(searchParams);
+	const specialFolder = tryGetNewFileSpecialFolder(searchParams);
+	if (specialFolder !== undefined) {
+		if (filePath !== undefined || parentFolderId !== undefined) {
+			throw new Error(
+				"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
+			);
+		}
+		if (specialFolder === "") {
+			throw new Error("The special folder for a new file must not be empty");
+		}
+		return { specialFolder };
+	}
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
 			throw new Error(
-				"Either a file path or a parent folder ID must be provided to create a new file",
+				"Either a file path, a parent folder ID or a special folder must be provided to create a new file",
 			);
 		}
 		return { filePath };
 	}
 	if (filePath !== undefined) {
 		throw new Error(
-			"Only one of a file path or a parent folder ID can be provided to create a new file",
+			"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
 		);
 	}
 	if (parentFolderId === "") {
