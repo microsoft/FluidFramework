@@ -759,8 +759,7 @@ export class ConnectionManager implements IConnectionManager {
 
 	/**
 	 * Disconnect the current connection.
-	 * @param reason - Text description of disconnect reason to emit with disconnect event
-	 * @param error - Error causing the disconnect if any.
+	 * @param reason - Description and optional error causing the disconnect.
 	 * @returns A boolean that indicates if there was an existing connection (or pending connection) to disconnect
 	 */
 	private disconnectFromDeltaStream(reason: IConnectionStateChangeReason): boolean {
@@ -795,7 +794,7 @@ export class ConnectionManager implements IConnectionManager {
 		// eslint-disable-next-line @typescript-eslint/no-floating-promises
 		this._outbound.pause();
 		this._outbound.clear();
-		connection.dispose();
+		connection.dispose(reason.error === undefined ? undefined : normalizeError(reason.error));
 
 		this.props.disconnectHandler(reason);
 
