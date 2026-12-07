@@ -133,6 +133,15 @@ describe("isomorphic-git manager", () => {
 				stat.getCalls().filter((call) => call.args[0] === manager.path).length,
 				rootStats.length + 2,
 			);
+			const nextRequest = await factory.open({
+				...repoManagerParams,
+				isEphemeralContainer,
+			});
+			assert.deepStrictEqual(await nextRequest.getBlob(blob.sha), readBlob);
+			assert.strictEqual(
+				stat.getCalls().filter((call) => call.args[0] === manager.path).length,
+				rootStats.length + 2 + (expectedRootStats === 0 ? 0 : 1),
+			);
 			return { output: { blob, readBlob, tree, readTree }, rootStats: rootStats.length };
 		}
 

@@ -4,8 +4,10 @@
  */
 
 import { strict as assert } from "assert";
+import { StartupCheck } from "@fluidframework/server-services-shared";
+import request from "supertest";
 import { v4 as uuid } from "uuid";
-import { SinonSpiedInstance, restore, spy } from "sinon";
+import { SinonSpiedInstance, restore, spy, stub } from "sinon";
 import { Provider } from "nconf";
 import { RedisOptions } from "ioredis-mock";
 import {
@@ -16,6 +18,7 @@ import {
 } from "@fluidframework/server-services-client";
 import { ISummaryTestMode } from "./utils";
 import { getFullSummaryDirectory } from "../routes/summaries";
+import * as app from "../app";
 import {
 	GitWholeSummaryManager,
 	IFileSystemManagerFactory,
@@ -25,6 +28,8 @@ import {
 	MemFsManagerFactory,
 	RedisFsManagerFactory,
 	checkSoftDeleted,
+	Constants,
+	getSoftDeletedMarkerPath,
 	type IRepoManagerParams,
 } from "../utils";
 import { NullExternalStorageManager } from "../externalStorageManager";
@@ -225,6 +230,160 @@ const getFsManagerFactory = (
 };
 
 const testFileSystems: GitFileSystem[] = ["memfs", "redisfs", "hashmap-redisfs"];
+
+describe("directory discovery deletion boundaries", () => {
+	afterEach(() => restore());
+
+	const params: IRepoManagerParams = {
+		repoOwner: "owner",
+		repoName: "tenant",
+		storageRoutingId: { tenantId: "tenant", documentId: "document" },
+	};
+	const payload = {
+		...sampleInitialSummaryUpload,
+		summaryTime: "2026-01-01T00:00:00.000Z",
+	};
+	const endpoint = "/repos/owner/tenant/git/summaries";
+
+	async function setup(enableReuse: boolean) {
+		const storage = new MemFsManagerFactory();
+		const fs = storage.create();
+		const factories = { defaultFileSystemManagerFactory: { create: () => fs } };
+		const factory = new IsomorphicGitManagerFactory(
+			{ useRepoOwner: false },
+			factories,
+			new NullExternalStorageManager(),
+			true,
+			false,
+			true,
+			undefined,
+			undefined,
+			enableReuse,
+		);
+		const manager = await factory.create(params);
+		const summary = new GitWholeSummaryManager("document", manager, {}, false);
+		await summary.writeSummary(payload, true);
+		const otherRequest = await factory.open(params);
+		const deleter = new GitWholeSummaryManager("document", otherRequest, {}, false);
+		const provider = new Provider({}).use("memory").defaults({
+			git: { repoPerDocEnabled: true },
+			logger: { morganFormat: "tiny" },
+		});
+		const client = request(app.create(provider, factories, factory, new StartupCheck()));
+		return { storage, fs, factories, factory, manager, summary, deleter, client };
+	}
+
+	for (const removal of ["hard deletion", "external rename"] as const) {
+		it(`matches read failures and pre-existing write recreation after ${removal}`, async () => {
+			async function run(enableReuse: boolean) {
+				const { storage, fs, summary, deleter, manager } = await setup(enableReuse);
+				const blob = await manager.createBlob({
+					content: "before deletion",
+					encoding: "utf-8",
+				});
+				// The first manager already discovered its root while writing the initial summary.
+				if (removal === "hard deletion") {
+					await deleter.deleteSummary(fs);
+				} else {
+					// The Git filesystem interface has no rename operation.
+					storage.volume.renameSync(manager.path, `${manager.path}-moved`);
+				}
+				await assert.rejects(fs.promises.stat(manager.path), { code: "ENOENT" });
+				await assert.rejects(manager.getBlob(blob.sha), { code: "NotFoundError" });
+				const [read] = await Promise.allSettled([summary.readSummary(LatestSummaryId)]);
+				assert(read.status === "rejected");
+				const error: unknown = read.reason;
+				assert(error instanceof NetworkError);
+				assert.strictEqual(error.code, 404);
+				const written = await summary.writeSummary(
+					{ ...payload, sequenceNumber: 1 },
+					false,
+				);
+				assert.strictEqual(written.isNew, false);
+				assert((await fs.promises.stat(manager.path)).isDirectory());
+				const reread = await summary.readSummary(LatestSummaryId);
+				assert.deepStrictEqual(reread, written.writeSummaryResponse);
+				return {
+					readError: { name: error.name, message: error.message, code: error.code },
+					written,
+					reread,
+				};
+			}
+			assert.deepStrictEqual(await run(true), await run(false));
+		});
+	}
+
+	for (const schedule of ["before guard", "after guard stat"] as const) {
+		it(`matches HTTP read/write outcomes when soft deletion occurs ${schedule}`, async () => {
+			async function run(enableReuse: boolean) {
+				const { fs, deleter, manager, client } = await setup(enableReuse);
+				const marker = getSoftDeletedMarkerPath(manager.path);
+				if (schedule === "before guard") {
+					await client
+						.delete(endpoint)
+						.set(Constants.StorageRoutingIdHeader, "tenant:document")
+						.set("Soft-Delete", "true")
+						.expect(204);
+				} else {
+					const originalStat = fs.promises.stat.bind(fs.promises);
+					let armed = true;
+					stub(fs.promises, "stat").callsFake(async (...args) => {
+						try {
+							return await originalStat(...args);
+						} catch (error) {
+							// Insert the real marker after the guard's missing-marker read,
+							// before that same request can begin its Git work.
+							if (args[0] === marker && armed) {
+								armed = false;
+								await deleter.deleteSummary(fs, true);
+							}
+							throw error;
+						}
+					});
+				}
+				const write = await client
+					.post(endpoint)
+					.set(Constants.StorageRoutingIdHeader, "tenant:document")
+					.send({ ...payload, sequenceNumber: 1 })
+					.expect(schedule === "before guard" ? 410 : 201);
+				assert((await fs.promises.stat(marker)).isFile());
+				const read = await client
+					.get(`${endpoint}/latest`)
+					.set(Constants.StorageRoutingIdHeader, "tenant:document")
+					.expect(410);
+				await fs.promises.unlink(marker);
+				await client
+					.get(`${endpoint}/latest`)
+					.set(Constants.StorageRoutingIdHeader, "tenant:document")
+					.expect(200);
+				return { write: write.body, read: read.body };
+			}
+			assert.deepStrictEqual(await run(true), await run(false));
+		});
+	}
+
+	it("rejects invalid storage proof before filesystem access even after warming a manager", async () => {
+		for (const enableReuse of [false, true]) {
+			const { factories, factory, client } = await setup(enableReuse);
+			const createFs = spy(factories.defaultFileSystemManagerFactory, "create");
+			for (const operation of ["open", "create"] as const) {
+				await assert.rejects(
+					factory[operation]({ ...params, documentStorageProofError: "invalid proof" }),
+					{ code: 400, message: "invalid proof" },
+				);
+			}
+			for (const method of ["get", "post"] as const) {
+				await client[method](method === "get" ? `${endpoint}/latest` : endpoint)
+					.set(Constants.StorageRoutingIdHeader, "tenant:document")
+					.set(Constants.DocumentContainerNameHeader, "../victim")
+					.send(method === "post" ? payload : undefined)
+					.expect(400);
+			}
+			assert.strictEqual(createFs.callCount, 0);
+		}
+	});
+});
+
 testFileSystems.forEach((fileSystem) => {
 	const { fsManagerFactory, fsCleanup, fsCheckSizeBytes, getFsSpy } =
 		getFsManagerFactory(fileSystem);
