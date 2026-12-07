@@ -25,7 +25,7 @@ import {
 	type IdDecodingContext,
 } from "../../../util/index.js";
 import { BasicChunk } from "../basicChunk.js";
-import { defaultChunkPolicy } from "../chunkTree.js";
+import { defaultChunkPolicy, groupChunks } from "../chunkTree.js";
 import { emptyChunk } from "../emptyChunk.js";
 import { SequenceChunk } from "../sequenceChunk.js";
 import { TreeShape, UniformChunk, type ChunkShape, type FieldShape } from "../uniformChunk.js";
@@ -362,7 +362,10 @@ function decodeUniform(
 	let values: TreeValue[];
 	const encodedSize = plan.encodedSize * repetitions;
 	assertNonNegativeSafeInteger(encodedSize);
-	assert(encodedSize <= stream.data.length - stream.offset, "incomplete uniform chunk data");
+	assert(
+		encodedSize <= stream.data.length - stream.offset,
+		0xdd6 /* incomplete uniform chunk data */,
+	);
 	if (
 		plan.valuesAreVerbatim &&
 		stream.offset === 0 &&
@@ -387,7 +390,7 @@ function decodeUniform(
 			}
 		}
 	}
-	return new UniformChunk(
+	return UniformChunk.takeValues(
 		plan.treeShape.withTopLevelLength(length),
 		values,
 		plan.idCompressor,
@@ -493,7 +496,7 @@ function readIdentifierValue(
 	const value = readStream(stream);
 	assert(
 		typeof value === "number" || typeof value === "string",
-		"identifier must be string or number",
+		0xdd7 /* identifier must be string or number */,
 	);
 	return typeof value === "string"
 		? value
@@ -509,24 +512,19 @@ export function deaggregateChunks(chunk: TreeChunk): TreeChunk[] {
 	if (chunk === emptyChunk) {
 		return [];
 	}
-	// TODO: when handling of SequenceChunks has better performance (for example in cursors),
-	// consider keeping SequenceChunks here if they are longer than some threshold.
 	if (chunk instanceof SequenceChunk) {
+		if (chunk.subChunks.length > defaultChunkPolicy.sequenceChunkInlineThreshold) {
+			return [chunk];
+		}
 		// Could return [] here, however the logic in this file is designed to never produce an empty SequenceChunk, so its better to throw an error here to detect bugs.
 		assert(chunk.subChunks.length > 0, 0x735 /* Unexpected empty sequence */);
 		// Logic in this file is designed to never produce an unneeded (single item) SequenceChunks, so its better to throw an error here to detect bugs.
 		assert(chunk.subChunks.length > 1, 0x736 /* Unexpected single item sequence */);
 
 		for (const sub of chunk.subChunks) {
-			// The logic in this file is designed to never produce an nested SequenceChunks or emptyChunk, so its better to throw an error here to detect bugs.
-			assert(!(sub instanceof SequenceChunk), 0x737 /* unexpected nested sequence */);
 			assert(sub !== emptyChunk, 0x738 /* unexpected empty chunk */);
-
-			sub.referenceAdded();
 		}
-
-		chunk.referenceRemoved();
-		return chunk.subChunks;
+		return chunk.takeChildren();
 	} else {
 		return [chunk];
 	}
@@ -535,10 +533,10 @@ export function deaggregateChunks(chunk: TreeChunk): TreeChunk[] {
 /**
  * Normalize a {@link TreeChunk}[] into a single TreeChunk.
  *
- * Avoids creating nested or less than 2 child {@link SequenceChunk}s.
+ * Keeps long sequences grouped and avoids wrappers with fewer than two children.
  */
 export function aggregateChunks(input: TreeChunk[]): TreeChunk {
-	const chunks = input.flatMap(deaggregateChunks);
+	const chunks = groupChunks(input.flatMap(deaggregateChunks), defaultChunkPolicy);
 	switch (chunks.length) {
 		case 0: {
 			return emptyChunk;
@@ -578,7 +576,7 @@ export class NestedArrayDecoder implements ChunkDecoder {
 				return emptyChunk;
 			}
 		} else {
-			assert(Array.isArray(data), "expected nested array data");
+			assert(Array.isArray(data), 0xdd8 /* expected nested array data */);
 		}
 		return this.decodeArray(data);
 	}
@@ -591,7 +589,10 @@ export class NestedArrayDecoder implements ChunkDecoder {
 				? this.decodeGeneral.bind(this)
 				: (data) => {
 						if (typeof data === "number") {
-							assert(plan.encodedSize === 0, "expected data for nonempty uniform encoding");
+							assert(
+								plan.encodedSize === 0,
+								0xdd9 /* expected data for nonempty uniform encoding */,
+							);
 							return decodeUniform(plan, data, { data: [], offset: 0 });
 						}
 						if (data.length === 0) {
@@ -599,7 +600,7 @@ export class NestedArrayDecoder implements ChunkDecoder {
 						}
 						assert(
 							plan.encodedSize > 0 && data.length % plan.encodedSize === 0,
-							"incomplete uniform chunk data",
+							0xdda /* incomplete uniform chunk data */,
 						);
 						return decodeUniform(plan, data.length / plan.encodedSize, {
 							data,
@@ -629,7 +630,10 @@ export class NestedArrayDecoder implements ChunkDecoder {
 			while (inner.offset !== inner.data.length) {
 				const previousOffset = inner.offset;
 				chunks.push(decoder.decode(inner));
-				assert(inner.offset > previousOffset, "nested array decoder must consume data");
+				assert(
+					inner.offset > previousOffset,
+					0xddb /* nested array decoder must consume data */,
+				);
 			}
 		}
 
@@ -808,7 +812,11 @@ export class NodeDecoder extends UniformShapeDecoder {
 			this.leafShape = chunkShape;
 			this.decode = (stream): TreeChunk => {
 				const value = readStreamValue(stream);
-				return new UniformChunk(chunkShape, [value], context.idDecodingContext.idCompressor);
+				return UniformChunk.takeValues(
+					chunkShape,
+					[value],
+					context.idDecodingContext.idCompressor,
+				);
 			};
 		}
 	}

@@ -43,6 +43,7 @@ export type {
 	DetachedNodeRename as DeltaDetachedNodeRename,
 	FieldChanges as DeltaFieldChanges,
 } from "./delta.js";
+export { DeltaMarkListFactory } from "./deltaMarkListFactory.js";
 export { type MapTree, type ExclusiveMapTree, deepCopyMapTree } from "./mapTree.js";
 export {
 	clonePath,
@@ -60,7 +61,7 @@ export {
 	type NodeIndex,
 	compareUpPaths,
 	compareFieldUpPaths,
-	isDetachedUpPathRoot as isDetachedUpPath,
+	isDetachedUpPathRoot,
 	getDetachedFieldContainingPath,
 	type UpPathDefault,
 } from "./pathTree.js";
@@ -96,6 +97,7 @@ export {
 	type AnnouncedVisitor,
 	applyDelta,
 	createAnnouncedVisitor,
+	createSourceValidationVisitor,
 	combineVisitors,
 	makeBreakingVisitor,
 	makeDetachedFieldIndex,
@@ -131,7 +133,10 @@ export {
 	type ReadOnlyDetachedFieldIndex,
 } from "./detachedFieldIndex.js";
 
-export { type DetachedFieldSummaryData } from "./detachedFieldIndexTypes.js";
+export {
+	type DetachedFieldSummaryData,
+	type DetachedFieldSummary,
+} from "./detachedFieldIndexTypes.js";
 
 export { detachedFieldIndexCodecBuilder } from "./detachedFieldIndexCodecs.js";
 export { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommon.js";

@@ -20,7 +20,11 @@ export class MarkListFactory {
 	public constructor() {}
 
 	public push(...marks: Mark[]): void {
-		for (const item of marks) {
+		this.appendSpan(marks);
+	}
+
+	public appendSpan(span: readonly Mark[]): void {
+		for (const item of span) {
 			this.pushContent(item);
 		}
 	}
