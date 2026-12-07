@@ -148,9 +148,10 @@ describe("detachedFieldIndexCodec", () => {
 			assert.deepEqual([...actual.fields].sort(byRoot), [...expected.fields].sort(byRoot));
 		}
 
-		it("round-trips the singleton index through the shared summary representation", () => {
+		it("round-trips singleton fields through the shared summary representation", () => {
 			const index = makeDetachedFieldIndex();
-			index.createEntry(makeDetachedNodeId("root", 10), "root", 2);
+			index.createRange(makeDetachedNodeId("root", 10), "root");
+			index.createRange(makeDetachedNodeId("root", 11), "root");
 			const summary = index.getSummaryData();
 			const loaded = makeDetachedFieldIndex();
 			loaded.loadData(codec.decode(jsonRoundTrip(codec.encode(summary))));

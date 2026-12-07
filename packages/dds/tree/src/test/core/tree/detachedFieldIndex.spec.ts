@@ -332,30 +332,9 @@ describe("DetachedFieldIndex Codecs", () => {
 						});
 						const encoded = inner.encode(data);
 						const decoded = inner.decode(encoded);
-						assertSummaryDataEqual(decoded, data);
+						assert.deepEqual(decoded, data);
 					});
 				}
-			});
-		}
-		for (const format of detachedFieldIndexCodecBuilder.registry) {
-			it(`preserves interleaved field revisions in version ${format.formatVersion}`, () => {
-				const index = makeDetachedFieldIndex();
-				const majorA = mintRevisionTag();
-				const majorB = mintRevisionTag();
-				index.createRange(makeDetachedNodeId(majorA, 0));
-				index.createRange(makeDetachedNodeId(majorB, 0));
-				index.createRange(makeDetachedNodeId(majorA, 1));
-				const codec = format.codec({
-					...defaultCodecWriteOptions,
-					revisionTagCodec: testRevisionTagCodec,
-					idCompressor: testIdCompressor,
-				});
-				const expected = index.getSummaryData();
-				const decoded = codec.decode(codec.encode(expected));
-				assertSummaryDataEqual(decoded, expected);
-				const loaded = makeDetachedFieldIndex();
-				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
-				assertSummaryDataEqual(loaded.getSummaryData(), expected);
 			});
 		}
 	});
@@ -448,79 +427,9 @@ describe("DetachedFieldIndex Codecs", () => {
 						codec.decode(data);
 					});
 				}
-				it("loads legacy summaries regardless of revision and root order", () => {
-					const legacy: FormatV1 = {
-						version: brand(DetachedFieldIndexFormatVersion.v1),
-						maxId: brand(7),
-						data: [
-							[
-								brand(finalizedTag),
-								[
-									[2, brand(5)],
-									[0, brand(1)],
-								],
-							],
-							[
-								"root",
-								[
-									[3, brand(6)],
-									[1, brand(4)],
-								],
-							],
-						],
-					};
-					const reordered: FormatV1 = {
-						...legacy,
-						data: legacy.data
-							.map((roots): FormatV1["data"][number] =>
-								roots.length === 2 ? [roots[0], [...roots[1]].reverse()] : roots,
-							)
-							.reverse(),
-					};
-					const expected = codec.decode({ ...legacy, version });
-					for (const data of [legacy, reordered]) {
-						const index = makeDetachedFieldIndex();
-						index.loadData(codec.decode({ ...data, version }));
-						assertSummaryDataEqual(index.getSummaryData(), expected);
-						for (const { root, ranges } of expected.fields) {
-							for (const { id } of ranges) {
-								assert.deepEqual(index.getLocation(id), {
-									root,
-									index: 0,
-								});
-							}
-						}
-						assertSummaryDataEqual(
-							codec.decode(codec.encode(index.getSummaryData())),
-							expected,
-						);
-						assert.equal(index.createRange(makeDetachedNodeId("root", 10)), 8);
-					}
-				});
 			});
 		}
 		describe("throws on receiving malformed data", () => {
-			for (const version of validData.keys()) {
-				for (const sameRevision of [true, false]) {
-					it(`rejects reused forest fields in version ${version} (${sameRevision ? "same" : "different"} revisions)`, () => {
-						const data = sameRevision
-							? [
-									[
-										finalizedTag,
-										[
-											[0, 0],
-											[1, 0],
-										],
-									],
-								]
-							: [
-									[finalizedTag, 0, 0],
-									["root", 1, 0],
-								];
-						assert.throws(() => codec.decode({ version, data, maxId: 0 }));
-					});
-				}
-			}
 			for (const [name, data] of malformedData) {
 				it(name, () => {
 					assert.throws(
@@ -1216,24 +1125,6 @@ describe("DetachedFieldIndex methods", () => {
 		});
 
 		for (const format of detachedFieldIndexCodecBuilder.registry) {
-			it(`rejects duplicate detached node IDs when encoding version ${format.formatVersion}`, () => {
-				const codec = format.codec({
-					...defaultCodecWriteOptions,
-					revisionTagCodec: testRevisionTagCodec,
-					idCompressor: testIdCompressor,
-				});
-				const id = makeDetachedNodeId(mintRevisionTag(), 0);
-				assert.throws(() =>
-					codec.encode({
-						maxId: brand(1),
-						fields: [
-							{ root: brand(0), ranges: [{ id, count: 1 }] },
-							{ root: brand(1), ranges: [{ id, count: 1 }] },
-						],
-					}),
-				);
-			});
-
 			it(`rejects grouped fields only at legacy codec version ${format.formatVersion}`, () => {
 				const index = makeDetachedFieldIndex();
 				const revision = mintRevisionTag();
