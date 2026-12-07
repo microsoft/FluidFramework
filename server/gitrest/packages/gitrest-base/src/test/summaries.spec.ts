@@ -4,6 +4,8 @@
  */
 
 import { strict as assert } from "assert";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
 import { StartupCheck } from "@fluidframework/server-services-shared";
 import request from "supertest";
 import { v4 as uuid } from "uuid";
@@ -232,7 +234,15 @@ const getFsManagerFactory = (
 const testFileSystems: GitFileSystem[] = ["memfs", "redisfs", "hashmap-redisfs"];
 
 describe("directory discovery deletion boundaries", () => {
-	afterEach(() => restore());
+	const servers: Server[] = [];
+	afterEach(async () => {
+		restore();
+		for (const server of servers.splice(0)) {
+			await new Promise<void>((resolve, reject) => {
+				server.close((error) => (error ? reject(error) : resolve()));
+			});
+		}
+	});
 
 	const params: IRepoManagerParams = {
 		repoOwner: "owner",
@@ -269,7 +279,12 @@ describe("directory discovery deletion boundaries", () => {
 			git: { repoPerDocEnabled: true },
 			logger: { morganFormat: "tiny" },
 		});
-		const client = request(app.create(provider, factories, factory, new StartupCheck()));
+		const server = createServer(app.create(provider, factories, factory, new StartupCheck()));
+		servers.push(server);
+		// Match Supertest's IPv4 destination instead of relying on a dual-stack listener.
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const client = request(server);
 		return { storage, fs, factories, factory, manager, summary, deleter, client };
 	}
 
