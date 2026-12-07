@@ -39,10 +39,10 @@ export function makeDetachedNodeToFieldCodecRange(
 			const revisions = new Map<Major, FieldRange[]>();
 			const roots = new Set<ForestRootId>();
 			for (const { root, ranges } of summary.fields) {
-				assert(!roots.has(root), "Summary contains a duplicate forest field ID");
+				assert(!roots.has(root), 0xe2a /* Summary contains a duplicate forest field ID */);
 				roots.add(root);
-				assert(root <= summary.maxId, "Forest field ID exceeds summary maxId");
-				assert(ranges.length > 0, "Summary contains an empty forest field");
+				assert(root <= summary.maxId, 0xe2b /* Forest field ID exceeds summary maxId */);
+				assert(ranges.length > 0, 0xe2c /* Summary contains an empty forest field */);
 				let index = 0;
 				for (const { id, count } of ranges) {
 					let records = revisions.get(id.major);
@@ -69,11 +69,11 @@ export function makeDetachedNodeToFieldCodecRange(
 			const revisions = new Set<Major>();
 			for (const [revision, ranges] of encoded.data) {
 				const major = majorCodec.decode(revision);
-				assert(!revisions.has(major), "Summary contains a duplicate major ID");
+				assert(!revisions.has(major), 0xe2d /* Summary contains a duplicate major ID */);
 				revisions.add(major);
 				validateDetachedIds(ranges);
 				for (const [minor, root, index, count] of ranges) {
-					assert(root <= encoded.maxId, "Forest field ID exceeds summary maxId");
+					assert(root <= encoded.maxId, 0xe2e /* Forest field ID exceeds summary maxId */);
 					let field = fields.get(root);
 					if (field === undefined) {
 						field = [];
@@ -82,7 +82,7 @@ export function makeDetachedNodeToFieldCodecRange(
 					const previous = field.at(-1);
 					assert(
 						previous?.id.major !== major || index >= previous.index + previous.count,
-						"Summary forest field ranges must be ordered within each revision",
+						0xe2f /* Summary forest field ranges must be ordered within each revision */,
 					);
 					field.push({ id: makeDetachedNodeId(major, minor), index, count });
 				}
@@ -93,7 +93,10 @@ export function makeDetachedNodeToFieldCodecRange(
 				const ranges: DetachedNodeRange[] = [];
 				let nextIndex = 0;
 				for (const { id, index, count } of records) {
-					assert(index === nextIndex, "Summary forest field ranges must be contiguous");
+					assert(
+						index === nextIndex,
+						0xe30 /* Summary forest field ranges must be contiguous */,
+					);
 					ranges.push({ id, count });
 					nextIndex += count;
 				}
@@ -114,7 +117,7 @@ function validateDetachedIds(ranges: readonly FieldRange[]): void {
 		const last = minor + (range[3] - 1);
 		assert(
 			lastDetachedId === undefined || minor > lastDetachedId,
-			"Summary contains overlapping detached node IDs",
+			0xe31 /* Summary contains overlapping detached node IDs */,
 		);
 		lastDetachedId = last;
 	}

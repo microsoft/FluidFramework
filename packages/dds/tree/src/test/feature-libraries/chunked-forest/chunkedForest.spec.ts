@@ -585,7 +585,10 @@ describe("ChunkedForest", () => {
 		it("requires visitor release before cloning", () => {
 			const forest = setupForest();
 			const visitor = forest.acquireVisitor();
-			assert.throws(() => forest.clone(forest.schema), /active forest visitor/);
+			assert.throws(
+				() => forest.clone(forest.schema),
+				validateAssertionError(/active forest visitor/),
+			);
 			visitor.free();
 			assert.equal(forest.clone(forest.schema).roots, forest.roots);
 		});

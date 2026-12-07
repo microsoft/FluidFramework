@@ -922,7 +922,7 @@ export class AnchorSet implements AnchorLocator {
 			): void {
 				assert(
 					sourceRange.end - sourceRange.start === range.end - range.start,
-					"Replacement lengths must match",
+					0xe23 /* Replacement lengths must match */,
 				);
 				this.notifyChildrenChanging();
 				this.detachEdit(range, oldContentDestination, destinationDetachedNodeId);

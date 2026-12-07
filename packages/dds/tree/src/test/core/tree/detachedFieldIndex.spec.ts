@@ -471,10 +471,19 @@ describe("DetachedFieldIndex methods", () => {
 
 			const revisionTag3 = mintRevisionTag();
 			const detachedNodeId2 = makeDetachedNodeId(revisionTag3, 2);
-			assert.equal(detachedIndex.tryGetEntry(detachedNodeId1), rootId);
-			assert.equal(detachedIndex.getEntry(detachedNodeId1), rootId);
-			assert.equal(detachedIndex.tryGetEntry(detachedNodeId2), undefined);
-			assert.throws(() => detachedIndex.getEntry(detachedNodeId2));
+			assert.deepEqual(detachedIndex.tryGetLocation(detachedNodeId1), {
+				root: rootId,
+				index: 0,
+			});
+			assert.deepEqual(detachedIndex.getLocation(detachedNodeId1), {
+				root: rootId,
+				index: 0,
+			});
+			assert.equal(detachedIndex.tryGetLocation(detachedNodeId2), undefined);
+			assert.throws(() => detachedIndex.getLocation(detachedNodeId2));
+			const missingMinor = makeDetachedNodeId(revisionTag1, 2);
+			assert.equal(detachedIndex.tryGetLocation(missingMinor), undefined);
+			assert.throws(() => detachedIndex.getLocation(missingMinor));
 		});
 
 		it("creates multiple rootIds and minorIds when count > 1 is passed in", () => {
@@ -497,6 +506,9 @@ describe("DetachedFieldIndex methods", () => {
 					id: { major: detachedNodeId1.major, minor: detachedNodeId1.minor + 1 },
 				},
 			]);
+			for (const { id, root } of entries) {
+				assert.deepEqual(detachedIndex.getLocation(id), { root, index: 0 });
+			}
 		});
 	});
 
@@ -511,6 +523,10 @@ describe("DetachedFieldIndex methods", () => {
 		const rootId1 = detachedIndex.createEntry(detachedNodeId1, revisionTag2);
 		const rootId2 = detachedIndex.createEntry(detachedNodeId2, revisionTag2, 2);
 
+		assert.deepEqual(detachedIndex.getLocation(detachedNodeId2), {
+			root: rootId2,
+			index: 0,
+		});
 		const entries = [...detachedIndex.entries()];
 		assert.deepEqual(entries, [
 			{ root: rootId1, latestRelevantRevision: revisionTag2, id: detachedNodeId1 },
@@ -539,10 +555,13 @@ describe("DetachedFieldIndex methods", () => {
 		const undeletedRootId = detachedIndex.createEntry(detachedNodeId3, revisionTag3);
 
 		detachedIndex.deleteRootsLastTouchedByRevision(revisionTag2);
-		assert.equal(detachedIndex.tryGetEntry(detachedNodeId1), undefined);
-		assert.equal(detachedIndex.tryGetEntry(detachedNodeId2), undefined);
-		assert.equal(detachedIndex.tryGetEntry(makeDetachedNodeId(revisionTag1, 3)), undefined);
-		assert.equal(detachedIndex.tryGetEntry(detachedNodeId3), undeletedRootId);
+		assert.equal(detachedIndex.tryGetLocation(detachedNodeId1), undefined);
+		assert.equal(detachedIndex.tryGetLocation(detachedNodeId2), undefined);
+		assert.equal(detachedIndex.tryGetLocation(makeDetachedNodeId(revisionTag1, 3)), undefined);
+		assert.deepEqual(detachedIndex.tryGetLocation(detachedNodeId3), {
+			root: undeletedRootId,
+			index: 0,
+		});
 	});
 
 	it("deleteRootsLastTouchedByRevision for an unknown revision does not throw", () => {
@@ -561,7 +580,7 @@ describe("DetachedFieldIndex methods", () => {
 		detachedIndex.createEntry(detachedNodeId1, revisionTag2);
 
 		detachedIndex.deleteEntry(detachedNodeId1);
-		assert.equal(detachedIndex.tryGetEntry(detachedNodeId1), undefined);
+		assert.equal(detachedIndex.tryGetLocation(detachedNodeId1), undefined);
 		assert.throws(() => detachedIndex.deleteEntry(detachedNodeId1));
 	});
 
@@ -594,7 +613,10 @@ describe("DetachedFieldIndex methods", () => {
 
 		const detachedIndex2 = makeDetachedFieldIndex();
 		detachedIndex2.loadData(codec.decode(encodedDetachedIndex));
-		assert.equal(detachedIndex2.tryGetEntry(detachedNodeId), rootId);
+		assert.deepEqual(detachedIndex2.tryGetLocation(detachedNodeId), {
+			root: rootId,
+			index: 0,
+		});
 
 		// Check that loadData set the latestRelevantRevision to undefined.
 		assert.equal([...detachedIndex2.entries()][0].latestRelevantRevision, undefined);
@@ -636,7 +658,10 @@ describe("DetachedFieldIndex methods", () => {
 
 		const detachedIndex2 = makeDetachedFieldIndex();
 		detachedIndex2.loadData(codec.decode(encodedDetachedIndex));
-		assert.equal(detachedIndex2.tryGetEntry(detachedNodeId), rootId);
+		assert.deepEqual(detachedIndex2.tryGetLocation(detachedNodeId), {
+			root: rootId,
+			index: 0,
+		});
 
 		// Sets the new revision tag after loading
 		const revisionTag3 = mintRevisionTag();
@@ -685,7 +710,10 @@ describe("DetachedFieldIndex methods", () => {
 		const rootId = detachedIndex.createEntry(detachedNodeId, revisionTag2);
 
 		const detachedIndexClone = detachedIndex.clone();
-		assert.equal(detachedIndexClone.tryGetEntry(detachedNodeId), rootId);
+		assert.deepEqual(detachedIndexClone.tryGetLocation(detachedNodeId), {
+			root: rootId,
+			index: 0,
+		});
 
 		// To check if the maxId from original is preserved
 		const emptyId = detachedIndexClone.createEntry(undefined, undefined);
@@ -693,8 +721,8 @@ describe("DetachedFieldIndex methods", () => {
 
 		// Check that changes to the clone does not affect the original
 		detachedIndexClone.deleteEntry(detachedNodeId);
-		assert.equal(detachedIndexClone.tryGetEntry(detachedNodeId), undefined);
-		assert.equal(detachedIndex.tryGetEntry(detachedNodeId), rootId);
+		assert.equal(detachedIndexClone.tryGetLocation(detachedNodeId), undefined);
+		assert.deepEqual(detachedIndex.tryGetLocation(detachedNodeId), { root: rootId, index: 0 });
 	});
 
 	it("toFieldKey created different field keys for different root ids", () => {

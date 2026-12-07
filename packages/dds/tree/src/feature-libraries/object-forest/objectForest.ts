@@ -275,7 +275,7 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 				);
 				assert(
 					sourceRange.end - sourceRange.start === range.end - range.start,
-					"Replacement lengths must match",
+					0xe87 /* Replacement lengths must match */,
 				);
 				this.#detachEdit(range, destination);
 				this.#attachEdit(source, sourceRange, range.start);

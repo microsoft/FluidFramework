@@ -46,12 +46,15 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 			for (const { root, ranges } of data.fields) {
 				assert(
 					hasSingle(ranges) && ranges[0].count === 1 && !fields.has(root),
-					"Legacy detached field formats cannot encode grouped fields",
+					0xe27 /* Legacy detached field formats cannot encode grouped fields */,
 				);
 				fields.add(root);
 				const { id } = ranges[0];
 				const roots = getOrCreate(rootsByRevision, id.major, () => new Map());
-				assert(!roots.has(id.minor), "Summary contains a duplicate detached node ID");
+				assert(
+					!roots.has(id.minor),
+					0xe28 /* Summary contains a duplicate detached node ID */,
+				);
 				roots.set(id.minor, root);
 			}
 			const rootsForRevisions: EncodedRootsForRevision<typeof revisionTagSchema>[] = [];
@@ -101,7 +104,7 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 				for (const [minor, root] of entries) {
 					assert(
 						!roots.has(root),
-						"Legacy detached field formats cannot contain grouped fields",
+						0xe29 /* Legacy detached field formats cannot contain grouped fields */,
 					);
 					roots.add(root);
 					fields.push({

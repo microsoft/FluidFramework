@@ -7,7 +7,6 @@ import { TypedEventEmitter } from "@fluid-internal/client-utils";
 import type {
 	ISummarizeEventProps,
 	ISummarizerEvents,
-	ISummarizerObservabilityProps,
 	SummarizerStopReason,
 } from "@fluidframework/container-runtime-definitions/internal";
 import type { IDisposable, ITelemetryBaseLogger } from "@fluidframework/core-interfaces";
@@ -772,123 +771,27 @@ export class RunningSummarizer
 			return { summarizeProps, summarizeResult };
 		};
 
-		// The max number of attempts are based on the stage at which summarization failed. If it fails before it is
-		// submitted, a different value is used compared to if it fails after submission. Usually, in the former case,
-		// we would retry more often as its cheaper and retries are likely to succeed.
-		// This makes it harder to predict how many attempts would actually happen as that depends on how far an attempt
-		// made. To keep things simple, the max attempts is reset after every attempt based on where it failed. This may
-		// result in some failures not being retried depending on what happened before this attempt. That's fine because
-		// such scenarios are very unlikely and even if it happens, it would resolve when a new summarizer starts over.
-		// For example - When failure switches from one the submit failures to nack failure, only one more retry will
-		// happen irrespective of the value of `defaultMaxAttempts`.
-		let maxAttempts = defaultMaxAttempts;
-		let currentAttempt = 0;
-		let retryAfterSeconds: number | undefined;
-		let done = false;
-		let status: "success" | "failure" | "canceled" = "success";
-		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
-		let results: ISummarizeResults | undefined;
-		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
-		let error: IRetriableFailureError | undefined;
-		let failureMessage: string | undefined;
-		do {
-			currentAttempt++;
-			if (this.cancellationToken.cancelled) {
-				status = "canceled";
-				done = true;
-				break;
-			}
-
-			const attemptResult = attemptSummarize(currentAttempt, false /* finalAttempt */);
-			results = attemptResult.summarizeResult;
-
-			// Ack / nack is the final step, so if it succeeds we're done.
-			const ackNackResult = await results.receivedSummaryAckOrNack;
-			if (ackNackResult.success) {
-				status = "success";
-				done = true;
-				break;
-			}
-
-			// Update max attempts from the failure result.
-			// If submit summary failed, use maxAttemptsForSubmitFailures. Else use the defaultMaxAttempts.
-			// Note: Check "summarySubmitted" result first because if it fails, ack nack would fail as well.
-			const submitSummaryResult = await results.summarySubmitted;
-			maxAttempts = submitSummaryResult.success
-				? defaultMaxAttempts
-				: this.maxAttemptsForSubmitFailures;
-
-			// Emit "summarize" event for this failed attempt.
-			status = "failure";
-			error = ackNackResult.error;
-			failureMessage = ackNackResult.message;
-			retryAfterSeconds = error.retryAfterSeconds;
-			const eventProps: ISummarizeEventProps & ISummarizerObservabilityProps = {
-				result: status,
-				currentAttempt,
-				maxAttempts,
-				error,
-				failureMessage,
-				numUnsummarizedRuntimeOps: this.heuristicData.numRuntimeOps,
-				numUnsummarizedNonRuntimeOps: this.heuristicData.numNonRuntimeOps,
-			};
-			this.emit("summarize", eventProps);
-
-			// Break if the failure doesn't have "retryAfterSeconds" or we are one less from max number of attempts.
-			// Note that the final attempt if "retryAfterSeconds" does exist happens outside of the do..while loop.
-			if (retryAfterSeconds === undefined || currentAttempt >= maxAttempts - 1) {
-				done = true;
-			}
-
-			// If the failure has "retryAfterSeconds", add a delay of that time before starting the next attempt.
-			if (retryAfterSeconds !== undefined && retryAfterSeconds > 0) {
-				this.mc.logger.sendPerformanceEvent({
-					eventName: "SummarizeAttemptDelay",
-					duration: retryAfterSeconds * 1000,
-					summaryNackDelay: ackNackResult.data !== undefined, // This will only be defined only for nack failures.
-					stage: submitSummaryResult.data?.stage,
-					...attemptResult.summarizeProps,
-				});
-				await delay(retryAfterSeconds * 1000);
-			}
-		} while (!done);
-
-		// If the attempt was successful, emit "summarize" event and return. A failed attempt may be retried below.
-		if (status !== "failure") {
+		// Report each attempt's result, even if another attempt will follow.
+		const emitAttemptResult = (
+			result: ISummarizeEventProps["result"],
+			failureDetails?: Pick<ISummarizeEventProps, "error" | "failureMessage">,
+		): void => {
 			this.emit("summarize", {
-				result: status,
+				result,
 				currentAttempt,
 				maxAttempts,
+				...failureDetails,
 				numUnsummarizedRuntimeOps: this.heuristicData.numRuntimeOps,
 				numUnsummarizedNonRuntimeOps: this.heuristicData.numNonRuntimeOps,
 			});
-			return results;
-		}
+		};
 
-		// If summarization wasn't successful above and the failure contains "retryAfterSeconds", perform one last
-		// attempt. This gives a chance to the runtime to perform additional steps in the last attempt.
-		if (retryAfterSeconds !== undefined) {
-			const { summarizeResult } = attemptSummarize(++currentAttempt, true /* finalAttempt */);
-			// Ack / nack is the final step, so if it succeeds we're done.
-			const ackNackResult = await summarizeResult.receivedSummaryAckOrNack;
-			status = ackNackResult.success ? "success" : "failure";
-			error = ackNackResult.success ? undefined : ackNackResult.error;
-			failureMessage = ackNackResult.success ? undefined : ackNackResult.message;
-			const eventProps: ISummarizeEventProps & ISummarizerObservabilityProps = {
-				result: status,
-				currentAttempt,
-				maxAttempts,
-				error,
-				failureMessage,
-				numUnsummarizedRuntimeOps: this.heuristicData.numRuntimeOps,
-				numUnsummarizedNonRuntimeOps: this.heuristicData.numNonRuntimeOps,
-			};
-			this.emit("summarize", eventProps);
-			results = summarizeResult;
-		}
-
-		// If summarization is still unsuccessful, stop the summarizer.
-		if (status === "failure") {
+		// Log the terminal failure and save it for shutdown reporting before requesting a stop.
+		const reportFailureAndStop = (
+			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
+			error: IRetriableFailureError,
+			failureMessage: string,
+		): void => {
 			this.mc.logger.sendErrorEvent(
 				{
 					eventName: "SummarizeFailed",
@@ -906,8 +809,85 @@ export class RunningSummarizer
 				failureMessage,
 			};
 			this.stopSummarizerCallback("failToSummarize");
+		};
+
+		// The max number of attempts are based on the stage at which summarization failed. If it fails before it is
+		// submitted, a different value is used compared to if it fails after submission. Usually, in the former case,
+		// we would retry more often as its cheaper and retries are likely to succeed.
+		// This makes it harder to predict how many attempts would actually happen as that depends on how far an attempt
+		// made. To keep things simple, the max attempts is reset after every attempt based on where it failed. This may
+		// result in some failures not being retried depending on what happened before this attempt. That's fine because
+		// such scenarios are very unlikely and even if it happens, it would resolve when a new summarizer starts over.
+		// For example - When failure switches from one the submit failures to nack failure, only one more retry will
+		// happen irrespective of the value of `defaultMaxAttempts`.
+		let maxAttempts = defaultMaxAttempts;
+		let currentAttempt = 0;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
+		let results: ISummarizeResults | undefined;
+
+		do {
+			currentAttempt++;
+			if (this.cancellationToken.cancelled) {
+				emitAttemptResult("canceled");
+				return results;
+			}
+
+			const attemptResult = attemptSummarize(currentAttempt, false /* finalAttempt */);
+			results = attemptResult.summarizeResult;
+
+			// Ack / nack is the final step, so if it succeeds we're done.
+			const ackNackResult = await results.receivedSummaryAckOrNack;
+			if (ackNackResult.success) {
+				emitAttemptResult("success");
+				return results;
+			}
+
+			// Update max attempts from the failure result.
+			// If submit summary failed, use maxAttemptsForSubmitFailures. Else use the defaultMaxAttempts.
+			// Note: Check "summarySubmitted" result first because if it fails, ack nack would fail as well.
+			const submitSummaryResult = await results.summarySubmitted;
+			maxAttempts = submitSummaryResult.success
+				? defaultMaxAttempts
+				: this.maxAttemptsForSubmitFailures;
+
+			const { error, message: failureMessage } = ackNackResult;
+			const retryAfterSeconds = error.retryAfterSeconds;
+			emitAttemptResult("failure", { error, failureMessage });
+			// A failure must set retryAfterSeconds to permit another attempt, including the final retry.
+			// An undefined value ends the retry sequence; zero permits an immediate retry.
+			if (retryAfterSeconds === undefined) {
+				reportFailureAndStop(error, failureMessage);
+				return results;
+			}
+
+			if (retryAfterSeconds > 0) {
+				this.mc.logger.sendPerformanceEvent({
+					eventName: "SummarizeAttemptDelay",
+					duration: retryAfterSeconds * 1000,
+					summaryNackDelay: ackNackResult.data !== undefined, // This will only be defined only for nack failures.
+					stage: submitSummaryResult.data?.stage,
+					...attemptResult.summarizeProps,
+				});
+				await delay(retryAfterSeconds * 1000);
+			}
+		} while (currentAttempt < maxAttempts - 1);
+
+		// On the final attempt, unacknowledged local writes (for example, from a summarize handler)
+		// are logged without blocking submission. The same applies if a failed ACK refresh leaves a
+		// node tracking a different previous summary reference sequence number than the runner.
+		const { summarizeResult: finalAttemptResults } = attemptSummarize(
+			++currentAttempt,
+			true /* finalAttempt */,
+		);
+		const finalResult = await finalAttemptResults.receivedSummaryAckOrNack;
+		if (finalResult.success) {
+			emitAttemptResult("success", { error: undefined, failureMessage: undefined });
+		} else {
+			const { error, message: failureMessage } = finalResult;
+			emitAttemptResult("failure", { error, failureMessage });
+			reportFailureAndStop(error, failureMessage);
 		}
-		return results;
+		return finalAttemptResults;
 	}
 
 	/**
@@ -919,15 +899,14 @@ export class RunningSummarizer
 		resultsBuilder: SummarizeResultBuilder,
 		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		summarizeOptions: ISummarizeOptions = {},
-		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
-	): Promise<ISummarizeResults> {
+	): Promise<void> {
 		const results = await this.trySummarizeWithRetries(reason, summarizeOptions);
 		if (results === undefined) {
 			resultsBuilder.fail(
 				"Summarization was canceled",
 				new RetriableSummaryError("Summarization was canceled"),
 			);
-			return resultsBuilder.build();
+			return;
 		}
 		const submitResult = await results.summarySubmitted;
 		const summaryOpBroadcastedResult = await results.summaryOpBroadcasted;
@@ -935,7 +914,6 @@ export class RunningSummarizer
 		resultsBuilder.summarySubmitted.resolve(submitResult);
 		resultsBuilder.summaryOpBroadcasted.resolve(summaryOpBroadcastedResult);
 		resultsBuilder.receivedSummaryAckOrNack.resolve(ackNackResult);
-		return resultsBuilder.build();
 	}
 
 	/**
