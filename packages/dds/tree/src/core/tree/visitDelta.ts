@@ -63,8 +63,8 @@ export function visitDelta(
 	detachedFieldIndex: DetachedFieldIndex,
 	latestRevision: RevisionTag | undefined,
 ): void {
-	const detachPassRoots: Map<ForestRootId, Delta.FieldMap> = new Map();
-	const attachPassRoots: Map<ForestRootId, Delta.FieldMap> = new Map();
+	const detachPassRoots: RootChanges = new Map();
+	const attachPassRoots: RootChanges = new Map();
 	const rootTransfers: Delta.DetachedNodeRename[] = [];
 	const rootDestructions: Delta.DetachedNodeDestruction[] = [];
 	const cyclicRoots: ForestRootId[] = [];
@@ -144,6 +144,15 @@ export function visitDelta(
 }
 
 /**
+ * Tracks pending changes to fields beneath detached roots during a delta pass.
+ *
+ * @remarks
+ * Entries are removed as their changes are visited.
+ * Visiting one root can add pending changes for other roots, so traversal continues until none remain.
+ */
+type RootChanges = Map<ForestRootId, Delta.FieldMap>;
+
+/**
  * Visits all nodes in `roots` until none are left.
  * This function tolerates entries being added to and removed from `roots` as part of visits.
  * @param visitor - The visitor to visit the roots with.
@@ -153,7 +162,7 @@ export function visitDelta(
  */
 function fixedPointVisitOfRoots(
 	visitor: DeltaVisitor,
-	roots: Map<ForestRootId, Delta.FieldMap>,
+	roots: RootChanges,
 	config: PassConfig,
 ): void {
 	while (roots.size > 0) {
@@ -185,7 +194,7 @@ function fixedPointVisitOfRoots(
  */
 function transferRoots(
 	rootTransfers: readonly Delta.DetachedNodeRename[],
-	mapToUpdate: Map<ForestRootId, unknown>,
+	mapToUpdate: RootChanges,
 	detachedFieldIndex: DetachedFieldIndex,
 	visitor: DeltaVisitor,
 	refreshers: NestedMap<Major, Minor, ITreeCursorSynchronous>,
@@ -412,7 +421,7 @@ interface PassConfig {
 	 * Nested changes on roots that need to be visited as part of the detach pass.
 	 * Each entry is removed when its associated changes are visited.
 	 */
-	readonly detachPassRoots: Map<ForestRootId, Delta.FieldMap>;
+	readonly detachPassRoots: RootChanges;
 	/**
 	 * Nested changes on roots that need to be visited as part of the attach pass.
 	 * Each entry is removed when its associated changes are visited.
@@ -422,7 +431,7 @@ interface PassConfig {
 	 * the attach pass. Note that such a visit might lead to more nodes being attached, including nodes were visited as
 	 * roots.
 	 */
-	readonly attachPassRoots: Map<ForestRootId, Delta.FieldMap>;
+	readonly attachPassRoots: RootChanges;
 	/**
 	 * Represents transfers of roots from one detached field to another.
 	 */
