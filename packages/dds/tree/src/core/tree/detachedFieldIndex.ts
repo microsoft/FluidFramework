@@ -300,13 +300,13 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		for (const { root, ranges } of detachedFieldIndex.fields) {
 			assert(
 				hasSingle(ranges) && ranges[0].count === 1,
-				"Detached field index only supports singleton fields",
+				0xe24 /* Detached field index only supports singleton fields */,
 			);
 			const { id } = ranges[0];
-			assert(!rootMap.has(root), "Summary contains a duplicate forest field ID");
+			assert(!rootMap.has(root), 0xe25 /* Summary contains a duplicate forest field ID */);
 			assert(
 				tryGetFromNestedMap(detachedNodeToField, id.major, id.minor) === undefined,
-				"Summary contains a duplicate detached node ID",
+				0xe26 /* Summary contains a duplicate detached node ID */,
 			);
 			setInNestedMap(detachedNodeToField, id.major, id.minor, { root });
 			rootMap.set(root, id);
