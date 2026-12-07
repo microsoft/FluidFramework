@@ -73,7 +73,8 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 	#attachedHandler: IDeltaHandler | undefined;
 	#stashedOpMd: StashedOpMetadata | undefined;
 
-	get #handler(): IDeltaHandler {
+	// A native private getter slowed message dispatch in Chromium and Firefox.
+	private get handler(): IDeltaHandler {
 		assert(!!this.#attachedHandler, 0x177 /* "Missing delta handler" */);
 		return this.#attachedHandler;
 	}
@@ -102,7 +103,7 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 
 	public setConnectionState(connected: boolean): void {
 		this.#connected = connected;
-		this.#handler.setConnectionState(connected);
+		this.handler.setConnectionState(connected);
 	}
 
 	public processMessages(messageCollection: IRuntimeMessageCollection): void {
@@ -111,7 +112,7 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 			const newMessagesContent = getContentsWithStashedOpHandling(
 				messageCollection.messagesContent,
 			);
-			this.#handler.processMessages({
+			this.handler.processMessages({
 				...messageCollection,
 				messagesContent: newMessagesContent,
 			});
@@ -126,25 +127,25 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 
 	public reSubmit(content: unknown, localOpMetadata: unknown, squash: boolean): void {
 		processWithStashedOpMetadataHandling(content, localOpMetadata, (contents, metadata) =>
-			this.#handler.reSubmit(contents, metadata, squash),
+			this.handler.reSubmit(contents, metadata, squash),
 		);
 	}
 
 	public rollback(content: unknown, localOpMetadata: unknown): void {
-		if (this.#handler.rollback === undefined) {
+		if (this.handler.rollback === undefined) {
 			throw new Error("Handler doesn't support rollback");
 		}
 		processWithStashedOpMetadataHandling(
 			content,
 			localOpMetadata,
-			this.#handler.rollback.bind(this.#handler),
+			this.handler.rollback.bind(this.handler),
 		);
 	}
 
 	public applyStashedOp(content: unknown): unknown {
 		try {
 			this.#stashedOpMd = this.#isAttachedAndVisible() ? createStashedOpMetadata() : undefined;
-			this.#handler.applyStashedOp(content);
+			this.handler.applyStashedOp(content);
 			return this.#stashedOpMd;
 		} finally {
 			this.#stashedOpMd = undefined;

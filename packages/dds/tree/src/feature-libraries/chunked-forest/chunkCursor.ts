@@ -221,8 +221,11 @@ export abstract class ChunkTraversal
 		this.#currentInline = "enterNode" in cursor ? (cursor as ChunkInlineCursor) : undefined;
 	}
 
-	/** Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation. */
-	get #inline(): ChunkInlineCursor {
+	/**
+	 * Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation.
+	 * Keep this as a named getter: a JavaScript private getter slowed formatted-text traversal.
+	 */
+	private get inline(): ChunkInlineCursor {
 		return this.#currentInline ?? this.#failInline();
 	}
 
@@ -315,27 +318,27 @@ export abstract class ChunkTraversal
 		return this.local.mode;
 	}
 	public get value(): Value {
-		return this.#inline.value;
+		return this.inline.value;
 	}
 	public get type(): TreeType {
-		return this.#inline.type;
+		return this.inline.type;
 	}
 	public get [cursorChunk](): TreeChunk | undefined {
-		return this.#inline[cursorChunk];
+		return this.inline[cursorChunk];
 	}
 	public atChunkRoot(): boolean {
 		return this.atRoot && this.local.atChunkRoot();
 	}
 	public get fieldIndex(): number {
-		const inline = this.#inline;
+		const inline = this.inline;
 		return inline.fieldIndex + (inline.atChunkRoot() ? this.offset : 0);
 	}
 	public get chunkStart(): number {
-		const inline = this.#inline;
+		const inline = this.inline;
 		return inline.chunkStart + (inline.atChunkRoot() ? this.offset : 0);
 	}
 	public get chunkLength(): number {
-		return this.#inline.chunkLength;
+		return this.inline.chunkLength;
 	}
 	public getFieldKey(): FieldKey {
 		return this.local.getFieldKey();
@@ -344,16 +347,16 @@ export abstract class ChunkTraversal
 		return this.local.getFieldLength();
 	}
 	public enterField(key: FieldKey): void {
-		this.#inline.enterField(key);
+		this.inline.enterField(key);
 	}
 	public exitField(): void {
-		this.#inline.exitField();
+		this.inline.exitField();
 	}
 	public firstField(): boolean {
-		return this.#inline.firstField();
+		return this.inline.firstField();
 	}
 	public nextField(): boolean {
-		return this.#inline.nextField();
+		return this.inline.nextField();
 	}
 
 	public firstNode(): boolean {
@@ -386,7 +389,7 @@ export abstract class ChunkTraversal
 			this.#enterNodeAt(index);
 		} else {
 			// Entirely inline storage already validates and navigates its own fields.
-			this.#inline.enterNode(index);
+			this.inline.enterNode(index);
 		}
 	}
 
@@ -411,7 +414,7 @@ export abstract class ChunkTraversal
 			// A sibling seek already retains this field's owning array.
 			const chunks = reusableFrame?.chunks ?? this.local.getFieldChunks?.();
 			if (chunks === undefined) {
-				this.#inline.enterNode(localIndex);
+				this.inline.enterNode(localIndex);
 				return;
 			}
 			const { chunk, indexOfChunk, indexWithinChunk } =
@@ -467,7 +470,7 @@ export abstract class ChunkTraversal
 	}
 
 	public exitNode(): void {
-		const inline = this.#inline;
+		const inline = this.inline;
 		if (!inline.atChunkRoot() || this.parentStack.length === 0) {
 			inline.exitNode();
 			return;
@@ -479,7 +482,7 @@ export abstract class ChunkTraversal
 	}
 
 	public nextNode(): boolean {
-		const inline = this.#inline;
+		const inline = this.inline;
 		if (inline.nextNode !== undefined) {
 			if (!inline.atChunkRoot() || this.parentStack.length === 0) {
 				return inline.nextNode();
@@ -491,7 +494,7 @@ export abstract class ChunkTraversal
 	}
 
 	public seekNodes(offset: number): boolean {
-		const inline = this.#inline;
+		const inline = this.inline;
 		if (!inline.atChunkRoot()) {
 			return inline.seekNodes(offset);
 		}
@@ -585,7 +588,7 @@ export abstract class ChunkTraversal
 
 	public getPath(prefix?: PathRootPrefix): UpPath {
 		return (
-			this.#inline.getPath(this.#pathPrefix(prefix)) ?? fail(0xdfd /* Expected a node path */)
+			this.inline.getPath(this.#pathPrefix(prefix)) ?? fail(0xdfd /* Expected a node path */)
 		);
 	}
 

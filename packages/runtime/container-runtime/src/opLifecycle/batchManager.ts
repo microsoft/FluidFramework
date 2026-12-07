@@ -78,12 +78,13 @@ export class BatchManager {
 
 	public get sequenceNumbers(): BatchSequenceNumbers {
 		return {
-			referenceSequenceNumber: this.#referenceSequenceNumber,
+			referenceSequenceNumber: this.referenceSequenceNumber,
 			clientSequenceNumber: this.#clientSequenceNumber,
 		};
 	}
 
-	get #referenceSequenceNumber(): number | undefined {
+	// A native private getter slowed the per-op outbox coherency check in Chromium.
+	private get referenceSequenceNumber(): number | undefined {
 		return this.#pendingBatch.length === 0
 			? undefined
 			: // NOTE: In case of reentrant ops, there could be multiple reference sequence numbers, but we will rebase before submitting.
@@ -124,7 +125,7 @@ export class BatchManager {
 		assert(this.#pendingBatch[0] !== undefined, 0xb8a /* expected non-empty batch */);
 		const batch: LocalBatch = {
 			messages: this.#pendingBatch,
-			referenceSequenceNumber: this.#referenceSequenceNumber,
+			referenceSequenceNumber: this.referenceSequenceNumber,
 			hasReentrantOps: this.#hasReentrantOps,
 			staged: this.#pendingBatch[0].staged,
 		};
