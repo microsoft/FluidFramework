@@ -223,7 +223,7 @@ export abstract class ChunkTraversal
 
 	/**
 	 * Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation.
-	 * Keep this as a named getter: a JavaScript private getter slowed formatted-text traversal.
+	 * @privateRemarks Kept as a TypeScript `private` getter because using a native JavaScript `#inline` getter slowed formatted-text traversal.
 	 */
 	private get inline(): ChunkInlineCursor {
 		return this.#currentInline ?? this.#failInline();

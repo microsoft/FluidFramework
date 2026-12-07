@@ -83,7 +83,10 @@ export class BatchManager {
 		};
 	}
 
-	// A native private getter slowed the per-op outbox coherency check in Chromium.
+	/**
+	 * The reference sequence number of the last pending message, or `undefined` if the batch is empty.
+	 * @privateRemarks Kept as a TypeScript `private` getter because using a native JavaScript `#referenceSequenceNumber` getter slowed the per-op outbox coherency check in Chromium.
+	 */
 	private get referenceSequenceNumber(): number | undefined {
 		return this.#pendingBatch.length === 0
 			? undefined

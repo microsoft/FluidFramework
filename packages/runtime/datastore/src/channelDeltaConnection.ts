@@ -73,7 +73,10 @@ export class ChannelDeltaConnection implements IDeltaConnection {
 	#attachedHandler: IDeltaHandler | undefined;
 	#stashedOpMd: StashedOpMetadata | undefined;
 
-	// A native private getter slowed message dispatch in Chromium and Firefox.
+	/**
+	 * The delta handler attached to this connection.
+	 * @privateRemarks Kept as a TypeScript `private` getter because using a native JavaScript `#handler` getter slowed message dispatch in Chromium and Firefox.
+	 */
 	private get handler(): IDeltaHandler {
 		assert(!!this.#attachedHandler, 0x177 /* "Missing delta handler" */);
 		return this.#attachedHandler;
