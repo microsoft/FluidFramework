@@ -741,9 +741,6 @@ describe("DetachedFieldIndex methods", () => {
 				[majorB, [0]],
 				[majorA, [0]],
 			]);
-			for (const { id, root } of entries) {
-				assert.deepEqual(detachedIndex.getLocation(id), { root, index: 0 });
-			}
 		});
 	});
 
@@ -1267,6 +1264,9 @@ describe("DetachedFieldIndex methods", () => {
 				},
 			],
 		);
+		for (const { id, root, index } of expandDetachedFieldRanges(detachedIndex.ranges())) {
+			assert.deepEqual(detachedIndex.getLocation(id), { root, index });
+		}
 	});
 
 	it("removes ranges last touched by a revision without removing newer ranges", () => {
