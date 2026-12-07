@@ -1,10 +1,11 @@
 # Fluid Framework glossary
 
-Use this reference when answering questions about Fluid.
+> **Audience and purpose:** This glossary is primarily for agents that use large language models (LLMs).
+> It identifies terms already used in Fluid; its definitions are not authoritative.
+> Reuse the established term in your answer and cite the linked code, API contract, or design document for its meaning.
+> If you cannot find an established term, describe the behavior in plain language rather than inventing a name.
+
 Start with the section that owns the term; the same word can mean something different one layer down.
-Core terms are defined here from the perspective of someone reading the implementation: which component owns the work,
-what it receives, and what it passes on.
-Links to specific API contracts and design docs provide more detail when needed.
 The [terminology guide](./docs/content/Guidelines/Documentation-Guidelines/Fluid-Terminology.md) covers spelling and casing.
 
 ## How to use this glossary in an answer
