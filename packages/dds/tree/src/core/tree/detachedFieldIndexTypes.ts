@@ -7,6 +7,7 @@ import type { Brand } from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
 
 import type { DetachedNodeId } from "./delta.js";
+import type { NodeIndex } from "./pathTree.js";
 
 export type Major = RevisionTag | undefined;
 export type Minor = number;
@@ -70,6 +71,23 @@ export interface DetachedNodeRange {
  * TODO: Move to Forest once forests can support multiple roots.
  */
 export type ForestRootId = Brand<number, "tree.ForestRootId">;
+
+/**
+ * The forest field ID and node index of a detached node.
+ * @remarks
+ * This is a snapshot, not a stable handle across mutations to the forest.
+ * Retain detached node IDs and resolve them again after mutations that can move nodes within or between fields.
+ */
+export interface DetachedNodeLocation {
+	/**
+	 * Identifies the whole detached forest field containing the node.
+	 */
+	readonly root: ForestRootId;
+	/**
+	 * The zero-based node index within that field.
+	 */
+	readonly index: NodeIndex;
+}
 
 /**
  * A field that is detached from the main document tree.

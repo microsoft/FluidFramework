@@ -24,6 +24,7 @@ import type {
 	DetachedField,
 	DetachedFieldSummaryData,
 	DetachedFieldSummary,
+	DetachedNodeLocation,
 	ForestRootId,
 	Major,
 	Minor,
@@ -45,16 +46,16 @@ export interface ReadOnlyDetachedFieldIndex {
 	toFieldKey(id: ForestRootId): FieldKey;
 
 	/**
-	 * Returns the `ForestRootId` associated with the given id.
-	 * Returns undefined if no such id is known to the index.
+	 * Returns the forest field ID and node index for a detached node ID, or undefined if the ID is unknown.
+	 * Use this when the caller expects that the ID might not be registered.
 	 */
-	tryGetEntry(id: Delta.DetachedNodeId): ForestRootId | undefined;
+	tryGetLocation(id: Delta.DetachedNodeId): DetachedNodeLocation | undefined;
 
 	/**
-	 * Returns the `ForestRootId` associated with the given id.
-	 * Fails if no such id is known to the index.
+	 * Returns the forest field ID and node index for a detached node ID. Fails if the ID is unknown.
+	 * Use this when a missing ID should throw.
 	 */
-	getEntry(id: Delta.DetachedNodeId): ForestRootId;
+	getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation;
 }
 
 /**
@@ -170,14 +171,15 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		return brand(`${this.name}-${id}`);
 	}
 
-	public tryGetEntry(id: Delta.DetachedNodeId): ForestRootId | undefined {
-		return tryGetFromNestedMap(this.detachedNodeToField, id.major, id.minor)?.root;
+	public tryGetLocation(id: Delta.DetachedNodeId): DetachedNodeLocation | undefined {
+		const entry = tryGetFromNestedMap(this.detachedNodeToField, id.major, id.minor);
+		return entry === undefined ? undefined : { root: entry.root, index: 0 };
 	}
 
-	public getEntry(id: Delta.DetachedNodeId): ForestRootId {
-		const key = this.tryGetEntry(id);
-		assert(key !== undefined, 0x7aa /* Unknown removed node ID */);
-		return key;
+	public getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation {
+		const location = this.tryGetLocation(id);
+		assert(location !== undefined, 0x7aa /* Unknown removed node ID */);
+		return location;
 	}
 
 	/**
