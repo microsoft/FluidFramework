@@ -749,9 +749,19 @@ describe("SchematizingSimpleTreeView", () => {
 		assert.equal(viewSpecific.compatibility.canView, true);
 		assert.equal(viewSpecific.compatibility.canUpgrade, true);
 
-		// The document is already initialized, and there are no differences that prevent viewing.
+		// The document is already initialized, and the unknown address field does not prevent viewing.
 		assert.equal(viewSpecific.compatibility.canInitialize, false);
 		assert.equal(viewSpecific.compatibility.discrepancies, undefined);
+		assert.deepEqual(viewSpecific.compatibility.toleratedDiscrepancies, [
+			{
+				mismatch: "fieldKind",
+				location: { nodeType: "Person", fieldKey: "address" },
+				view: "Forbidden",
+				stored: "Optional",
+				reason:
+					'Can view field "address" of node type "Person": the view permits no children, but the stored schema permits zero or one child.',
+			},
+		]);
 
 		assert.equal(Object.keys(viewSpecific.root).length, 2);
 		assert.equal(Object.entries(viewSpecific.root).length, 2);
@@ -819,6 +829,16 @@ describe("SchematizingSimpleTreeView", () => {
 		// The document is already initialized, and the unknown field does not prevent viewing.
 		assert.equal(viewSpecific.compatibility.canInitialize, false);
 		assert.equal(viewSpecific.compatibility.discrepancies, undefined);
+		assert.deepEqual(viewSpecific.compatibility.toleratedDiscrepancies, [
+			{
+				mismatch: "fieldKind",
+				location: { nodeType: "Person", fieldKey: "address" },
+				view: "Forbidden",
+				stored: "Optional",
+				reason:
+					'Can view field "address" of node type "Person": the view permits no children, but the stored schema permits zero or one child.',
+			},
+		]);
 
 		viewSpecific.root.moveRangeToEnd(0, 1);
 

@@ -276,6 +276,145 @@ describe("checkSchemaCompatibility viewing incompatibilities", () => {
 	});
 });
 
+describe("checkSchemaCompatibility toleratedDiscrepancies", () => {
+	const sf = new SchemaFactoryAlpha("discrepancies");
+	const todoLocation = (fieldKey: string) =>
+		({ nodeType: "discrepancies.Todo", fieldKey }) as const;
+
+	class Todo extends sf.objectAlpha("Todo", { title: sf.string }) {}
+
+	// These differences do not prevent viewing: a staged type, a staged optional field, and an unknown optional field.
+	class TolerantTodo extends sf.objectAlpha("Todo", {
+		title: sf.types([sf.string, sf.staged(sf.number)]),
+		due: sf.stagedOptional(sf.number),
+	}) {}
+	class TolerantStoredTodo extends sf.objectAlpha("Todo", {
+		title: sf.string,
+		due: sf.number,
+		notes: sf.optional(sf.string),
+	}) {}
+
+	// These differences prevent viewing: a type that only the stored schema allows, and a required field that the stored schema does not have.
+	class BlockedTodo extends sf.objectAlpha("Todo", { title: sf.string, done: sf.boolean }) {}
+	class BlockedStoredTodo extends sf.objectAlpha("Todo", { title: [sf.string, sf.null] }) {}
+
+	// This schema has differences of both kinds.
+	class MixedTodo extends sf.objectAlpha("Todo", {
+		title: sf.types([sf.string, sf.staged(sf.number)]),
+		due: sf.stagedOptional(sf.number),
+		done: sf.boolean,
+	}) {}
+	class MixedStoredTodo extends sf.objectAlpha("Todo", {
+		title: [sf.string, sf.null],
+		due: sf.number,
+		notes: sf.optional(sf.string),
+	}) {}
+
+	const stagedTitle = {
+		mismatch: "allowedTypes",
+		location: todoLocation("title"),
+		view: [],
+		stagedView: [sf.number.identifier],
+		stored: [],
+	} as const;
+	const stagedOptionalDue = {
+		mismatch: "fieldKind",
+		location: todoLocation("due"),
+		view: "Optional",
+		stored: "Value",
+		viewIsStagedOptional: true,
+	} as const;
+	const unknownOptionalNotes = {
+		mismatch: "fieldKind",
+		location: todoLocation("notes"),
+		view: "Forbidden",
+		stored: "Optional",
+	} as const;
+	const missingDone = {
+		mismatch: "fieldKind",
+		location: todoLocation("done"),
+		view: "Value",
+		stored: "Forbidden",
+	} as const;
+
+	function check(
+		view: ImplicitFieldSchema,
+		stored: TreeStoredSchema,
+	): ReturnType<typeof checkSchemaCompatibility> {
+		return checkSchemaCompatibility(new TreeViewConfigurationAlpha({ schema: view }), stored);
+	}
+
+	it("is an empty array when the schemas are the same", () => {
+		const compatibility = check(Todo, toInitialSchema(Todo));
+		assert.deepEqual(compatibility.toleratedDiscrepancies, []);
+		assert.equal(compatibility.discrepancies, undefined);
+	});
+
+	it("reports differences that do not prevent viewing", () => {
+		const compatibility = check(TolerantTodo, toInitialSchema(TolerantStoredTodo));
+		assert(compatibility.view.isCompatible);
+		assert(compatibility.upgrade.isCompatible);
+		assert.equal(compatibility.discrepancies, undefined);
+		assertIncompatibilities(compatibility.toleratedDiscrepancies, [
+			stagedTitle,
+			stagedOptionalDue,
+			unknownOptionalNotes,
+		]);
+	});
+
+	it("is an empty array when every difference prevents viewing", () => {
+		const compatibility = check(BlockedTodo, toInitialSchema(BlockedStoredTodo));
+		assert(!compatibility.view.isCompatible);
+		assert.deepEqual(compatibility.toleratedDiscrepancies, []);
+		assertIncompatibilities(compatibility.view.incompatibilities, [
+			// If views can tolerate unknown types in the future, this difference will not prevent viewing.
+			{
+				mismatch: "allowedTypes",
+				location: todoLocation("title"),
+				view: [],
+				stored: [sf.null.identifier],
+			},
+			missingDone,
+		]);
+	});
+
+	it("reports tolerated differences separately from blocking differences", () => {
+		const compatibility = check(MixedTodo, toInitialSchema(MixedStoredTodo));
+		assert(!compatibility.view.isCompatible);
+		assertIncompatibilities(compatibility.view.incompatibilities, [
+			// Here, the staged type is only context. `stagedTitle` reports it.
+			{
+				mismatch: "allowedTypes",
+				location: todoLocation("title"),
+				view: [],
+				stagedView: [sf.number.identifier],
+				stored: [sf.null.identifier],
+			},
+			missingDone,
+		]);
+		assertIncompatibilities(compatibility.toleratedDiscrepancies, [
+			stagedTitle,
+			stagedOptionalDue,
+			unknownOptionalNotes,
+		]);
+	});
+
+	it("explains each tolerated difference", () => {
+		const { toleratedDiscrepancies } = check(
+			TolerantTodo,
+			toInitialSchema(TolerantStoredTodo),
+		);
+		assert.deepEqual(
+			toleratedDiscrepancies.map(({ reason }) => reason),
+			[
+				'Can view field "title" of node type "discrepancies.Todo": the view allows staged node types ["com.fluidframework.leaf.number"] that the stored schema does not allow.',
+				'Can view field "due" of node type "discrepancies.Todo": the view permits zero or one child, but the stored schema permits exactly one child.',
+				'Can view field "notes" of node type "discrepancies.Todo": the view permits no children, but the stored schema permits zero or one child.',
+			],
+		);
+	});
+});
+
 describe("isSchemaUpgradeAllowed", () => {
 	it("does not retain newer stored versions to permit an older view's additive upgrade", () => {
 		const stored = toUpgradeSchema(factory.string, undefined, new Map([[testLibraryId, 2]]));
