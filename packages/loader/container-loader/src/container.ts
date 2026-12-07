@@ -1154,8 +1154,7 @@ export class Container
 				this.connectionStateHandler.dispose();
 				this.serializedStateManager.dispose();
 
-				const maybeError = error === undefined ? undefined : new Error(error.message);
-				this._runtime?.dispose(maybeError);
+				this._runtime?.dispose(error === undefined ? undefined : normalizeError(error));
 
 				this.storageAdapter.dispose();
 
