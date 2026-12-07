@@ -453,10 +453,11 @@ export function testForest(config: ForestTestConfiguration): void {
 			build: [{ id: unrelatedId, trees: chunkFromJsonTrees(["detached"]) }],
 			detachedFieldIndex: index,
 		});
+		const unrelatedLocation = index.getLocation(unrelatedId);
 		const unrelatedPath: UpPath = {
 			parent: undefined,
-			parentField: index.toFieldKey(index.getEntry(unrelatedId)),
-			parentIndex: 0,
+			parentField: index.toFieldKey(unrelatedLocation.root),
+			parentIndex: unrelatedLocation.index,
 		};
 		const unrelated = forest.anchors.track(unrelatedPath);
 		const delta: DeltaRoot = {

@@ -125,9 +125,9 @@ export function visitDelta(
 	for (const { id, count } of rootDestructions) {
 		for (let i = 0; i < count; i += 1) {
 			const offsetId = offsetDetachId(id, i);
-			const root = detachedFieldIndex.getEntry(offsetId);
-			const field = detachedFieldIndex.toFieldKey(root);
-			visitor.destroy(field, { start: 0, end: 1 });
+			const location = detachedFieldIndex.getLocation(offsetId);
+			const field = detachedFieldIndex.toFieldKey(location.root);
+			visitor.destroy(field, { start: location.index, end: location.index + 1 });
 			detachedFieldIndex.deleteEntry(offsetId);
 		}
 	}
@@ -219,37 +219,36 @@ function transferRoots(
 		const delayed: AtomizedNodeRename[] = [];
 		const priorSize = nextBatch.length;
 		for (const { oldId, newId } of nextBatch) {
-			let oldRootId = detachedFieldIndex.tryGetEntry(oldId);
-			if (oldRootId === undefined) {
+			let source = detachedFieldIndex.tryGetLocation(oldId);
+			if (source === undefined) {
 				const tree = tryGetFromNestedMap(refreshers, oldId.major, oldId.minor);
 				if (tree !== undefined) {
 					buildTrees(oldId, [tree], detachedFieldIndex, revision, visitor);
-					oldRootId = detachedFieldIndex.getEntry(oldId);
+					source = detachedFieldIndex.getLocation(oldId);
 				}
 			}
-			if (oldRootId === undefined) {
+			if (source === undefined) {
 				// The source field is not populated.
 				// This can happen when another rename needs to be performed first.
 				delayed.push({ oldId, newId });
 				continue;
 			}
-			let newRootId = detachedFieldIndex.tryGetEntry(newId);
-			if (newRootId !== undefined) {
+			if (detachedFieldIndex.tryGetLocation(newId) !== undefined) {
 				// The destination field is already occupied.
 				// This can happen when another rename needs to be performed first.
 				delayed.push({ oldId, newId });
 				continue;
 			}
-			newRootId = detachedFieldIndex.createEntry(newId, revision);
-			const fields = mapToUpdate.get(oldRootId);
+			const newRootId = detachedFieldIndex.createEntry(newId, revision);
+			const fields = mapToUpdate.get(source.root);
 			if (fields !== undefined) {
-				mapToUpdate.delete(oldRootId);
+				mapToUpdate.delete(source.root);
 				mapToUpdate.set(newRootId, fields);
 			}
-			const oldField = detachedFieldIndex.toFieldKey(oldRootId);
+			const oldField = detachedFieldIndex.toFieldKey(source.root);
 			const newField = detachedFieldIndex.toFieldKey(newRootId);
 			visitor.enterField(oldField);
-			visitor.detach({ start: 0, end: 1 }, newField, newId, false);
+			visitor.detach({ start: source.index, end: source.index + 1 }, newField, newId, false);
 			visitor.exitField(oldField);
 			detachedFieldIndex.deleteEntry(oldId);
 		}
@@ -544,11 +543,13 @@ function tryReplace(
 		return false;
 	}
 	for (let offset = 0; offset < mark.count; offset++) {
-		const source = config.detachedFieldIndex.tryGetEntry(offsetDetachId(mark.attach, offset));
+		const source = config.detachedFieldIndex.tryGetLocation(
+			offsetDetachId(mark.attach, offset),
+		);
 		if (
 			source === undefined ||
-			config.detachPassRoots.has(source) ||
-			config.attachPassRoots.has(source)
+			config.detachPassRoots.has(source.root) ||
+			config.attachPassRoots.has(source.root)
 		) {
 			return false;
 		}
@@ -556,11 +557,11 @@ function tryReplace(
 	for (let offset = 0; offset < mark.count; offset++) {
 		const attachId = offsetDetachId(mark.attach, offset);
 		const detachId = offsetDetachId(mark.detach, offset);
-		const source = config.detachedFieldIndex.getEntry(attachId);
+		const source = config.detachedFieldIndex.getLocation(attachId);
 		const destination = config.detachedFieldIndex.createEntry(detachId, config.latestRevision);
 		visitor.replace(
-			config.detachedFieldIndex.toFieldKey(source),
-			{ start: 0, end: 1 },
+			config.detachedFieldIndex.toFieldKey(source.root),
+			{ start: source.index, end: source.index + 1 },
 			{ start: index + offset, end: index + offset + 1 },
 			config.detachedFieldIndex.toFieldKey(destination),
 			detachId,
@@ -579,9 +580,11 @@ function buildTrees(
 ): void {
 	for (const [i, tree] of trees.entries()) {
 		const offsettedId = offsetDetachId(id, i);
-		let root = detachedFieldIndex.tryGetEntry(offsettedId);
-		assert(root === undefined, 0x929 /* Unable to build tree that already exists */);
-		root = detachedFieldIndex.createEntry(offsettedId, latestRevision);
+		assert(
+			detachedFieldIndex.tryGetLocation(offsettedId) === undefined,
+			0x929 /* Unable to build tree that already exists */,
+		);
+		const root = detachedFieldIndex.createEntry(offsettedId, latestRevision);
 		const field = detachedFieldIndex.toFieldKey(root);
 		visitor.create([tree], field);
 	}
@@ -612,17 +615,17 @@ function processGlobal(
 ): void {
 	if (global !== undefined) {
 		for (const { id, fields } of global) {
-			let root = config.detachedFieldIndex.tryGetEntry(id);
-			if (root === undefined) {
+			let location = config.detachedFieldIndex.tryGetLocation(id);
+			if (location === undefined) {
 				const tree = tryGetFromNestedMap(config.refreshers, id.major, id.minor);
 				assert(tree !== undefined, 0x928 /* refresher data not found */);
 				buildTrees(id, [tree], config.detachedFieldIndex, config.latestRevision, visitor);
-				root = config.detachedFieldIndex.getEntry(id);
+				location = config.detachedFieldIndex.getLocation(id);
 			}
 			// the revision is updated for any refresher data included in the delta that is used
 			config.detachedFieldIndex.updateLatestRevision(id, config.latestRevision);
-			config.detachPassRoots.set(root, fields);
-			config.attachPassRoots.set(root, fields);
+			config.detachPassRoots.set(location.root, fields);
+			config.attachPassRoots.set(location.root, fields);
 		}
 	}
 }
@@ -664,8 +667,8 @@ function attachPass(
 		if (mark.attach !== undefined) {
 			for (let i = 0; i < mark.count; i += 1) {
 				const offsetAttachId = offsetDetachId(mark.attach, i);
-				let sourceRoot = config.detachedFieldIndex.tryGetEntry(offsetAttachId);
-				if (sourceRoot === undefined) {
+				let source = config.detachedFieldIndex.tryGetLocation(offsetAttachId);
+				if (source === undefined) {
 					const tree = tryGetFromNestedMap(
 						config.refreshers,
 						offsetAttachId.major,
@@ -679,20 +682,24 @@ function attachPass(
 						config.latestRevision,
 						visitor,
 					);
-					sourceRoot = config.detachedFieldIndex.getEntry(offsetAttachId);
+					source = config.detachedFieldIndex.getLocation(offsetAttachId);
 				}
-				const sourceField = config.detachedFieldIndex.toFieldKey(sourceRoot);
+				const sourceField = config.detachedFieldIndex.toFieldKey(source.root);
 				const offsetIndex = index + i - omittedAttaches;
-				if (sourceRoot === config.currentRoot) {
-					config.cyclicRoots.push(sourceRoot);
+				if (source.root === config.currentRoot) {
+					config.cyclicRoots.push(source.root);
 					omittedAttaches++;
 				} else {
-					visitor.attach(sourceField, { start: 0, end: 1 }, offsetIndex);
+					visitor.attach(
+						sourceField,
+						{ start: source.index, end: source.index + 1 },
+						offsetIndex,
+					);
 				}
 				config.detachedFieldIndex.deleteEntry(offsetAttachId);
-				const fields = config.attachPassRoots.get(sourceRoot);
+				const fields = config.attachPassRoots.get(source.root);
 				if (fields !== undefined) {
-					config.attachPassRoots.delete(sourceRoot);
+					config.attachPassRoots.delete(source.root);
 					visitNode(offsetIndex, fields, visitor, config);
 				}
 			}
