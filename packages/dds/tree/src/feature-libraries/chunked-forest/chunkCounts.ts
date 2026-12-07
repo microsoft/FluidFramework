@@ -40,7 +40,7 @@ export interface ChunkCounts {
 /**
  * Counts the chunks and nodes in the document content of a forest.
  * @remarks
- * Only the root field is counted.
+ * Counts all chunks and nodes in the document tree.
  * Detached fields, such as removed content that the forest keeps for undo, are not counted.
  * A chunk that occurs more than one time in the tree is counted each time that it occurs.
  * @returns The counts, or undefined if the forest is not a {@link ChunkedForest}.
