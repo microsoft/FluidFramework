@@ -13,6 +13,8 @@ const config: Linter.Config[] = [
 	{
 		rules: {
 			"@fluid-internal/fluid/no-unchecked-record-access": "warn",
+			// This example uses the deprecated experimental SharedTree from @fluid-experimental/tree.
+			"import-x/no-deprecated": "off",
 		},
 	},
 ];

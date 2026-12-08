@@ -15,6 +15,8 @@ const config: Linter.Config[] = [
 			"@fluid-internal/fluid/no-unchecked-record-access": "warn",
 			"@typescript-eslint/consistent-type-exports": "off",
 			"@typescript-eslint/consistent-type-imports": "off",
+			// This example uses the deprecated experimental SharedTree from @fluid-experimental/tree.
+			"import-x/no-deprecated": "off",
 			"unicorn/no-negated-condition": "off",
 			"unicorn/prefer-number-properties": "off",
 			"unicorn/prefer-query-selector": "off",
