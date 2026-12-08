@@ -19,7 +19,7 @@ Separate three decisions:
 
 The walkthrough chooses independent contributions and encapsulated contracts.
 It assumes basic schema definition and node access, but does not require the configuration guide or a generic group factory.
-The necessary encapsulation is explained here; [Encapsulation and Exports](./encapsulation-and-exports.mdx) covers further boundary choices.
+The necessary encapsulation is explained here.
 
 ## Mutually recursive, encapsulated components
 
@@ -276,7 +276,7 @@ Runtime laziness does not resolve TypeScript's circular inference.
 
 `satisfies Component.Factory<ItemComponent>` checks the contribution contract while retaining each factory's specific exports.
 It does not replace explicit annotations required by `isolatedDeclarations`.
-For that build requirement, see [package export boundaries](./encapsulation-and-exports.mdx#package-export-boundaries) and the linked declaration strategies.
+For that build requirement, see the [declaration strategies](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md).
 
 The open `Item` contract also cannot express the exact insertable type of every independently contributed schema.
 The casts in `add()` are limited to that model-owned boundary; runtime schema checks still reject items not registered in the composition.
@@ -419,10 +419,10 @@ If consumers intentionally need concrete fields or constructors, export those sc
 The contribution lifecycle still applies.
 
 The selected allowed-type set is fixed once composed.
-Installing another plugin does not permit mutating an existing allowed-types array; changes affecting existing documents need a [schema rollout](../schema-evolution/schema-libraries.mdx).
-Test both each library and the application's final composition as described in [Testing Schema Libraries](./testing-schema-libraries.mdx).
+Installing another plugin does not permit mutating an existing allowed-types array; changes affecting existing documents need a [schema rollout](../schema-evolution/index.mdx).
+Test both each library's public operations and the application's final composition, including schema compatibility and cross-client behavior.
 
-If several components need the same private implementation, they can use a [configurable schema library](./configuration-and-composition.mdx) internally while retaining their public contracts.
+If several components need the same private implementation, they can use a configurable schema library internally while retaining their public contracts.
 That reuse is optional, not a prerequisite for mutual recursion.
 Keep configured identities distinct and schema creation lazy.
 The standalone walkthrough intentionally does not introduce that additional factory.
