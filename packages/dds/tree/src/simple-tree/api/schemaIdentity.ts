@@ -33,11 +33,17 @@ export interface SchemaIdentity extends ErasedBaseType<"@fluidframework/tree.Sch
 	 * The configured versions are exposed as {@link SchemaVersions}, which describes version ordering and upgrade rules.
 	 * The shorthand key `"schemaVersion"` is an ordinary identifier and follows the same rules as other keys.
 	 *
-	 * {@link TreeView.initialize} and {@link TreeView.upgradeSchema} store the configured versions in the document.
-	 * These operations use the configured versions rather than retaining newer values from the document.
-	 * As a result, an older application whose configured versions decrease a stored value cannot upgrade the schema,
-	 * even when its schema change would otherwise be additive.
-	 * This restriction does not itself prevent viewing or editing: those capabilities depend on content compatibility.
+	 * {@link TreeView.initialize} stores only the configured versions in the new document.
+	 * {@link TreeView.upgradeSchema} composes configured and stored versions, keeping the highest value for each identifier and retaining stored identifiers omitted from the configuration.
+	 * Lower, unchanged, or omitted configured versions still permit adding allowed types or making required fields optional, subject to schema compatibility checks.
+	 * Viewing and editing also depend on content compatibility, not on matching versions.
+	 *
+	 * For versioned documents, switching between a required string field and an identifier field requires a version increase in either direction.
+	 * Equal, lower, or omitted configured versions cannot authorize these changes, even when the upgrade also adds allowed content.
+	 *
+	 * Non-monotonic, content-preserving changes still require both stored and configured version maps, no configured decreases or omissions of stored identifiers, and at least one configured increase or added identifier.
+	 * These requirements apply to the application's original configured versions; retaining stored versions does not authorize such changes.
+	 * No version increase permits discarding previously allowed content.
 	 *
 	 * Persisting versions requires an experimental stored schema format that is not suitable for production use.
 	 * For preview testing, all clients that load or collaborate on the document must use the same Fluid Framework version,
@@ -47,8 +53,8 @@ export interface SchemaIdentity extends ErasedBaseType<"@fluidframework/tree.Sch
 	 * An application changes a required string field to an identifier field.
 	 * Both field kinds accept the same stored string values, so either direction preserves existing content.
 	 * Version ordering is needed to prevent older clients from repeatedly reversing the change.
-	 * The new configuration therefore increases the version, preventing the old configuration from restoring
-	 * the required string field by decreasing the stored version.
+	 * The new configuration therefore increases the version.
+	 * Restoring the required string field requires another version increase; neither the old version nor the new version unchanged authorizes the reverse change.
 	 *
 	 * The application first configures {@link configuredSharedTreeAlpha} to write the experimental format for this preview.
 	 *

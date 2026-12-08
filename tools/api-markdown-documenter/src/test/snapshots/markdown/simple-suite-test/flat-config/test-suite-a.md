@@ -510,6 +510,12 @@ export declare abstract class TestAbstractClass
 | - | - |
 | [(constructor)(privateProperty, protectedProperty)](docs/test-suite-a#testabstractclass-_constructor_-constructor) | This is a _{@customTag constructor}_. |
 
+### Static Methods
+
+| Method | Return Type | Description |
+| - | - | - |
+| [getDefaultLabel()](docs/test-suite-a#testabstractclass-getdefaultlabel-method) | string | Returns the default label for this class. |
+
 ### Properties
 
 | Property | Modifiers | Type | Description |
@@ -573,6 +579,28 @@ protected readonly protectedProperty: TestEnum;
 **Type**: [TestEnum](docs/test-suite-a#testenum-enum)
 
 ### Method Details
+
+<h4 id="testabstractclass-getdefaultlabel-method">getDefaultLabel</h4>
+
+Returns the default label for this class.
+
+<h5 id="getdefaultlabel-signature">Signature</h5>
+
+```typescript
+static getDefaultLabel(): string;
+```
+
+<h5 id="getdefaultlabel-example">Example</h5>
+
+A subclass can call this static method without creating an instance:
+
+```typescript
+const label = TestClass.getDefaultLabel();
+```
+
+<h5 id="getdefaultlabel-returns">Returns</h5>
+
+**Return type**: string
 
 <h4 id="testabstractclass-publicabstractmethod-method">publicAbstractMethod</h4>
 
@@ -655,9 +683,10 @@ Here are some remarks about the class
 
 ### Static Methods
 
-| Method | Return Type | Description |
-| - | - | - |
-| [testClassStaticMethod(foo)](docs/test-suite-a#testclass-testclassstaticmethod-method) | string | Test class static method |
+| Method | Inherited From | Return Type | Description |
+| - | - | - | - |
+| [getDefaultLabel()](docs/test-suite-a#testabstractclass-getdefaultlabel-method) | [TestAbstractClass](docs/test-suite-a#testabstractclass-class) | string | Returns the default label for this class. |
+| [testClassStaticMethod(foo)](docs/test-suite-a#testclass-testclassstaticmethod-method) | | string | Test class static method |
 
 ### Events
 
@@ -742,6 +771,8 @@ get abstractPropertyGetter(): TestMappedType;
 
 **Type**: [TestMappedType](docs/test-suite-a#testmappedtype-typealias)
 
+**Overrides**: [TestAbstractClass.abstractPropertyGetter](docs/test-suite-a#testabstractclass-abstractpropertygetter-property)
+
 <h4 id="testclass-testclassgetterproperty-property">testClassGetterProperty</h4>
 
 Test class property with both a getter and a setter.
@@ -800,6 +831,8 @@ A test public abstract method.
 ```typescript
 publicAbstractMethod(): void;
 ```
+
+**Overrides**: [TestAbstractClass.publicAbstractMethod()](docs/test-suite-a#testabstractclass-publicabstractmethod-method)
 
 <h4 id="testclass-testclassmethod-method">testClassMethod</h4>
 
@@ -864,6 +897,8 @@ Overrides [virtualMethod()](docs/test-suite-a#testabstractclass-virtualmethod-me
 /** @override */
 protected virtualMethod(): number;
 ```
+
+**Overrides**: [TestAbstractClass.virtualMethod()](docs/test-suite-a#testabstractclass-virtualmethod-method)
 
 <h5 id="virtualmethod-returns">Returns</h5>
 

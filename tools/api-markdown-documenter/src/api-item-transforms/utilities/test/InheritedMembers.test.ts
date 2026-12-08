@@ -20,6 +20,7 @@ import { expect } from "chai";
 
 import { defaultConsoleLogger } from "../../../Logging.js";
 import {
+	createClass,
 	createInterface,
 	createMethod,
 	createPackage,
@@ -31,7 +32,7 @@ import {
 	type ApiItemTransformationConfiguration,
 	getApiItemTransformationConfigurationWithDefaults,
 } from "../../index.js";
-import { getInheritedMembers } from "../InheritedMembers.js";
+import { getInheritedMembers, getOverriddenMember } from "../InheritedMembers.js";
 
 const packageName = "test-api";
 
@@ -51,30 +52,131 @@ function createReference(
 }
 
 describe("InheritedMembers", () => {
-	describe("getInheritedMembers", () => {
-		let apiModel: ApiModel;
-		let entry: ApiEntryPoint;
-		let config: ApiItemTransformationConfiguration;
-		let warnings: string[];
+	let apiModel: ApiModel;
+	let entry: ApiEntryPoint;
+	let config: ApiItemTransformationConfiguration;
+	let warnings: string[];
 
-		// Use a fresh configuration per test: the resolver caches completed traversals and reported
-		// cycles by configuration. Calls within one test can then exercise that cache deliberately.
-		beforeEach(() => {
-			apiModel = new ApiModel();
-			const testPackage = createPackage(packageName);
-			apiModel.addMember(testPackage);
-			[entry] = testPackage.entryPoints;
-			warnings = [];
-			config = getApiItemTransformationConfigurationWithDefaults({
-				apiModel,
-				includeInheritedMembers: true,
-				logger: {
-					...defaultConsoleLogger,
-					warning: (message) => warnings.push(String(message)),
-				},
-			});
+	// Use a fresh configuration per test: the resolver caches completed traversals and reported
+	// cycles by configuration. Calls within one test can then exercise that cache deliberately.
+	beforeEach(() => {
+		apiModel = new ApiModel();
+		const testPackage = createPackage(packageName);
+		apiModel.addMember(testPackage);
+		[entry] = testPackage.entryPoints;
+		warnings = [];
+		config = getApiItemTransformationConfigurationWithDefaults({
+			apiModel,
+			includeInheritedMembers: true,
+			logger: {
+				...defaultConsoleLogger,
+				warning: (message) => warnings.push(String(message)),
+			},
+		});
+	});
+
+	describe("getOverriddenMember", () => {
+		it("links both paths through a diamond to the same declaration", () => {
+			const original = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(createInterface("Root", { members: [original] }));
+			for (const name of ["Left", "Right"]) {
+				entry.addMember(createInterface(name, { bases: [createReference("Root")] }));
+			}
+			entry.addMember(
+				createInterface("Leaf", {
+					bases: [createReference("Left"), createReference("Right")],
+					members: [override],
+				}),
+			);
+			expect(getOverriddenMember(override, config)).to.equal(original);
 		});
 
+		it("links only the nearer redeclaration even if another path reaches the original", () => {
+			const nearer = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(createInterface("Root", { members: [createProperty("value")] }));
+			entry.addMember(
+				createInterface("Refined", { bases: [createReference("Root")], members: [nearer] }),
+			);
+			entry.addMember(
+				createInterface("Leaf", {
+					bases: [createReference("Root"), createReference("Refined")],
+					members: [override],
+				}),
+			);
+			expect(getOverriddenMember(override, config)).to.equal(nearer);
+		});
+
+		it("does not bypass an excluded intermediate override", () => {
+			const hidden = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(createInterface("Root", { members: [createProperty("value")] }));
+			entry.addMember(
+				createInterface("Middle", { bases: [createReference("Root")], members: [hidden] }),
+			);
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Middle")], members: [override] }),
+			);
+			expect(getOverriddenMember(override, { ...config, exclude: (item) => item === hidden }))
+				.to.be.undefined;
+		});
+
+		it("does not guess between independent base declarations", () => {
+			const override = createProperty("value");
+			for (const name of ["Left", "Right"]) {
+				entry.addMember(createInterface(name, { members: [createProperty("value")] }));
+			}
+			entry.addMember(
+				createInterface("Leaf", {
+					bases: [createReference("Left"), createReference("Right")],
+					members: [override],
+				}),
+			);
+			expect(getOverriddenMember(override, config)).to.be.undefined;
+		});
+
+		it("does not pair overloads by index even if only one base overload is published", () => {
+			const hidden = createMethod("read", { overloadIndex: 2 });
+			const override = createMethod("read");
+			entry.addMember(createInterface("Base", { members: [createMethod("read"), hidden] }));
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Base")], members: [override] }),
+			);
+			expect(getOverriddenMember(override, { ...config, exclude: (item) => item === hidden }))
+				.to.be.undefined;
+		});
+
+		it("does not claim a unique target when another base could not be resolved", () => {
+			const override = createProperty("value");
+			entry.addMember(createInterface("Known", { members: [createProperty("value")] }));
+			entry.addMember(
+				createInterface("Middle", {
+					bases: [createReference("Known"), createReference("Missing")],
+				}),
+			);
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Middle")], members: [override] }),
+			);
+			expect(getOverriddenMember(override, config)).to.be.undefined;
+		});
+
+		it("links a direct base declaration even if that base has an unresolved ancestor", () => {
+			const nearer = createProperty("value");
+			const override = createProperty("value");
+			entry.addMember(
+				createInterface("Middle", { bases: [createReference("Missing")], members: [nearer] }),
+			);
+			entry.addMember(
+				createInterface("Leaf", { bases: [createReference("Middle")], members: [override] }),
+			);
+
+			// Whatever Missing declares, it cannot change the fact that Leaf replaces Middle.value.
+			expect(getOverriddenMember(override, config)).to.equal(nearer);
+		});
+	});
+
+	describe("getInheritedMembers", () => {
 		it("returns no inherited declarations for a type without bases", () => {
 			const item = createInterface("Root", { members: [createProperty("own")] });
 			entry.addMember(item);
@@ -143,7 +245,7 @@ describe("InheritedMembers", () => {
 			]).to.have.members([other]);
 		});
 
-		it("follows a superclass but does not inherit static members, unresolved computed keys, or contract members", () => {
+		it("inherits superclass statics without exposing them on an interface or a forwarding alias", () => {
 			const propertyOptions = {
 				docComment: undefined,
 				releaseTag: ReleaseTag.Public,
@@ -156,6 +258,7 @@ describe("InheritedMembers", () => {
 				propertyTypeTokenRange: { startIndex: 0, endIndex: 1 },
 			};
 			const inherited = new ApiProperty({ ...propertyOptions, name: "value" });
+			const shared = new ApiProperty({ ...propertyOptions, name: "shared", isStatic: true });
 			const classOptions = {
 				docComment: undefined,
 				releaseTag: ReleaseTag.Public,
@@ -169,11 +272,7 @@ describe("InheritedMembers", () => {
 				excerptTokens: [],
 				extendsTokenRange: undefined,
 				implementsTokenRanges: [],
-				members: [
-					inherited,
-					new ApiProperty({ ...propertyOptions, name: "shared", isStatic: true }),
-					new ApiProperty({ ...propertyOptions, name: "[key]" }),
-				],
+				members: [inherited, shared, new ApiProperty({ ...propertyOptions, name: "[key]" })],
 			});
 			const item = new ApiClass({
 				...classOptions,
@@ -187,7 +286,127 @@ describe("InheritedMembers", () => {
 			entry.addMember(base);
 			entry.addMember(createInterface("Contract", { members: [createProperty("optional")] }));
 			entry.addMember(item);
-			expect([...getInheritedMembers(item, config).keys()]).to.have.members([inherited]);
+
+			// Requesting a class and then its instance type reuses one resolver cache. That must not
+			// let a superclass static escape onto the interface or alias page.
+			const reference = createReference("Derived", "class");
+			const alias = createTypeAlias("Instance", reference);
+			const consumer = createInterface("InstanceInterface", { bases: [reference] });
+			entry.addMember(alias);
+			entry.addMember(consumer);
+			expect([...getInheritedMembers(item, config).keys()]).to.have.members([
+				inherited,
+				shared,
+			]);
+			for (const instanceType of [consumer, alias]) {
+				expect([...getInheritedMembers(instanceType, config).keys()]).to.have.members([
+					inherited,
+				]);
+			}
+		});
+
+		for (const symbolKey of [false, true]) {
+			it(`resolves static and instance overrides independently for ${symbolKey ? "symbol" : "named"} properties`, () => {
+				const options = {
+					docComment: undefined,
+					isOptional: false,
+					isReadonly: true,
+					isAbstract: false,
+					isProtected: false,
+					name: symbolKey ? "[key]" : "value",
+					excerptTokens: symbolKey
+						? [
+								{ kind: ExcerptTokenKind.Content, text: "[" },
+								createReferenceToken("key", "test-api!key:var"),
+								{ kind: ExcerptTokenKind.Content, text: "]: " },
+								{ kind: ExcerptTokenKind.Content, text: "number" },
+							]
+						: [{ kind: ExcerptTokenKind.Content, text: "number" }],
+					propertyTypeTokenRange: symbolKey
+						? { startIndex: 3, endIndex: 4 }
+						: { startIndex: 0, endIndex: 1 },
+				};
+				const instance = new ApiProperty({
+					...options,
+					isStatic: false,
+					releaseTag: ReleaseTag.Public,
+				});
+				const original = new ApiProperty({
+					...options,
+					isStatic: true,
+					releaseTag: ReleaseTag.Public,
+				});
+				const override = new ApiProperty({
+					...options,
+					isStatic: true,
+					releaseTag: ReleaseTag.Beta,
+				});
+				const localInstance = new ApiProperty({
+					...options,
+					isStatic: false,
+					releaseTag: ReleaseTag.Public,
+				});
+				const base = createClass("Base", [instance, original]);
+				const middle = createClass("Middle", [override], base);
+				const leaf = createClass("Leaf", [localInstance], middle);
+				const last = createClass("Last", [], leaf);
+				for (const item of [base, middle, leaf, last]) {
+					entry.addMember(item);
+				}
+
+				// Middle hides only Base's static. Leaf then hides only the instance; Last sees both nearest declarations.
+				expect(getOverriddenMember(override, config)).to.equal(original);
+				expect(getOverriddenMember(localInstance, config)).to.equal(instance);
+				expect([...getInheritedMembers(middle, config).keys()]).to.have.members([instance]);
+				expect([...getInheritedMembers(leaf, config).keys()]).to.have.members([override]);
+				expect([...getInheritedMembers(last, config).keys()]).to.have.members([
+					override,
+					localInstance,
+				]);
+
+				// Hiding a static override from the docs must not revive the older static or hide the visible instance.
+				for (const filter of [
+					{ exclude: (item: ApiItem) => item === override },
+					{ minimumReleaseLevel: ReleaseTag.Public },
+				] as const) {
+					expect([
+						...getInheritedMembers(last, { ...config, ...filter }).keys(),
+					]).to.have.members([localInstance]);
+				}
+			});
+		}
+
+		it("does not import static declarations or static overrides through a merged interface's heritage", () => {
+			const options = {
+				docComment: undefined,
+				releaseTag: ReleaseTag.Public,
+				isStatic: true,
+				isReadonly: true,
+				isOptional: false,
+				isAbstract: false,
+				isProtected: false,
+				excerptTokens: [],
+				propertyTypeTokenRange: { startIndex: 0, endIndex: 0 },
+			};
+			const original = new ApiProperty({ ...options, name: "value" });
+			const override = new ApiProperty({ ...options, name: "value" });
+			const onlyOnBranch = new ApiProperty({ ...options, name: "branch" });
+			const base = createClass("Base", [original]);
+			const branch = createClass("Branch", [override, onlyOnBranch], base);
+			const merged = createClass("Merged", [], base);
+			const added = createProperty("extra");
+			const augmentation = createInterface("Merged", {
+				bases: [createReference("Branch", "class")],
+				members: [added],
+			});
+			const leaf = createClass("Leaf", [], merged);
+			for (const item of [base, branch, merged, augmentation, leaf]) {
+				entry.addMember(item);
+			}
+
+			// Only the class side of Merged extends Base's constructor. The interface side extends
+			// Branch instances, so neither Branch's value nor its suppression of Base.value applies.
+			expect([...getInheritedMembers(leaf, config).keys()]).to.have.members([original, added]);
 		});
 
 		it("matches symbol overrides by the key declaration, not by its spelling or the type of the member", () => {

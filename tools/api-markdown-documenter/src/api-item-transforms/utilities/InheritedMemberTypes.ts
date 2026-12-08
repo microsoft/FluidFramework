@@ -61,7 +61,7 @@ export function localBindings(item: ApiTypeLike): TypeBindings {
  * The TypeScript syntax kinds for built-in keyword types supported by the inheritance resolver.
  *
  * @remarks
- * The set is initialized during inspection, not at import time, so the default transform does not load TypeScript.
+ * The set is initialized during inspection, so importing the documenter does not load TypeScript.
  */
 let keywordTypes: ReadonlySet<ts.SyntaxKind> | undefined;
 
@@ -196,7 +196,7 @@ function substitute(
  * so a default such as `U = T` uses the argument already bound to `T`.
  */
 export function bindBase(
-	base: ApiTypeLike,
+	base: Pick<ApiTypeLike, "typeParameters">,
 	supplied: readonly Excerpt[],
 	derived: ApiTypeLike,
 ): TypeBindings {

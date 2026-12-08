@@ -4,6 +4,7 @@
  */
 
 import {
+	ApiClass,
 	ApiEntryPoint,
 	ApiInterface,
 	type ApiItem,
@@ -75,6 +76,30 @@ export function createPackage(name: string, ...members: ApiItem[]): ApiPackage {
 		docComment: undefined,
 		tsdocConfiguration: new TSDocConfiguration(),
 		members: [new ApiEntryPoint({ name: "", members })],
+	});
+}
+
+/**
+ * Creates a class in the `test-api` fixture package, optionally extending another class in that package.
+ */
+export function createClass(
+	name: string,
+	members: readonly ApiItem[],
+	base?: ApiClass,
+): ApiClass {
+	return new ApiClass({
+		...common,
+		name,
+		members: [...members],
+		isAbstract: false,
+		isExported: true,
+		typeParameters: [],
+		excerptTokens:
+			base === undefined
+				? []
+				: [createReferenceToken(base.name, `test-api!${base.name}:class`)],
+		extendsTokenRange: base === undefined ? undefined : { startIndex: 0, endIndex: 1 },
+		implementsTokenRanges: [],
 	});
 }
 

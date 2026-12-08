@@ -19,4 +19,5 @@ export { isItemOrAncestorExcluded, shouldItemBeIncluded } from "./ApiItemVisibil
 export { createDocument, checkForDuplicateDocumentPaths } from "./DocumentUtilities.js";
 export { mdastToHtml } from "./HtmlUtilities.js";
 export type { MemberType } from "./InheritedMemberTypes.js";
+export { getOverriddenMember, isInheritableMember } from "./InheritedMembers.js";
 export { resolveSymbolicLink } from "./ReferenceUtilities.js";

@@ -5,7 +5,6 @@
 
 import {
 	ApiClass,
-	ApiDeclaredItem,
 	ApiDocumentedItem,
 	type ApiEntryPoint,
 	ApiInterface,
@@ -44,6 +43,7 @@ import {
 	type ApiFunctionLike,
 	injectSeparator,
 	getFileSafeNameForApiItem,
+	getDocumentComment,
 	getSeeBlocks,
 	getThrowsBlocks,
 	getDeprecatedBlock,
@@ -52,6 +52,7 @@ import {
 	getApiItemKind,
 	type ValidApiItemKind,
 	getFilteredParent,
+	hasDeclarationExcerpt,
 } from "../../utilities/index.js";
 import { transformTsdoc } from "../TsdocNodeTransforms.js";
 import {
@@ -59,8 +60,10 @@ import {
 	type ApiItemTransformationConfiguration,
 } from "../configuration/index.js";
 import {
-	doesItemKindRequireOwnDocument,
+	doesItemRequireOwnDocument,
 	getLinkForApiItem,
+	getOverriddenMember,
+	isInheritableMember,
 	shouldItemBeIncluded,
 } from "../utilities/index.js";
 
@@ -72,7 +75,8 @@ import {
 /**
  * Generates a section for an API signature.
  *
- * @remarks Displayed as a heading with a code-block under it.
+ * @remarks Displays the signature as a code block followed by type and heritage information.
+ * An overriding declaration links to its base member when that declaration is unambiguous and visible.
  *
  * @param apiItem - The API item whose signature will be rendered.
  * @param config - See {@link ApiItemTransformationConfiguration}.
@@ -85,34 +89,49 @@ export function createSignatureSection(
 	apiItem: ApiItem,
 	config: ApiItemTransformationConfiguration,
 ): Section | undefined {
-	if (apiItem instanceof ApiDeclaredItem) {
-		const signatureExcerpt = apiItem.getExcerptWithModifiers();
-		if (signatureExcerpt !== "") {
-			const contents: SectionContent[] = [];
-
-			contents.push({
-				type: "code",
-				lang: "typescript",
-				value: signatureExcerpt.trim(),
-			});
-
-			const renderedHeritageTypes = createHeritageTypesContent(apiItem, config);
-			if (renderedHeritageTypes !== undefined) {
-				contents.push(...renderedHeritageTypes);
-			}
-
-			return {
-				type: "section",
-				children: contents,
-				heading: {
-					type: "sectionHeading",
-					title: "Signature",
-					id: `${getFileSafeNameForApiItem(apiItem)}-signature`,
-				},
-			};
-		}
+	// Don't emit a signature section if there is no signature excerpt to display.
+	if (!hasDeclarationExcerpt(apiItem)) {
+		return undefined;
 	}
-	return undefined;
+
+	const signatureExcerpt = apiItem.getExcerptWithModifiers();
+	if (signatureExcerpt === "") {
+		return undefined;
+	}
+
+	const contents: SectionContent[] = [
+		{ type: "code", lang: "typescript", value: signatureExcerpt.trim() },
+	];
+
+	const renderedHeritageTypes = createHeritageTypesContent(apiItem, config);
+	if (renderedHeritageTypes !== undefined) {
+		contents.push(...renderedHeritageTypes);
+	}
+
+	// If there is an unambiguous overridden member, render a link to it.
+	const target = isInheritableMember(apiItem)
+		? getOverriddenMember(apiItem, config)
+		: undefined;
+	if (target !== undefined) {
+		contents.push({
+			type: "paragraph",
+			children: [
+				{ type: "strong", children: [{ type: "text", value: "Overrides" }] },
+				{ type: "text", value: ": " },
+				getLinkForApiItem(target, config, target.getScopedNameWithinPackage()),
+			],
+		});
+	}
+
+	return {
+		type: "section",
+		children: contents,
+		heading: {
+			type: "sectionHeading",
+			title: "Signature",
+			id: `${getFileSafeNameForApiItem(apiItem)}-signature`,
+		},
+	};
 }
 
 /**
@@ -528,12 +547,9 @@ export function createSummarySection(
 	apiItem: ApiItem,
 	config: ApiItemTransformationConfiguration,
 ): Section | undefined {
-	if (apiItem instanceof ApiDocumentedItem && apiItem.tsdocComment !== undefined) {
-		const sectionContents = transformTsdoc(
-			apiItem.tsdocComment.summarySection,
-			apiItem,
-			config,
-		);
+	const comment = getDocumentComment(apiItem);
+	if (comment !== undefined) {
+		const sectionContents = transformTsdoc(comment.summarySection, apiItem, config);
 		return sectionContents.length === 0
 			? undefined
 			: {
@@ -1068,7 +1084,7 @@ export function createReturnsSection(
 }
 
 /**
- * Represents a series API child items for which documentation sections will be generated.
+ * Describes a named group of child items, such as the methods of a class or interface.
  */
 export interface ChildSectionProperties {
 	/**
@@ -1077,26 +1093,24 @@ export interface ChildSectionProperties {
 	readonly heading: SectionHeading;
 
 	/**
-	 * The API item kind of all child items.
+	 * The representative kind for the group.
+	 * @remarks For example, a property group can contain property signatures.
 	 */
 	readonly itemKind: ValidApiItemKind;
 
 	/**
-	 * The child items to be rendered.
-	 *
-	 * @remarks Every item's `kind` must be `itemKind`.
+	 * The child items in display order.
 	 */
 	readonly items: readonly ApiItem[];
 }
 
 /**
- * Renders a section describing child items of some API item, grouped by `kind`.
+ * Renders each group's inline child details under its heading.
  *
  * @remarks Displayed as a series of subsequent sub-sections.
  *
- * Note: Rendering here will skip any items intended to be rendered to their own documents
- * (see {@link DocumentBoundaries}).
- * The assumption is that this is used to render child contents to the same document as the parent.
+ * The hierarchy setting for the child's own kind determines whether it appears here or in its own document.
+ * For example, an interface event uses the `PropertySignature` setting even though its heading is "Event Details".
  *
  * @param childItems - The child sections to be rendered.
  * @param config - See {@link ApiItemTransformationConfiguration}.
@@ -1111,23 +1125,15 @@ export function createChildDetailsSection(
 ): Section[] | undefined {
 	const sections: Section[] = [];
 
-	for (const childItem of childItems) {
-		// Only render contents for a section if the item kind is one that gets rendered to its parent's document
-		// (i.e. it does not get rendered to its own document).
-		// Also only render the section if it actually has contents to render (to avoid empty headings).
-		if (
-			!doesItemKindRequireOwnDocument(childItem.itemKind, config.hierarchy) &&
-			childItem.items.length > 0
-		) {
-			const childContents: SectionContent[] = [];
-			for (const item of childItem.items) {
-				childContents.push(...createChildContent(item));
-			}
-
+	for (const { heading, items } of childItems) {
+		const inlineItems = items.filter(
+			(item) => !doesItemRequireOwnDocument(item, config.hierarchy),
+		);
+		if (inlineItems.length > 0) {
 			sections.push({
 				type: "section",
-				children: childContents,
-				heading: childItem.heading,
+				children: inlineItems.flatMap((item) => createChildContent(item)),
+				heading,
 			});
 		}
 	}

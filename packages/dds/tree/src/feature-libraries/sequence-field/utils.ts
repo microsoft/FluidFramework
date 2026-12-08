@@ -150,7 +150,7 @@ export function cellSourcesFromMarks(
 	return set;
 }
 
-export enum CellOrder {
+export const enum CellOrder {
 	SameCell,
 	OldThenNew,
 	NewThenOld,

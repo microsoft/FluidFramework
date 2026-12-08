@@ -155,9 +155,9 @@ The vast majority of these options have default values that have been crafted to
 
 #### Inherited members
 
-Set `includeInheritedMembers: true` when calling `transformApiModel` or `MarkdownRenderer.renderApiModel` to list inherited instance properties, events, and methods alongside a type's own members.
+Set `includeInheritedMembers: true` when calling `transformApiModel` or `MarkdownRenderer.renderApiModel` to list inherited properties, events, and methods alongside a type's own members.
 For example, if `Reader extends BaseReader`, the Properties table on `Reader` marks `ready` as inherited and links to `BaseReader.ready` for details.
-If `Reader` redeclares `ready`, only its own declaration appears.
+If `Reader` redeclares `ready`, only its own declaration appears in the table.
 The option defaults to `false`.
 
 The default transforms follow class and interface `extends` references within the loaded API model.
