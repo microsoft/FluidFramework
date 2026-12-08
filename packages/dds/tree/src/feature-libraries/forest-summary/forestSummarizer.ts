@@ -76,7 +76,7 @@ export class ForestSummarizer
 	extends VersionedSummarizer<ForestSummaryFormatVersion>
 	implements Summarizable
 {
-	private readonly codec: ForestCodec;
+	readonly #codec: ForestCodec;
 
 	/**
 	 * This object is broken if and only if the forest it owns is broken.
@@ -85,8 +85,8 @@ export class ForestSummarizer
 		return this.forest.breaker;
 	}
 
-	private readonly incrementalSummaryBuilder: ForestIncrementalSummaryBuilder;
-	private readonly forestRootSummaryContentKey: string;
+	readonly #incrementalSummaryBuilder: ForestIncrementalSummaryBuilder;
+	readonly #forestRootSummaryContentKey: string;
 
 	public readonly loadDependencies: readonly Summarizable[];
 
@@ -119,12 +119,12 @@ export class ForestSummarizer
 		// SharedTreeCore uses this dependency to load the schema before the forest.
 		this.loadDependencies = [schemaSummarizer];
 
-		this.codec = forestCodecBuilder.build(options);
+		this.#codec = forestCodecBuilder.build(options);
 
 		const summaryFormatWriteVersion = minVersionToForestSummaryFormatVersion(
 			options.minVersionForCollab,
 		);
-		this.forestRootSummaryContentKey = getForestRootSummaryContentKey(
+		this.#forestRootSummaryContentKey = getForestRootSummaryContentKey(
 			summaryFormatWriteVersion,
 		);
 
@@ -134,7 +134,7 @@ export class ForestSummarizer
 		const enableIncrementalSummary =
 			summaryFormatWriteVersion >= ForestSummaryFormatVersion.v3 &&
 			encoderContext.encodeType === TreeCompressionStrategy.CompressedIncremental;
-		this.incrementalSummaryBuilder = new ForestIncrementalSummaryBuilder(
+		this.#incrementalSummaryBuilder = new ForestIncrementalSummaryBuilder(
 			enableIncrementalSummary,
 			(cursor: ITreeCursorSynchronous) => this.forest.chunkField(cursor),
 			shouldEncodeIncrementally,
@@ -185,7 +185,7 @@ export class ForestSummarizer
 
 		// Let the incremental summary builder know that we are starting a new summary.
 		// It returns whether incremental encoding is enabled.
-		const incrementalSummaryBehavior = this.incrementalSummaryBuilder.startSummary({
+		const incrementalSummaryBehavior = this.#incrementalSummaryBuilder.startSummary({
 			fullTree,
 			incrementalSummaryContext,
 			stringify,
@@ -195,18 +195,18 @@ export class ForestSummarizer
 			...this.encoderContext,
 			incrementalEncoder:
 				incrementalSummaryBehavior === ForestIncrementalSummaryBehavior.Incremental
-					? this.incrementalSummaryBuilder
+					? this.#incrementalSummaryBuilder
 					: undefined,
 		};
-		const encoded = this.codec.encode(fieldMap, encoderContext);
+		const encoded = this.#codec.encode(fieldMap, encoderContext);
 		for (const value of fieldMap.values()) {
 			value.free();
 		}
 
-		this.incrementalSummaryBuilder.completeSummary({
+		this.#incrementalSummaryBuilder.completeSummary({
 			incrementalSummaryContext,
 			forestSummaryRootContent: stringify(encoded),
-			forestSummaryRootContentKey: this.forestRootSummaryContentKey,
+			forestSummaryRootContentKey: this.#forestRootSummaryContentKey,
 			builder,
 		});
 	}
@@ -231,7 +231,7 @@ export class ForestSummarizer
 
 		// Load the incremental summary builder so that it can download any incremental chunks in the
 		// snapshot.
-		await this.incrementalSummaryBuilder.load({
+		await this.#incrementalSummaryBuilder.load({
 			services,
 			readAndParseChunk: async (chunkBlobPath: string) =>
 				readAndParseSnapshotBlob(chunkBlobPath, services, parse),
@@ -239,14 +239,14 @@ export class ForestSummarizer
 
 		// TODO: this code is parsing data without an optional validator, this should be defined in a typebox schema as part of the
 		// forest summary format.
-		const fields = this.codec.decode(
+		const fields = this.#codec.decode(
 			(await readAndParseSnapshotBlob(
 				forestSummaryRootContentKey,
 				services,
 				parse,
 				// TODO: this type cast assumes there are no handles, which should probably be enforced at runtime or the need for this cast should be removed altogether.
 			)) as JsonCompatibleReadOnly,
-			this.decoderContext.withIncrementalDecoder(this.incrementalSummaryBuilder),
+			this.decoderContext.withIncrementalDecoder(this.#incrementalSummaryBuilder),
 		);
 		const allocator = idAllocatorFromMaxId();
 		const fieldChanges: [FieldKey, DeltaFieldChanges][] = [];

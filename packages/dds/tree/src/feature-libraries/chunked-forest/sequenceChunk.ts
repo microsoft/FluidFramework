@@ -174,6 +174,6 @@ class SequenceEditCursor extends ChunkSequenceCursor implements ChunkEditCursor 
 		this.#scope.close(commit);
 	}
 	public override fork(): ChunkSequenceCursor {
-		return fail("Cannot fork editing cursor");
+		return fail(0xe7d /* Cannot fork editing cursor */);
 	}
 }

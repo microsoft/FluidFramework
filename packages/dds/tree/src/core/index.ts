@@ -89,6 +89,7 @@ export {
 	DetachedFieldIndex,
 	type DetachedFieldSummaryData,
 	type DetachedFieldSummary,
+	type DetachedNodeLocation,
 	type ReadOnlyDetachedFieldIndex,
 	type DetachedFieldIndexCheckpoint,
 	type DetachedFieldIndexRestorePoint,

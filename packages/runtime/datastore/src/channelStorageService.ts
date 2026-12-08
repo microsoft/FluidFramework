@@ -11,13 +11,13 @@ import { getNormalizedObjectStoragePathParts } from "@fluidframework/runtime-uti
 import type { TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
 
 export class ChannelStorageService implements IChannelStorageService {
-	private static flattenTree(
+	static #flattenTree(
 		base: string,
 		tree: ISnapshotTree,
 		results: { [path: string]: string },
 	): void {
 		for (const [path, subtree] of Object.entries(tree.trees)) {
-			ChannelStorageService.flattenTree(`${base}${path}/`, subtree, results);
+			ChannelStorageService.#flattenTree(`${base}${path}/`, subtree, results);
 		}
 
 		for (const [blobName, blobId] of Object.entries(tree.blobs)) {
@@ -25,43 +25,51 @@ export class ChannelStorageService implements IChannelStorageService {
 		}
 	}
 
-	private readonly flattenedTree: { [path: string]: string };
+	readonly #flattenedTree: { [path: string]: string };
+	readonly #tree: ISnapshotTree | undefined;
+	readonly #storage: Pick<IRuntimeStorageService, "readBlob">;
+	readonly #logger: TelemetryLoggerExt;
+	readonly #extraBlobs: Map<string, ArrayBufferLike> | undefined;
 
 	constructor(
-		private readonly tree: ISnapshotTree | undefined,
-		private readonly storage: Pick<IRuntimeStorageService, "readBlob">,
-		private readonly logger: TelemetryLoggerExt,
-		private readonly extraBlobs?: Map<string, ArrayBufferLike>,
+		tree: ISnapshotTree | undefined,
+		storage: Pick<IRuntimeStorageService, "readBlob">,
+		logger: TelemetryLoggerExt,
+		extraBlobs?: Map<string, ArrayBufferLike>,
 	) {
-		this.flattenedTree = {};
+		this.#tree = tree;
+		this.#storage = storage;
+		this.#logger = logger;
+		this.#extraBlobs = extraBlobs;
+		this.#flattenedTree = {};
 		// Create a map from paths to blobs
 		if (tree !== undefined) {
-			ChannelStorageService.flattenTree("", tree, this.flattenedTree);
+			ChannelStorageService.#flattenTree("", tree, this.#flattenedTree);
 		}
 	}
 
 	public async contains(path: string): Promise<boolean> {
-		return this.flattenedTree[path] !== undefined;
+		return this.#flattenedTree[path] !== undefined;
 	}
 
 	public async readBlob(path: string): Promise<ArrayBufferLike> {
-		const id = await this.getIdForPath(path);
+		const id = await this.#getIdForPath(path);
 		assert(id !== undefined, 0x9d7 /* id is undefined in ChannelStorageService.readBlob() */);
-		const blob = this.extraBlobs === undefined ? undefined : this.extraBlobs.get(id);
+		const blob = this.#extraBlobs === undefined ? undefined : this.#extraBlobs.get(id);
 
 		if (blob !== undefined) {
 			return blob;
 		}
-		const blobP = this.storage.readBlob(id);
+		const blobP = this.#storage.readBlob(id);
 		blobP.catch((error) =>
-			this.logger.sendErrorEvent({ eventName: "ChannelStorageBlobError" }, error),
+			this.#logger.sendErrorEvent({ eventName: "ChannelStorageBlobError" }, error),
 		);
 
 		return blobP;
 	}
 
 	public async list(path: string): Promise<string[]> {
-		let tree = this.tree;
+		let tree = this.#tree;
 		const pathParts = getNormalizedObjectStoragePathParts(path);
 		while (tree !== undefined && pathParts.length > 0) {
 			// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -76,10 +84,10 @@ export class ChannelStorageService implements IChannelStorageService {
 	}
 
 	public getSnapshotTree(): ISnapshotTree | undefined {
-		return this.tree;
+		return this.#tree;
 	}
 
-	private async getIdForPath(path: string): Promise<string | undefined> {
-		return this.flattenedTree[path];
+	async #getIdForPath(path: string): Promise<string | undefined> {
+		return this.#flattenedTree[path];
 	}
 }
