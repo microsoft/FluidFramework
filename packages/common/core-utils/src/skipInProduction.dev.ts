@@ -5,7 +5,7 @@
 
 export { debugAssert } from "./assert.js";
 
-/** Development checks must run even when the development build is minified. */
+/** Runs the callback when package resolution selects development behavior. */
 export function skipInProductionInner(conditional: () => void): void {
 	conditional();
 }

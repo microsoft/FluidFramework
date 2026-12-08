@@ -174,7 +174,7 @@ export function prefixPredicate(
 }
 
 /**
- * Asserts that can be conditionally enabled in debug/development builds but will be optimized out of production builds.
+ * Checks a predicate in development. The production implementation does not evaluate the predicate.
  *
  * Enabled when {@link nonProductionConditionalsIncluded} is true.
  *
@@ -198,9 +198,8 @@ export function prefixPredicate(
  * @privateRemarks
  * This design was chosen to accomplish two main goals:
  *
- * 1. Make it easy to compile debug asserts fully out of production builds.
- * For webpack this happens by default, avoiding the need for customers to do special configuration.
- * This is important for both performance and bundle size.
+ * 1. Disable debug checks through package resolution, independently of minification.
+ * Since the production implementation is a no-op, a minifier can safely remove calls and unused predicate code.
  *
  * 2. Make it easy to test (both manually and automated) with and without the predicates running.
  * This ensures it is possible to benefit from the asserts when enabled, but also test with them disabled to ensure this disablement doesn't cause bugs.
@@ -227,7 +226,7 @@ let debugAssertsEnabled = true;
 /**
  * Enables {@link debugAssert} validation.
  * @remarks
- * Throws if debugAsserts have been optimized out.
+ * Throws when {@link nonProductionConditionalsIncluded} is false.
  *
  * Disabling debugAsserts has two main use cases:
  *
@@ -265,7 +264,7 @@ export function nonProductionConditionalsIncluded(): boolean {
 }
 
 /**
- * Overrides the behavior code which optimizes out non-production conditional code like {@link debugAssert}, {@link skipInProduction}, and {@link nonProductionConditionalsIncluded}.
+ * Temporarily disables development-only behavior such as {@link debugAssert} and {@link skipInProduction} for testing.
  *
  * Can be called multiple times. Will emulate production builds if called with `true` more times than `false`.
  * Emulation of production builds is disabled when enabled and disabled counts match (including at 0, by default).
