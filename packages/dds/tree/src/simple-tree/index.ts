@@ -19,6 +19,8 @@ export {
 	type Unhydrated,
 	type InternalTreeNode,
 	isTreeNode,
+	isUnknownNode,
+	containsUnknownNodes,
 	tryDisposeTreeNode,
 	HydratedContext,
 	SimpleContextSlot,
@@ -64,6 +66,13 @@ export {
 	ExpectStored,
 	createSchemaUpgrade,
 } from "./core/index.js";
+export {
+	getUnknownTypePolicy,
+	normalizeUnknownTypeLocation,
+	setUnknownTypePolicy,
+	type UnknownTypeLocation,
+	type UnknownTypePolicy,
+} from "./unknownTypePolicy.js";
 export { walkFieldSchema } from "./walkFieldSchema.js";
 export type { UnsafeUnknownSchema, Insertable } from "./unsafeUnknownSchema.js";
 export {
@@ -316,7 +325,7 @@ export {
 	type ReadableField,
 	type ReadSchema,
 } from "./fieldSchema.js";
-export { tryGetTreeNodeForField } from "./getTreeNodeForField.js";
+export { getTreeNodeForFieldAt, tryGetTreeNodeForField } from "./getTreeNodeForField.js";
 export {
 	type ArrayNodeCustomizableSchema,
 	type ArrayNodeCustomizableSchemaAlpha,

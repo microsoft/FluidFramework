@@ -83,6 +83,7 @@ import {
 	type SchemaType,
 	type SimpleObjectFieldSchema,
 	type TreeNodeSchema,
+	getUnknownTypePolicy,
 } from "../simple-tree/index.js";
 import {
 	type Breakable,
@@ -575,7 +576,11 @@ export class SchematizingSimpleTreeView<
 			assert(!slots.has(SimpleContextSlot), 0xa47 /* extra simple tree context */);
 			slots.set(
 				SimpleContextSlot,
-				new HydratedContext(this.#flexTreeContext, this.#viewSchema.definitions),
+				new HydratedContext(
+					this.#flexTreeContext,
+					this.#viewSchema.definitions,
+					getUnknownTypePolicy(this.#viewSchema),
+				),
 			);
 
 			// Trigger "rootChanged" events if the root changes in the future.

@@ -33,13 +33,13 @@ import {
 	type InternalTreeNode,
 	type TreeNodeSchema,
 	typeSchemaSymbol,
+	containsUnknownNodes,
 	getSimpleNodeSchemaFromInnerNode,
 	getInnerNode,
 	type TreeNodeSchemaClass,
 	getKernel,
 	type UnhydratedFlexTreeNode,
 	UnhydratedSequenceField,
-	getOrCreateNodeFromInnerUnboxedNode,
 	normalizeAllowedTypes,
 	type ImplicitAllowedTypes,
 	type InsertableTreeNodeFromImplicitAllowedTypes,
@@ -56,6 +56,7 @@ import {
 	type TreeNodeSchemaPrivateData,
 	AnnotatedAllowedTypesInternal,
 } from "../../core/index.js";
+import { getTreeNodeForFieldAt } from "../../getTreeNodeForField.js";
 import {
 	getTreeNodeSchemaInitializedData,
 	getUnhydratedContext,
@@ -951,7 +952,7 @@ function createArrayNodeProxy(
 				return Reflect.get(dispatchTarget, key, receiver) as unknown;
 			}
 
-			return getOrCreateNodeFromInnerUnboxedNode(field.atIndex(maybeIndex));
+			return getTreeNodeForFieldAt(field, maybeIndex);
 		},
 		set: (target, key, newValue, receiver) => {
 			if (key === "length") {
@@ -1006,11 +1007,11 @@ function createArrayNodeProxy(
 			const field = getSequenceField(proxy);
 			const maybeIndex = asIndexWithinBounds(key, field);
 			if (maybeIndex !== undefined) {
-				const val = field.atIndex(maybeIndex);
+				const val = getTreeNodeForFieldAt(field, maybeIndex);
 				// To satisfy 'deepEquals' level scrutiny, the property descriptor for indexed properties must
 				// be a simple value property (as opposed to using getter) and declared writable/enumerable/configurable.
 				return {
-					value: getOrCreateNodeFromInnerUnboxedNode(val),
+					value: val,
 					writable: true, // For MVP, setting indexed properties is reported as allowed here (for deep equals compatibility noted above), but not actually supported.
 					enumerable: true,
 					configurable: true,
@@ -1042,6 +1043,19 @@ type Insertable<T extends ImplicitAllowedTypes> = readonly (
 	| InsertableTreeNodeFromImplicitAllowedTypes<T>
 	| IterableTreeArrayContent<InsertableTreeNodeFromImplicitAllowedTypes<T>>
 )[];
+
+/**
+ * Expands each {@link IterableTreeArrayContent} into the concrete sequence of array items.
+ *
+ * @remarks
+ * Each iterable is consumed exactly once so the returned length matches the number of items
+ * subsequently prepared or inserted.
+ */
+function inlineArrayContent<T>(content: readonly (T | IterableTreeArrayContent<T>)[]): T[] {
+	return content.flatMap((item): T[] =>
+		item instanceof IterableTreeArrayContent ? [...item] : [item],
+	);
+}
 
 abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 	extends TreeNodeWithArrayFeatures<
@@ -1076,9 +1090,7 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 			| IterableTreeArrayContent<InsertableContent>
 		)[];
 
-		const contentArray = content.flatMap((c): InsertableContent[] =>
-			c instanceof IterableTreeArrayContent ? [...c] : [c],
-		);
+		const contentArray = inlineArrayContent(content);
 
 		const kernel = getKernel(this);
 		const flexContext = kernel.getInnerNode().context;
@@ -1134,13 +1146,13 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 		index: number,
 	): TreeNodeFromImplicitAllowedTypes<T> | undefined {
 		const field = getSequenceField(this);
-		const val = field.at(index);
+		const val = getTreeNodeForFieldAt(field, index);
 
 		if (val === undefined) {
 			return val;
 		}
 
-		return getOrCreateNodeFromInnerUnboxedNode(val) as TreeNodeFromImplicitAllowedTypes<T>;
+		return val as TreeNodeFromImplicitAllowedTypes<T>;
 	}
 	public findLast<S extends TreeNodeFromImplicitAllowedTypes<T>>(
 		predicate: (
@@ -1262,11 +1274,7 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 		);
 		const removed: TreeNodeFromImplicitAllowedTypes<T>[] = [];
 		for (let index = actualStart; index < actualStart + actualDeleteCount; index++) {
-			removed.push(
-				getOrCreateNodeFromInnerUnboxedNode(
-					field.atIndex(index),
-				) as TreeNodeFromImplicitAllowedTypes<T>,
-			);
+			removed.push(getTreeNodeForFieldAt(field, index) as TreeNodeFromImplicitAllowedTypes<T>);
 		}
 
 		const innerNode = getInnerNode(this);
@@ -1274,11 +1282,20 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 			? innerNode.context.checkout.transaction
 			: undefined;
 		transaction?.start();
-		this.removeRange(actualStart, actualStart + actualDeleteCount);
-		if (items.length > 0) {
-			this.insertAt(actualStart, ...items);
+		try {
+			const inlinedItems = inlineArrayContent(items);
+			if (inlinedItems.length > 0) {
+				this.insertAt(actualStart, ...inlinedItems);
+			}
+			if (actualDeleteCount > 0) {
+				const shiftedStart = actualStart + inlinedItems.length;
+				this.removeRange(shiftedStart, shiftedStart + actualDeleteCount);
+			}
+			transaction?.commit();
+		} catch (error) {
+			transaction?.abort();
+			throw error;
 		}
-		transaction?.commit();
 		return removed;
 	}
 
@@ -1359,6 +1376,11 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 		if (sourceField !== destinationField) {
 			for (let i = sourceStart; i < sourceEnd; i++) {
 				const sourceNode = sourceField.boxedAt(i) ?? oob();
+				if (containsUnknownNodes(sourceNode)) {
+					throw new UsageError(
+						"Unknown nodes cannot be moved to a different location. They may only be reordered within their current array.",
+					);
+				}
 				const sourceSchema = getSimpleNodeSchemaFromInnerNode(sourceNode);
 				if (!destinationSchema.has(sourceSchema)) {
 					throw new UsageError(
@@ -1440,9 +1462,7 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 			if (i >= field.length) {
 				return;
 			}
-			yield getOrCreateNodeFromInnerUnboxedNode(
-				field.atIndex(i),
-			) as TreeNodeFromImplicitAllowedTypes<T>;
+			yield getTreeNodeForFieldAt(field, i) as TreeNodeFromImplicitAllowedTypes<T>;
 			if (initialLastUpdatedStamp !== kernel.generationNumber) {
 				throw new UsageError(`Concurrent editing and iteration is not allowed.`);
 			}

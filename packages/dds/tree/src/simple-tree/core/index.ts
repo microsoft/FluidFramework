@@ -13,6 +13,9 @@ export {
 	getInnerNode,
 	treeNodeFromAnchor,
 	getSimpleNodeSchemaFromInnerNode,
+	tryGetSimpleNodeSchemaFromInnerNode,
+	containsUnknownNodes,
+	isUnknownNode,
 	SimpleContextSlot,
 	withBufferedTreeEvents,
 } from "./treeNodeKernel.js";

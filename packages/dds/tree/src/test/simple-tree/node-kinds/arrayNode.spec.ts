@@ -702,6 +702,20 @@ describe("ArrayNode", () => {
 					assert.deepEqual(removed, initial.splice(0, 1, 0, 1, 2, 3));
 					assert.deepEqual([...list], initial);
 				});
+				it("splice with inlined content", () => {
+					const list = buildAlphaArray([0, 1, 2]);
+					const removed = list.splice(1, 1, TreeArrayNode.spread([8, 9]));
+
+					assert.deepEqual(removed, [1]);
+					assert.deepEqual([...list], [0, 8, 9, 2]);
+				});
+				it("splice with empty inlined content", () => {
+					const list = buildAlphaArray([0, 1, 2]);
+					const removed = list.splice(1, 1, TreeArrayNode.spread([]));
+
+					assert.deepEqual(removed, [1]);
+					assert.deepEqual([...list], [0, 2]);
+				});
 			});
 
 			describe("moveToStart", () => {
