@@ -112,10 +112,13 @@ export function transformSimpleSchema(
 ): SimpleTreeSchema<SchemaType.Stored>;
 
 /**
- * Copies a `SchemaType.Stored` {@link SimpleTreeSchema}.
+ * Copies stored declarations from a {@link SimpleTreeSchema}.
+ * @remarks
+ * Preserves all stored definitions and allowed-type references, including references without definitions.
+ * Rejects view-only staging annotations and unknown optional-field settings.
  */
 export function transformSimpleSchema(
-	schema: SimpleTreeSchema<SchemaType.Stored>,
+	schema: SimpleTreeSchema,
 	options: ExpectStored,
 ): SimpleTreeSchema<SchemaType.Stored>;
 
@@ -143,8 +146,19 @@ export function transformSimpleSchema(
 	schema: SimpleTreeSchema,
 	options: SimpleSchemaTransformationOptions,
 ): SimpleTreeSchema {
-	const simpleNodeSchema = new Map<string, SimpleNodeSchema>();
 	const root = filterFieldAllowedTypes(schema.root, options);
+	if (options === ExpectStored) {
+		// Detached content can use definitions unreachable from the root; missing definitions permit no nodes.
+		// Validate and copy stored declarations without a reachability walk.
+		return {
+			root,
+			definitions: transformMapValues(schema.definitions, (node) =>
+				transformSimpleNodeSchema(node, options),
+			),
+			...(schema.schemaVersion === undefined ? {} : { schemaVersion: schema.schemaVersion }),
+		};
+	}
+	const simpleNodeSchema = new Map<string, SimpleNodeSchema>();
 	const queue = [...root.simpleAllowedTypes.keys()];
 	for (const identifier of queue) {
 		getOrCreate(simpleNodeSchema, identifier, (id) => {
@@ -394,6 +408,11 @@ function filterFieldAllowedTypes(
 	f: SimpleFieldSchema,
 	options: SimpleSchemaTransformationOptions,
 ): SimpleFieldSchema {
+	if (options === ExpectStored && f.isStagedOptional !== undefined) {
+		throw new UsageError(
+			"Expected stored schema, but a field contains view-only staged optionality.",
+		);
+	}
 	const isStagedOptional =
 		preservesViewData(options) && f.isStagedOptional instanceof SchemaUpgrade
 			? f.isStagedOptional
@@ -481,6 +500,11 @@ function filterViewData<T>(
 	options: SimpleSchemaTransformationOptions,
 	data: T,
 ): T | undefined {
+	if (options === ExpectStored && data !== undefined) {
+		throw new UsageError(
+			"Expected stored schema, but a node contains view-only schema information.",
+		);
+	}
 	return preservesViewData(options) ? data : undefined;
 }
 

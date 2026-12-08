@@ -42,11 +42,17 @@ import {
 import {
 	generateSchemaFromSimpleSchema,
 	isObjectNodeSchema,
+	NodeKind,
 	SchemaFactory,
 	SchemaFactoryAlpha,
 	TreeViewConfigurationAlpha,
 	type ImplicitFieldSchema,
+	type SchemaType,
 	type SimpleAllowedTypeAttributes,
+	type SimpleNodeSchema,
+	type SimpleObjectFieldSchema,
+	type SimpleObjectNodeSchema,
+	type SimpleTreeSchema,
 } from "../../simple-tree/index.js";
 import {
 	getStoredSchema,
@@ -750,6 +756,172 @@ describe("toStoredSchema", () => {
 			const field = node.getFieldSchema(EmptyKey);
 			assert.equal(field.types.size, 1);
 		});
+	});
+
+	describe("transformSimpleSchema with ExpectStored", () => {
+		const sf = new SchemaFactoryAlpha("storedCopy");
+		const numeric = exportSimpleSchema(toInitialSchema(sf.number));
+		const stagedOptional = sf.stagedOptional(sf.number).isStagedOptional;
+		assert(stagedOptional !== undefined && stagedOptional !== false);
+		const object: SimpleObjectNodeSchema<SchemaType.Stored> = {
+			kind: NodeKind.Object,
+			metadata: {},
+			persistedMetadata: undefined,
+			allowUnknownOptionalFields: undefined,
+			fields: new Map(),
+		};
+		const withUnreachable = (node: SimpleNodeSchema): SimpleTreeSchema => ({
+			...numeric,
+			definitions: new Map([...numeric.definitions, ["storedCopy.Detached", node]]),
+		});
+
+		it("copies root-unreachable definitions and preserves schema versions", () => {
+			const string = exportSimpleSchema(toInitialSchema(sf.string));
+			for (const schemaVersion of [undefined, new Map(), new Map([["app", 2]])]) {
+				const schema = {
+					...numeric,
+					definitions: new Map([...string.definitions, ...numeric.definitions]),
+					...(schemaVersion === undefined ? {} : { schemaVersion }),
+				};
+				const copied = transformSimpleSchema(schema, ExpectStored);
+				assert.deepEqual(
+					simpleStoredSchemaToStoredSchema(copied),
+					simpleStoredSchemaToStoredSchema(schema),
+				);
+				assert.deepEqual(copied.schemaVersion, schemaVersion);
+				assert.equal("schemaVersion" in copied, schemaVersion !== undefined);
+				assert.deepEqual([...copied.definitions.keys()], [...schema.definitions.keys()]);
+				assert.notStrictEqual(copied.definitions, schema.definitions);
+				assert.notStrictEqual(
+					copied.definitions.get(sf.string.identifier),
+					schema.definitions.get(sf.string.identifier),
+				);
+			}
+		});
+
+		it("preserves unresolved allowed-type references without creating definitions", () => {
+			const optionalNumeric = exportSimpleSchema(toInitialSchema(sf.optional(sf.number)));
+			const missing = "repro.AbsentType";
+			const allowedTypes = new Map([
+				...optionalNumeric.root.simpleAllowedTypes,
+				[missing, { isStaged: undefined }],
+			]);
+			const schema = {
+				...optionalNumeric,
+				root: { ...optionalNumeric.root, simpleAllowedTypes: allowedTypes },
+			};
+			const copied = transformSimpleSchema(schema, ExpectStored);
+			assert.deepEqual(
+				simpleStoredSchemaToStoredSchema(copied),
+				simpleStoredSchemaToStoredSchema(schema),
+			);
+			assert.deepEqual(
+				[...copied.root.simpleAllowedTypes.keys()],
+				[sf.number.identifier, missing],
+			);
+			assert.deepEqual([...copied.definitions.keys()], [sf.number.identifier]);
+			assert.notStrictEqual(copied.root.simpleAllowedTypes, allowedTypes);
+		});
+
+		it("copies unreachable object fields with unresolved allowed-type references", () => {
+			const missing = "repro.AbsentType";
+			const optional = exportSimpleSchema(toInitialSchema(sf.optional(sf.number))).root;
+			const node: SimpleObjectNodeSchema<SchemaType.Stored> = {
+				...object,
+				persistedMetadata: { description: "detached object" },
+				fields: new Map([
+					["value", { ...numeric.root, storedKey: "stored-value" }],
+					[
+						"optional",
+						{
+							...optional,
+							storedKey: "stored-optional",
+							persistedMetadata: { description: "optional field" },
+							simpleAllowedTypes: new Map([
+								...optional.simpleAllowedTypes,
+								[missing, { isStaged: undefined }],
+							]),
+						},
+					],
+				]),
+			};
+			const schema = {
+				...numeric,
+				definitions: new Map([...numeric.definitions, ["storedCopy.Detached", node]]),
+			};
+			const copied = transformSimpleSchema(schema, ExpectStored);
+			const copiedObject = copied.definitions.get("storedCopy.Detached");
+			assert(copiedObject?.kind === NodeKind.Object);
+			assert.deepEqual([...copied.definitions.keys()], [...schema.definitions.keys()]);
+			assert.equal(copied.definitions.has(missing), false);
+			assert.deepEqual([...copiedObject.fields.keys()], ["value", "optional"]);
+			for (const [key, field] of node.fields) {
+				const copiedField: SimpleObjectFieldSchema<SchemaType.Stored> =
+					copiedObject.fields.get(key) ?? assert.fail();
+				assert.equal(copiedField.kind, field.kind);
+				assert.equal(copiedField.storedKey, field.storedKey);
+				assert.deepEqual(copiedField.simpleAllowedTypes, field.simpleAllowedTypes);
+				assert.deepEqual(copiedField.persistedMetadata, field.persistedMetadata);
+			}
+			assert.deepEqual(
+				simpleStoredSchemaToStoredSchema(copied),
+				simpleStoredSchemaToStoredSchema(schema),
+			);
+		});
+
+		for (const isStagedOptional of [false, stagedOptional] as const) {
+			it(`rejects ${isStagedOptional === false ? "false-marker" : "token"} staged optionality at the root and in unreachable fields`, () => {
+				const field = { ...numeric.root, isStagedOptional };
+				for (const schema of [
+					{ ...numeric, root: field },
+					withUnreachable({
+						...object,
+						fields: new Map([["value", { ...field, storedKey: "value" }]]),
+					}),
+				]) {
+					assert.throws(
+						() => transformSimpleSchema(schema, ExpectStored),
+						validateUsageError(/view-only staged optionality/u),
+					);
+				}
+			});
+		}
+
+		for (const allowUnknownOptionalFields of [false, true]) {
+			it(`rejects unknown optional-field setting ${allowUnknownOptionalFields} in unreachable definitions`, () => {
+				assert.throws(
+					() =>
+						transformSimpleSchema(
+							withUnreachable({ ...object, allowUnknownOptionalFields }),
+							ExpectStored,
+						),
+					validateUsageError(/view-only schema information/u),
+				);
+			});
+		}
+
+		for (const isStaged of [false, stagedOptional] as const) {
+			it(`rejects ${isStaged === false ? "false-marker" : "token"} staged allowed-type annotations at the root and in unreachable fields`, () => {
+				const field = {
+					...numeric.root,
+					simpleAllowedTypes: new Map([[sf.number.identifier, { isStaged }]]),
+				};
+				for (const schema of [
+					{ ...numeric, root: field },
+					withUnreachable({
+						...object,
+						fields: new Map([["value", { ...field, storedKey: "value" }]]),
+					}),
+				]) {
+					assert.throws(
+						() => transformSimpleSchema(schema, ExpectStored),
+						validateUsageError(
+							/use of `ExpectStored`, but view schema specific content was encountered/u,
+						),
+					);
+				}
+			});
+		}
 	});
 
 	describe("filterAllowedTypes", () => {
