@@ -55,9 +55,12 @@ steps:
       echo "##[group]Docker cache before the build (no pulls)"
       images=$(docker image ls --all --digests --no-trunc --format '{{.Repository}}:{{.Tag}} {{.Digest}} {{.ID}}')
       printf '%s\n' "$images"
-      if printf '%s\n' "$images" | grep -Ei 'gitssh|(^|/)alpine:(3[.]12|3[.]16|3[.]23[.]4)([[:space:]]|$)|(^|/)node:22[.]22[.]2-bookworm-slim([[:space:]]|$)|c75ac27b49326926b803b9ed43bf088bc220d22556de1bc5f72d742c91398f69|452e7292acee0ee16c332324d7de05fa2c99f9994ecc9f0779c602916a672ae4|5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11'; then
-        echo "##vso[task.logissue type=error]Found a retired gitssh/Alpine image or the old Node.js 22 image in the agent cache."
+      if printf '%s\n' "$images" | grep -Ei 'gitssh|(^|/)node:22[.]22[.]2-bookworm-slim([[:space:]]|$)'; then
+        echo "##vso[task.logissue type=error]Found a gitssh image or the old Node.js 22 image in the agent cache."
         exit 1
+      fi
+      if printf '%s\n' "$images" | grep -Ei '(^|/)alpine:(3[.]12|3[.]16|3[.]23[.]4)([[:space:]]|$)|c75ac27b49326926b803b9ed43bf088bc220d22556de1bc5f72d742c91398f69|452e7292acee0ee16c332324d7de05fa2c99f9994ecc9f0779c602916a672ae4|5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11'; then
+        echo "##vso[task.logissue type=warning]Retired Alpine image found in the cache; this alone does not identify a gitssh dependency."
       fi
       docker image inspect 'node:${{ parameters.version }}-bookworm-slim' --format '{{json .RepoDigests}}'
       docker_version=$(docker run --rm --pull=never --network=none --entrypoint node 'node:${{ parameters.version }}-bookworm-slim' --version)
