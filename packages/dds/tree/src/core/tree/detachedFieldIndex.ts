@@ -170,7 +170,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 *
 	 * @remarks
 	 * These sets contain the same immutable record instances as {@link fieldToRanges}.
-	 * {@link replaceField} removes those instances before inserting their replacements; queries return copies.
+	 * `#replaceField` removes those instances before inserting their replacements; queries return copies.
 	 *
 	 * undefined revisions are tolerated but any roots not associated with a revision must be disposed manually
 	 */
@@ -203,7 +203,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			this.name,
 			idAllocatorFromMaxId(this.rootIdAllocator.getMaxId()) as IdAllocator<ForestRootId>,
 		);
-		clone.copyFrom(this);
+		clone.#copyFrom(this);
 		return clone;
 	}
 
@@ -213,14 +213,14 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	public createCheckpoint(): DetachedFieldIndexCheckpoint {
 		const clone = this.clone();
 		return () => {
-			this.copyFrom(clone);
+			this.#copyFrom(clone);
 		};
 	}
 
-	private copyFrom(source: DetachedFieldIndex): void {
+	#copyFrom(source: DetachedFieldIndex): void {
 		this.purge();
 		for (const [root, records] of source.fieldToRanges) {
-			this.replaceField(
+			this.#replaceField(
 				root,
 				records.map((record) => ({ ...record, id: { ...record.id } })),
 			);
@@ -309,7 +309,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			}
 		};
 		let position = range.start;
-		for (const record of this.getCheckedField(root, range)) {
+		for (const record of this.#getCheckedField(root, range)) {
 			const recordEnd = record.index + record.count;
 			if (recordEnd <= range.start) {
 				continue;
@@ -331,10 +331,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		return result;
 	}
 
-	private getCheckedField(
-		root: ForestRootId,
-		range: Range,
-	): readonly DetachedFieldIndexRecord[] {
+	#getCheckedField(root: ForestRootId, range: Range): readonly DetachedFieldIndexRecord[] {
 		const records = this.fieldToRanges.get(root);
 		assert(records !== undefined, "Unknown detached field");
 		const last = records[records.length - 1];
@@ -378,7 +375,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	): ForestRootId {
 		this.#assertAvailableIdRange(id, count);
 		const root = this.rootIdAllocator.allocate(1);
-		this.replaceField(root, [
+		this.#replaceField(root, [
 			{
 				id: makeDetachedNodeId(id.major, id.minor),
 				count,
@@ -416,7 +413,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Removing the entire field removes its records from the index; an empty interval leaves the index unchanged.
 	 */
 	public deleteRange(root: ForestRootId, range: Range): void {
-		const records = this.getCheckedField(root, range);
+		const records = this.#getCheckedField(root, range);
 		const count = range.end - range.start;
 		if (count === 0) {
 			return;
@@ -437,7 +434,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				});
 			}
 		}
-		this.replaceField(root, remaining);
+		this.#replaceField(root, remaining);
 	}
 
 	/**
@@ -485,7 +482,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 					});
 				}
 			}
-			this.replaceField(root, updated);
+			this.#replaceField(root, updated);
 		}
 	}
 
@@ -495,10 +492,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * @remarks
 	 * Work is proportional to the field's fragmentation, not its node count.
 	 */
-	private replaceField(
-		root: ForestRootId,
-		records: readonly DetachedFieldIndexRecord[],
-	): void {
+	#replaceField(root: ForestRootId, records: readonly DetachedFieldIndexRecord[]): void {
 		const previousRecords = this.fieldToRanges.get(root);
 		for (const previous of previousRecords ?? []) {
 			this.detachedNodeToField.delete(previous.id, previous.count);
@@ -600,7 +594,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				});
 				index += count;
 			}
-			this.replaceField(root, records);
+			this.#replaceField(root, records);
 		}
 	}
 
@@ -616,7 +610,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		);
 
 		for (const [root, records] of this.fieldToRanges) {
-			this.replaceField(
+			this.#replaceField(
 				root,
 				records.map((record) => ({ ...record, latestRelevantRevision: latestRevision })),
 			);
