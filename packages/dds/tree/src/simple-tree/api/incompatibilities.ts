@@ -76,9 +76,8 @@ export interface UpgradeLocationCollector {
  * The `mismatch` property is the key of the union.
  *
  * @remarks
- * If a difference does not have `tolerated`, content that agrees with the stored schema can be incompatible with the view schema.
- * This difference prevents viewing.
- * If a difference has `tolerated`, it does not prevent viewing.
+ * A difference with `tolerated` does not prevent viewing or upgrading.
+ * A difference without `tolerated` prevents viewing, because content that agrees with the stored schema can be incompatible with the view schema.
  */
 export type Incompatibility = FieldIncompatibility | NodeKindIncompatibility;
 
@@ -100,8 +99,8 @@ export interface FieldIncompatibilityLocation extends SchemaIncompatibilityLocat
 	 */
 	readonly viewIsStagedOptional?: true;
 	/**
-	 * True when this difference does not prevent viewing.
-	 * This property is not present when the difference prevents viewing.
+	 * True when this difference does not prevent viewing or upgrading.
+	 * This property is not present when the difference prevents viewing or upgrading.
 	 */
 	readonly tolerated?: true;
 }
@@ -223,13 +222,13 @@ export function* getIncompatibilitiesInAllowedContent(
 
 /**
  * Finds all differences between a view schema and a stored schema.
- * The result also includes the differences that do not prevent viewing.
+ * The result also includes the differences that do not prevent viewing or upgrading.
  *
  * Optionally collects upgrade location information for staged schema upgrades during the same walk.
  *
  * @remarks
  * For the types of differences, see {@link Incompatibility} and its subtypes.
- * Each difference that does not prevent viewing has its own entry, and that entry has `tolerated`.
+ * Each difference that does not prevent viewing or upgrading has its own entry, and that entry has `tolerated`.
  */
 export function* getDiscrepanciesInAllowedContent(
 	view: TreeSchema,
@@ -510,7 +509,7 @@ function* getAllowedTypeIncompatibilities(
 			...(viewIsStagedOptional ? { viewIsStagedOptional: true } : {}),
 		} satisfies AllowedTypeIncompatibility;
 	}
-	// Staged types that the stored schema does not allow yet do not prevent viewing.
+	// Staged types that the stored schema does not allow yet do not prevent viewing or upgrading.
 	// These types get their own entry. The entry above can also show them as context.
 	if (incompatibilities.stagedView !== undefined) {
 		yield {

@@ -986,7 +986,7 @@ export type SchemaDiscrepancyFieldLocation =
 
 /**
  * A human-readable explanation of a schema difference.
- * Some differences prevent viewing or upgrading, and some differences do not prevent viewing.
+ * Some differences prevent viewing or upgrading, and some differences do not prevent viewing or upgrading.
  *
  * @remarks
  * Use this text for logging and debugging.
@@ -1494,7 +1494,7 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 *
 	 * Because this result concerns viewing, it does not list every schema difference or determine whether an upgrade is permitted.
 	 * To check whether upgrading is an option, use {@link SchemaCompatibilityStatusBeta.upgrade}.
-	 * To get the differences that do not prevent viewing, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
+	 * To get the differences that do not prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
 	 *
 	 * @example Interpreting an allowed-types incompatibility
 	 *
@@ -1548,18 +1548,18 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 * exposed by {@link SchemaCompatibilityStatusBeta.view} as `incompatibilities`.
 	 *
 	 * This list contains only the differences that prevent viewing.
-	 * For the differences that do not prevent viewing, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
+	 * For the differences that do not prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
 	 */
 	readonly discrepancies: readonly SchemaDiscrepancy[] | undefined;
 
 	/**
-	 * Differences between the view schema and the stored schema of the document that do not prevent viewing.
+	 * Differences between the view schema and the stored schema of the document that do not prevent viewing or upgrading.
 	 *
 	 * @remarks
-	 * This list contains only the differences that do not prevent viewing.
-	 * For the differences that prevent viewing, use {@link SchemaCompatibilityStatusBeta.discrepancies}.
+	 * This list contains only the differences that do not prevent viewing or upgrading.
+	 * For the differences that prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.view} and {@link SchemaCompatibilityStatusBeta.upgrade}.
 	 *
-	 * These are the differences that do not prevent viewing:
+	 * These are the differences that do not prevent viewing or upgrading:
 	 *
 	 * - The view allows a staged node type that the stored schema does not allow.
 	 * - The view makes a field optional with a staged upgrade, and the stored schema requires the field.
@@ -1567,8 +1567,8 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 *
 	 * If there are no such differences, the list is empty.
 	 *
-	 * If `discrepancies` is undefined and this list is empty, the schemas can still be different.
-	 * Neither list includes unreferenced stored node schemas, schema versions, or metadata.
+	 * If `view.isCompatible` is true and this list is empty, the schemas can still be different.
+	 * Neither this list nor `view.incompatibilities` includes unreferenced stored node schemas, schema versions, or metadata.
 	 */
 	readonly toleratedDiscrepancies: readonly SchemaViewToleratedDiscrepancy[];
 }

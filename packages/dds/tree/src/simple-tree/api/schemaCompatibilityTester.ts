@@ -113,7 +113,7 @@ function formatSchemaVersionIncompatibility(
 
 /**
  * Explains why the view cannot read or write content that the stored schema allows.
- * If `value` has `tolerated`, this function describes a difference that does not prevent viewing.
+ * If `value` has `tolerated`, this function describes a difference that does not prevent viewing or upgrading.
  *
  * @param value - The difference found when comparing the view with the stored schema.
  * @param storedSchema - The schema used in that comparison: the current document schema
@@ -593,7 +593,7 @@ export function checkSchemaCompatibility(
 	// - fields with more allowed types in the stored schema than in the view schema have out-of-schema "unknown content" adapters
 	// Complete the full walk even after finding an incompatibility so incompatibility details and
 	// staged-upgrade status contain all available information for debugging.
-	// The same walk also finds the differences that do not prevent viewing.
+	// The same walk also finds the differences that do not prevent viewing or upgrading.
 	const viewIncompatibilities: SchemaViewIncompatibility[] = [];
 	const toleratedDiscrepancies: SchemaViewToleratedDiscrepancy[] = [];
 	for (const discrepancy of getDiscrepanciesInAllowedContent(
