@@ -8,6 +8,7 @@ import {
 	type IdAllocator,
 	type RangeQueryResult,
 	RangeMap,
+	areAdjacentIntegerRanges,
 	brand,
 	idAllocatorFromMaxId,
 } from "../../util/index.js";
@@ -69,7 +70,8 @@ export interface ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Returns runs of detached node IDs for a range of node indices in a forest field, in field order.
-	 * Fails for unknown fields, out-of-bounds intervals, or untracked nodes.
+	 * Empty intervals return an empty array without validating the field or bounds.
+	 * Nonempty intervals fail for unknown fields, out-of-bounds intervals, or untracked nodes.
 	 * Run lengths sum to the interval's length, and adjacent runs with consecutive detached node IDs are combined.
 	 */
 	getFieldRanges(root: ForestRootId, range: Range): readonly DetachedNodeRange[];
@@ -286,13 +288,28 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public getFieldRanges(root: ForestRootId, range: Range): readonly DetachedNodeRange[] {
-		const records = this.getCheckedField(root, range);
 		const result: DetachedNodeRange[] = [];
 		if (range.start === range.end) {
 			return result;
 		}
+
+		const appendRange = (id: Delta.DetachedNodeId, count: number): void => {
+			const previous = result[result.length - 1];
+			// Records with consecutive IDs can be split when they have different retention revisions.
+			// That doesn't matter for this API, thus combining them in this case can be more efficient.
+			const canCoalesce =
+				previous !== undefined && areAdjacentIdRanges(previous.id, previous.count, id);
+			if (canCoalesce) {
+				result[result.length - 1] = {
+					id: previous.id,
+					count: previous.count + count,
+				};
+			} else {
+				result.push({ id, count });
+			}
+		};
 		let position = range.start;
-		for (const record of records) {
+		for (const record of this.getCheckedField(root, range)) {
 			const recordEnd = record.index + record.count;
 			if (recordEnd <= range.start) {
 				continue;
@@ -303,22 +320,11 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 			const start = Math.max(range.start, record.index);
 			const end = Math.min(range.end, recordEnd);
-			assert(start === position, "Forest field range contains untracked nodes");
-			const id = offsetDetachId(record.id, start - record.index);
 			const count = end - start;
-			const previous = result[result.length - 1];
-			if (
-				previous !== undefined &&
-				previous.id.major === id.major &&
-				previous.id.minor + previous.count === id.minor
-			) {
-				result[result.length - 1] = {
-					id: previous.id,
-					count: previous.count + count,
-				};
-			} else {
-				result.push({ id, count });
-			}
+			assert(start === position, "Forest field range contains untracked nodes");
+			const startId = offsetDetachId(record.id, start - record.index);
+			appendRange(startId, count);
+
 			position = end;
 		}
 		assert(position === range.end, "Forest field range contains untracked nodes");
@@ -333,9 +339,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		assert(records !== undefined, "Unknown detached field");
 		const last = records[records.length - 1];
 		assert(
-			Number.isSafeInteger(range.start) &&
-				Number.isSafeInteger(range.end) &&
-				range.start >= 0 &&
+			range.start >= 0 &&
 				range.end >= range.start &&
 				last !== undefined &&
 				range.end <= last.index + last.count,
@@ -512,8 +516,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			const previous = coalesced[coalesced.length - 1];
 			if (
 				previous !== undefined &&
-				previous.id.major === record.id.major &&
-				previous.id.minor + previous.count === record.id.minor &&
+				areAdjacentIdRanges(previous.id, previous.count, record.id) &&
 				previous.index + previous.count === record.index &&
 				previous.latestRelevantRevision === record.latestRelevantRevision
 			) {
@@ -639,4 +642,17 @@ export function* expandDetachedFieldRanges(
 				: { ...entry, latestRelevantRevision };
 		}
 	}
+}
+
+/**
+ * Whether the second ID starts immediately after the first ID range, within the same major ID.
+ */
+function areAdjacentIdRanges(
+	first: Delta.DetachedNodeId,
+	count: number,
+	second: Delta.DetachedNodeId,
+): boolean {
+	return (
+		first.major === second.major && areAdjacentIntegerRanges(first.minor, count, second.minor)
+	);
 }

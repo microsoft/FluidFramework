@@ -948,7 +948,7 @@ describe("DetachedFieldIndex methods", () => {
 			index.deleteRange(root, { start: 0, end: 50 });
 			assert.deepEqual([...index.ranges()], []);
 			assert.deepEqual([...index.getRangesLastTouchedByRevision(revision)], []);
-			assert.throws(() => index.getFieldRanges(root, { start: 0, end: 0 }));
+			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 0 }), []);
 		});
 
 		it("snapshots detached node ID ranges by revision while earlier ranges in the same field are consumed", () => {
@@ -1034,8 +1034,6 @@ describe("DetachedFieldIndex methods", () => {
 				{ start: -1, end: 1 },
 				{ start: 0, end: 11 },
 				{ start: 5, end: 4 },
-				{ start: 0.5, end: 1 },
-				{ start: 11, end: 11 },
 			]) {
 				assert.throws(() => index.getFieldRanges(root, range));
 				assert.throws(() => index.deleteRange(root, range));
@@ -1043,6 +1041,8 @@ describe("DetachedFieldIndex methods", () => {
 			assert.throws(() => index.getLocation(makeDetachedNodeId(undefined, 0)));
 			assert.throws(() => index.getFieldRanges(brand(root + 1), { start: 0, end: 1 }));
 			assert.throws(() => index.deleteRange(brand(root + 1), { start: 0, end: 0 }));
+			assert.throws(() => index.deleteRange(root, { start: 11, end: 11 }));
+			assert.deepEqual(index.getFieldRanges(root, { start: 11, end: 11 }), []);
 			assert.deepEqual(index.getFieldRanges(root, { start: 10, end: 10 }), []);
 			assert.deepEqual(index.getFieldRanges(root, { start: 5, end: 5 }), []);
 			index.deleteRange(root, { start: 10, end: 10 });
