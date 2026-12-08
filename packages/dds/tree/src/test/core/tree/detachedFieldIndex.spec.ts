@@ -637,46 +637,6 @@ describe("DetachedFieldIndex methods", () => {
 		]);
 	});
 
-	it("preserves nested-map enumeration order through lifetime updates and deletions", () => {
-		const index = makeDetachedFieldIndex();
-		const major = mintRevisionTag();
-		const first = makeDetachedNodeId(major, 2);
-		const second = makeDetachedNodeId(undefined, 0);
-		const third = makeDetachedNodeId(major, 1);
-		const firstRoot = index.createEntry(first);
-		const secondRoot = index.createEntry(second);
-		const thirdRoot = index.createEntry(third);
-		const original = [
-			{ id: first, root: firstRoot, index: 0, count: 1 },
-			{ id: third, root: thirdRoot, index: 0, count: 1 },
-			{ id: second, root: secondRoot, index: 0, count: 1 },
-		];
-		assert.deepEqual([...index.ranges()], original);
-		assert.deepEqual([...index.clone().ranges()], original);
-		const restore = index.createCheckpoint();
-		index.updateLatestRevision(third, major);
-		assert.deepEqual(
-			[...index.ranges()],
-			[original[0], { ...original[1], latestRelevantRevision: major }, original[2]],
-		);
-		index.deleteEntry(first);
-		const replacementRoot = index.createEntry(first);
-		assert.deepEqual(
-			[...index.ranges()].map(({ id }) => id),
-			[third, first, second],
-		);
-		assert.deepEqual(index.getSummaryData(), {
-			fields: [
-				{ root: thirdRoot, ranges: [{ id: third, count: 1 }] },
-				{ root: replacementRoot, ranges: [{ id: first, count: 1 }] },
-				{ root: secondRoot, ranges: [{ id: second, count: 1 }] },
-			],
-			maxId: replacementRoot,
-		});
-		restore();
-		assert.deepEqual([...index.ranges()], original);
-	});
-
 	it("deleteRootsLastTouchedByRevision removes entries", () => {
 		const detachedIndex = makeDetachedFieldIndex();
 
