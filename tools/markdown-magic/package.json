@@ -42,7 +42,7 @@
 		"@types/mdast": "^4.0.4",
 		"@types/node": "catalog:types",
 		"@types/yargs": "^17.0.32",
-		"prettier": "3.3.3",
+		"prettier": "~3.6.2",
 		"typescript": "catalog:TypeScript"
 	},
 	"typeValidation": {
