@@ -1,12 +1,13 @@
 ---
 "@fluidframework/odsp-driver": minor
-"@fluidframework/odsp-client": minor
 "__section": feature
 ---
 Create Fluid files directly in ODSP special folders
 
-Use the `specialFolder` option to create a Fluid file directly in a special folder, such as the application's `approot`, without a separate folder lookup.
-Provide exactly one of `filePath`, `parentFolderId` or `specialFolder` to `createOdspCreateContainerRequestFromOptions`.
+Use the `specialFolder` option of `createOdspCreateContainerRequestFromOptions` to create a Fluid file relative to a special folder, such as the application's `approot`, without a separate folder lookup.
+The special folder replaces the drive root as the base for `filePath`, so you can create files in a subfolder.
+Omit `filePath` or pass an empty path to select the special folder itself.
+The `parentFolderId` destination cannot be combined with `filePath` or `specialFolder`.
 Both initial-summary creation and attachment with detached blobs use the selected special folder.
 Supported aliases and permissions depend on the drive and the ODSP service.
 
@@ -16,15 +17,9 @@ const request = createOdspCreateContainerRequestFromOptions({
 	driveId,
 	fileName: "notes.fluid",
 	specialFolder: "approot",
+	filePath: "Drafts/Project notes",
 });
 await detachedContainer.attach(request);
 ```
 
-With `OdspClient`, pass the alias to `attach` instead of `filePath`:
-
-```typescript
-const id = await container.attach({
-	specialFolder: "approot",
-	fileName: "notes.fluid",
-});
-```
+This option is available through the ODSP driver request helper; `OdspClient` is unchanged.

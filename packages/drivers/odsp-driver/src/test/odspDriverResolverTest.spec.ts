@@ -608,33 +608,37 @@ describe("Odsp Driver Resolver", () => {
 			assert.strictEqual(searchParams.has("path"), false, "path should be absent");
 		});
 
-		it("Should preserve a special-folder destination and the other create options", async () => {
-			const specialFolderRequest = createOdspCreateContainerRequestFromOptions({
-				siteUrl,
-				driveId,
-				specialFolder: "approot",
-				fileName,
-				createShareLinkType: {
-					scope: SharingLinkScope.organization,
-					role: SharingLinkRole.edit,
-				},
-				containerPackageInfo: { name: packageName },
+		for (const folderPath of [undefined, "", "Drafts/Run 5 #&%"]) {
+			it(`Should preserve a special-folder destination with path ${JSON.stringify(folderPath)} and the other create options`, async () => {
+				const specialFolderRequest = createOdspCreateContainerRequestFromOptions({
+					siteUrl,
+					driveId,
+					specialFolder: "approot",
+					filePath: folderPath,
+					fileName,
+					createShareLinkType: {
+						scope: SharingLinkScope.organization,
+						role: SharingLinkRole.edit,
+					},
+					containerPackageInfo: { name: packageName },
+				});
+				const pathQuery =
+					folderPath === undefined ? "" : `&path=${encodeURIComponent(folderPath)}`;
+				assert.strictEqual(
+					specialFolderRequest.url,
+					`${siteUrl}?driveId=${driveId}&specialFolder=approot${pathQuery}&containerPackageName=${packageName}&createLinkScope=organization&createLinkRole=edit`,
+				);
+				const resolvedUrl = await resolver.resolve(specialFolderRequest);
+				assert.strictEqual(resolvedUrl.fileName, fileName);
+				assert.strictEqual(resolvedUrl.driveId, driveId);
+				assert.strictEqual(resolvedUrl.siteUrl, siteUrl);
+				assert.strictEqual(resolvedUrl.itemId, "");
+				const params = new URLSearchParams(resolvedUrl.url.split("?")[1]);
+				assert.strictEqual(params.get("specialFolder"), "approot");
+				assert.strictEqual(params.get("path"), folderPath ?? null);
+				assert.strictEqual(params.has("parentFolderId"), false);
 			});
-			assert.strictEqual(
-				specialFolderRequest.url,
-				`${siteUrl}?driveId=${driveId}&specialFolder=approot` +
-					`&containerPackageName=${packageName}&createLinkScope=organization&createLinkRole=edit`,
-			);
-			const resolvedUrl = await resolver.resolve(specialFolderRequest);
-			assert.strictEqual(resolvedUrl.fileName, fileName);
-			assert.strictEqual(resolvedUrl.driveId, driveId);
-			assert.strictEqual(resolvedUrl.siteUrl, siteUrl);
-			assert.strictEqual(resolvedUrl.itemId, "");
-			assert.strictEqual(
-				new URLSearchParams(resolvedUrl.url.split("?")[1]).get("specialFolder"),
-				"approot",
-			);
-		});
+		}
 
 		it("Encodes the special-folder alias so that it can't add query params", async () => {
 			const specialFolder = "app&path=other";
@@ -655,12 +659,12 @@ describe("Odsp Driver Resolver", () => {
 			{
 				description: "both filePath and parentFolderId",
 				options: { siteUrl, driveId, fileName, filePath, parentFolderId },
-				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
+				message: "parentFolderId cannot be combined with filePath or specialFolder",
 			},
 			{
 				description: "filePath and an empty parentFolderId",
 				options: { siteUrl, driveId, fileName, filePath, parentFolderId: "" },
-				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
+				message: "parentFolderId cannot be combined with filePath or specialFolder",
 			},
 			{
 				description: "no folder selector",
@@ -678,14 +682,14 @@ describe("Odsp Driver Resolver", () => {
 				message: "specialFolder must not be empty",
 			},
 			{
-				description: "both specialFolder and an empty filePath",
-				options: { siteUrl, driveId, fileName, specialFolder: "approot", filePath: "" },
-				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
+				description: "an empty specialFolder with a filePath",
+				options: { siteUrl, driveId, fileName, specialFolder: "", filePath: "Drafts" },
+				message: "specialFolder must not be empty",
 			},
 			{
 				description: "both specialFolder and parentFolderId",
 				options: { siteUrl, driveId, fileName, specialFolder: "approot", parentFolderId },
-				message: "Only one of filePath, parentFolderId or specialFolder can be provided",
+				message: "parentFolderId cannot be combined with filePath or specialFolder",
 			},
 		];
 		for (const { description, options, message } of invalidOptions) {
@@ -725,8 +729,8 @@ describe("Odsp Driver Resolver", () => {
 			{ description: "an empty parent folder ID", query: "parentFolderId=" },
 			{ description: "an empty special-folder alias", query: "specialFolder=" },
 			{
-				description: "both a special folder and an empty path",
-				query: "specialFolder=approot&path=",
+				description: "an empty special-folder alias with a path",
+				query: "specialFolder=&path=Drafts",
 			},
 			{
 				description: "both a special folder and a parent folder ID",

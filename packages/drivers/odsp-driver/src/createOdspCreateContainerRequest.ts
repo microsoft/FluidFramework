@@ -82,7 +82,8 @@ export interface OdspCreateContainerRequestBaseOptions {
 /**
  * Options for creating a new file on OneDrive or SharePoint with {@link createOdspCreateContainerRequestFromOptions}.
  * @remarks
- * Exactly one of `filePath`, `parentFolderId` or `specialFolder` identifies the folder in which to create the file.
+ * Identify the destination by `filePath`, optionally relative to `specialFolder`, or by `parentFolderId`.
+ * A special folder without a path selects the special folder itself.
  * @input
  * @legacy
  * @beta
@@ -111,14 +112,18 @@ export type OdspCreateContainerRequestOptions = OdspCreateContainerRequestBaseOp
 		  }
 		| {
 				/**
-				 * Special-folder alias, such as `approot`, in which to create the file.
+				 * Special-folder alias, such as `approot`, to use instead of the drive root.
 				 * @remarks
-				 * Creates the file directly in the special folder, without a separate folder lookup.
+				 * `filePath` is relative to this folder, without a separate folder lookup.
 				 * Must not be empty.
 				 * Supported aliases and permissions depend on the drive and the ODSP service.
 				 */
 				readonly specialFolder: string;
-				readonly filePath?: undefined;
+				/**
+				 * Path of the folder in which to create the file, relative to `specialFolder`.
+				 * @remarks An omitted or empty path refers to the special folder itself.
+				 */
+				readonly filePath?: string | undefined;
 				readonly parentFolderId?: undefined;
 		  }
 	);
@@ -126,22 +131,22 @@ export type OdspCreateContainerRequestOptions = OdspCreateContainerRequestBaseOp
 /**
  * Creates the request object, with URL and headers, for creating a new file on OneDrive or SharePoint.
  * @remarks
- * `options` identifies the folder in which to create the file by its path (`filePath`),
- * its item ID (`parentFolderId`) or its special-folder alias (`specialFolder`).
+ * `options` identifies the folder in which to create the file by its path (`filePath`) or its item ID (`parentFolderId`).
+ * Set `specialFolder` to make the path relative to that special folder instead of the drive root.
+ * When `specialFolder` is provided, an omitted or empty `filePath` selects the special folder itself.
  * Prefer the item ID when the folder might be renamed or moved,
  * because a folder's item ID stays the same when that happens, but its path doesn't.
  * @param options - Specifies where to create the file and what to create along with it.
  * @returns The request to pass when attaching the container.
- * @throws An error whose `errorType` is `"usageError"` if `options` doesn't provide exactly one of
- * `filePath`, `parentFolderId` or `specialFolder`, or if `parentFolderId` or `specialFolder` is empty.
+ * @throws An error whose `errorType` is `"usageError"` if no destination is provided,
+ * if `parentFolderId` is combined with `filePath` or `specialFolder`, or if `parentFolderId` or `specialFolder` is empty.
  * @legacy
  * @beta
  */
 export function createOdspCreateContainerRequestFromOptions(
 	options: OdspCreateContainerRequestOptions,
 ): IRequest {
-	// The type requires exactly one of these, but callers aren't necessarily type-checked,
-	// so validate them as independent values.
+	// Callers aren't necessarily type-checked, so validate the destination options independently.
 	const {
 		filePath,
 		parentFolderId,
@@ -152,15 +157,13 @@ export function createOdspCreateContainerRequestFromOptions(
 		readonly specialFolder?: string;
 	} = options;
 	if (specialFolder !== undefined) {
-		if (filePath !== undefined || parentFolderId !== undefined) {
-			throw new UsageError(
-				"Only one of filePath, parentFolderId or specialFolder can be provided",
-			);
+		if (parentFolderId !== undefined) {
+			throw new UsageError("parentFolderId cannot be combined with filePath or specialFolder");
 		}
 		if (specialFolder === "") {
 			throw new UsageError("specialFolder must not be empty");
 		}
-		return buildCreateNewRequest(options, "specialFolder", specialFolder);
+		return buildCreateNewRequest(options, "specialFolder", specialFolder, filePath);
 	}
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
@@ -171,9 +174,7 @@ export function createOdspCreateContainerRequestFromOptions(
 		return buildCreateNewRequest(options, "path", filePath);
 	}
 	if (filePath !== undefined) {
-		throw new UsageError(
-			"Only one of filePath, parentFolderId or specialFolder can be provided",
-		);
+		throw new UsageError("parentFolderId cannot be combined with filePath or specialFolder");
 	}
 	if (parentFolderId === "") {
 		throw new UsageError("parentFolderId must not be empty");
@@ -183,6 +184,7 @@ export function createOdspCreateContainerRequestFromOptions(
 
 /**
  * Builds the request for creating a new file in the folder identified by the given query parameter.
+ * An optional path can select a subfolder beneath a special folder.
  */
 function buildCreateNewRequest(
 	{
@@ -194,10 +196,11 @@ function buildCreateNewRequest(
 	}: OdspCreateContainerRequestBaseOptions,
 	folderParamName: "path" | "parentFolderId" | "specialFolder",
 	folderParamValue: string,
+	filePath?: string,
 ): IRequest {
 	const shareLinkRequestParams = buildOdspShareLinkReqParams(createShareLinkType);
 	return {
-		url: `${siteUrl}?driveId=${encodeURIComponent(driveId)}&${folderParamName}=${encodeURIComponent(folderParamValue)}${containerPackageInfo ? `&containerPackageName=${getContainerPackageName(containerPackageInfo)}` : ""}${shareLinkRequestParams ? `&${shareLinkRequestParams}` : ""}`,
+		url: `${siteUrl}?driveId=${encodeURIComponent(driveId)}&${folderParamName}=${encodeURIComponent(folderParamValue)}${filePath === undefined ? "" : `&path=${encodeURIComponent(filePath)}`}${containerPackageInfo ? `&containerPackageName=${getContainerPackageName(containerPackageInfo)}` : ""}${shareLinkRequestParams ? `&${shareLinkRequestParams}` : ""}`,
 		headers: {
 			[DriverHeader.createNew]: {
 				fileName,

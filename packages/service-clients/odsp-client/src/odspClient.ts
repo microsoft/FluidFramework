@@ -29,16 +29,13 @@ import {
 import {
 	OdspDocumentServiceFactory,
 	OdspDriverUrlResolver,
-	createOdspCreateContainerRequestFromOptions,
+	createOdspCreateContainerRequest,
 	createOdspUrl,
 	isOdspResolvedUrl,
 } from "@fluidframework/odsp-driver/internal";
 import type { OdspResourceTokenFetchOptions } from "@fluidframework/odsp-driver-definitions/internal";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions";
-import {
-	UsageError,
-	wrapConfigProviderWithDefaults,
-} from "@fluidframework/telemetry-utils/internal";
+import { wrapConfigProviderWithDefaults } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
 import type {
@@ -277,17 +274,12 @@ export class OdspClient {
 		const attach = async (
 			odspProps?: ContainerAttachProps<OdspContainerAttachProps>,
 		): Promise<string> => {
-			const filePath = odspProps?.filePath;
-			const specialFolder = odspProps?.specialFolder;
-			if (filePath !== undefined && specialFolder !== undefined) {
-				throw new UsageError("Only one of filePath or specialFolder can be provided");
-			}
-			const createNewRequest: IRequest = createOdspCreateContainerRequestFromOptions({
-				siteUrl: connection.siteUrl,
-				driveId: connection.driveId,
-				fileName: odspProps?.fileName ?? uuid(),
-				...(specialFolder === undefined ? { filePath: filePath ?? "" } : { specialFolder }),
-			});
+			const createNewRequest: IRequest = createOdspCreateContainerRequest(
+				connection.siteUrl,
+				connection.driveId,
+				odspProps?.filePath ?? "",
+				odspProps?.fileName ?? uuid(),
+			);
 			if (container.attachState !== AttachState.Detached) {
 				throw new Error("Cannot attach container. Container is not in detached state");
 			}

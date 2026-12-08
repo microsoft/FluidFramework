@@ -41,10 +41,12 @@ describeCompat("ODSP special folder creation", "NoCompat", (getTestObjectProvide
 	let driver: OdspTestDriver;
 	let location: IOdspResolvedUrl;
 	let createdFile: IOdspResolvedUrl | undefined;
+	let createdFolderId: string | undefined;
 	let containers: IContainer[] = [];
 
 	beforeEach(async function () {
 		createdFile = undefined;
+		createdFolderId = undefined;
 		containers = [];
 		provider = getTestObjectProvider();
 		if (provider.driver.type !== "odsp") {
@@ -61,7 +63,8 @@ describeCompat("ODSP special folder creation", "NoCompat", (getTestObjectProvide
 
 	async function requestItem(
 		itemPath: string,
-		method: "GET" | "DELETE" = "GET",
+		method: "GET" | "POST" | "DELETE" = "GET",
+		body?: { name: string; folder: Record<string, never> },
 	): Promise<Response> {
 		const url = `${getApiRoot(new URL(location.siteUrl))}/drives/${encodeURIComponent(location.driveId)}/${itemPath}`;
 		const token = await driver.getStorageTokenForResource({
@@ -73,7 +76,11 @@ describeCompat("ODSP special folder creation", "NoCompat", (getTestObjectProvide
 		});
 		const response = await fetch(url, {
 			method,
-			headers: getHeadersWithAuth(`Bearer ${token}`),
+			headers: {
+				...getHeadersWithAuth(`Bearer ${token}`),
+				...(body === undefined ? {} : { "Content-Type": "application/json" }),
+			},
+			body: body === undefined ? undefined : JSON.stringify(body),
 			signal: AbortSignal.timeout(20000),
 		});
 		assert(
@@ -92,75 +99,107 @@ describeCompat("ODSP special folder creation", "NoCompat", (getTestObjectProvide
 		for (const container of containers) {
 			container.close();
 		}
-		if (createdFile !== undefined) {
+		if (createdFolderId !== undefined) {
+			await requestItem(`items/${encodeURIComponent(createdFolderId)}`, "DELETE");
+		} else if (createdFile !== undefined) {
 			await requestItem(`items/${encodeURIComponent(createdFile.itemId)}`, "DELETE");
 		}
 	});
 
 	for (const withDetachedBlob of [false, true]) {
-		it(`creates, reloads and collaborates in approot (detached blob: ${withDetachedBlob})`, async function () {
-			this.timeout(60000);
-			const container = await provider
-				.makeTestLoader(testContainerConfig)
-				.createDetachedContainer(provider.defaultCodeDetails);
-			containers.push(container);
-			const dataObject = (await container.getEntryPoint()) as ITestFluidObject;
-			dataObject.root.set("value", "before attach");
-			const blobContents = "Blob uploaded before special-folder attachment";
-			if (withDetachedBlob) {
-				const handle = await dataObject.runtime.uploadBlob(
-					stringToBuffer(blobContents, "utf-8"),
+		for (const inSubfolder of [false, true]) {
+			it(`creates, reloads and collaborates relative to approot (subfolder: ${inSubfolder}, detached blob: ${withDetachedBlob})`, async function () {
+				this.timeout(60000);
+				let filePath: string | undefined;
+				if (inSubfolder) {
+					const folderName = `special folder ${provider.documentId} #&`;
+					const parentResponse = await requestItem("special/approot/children", "POST", {
+						name: folderName,
+						folder: {},
+					});
+					const parentFolder = (await parentResponse.json()) as DriveItem;
+					assert(typeof parentFolder.id === "string" && parentFolder.id.length > 0);
+					createdFolderId = parentFolder.id;
+					const childName = "drafts #&";
+					const childResponse = await requestItem(
+						`items/${encodeURIComponent(parentFolder.id)}/children`,
+						"POST",
+						{ name: childName, folder: {} },
+					);
+					const child = (await childResponse.json()) as DriveItem;
+					assert(typeof child.id === "string" && child.id.length > 0);
+					filePath = `${folderName}/${childName}`;
+				}
+
+				const container = await provider
+					.makeTestLoader(testContainerConfig)
+					.createDetachedContainer(provider.defaultCodeDetails);
+				containers.push(container);
+				const dataObject = (await container.getEntryPoint()) as ITestFluidObject;
+				dataObject.root.set("value", "before attach");
+				const blobContents = "Blob uploaded before special-folder attachment";
+				if (withDetachedBlob) {
+					const handle = await dataObject.runtime.uploadBlob(
+						stringToBuffer(blobContents, "utf-8"),
+					);
+					dataObject.root.set("blob", handle);
+				}
+
+				const fileName = `special folder ${provider.documentId} #&.tstFluid`;
+				await container.attach(
+					createOdspCreateContainerRequestFromOptions({
+						siteUrl: location.siteUrl,
+						driveId: location.driveId,
+						specialFolder: "approot",
+						filePath,
+						fileName,
+					}),
 				);
-				dataObject.root.set("blob", handle);
-			}
+				assert(
+					container.resolvedUrl !== undefined && isOdspResolvedUrl(container.resolvedUrl),
+				);
+				createdFile = container.resolvedUrl;
+				assert.notStrictEqual(createdFile.itemId, "");
 
-			const fileName = `special folder ${provider.documentId} #&.tstFluid`;
-			await container.attach(
-				createOdspCreateContainerRequestFromOptions({
-					siteUrl: location.siteUrl,
-					driveId: location.driveId,
-					specialFolder: "approot",
-					fileName,
-				}),
-			);
-			assert(container.resolvedUrl !== undefined && isOdspResolvedUrl(container.resolvedUrl));
-			createdFile = container.resolvedUrl;
-			assert.notStrictEqual(createdFile.itemId, "");
+				// The root case performs no special-folder lookup before attachment.
+				const folderItemPath =
+					filePath === undefined
+						? "special/approot"
+						: `special/approot:/${filePath.split("/").map(encodeURIComponent).join("/")}`;
+				const [folderResponse, fileResponse] = await Promise.all([
+					requestItem(folderItemPath),
+					requestItem(`items/${encodeURIComponent(createdFile.itemId)}`),
+				]);
+				const folder = (await folderResponse.json()) as DriveItem;
+				const file = (await fileResponse.json()) as DriveItem;
+				assert(typeof folder.id === "string" && folder.id.length > 0);
+				assert.strictEqual(file.parentReference?.id, folder.id);
+				assert.strictEqual(file.name, fileName);
 
-			// Resolve the alias only after attachment, so the create operation must select the folder.
-			const [folderResponse, fileResponse] = await Promise.all([
-				requestItem("special/approot"),
-				requestItem(`items/${encodeURIComponent(createdFile.itemId)}`),
-			]);
-			const folder = (await folderResponse.json()) as DriveItem;
-			const file = (await fileResponse.json()) as DriveItem;
-			assert(typeof folder.id === "string" && folder.id.length > 0);
-			assert.strictEqual(file.parentReference?.id, folder.id);
-			assert.strictEqual(file.name, fileName);
+				const loadedContainer = await provider
+					.makeTestLoader({
+						...testContainerConfig,
+						loaderProps: {
+							documentServiceFactory: driver.createDocumentServiceFactory(),
+						},
+					})
+					.resolve({ url: driver.getUrlFromItemId(createdFile.itemId) });
+				containers.push(loadedContainer);
+				const loadedObject = (await loadedContainer.getEntryPoint()) as ITestFluidObject;
+				assert.strictEqual(loadedObject.root.get("value"), "before attach");
+				if (withDetachedBlob) {
+					const handle = loadedObject.root.get<IFluidHandle<ArrayBufferLike>>("blob");
+					assert(handle !== undefined);
+					assert.strictEqual(bufferToString(await handle.get(), "utf-8"), blobContents);
+				}
 
-			const loadedContainer = await provider
-				.makeTestLoader({
-					...testContainerConfig,
-					loaderProps: {
-						documentServiceFactory: driver.createDocumentServiceFactory(),
-					},
-				})
-				.resolve({ url: driver.getUrlFromItemId(createdFile.itemId) });
-			containers.push(loadedContainer);
-			const loadedObject = (await loadedContainer.getEntryPoint()) as ITestFluidObject;
-			assert.strictEqual(loadedObject.root.get("value"), "before attach");
-			if (withDetachedBlob) {
-				const handle = loadedObject.root.get<IFluidHandle<ArrayBufferLike>>("blob");
-				assert(handle !== undefined);
-				assert.strictEqual(bufferToString(await handle.get(), "utf-8"), blobContents);
-			}
-
-			dataObject.root.set("value", "after attach");
-			await provider.ensureSynchronized();
-			assert.strictEqual(loadedObject.root.get("value"), "after attach");
-			loadedObject.root.set("reply", "from the second client");
-			await provider.ensureSynchronized();
-			assert.strictEqual(dataObject.root.get("reply"), "from the second client");
-		});
+				dataObject.root.set("value", "after attach");
+				await provider.ensureSynchronized();
+				assert.strictEqual(loadedObject.root.get("value"), "after attach");
+				loadedObject.root.set("reply", "from the second client");
+				await provider.ensureSynchronized();
+				assert.strictEqual(dataObject.root.get("reply"), "from the second client");
+			});
+		}
 	}
 });

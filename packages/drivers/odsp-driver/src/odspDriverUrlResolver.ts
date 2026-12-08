@@ -117,10 +117,9 @@ export class OdspDriverUrlResolver implements IUrlResolver {
 			const specialFolder = tryGetNewFileSpecialFolder(searchParams);
 			const packageName = searchParams.get("containerPackageName");
 			const hasValidFolder =
-				[filePath, parentFolderId, specialFolder].filter((value) => value !== undefined)
-					.length === 1 &&
-				parentFolderId !== "" &&
-				specialFolder !== "";
+				parentFolderId === undefined
+					? (filePath !== undefined || specialFolder !== undefined) && specialFolder !== ""
+					: parentFolderId !== "" && filePath === undefined && specialFolder === undefined;
 			if (!(fileName && siteURL && driveID && hasValidFolder)) {
 				throw new NonRetryableError(
 					"Proper new file params should be there",

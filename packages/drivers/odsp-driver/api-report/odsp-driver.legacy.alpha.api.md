@@ -195,7 +195,7 @@ export type OdspCreateContainerRequestOptions = OdspCreateContainerRequestBaseOp
     readonly specialFolder?: undefined;
 } | {
     readonly specialFolder: string;
-    readonly filePath?: undefined;
+    readonly filePath?: string | undefined;
     readonly parentFolderId?: undefined;
 });
 

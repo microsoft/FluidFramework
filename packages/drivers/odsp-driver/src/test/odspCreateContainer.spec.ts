@@ -212,6 +212,34 @@ describe("Odsp Create Container Test", () => {
 				isWithParentFolderId: false,
 				isWithSpecialFolder: true,
 			},
+			{
+				folder: "the special folder with an empty path",
+				createRequest: (): IRequest =>
+					createOdspCreateContainerRequestFromOptions({
+						siteUrl,
+						driveId,
+						specialFolder: "approot",
+						filePath: "",
+						fileName,
+					}),
+				fileItemPath: `special/approot:/${fileName}`,
+				isWithParentFolderId: false,
+				isWithSpecialFolder: true,
+			},
+			{
+				folder: "a nested folder relative to the special folder",
+				createRequest: (): IRequest =>
+					createOdspCreateContainerRequestFromOptions({
+						siteUrl,
+						driveId,
+						specialFolder: "approot",
+						filePath: "Drafts/Run 5 #&%",
+						fileName,
+					}),
+				fileItemPath: `special/approot:%2FDrafts%2FRun%205%20%23%26%25/${fileName}`,
+				isWithParentFolderId: false,
+				isWithSpecialFolder: true,
+			},
 		];
 		for (const {
 			folder,
@@ -264,8 +292,7 @@ describe("Odsp Create Container Test", () => {
 			{
 				folder: "both a file path and a parent folder ID",
 				query: "&path=path&parentFolderId=id",
-				message:
-					"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
+				message: "A parent folder ID cannot be combined with a file path or special folder",
 			},
 			{
 				folder: "an empty parent folder ID",
@@ -278,16 +305,14 @@ describe("Odsp Create Container Test", () => {
 				message: "The special folder for a new file must not be empty",
 			},
 			{
-				folder: "both a special folder and an empty path",
-				query: "&specialFolder=approot&path=",
-				message:
-					"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
+				folder: "an empty special-folder alias with a path",
+				query: "&specialFolder=&path=Drafts",
+				message: "The special folder for a new file must not be empty",
 			},
 			{
 				folder: "both a special folder and a parent folder ID",
 				query: "&specialFolder=approot&parentFolderId=id",
-				message:
-					"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
+				message: "A parent folder ID cannot be combined with a file path or special folder",
 			},
 		];
 		for (const { folder, query, message } of testCases) {

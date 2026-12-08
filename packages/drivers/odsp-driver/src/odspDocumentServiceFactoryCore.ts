@@ -462,23 +462,23 @@ export class OdspDocumentServiceFactoryCore
 
 /**
  * Gets the location of the folder in which to create a new file from the query parameters of a create-new request URL.
- * @throws An `Error` if the parameters don't identify exactly one folder by its path,
- * a non-empty item ID, or a non-empty special-folder alias.
+ * @throws An `Error` if the parameters don't identify a destination, contain an empty item ID or special-folder alias,
+ * or combine a parent folder ID with a path or special folder.
  */
 function getNewFileLocation(searchParams: URLSearchParams): NewFileLocation {
 	const filePath = tryGetNewFilePath(searchParams);
 	const parentFolderId = tryGetNewFileParentFolderId(searchParams);
 	const specialFolder = tryGetNewFileSpecialFolder(searchParams);
 	if (specialFolder !== undefined) {
-		if (filePath !== undefined || parentFolderId !== undefined) {
+		if (parentFolderId !== undefined) {
 			throw new Error(
-				"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
+				"A parent folder ID cannot be combined with a file path or special folder",
 			);
 		}
 		if (specialFolder === "") {
 			throw new Error("The special folder for a new file must not be empty");
 		}
-		return { specialFolder };
+		return { specialFolder, filePath };
 	}
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
@@ -490,7 +490,7 @@ function getNewFileLocation(searchParams: URLSearchParams): NewFileLocation {
 	}
 	if (filePath !== undefined) {
 		throw new Error(
-			"Only one of a file path, a parent folder ID or a special folder can be provided to create a new file",
+			"A parent folder ID cannot be combined with a file path or special folder",
 		);
 	}
 	if (parentFolderId === "") {

@@ -777,19 +777,29 @@ describe("Create New Utils Tests", () => {
 		});
 
 		for (const withSummary of [true, false]) {
-			it(`Should create a file directly in a special folder (withSummary: ${withSummary})`, async () => {
-				const filename = "file name #&.fluid";
-				const itemPath = `${driveUrl}/special/approot:/${encodeURIComponent(filename)}`;
-				assert.strictEqual(
-					await createFileAndGetUrl(
-						{ type: "New", driveId, siteUrl, specialFolder: "approot", filename },
-						withSummary ? createSummary() : undefined,
-					),
-					withSummary
-						? `${itemPath}:/opStream/snapshots/snapshot`
-						: `${itemPath}.tmp:/content?@name.conflictBehavior=rename&select=id,name,parentReference`,
-				);
-			});
+			for (const folderPath of [undefined, "", "Drafts/Run 5 #&%", "/Drafts/Run 5 #&%"]) {
+				it(`Should create a file relative to a special folder (path: ${JSON.stringify(folderPath)}, withSummary: ${withSummary})`, async () => {
+					const filename = "file name #&.fluid";
+					const encodedPath = folderPath ? "%2FDrafts%2FRun%205%20%23%26%25" : "";
+					const itemPath = `${driveUrl}/special/approot:${encodedPath}/${encodeURIComponent(filename)}`;
+					assert.strictEqual(
+						await createFileAndGetUrl(
+							{
+								type: "New",
+								driveId,
+								siteUrl,
+								specialFolder: "approot",
+								filePath: folderPath,
+								filename,
+							},
+							withSummary ? createSummary() : undefined,
+						),
+						withSummary
+							? `${itemPath}:/opStream/snapshots/snapshot`
+							: `${itemPath}.tmp:/content?@name.conflictBehavior=rename&select=id,name,parentReference`,
+					);
+				});
+			}
 		}
 
 		it("Should encode a special-folder alias as a single path segment", async () => {

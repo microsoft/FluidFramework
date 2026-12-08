@@ -335,7 +335,7 @@ interface INewFileInfoBase extends IFileInfoBase {
 
 /**
  * Location of the folder in which to create a new file:
- * its path relative to the drive root, its item ID, or its special-folder alias.
+ * its path relative to the drive root or a special folder, or its item ID.
  */
 export type NewFileLocation =
 	| {
@@ -350,7 +350,7 @@ export type NewFileLocation =
 	  }
 	| {
 			specialFolder: string;
-			filePath?: undefined;
+			filePath?: string | undefined;
 			parentFolderId?: undefined;
 	  };
 
@@ -359,7 +359,7 @@ export type INewFileInfo = INewFileInfoBase & NewFileLocation;
 /**
  * Reads the path of the folder in which to create a new file from the query parameters of a create-new request URL.
  * @returns The path, or `undefined` if the parameters don't include one.
- * An empty path refers to the root of the drive.
+ * An empty path refers to the special folder if one is selected, or otherwise the drive root.
  */
 export function tryGetNewFilePath(searchParams: URLSearchParams): string | undefined {
 	return searchParams.get("path") ?? undefined;
