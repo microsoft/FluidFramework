@@ -60,9 +60,20 @@ export interface ReadOnlyDetachedFieldIndex {
 	getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation;
 
 	/**
-	 * Enumerates compact records without expanding runs into individual nodes.
-	 * Enumeration order is unspecified.
-	 * Do not retain forest locations or continue this enumeration across index mutations.
+	 * Enumerates the detached nodes tracked by this index as range records.
+	 *
+	 * @returns Records that cover every tracked node exactly once, in unspecified order.
+	 *
+	 * @remarks
+	 * Each record maps consecutive detached node IDs to consecutive node indices within one forest field.
+	 * All nodes in a record have the same latest relevant revision.
+	 * A record need not cover the entire field.
+	 *
+	 * Enumeration is lazy. Do not mutate the index during enumeration.
+	 * To access nodes after mutations that can change their locations, retain their detached node IDs
+	 * and resolve their locations again with {@link ReadOnlyDetachedFieldIndex.getLocation}.
+	 *
+	 * Use {@link expandDetachedFieldRanges} to enumerate individual nodes.
 	 */
 	ranges(): Iterable<DetachedFieldIndexRecord>;
 }
