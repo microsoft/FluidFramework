@@ -7,9 +7,67 @@ parameters:
 # The node version required. The version must already be installed in the image.
 - name: version
   type: string
-  default: '22.22.2'
+  default: '22.23.4'
 
 steps:
+# Temporary image-validation diagnostics. Remove before opening the PR.
+- task: Bash@3
+  displayName: 'TEMP: Validate agent image before Node selection'
+  inputs:
+    targetType: 'inline'
+    workingDirectory: $(Pipeline.Workspace)
+    script: |
+      set -euo pipefail
+
+      echo "##[group]Agent identity"
+      echo "Agent: ${AGENT_NAME} (${AGENT_ID})"
+      echo "Machine: ${AGENT_MACHINENAME}"
+      echo "Build: ${BUILD_BUILDID}; source: ${BUILD_SOURCEVERSION}"
+      echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+      echo "Confirm the custom image name/version in Initialize job -> 1ES Hosted Pool."
+      case "$AGENT_NAME" in
+        'Large-tests-eastus2 '*) ;;
+        *) echo "##vso[task.logissue type=error]Image validation must run on Large-tests-eastus2."; exit 1 ;;
+      esac
+      echo "##[endgroup]"
+
+      echo "##[group]Preinstalled Node.js"
+      command -v node
+      node --version
+      n ls
+      cached_node=$(sudo n which '${{ parameters.version }}')
+      test -x "$cached_node"
+      echo "Cached executable: $cached_node"
+      if [[ $("$cached_node" --version) != 'v${{ parameters.version }}' ]]; then
+        echo "##vso[task.logissue type=error]The requested Node.js version is not preinstalled correctly."
+        exit 1
+      fi
+      for root in "${N_PREFIX:-/usr/local}/n/versions/node" "${AGENT_TOOLSDIRECTORY}/node" "${AGENT_HOMEDIRECTORY}/externals"; do
+        if [[ -d "$root" ]]; then
+          while IFS= read -r -d '' binary; do
+            printf '%s: ' "$binary"
+            "$binary" --version || echo "Could not execute this inherited Node.js binary."
+          done < <(find "$root" -path '*/bin/node' \( -type f -o -type l \) -print0)
+        fi
+      done
+      echo "##[endgroup]"
+
+      echo "##[group]Docker cache before the build (no pulls)"
+      images=$(docker image ls --all --digests --no-trunc --format '{{.Repository}}:{{.Tag}} {{.Digest}} {{.ID}}')
+      printf '%s\n' "$images"
+      if printf '%s\n' "$images" | grep -Ei 'gitssh|(^|/)alpine:(3[.]12|3[.]16|3[.]23[.]4)([[:space:]]|$)|(^|/)node:22[.]22[.]2-bookworm-slim([[:space:]]|$)|c75ac27b49326926b803b9ed43bf088bc220d22556de1bc5f72d742c91398f69|452e7292acee0ee16c332324d7de05fa2c99f9994ecc9f0779c602916a672ae4|5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11'; then
+        echo "##vso[task.logissue type=error]Found a retired gitssh/Alpine image or the old Node.js 22 image in the agent cache."
+        exit 1
+      fi
+      docker image inspect 'node:${{ parameters.version }}-bookworm-slim' --format '{{json .RepoDigests}}'
+      docker_version=$(docker run --rm --pull=never --network=none --entrypoint node 'node:${{ parameters.version }}-bookworm-slim' --version)
+      echo "Cached Node.js container runtime: $docker_version"
+      if [[ "$docker_version" != 'v${{ parameters.version }}' ]]; then
+        echo "##vso[task.logissue type=error]The cached Node.js container has the wrong runtime version."
+        exit 1
+      fi
+      echo "##[endgroup]"
+
 - task: Bash@3
   displayName: Set node version
   inputs:
@@ -21,7 +79,7 @@ steps:
       # Output installed node versions
       n ls
       # Use the specified node version
-      sudo n ${{ parameters.version }}
+      sudo n --offline ${{ parameters.version }}
       # Output the node version
       version=$(node --version)
       if [ $version != v${{ parameters.version }} ];
@@ -31,3 +89,6 @@ steps:
       else
         echo "Using node ${version}"
       fi
+      # Temporary runtime details. Remove with the image-validation diagnostics.
+      command -v node
+      node -p 'JSON.stringify({ version: process.version, execPath: process.execPath, versions: process.versions }, null, 2)'
