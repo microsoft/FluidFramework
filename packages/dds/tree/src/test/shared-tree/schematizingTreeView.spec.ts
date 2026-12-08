@@ -13,7 +13,13 @@ import {
 import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha, asBeta } from "../../api.js";
-import { CommitKind, type RevertibleAlpha, type TransactionLabels } from "../../core/index.js";
+import {
+	CommitKind,
+	TreeStoredSchemaRepository,
+	type RevertibleAlpha,
+	type SchemaVersionMap,
+	type TransactionLabels,
+} from "../../core/index.js";
 import {
 	jsonableTreeFromFieldCursor,
 	MockNodeIdentifierManager,
@@ -53,6 +59,7 @@ import {
 	StagedSchemaUpgradePolicy,
 	computeSchemaHash,
 	identifySchemaWithHash,
+	identifySchema,
 	FieldKind,
 	isTreeNode,
 } from "../../simple-tree/index.js";
@@ -67,6 +74,7 @@ import {
 	fieldCursorFromInsertable,
 	getView,
 	jsonTreeFromCheckout,
+	SharedTreeTestFactory,
 	TestTreeProviderLite,
 	validateViewConsistency,
 	type TreeStoredContentStrict,
@@ -258,6 +266,306 @@ describe("SchematizingSimpleTreeView", () => {
 		});
 	});
 
+	describe("schema version composition", () => {
+		for (const requested of [1, 2, 3]) {
+			it(`requires another version increase to restore a version-ordered field kind: ${requested}`, () => {
+				// Both field kinds accept this string, so only version ordering should prevent restoring the old kind.
+				const value = "00000000-0000-4000-8000-000000000001";
+				const checkout = checkoutWithContent({
+					schema: toInitialSchema(schema.string, undefined, new Map([["schemaVersion", 1]])),
+					initialTree: fieldCursorFromInsertable(schema.string, value),
+				});
+				const currentConfig = new TreeViewConfigurationAlpha({
+					schema: schema.identifier,
+					schemaIdentity: identifySchema({ schemaVersion: 2 }),
+				});
+				const current = new SchematizingSimpleTreeView(
+					checkout,
+					currentConfig,
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(current.compatibility.canUpgrade, true);
+				current.upgradeSchema();
+				assert.equal(current.root, value);
+				const upgradedSchema = checkout.storedSchema.clone();
+				current.dispose();
+
+				let changes = 0;
+				const unsubscribe = checkout.events.on("changed", () => changes++);
+				const reopened = new SchematizingSimpleTreeView(
+					checkout,
+					currentConfig,
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(reopened.root, value);
+				reopened.upgradeSchema();
+				assert.equal(changes, 0);
+				reopened.dispose();
+
+				// Restoring the old field kind requires advancing past the version-2 upgrade.
+				const restored = new SchematizingSimpleTreeView(
+					checkout,
+					new TreeViewConfigurationAlpha({
+						schema: schema.string,
+						schemaIdentity: identifySchema({ schemaVersion: requested }),
+					}),
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(restored.compatibility.canUpgrade, requested > 2);
+				if (requested > 2) {
+					restored.upgradeSchema();
+					assert.equal(restored.root, value);
+					assert.equal(changes, 1);
+					assert.deepEqual(restored.schemaVersion.stored, new Map([["schemaVersion", 3]]));
+					restored.upgradeSchema();
+					assert.equal(changes, 1);
+					restored.dispose();
+				} else {
+					assert.throws(() => restored.upgradeSchema(), /cannot be upgraded/);
+					assert.equal(changes, 0);
+					assert.deepEqual(
+						checkout.storedSchema.rootFieldSchema,
+						upgradedSchema.rootFieldSchema,
+					);
+					assert.deepEqual(
+						checkout.storedSchema.schemaVersion,
+						new Map([["schemaVersion", 2]]),
+					);
+				}
+				unsubscribe();
+			});
+		}
+
+		it("synchronizes composed versions without submitting repeated rollback upgrades", () => {
+			// Exercise schema-version encoding over operations, not just local checkout state.
+			const provider = new TestTreeProviderLite(
+				2,
+				SharedTreeTestFactory.build(() => {}, undefined, {
+					allowPossiblyIncompatibleWriteVersionOverrides: true,
+					writeVersionOverrides: new Map([["Schema", "schemaVersion"]]),
+				}),
+			);
+			const [currentTree, rollbackTree] = provider.trees;
+			const current = currentTree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: schema.optional(schema.types([schema.number, schema.staged(schema.string)])),
+					schemaIdentity: identifySchema({ schemaVersion: { A: 2, B: 1 } }),
+				}),
+			);
+			current.initialize(1);
+			provider.synchronizeMessages();
+			// The rollback enables strings while lowering A, omitting B, and adding C.
+			// Its additive change must synchronize together with the retained and newly added versions.
+			const rollback = rollbackTree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: schema.optional([schema.number, schema.string]),
+					schemaIdentity: identifySchema({ schemaVersion: { A: 1, C: 0 } }),
+				}),
+			);
+			assert.equal(rollback.compatibility.canUpgrade, true);
+			rollback.upgradeSchema();
+			provider.synchronizeMessages();
+			const expected = new Map([
+				["A", 2],
+				["B", 1],
+				["C", 0],
+			]);
+			assert.deepEqual(asAlpha(current).schemaVersion.stored, expected);
+			assert.deepEqual(asAlpha(rollback).schemaVersion.stored, expected);
+			assert.equal(current.root, 1);
+			assert.equal(rollback.root, 1);
+			// Neither client should submit operations just to reconcile configured and retained versions.
+			const sequenceNumber = provider.sequenceNumber;
+			rollback.upgradeSchema();
+			current.upgradeSchema();
+			provider.synchronizeMessages();
+			assert.equal(provider.sequenceNumber, sequenceNumber);
+			current.root = "enabled by rollback upgrade";
+			provider.synchronizeMessages();
+			assert.equal(rollback.root, "enabled by rollback upgrade");
+			current.dispose();
+			rollback.dispose();
+		});
+
+		const versionCases: {
+			name: string;
+			stored: number | SchemaVersionMap | undefined;
+			requested: number | SchemaVersionMap | undefined;
+			expected: ReadonlyMap<string, number> | undefined;
+		}[] = [
+			{
+				name: "numeric rollback",
+				stored: 2,
+				requested: 1,
+				expected: new Map([["schemaVersion", 2]]),
+			},
+			{
+				name: "independent named version changes",
+				stored: { A: 2, B: 1 },
+				requested: { A: 1, B: 2 },
+				expected: new Map([
+					["A", 2],
+					["B", 2],
+				]),
+			},
+			{
+				name: "omitted identifier",
+				stored: { A: 2, B: 1 },
+				requested: { A: 2 },
+				expected: new Map([
+					["A", 2],
+					["B", 1],
+				]),
+			},
+			{
+				name: "reused version for distinct additive schemas",
+				stored: 1,
+				requested: 1,
+				expected: new Map([["schemaVersion", 1]]),
+			},
+			{
+				name: "numeric to named versions",
+				stored: 2,
+				requested: { feature: 0 },
+				expected: new Map([
+					["schemaVersion", 2],
+					["feature", 0],
+				]),
+			},
+			// Include absent and empty maps: composition must preserve their distinction.
+			{
+				name: "unversioned schemas",
+				stored: undefined,
+				requested: undefined,
+				expected: undefined,
+			},
+			{
+				name: "new empty version map",
+				stored: undefined,
+				requested: {},
+				expected: new Map(),
+			},
+			{
+				name: "omitted empty version map",
+				stored: {},
+				requested: undefined,
+				expected: new Map(),
+			},
+			{
+				name: "empty requested map",
+				stored: { A: 2 },
+				requested: {},
+				expected: new Map([["A", 2]]),
+			},
+			{
+				name: "omitted version map",
+				stored: { A: 2 },
+				requested: undefined,
+				expected: new Map([["A", 2]]),
+			},
+		];
+
+		for (const { name, stored, requested, expected } of versionCases) {
+			it(`composes additive upgrades after ${name}`, () => {
+				// Strings are already enabled. The rollback stages strings again but also makes the root optional.
+				// This real additive upgrade must keep the existing string and compose versions in every case.
+				const storedConfig = new TreeViewConfigurationAlpha({
+					schema: [schema.number, schema.string],
+					schemaIdentity: identifySchema({ schemaVersion: stored }),
+				});
+				const checkout = checkoutWithContent({
+					schema: toInitialSchema(storedConfig.schema, undefined, storedConfig.schemaVersion),
+					initialTree: fieldCursorFromInsertable(storedConfig.schema, "retained string"),
+				});
+				const rollbackConfig = new TreeViewConfigurationAlpha({
+					schema: schema.optional(schema.types([schema.number, schema.staged(schema.string)])),
+					schemaIdentity: identifySchema({ schemaVersion: requested }),
+				});
+				const view = new SchematizingSimpleTreeView(
+					checkout,
+					rollbackConfig,
+					new MockNodeIdentifierManager(),
+				);
+				let changes = 0;
+				const unsubscribe = checkout.events.on("changed", () => {
+					changes++;
+				});
+				assert.equal(view.compatibility.canUpgrade, true);
+				view.upgradeSchema();
+				assert.equal(changes, 1);
+				assert.equal(view.root, "retained string");
+				assert.deepEqual(view.schemaVersion.stored, expected);
+				assert.deepEqual(view.schemaVersion.view, rollbackConfig.schemaVersion);
+				view.upgradeSchema();
+				assert.equal(changes, 1);
+				view.dispose();
+
+				// A later additive upgrade can enable booleans without increasing versions or losing retained strings.
+				const next = new SchematizingSimpleTreeView(
+					checkout,
+					new TreeViewConfigurationAlpha({
+						schema: schema.optional(
+							schema.types([schema.number, schema.staged(schema.string), schema.boolean]),
+						),
+						schemaIdentity: rollbackConfig.schemaIdentity,
+					}),
+					new MockNodeIdentifierManager(),
+				);
+				assert.equal(next.compatibility.canUpgrade, true);
+				next.upgradeSchema();
+				assert.equal(next.root, "retained string");
+				assert.deepEqual(next.schemaVersion.stored, expected);
+				assert.equal(changes, 2);
+				next.upgradeSchema();
+				assert.equal(changes, 2);
+				next.root = true;
+				assert.equal(next.root, true);
+				unsubscribe();
+				next.dispose();
+
+				// Reusing the rollback configuration for a new document must not inherit another document's history.
+				// Only its configured versions and unstaged number type are initialized.
+				const fresh = getView(rollbackConfig);
+				fresh.initialize(1);
+				assert.deepEqual(fresh.schemaVersion.stored, rollbackConfig.schemaVersion);
+				assert.throws(() => {
+					fresh.root = "not enabled in new documents";
+				});
+				fresh.dispose();
+			});
+		}
+
+		for (const requested of [2, { schemaVersion: 1, feature: 0 }]) {
+			it(`applies version-only changes once: ${JSON.stringify(requested)}`, () => {
+				const checkout = checkoutWithContent({
+					schema: toInitialSchema(schema.number, undefined, new Map([["schemaVersion", 1]])),
+					initialTree: fieldCursorFromInsertable(schema.number, 5),
+				});
+				const viewConfig = new TreeViewConfigurationAlpha({
+					schema: schema.number,
+					schemaIdentity: identifySchema({ schemaVersion: requested }),
+				});
+				const view = new SchematizingSimpleTreeView(
+					checkout,
+					viewConfig,
+					new MockNodeIdentifierManager(),
+				);
+				let changes = 0;
+				const unsubscribe = checkout.events.on("changed", () => {
+					changes++;
+				});
+				view.upgradeSchema();
+				assert.deepEqual(view.schemaVersion.stored, viewConfig.schemaVersion);
+				assert.equal(view.root, 5);
+				assert.equal(changes, 1);
+				view.upgradeSchema();
+				assert.equal(changes, 1);
+				unsubscribe();
+				view.dispose();
+			});
+		}
+	});
+
 	describe("schema hash telemetry", () => {
 		it("logs the initialization hash without an expected hash", () => {
 			const logger = createMockLoggerExt();
@@ -422,9 +730,40 @@ describe("SchematizingSimpleTreeView", () => {
 	});
 
 	describe("initialize", () => {
+		it("does not offer initialization after reopening an empty optional root", () => {
+			const tree = createIndependentTreeAlpha();
+			const emptyConfig = new TreeViewConfiguration({ schema: schema.optional([]) });
+			const initial = tree.viewWith(emptyConfig);
+			initial.initialize(undefined);
+			initial.dispose();
+
+			// There are no nodes, but the optional root field is stored schema.
+			const reopened = tree.viewWith(emptyConfig);
+			assert.equal(reopened.compatibility.canView, true);
+			assert.equal(reopened.compatibility.canInitialize, false);
+			assert.equal(reopened.root, undefined);
+			reopened.dispose();
+		});
+
+		it("rejects replacing an initialized empty root through a different view schema", () => {
+			const tree = createIndependentTreeAlpha();
+			const initial = tree.viewWith(
+				new TreeViewConfiguration({ schema: schema.optional([]) }),
+			);
+			initial.initialize(undefined);
+			initial.dispose();
+
+			// The absence of node definitions does not permit a second view to replace the document.
+			const replacement = tree.viewWith(config);
+			assert.throws(
+				() => replacement.initialize(5),
+				validateUsageError(/initialized more than once/),
+			);
+		});
+
 		it("Initialize document", () => {
 			const emptyContent = {
-				schema: emptySchema,
+				schema: new TreeStoredSchemaRepository(),
 				initialTree: undefined,
 			};
 			const checkout = checkoutWithContent(emptyContent);
@@ -440,15 +779,53 @@ describe("SchematizingSimpleTreeView", () => {
 
 			view.initialize(5);
 			assert.equal(view.root, 5);
+		});
+
+		it("allows retry on the same view after initial content fails validation", () => {
+			const view = new TestTreeProviderLite().trees[0].viewWith(config);
+			assert.throws(
+				// @ts-expect-error -- A JavaScript caller can supply a string for a number root.
+				() => view.initialize("not a number"),
+				validateUsageError(/./),
+			);
+			assert.equal(view.compatibility.canInitialize, true);
+			view.initialize(5);
+			assert.equal(view.root, 5);
+			view.dispose();
+		});
+
+		it("keeps the existing content and view usable after a second initialization attempt", () => {
+			const view = new TestTreeProviderLite().trees[0].viewWith(config);
+			view.initialize(5);
 
 			assert.throws(
-				() => view.initialize(5),
+				() => view.initialize(10),
 				validateUsageError(/initialized more than once/),
 			);
+			assert.equal(view.root, 5);
+			view.root = 6;
+			assert.equal(view.root, 6);
+			view.dispose();
 		});
+
+		it("still breaks the checkout if an error escapes the initialization edit", () => {
+			const view = new TestTreeProviderLite().trees[0].viewWith(config);
+			const failure = new Error("initial root notification failed");
+
+			// rootChanged fires inside the schema edit, after validation has succeeded.
+			view.events.on("rootChanged", () => {
+				throw failure;
+			});
+			assert.throws(
+				() => view.initialize(5),
+				(error) => error === failure,
+			);
+			assert.throws(() => view.root, validateUsageError(/invalid state by another error/));
+		});
+
 		{
 			const emptyContent = {
-				schema: emptySchema,
+				schema: new TreeStoredSchemaRepository(),
 				initialTree: undefined,
 			};
 			class SimpleTestObject extends schema.object("TestObject", {
@@ -527,7 +904,9 @@ describe("SchematizingSimpleTreeView", () => {
 						validateUsageError(/Tree does not conform to schema./),
 					);
 
-					assert.throws(() => view.root, validateUsageError(/invalid state by another error/));
+					assert.equal(view.compatibility.canInitialize, true);
+					view.initialize({ content: 5 });
+					assert.equal(view.root.content, 5);
 				});
 
 				it(`Initialize invalid content: staged allowed type with enableSchemaValidation: ${enableSchemaValidation}, additionalAsserts: ${additionalAsserts}`, () => {
@@ -540,7 +919,7 @@ describe("SchematizingSimpleTreeView", () => {
 					) {}
 
 					const emptyContent = {
-						schema: emptySchema,
+						schema: new TreeStoredSchemaRepository(),
 						initialTree: undefined,
 					};
 					const checkout = checkoutWithContent(emptyContent);
@@ -982,6 +1361,40 @@ describe("SchematizingSimpleTreeView", () => {
 
 		// Schema for tree that must always be empty.
 		const emptyViewSchema = builder.optional([]);
+
+		it("upgrades a V1 tree for a V2 client even when both schemas allow the same content", () => {
+			// V1 declares Pending, but its required reason has no enabled type.
+			// A V1 tree can therefore store a number, but not a Pending node.
+			class PendingV1 extends schema.objectAlpha("Pending", {
+				reason: schema.required(schema.types([schema.staged(schema.string)])),
+			}) {}
+			const tree = createIndependentTreeAlpha();
+			const v1View = tree.viewWith(
+				new TreeViewConfiguration({ schema: [schema.number, PendingV1] }),
+			);
+			v1View.initialize(42);
+			v1View.dispose();
+
+			// V2 adds retryCount to the same Pending type without enabling strings for reason.
+			class PendingV2 extends schema.objectAlpha("Pending", {
+				reason: schema.required(schema.types([schema.staged(schema.string)])),
+				retryCount: schema.optional(schema.number),
+			}) {}
+
+			// A V2 client opens the existing V1 tree. Its view expects the stored schema to declare
+			// retryCount even though the tree contains only the number 42.
+			const v2View = tree.viewWith(
+				new TreeViewConfiguration({ schema: [schema.number, PendingV2] }),
+			);
+			assert.equal(v2View.compatibility.canView, false);
+			assert.equal(v2View.compatibility.canUpgrade, true);
+
+			// The upgrade must make the view usable without changing the stored value.
+			v2View.upgradeSchema();
+			assert.equal(v2View.compatibility.canView, true);
+			assert.equal(v2View.root, 42);
+			v2View.dispose();
+		});
 
 		it("compatible empty schema", () => {
 			const view = testDocumentIndependentView({

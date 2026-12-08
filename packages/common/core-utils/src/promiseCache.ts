@@ -41,24 +41,26 @@ export interface PromiseCacheOptions {
  * Not exported.
  */
 class GarbageCollector<TKey> {
-	private readonly gcTimeouts = new Map<TKey, ReturnType<typeof setTimeout>>();
+	readonly #gcTimeouts = new Map<TKey, ReturnType<typeof setTimeout>>();
+	readonly #expiry: PromiseCacheExpiry;
+	readonly #cleanup: (key: TKey) => void;
 
-	public constructor(
-		private readonly expiry: PromiseCacheExpiry,
-		private readonly cleanup: (key: TKey) => void,
-	) {}
+	public constructor(expiry: PromiseCacheExpiry, cleanup: (key: TKey) => void) {
+		this.#expiry = expiry;
+		this.#cleanup = cleanup;
+	}
 
 	/**
 	 * Schedule GC for the given key, as applicable
 	 */
 	public schedule(key: TKey): void {
-		if (this.expiry.policy !== "indefinite") {
-			this.gcTimeouts.set(
+		if (this.#expiry.policy !== "indefinite") {
+			this.#gcTimeouts.set(
 				key,
 				setTimeout(() => {
-					this.cleanup(key);
+					this.#cleanup(key);
 					this.cancel(key);
-				}, this.expiry.durationMs),
+				}, this.#expiry.durationMs),
 			);
 		}
 	}
@@ -67,10 +69,10 @@ class GarbageCollector<TKey> {
 	 * Cancel any pending GC for the given key
 	 */
 	public cancel(key: TKey): void {
-		const timeout = this.gcTimeouts.get(key);
+		const timeout = this.#gcTimeouts.get(key);
 		if (timeout !== undefined) {
 			clearTimeout(timeout);
-			this.gcTimeouts.delete(key);
+			this.#gcTimeouts.delete(key);
 		}
 	}
 
@@ -79,7 +81,7 @@ class GarbageCollector<TKey> {
 	 */
 	public update(key: TKey): void {
 		// Cancel/reschedule new GC if the policy is sliding
-		if (this.expiry.policy === "sliding") {
+		if (this.#expiry.policy === "sliding") {
 			this.cancel(key);
 			this.schedule(key);
 		}

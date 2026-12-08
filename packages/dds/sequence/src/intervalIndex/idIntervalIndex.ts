@@ -17,7 +17,7 @@ export interface IIdIntervalIndex
 	[Symbol.iterator](): Iterator<SequenceIntervalClass>;
 }
 class IdIntervalIndex implements IIdIntervalIndex, Iterable<SequenceIntervalClass> {
-	private readonly intervalIdMap = new Map<string, SequenceIntervalClass>();
+	readonly #intervalIdMap = new Map<string, SequenceIntervalClass>();
 
 	public add(interval: SequenceIntervalClass) {
 		const id = interval.getIntervalId();
@@ -25,21 +25,21 @@ class IdIntervalIndex implements IIdIntervalIndex, Iterable<SequenceIntervalClas
 			id !== undefined,
 			0x2c0 /* "ID must be created before adding interval to collection" */,
 		);
-		this.intervalIdMap.set(id, interval);
+		this.#intervalIdMap.set(id, interval);
 	}
 
 	public remove(interval: SequenceIntervalClass) {
 		const id = interval.getIntervalId();
 		assert(id !== undefined, 0x311 /* expected id to exist on interval */);
-		this.intervalIdMap.delete(id);
+		this.#intervalIdMap.delete(id);
 	}
 
 	public getIntervalById(id: string): SequenceIntervalClass | undefined {
-		return this.intervalIdMap.get(id);
+		return this.#intervalIdMap.get(id);
 	}
 
 	public [Symbol.iterator](): IterableIterator<SequenceIntervalClass> {
-		return this.intervalIdMap.values();
+		return this.#intervalIdMap.values();
 	}
 }
 

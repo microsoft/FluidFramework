@@ -21,6 +21,7 @@ import {
 import { SynchronousCursor } from "../treeCursorUtils.js";
 
 import { getFieldLength, locateNodeInChunks } from "./chunkEditing.js";
+import { getChunkSequence } from "./chunkSequence.js";
 
 /**
  * Field navigation within one {@link TreeChunk}, used by {@link ChunkTraversal}.
@@ -157,6 +158,16 @@ export interface ChunkNavigationHooks {
 	): ReturnType<typeof locateNodeInChunks>;
 	/** Creates a {@link ChunkLocalCursor} at the root field of the child prepared by {@link ChunkNavigationHooks.prepareChunk}. */
 	cursorForChunk(chunk: TreeChunk): ChunkLocalCursor;
+	/** Releases editing scopes when a chunk is exited or navigation is freed. */
+	releaseChunk?(cursor: ChunkLocalCursor): void;
+	/**
+	 * Repairs a restored field after its child scope closes; may change its chunk boundaries.
+	 * @remarks
+	 * Called after releasing the child and resuming the parent cursor.
+	 * Must preserve the field's nodes and their order, updating the existing chunk array in place.
+	 * Regrouping may invalidate saved chunk slots, but must not change node indices within the field.
+	 */
+	restoreField?(cursor: ChunkLocalCursor): void;
 }
 
 /**
@@ -184,9 +195,9 @@ export abstract class ChunkTraversal
 	 * Its root field and paths are relative to the active chunk, not the traversal's original root.
 	 * Inline ancestors remain in this adapter's state; separately stored ancestors are retained in {@link ChunkTraversal.parentStack}.
 	 */
-	private current: ChunkLocalCursor | undefined;
+	#current: ChunkLocalCursor | undefined;
 	/** Active adapter as a {@link ChunkInlineCursor}, if it supports node navigation. */
-	private currentInline: ChunkInlineCursor | undefined;
+	#currentInline: ChunkInlineCursor | undefined;
 
 	/**
 	 * Starts traversal at the root field exposed by a {@link ChunkLocalCursor}.
@@ -203,16 +214,19 @@ export abstract class ChunkTraversal
 
 	/** Active adapter, rejecting access after navigation state has been released. */
 	protected get local(): ChunkLocalCursor {
-		return this.current ?? fail("Cursor has been freed");
+		return this.#current ?? fail(0xdf6 /* Cursor has been freed */);
 	}
 	protected set local(cursor: ChunkLocalCursor) {
-		this.current = cursor;
-		this.currentInline = "enterNode" in cursor ? (cursor as ChunkInlineCursor) : undefined;
+		this.#current = cursor;
+		this.#currentInline = "enterNode" in cursor ? (cursor as ChunkInlineCursor) : undefined;
 	}
 
-	/** Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation. */
+	/**
+	 * Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation.
+	 * @privateRemarks Kept as a TypeScript `private` getter because using a native JavaScript `#inline` getter slowed formatted-text traversal.
+	 */
 	private get inline(): ChunkInlineCursor {
-		return this.currentInline ?? this.failInline();
+		return this.#currentInline ?? this.#failInline();
 	}
 
 	/**
@@ -227,18 +241,24 @@ export abstract class ChunkTraversal
 	}
 
 	/** Reports why the active adapter cannot provide {@link ChunkInlineCursor} navigation. */
-	private failInline(): never {
+	#failInline(): never {
 		// Keep invalid-state handling out of the frequently inlined accessor.
-		if (this.current === undefined) {
-			fail("Cursor has been freed");
+		if (this.#current === undefined) {
+			fail(0xdf7 /* Cursor has been freed */);
 		}
-		return fail("Expected an inline-node adapter");
+		return fail(0xdf8 /* Expected an inline-node adapter */);
 	}
 
 	/** Discards all adapters and boundary frames. */
 	protected clearTraversal(): void {
-		this.current = undefined;
-		this.currentInline = undefined;
+		if (this.navigationHooks !== undefined && this.#current !== undefined) {
+			while (this.parentStack.length > 0) {
+				this.restoreParent();
+			}
+			this.navigationHooks.releaseChunk?.(this.local);
+		}
+		this.#current = undefined;
+		this.#currentInline = undefined;
 		this.parentStack.length = 0;
 	}
 
@@ -256,7 +276,7 @@ export abstract class ChunkTraversal
 		const cursor = chunk.cursor();
 		// A wrapper chunk can forward cursor() to another chunk. Unwrap its fresh traversal instead of nesting it.
 		if (cursor instanceof ChunkCursor) {
-			assert(cursor.parentStack.length === 0, "Expected a fresh root-field cursor");
+			assert(cursor.parentStack.length === 0, 0xdf9 /* Expected a fresh root-field cursor */);
 			return cursor.local;
 		}
 		// Complete format-local cursors can also implement the local contract.
@@ -280,7 +300,10 @@ export abstract class ChunkTraversal
 	 * @param target - Traversal with no suspended frames in {@link ChunkTraversal.parentStack}.
 	 */
 	protected copyTo(target: ChunkTraversal): void {
-		assert(this.navigationHooks === undefined, "Editing navigation must not be forked");
+		assert(
+			this.navigationHooks === undefined,
+			0xdfa /* Editing navigation must not be forked */,
+		);
 		target.local = this.local.fork();
 		// Read navigation does not mutate the child arrays. Copy mutable frame positions and adapter state,
 		// but keep references to the same content arrays rather than copying the stored tree.
@@ -337,7 +360,7 @@ export abstract class ChunkTraversal
 	}
 
 	public firstNode(): boolean {
-		const inline = this.currentInline;
+		const inline = this.#currentInline;
 		if (!this.#localCursorExposesChunkFields && inline?.firstNode !== undefined) {
 			return inline.firstNode();
 		}
@@ -363,7 +386,7 @@ export abstract class ChunkTraversal
 
 	public enterNode(index: number): void {
 		if (this.#localCursorExposesChunkFields) {
-			this.enterNodeAt(index);
+			this.#enterNodeAt(index);
 		} else {
 			// Entirely inline storage already validates and navigates its own fields.
 			this.inline.enterNode(index);
@@ -377,13 +400,13 @@ export abstract class ChunkTraversal
 	 * @param reuse - Exited adapter that is no longer retained by a boundary frame and may be reset for a sibling.
 	 * @param reuseFrame - Popped {@link ChunkCursorFrame} for the same owning field, available for reuse at the first crossed boundary.
 	 */
-	private enterNodeAt(
+	#enterNodeAt(
 		index: number,
 		location?: ReturnType<typeof locateNodeInChunks>,
 		reuse?: ChunkLocalCursor,
 		reuseFrame?: ChunkCursorFrame,
 	): void {
-		assert(this.mode === CursorLocationType.Fields, "Expected a field");
+		assert(this.mode === CursorLocationType.Fields, 0xdfb /* Expected a field */);
 		let localIndex = index;
 		let selectedLocation = location;
 		let reusableFrame = reuseFrame;
@@ -427,13 +450,22 @@ export abstract class ChunkTraversal
 	 * Pops a frame and restores its suspended cursor and saved traversal state.
 	 * @remarks
 	 * Requires a nonempty {@link ChunkTraversal.parentStack}.
-	 * @returns The popped {@link ChunkCursorFrame}, identifying the chunk that was exited.
+	 * Releases the active child before resuming the parent and invoking {@link ChunkNavigationHooks.restoreField}.
+	 *
+	 * The hook may regroup the restored field's chunks.
+	 * The returned frame's {@link ChunkCursorFrame.chunkStartIndex} remains the exited chunk's original first-node index within the field,
+	 * but {@link ChunkCursorFrame.indexOfChunk} may no longer identify that chunk.
+	 * After regrouping, callers must resolve destinations by node index rather than reuse the saved chunk slot.
+	 *
+	 * @returns The popped frame, recording where the exited chunk was entered before any regrouping.
 	 */
 	protected restoreParent(): ChunkCursorFrame {
+		this.navigationHooks?.releaseChunk?.(this.local);
 		const frame = this.parentStack.pop() ?? oob();
 		this.local = frame.cursor;
 		this.offset = frame.savedOffset;
 		this.atRoot = frame.savedAtRoot;
+		this.navigationHooks?.restoreField?.(this.local);
 		return frame;
 	}
 
@@ -443,7 +475,7 @@ export abstract class ChunkTraversal
 			inline.exitNode();
 			return;
 		}
-		assert(inline.mode === CursorLocationType.Nodes, "Expected a node");
+		assert(inline.mode === CursorLocationType.Nodes, 0xdfc /* Expected a node */);
 		do {
 			this.restoreParent();
 		} while (this.local.atChunkRoot() && this.parentStack.length > 0);
@@ -456,7 +488,7 @@ export abstract class ChunkTraversal
 				return inline.nextNode();
 			}
 			// A failed forward step is exactly one past the chunk's last root node.
-			return inline.nextNode() || this.seekAcrossChunks(inline.rootLength, inline);
+			return inline.nextNode() || this.#seekAcrossChunks(inline.rootLength, inline);
 		}
 		return this.seekNodes(1);
 	}
@@ -472,15 +504,36 @@ export abstract class ChunkTraversal
 		}
 		// Only the exited adapter can be reused: ancestor adapters remain suspended in the stack.
 		inline.exitNode();
-		return this.seekAcrossChunks(index, inline);
+		return this.#seekAcrossChunks(index, inline);
 	}
 
 	/** Continues a seek after the active adapter has exited its root sequence. */
-	private seekAcrossChunks(localIndex: number, exited: ChunkInlineCursor): boolean {
+	#seekAcrossChunks(localIndex: number, exited: ChunkInlineCursor): boolean {
 		let index = localIndex;
 		while (this.parentStack.length > 0) {
 			const frame = this.restoreParent();
 			const fieldIndex = frame.chunkStartIndex + index;
+			// Long scans (anything over length 1 per `index` checks below) avoid O(#chunks) linear walk by using the chunk sequence index.
+			const owner =
+				index < -1 || index > exited.rootLength ? getChunkSequence(frame.chunks) : undefined;
+			// The chunk sequence also needs to be used when this cursor is being used for editing: restoring the parent may have rebalanced the field and invalidated `frame.indexOfChunk`
+			if (owner !== undefined || this.navigationHooks !== undefined) {
+				const length = owner?.length ?? this.local.getFieldLength();
+				if (fieldIndex >= 0 && fieldIndex < length) {
+					this.#enterNodeAt(
+						fieldIndex,
+						locateNodeInChunks(frame.chunks, fieldIndex),
+						exited,
+						frame,
+					);
+					return true;
+				}
+				index = fieldIndex;
+				if (!this.local.atChunkRoot()) {
+					break;
+				}
+				continue;
+			}
 			let slot = frame.indexOfChunk;
 			while (index < 0 && slot > 0) {
 				slot--;
@@ -490,7 +543,7 @@ export abstract class ChunkTraversal
 				const chunk = frame.chunks[slot] ?? oob();
 				const length = chunk.topLevelLength;
 				if (index < length) {
-					this.enterNodeAt(
+					this.#enterNodeAt(
 						fieldIndex,
 						{ chunk, indexOfChunk: slot, indexWithinChunk: index },
 						exited,
@@ -518,7 +571,7 @@ export abstract class ChunkTraversal
 	 * Repeated path or anchor creation could amortize this by caching a prefix, possibly reusing anchor paths.
 	 * Such a cache would need to be adjusted or invalidated when navigation moves above its saved depth.
 	 */
-	private pathPrefix(prefix?: PathRootPrefix): PathRootPrefix | undefined {
+	#pathPrefix(prefix?: PathRootPrefix): PathRootPrefix | undefined {
 		let result = prefix;
 		for (const frame of this.parentStack) {
 			const field = frame.cursor.getFieldPath(result);
@@ -534,11 +587,13 @@ export abstract class ChunkTraversal
 	}
 
 	public getPath(prefix?: PathRootPrefix): UpPath {
-		return this.inline.getPath(this.pathPrefix(prefix)) ?? fail("Expected a node path");
+		return (
+			this.inline.getPath(this.#pathPrefix(prefix)) ?? fail(0xdfd /* Expected a node path */)
+		);
 	}
 
 	public getFieldPath(prefix?: PathRootPrefix): FieldUpPath {
-		return this.local.getFieldPath(this.pathPrefix(prefix));
+		return this.local.getFieldPath(this.#pathPrefix(prefix));
 	}
 }
 
@@ -571,7 +626,7 @@ export class ChunkCursor extends ChunkTraversal implements ChunkedCursor {
 	 * @returns The exited chunk's starting node index in the restored field, not its physical chunk-array index.
 	 */
 	public restoreOwningField(): number {
-		assert(this.parentStack.length > 0, "Root chunk must support field edits");
+		assert(this.parentStack.length > 0, 0xdfe /* Root chunk must support field edits */);
 		return this.restoreParent().chunkStartIndex;
 	}
 

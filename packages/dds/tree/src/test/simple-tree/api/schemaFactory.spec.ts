@@ -6,16 +6,12 @@
 import { strict as assert } from "node:assert";
 
 import { oob, unreachableCase } from "@fluidframework/core-utils/internal";
+import type { ObjectSchemaOptions } from "@fluidframework/tree";
+import { SchemaFactory } from "@fluidframework/tree";
+import type { ObjectSchemaOptionsBeta } from "@fluidframework/tree/beta";
 import { MockHandle, validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { EmptyKey } from "../../../core/index.js";
-// eslint-disable-next-line import-x/no-internal-modules
-import type { ObjectSchemaOptionsBeta } from "../../../entrypoints/beta.js";
-import {
-	SchemaFactory,
-	type ObjectSchemaOptions,
-	// eslint-disable-next-line import-x/no-internal-modules
-} from "../../../entrypoints/public.js";
 import { TreeStatus } from "../../../feature-libraries/index.js";
 import type { SchematizingSimpleTreeView } from "../../../shared-tree/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
