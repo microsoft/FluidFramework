@@ -4,12 +4,13 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import type { RootContent } from "mdast";
+import { format } from "prettier";
 
 import { processDocument } from "../src/processing.js";
 import { createTransformRegistry } from "../src/transformRegistry.js";
@@ -124,6 +125,75 @@ test("include-code creates a code node", async () => {
 	]);
 });
 
+for (const parser of ["markdown", "mdx"] as const) {
+	test(`${parser} generated regions remain unchanged through Prettier and regeneration`, async (t) => {
+		const directory = await createTempDirectory();
+		t.after(async () => rm(directory, { recursive: true, force: true }));
+		const destinationPath = path.join(
+			directory,
+			parser === "mdx" ? "example.mdx" : "example.md",
+		);
+		const comment = (value: string): string =>
+			parser === "mdx" ? `{/* ${value} */}` : `<!-- ${value} -->`;
+		const code = [
+			"import {",
+			"\tStagedSchemaUpgradePolicy,",
+			"\tTreeViewConfigurationAlpha,",
+			'} from "@fluidframework/tree/alpha";',
+		].join("\n");
+		const includedMarkdown = "First paragraph.\n\n```js\nconst   included =  2\n```\n";
+		await writeFile(path.join(directory, "source.ts"), code);
+		await writeFile(path.join(directory, "source.md"), includedMarkdown);
+		await writeFile(path.join(directory, "empty.md"), "");
+		const options = { parser, printWidth: 120, useTabs: true };
+		const source = await format(
+			[
+				"# Example",
+				"",
+				"```js",
+				"const   before=1",
+				"```",
+				"",
+				comment(
+					'markdown-magic:begin {"transform":"include-code","path":"./source.ts","language":"typescript"}',
+				),
+				comment("markdown-magic:end"),
+				"",
+				"Between regions.",
+				"",
+				comment('markdown-magic:begin {"transform":"include","path":"./source.md"}'),
+				comment("markdown-magic:end"),
+				"",
+				comment('markdown-magic:begin {"transform":"include","path":"./empty.md"}'),
+				comment("markdown-magic:end"),
+				"",
+				"```js",
+				"const   after=3",
+				"```",
+				"",
+			].join("\n"),
+			options,
+		);
+		await writeFile(destinationPath, source);
+		const registry = createTransformRegistry();
+		assert.equal(await processDocument(destinationPath, registry), true);
+		const generated = await readFile(destinationPath, "utf8");
+		assert(generated.includes(code));
+		assert(generated.includes("const   included =  2"));
+		assert.equal(await format(generated, options), generated);
+		assert.equal(await processDocument(destinationPath, registry), false);
+
+		// Generated ranges must not prevent formatting the authored code after the last range.
+		const edited = generated.replace("const after = 3;", "const   after=4");
+		await writeFile(destinationPath, await format(edited, options));
+		const formatted = await readFile(destinationPath, "utf8");
+		assert(formatted.includes("const after = 4;"));
+		assert(formatted.includes(code));
+		assert.equal(await processDocument(destinationPath, registry), false);
+		assert.equal(await format(formatted, options), formatted);
+	});
+}
+
 test("include applies negative indexes from the end of the source", async () => {
 	const directory = await createTempDirectory();
 	const sourcePath = path.join(directory, "source.md");
@@ -174,13 +244,13 @@ test("include resolves reference links defined outside the selected range", asyn
 	const output = await readFile(destinationPath, "utf8");
 	assert.match(
 		output,
-		/markdown-magic:begin[^\n]*\*\/}\n{\/\* prettier-ignore-start \*\/}\n{\/\* NOTE:/,
+		/markdown-magic:begin[^\n]*\*\/}\n\n{\/\* prettier-ignore-start \*\/}\n\n{\/\* NOTE:/,
 	);
 	assert.match(output, /\[guide\]\(https:\/\/example\.com\/guide "Guide title"\)/);
 	assert.match(output, /!\[diagram\]\(https:\/\/example\.com\/diagram\.png\)/);
 	assert.doesNotMatch(output, /^\[guide\]:/m);
 	assert.doesNotMatch(output, /^\[diagram\]:/m);
-	assert.match(output, /{\/\* prettier-ignore-end \*\/}\n{\/\* markdown-magic:end \*\/}/);
+	assert.match(output, /{\/\* prettier-ignore-end \*\/}\n\n{\/\* markdown-magic:end \*\/}/);
 });
 
 test("include uses the first duplicate reference definition", async () => {
