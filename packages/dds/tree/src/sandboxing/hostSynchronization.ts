@@ -74,35 +74,35 @@ export class HostSynchronization {
 	/** The checkout for the Guest's authoring branch, advanced by Guest changes and acknowledged Host updates. */
 	public readonly localCheckout: CheckoutBase;
 	/** Host updates awaiting ordered acknowledgments, with the exact branch state sent for each update. */
-	private readonly pendingUpdates = new Map<HostUpdateId, PendingHostUpdate>();
+	readonly #pendingUpdates = new Map<HostUpdateId, PendingHostUpdate>();
 	/**
 	 * The baseline and retained commits used to initialize this session.
 	 */
 	public readonly guestInitialization: GuestBranchInitialization;
 	/** Host main revision included in the latest update acknowledged by the Guest. */
-	private guestMainRevision: RevisionTag;
+	#guestMainRevision: RevisionTag;
 	/** Host finalized-history boundary included in the latest update acknowledged by the Guest. */
-	private guestTrunkRevision: RevisionTag;
+	#guestTrunkRevision: RevisionTag;
 	/** The promise and resolver for acknowledgment of all pending Host updates. */
-	private updateInProgress?: PromiseWithResolvers;
+	#updateInProgress?: PromiseWithResolvers;
 	/** Host main-branch head included in the latest update sent to the Guest. */
-	private sentHead: GraphCommit<SharedTreeChange>;
+	#sentHead: GraphCommit<SharedTreeChange>;
 	/** Host finalized-history boundary included in the latest update sent to the Guest. */
-	private sentTrunkRevision: RevisionTag;
+	#sentTrunkRevision: RevisionTag;
 	/** The identifier to assign to the next Host update. */
-	private nextUpdateId = 0;
+	#nextUpdateId = 0;
 	/** The identifier expected on the next Guest change. */
-	private nextGuestChangeId = 0;
+	#nextGuestChangeId = 0;
 	/** The callback that unsubscribes from Host main-branch changes. */
-	private readonly offAfterChange: () => void;
+	readonly #offAfterChange: () => void;
 	/** The callback that unsubscribes from Host commit sequencing. */
-	private readonly offCommitSequenced: () => void;
+	readonly #offCommitSequenced: () => void;
 	/** Whether synchronization has stopped. Any work pending when it stopped was rejected. */
-	private stopped = false;
+	#stopped = false;
 	/** Whether the branches owned by this synchronization state have been disposed. */
-	private disposed = false;
+	#disposed = false;
 	/** Decodes untrusted Guest changes using Host protocol error semantics. */
-	private readonly guestChangeCodec: SerializedChangeCodec;
+	readonly #guestChangeCodec: SerializedChangeCodec;
 
 	public constructor(
 		/** The Host's main checkout to synchronize with the Guest. */
@@ -131,36 +131,36 @@ export class HostSynchronization {
 		private readonly getParentIdSpaceShardSyncToken: () => ParentShardSynchronizationToken,
 	) {
 		this.localCheckout = this.mainCheckout.fork();
-		this.guestChangeCodec = makeSerializedChangeCodec(
+		this.#guestChangeCodec = makeSerializedChangeCodec(
 			this.localCheckout.mainBranch.changeFamily,
 			sandboxFormatValidator,
 		);
 		const branch = this.mainCheckout.mainBranch;
-		this.sentHead = branch.getHead();
+		this.#sentHead = branch.getHead();
 		const trunkRevision = this.mainCheckout.getFinalizedCommit().revision;
 		const commits: GraphCommit<SharedTreeChange>[] = [];
 		const base = findAncestor(
-			[this.sentHead, commits],
+			[this.#sentHead, commits],
 			(commit) => commit.revision === trunkRevision,
 		);
 		assert(
 			base !== undefined,
 			0xd64 /* Host branch must contain its finalized-history boundary */,
 		);
-		this.sentTrunkRevision = trunkRevision;
-		this.guestMainRevision = this.sentHead.revision;
-		this.guestTrunkRevision = trunkRevision;
+		this.#sentTrunkRevision = trunkRevision;
+		this.#guestMainRevision = this.#sentHead.revision;
+		this.#guestTrunkRevision = trunkRevision;
 		this.guestInitialization = {
 			baseRevision: base.revision,
-			mainRevision: this.guestMainRevision,
-			trunkRevision: this.guestTrunkRevision,
+			mainRevision: this.#guestMainRevision,
+			trunkRevision: this.#guestTrunkRevision,
 			commits: commits.map((commit) => this.mainCheckout.serializeCommit(commit)),
 		};
-		this.offAfterChange = branch.events.on("afterChange", () => {
-			this.run(() => this.sendMainUpdate());
+		this.#offAfterChange = branch.events.on("afterChange", () => {
+			this.run(() => this.#sendMainUpdate());
 		});
-		this.offCommitSequenced = branch.events.on("commitSequenced", () => {
-			this.run(() => this.sendMainUpdate());
+		this.#offCommitSequenced = branch.events.on("commitSequenced", () => {
+			this.run(() => this.#sendMainUpdate());
 		});
 	}
 
@@ -168,36 +168,36 @@ export class HostSynchronization {
 	 * Applies a Guest change from the Host state on which the Guest authored it.
 	 */
 	public receiveChangeFromGuest(message: GuestChangeMessage): void {
-		if (message.changeId !== this.nextGuestChangeId) {
+		if (message.changeId !== this.#nextGuestChangeId) {
 			throw new SandboxProtocolError("Guest change identifier order mismatch.", {
 				telemetryProperties: {
 					receivedChangeId: {
 						value: message.changeId,
 						tag: TelemetryDataTag.SandboxGuestData,
 					},
-					expectedChangeId: this.nextGuestChangeId,
+					expectedChangeId: this.#nextGuestChangeId,
 				},
 			});
 		}
-		this.nextGuestChangeId++;
-		if (message.mainRevision !== this.guestMainRevision) {
+		this.#nextGuestChangeId++;
+		if (message.mainRevision !== this.#guestMainRevision) {
 			throw new SandboxProtocolError(
 				"Guest main revision does not match its acknowledged Host state.",
 			);
 		}
-		if (message.trunkRevision !== this.guestTrunkRevision) {
+		if (message.trunkRevision !== this.#guestTrunkRevision) {
 			throw new SandboxProtocolError(
 				"Guest trunk revision does not match its acknowledged Host state.",
 			);
 		}
 
-		this.log(
+		this.#log(
 			`Received Guest change ${message.changeId} based on main ${message.mainRevision}`,
 		);
 		this.synchronizeGuestIdSpaceShard(message.idSpaceShardToken);
 		this.localCheckout.applySerializedChange(
 			message.change,
-			this.guestChangeCodec,
+			this.#guestChangeCodec,
 			throwInvalidGuestChange,
 		);
 		// Merge rebases a copy, leaving local at the state used to author the next Guest change.
@@ -209,20 +209,23 @@ export class HostSynchronization {
 	 * Processes an acknowledgment for a Host branch update.
 	 */
 	public receiveUpdateAck(message: HostUpdateAckMessage): void {
-		const update = this.pendingUpdates.get(message.updateId);
-		if (update === undefined || this.pendingUpdates.keys().next().value !== message.updateId) {
+		const update = this.#pendingUpdates.get(message.updateId);
+		if (
+			update === undefined ||
+			this.#pendingUpdates.keys().next().value !== message.updateId
+		) {
 			throw new SandboxProtocolError("Unexpected Host update acknowledgment.");
 		}
 		// A revision can be rebased while its update is in flight. Use the exact state sent.
 		this.localCheckout.mainBranch.rebaseOnto(update.branch);
-		this.guestMainRevision = update.branch.getHead().revision;
-		this.guestTrunkRevision = update.trunkRevision;
-		this.pendingUpdates.delete(message.updateId);
+		this.#guestMainRevision = update.branch.getHead().revision;
+		this.#guestTrunkRevision = update.trunkRevision;
+		this.#pendingUpdates.delete(message.updateId);
 		update.branch.dispose();
-		this.log(`Update ${message.updateId} acknowledged`);
-		if (this.pendingUpdates.size === 0) {
-			const resolver = this.updateInProgress?.resolver;
-			this.updateInProgress = undefined;
+		this.#log(`Update ${message.updateId} acknowledged`);
+		if (this.#pendingUpdates.size === 0) {
+			const resolver = this.#updateInProgress?.resolver;
+			this.#updateInProgress = undefined;
 			resolver?.();
 		}
 	}
@@ -231,7 +234,7 @@ export class HostSynchronization {
 	 * Returns a promise that resolves when the Guest acknowledges all Host branch updates.
 	 */
 	public get updateGuestPromise(): Promise<void> | undefined {
-		return this.updateInProgress?.promise;
+		return this.#updateInProgress?.promise;
 	}
 
 	/**
@@ -242,18 +245,18 @@ export class HostSynchronization {
 	 * Call {@link HostSynchronization.dispose} to release those resources.
 	 */
 	public stop(error: Error): void {
-		if (this.stopped) {
+		if (this.#stopped) {
 			return;
 		}
-		this.stopped = true;
-		this.offAfterChange();
-		this.offCommitSequenced();
-		for (const update of this.pendingUpdates.values()) {
+		this.#stopped = true;
+		this.#offAfterChange();
+		this.#offCommitSequenced();
+		for (const update of this.#pendingUpdates.values()) {
 			update.branch.dispose();
 		}
-		this.pendingUpdates.clear();
-		this.updateInProgress?.rejecter(error);
-		this.updateInProgress = undefined;
+		this.#pendingUpdates.clear();
+		this.#updateInProgress?.rejecter(error);
+		this.#updateInProgress = undefined;
 	}
 
 	/**
@@ -265,38 +268,38 @@ export class HostSynchronization {
 	 * with a disposal error before releasing branch resources.
 	 */
 	public dispose(): void {
-		if (this.disposed) {
+		if (this.#disposed) {
 			return;
 		}
 		this.stop(new Error("Host synchronization disposed before synchronization completed."));
-		this.disposed = true;
+		this.#disposed = true;
 		this.localCheckout.dispose();
 	}
 
-	private sendMainUpdate(): void {
+	#sendMainUpdate(): void {
 		const head = this.mainCheckout.mainBranch.getHead();
 		const trunkRevision = this.mainCheckout.getFinalizedCommit().revision;
 		const commits: GraphCommit<SharedTreeChange>[] = [];
-		const base = findCommonAncestor(this.sentHead, [head, commits]);
+		const base = findCommonAncestor(this.#sentHead, [head, commits]);
 		assert(base !== undefined, 0xd65 /* Host branch updates must share ancestry */);
-		if (head === this.sentHead && trunkRevision === this.sentTrunkRevision) {
+		if (head === this.#sentHead && trunkRevision === this.#sentTrunkRevision) {
 			return;
 		}
-		if (this.nextUpdateId > Number.MAX_SAFE_INTEGER) {
+		if (this.#nextUpdateId > Number.MAX_SAFE_INTEGER) {
 			throw new SandboxProtocolError("Host update identifiers are exhausted.");
 		}
-		const updateId = brand<HostUpdateId>(this.nextUpdateId++);
-		if (this.updateInProgress === undefined) {
-			this.updateInProgress = makePromiseWithResolvers();
-			this.updateInProgress.promise.catch((error: unknown) => this.fail(error));
+		const updateId = brand<HostUpdateId>(this.#nextUpdateId++);
+		if (this.#updateInProgress === undefined) {
+			this.#updateInProgress = makePromiseWithResolvers();
+			this.#updateInProgress.promise.catch((error: unknown) => this.fail(error));
 		}
-		this.pendingUpdates.set(updateId, {
+		this.#pendingUpdates.set(updateId, {
 			branch: this.mainCheckout.mainBranch.fork(),
 			trunkRevision,
 		});
-		this.sentHead = head;
-		this.sentTrunkRevision = trunkRevision;
-		this.log(`Sending update ${updateId} from ${base.revision} to ${head.revision}`);
+		this.#sentHead = head;
+		this.#sentTrunkRevision = trunkRevision;
+		this.#log(`Sending update ${updateId} from ${base.revision} to ${head.revision}`);
 		const serializedCommits = commits.map((commit) =>
 			this.mainCheckout.serializeCommit(commit),
 		);
@@ -313,7 +316,7 @@ export class HostSynchronization {
 		});
 	}
 
-	private log(message: string): void {
+	#log(message: string): void {
 		this.logger.sendTelemetryEvent(
 			{ eventName: "Synchronization", message },
 			undefined,

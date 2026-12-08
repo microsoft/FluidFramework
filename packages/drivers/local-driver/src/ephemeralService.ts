@@ -328,7 +328,7 @@ class LocalServiceImplementation
 	/** Whether this service has been permanently closed. */
 	private closed = false;
 	/** Whether document deletion is temporarily preventing other service operations. */
-	private maintenanceInProgress = false;
+	#maintenanceInProgress = false;
 
 	public constructor(databaseFactory?: ITestDbFactory) {
 		super();
@@ -350,18 +350,18 @@ class LocalServiceImplementation
 	public readonly defaultClient: LocalServiceClientImplementation<LocalServiceImplementation>;
 
 	public async listDocumentIds(): Promise<readonly string[]> {
-		this.ensureAvailable();
+		this.#ensureAvailable();
 		const documentCollection = await this.server.databaseManager.getDocumentCollection();
 		const documents = await documentCollection.findAll();
 		return documents.map((document) => document.documentId);
 	}
 
 	public async deleteDocument(id: string): Promise<void> {
-		await this.deleteDocuments(id);
+		await this.#deleteDocuments(id);
 	}
 
 	public async deleteAllDocuments(): Promise<void> {
-		await this.deleteDocuments();
+		await this.#deleteDocuments();
 	}
 
 	public async close(): Promise<void> {
@@ -383,11 +383,11 @@ class LocalServiceImplementation
 		await this.server.close();
 	}
 
-	private ensureAvailable(): void {
+	#ensureAvailable(): void {
 		if (this.closed) {
 			throw new UsageError("Local service is closed");
 		}
-		if (this.maintenanceInProgress) {
+		if (this.#maintenanceInProgress) {
 			throw new UsageError("Local service document maintenance is already in progress");
 		}
 	}
@@ -395,13 +395,13 @@ class LocalServiceImplementation
 	/**
 	 * Delete all documents unless `id` is specified, in which case only that document is deleted.
 	 */
-	private async deleteDocuments(id?: string): Promise<void> {
-		this.ensureAvailable();
+	async #deleteDocuments(id?: string): Promise<void> {
+		this.#ensureAvailable();
 		if (this.containers.size > 0) {
 			throw new UsageError("Close all containers before deleting local service documents");
 		}
 
-		this.maintenanceInProgress = true;
+		this.#maintenanceInProgress = true;
 		let serverClosed = false;
 		try {
 			await this.server.close();
@@ -440,7 +440,7 @@ class LocalServiceImplementation
 				this.server = LocalDeltaConnectionServer.create(this.databaseFactory);
 				this.documentServiceFactory = new LocalDocumentServiceFactory(this.server);
 			}
-			this.maintenanceInProgress = false;
+			this.#maintenanceInProgress = false;
 		}
 	}
 
@@ -531,7 +531,7 @@ class LocalServiceImplementation
 	 * @remarks Internal helper for {@link EphemeralServiceContainer}; not part of the public {@link EphemeralService} API.
 	 */
 	public getDocumentServiceFactory(): LocalDocumentServiceFactory {
-		this.ensureAvailable();
+		this.#ensureAvailable();
 		assert(
 			!this.closed,
 			0xd11 /* Cannot create or load containers on a closed EphemeralService */,
