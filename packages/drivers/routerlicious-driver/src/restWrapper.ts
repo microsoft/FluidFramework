@@ -107,7 +107,7 @@ export function getPropsToLogFromResponse(headers: {
 }
 
 class RouterliciousRestWrapper extends RestWrapper {
-	private readonly restLess = new RestLessClient();
+	readonly #restLess = new RestLessClient();
 	private token: ITokenResponse | undefined;
 
 	/**
@@ -115,7 +115,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 	 * It uses the href of the request url as a key against which it saves the retry counts. Retries are only counted in case of failures.
 	 * This feature is added to enable FRS to have more telemetry insights into whether the requests are being retried from same client or multiple.
 	 */
-	private readonly retryCounter = new Map<string, number>();
+	readonly #retryCounter = new Map<string, number>();
 
 	constructor(
 		logger: TelemetryLoggerExt,
@@ -149,7 +149,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 		// Check whether this request has been made before or if it is a retry.
 		// requestKey is built using the HTTP method appended with the complete URL ommitting the 'retry' param
 		const requestKey = `${requestConfig.method ?? ""}|${completeRequestUrl.href}`;
-		const requestRetryCount = this.retryCounter.get(requestKey);
+		const requestRetryCount = this.#retryCounter.get(requestKey);
 		if (requestRetryCount) {
 			completeRequestUrl = addOrUpdateQueryParams(completeRequestUrl, {
 				retry: requestRetryCount,
@@ -164,7 +164,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 		// RestLessClient.translate() returns AxiosRequestConfig (from server-services-client),
 		// which is structurally compatible with our RequestConfig type.
 		const translatedConfig: RequestConfig = this.useRestLess
-			? (this.restLess.translate(config) as RequestConfig)
+			? (this.#restLess.translate(config) as RequestConfig)
 			: config;
 		const fetchRequestConfig = buildRequestInitConfig(translatedConfig);
 
@@ -173,7 +173,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 			const result = await fetch(completeRequestUrl, fetchRequestConfig).catch(
 				async (error) => {
 					// on failure, add the request entry into the retryCounter map to count the subsequent retries, if any
-					this.retryCounter.set(requestKey, requestRetryCount ? requestRetryCount + 1 : 1);
+					this.#retryCounter.set(requestKey, requestRetryCount ? requestRetryCount + 1 : 1);
 
 					const telemetryProps = {
 						driverVersion,
@@ -231,7 +231,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 		// Success
 		if (response.ok || response.status === statusCode) {
 			// on successful response, remove the entry from the retryCounter map
-			this.retryCounter.delete(requestKey);
+			this.#retryCounter.delete(requestKey);
 			const result = responseBody as T;
 			return {
 				content: result,
@@ -249,7 +249,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 
 		// Failure
 		// on failure, add the request entry into the retryCounter map to count the subsequent retries
-		this.retryCounter.set(requestKey, requestRetryCount ? requestRetryCount + 1 : 1);
+		this.#retryCounter.set(requestKey, requestRetryCount ? requestRetryCount + 1 : 1);
 
 		if (response.status === 401 && canRetry) {
 			// Refresh Authorization header and retry once

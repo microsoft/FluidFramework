@@ -24,55 +24,55 @@ import type { IConfigProvider } from "@fluidframework/telemetry-utils/internal";
 
 class BlobCache {
 	// Save the timeout so we can cancel and reschedule it as needed
-	private blobCacheTimeout: ReturnType<typeof setTimeout> | undefined;
+	#blobCacheTimeout: ReturnType<typeof setTimeout> | undefined;
 	// If the defer flag is set when the timeout fires, we'll reschedule rather than clear immediately
 	// This deferral approach is used (rather than clearing/resetting the timer) as current calling patterns trigger
 	// too many calls to setTimeout/clearTimeout.
-	private deferBlobCacheClear: boolean = false;
+	#deferBlobCacheClear: boolean = false;
 
-	private readonly _blobCache: Map<string, ArrayBuffer> = new Map();
+	readonly #blobCache: Map<string, ArrayBuffer> = new Map();
 
 	// Tracks all blob IDs evicted from cache
-	private readonly blobsEvicted: Set<string> = new Set();
+	readonly #blobsEvicted: Set<string> = new Set();
 
 	// Initial time-out to purge data from cache
 	// If this time out is very small, then we purge blobs from cache too soon and that results in a lot of
 	// requests to storage, which brings down perf and may trip protection limits causing 429s
-	private blobCacheTimeoutDuration = 2 * 60 * 1000;
+	#blobCacheTimeoutDuration = 2 * 60 * 1000;
 
 	// SPO does not keep old snapshots around for long, so we are running chances of not
 	// being able to rehydrate data store / DDS in the future if we purge anything (and with blob de-duping,
 	// even if blob read by runtime, it could be read again in the future)
 	// So for now, purging is disabled.
-	private readonly purgeEnabled = false;
+	readonly #purgeEnabled = false;
 
 	public get value(): Map<string, ArrayBuffer> {
-		return this._blobCache;
+		return this.#blobCache;
 	}
 
 	public addBlobs(blobs: Map<string, ArrayBuffer>): void {
 		for (const [blobId, value] of blobs.entries()) {
-			this._blobCache.set(blobId, value);
+			this.#blobCache.set(blobId, value);
 		}
 		// Reset the timer on cache set
-		this.scheduleClearBlobsCache();
+		this.#scheduleClearBlobsCache();
 	}
 
 	/**
 	 * Schedule a timer for clearing the blob cache or defer the current one.
 	 */
-	private scheduleClearBlobsCache(): void {
-		if (this.blobCacheTimeout !== undefined) {
+	#scheduleClearBlobsCache(): void {
+		if (this.#blobCacheTimeout !== undefined) {
 			// If we already have an outstanding timer, just signal that we should defer the clear
-			this.deferBlobCacheClear = true;
-		} else if (this.purgeEnabled) {
+			this.#deferBlobCacheClear = true;
+		} else if (this.#purgeEnabled) {
 			// If we don't have an outstanding timer, set a timer
 			// When the timer runs out, we'll decide whether to proceed with the cache clear or reset the timer
 			const clearCacheOrDefer = (): void => {
-				this.blobCacheTimeout = undefined;
-				if (this.deferBlobCacheClear) {
-					this.deferBlobCacheClear = false;
-					this.scheduleClearBlobsCache();
+				this.#blobCacheTimeout = undefined;
+				if (this.#deferBlobCacheClear) {
+					this.#deferBlobCacheClear = false;
+					this.#scheduleClearBlobsCache();
 				} else {
 					// NOTE: Slightly better algorithm here would be to purge either only big blobs,
 					// or sort them by size and purge enough big blobs to leave only 256Kb of small blobs in cache
@@ -80,16 +80,16 @@ class BlobCache {
 					// We want to optimize both - memory footprint and number of future requests to storage.
 					// Note that Container can realize data store or DDS on-demand at any point in time, so we do not
 					// control when blobs will be used.
-					for (const blobId of this._blobCache.keys()) {
-						this.blobsEvicted.add(blobId);
+					for (const blobId of this.#blobCache.keys()) {
+						this.#blobsEvicted.add(blobId);
 					}
-					this._blobCache.clear();
+					this.#blobCache.clear();
 				}
 			};
-			this.blobCacheTimeout = setTimeout(clearCacheOrDefer, this.blobCacheTimeoutDuration);
+			this.#blobCacheTimeout = setTimeout(clearCacheOrDefer, this.#blobCacheTimeoutDuration);
 			// any future storage reads that get into the cache should be cleared from cache rather quickly -
 			// there is not much value in keeping them longer
-			this.blobCacheTimeoutDuration = 10 * 1000;
+			this.#blobCacheTimeoutDuration = 10 * 1000;
 		}
 	}
 
@@ -98,9 +98,9 @@ class BlobCache {
 		evicted: boolean;
 	} {
 		// Reset the timer on attempted cache read
-		this.scheduleClearBlobsCache();
-		const blobContent = this._blobCache.get(blobId);
-		const evicted = this.blobsEvicted.has(blobId);
+		this.#scheduleClearBlobsCache();
+		const blobContent = this.#blobCache.get(blobId);
+		const evicted = this.#blobsEvicted.has(blobId);
 		return { blobContent, evicted };
 	}
 
@@ -114,11 +114,11 @@ class BlobCache {
 		const size = blob.byteLength;
 		if (size < 256 * 1024) {
 			// Reset the timer on cache set
-			this.scheduleClearBlobsCache();
-			return this._blobCache.set(blobId, blob);
+			this.#scheduleClearBlobsCache();
+			return this.#blobCache.set(blobId, blob);
 		} else {
 			// we evicted it here by not caching.
-			this.blobsEvicted.add(blobId);
+			this.#blobsEvicted.add(blobId);
 		}
 	}
 }
