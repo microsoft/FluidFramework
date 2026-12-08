@@ -10,8 +10,8 @@ import type { Mark } from "./types.js";
 import { splitMark } from "./utils.js";
 
 export class MarkQueueBase {
-	private readonly stack: Mark[] = [];
-	private index = 0;
+	readonly #stack: Mark[] = [];
+	#index = 0;
 
 	public constructor(private readonly list: readonly Mark[]) {
 		this.list = list;
@@ -28,7 +28,7 @@ export class MarkQueueBase {
 	}
 
 	public tryDequeue(): Mark | undefined {
-		const mark = this.stack.length > 0 ? this.stack.pop() : this.list[this.index++];
+		const mark = this.#stack.length > 0 ? this.#stack.pop() : this.list[this.#index++];
 		if (mark === undefined) {
 			return undefined;
 		}
@@ -36,7 +36,7 @@ export class MarkQueueBase {
 		const splitLength = this.getLengthForSplit(mark);
 		if (splitLength < mark.count) {
 			const [part1, part2] = splitMark(mark, splitLength);
-			this.stack.push(part2);
+			this.#stack.push(part2);
 			return part1;
 		}
 
@@ -55,14 +55,14 @@ export class MarkQueueBase {
 		}
 
 		const [mark1, mark2] = splitMark(mark, length);
-		this.stack.push(mark2);
+		this.#stack.push(mark2);
 		return mark1;
 	}
 
 	public peek(): Mark | undefined {
 		const mark = this.tryDequeue();
 		if (mark !== undefined) {
-			this.stack.push(mark);
+			this.#stack.push(mark);
 		}
 		return mark;
 	}

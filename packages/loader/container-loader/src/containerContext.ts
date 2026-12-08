@@ -156,8 +156,8 @@ export class ContainerContext
 	public readonly getConnectionState: () => ConnectionState;
 
 	private readonly _getClientId: () => string | undefined;
-	private readonly _getContainerDiagnosticId: () => string | undefined;
-	private readonly _getConnected: () => boolean;
+	readonly #_getContainerDiagnosticId: () => string | undefined;
+	readonly #_getConnected: () => boolean;
 	private readonly _getAttachState: () => AttachState;
 	private readonly version: IVersion | undefined;
 
@@ -169,7 +169,7 @@ export class ContainerContext
 	 * DISCLAIMER: this id is only for telemetry purposes. Not suitable for any other usages.
 	 */
 	public get id(): string {
-		return this._getContainerDiagnosticId() ?? "";
+		return this.#_getContainerDiagnosticId() ?? "";
 	}
 
 	/**
@@ -177,7 +177,7 @@ export class ContainerContext
 	 * When false, ops should be kept as pending or rejected
 	 */
 	public get connected(): boolean {
-		return this._getConnected();
+		return this.#_getConnected();
 	}
 
 	/**
@@ -218,8 +218,8 @@ export class ContainerContext
 
 		this.getConnectionState = config.getConnectionState;
 		this._getClientId = config.getClientId;
-		this._getContainerDiagnosticId = config.getContainerDiagnosticId;
-		this._getConnected = config.getConnected;
+		this.#_getContainerDiagnosticId = config.getContainerDiagnosticId;
+		this.#_getConnected = config.getConnected;
 		this._getAttachState = config.getAttachState;
 		this.version = config.version;
 	}

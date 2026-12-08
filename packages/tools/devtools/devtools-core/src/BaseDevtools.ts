@@ -93,7 +93,7 @@ export abstract class BaseDevtools<TContainer extends DecomposedContainer>
 	/**
 	 * Specific message handlers provided by the subclass.
 	 */
-	private readonly specificInboundMessageHandlers: InboundHandlers;
+	readonly #specificInboundMessageHandlers: InboundHandlers;
 
 	// #region Abstract methods that must be implemented by subclasses
 
@@ -300,7 +300,7 @@ export abstract class BaseDevtools<TContainer extends DecomposedContainer>
 				return false;
 			},
 			// Include specific handlers from subclass
-			...this.specificInboundMessageHandlers,
+			...this.#specificInboundMessageHandlers,
 		};
 	}
 
@@ -419,7 +419,7 @@ export abstract class BaseDevtools<TContainer extends DecomposedContainer>
 	) {
 		this.containerKey = containerKey;
 		this.containerData = containerData;
-		this.specificInboundMessageHandlers = specificInboundMessageHandlers;
+		this.#specificInboundMessageHandlers = specificInboundMessageHandlers;
 
 		// Initialize log state
 		this._connectionStateLog = [];

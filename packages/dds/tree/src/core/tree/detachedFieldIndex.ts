@@ -10,6 +10,7 @@ import {
 	brand,
 	deleteFromNestedMap,
 	forEachInNestedMap,
+	hasSingle,
 	idAllocatorFromMaxId,
 	populateNestedMap,
 	setInNestedMap,
@@ -21,11 +22,15 @@ import type { FieldKey } from "../schema-stored/index.js";
 import type * as Delta from "./delta.js";
 import type {
 	DetachedField,
+	DetachedFieldIndexRecord,
 	DetachedFieldSummaryData,
+	DetachedFieldSummary,
+	DetachedNodeLocation,
 	ForestRootId,
 	Major,
 	Minor,
 } from "./detachedFieldIndexTypes.js";
+import { offsetDetachId } from "./deltaUtil.js";
 
 /**
  * Readonly interface for {@link DetachedFieldIndex}.
@@ -43,16 +48,34 @@ export interface ReadOnlyDetachedFieldIndex {
 	toFieldKey(id: ForestRootId): FieldKey;
 
 	/**
-	 * Returns the `ForestRootId` associated with the given id.
-	 * Returns undefined if no such id is known to the index.
+	 * Returns the forest field ID and node index for a detached node ID, or undefined if the ID is unknown.
+	 * Use this when the caller expects that the ID might not be registered.
 	 */
-	tryGetEntry(id: Delta.DetachedNodeId): ForestRootId | undefined;
+	tryGetLocation(id: Delta.DetachedNodeId): DetachedNodeLocation | undefined;
 
 	/**
-	 * Returns the `ForestRootId` associated with the given id.
-	 * Fails if no such id is known to the index.
+	 * Returns the forest field ID and node index for a detached node ID. Fails if the ID is unknown.
+	 * Use this when a missing ID should throw.
 	 */
-	getEntry(id: Delta.DetachedNodeId): ForestRootId;
+	getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation;
+
+	/**
+	 * Enumerates the detached nodes tracked by this index as range records.
+	 *
+	 * @returns Records that cover every tracked node exactly once, in unspecified order.
+	 *
+	 * @remarks
+	 * Each record maps consecutive detached node IDs to consecutive node indices within one forest field.
+	 * All nodes in a record have the same latest relevant revision.
+	 * A record need not cover the entire field.
+	 *
+	 * Enumeration is lazy. Do not mutate the index during enumeration.
+	 * To access nodes after mutations that can change their locations, retain their detached node IDs
+	 * and resolve their locations again with {@link ReadOnlyDetachedFieldIndex.getLocation}.
+	 *
+	 * Use {@link expandDetachedFieldRanges} to enumerate individual nodes.
+	 */
+	ranges(): Iterable<DetachedFieldIndexRecord>;
 }
 
 /**
@@ -134,23 +157,19 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		};
 	}
 
-	public *entries(): Generator<{
-		root: ForestRootId;
-		latestRelevantRevision?: RevisionTag;
-		id: Delta.DetachedNodeId;
-	}> {
+	public *ranges(): Iterable<DetachedFieldIndexRecord> {
 		for (const [major, innerMap] of this.detachedNodeToField) {
 			if (major === undefined) {
 				for (const [minor, { root, latestRelevantRevision }] of innerMap) {
 					yield latestRelevantRevision === undefined
-						? { id: { minor }, root }
-						: { id: { minor }, root, latestRelevantRevision };
+						? { id: { minor }, root, index: 0, count: 1 }
+						: { id: { minor }, root, index: 0, count: 1, latestRelevantRevision };
 				}
 			} else {
 				for (const [minor, { root, latestRelevantRevision }] of innerMap) {
 					yield latestRelevantRevision === undefined
-						? { id: { major, minor }, root }
-						: { id: { major, minor }, root, latestRelevantRevision };
+						? { id: { major, minor }, root, index: 0, count: 1 }
+						: { id: { major, minor }, root, index: 0, count: 1, latestRelevantRevision };
 				}
 			}
 		}
@@ -168,14 +187,15 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		return brand(`${this.name}-${id}`);
 	}
 
-	public tryGetEntry(id: Delta.DetachedNodeId): ForestRootId | undefined {
-		return tryGetFromNestedMap(this.detachedNodeToField, id.major, id.minor)?.root;
+	public tryGetLocation(id: Delta.DetachedNodeId): DetachedNodeLocation | undefined {
+		const entry = tryGetFromNestedMap(this.detachedNodeToField, id.major, id.minor);
+		return entry === undefined ? undefined : { root: entry.root, index: 0 };
 	}
 
-	public getEntry(id: Delta.DetachedNodeId): ForestRootId {
-		const key = this.tryGetEntry(id);
-		assert(key !== undefined, 0x7aa /* Unknown removed node ID */);
-		return key;
+	public getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation {
+		const location = this.tryGetLocation(id);
+		assert(location !== undefined, 0x7aa /* Unknown removed node ID */);
+		return location;
 	}
 
 	/**
@@ -279,8 +299,12 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public getSummaryData(): DetachedFieldSummaryData {
+		const fields: DetachedFieldSummary[] = [];
+		for (const { id, root, count } of this.ranges()) {
+			fields.push({ root, ranges: [{ id, count }] });
+		}
 		return {
-			data: this.detachedNodeToField,
+			fields,
 			maxId: this.rootIdAllocator.getMaxId(),
 		};
 	}
@@ -289,19 +313,30 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Loads the tree index from summary data, this overrides any existing data.
 	 */
 	public loadData(detachedFieldIndex: DetachedFieldSummaryData): void {
+		const detachedNodeToField: NestedMap<Major, Minor, DetachedField> = new Map();
+		const rootMap = new Map<ForestRootId, Delta.DetachedNodeId>();
+		for (const { root, ranges } of detachedFieldIndex.fields) {
+			assert(
+				hasSingle(ranges) && ranges[0].count === 1,
+				0xe24 /* Detached field index only supports singleton fields */,
+			);
+			const { id } = ranges[0];
+			assert(!rootMap.has(root), 0xe25 /* Summary contains a duplicate forest field ID */);
+			assert(
+				tryGetFromNestedMap(detachedNodeToField, id.major, id.minor) === undefined,
+				0xe26 /* Summary contains a duplicate detached node ID */,
+			);
+			setInNestedMap(detachedNodeToField, id.major, id.minor, { root });
+			rootMap.set(root, id);
+		}
+
 		this.rootIdAllocator = idAllocatorFromMaxId(
 			detachedFieldIndex.maxId,
 		) as IdAllocator<ForestRootId>;
 
-		this.detachedNodeToField = new Map();
+		this.detachedNodeToField = detachedNodeToField;
 		this.latestRelevantRevisionToFields = new Map();
 		this.isFullyLoaded = false;
-		const rootMap = new Map<ForestRootId, Delta.DetachedNodeId>();
-		forEachInNestedMap(detachedFieldIndex.data, ({ root }, major, minor) => {
-			setInNestedMap(this.detachedNodeToField, major, minor, { root });
-			rootMap.set(root, { major, minor });
-		});
-
 		this.latestRelevantRevisionToFields.set(undefined, rootMap);
 	}
 
@@ -330,5 +365,24 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		this.latestRelevantRevisionToFields.delete(undefined);
 		this.latestRelevantRevisionToFields.set(latestRevision, rootMap);
 		this.isFullyLoaded = true;
+	}
+}
+
+/**
+ * Expands range snapshots for consumers that still process one node at a time.
+ * The node index is retained; nodes in the same range share a forest field ID.
+ * Do not use the yielded locations after mutating the forest or index.
+ * Mutation consumers must retain detached node IDs and resolve their locations again.
+ */
+export function* expandDetachedFieldRanges(
+	ranges: Iterable<DetachedFieldIndexRecord>,
+): Iterable<Omit<DetachedFieldIndexRecord, "count">> {
+	for (const { id, root, index, count, latestRelevantRevision } of ranges) {
+		for (let offset = 0; offset < count; offset++) {
+			const entry = { id: offsetDetachId(id, offset), root, index: index + offset };
+			yield latestRelevantRevision === undefined
+				? entry
+				: { ...entry, latestRelevantRevision };
+		}
 	}
 }
