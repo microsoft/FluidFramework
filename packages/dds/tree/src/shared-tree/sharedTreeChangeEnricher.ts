@@ -48,7 +48,7 @@ export class SharedTreeChangeEnricher {
 	/**
 	 * Queue of changes to be applied before querying for detached roots.
 	 */
-	private readonly changeQueue: (() => TaggedChange<SharedTreeChange>)[] = [];
+	readonly #changeQueue: (() => TaggedChange<SharedTreeChange>)[] = [];
 	protected readonly borrowed: BorrowedState;
 	protected owned?: OwnedState;
 
@@ -91,13 +91,13 @@ export class SharedTreeChangeEnricher {
 		this.onEnrichCommit?.();
 		return updateRefreshers(
 			change,
-			(id) => this.getDetachedRoot(id),
+			(id) => this.#getDetachedRoot(id),
 			relevantRemovedRoots,
 			updateDataChangeRefreshers,
 		);
 	}
 
-	private getDetachedRoot(id: DeltaDetachedNodeId): TreeChunk | undefined {
+	#getDetachedRoot(id: DeltaDetachedNodeId): TreeChunk | undefined {
 		this.purgeChangeQueue();
 		const state = this.owned ?? this.borrowed;
 		const location = state.removedRoots.tryGetLocation(id);
@@ -123,7 +123,7 @@ export class SharedTreeChangeEnricher {
 	public enqueueChange(
 		change: TaggedChange<SharedTreeChange> | (() => TaggedChange<SharedTreeChange>),
 	): void {
-		this.changeQueue.push(typeof change === "function" ? change : () => change);
+		this.#changeQueue.push(typeof change === "function" ? change : () => change);
 	}
 
 	/**
@@ -132,7 +132,7 @@ export class SharedTreeChangeEnricher {
 	 * This validates that the data changes are valid.
 	 */
 	public purgeChangeQueue(): void {
-		if (this.changeQueue.length === 0) {
+		if (this.#changeQueue.length === 0) {
 			return;
 		}
 		if (this.owned === undefined) {
@@ -142,7 +142,7 @@ export class SharedTreeChangeEnricher {
 				removedRoots: this.borrowed.removedRoots.clone(),
 			};
 		}
-		for (const getChange of this.changeQueue) {
+		for (const getChange of this.#changeQueue) {
 			const { change, revision } = getChange();
 			this.onApplyChange?.();
 			for (const dataOrSchemaChange of change.changes) {
@@ -168,7 +168,7 @@ export class SharedTreeChangeEnricher {
 				}
 			}
 		}
-		this.changeQueue.length = 0;
+		this.#changeQueue.length = 0;
 	}
 
 	/**

@@ -69,32 +69,36 @@ export function getEffectiveBatchId(
  * Helper class that manages partial batch & rollback.
  */
 export class BatchManager {
-	private pendingBatch: LocalBatchMessage[] = [];
-	private hasReentrantOps = false;
+	#pendingBatch: LocalBatchMessage[] = [];
+	#hasReentrantOps = false;
 
 	public get length(): number {
-		return this.pendingBatch.length;
+		return this.#pendingBatch.length;
 	}
 
 	public get sequenceNumbers(): BatchSequenceNumbers {
 		return {
 			referenceSequenceNumber: this.referenceSequenceNumber,
-			clientSequenceNumber: this.clientSequenceNumber,
+			clientSequenceNumber: this.#clientSequenceNumber,
 		};
 	}
 
+	/**
+	 * The reference sequence number of the last pending message, or `undefined` if the batch is empty.
+	 * @privateRemarks Kept as a TypeScript `private` getter because using a native JavaScript `#referenceSequenceNumber` getter slowed the per-op outbox coherency check in Chromium.
+	 */
 	private get referenceSequenceNumber(): number | undefined {
-		return this.pendingBatch.length === 0
+		return this.#pendingBatch.length === 0
 			? undefined
 			: // NOTE: In case of reentrant ops, there could be multiple reference sequence numbers, but we will rebase before submitting.
-				this.pendingBatch[this.pendingBatch.length - 1].referenceSequenceNumber;
+				this.#pendingBatch[this.#pendingBatch.length - 1].referenceSequenceNumber;
 	}
 
 	/**
 	 * The last-processed CSN when this batch started.
 	 * This is used to ensure that while the batch is open, no incoming ops are processed.
 	 */
-	private clientSequenceNumber: number | undefined;
+	#clientSequenceNumber: number | undefined;
 
 	constructor(public readonly options: IBatchManagerOptions) {}
 
@@ -103,17 +107,17 @@ export class BatchManager {
 		reentrant: boolean,
 		currentClientSequenceNumber?: number,
 	): void {
-		this.hasReentrantOps = this.hasReentrantOps || reentrant;
+		this.#hasReentrantOps = this.#hasReentrantOps || reentrant;
 
-		if (this.pendingBatch.length === 0) {
-			this.clientSequenceNumber = currentClientSequenceNumber;
+		if (this.#pendingBatch.length === 0) {
+			this.#clientSequenceNumber = currentClientSequenceNumber;
 		}
 
-		this.pendingBatch.push(message);
+		this.#pendingBatch.push(message);
 	}
 
 	public get empty(): boolean {
-		return this.pendingBatch.length === 0;
+		return this.#pendingBatch.length === 0;
 	}
 
 	/**
@@ -121,17 +125,17 @@ export class BatchManager {
 	 * The caller is responsible for calling {@link addBatchMetadata} after any modifications (e.g. prepending messages).
 	 */
 	public popBatch(): LocalBatch {
-		assert(this.pendingBatch[0] !== undefined, 0xb8a /* expected non-empty batch */);
+		assert(this.#pendingBatch[0] !== undefined, 0xb8a /* expected non-empty batch */);
 		const batch: LocalBatch = {
-			messages: this.pendingBatch,
+			messages: this.#pendingBatch,
 			referenceSequenceNumber: this.referenceSequenceNumber,
-			hasReentrantOps: this.hasReentrantOps,
-			staged: this.pendingBatch[0].staged,
+			hasReentrantOps: this.#hasReentrantOps,
+			staged: this.#pendingBatch[0].staged,
 		};
 
-		this.pendingBatch = [];
-		this.clientSequenceNumber = undefined;
-		this.hasReentrantOps = false;
+		this.#pendingBatch = [];
+		this.#clientSequenceNumber = undefined;
+		this.#hasReentrantOps = false;
 
 		return batch;
 	}
@@ -140,21 +144,21 @@ export class BatchManager {
 	 * Capture the pending state at this point
 	 */
 	public checkpoint(): IBatchCheckpoint {
-		const startSequenceNumber = this.clientSequenceNumber;
-		const startPoint = this.pendingBatch.length;
+		const startSequenceNumber = this.#clientSequenceNumber;
+		const startPoint = this.#pendingBatch.length;
 		return {
 			rollback: (process: (message: LocalBatchMessage) => void) => {
-				this.clientSequenceNumber = startSequenceNumber;
-				const rollbackOpsLifo = this.pendingBatch.splice(startPoint).reverse();
+				this.#clientSequenceNumber = startSequenceNumber;
+				const rollbackOpsLifo = this.#pendingBatch.splice(startPoint).reverse();
 				for (const message of rollbackOpsLifo) {
 					process(message);
 				}
-				const count = this.pendingBatch.length - startPoint;
+				const count = this.#pendingBatch.length - startPoint;
 				if (count !== 0) {
 					throw new LoggingError("Ops generated during rollback", {
 						count,
 						...tagData(TelemetryDataTag.UserData, {
-							ops: serializeOp(this.pendingBatch.slice(startPoint).map((b) => b.runtimeOp))
+							ops: serializeOp(this.#pendingBatch.slice(startPoint).map((b) => b.runtimeOp))
 								.content,
 						}),
 					});
@@ -167,7 +171,9 @@ export class BatchManager {
 	 * Does this batch current contain user changes ("dirtyable" ops)?
 	 */
 	public containsUserChanges(): boolean {
-		return this.pendingBatch.some((message) => isContainerMessageDirtyable(message.runtimeOp));
+		return this.#pendingBatch.some((message) =>
+			isContainerMessageDirtyable(message.runtimeOp),
+		);
 	}
 }
 
