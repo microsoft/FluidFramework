@@ -8,12 +8,22 @@ export type {
 	ITreeConfigurationOptions,
 	ITreeViewConfigurationAlpha,
 } from "./configuration.js";
+export type { SchemaVersionMap, SchemaVersions } from "../../core/index.js";
 export {
 	TreeViewConfiguration,
 	TreeViewConfigurationAlpha,
 } from "./configuration.js";
-export { computeSchemaHash, identifySchemaAlpha } from "./schemaHash.js";
-export { type SchemaIdentity, SchemaIdentityInternal } from "./schemaIdentity.js";
+export {
+	computeSchemaHash,
+	identifySchemaWithHash,
+	type IdentifySchemaWithHashOptions,
+} from "./schemaHash.js";
+export {
+	identifySchema,
+	type IdentifySchemaOptions,
+	type SchemaIdentity,
+	SchemaIdentityInternal,
+} from "./schemaIdentity.js";
 export type {
 	CommitRevision,
 	ITree,
@@ -23,8 +33,25 @@ export type {
 	TreeViewEvents,
 	SchemaCompatibilityStatus,
 	SchemaCompatibilityStatusBeta,
+	CompatibilityResult,
+	SchemaViewIncompatibility,
+	SchemaUpgradeIncompatibility,
 	SchemaDiscrepancy,
-	TreeViewAlpha,
+	SchemaDiscrepancyFieldLocation,
+	SchemaIncompatibilityReason,
+	SchemaAllowedTypesDiscrepancy,
+	SchemaFieldKindDiscrepancy,
+	SchemaValueSchemaDiscrepancy,
+	SchemaNodeKindDiscrepancy,
+	SchemaUpgradeAllowedTypesIncompatibility,
+	SchemaUpgradeFieldKindIncompatibility,
+	SchemaUpgradeValueSchemaIncompatibility,
+	SchemaUpgradeNodeKindIncompatibility,
+	SchemaUpgradeMissingNodeSchemaIncompatibility,
+	SchemaUpgradeUnsatisfiedNodeSchemaIncompatibility,
+	SchemaUpgradeVersionIncompatibility,
+	SchemaUpgradeViewIncompatibility,
+	TreeViewSchemaVersions,
 	TreeViewBeta,
 	UntypedTreeView,
 	UntypedTreeViewAlpha,
@@ -36,7 +63,14 @@ export type {
 	TreeContextAlpha,
 	ITreeAlpha,
 } from "./tree.js";
-export { asTreeViewAlpha } from "./tree.js";
+export {
+	asTreeViewAlpha,
+	TreeViewAlpha,
+	type ViewExistingFailure,
+	type ViewExistingResult,
+	type ViewExistingSuccess,
+	type ViewTreeIncompatibilities,
+} from "./treeViewAlpha.js";
 export type {
 	TreeLocation,
 	TextLocationNode,
@@ -46,6 +80,7 @@ export type {
 	TreeLocationResolution,
 	TreeLocationResolver,
 } from "./locations.js";
+export { isTextLocationNode, textLocationArray } from "./locations.js";
 export { type SchemaStatics, schemaStatics } from "./schemaStatics.js";
 export {
 	SchemaFactory,
@@ -125,7 +160,7 @@ export { getJsonSchema } from "./getJsonSchema.js";
 export { getSimpleSchema } from "./getSimpleSchema.js";
 export {
 	checkSchemaCompatibility,
-	getSchemaIncompatibilityDetails,
+	isSchemaUpgradeAllowed,
 } from "./schemaCompatibilityTester.js";
 export { type StagedUpgradeStatus } from "./schemaCompatibilityTester.js";
 export type {
@@ -165,6 +200,8 @@ export {
 	type HandleConverter,
 	KeyEncodingOptions,
 	type TreeParsingOptions,
+	type TreeImportOptions,
+	type TreeFieldFilter,
 } from "./customTree.js";
 
 export {

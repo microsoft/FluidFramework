@@ -154,7 +154,7 @@ export class PermutationVector extends Client {
 		);
 
 		this.on("delta", this.onDelta);
-		this.on("maintenance", this.onMaintenance);
+		this.on("maintenance", this.#onMaintenance);
 	}
 
 	public insert(start: number, length: number): IMergeTreeInsertMsg | undefined {
@@ -418,7 +418,7 @@ export class PermutationVector extends Client {
 		}
 	};
 
-	private readonly onMaintenance = (args: IMergeTreeMaintenanceCallbackArgs): void => {
+	readonly #onMaintenance = (args: IMergeTreeMaintenanceCallbackArgs): void => {
 		if (args.operation === MergeTreeMaintenanceType.UNLINK) {
 			let freed: number[] = [];
 

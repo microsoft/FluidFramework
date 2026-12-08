@@ -4,6 +4,10 @@
 
 For packages using the shared Mocha configuration, see [Running tests](packages/test/mocha-test-setup/README.md#running-tests) for commands, test selection, and performance measurements.
 
+## How do I run contributor evals?
+
+See the [container-runtime development guide](packages/runtime/container-runtime/DEV.md#how-do-i-run-the-evals) for the package's Vally eval commands.
+
 ## Git Hooks (hk)
 
 This repo uses [hk](https://hk.jdx.dev/) to manage git hooks. Hooks are configured in `hk.pkl` at the repo root. Currently, a pre-commit hook runs `biome format` on staged files and auto-stages the formatted results.
@@ -158,8 +162,8 @@ All workspace `pnpm-workspace.yaml` files include security-hardening settings to
 | `minimumReleaseAge` | 0 | See "Why `minimumReleaseAge` 0" |
 | `resolutionMode` | highest | Use highest matching version (see explanation below) |
 | `blockExoticSubdeps` | true | Block transitive deps from using git/tarball sources |
-| `trustPolicy` | no-downgrade | Fail if package trust/verification level decreases |
-| `trustPolicyExclude` | [] | Packages excluded from `trustPolicy` enforcement (see note below) |
+| `trustPolicy` | off | The publicPackages mirror does not preserve the metadata required for no-downgrade checks |
+| `trustPolicyExclude` | [] | Retained exclusions for when trust metadata is available again (see note below) |
 | `strictDepBuilds` | true | Require explicit approval for dependency build scripts |
 
 ### Why `minimumReleaseAge` 0
@@ -172,11 +176,12 @@ Unfortunately, artifact feeds do not preserve package publish time when ingestin
 Rather, they record when the package was first added to the downstream artifact feed.
 Therefore using a nonzero value here may arbitrarily block internal developers from installing a package until an additional delay period after they first try to install it.
 
-This does not solve the issue that users of the public registry can make changes which can get through CI and merge but include dependencies internal developers cannot install: such cases are expected to be uncommon and for now will require case by case handling to avoid or fix.
-
 #### Updating dependencies while respecting minimum release age
 
-Contributors should use `pnpm --config.minimum-release-age=10080 i --no-frozen-lockfile` when updating dependencies to mimic the repository policy for consuming packages from npmjs registry.
+Use `pnpm install-no-frozen` in the affected workspace root when updating dependencies.
+The script checks pnpm's effective registry and sets a minimum release age of 10080 minutes (7 days) for `registry.npmjs.org`, or 0 for `publicPackages`, which applies its own package-age protections.
+It respects environment configuration and forwarded `--registry` arguments.
+For other registries, it leaves the configured minimum release age unchanged.
 
 ### Why `resolutionMode: highest` instead of `time-based`
 
@@ -192,6 +197,16 @@ However, with `resolutionMode: time-based`, the "anchor" time for a transitive d
 This behavior is desired. However, pnpm does NOT attempt downward resolution to find a version that works (e.g., 1.0.0). Instead, it throws an error with no automatic fallback.
 
 With `resolutionMode: highest`, Microsoft devs and infrastructure still get protection from installing packages via internal artifacts feeds.
+
+### Why does Vally need dependency compatibility rules?
+
+Vally 0.21.0 accepts `@opentelemetry/api` versions starting at `1.9.1`, including `1.10.0`, but its OpenTelemetry SDK peer dependencies require a version below `1.10.0`.
+The client workspace pins the API package to `1.9.1` to satisfy both requirements.
+
+Vally's Model Context Protocol (MCP) SDK dependency uses Express 5 with `express-rate-limit@8.7.4`.
+That rate limiter accepts Express `>=4.11`, but the workspace's Express 4 security override narrows its peer range to `^4.22.1`.
+A peer allowance scoped to `express-rate-limit@8.7.4` accepts Express `5.3.0` without removing the security override or disabling strict peer checks.
+Recheck these rules when updating Vally or its dependencies.
 
 ### Trust Policy Exclusions (`trustPolicyExclude`)
 

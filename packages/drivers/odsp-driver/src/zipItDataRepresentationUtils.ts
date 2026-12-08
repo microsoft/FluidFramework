@@ -416,7 +416,7 @@ export class NodeCore {
 	} {
 		const [stringsToResolve, durationStructure] = measure(() => this.loadStructure(buffer));
 		const [, durationStrings] = measure(() =>
-			this.loadStrings(buffer, stringsToResolve, logger),
+			this.#loadStrings(buffer, stringsToResolve, logger),
 		);
 		return { durationStructure, durationStrings };
 	}
@@ -525,7 +525,7 @@ export class NodeCore {
 		return stringsToResolve;
 	}
 
-	private loadStrings(
+	#loadStrings(
 		buffer: ReadBuffer,
 		stringsToResolve: IStringElementInternal[],
 		logger: TelemetryLoggerExt,

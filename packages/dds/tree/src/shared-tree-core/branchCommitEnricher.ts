@@ -21,7 +21,7 @@ export class BranchCommitEnricher<TChange> {
 	 * Each entry is removed when it is {@link BranchCommitEnricher.retrieveChange | retrieved}.
 	 * In the event that an entry is not explicitly removed, it will eventually be {@link WeakMap | dropped from memory} along with the associated commit.
 	 */
-	private readonly prepared: WeakMap<GraphCommit<TChange>, TChange> = new WeakMap();
+	readonly #prepared: WeakMap<GraphCommit<TChange>, TChange> = new WeakMap();
 
 	public constructor(private readonly enricher: ChangeEnricher<TChange>) {}
 
@@ -41,7 +41,7 @@ export class BranchCommitEnricher<TChange> {
 			for (const [index, commit] of commits.entries()) {
 				const enrichedCommit = enrichedCommits[index];
 				assert(enrichedCommit !== undefined, 0xcc2 /* Missing enriched commit. */);
-				this.prepared.set(commit, enrichedCommit);
+				this.#prepared.set(commit, enrichedCommit);
 			}
 		}
 	}
@@ -53,9 +53,9 @@ export class BranchCommitEnricher<TChange> {
 	 * @returns The enriched change corresponding to the given `commit`.
 	 */
 	public retrieveChange(commit: GraphCommit<TChange>): TChange {
-		const prepared = this.prepared.get(commit);
+		const prepared = this.#prepared.get(commit);
 		assert(prepared !== undefined, 0x980 /* Unknown commit */);
-		this.prepared.delete(commit);
+		this.#prepared.delete(commit);
 		return prepared;
 	}
 }

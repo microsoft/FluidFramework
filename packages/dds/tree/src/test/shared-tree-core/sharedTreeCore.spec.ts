@@ -38,6 +38,7 @@ import {
 	type TaggedChange,
 } from "../../core/index.js";
 import type {
+	DefaultChangeFamily,
 	DefaultChangeset,
 	DefaultEditBuilder,
 	ModularChangeset,
@@ -409,23 +410,29 @@ describe("SharedTreeCore", () => {
 				deltaConnection: runtime.createDeltaConnection(),
 				objectStorage: new MockStorage(),
 			});
-			return sharedObject.kernel;
+			return sharedObject;
 		});
-		const decodes = trees.map((tree) => {
-			const { messageCodec } = tree as unknown as {
-				messageCodec: { decode: (...args: unknown[]) => unknown };
+		// Counts decodes by each tree's changeset codecs, which every decoded message passes through.
+		const decodes = trees.map((sharedObject) => {
+			const { changeFamily } = sharedObject as unknown as {
+				changeFamily: DefaultChangeFamily;
 			};
-			const decode = messageCodec.decode.bind(messageCodec);
 			const count = { value: 0 };
-			messageCodec.decode = (...args) => {
-				count.value++;
-				return decode(...args);
-			};
+			for (const format of changeFamily.codecs.getSupportedFormats()) {
+				const codec = changeFamily.codecs.resolve(format) as {
+					decode: (...args: unknown[]) => unknown;
+				};
+				const decode = codec.decode.bind(codec);
+				codec.decode = (...args) => {
+					count.value++;
+					return decode(...args);
+				};
+			}
 			return count;
 		});
 
-		changeTree(trees[0]);
-		changeTree(trees[0]);
+		changeTree(trees[0].kernel);
+		changeTree(trees[0].kernel);
 		factory.processAllMessages();
 
 		assert.equal(decodes[0].value, 0);
@@ -444,7 +451,7 @@ describe("SharedTreeCore", () => {
 		const containerRuntimeFactory = new MockContainerRuntimeFactory();
 		const dataStoreRuntime1 = new MockFluidDataStoreRuntime();
 		const dataStoreRuntime2 = new MockFluidDataStoreRuntime();
-		const factory = new SharedTreeTestFactory(() => {});
+		const factory = SharedTreeTestFactory.build(() => {});
 
 		containerRuntimeFactory.createContainerRuntime(dataStoreRuntime1);
 		containerRuntimeFactory.createContainerRuntime(dataStoreRuntime2);
