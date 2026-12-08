@@ -3,20 +3,24 @@ title: How to Enable Staged Schema Upgrades with Feature Flags
 sidebar_position: 6
 ---
 
-import { ApiLink, PackageLink } from "@site/src/components/shortLinks";
+import { ApiLink } from "@site/src/components/shortLinks";
 
 # How to Enable Staged Schema Upgrades with Feature Flags
 
 The standard [staged rollout](./index.mdx#staged-rollouts) strategy requires two separate code deployments: one to add reading support, and another to enable writing.
 **Runtime schema upgrades** let you ship both in a single deployment and control when the upgrade takes effect using a feature flag or other runtime control.
 
-This decouples *code deployment* from *feature rollout*, giving you:
-- **Gradual rollout** — enable the upgrade for a subset of users or documents first
-- **Simpler deployment** — one code version handles both the "before" and "after" schema states
+This decouples _code deployment_ from _feature rollout_, giving you:
+
+-   **Gradual rollout** — enable the upgrade for a subset of users or documents first
+-   **Simpler deployment** — one code version handles both the "before" and "after" schema states
+
+Prefer the [recommended initialization flow](../recommended-init-flow.mdx): one shared schema and configuration, with upgrades enabled by an application release when it is ready.
+Use a feature flag when that same release must enable upgrades selectively.
+The flag selects an upgrade policy, not a different schema.
 
 :::note
-The APIs described here are currently **alpha**.
-Import them from `@fluidframework/tree/alpha`.
+These examples include alpha and beta APIs; see [API support levels and import paths](../../../build/releases-and-apitags.mdx).
 :::
 
 ## How It Works
@@ -29,109 +33,156 @@ An existing document may already permit the change because another client enable
 Upgrades preserve that document's enabled types and optionality, even when the current client's policy does not enable them.
 The policy therefore controls which new staged upgrades a client may enable, not which existing upgrades it may remove.
 
-With `TreeViewConfigurationAlpha`, you can selectively enable specific staged upgrades at view construction time:
+With `TreeViewConfigurationAlpha`, you can selectively enable specific staged upgrades at view construction time.
+For a minimal example, suppose a tree permits numbers and a staged change adds strings.
+Obtain the staged declaration's token, collect the upgrades selected by the application, and use that list to construct the policy:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/policySelection.ts","language":"typescript","start":17,"end":37} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
-import {
-    SchemaFactoryAlpha,
-    StagedSchemaUpgradePolicy,
-    TreeViewConfigurationAlpha,
-} from "@fluidframework/tree/alpha";
+const sf = new SchemaFactoryBeta("example");
+const stagedString = sf.staged(sf.string);
+const schema = sf.required(sf.types([sf.number, stagedString]));
 
-const sf = new SchemaFactoryAlpha("MyApp");
-
-// Create a staged type and extract its upgrade token
-const stagedNewType = sf.staged(MyNewType);
-const myUpgradeToken = stagedNewType.metadata.stagedSchemaUpgrade;
-
-const view = tree.viewWith(
-    new TreeViewConfigurationAlpha({
-        schema: MySchema,
-        stagedUpgradePolicy:
-            StagedSchemaUpgradePolicy.enabledStagedUpgrades(myUpgradeToken),
-    }),
-);
+export function createViewConfiguration(
+	enableStrings: boolean,
+): TreeViewConfiguration<typeof schema> {
+	const upgrade = stagedString.metadata.stagedSchemaUpgrade;
+	if (upgrade === undefined) {
+		throw new Error("Expected a staged upgrade token.");
+	}
+	const enabledUpgrades: SchemaUpgrade[] = [];
+	if (enableStrings) {
+		enabledUpgrades.push(upgrade);
+	}
+	return new TreeViewConfigurationAlpha({
+		schema,
+		stagedUpgradePolicy: StagedSchemaUpgradePolicy.enabledStagedUpgrades(...enabledUpgrades),
+	});
+}
 ```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+The schema is the same for either flag value; only the selected upgrades change.
+Use the returned configuration with `tree.viewWith(configuration)`.
+In this example, `enableStrings` represents the application's rollout decision; additional flags can select more tokens in the same array.
+Import the `TreeViewConfiguration` type from `@fluidframework/tree`, and `SchemaFactoryBeta` and the `SchemaUpgrade` type from `@fluidframework/tree/beta`.
+`TreeViewConfigurationAlpha` and `StagedSchemaUpgradePolicy` come from `@fluidframework/tree/alpha`.
+The [complete source and imports](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaUpgradeExamples/policySelection.ts) are compiled and exercised by the walkthrough tests.
 
 When a view is constructed with enabled staged upgrades:
 
-- <ApiLink package="fluid-framework" api="(TreeViewAlpha:interface).initialize">`initialize()`</ApiLink> includes the enabled staged changes in the new document's stored schema.
-- <ApiLink package="fluid-framework" api="TreeView.upgradeSchema">`upgradeSchema()`</ApiLink> enables them when upgrading an existing document, while preserving any already-enabled staged upgrades.
-- `compatibility` reflects the enabled upgrades when determining what actions are possible.
+-   Calling <ApiLink package="fluid-framework" api="(TreeViewAlpha:interface).initialize" /> includes the enabled staged changes in the new document's stored schema.
+-   Calling <ApiLink package="fluid-framework" api="TreeView.upgradeSchema" /> enables them when upgrading an existing document, while preserving any already-enabled staged upgrades.
+-   `compatibility` reflects the enabled upgrades when determining what actions are possible.
 
 The upgrade set is fixed at view construction time and cannot be changed afterwards.
 
 ## Walkthrough: Adding RGB Colors to a Whiteboard App
 
-You have a collaborative whiteboard app where users place sticky notes.
-Currently, the `color` field on each note stores a plain string (e.g. `"red"`, `"#ff0000"`).
-You want to add a new `RgbColor` type as an additional allowed type for the `color` field — a change that is [backwards compatible but not forwards compatible](./index.mdx#schema-change-examples).
+For this example, consider a collaborative whiteboard app with sticky notes whose `color` field stores a string (for example, `"red"`).
+The application needs to add `RgbColor` as an allowed type for that field — a change that is [backwards compatible but not forwards compatible](./index.mdx#schema-change-examples).
+
+This mechanism example accesses application-owned fields directly.
+
+The application source is kept in separate [staged](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts) and [post-rollout](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaUpgradeExamples/rolloutComplete.ts) modules.
+They show successive versions of the same application model, compiled and exercised by the [schema-upgrade tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts).
+The [testing guide](./testing-schema-upgrades.mdx) uses the same staged schema.
+These are the staged application's imports:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":11,"end":17} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+import type { TreeView, TreeViewConfiguration } from "@fluidframework/tree";
+import { StagedSchemaUpgradePolicy, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
+import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta";
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
 
 ### Step 1: Define the Staged Schema
 
 Add the new type as a [staged allowed type](./allowed-types-rollout.mdx) and capture its upgrade token:
 
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":18,"end":41} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
 ```typescript
-import { SchemaFactoryAlpha, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
+const sf = new SchemaFactoryBeta("WhiteboardApp");
 
-const sf = new SchemaFactoryAlpha("WhiteboardApp");
-
-class RgbColor extends sf.object("RgbColor", {
-    r: sf.number,
-    g: sf.number,
-    b: sf.number,
+export class RgbColor extends sf.object("RgbColor", {
+	r: sf.number,
+	g: sf.number,
+	b: sf.number,
 }) {}
 
 const stagedRgbColor = sf.staged(RgbColor);
-const rgbUpgrade = stagedRgbColor.metadata.stagedSchemaUpgrade;
+const token = stagedRgbColor.metadata.stagedSchemaUpgrade;
+if (token === undefined) {
+	throw new Error("Expected a staged RGB upgrade token.");
+}
+export const rgbUpgrade: SchemaUpgrade = token;
 
-class Note extends sf.objectAlpha("Note", {
-    text: sf.string,
-    x: sf.number,
-    y: sf.number,
-    color: sf.required([sf.string, stagedRgbColor]),
+export class Note extends sf.object("Note", {
+	text: sf.string,
+	color: sf.required(sf.types([sf.string, stagedRgbColor])),
 }) {}
 
-class Board extends sf.object("Board", {
-    notes: sf.array(Note),
+export class Board extends sf.object("Board", {
+	notes: sf.array(Note),
 }) {}
 ```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+`sf.types()` accepts the annotated staged allowed type.
+`rgbUpgrade` identifies this staged change; obtaining the token does not apply it to any document.
 
 Your application code must handle `RgbColor` nodes correctly — rendering them, converting to CSS values, etc. — because once the upgrade is enabled, documents will contain them.
 
 ### Step 2: Wire Up the Feature Flag
 
-Derive the `stagedUpgradePolicy` from your feature flag system when constructing the view:
+Select the upgrade tokens to enable before constructing views.
+Pass them to `createBoardConfiguration`, then share the resulting configuration between the appropriate new-document and existing-document paths:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":42,"end":50} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
-import { StagedSchemaUpgradePolicy } from "@fluidframework/tree/alpha";
-
-function openDocument(tree, featureFlags) {
-    const stagedUpgradePolicy = featureFlags.enableRgbColors
-        ? StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade)
-        : undefined; // Restrictive: no new staged upgrades; existing ones are preserved.
-
-    const view = tree.viewWith(
-        new TreeViewConfigurationAlpha({
-            schema: Board,
-            stagedUpgradePolicy,
-        }),
-    );
-
-    if (view.compatibility.canInitialize) {
-        view.initialize(new Board({ notes: [] }));
-    } else if (view.compatibility.canUpgrade) {
-        view.upgradeSchema();
-    }
-
-    return view;
+export function createBoardConfiguration(
+	enabledUpgrades: readonly SchemaUpgrade[],
+): TreeViewConfiguration<typeof Board> {
+	return new TreeViewConfigurationAlpha({
+		schema: Board,
+		stagedUpgradePolicy: StagedSchemaUpgradePolicy.enabledStagedUpgrades(...enabledUpgrades),
+	});
 }
 ```
 
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+How your application maps flags or rollout settings to tokens is up to the application.
+Pass `[rgbUpgrade]` to enable this change, or `[]` to enable no new staged changes.
+For multiple features, collect all selected tokens into the same array; each feature may select one or several tokens.
+Use the resulting configuration in the [recommended initialization flow](../recommended-init-flow.mdx).
+That guide covers creating or loading trees, applying available upgrades, checking compatibility, and handling subsequent schema changes.
+Changing the flag does not reconfigure a view that is already open.
+
 ### Step 3: Deploy and Enable
 
-1. **Deploy** the new code. With the feature flag **off**, clients understand `RgbColor` but do not introduce it into documents.
-    New documents exclude it, and upgrading an existing string-only document leaves it string-only.
+1. **Deploy** the new code. With the feature flag **off**, clients understand `RgbColor` but do not enable it in string-only stored schemas.
+   New documents exclude it, and upgrading an existing string-only document leaves it string-only.
 
 2. **Turn on the feature flag.** New views are constructed with `rgbUpgrade` enabled:
 
@@ -140,36 +191,44 @@ function openDocument(tree, featureFlags) {
     - Users can now assign RGB colors to notes.
 
 3. **Clients without the flag** (or clients who haven't picked up the flag yet) can still **read and edit** upgraded documents because their view schema already includes `RgbColor` as a staged type.
+   They can also write RGB values where the stored schema already permits them.
+   Use a separate application-level write control if turning the feature off must stop those writes.
 
 ### Step 4: Clean Up After Full Rollout
 
-Once the upgrade is complete and all documents have been migrated, remove the staged wrappers:
+When the application no longer needs the string-only creation mode and its deployment policy permits always enabling RGB, remove the staged wrappers:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/rolloutComplete.ts","language":"typescript","start":10,"end":33} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
-import { SchemaFactory, TreeViewConfiguration } from "@fluidframework/tree";
+import { SchemaFactory, type TreeViewConfiguration } from "@fluidframework/tree";
+import { StagedSchemaUpgradePolicy, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
+import type { SchemaUpgrade } from "@fluidframework/tree/beta";
 
 const sf = new SchemaFactory("WhiteboardApp");
 
-class RgbColor extends sf.object("RgbColor", {
-    r: sf.number,
-    g: sf.number,
-    b: sf.number,
+export class RgbColor extends sf.object("RgbColor", {
+	r: sf.number,
+	g: sf.number,
+	b: sf.number,
 }) {}
 
-class Note extends sf.object("Note", {
-    text: sf.string,
-    x: sf.number,
-    y: sf.number,
-    color: sf.required([sf.string, RgbColor]),
+export class Note extends sf.object("Note", {
+	text: sf.string,
+	color: sf.required([sf.string, RgbColor]),
 }) {}
 
-class Board extends sf.object("Board", {
-    notes: sf.array(Note),
+export class Board extends sf.object("Board", {
+	notes: sf.array(Note),
 }) {}
-
-// No more alpha config or feature flags needed
-const config = new TreeViewConfiguration({ schema: Board });
 ```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+Remove `rgbUpgrade` from the application's selected upgrade tokens; RGB no longer needs explicit enablement.
 
 ## Understanding Irreversibility
 
@@ -177,11 +236,12 @@ Once a document's stored schema has been upgraded, it cannot be downgraded.
 Turning the feature flag off must therefore stop new enablement rather than undo enablement in existing documents.
 With the flag off, this client's policy excludes `RgbColor` from new documents and does not add it to documents that still permit only strings.
 For a document that already permits `RgbColor`, however, `upgradeSchema()` preserves that enabled upgrade while applying any other compatible additions.
+The upgrade policy does not prohibit writes already allowed by stored schema.
 
 This makes a feature-flag rollback safe only while the client retains the staged reading support:
 
-- **Clients running the staged code** (Step 1 and above) can still read, edit, and make compatible upgrades to already-upgraded documents.
-- **Clients running older code** (before the staged type was added) **cannot** open upgraded documents. This is why [client saturation](./index.mdx#staged-rollouts) of the staged code is important before enabling the flag.
+-   **Clients running the staged code** (Step 1 and above) can still read, edit, and make compatible upgrades to already-upgraded documents.
+-   **Clients running older code** (before the staged type was added) **cannot** open upgraded documents. This is why [client saturation](./index.mdx#staged-rollouts) of the staged code is important before enabling the flag.
 
 Plan your rollout with this in mind: ensure that all active clients have the staged code before turning on the flag.
 
@@ -200,27 +260,28 @@ The query only reports the stored state; it does not perform the upgrade.
 
 ## Best Practices
 
-- **Wait for client saturation before enabling.**
-  Monitor your client version distribution to ensure all (or tolerably most) users have deployed the code with the staged schema before enabling the flag.
+-   **Wait for client saturation before enabling.**
+    Monitor your client version distribution to ensure all (or tolerably most) users have deployed the code with the staged schema before enabling the flag.
 
-- **One upgrade token per feature.**
-  Each `staged()` or `stagedOptional()` call creates a separate upgrade token. Group related schema changes under the same feature flag by enabling all their tokens together.
+-   **Enable the schema changes required by a feature.**
+    Each `staged()` or `stagedOptional()` call creates a separate upgrade token.
+    If a feature requires multiple staged schema changes, its flag should select all the required tokens.
 
-- **Test before enabling.**
-  Use [testing schema upgrades](./testing-schema-upgrades.mdx) to verify your code handles the upgraded schema correctly before turning on the flag in production.
+-   **Test before enabling.**
+    Use [testing schema upgrades](./testing-schema-upgrades.mdx) to verify your code handles the upgraded schema correctly before turning on the flag in production.
 
-- **Use `snapshotSchemaCompatibility` tests.**
+-   **Use `snapshotSchemaCompatibility` tests.**
     Write <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">`snapshotSchemaCompatibility`</ApiLink> tests to verify compatibility across the view-schema versions in your rollout.
     Supplement them with the stored-state tests described below.
 
-- **Test the stored states your rollout can produce.**
-  Different feature-flag combinations can enable different staged upgrades for the same view schema.
-  Compatibility snapshots currently assume restrictive staging, so they do not exercise every enabled or partially enabled state.
-  Cover those states with [live-document tests](./testing-schema-upgrades.mdx), including upgrades by clients whose flags are off.
+-   **Test the stored states your rollout can produce.**
+    Different feature-flag combinations can enable different staged upgrades for the same view schema.
+    Compatibility snapshots currently assume restrictive staging, so they do not exercise every enabled or partially enabled state.
+    Cover those states with [live-document tests](./testing-schema-upgrades.mdx), including upgrades by clients whose flags are off.
 
 ## See Also
 
-- [Schema Evolution](./index.mdx) — Overview of schema changes and compatibility
-- [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) — Staged allowed type rollout process
-- [Testing Schema Upgrades](./testing-schema-upgrades.mdx) — Creating test documents with future schema states
-- [Types of Schema Changes](./types-of-changes.mdx) — Which changes are safe vs breaking
+-   [Schema Evolution](./index.mdx) — Overview of schema changes and compatibility
+-   [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) — Staged allowed type rollout process
+-   [Testing Schema Upgrades](./testing-schema-upgrades.mdx) — Creating test documents with future schema states
+-   [Types of Schema Changes](./types-of-changes.mdx) — Which changes are safe vs breaking
