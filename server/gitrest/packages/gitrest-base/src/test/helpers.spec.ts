@@ -5,15 +5,205 @@
 
 import assert from "node:assert";
 import type { Request } from "express";
+import express from "express";
+import { Provider } from "nconf";
+import request from "supertest";
+import { NetworkError } from "@fluidframework/server-services-client";
+import { NullExternalStorageManager } from "../externalStorageManager";
+import { create as createSummaryRoutes } from "../routes/summaries";
 import {
 	Constants,
+	getFilesystemManagerFactory,
 	getRepoManagerParamsFromRequest,
+	getRepoManagerFromWriteAPI,
 	getRepositoryRoot,
 	getRepoPath,
+	MemFsManagerFactory,
+	IsomorphicGitManagerFactory,
 	sizeof,
 } from "../utils";
 
 describe("helpers", () => {
+	describe("per-document write creation", () => {
+		it("preserves a missing durable container error for an ordinary write", async () => {
+			const failure = new NetworkError(404, "Missing");
+			const factory = new IsomorphicGitManagerFactory(
+				{ useRepoOwner: false, baseDir: "/" },
+				{ defaultFileSystemManagerFactory: new MemFsManagerFactory() },
+				new NullExternalStorageManager(),
+				true,
+			);
+			await assert.rejects(
+				getRepoManagerFromWriteAPI(
+					{
+						open: async () => {
+							throw failure;
+						},
+						create: (params) => factory.create(params),
+					},
+					{
+						repoOwner: "owner",
+						repoName: "tenant",
+						storageRoutingId: { tenantId: "tenant", documentId: "document" },
+					},
+					true,
+				),
+				(error: unknown) => error === failure,
+			);
+		});
+
+		for (const missingStatus of [400, 404]) {
+			it(`creates content for ${
+				missingStatus === 404 ? "initial" : "legacy"
+			} missing storage with ${missingStatus}`, async () => {
+				const inner = new IsomorphicGitManagerFactory(
+					{ useRepoOwner: false, baseDir: "/" },
+					{ defaultFileSystemManagerFactory: new MemFsManagerFactory() },
+					new NullExternalStorageManager(),
+					true,
+				);
+				const repository = await getRepoManagerFromWriteAPI(
+					{
+						open: async () => {
+							throw new NetworkError(missingStatus, "Missing");
+						},
+						create: async (params) => inner.create(params),
+					},
+					{
+						repoOwner: "owner",
+						repoName: "tenant",
+						storageRoutingId: { tenantId: "tenant", documentId: "document" },
+					},
+					true,
+					false,
+					missingStatus === 404,
+				);
+				const blob = await repository.createBlob({ content: "new", encoding: "utf-8" });
+				assert.strictEqual((await repository.getBlob(blob.sha)).content, "bmV3");
+			});
+		}
+		for (const status of [403, 409, 503]) {
+			it(`does not create after an ownership or dependency failure ${status}`, async () => {
+				const failure = new NetworkError(status, "Denied");
+				await assert.rejects(
+					getRepoManagerFromWriteAPI(
+						{
+							open: async () => {
+								throw failure;
+							},
+							create: async () => {
+								throw new Error("Unexpected creation");
+							},
+						},
+						{ repoOwner: "owner", repoName: "tenant" },
+						true,
+					),
+					(error: unknown) => error === failure,
+				);
+			});
+		}
+		for (const ephemeral of [true, false]) {
+			it(`preserves missing-storage failure outside durable per-document writes, ephemeral=${ephemeral}`, async () => {
+				const failure = new NetworkError(404, "Missing");
+				await assert.rejects(
+					getRepoManagerFromWriteAPI(
+						{
+							open: async () => {
+								throw failure;
+							},
+							create: async () => {
+								throw new Error("Unexpected creation");
+							},
+						},
+						{ repoOwner: "owner", repoName: "tenant", isEphemeralContainer: ephemeral },
+						ephemeral,
+						false,
+						true,
+					),
+					(error: unknown) => error === failure,
+				);
+			});
+		}
+
+		for (const optimized of [false, true]) {
+			it(`creates an initial durable summary after missing storage, optimized=${optimized}`, async () => {
+				const fileSystem = new MemFsManagerFactory();
+				const factory = new IsomorphicGitManagerFactory(
+					{ useRepoOwner: false, baseDir: "/" },
+					{ defaultFileSystemManagerFactory: fileSystem },
+					new NullExternalStorageManager(),
+					true,
+				);
+				const config = new Provider({}).use("memory").defaults({
+					git: { repoPerDocEnabled: true, enableOptimizedInitialSummary: optimized },
+				});
+				const api = request(
+					express()
+						.use(express.json())
+						.use(
+							createSummaryRoutes(
+								config,
+								{ defaultFileSystemManagerFactory: fileSystem },
+								{
+									open: async () => {
+										throw new NetworkError(404, "Missing");
+									},
+									create: (params) => factory.create(params),
+								},
+							),
+						),
+				);
+				const response = await api
+					.post("/repos/owner/tenant/git/summaries?initial=true")
+					.set(Constants.StorageRoutingIdHeader, "tenant:document")
+					.send({ type: "container", sequenceNumber: 0, entries: [], message: "Initial" })
+					.expect(201);
+				const repository = await factory.open({
+					repoOwner: "owner",
+					repoName: "tenant",
+					storageRoutingId: { tenantId: "tenant", documentId: "document" },
+				});
+				assert.strictEqual(
+					(await repository.getCommit(response.body.id)).sha,
+					response.body.id,
+				);
+			});
+		}
+	});
+
+	describe("filesystem selection", () => {
+		const durable = new MemFsManagerFactory();
+		const ephemeral = new MemFsManagerFactory();
+
+		it("selects only the dedicated ephemeral filesystem for ephemeral requests", () => {
+			assert.strictEqual(
+				getFilesystemManagerFactory(
+					{
+						defaultFileSystemManagerFactory: durable,
+						ephemeralFileSystemManagerFactory: ephemeral,
+					},
+					true,
+				),
+				ephemeral,
+			);
+		});
+
+		it("preserves durable filesystem selection without an ephemeral factory", () => {
+			assert.strictEqual(
+				getFilesystemManagerFactory({ defaultFileSystemManagerFactory: durable }, false),
+				durable,
+			);
+		});
+
+		it("fails closed when the ephemeral filesystem is unavailable", () => {
+			assert.throws(
+				() =>
+					getFilesystemManagerFactory({ defaultFileSystemManagerFactory: durable }, true),
+				{ name: "NetworkError", code: 503, canRetry: false },
+			);
+		});
+	});
+
 	describe("getRepoPath", () => {
 		it("builds a path from valid components", () => {
 			assert.strictEqual(getRepoPath("tenant", "doc"), "tenant/doc");

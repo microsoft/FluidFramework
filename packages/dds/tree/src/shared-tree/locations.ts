@@ -43,8 +43,9 @@ import {
 	type TreeArrayNode,
 	type TreeLocationResolver,
 	type TreeLocationResolution,
+	isTextLocationNode,
+	textLocationArray,
 } from "../simple-tree/index.js";
-import { isTextLocationNode, textLocationArray } from "../text/index.js";
 import { brand, isReadonlyArray } from "../util/index.js";
 
 import {
@@ -120,13 +121,11 @@ function unavailable(reason: "target-deleted" | "invalid-location"): TreeLocatio
  * There is no persistent index, background subscription, or additional summary data.
  */
 export class DefaultTreeLocationResolver implements TreeLocationResolver {
-	private disposed = false;
-	private readonly envelopeValidator: SchemaValidationFunction<
+	#disposed = false;
+	readonly #envelopeValidator: SchemaValidationFunction<
 		typeof capturedTreeLocationEnvelopeSchema
 	>;
-	private readonly locationValidator: SchemaValidationFunction<
-		typeof capturedTreeLocationSchema
-	>;
+	readonly #locationValidator: SchemaValidationFunction<typeof capturedTreeLocationSchema>;
 
 	public constructor(
 		private readonly checkout: CheckoutBase,
@@ -136,24 +135,24 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 		private readonly mintRevisionTag: () => RevisionTag,
 	) {
 		const validator = extractJsonValidator(jsonValidator);
-		this.envelopeValidator = validator.compile(capturedTreeLocationEnvelopeSchema);
-		this.locationValidator = validator.compile(capturedTreeLocationSchema);
+		this.#envelopeValidator = validator.compile(capturedTreeLocationEnvelopeSchema);
+		this.#locationValidator = validator.compile(capturedTreeLocationSchema);
 	}
 
 	public dispose(): void {
-		this.disposed = true;
+		this.#disposed = true;
 	}
 
-	private checkUsable(): void {
+	#checkUsable(): void {
 		this.checkout.breaker.use();
-		if (this.disposed || this.checkout.disposed) {
+		if (this.#disposed || this.checkout.disposed) {
 			throw new UsageError(
 				"Cannot use location resolution after the view has been disposed or switched branches.",
 			);
 		}
 	}
 
-	private revisionKey(commit: GraphCommit<SharedTreeChange>): CapturedRevision {
+	#revisionKey(commit: GraphCommit<SharedTreeChange>): CapturedRevision {
 		return {
 			branchId: "main",
 			revision:
@@ -161,8 +160,8 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 		};
 	}
 
-	private getMainSource(): LocationRevisionSource {
-		this.checkUsable();
+	#getMainSource(): LocationRevisionSource {
+		this.#checkUsable();
 		const source = this.checkout.getLocationRevisionSource();
 		if (source === undefined) {
 			throw new UsageError(
@@ -185,7 +184,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 	public capture(
 		locations: TreeLocation | readonly TreeLocation[],
 	): CapturedTreeLocation | CapturedTreeLocation[] {
-		const source = this.getMainSource();
+		const source = this.#getMainSource();
 		if (source.head !== this.checkout.getLocationHead()) {
 			throw new UsageError(
 				"Cannot capture locations while the main view has pending local edits.",
@@ -196,7 +195,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 				"Cannot capture locations before the main view has a sequenced revision.",
 			);
 		}
-		const revision = this.revisionKey(source.head);
+		const revision = this.#revisionKey(source.head);
 		const captureOne = (location: TreeLocation): CapturedTreeLocation => {
 			if (!isTreeNode(location.node)) {
 				throw new UsageError("A captured location requires a SimpleTree node.");
@@ -286,7 +285,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 	public resolve(
 		captured: CapturedTreeLocation | readonly CapturedTreeLocation[],
 	): TreeLocationResolution | TreeLocationResolution[] {
-		const source = this.getMainSource();
+		const source = this.#getMainSource();
 		const captures = isReadonlyArray(captured) ? captured : [captured];
 		const groups = new Map<
 			string,
@@ -297,7 +296,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 			}
 		>();
 		const results: TreeLocationResolution[] = captures.map((capture: unknown, index) => {
-			if (this.envelopeValidator.check(capture)) {
+			if (this.#envelopeValidator.check(capture)) {
 				const { revision } = capture;
 				const key = JSON.stringify([revision.branchId, revision.revision]);
 				let group = groups.get(key);
@@ -341,7 +340,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 		let sequenced = false;
 		while (true) {
 			sequenced ||= commit === source.head;
-			if (sequenced && matchesRevision(revision, this.revisionKey(commit))) {
+			if (sequenced && matchesRevision(revision, this.#revisionKey(commit))) {
 				break;
 			}
 			if (commit.wasTrimmed || commit.parent === undefined) {
@@ -373,7 +372,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 			replay = activeReplay;
 			const tracked = locations.map(
 				(location): { location: TrackedLocation; text: boolean } | undefined => {
-					if (!this.locationValidator.check(location)) {
+					if (!this.#locationValidator.check(location)) {
 						return undefined;
 					}
 					const reference = decodeReference(location.node, revision);

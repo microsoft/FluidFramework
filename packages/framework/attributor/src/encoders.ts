@@ -55,12 +55,16 @@ export interface SerializedAttributor {
 }
 
 export class AttributorSerializer implements IAttributorSerializer {
+	readonly #timestampEncoder: TimestampEncoder;
+
 	public constructor(
 		private readonly makeAttributor: (
 			entries: Iterable<[number, AttributionInfo]>,
 		) => IAttributor,
-		private readonly timestampEncoder: TimestampEncoder,
-	) {}
+		timestampEncoder: TimestampEncoder,
+	) {
+		this.#timestampEncoder = timestampEncoder;
+	}
 
 	public encode(attributor: IAttributor): SerializedAttributor {
 		const interner = new MutableStringInterner();
@@ -77,7 +81,7 @@ export class AttributorSerializer implements IAttributorSerializer {
 		const serialized: SerializedAttributor = {
 			interner: interner.getSerializable(),
 			seqs,
-			timestamps: this.timestampEncoder.encode(timestamps),
+			timestamps: this.#timestampEncoder.encode(timestamps),
 			attributionRefs,
 		};
 
@@ -87,7 +91,7 @@ export class AttributorSerializer implements IAttributorSerializer {
 	public decode(encoded: SerializedAttributor): IAttributor {
 		const interner = new MutableStringInterner(encoded.interner);
 		const { seqs, timestamps: encodedTimestamps, attributionRefs } = encoded;
-		const timestamps = this.timestampEncoder.decode(encodedTimestamps);
+		const timestamps = this.#timestampEncoder.decode(encodedTimestamps);
 		assert(
 			seqs.length === timestamps.length && timestamps.length === attributionRefs.length,
 			0x4b1 /* serialized attribution columns should have the same length */,

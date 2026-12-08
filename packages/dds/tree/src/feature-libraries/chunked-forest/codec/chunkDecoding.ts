@@ -25,7 +25,7 @@ import {
 	type IdDecodingContext,
 } from "../../../util/index.js";
 import { BasicChunk } from "../basicChunk.js";
-import { defaultChunkPolicy } from "../chunkTree.js";
+import { defaultChunkPolicy, groupChunks } from "../chunkTree.js";
 import { emptyChunk } from "../emptyChunk.js";
 import { SequenceChunk } from "../sequenceChunk.js";
 import { TreeShape, UniformChunk, type ChunkShape, type FieldShape } from "../uniformChunk.js";
@@ -35,6 +35,7 @@ import {
 	type ChunkDecoder,
 	type StreamCursor,
 	getChecked,
+	getFullyChecked,
 	readStream,
 	readStreamBoolean,
 	readStreamNumber,
@@ -283,11 +284,11 @@ abstract class UniformShapeDecoder implements ChunkDecoder {
 	/**
 	 * Whether plan analysis has started, preventing recursive analysis from following cycles.
 	 */
-	private planResolved = false;
+	#planResolved = false;
 	/**
 	 * Cached plan, or `undefined` while analysis is in progress or when no uniform plan is supported.
 	 */
-	private plan?: UniformDecodingPlan;
+	#plan?: UniformDecodingPlan;
 
 	/**
 	 * Returns the cached {@link UniformDecodingPlan}, computing it on first use.
@@ -298,11 +299,11 @@ abstract class UniformShapeDecoder implements ChunkDecoder {
 	public getUniformDecodingPlan(
 		decoders: readonly ChunkDecoder[],
 	): UniformDecodingPlan | undefined {
-		if (!this.planResolved) {
-			this.planResolved = true;
-			this.plan = this.buildUniformDecodingPlan(decoders);
+		if (!this.#planResolved) {
+			this.#planResolved = true;
+			this.#plan = this.buildUniformDecodingPlan(decoders);
 		}
-		return this.plan;
+		return this.#plan;
 	}
 
 	/**
@@ -361,7 +362,10 @@ function decodeUniform(
 	let values: TreeValue[];
 	const encodedSize = plan.encodedSize * repetitions;
 	assertNonNegativeSafeInteger(encodedSize);
-	assert(encodedSize <= stream.data.length - stream.offset, "incomplete uniform chunk data");
+	assert(
+		encodedSize <= stream.data.length - stream.offset,
+		0xdd6 /* incomplete uniform chunk data */,
+	);
 	if (
 		plan.valuesAreVerbatim &&
 		stream.offset === 0 &&
@@ -386,7 +390,7 @@ function decodeUniform(
 			}
 		}
 	}
-	return new UniformChunk(
+	return UniformChunk.takeValues(
 		plan.treeShape.withTopLevelLength(length),
 		values,
 		plan.idCompressor,
@@ -399,24 +403,24 @@ function decodeUniform(
  * to a {@link NodeDecoder} built from the resulting shape.
  */
 export class SpecializedNodeDecoder extends UniformShapeDecoder {
-	private readonly inner: NodeDecoder;
+	readonly #inner: NodeDecoder;
 	public constructor(
 		shape: EncodedSpecializedNodeShape,
 		context: DecoderContext<EncodedChunkShape>,
 	) {
 		super();
-		this.inner = new NodeDecoder(normalizeToNodeShape(shape, context), context);
+		this.#inner = new NodeDecoder(normalizeToNodeShape(shape, context), context);
 	}
 	protected buildUniformDecodingPlan(
 		decoders: readonly ChunkDecoder[],
 	): UniformDecodingPlan | undefined {
-		return this.inner.getUniformDecodingPlan(decoders);
+		return this.#inner.getUniformDecodingPlan(decoders);
 	}
 	public initialize(decoders: readonly ChunkDecoder[]): void {
-		this.inner.initialize(decoders);
+		this.#inner.initialize(decoders);
 	}
 	public decode(stream: StreamCursor): TreeChunk {
-		return this.inner.decode(stream);
+		return this.#inner.decode(stream);
 	}
 }
 
@@ -492,7 +496,7 @@ function readIdentifierValue(
 	const value = readStream(stream);
 	assert(
 		typeof value === "number" || typeof value === "string",
-		"identifier must be string or number",
+		0xdd7 /* identifier must be string or number */,
 	);
 	return typeof value === "string"
 		? value
@@ -508,24 +512,19 @@ export function deaggregateChunks(chunk: TreeChunk): TreeChunk[] {
 	if (chunk === emptyChunk) {
 		return [];
 	}
-	// TODO: when handling of SequenceChunks has better performance (for example in cursors),
-	// consider keeping SequenceChunks here if they are longer than some threshold.
 	if (chunk instanceof SequenceChunk) {
+		if (chunk.subChunks.length > defaultChunkPolicy.sequenceChunkInlineThreshold) {
+			return [chunk];
+		}
 		// Could return [] here, however the logic in this file is designed to never produce an empty SequenceChunk, so its better to throw an error here to detect bugs.
 		assert(chunk.subChunks.length > 0, 0x735 /* Unexpected empty sequence */);
 		// Logic in this file is designed to never produce an unneeded (single item) SequenceChunks, so its better to throw an error here to detect bugs.
 		assert(chunk.subChunks.length > 1, 0x736 /* Unexpected single item sequence */);
 
 		for (const sub of chunk.subChunks) {
-			// The logic in this file is designed to never produce an nested SequenceChunks or emptyChunk, so its better to throw an error here to detect bugs.
-			assert(!(sub instanceof SequenceChunk), 0x737 /* unexpected nested sequence */);
 			assert(sub !== emptyChunk, 0x738 /* unexpected empty chunk */);
-
-			sub.referenceAdded();
 		}
-
-		chunk.referenceRemoved();
-		return chunk.subChunks;
+		return chunk.takeChildren();
 	} else {
 		return [chunk];
 	}
@@ -534,10 +533,10 @@ export function deaggregateChunks(chunk: TreeChunk): TreeChunk[] {
 /**
  * Normalize a {@link TreeChunk}[] into a single TreeChunk.
  *
- * Avoids creating nested or less than 2 child {@link SequenceChunk}s.
+ * Keeps long sequences grouped and avoids wrappers with fewer than two children.
  */
 export function aggregateChunks(input: TreeChunk[]): TreeChunk {
-	const chunks = input.flatMap(deaggregateChunks);
+	const chunks = groupChunks(input.flatMap(deaggregateChunks), defaultChunkPolicy);
 	switch (chunks.length) {
 		case 0: {
 			return emptyChunk;
@@ -558,7 +557,7 @@ export class NestedArrayDecoder implements ChunkDecoder {
 	/**
 	 * Element decoder linked during initialization and used by general decoding.
 	 */
-	private decoder!: ChunkDecoder;
+	#decoder!: ChunkDecoder;
 
 	public constructor(private readonly shape: EncodedNestedArrayShape) {}
 
@@ -567,7 +566,7 @@ export class NestedArrayDecoder implements ChunkDecoder {
 	 * @remarks
 	 * A number specifies a positive repetition count for elements that consume no encoded data (see {@link EncodedNestedArrayShape}); an array contains the encoded element data.
 	 */
-	private decodeArray!: (data: number | StreamCursor["data"]) => TreeChunk;
+	#decodeArray!: (data: number | StreamCursor["data"]) => TreeChunk;
 
 	public decode(stream: StreamCursor): TreeChunk {
 		const data = readStream(stream);
@@ -577,20 +576,23 @@ export class NestedArrayDecoder implements ChunkDecoder {
 				return emptyChunk;
 			}
 		} else {
-			assert(Array.isArray(data), "expected nested array data");
+			assert(Array.isArray(data), 0xdd8 /* expected nested array data */);
 		}
-		return this.decodeArray(data);
+		return this.#decodeArray(data);
 	}
 
 	public initialize(decoders: readonly ChunkDecoder[]): void {
-		this.decoder = getChecked(decoders, this.shape);
-		const plan = getUniformDecodingPlan(this.decoder, decoders);
-		this.decodeArray =
+		this.#decoder = getFullyChecked(decoders, this.shape);
+		const plan = getUniformDecodingPlan(this.#decoder, decoders);
+		this.#decodeArray =
 			plan === undefined
-				? this.decodeGeneral.bind(this)
+				? this.#decodeGeneral.bind(this)
 				: (data) => {
 						if (typeof data === "number") {
-							assert(plan.encodedSize === 0, "expected data for nonempty uniform encoding");
+							assert(
+								plan.encodedSize === 0,
+								0xdd9 /* expected data for nonempty uniform encoding */,
+							);
 							return decodeUniform(plan, data, { data: [], offset: 0 });
 						}
 						if (data.length === 0) {
@@ -598,7 +600,7 @@ export class NestedArrayDecoder implements ChunkDecoder {
 						}
 						assert(
 							plan.encodedSize > 0 && data.length % plan.encodedSize === 0,
-							"incomplete uniform chunk data",
+							0xdda /* incomplete uniform chunk data */,
 						);
 						return decodeUniform(plan, data.length / plan.encodedSize, {
 							data,
@@ -612,8 +614,8 @@ export class NestedArrayDecoder implements ChunkDecoder {
 	 * @remarks
 	 * This can handle all cases, and is used as a fallback when no faster option is available.
 	 */
-	private decodeGeneral(data: number | StreamCursor["data"]): TreeChunk {
-		const decoder = this.decoder;
+	#decodeGeneral(data: number | StreamCursor["data"]): TreeChunk {
+		const decoder = this.#decoder;
 
 		const chunks: TreeChunk[] = [];
 
@@ -628,7 +630,10 @@ export class NestedArrayDecoder implements ChunkDecoder {
 			while (inner.offset !== inner.data.length) {
 				const previousOffset = inner.offset;
 				chunks.push(decoder.decode(inner));
-				assert(inner.offset > previousOffset, "nested array decoder must consume data");
+				assert(
+					inner.offset > previousOffset,
+					0xddb /* nested array decoder must consume data */,
+				);
 			}
 		}
 
@@ -643,7 +648,7 @@ export class InlineArrayDecoder extends UniformShapeDecoder {
 	/**
 	 * Element decoder linked during initialization and used by general decoding.
 	 */
-	private decoder!: ChunkDecoder;
+	#decoder!: ChunkDecoder;
 	public constructor(private readonly shape: EncodedInlineArrayShape) {
 		super();
 	}
@@ -651,7 +656,7 @@ export class InlineArrayDecoder extends UniformShapeDecoder {
 	protected buildUniformDecodingPlan(
 		decoders: readonly ChunkDecoder[],
 	): UniformDecodingPlan | undefined {
-		const plan = getUniformDecodingPlan(getChecked(decoders, this.shape.shape), decoders);
+		const plan = getUniformDecodingPlan(getFullyChecked(decoders, this.shape.shape), decoders);
 		if (plan === undefined) {
 			return undefined;
 		}
@@ -675,19 +680,19 @@ export class InlineArrayDecoder extends UniformShapeDecoder {
 		};
 	}
 	public initialize(decoders: readonly ChunkDecoder[]): void {
-		this.decoder = getChecked(decoders, this.shape.shape);
+		this.#decoder = getFullyChecked(decoders, this.shape.shape);
 		const plan = this.getUniformDecodingPlan(decoders);
 		this.decode =
 			plan === undefined
-				? this.decodeGeneral.bind(this)
+				? this.#decodeGeneral.bind(this)
 				: (stream) => decodeUniform(plan, 1, stream);
 	}
 	/**
 	 * Decodes the fixed number of elements individually when their shape has no uniform plan.
 	 */
-	private decodeGeneral(stream: StreamCursor): TreeChunk {
+	#decodeGeneral(stream: StreamCursor): TreeChunk {
 		const length = this.shape.length;
-		const decoder = this.decoder;
+		const decoder = this.#decoder;
 		const chunks: TreeChunk[] = [];
 		for (let index = 0; index < length; index++) {
 			chunks.push(decoder.decode(stream));
@@ -738,13 +743,13 @@ export class AnyDecoder implements ChunkDecoder {
 	/**
 	 * Batch-local decoder table indexed by shape indices read from the stream.
 	 */
-	private decoders!: readonly ChunkDecoder[];
+	#decoders!: readonly ChunkDecoder[];
 	public initialize(decoders: readonly ChunkDecoder[]): void {
-		this.decoders = decoders;
+		this.#decoders = decoders;
 	}
 	public decode(stream: StreamCursor): TreeChunk {
 		const shapeIndex = readStreamNumber(stream);
-		const decoder = getChecked(this.decoders, shapeIndex);
+		const decoder = getFullyChecked(this.#decoders, shapeIndex);
 		return decoder.decode(stream);
 	}
 }
@@ -762,6 +767,7 @@ function fieldDecoder(
 	key: FieldKey,
 	shape: number,
 ): BasicFieldDecoder {
+	// NodeDecoder's constructor validates fixed-field shape indices.
 	const decoder = getChecked(decoders, shape);
 	return (stream) => {
 		return [key, decoder.decode(stream)];
@@ -772,41 +778,45 @@ function fieldDecoder(
  * Decoder for {@link EncodedNodeShape}s.
  */
 export class NodeDecoder extends UniformShapeDecoder {
-	private readonly type?: TreeNodeSchemaIdentifier;
+	readonly #type?: TreeNodeSchemaIdentifier;
 	/**
 	 * Cached shape for the direct, single-value leaf decoding strategy, when applicable.
 	 */
-	private readonly leafShape?: ChunkShape;
+	readonly #leafShape?: ChunkShape;
 	/**
 	 * Decoders for fixed fields, linked during initialization for the general node decoding strategy.
 	 */
-	private fieldDecoders!: readonly BasicFieldDecoder[];
+	#fieldDecoders!: readonly BasicFieldDecoder[];
 	/**
 	 * Decoder for fields whose keys are supplied by the stream, when the encoded shape allows them.
 	 */
-	private extraFieldsDecoder?: ChunkDecoder;
+	#extraFieldsDecoder?: ChunkDecoder;
 	public constructor(
 		private readonly shape: EncodedNodeShape,
 		private readonly context: DecoderContext<EncodedChunkShape>,
 	) {
 		super();
-		this.type = shape.type === undefined ? undefined : context.identifier(shape.type);
+		this.#type = shape.type === undefined ? undefined : context.identifier(shape.type);
 		for (const [, fieldShape] of shape.fields ?? []) {
 			assertValidIndex(fieldShape, context.shapes);
 		}
 		if (
-			this.type !== undefined &&
+			this.#type !== undefined &&
 			shape.value === true &&
 			(shape.fields?.length ?? 0) === 0 &&
 			shape.extraFields === undefined
 		) {
 			const chunkShape =
-				builtInLeafChunkShapes.get(this.type) ??
-				new TreeShape(this.type, true, []).withTopLevelLength(1);
-			this.leafShape = chunkShape;
+				builtInLeafChunkShapes.get(this.#type) ??
+				new TreeShape(this.#type, true, []).withTopLevelLength(1);
+			this.#leafShape = chunkShape;
 			this.decode = (stream): TreeChunk => {
 				const value = readStreamValue(stream);
-				return new UniformChunk(chunkShape, [value], context.idDecodingContext.idCompressor);
+				return UniformChunk.takeValues(
+					chunkShape,
+					[value],
+					context.idDecodingContext.idCompressor,
+				);
 			};
 		}
 	}
@@ -814,7 +824,7 @@ export class NodeDecoder extends UniformShapeDecoder {
 	protected buildUniformDecodingPlan(
 		decoders: readonly ChunkDecoder[],
 	): UniformDecodingPlan | undefined {
-		if (this.type === undefined || this.shape.extraFields !== undefined) {
+		if (this.#type === undefined || this.shape.extraFields !== undefined) {
 			return undefined;
 		}
 		const valueShape = this.shape.value;
@@ -822,7 +832,7 @@ export class NodeDecoder extends UniformShapeDecoder {
 		if (
 			valueShape !== true &&
 			valueShape !== false &&
-			!(compressedIdentifier && this.type === "com.fluidframework.leaf.string")
+			!(compressedIdentifier && this.#type === "com.fluidframework.leaf.string")
 		) {
 			return undefined;
 		}
@@ -839,6 +849,7 @@ export class NodeDecoder extends UniformShapeDecoder {
 				return undefined;
 			}
 			keys.add(key);
+			// The constructor validates fixed-field shape indices.
 			const plan = getUniformDecodingPlan(getChecked(decoders, fieldShape), decoders);
 			if (plan === undefined) {
 				return undefined;
@@ -862,8 +873,8 @@ export class NodeDecoder extends UniformShapeDecoder {
 		const context = this.context.idDecodingContext;
 		return {
 			treeShape:
-				this.leafShape?.treeShape ??
-				new TreeShape(this.type, hasValue, fields, compressedIdentifier),
+				this.#leafShape?.treeShape ??
+				new TreeShape(this.#type, hasValue, fields, compressedIdentifier),
 			idCompressor: context.idCompressor,
 			topLevelLength: 1,
 			encodedSize,
@@ -882,7 +893,7 @@ export class NodeDecoder extends UniformShapeDecoder {
 	}
 
 	public initialize(decoders: readonly ChunkDecoder[]): void {
-		if (this.leafShape !== undefined) {
+		if (this.#leafShape !== undefined) {
 			return;
 		}
 		const fieldDecoders: BasicFieldDecoder[] = [];
@@ -890,15 +901,15 @@ export class NodeDecoder extends UniformShapeDecoder {
 			const key: FieldKey = this.context.identifier(fieldKey);
 			fieldDecoders.push(fieldDecoder(decoders, key, fieldShape));
 		}
-		this.fieldDecoders = fieldDecoders;
-		this.extraFieldsDecoder =
+		this.#fieldDecoders = fieldDecoders;
+		this.#extraFieldsDecoder =
 			this.shape.extraFields === undefined
 				? undefined
-				: getChecked(decoders, this.shape.extraFields);
+				: getFullyChecked(decoders, this.shape.extraFields);
 	}
 	public decode(stream: StreamCursor): TreeChunk {
 		const type: TreeNodeSchemaIdentifier =
-			this.type ?? readStreamIdentifier(stream, this.context);
+			this.#type ?? readStreamIdentifier(stream, this.context);
 		// TODO: Consider typechecking against stored schema in here somewhere.
 
 		const value = readValue(stream, this.shape.value, this.context.idDecodingContext);
@@ -915,13 +926,13 @@ export class NodeDecoder extends UniformShapeDecoder {
 			}
 		}
 
-		for (const decoder of this.fieldDecoders) {
+		for (const decoder of this.#fieldDecoders) {
 			const [key, content] = decoder(stream);
 			addField(key, content);
 		}
 
-		if (this.extraFieldsDecoder !== undefined) {
-			const decoder = this.extraFieldsDecoder;
+		if (this.#extraFieldsDecoder !== undefined) {
+			const decoder = this.#extraFieldsDecoder;
 			const inner = readStreamStream(stream);
 			while (inner.offset !== inner.data.length) {
 				const key: FieldKey = readStreamIdentifier(inner, this.context);
