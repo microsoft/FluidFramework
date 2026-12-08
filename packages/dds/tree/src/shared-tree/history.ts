@@ -26,12 +26,12 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 	/**
 	 * Holds a copy of data that may become inaccessible when the commit is trimmed.
 	 */
-	private readonly snapshot: {
+	readonly #snapshot: {
 		readonly revision: SessionSpaceCompressedId;
 		readonly parent: GraphCommit<SharedTreeChange> | undefined;
 		readonly customMetadata: CustomMetadataTree | undefined;
 	};
-	private parentCache?: {
+	#parentCache?: {
 		readonly prior: GraphCommit<SharedTreeChange> | undefined;
 		readonly cached: TreeBranchCommitMetadata | undefined;
 	};
@@ -48,7 +48,7 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 			commit.revision !== "root",
 			0xd33 /* Cannot construct metadata for the root commit */,
 		);
-		this.snapshot = {
+		this.#snapshot = {
 			revision: commit.revision,
 			parent: commit.parent,
 			customMetadata: commit.customMetadata,
@@ -56,15 +56,15 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 	}
 
 	public get revision(): CommitRevision {
-		return this.idCompressor.decompress(this.snapshot.revision);
+		return this.idCompressor.decompress(this.#snapshot.revision);
 	}
 
 	public get custom(): JsonCompatibleReadOnlyObject | undefined {
-		return flattenCustomMetadata(this.snapshot.customMetadata);
+		return flattenCustomMetadata(this.#snapshot.customMetadata);
 	}
 
 	public get customTree(): CustomMetadataTree | undefined {
-		return this.snapshot.customMetadata;
+		return this.#snapshot.customMetadata;
 	}
 
 	public get revertTo(): ((options?: RevertToOptionsAlpha) => void) | undefined {
@@ -73,12 +73,12 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 
 	public getParent(): TreeBranchCommitMetadata | undefined {
 		if (this.commit.wasTrimmed) {
-			delete this.parentCache;
+			this.#parentCache = undefined;
 			return undefined;
 		}
-		const parent = this.snapshot.parent;
-		if (parent !== this.parentCache?.prior) {
-			this.parentCache = {
+		const parent = this.#snapshot.parent;
+		if (parent !== this.#parentCache?.prior) {
+			this.#parentCache = {
 				prior: parent,
 				cached:
 					parent === undefined || parent.wasTrimmed
@@ -86,7 +86,7 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 						: new LazyTreeBranchCommitMetadata(parent, this.idCompressor, this.getRevertTo),
 			};
 		}
-		return this.parentCache?.cached;
+		return this.#parentCache?.cached;
 	}
 }
 

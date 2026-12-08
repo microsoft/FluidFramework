@@ -595,20 +595,20 @@ class SharedEncoders {
 	/**
 	 * The constant leaf encoders, by leaf type and then by value.
 	 */
-	private readonly constantLeaves: NestedMap<TreeNodeSchemaIdentifier, Value, NodeEncoder> =
+	readonly #constantLeaves: NestedMap<TreeNodeSchemaIdentifier, Value, NodeEncoder> =
 		new Map();
 	/**
 	 * The dictionary encoders, by leaf type and the sorted JSON of their values.
 	 */
-	private readonly dictionaries = new Map<string, DictionaryLeafEncoder>();
+	readonly #dictionaries = new Map<string, DictionaryLeafEncoder>();
 	/**
 	 * The specialized encoders, by their base encoder and the encoders of their fields.
 	 */
-	private readonly specialized = new Map<string, NodeEncoder>();
+	readonly #specialized = new Map<string, NodeEncoder>();
 	/**
-	 * A number for each field key and encoder in the keys of {@link SharedEncoders.specialized}.
+	 * A number for each field key and encoder in the keys of `SharedEncoders.#specialized`.
 	 */
-	private readonly ids = new Map<unknown, number>();
+	readonly #ids = new Map<unknown, number>();
 
 	/**
 	 * Gets the encoder of a leaf with a constant value, and makes it if it does not exist.
@@ -617,7 +617,7 @@ class SharedEncoders {
 	 */
 	public constantLeaf(leafType: TreeNodeSchemaIdentifier, value: Value): NodeEncoder {
 		return getOrCreateInNestedMap(
-			this.constantLeaves,
+			this.#constantLeaves,
 			leafType,
 			value,
 			() => new NodeShapeBasedEncoder(leafType, [value], [], undefined),
@@ -636,7 +636,7 @@ class SharedEncoders {
 		// Sort the values, so that the same set of values in a different order gets the same encoder.
 		const sortedValueJson = admitted.map((value) => JSON.stringify(value)).sort();
 		const cacheKey = `${leafType}:${sortedValueJson.join(",")}`;
-		return getOrCreate(this.dictionaries, cacheKey, () => {
+		return getOrCreate(this.#dictionaries, cacheKey, () => {
 			const encoders = new Map(
 				admitted.map((value) => [value, this.constantLeaf(leafType, value)]),
 			);
@@ -669,7 +669,7 @@ class SharedEncoders {
 		const fieldOverrides: KeyedFieldEncoder[] = [];
 		// The cache key: the id of `base`, and the ids of each field key and its override.
 		// Calls with the same key get the same encoder object, so the shapes table holds one shape for them.
-		let cacheKey = `${this.id(base)}`;
+		let cacheKey = `${this.#id(base)}`;
 		for (const field of path.fields) {
 			cursor.enterField(field.key);
 			cursor.enterNode(0);
@@ -700,25 +700,25 @@ class SharedEncoders {
 					encoder:
 						override instanceof DictionaryLeafEncoder ? override : asFieldEncoder(override),
 				});
-				cacheKey += `,${this.id(field.key)}=${this.id(override)}`;
+				cacheKey += `,${this.#id(field.key)}=${this.#id(override)}`;
 			}
 		}
 		return fieldOverrides.length === 0
 			? base
 			: getOrCreate(
-					this.specialized,
+					this.#specialized,
 					cacheKey,
 					() => new SpecializedNodeShapeEncoder(base, fieldOverrides),
 				);
 	}
 
 	/**
-	 * Gets a number that identifies `value` in the cache keys of {@link SharedEncoders.specialized}.
+	 * Gets a number that identifies `value` in the cache keys of `SharedEncoders.#specialized`.
 	 * @remarks
 	 * The first new value gets 0, the next gets 1, and so on. The same value always gets the same number.
 	 */
-	private id(value: unknown): number {
-		return getOrCreate(this.ids, value, () => this.ids.size);
+	#id(value: unknown): number {
+		return getOrCreate(this.#ids, value, () => this.#ids.size);
 	}
 }
 
@@ -789,7 +789,7 @@ function savesBytes(count: number, jsonLength: number, indexBytes: number): bool
  * It also adds approximately one run for each run of the value, because the run of a pinned value has a different shape from the items next to it.
  *
  * Each value is checked alone, so a rare value of a leaf does not change the pins of the common values.
- * Pins of different leaves can make more signatures and runs together than the sum of the pins alone. See {@link SingleTypeSequenceEncoder.chooseNodeEncoders}.
+ * Pins of different leaves can make more signatures and runs together than the sum of the pins alone. See `SingleTypeSequenceEncoder.#chooseNodeEncoders`.
  * @param values - The value of the leaf in each item that has the leaf, in item order.
  * @param valueCounts - The number of items with each value of the leaf.
  * @param jsonLengths - The length of each value as JSON. Only for the values that are in more than one item.
@@ -954,8 +954,8 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 		const itemsAreObjects = this.trackedFields.has(this.itemType);
 		outputBuffer.push(
 			itemsAreObjects
-				? this.encodeObjects(cursor, itemEncoder, context)
-				: this.encodeLeaves(cursor, itemEncoder, context),
+				? this.#encodeObjects(cursor, itemEncoder, context)
+				: this.#encodeLeaves(cursor, itemEncoder, context),
 		);
 	}
 
@@ -964,14 +964,14 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	 * @param itemEncoder - The encoder of {@link SingleTypeSequenceEncoder.itemType}.
 	 * @returns The data of the field.
 	 */
-	private encodeObjects(
+	#encodeObjects(
 		cursor: ITreeCursorSynchronous,
 		itemEncoder: NodeEncoder,
 		context: EncoderContext,
 	): BufferFormat {
-		const itemEncoders = this.chooseNodeEncoders(cursor, itemEncoder, context);
+		const itemEncoders = this.#chooseNodeEncoders(cursor, itemEncoder, context);
 		cursor.firstNode();
-		return this.encodeRuns(itemEncoders, context, (encoder, buffer) => {
+		return this.#encodeRuns(itemEncoders, context, (encoder, buffer) => {
 			encoder.encodeNode(cursor, context, buffer);
 			cursor.nextNode();
 		});
@@ -985,7 +985,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	 * @param itemEncoder - The encoder of {@link SingleTypeSequenceEncoder.itemType}.
 	 * @returns The data of the field.
 	 */
-	private encodeLeaves(
+	#encodeLeaves(
 		cursor: ITreeCursorSynchronous,
 		itemEncoder: NodeEncoder,
 		context: EncoderContext,
@@ -1003,7 +1003,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 			}
 			return unpinned.encoders.get(value) ?? itemEncoder;
 		});
-		return this.encodeRuns(itemEncoders, context, (encoder, buffer, index) => {
+		return this.#encodeRuns(itemEncoders, context, (encoder, buffer, index) => {
 			if (encoder === itemEncoder) {
 				buffer.push(leaf.values[index] as TreeValue);
 			}
@@ -1016,7 +1016,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	 * @param encodeItem - Writes the item at `index` with `encoder` to `buffer`. It is called for each item, in order.
 	 * @returns The data of the field.
 	 */
-	private encodeRuns(
+	#encodeRuns(
 		itemEncoders: readonly NodeEncoder[],
 		context: EncoderContext,
 		encodeItem: (encoder: NodeEncoder, buffer: BufferFormat, index: number) => void,
@@ -1027,7 +1027,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 			const runEncoder = itemEncoders[runStart] ?? fail(0xdde /* missing item encoder */);
 			// A run ends at the end of the field, or before an item with a different encoder.
 			if (index === itemEncoders.length || itemEncoders[index] !== runEncoder) {
-				this.writeRun(buffer, runEncoder, runStart, index, context, encodeItem);
+				this.#writeRun(buffer, runEncoder, runStart, index, context, encodeItem);
 				runStart = index;
 			}
 		}
@@ -1043,7 +1043,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	 * All items of a run have the same shape, so all of them have data or none of them do.
 	 * @param encoder - The encoder of all items of the run.
 	 */
-	private writeRun(
+	#writeRun(
 		buffer: BufferFormat,
 		encoder: NodeEncoder,
 		start: number,
@@ -1069,7 +1069,7 @@ class SingleTypeSequenceEncoder implements FieldEncoder {
 	 * @remarks
 	 * The cursor reads the fields of a node again only for the first node with each signature, to make its specialized encoder.
 	 */
-	private chooseNodeEncoders(
+	#chooseNodeEncoders(
 		cursor: ITreeCursorSynchronous,
 		itemEncoder: NodeEncoder,
 		context: EncoderContext,

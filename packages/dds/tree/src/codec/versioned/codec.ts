@@ -436,7 +436,7 @@ export class VersionDispatchingCodecBuilder<
 	public build(
 		options: TBuildOptions & CodecWriteOptions,
 	): VersionDispatchingCodec<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext> {
-		const [applied, decoder] = this.buildDecoderInternal(options);
+		const [applied, decoder] = this.#buildDecoderInternal(options);
 		const writeVersion = getWriteVersion(this.name, options, applied);
 		return {
 			...decoder,
@@ -447,7 +447,7 @@ export class VersionDispatchingCodecBuilder<
 		};
 	}
 
-	private buildDecoderInternal(
+	#buildDecoderInternal(
 		options: TBuildOptions,
 	): [
 		EvaluatedCodecVersion<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>[],
@@ -501,7 +501,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 		VersionDispatchingCodec<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>,
 		"decode"
 	> {
-		return this.buildDecoderInternal(options)[1];
+		return this.#buildDecoderInternal(options)[1];
 	}
 
 	public getCodecTree(clientVersion: OldestSupportedClientVersion): CodecTree<TFormatVersion> {
