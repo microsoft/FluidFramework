@@ -138,6 +138,8 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			0x76a /* Must release existing visitor before acquiring another */,
 		);
 
+		// Copy-on-write can replace borrowed storage even when the visitor makes no logical edits.
+		this.#events.emit("beforeChange");
 		const rootSequenceEditor = this.#rootSequence.acquireEditor();
 		const rootScope = rootSequenceEditor.acquireChild(0);
 		const compressor = {
@@ -384,6 +386,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 		);
 		if (destination.parent === undefined) {
 			cursorToMove.setToDetachedSequence(destination.fieldKey);
+			cursorToMove.state = ITreeSubscriptionCursorState.Current;
 			return TreeNavigationResult.Ok;
 		}
 		const result = this.tryMoveCursorToNode(destination.parent, cursorToMove);
