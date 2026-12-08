@@ -3,6 +3,8 @@
  * Licensed under the MIT License.
  */
 
+import { skipInProductionInner } from "#debugAssertions";
+
 /**
  * Asserts the specified condition.
  *
@@ -207,9 +209,6 @@ export function prefixPredicate(
  * @internal
  */
 export function debugAssert(predicate: () => true | { toString(): string }): void {
-	// This is valid since the contract for this function is that "predicate" should be side effect free and never return non true in production scenarios:
-	// it returning non-true indicates a bug is present, and that the validation it does to detect the bug is only desired in specific test/debug situations.
-	// Production scenarios, where pure code is removed, should never hit a failing predicate, and thus this code should be side effect free.
 	skipInProduction(() => {
 		if (debugAssertsEnabled) {
 			const result = predicate();
@@ -253,13 +252,8 @@ export function configureDebugAsserts(enabled: boolean): boolean {
 /**
  * Checks if non-production conditional code like {@link debugAssert} is included in this build.
  * @remarks
- * Such code can be optimized out by bundlers or by {@link emulateProductionBuild}: this checks if that has occurred.
- *
- * The non-production used by this library is annotated with `__PURE__` and `#__NO_SIDE_EFFECTS__` and has no return value and thus is removed by bundlers when optimizing based on these annotations.
- * Typically this means that such code is removed in production builds.
- * More details on these annotations can be found at {@link  https://github.com/javascript-compiler-hints/compiler-notations-spec/tree/main}.
- * @privateRemarks
- * See {@link skipInProductionInner}.
+ * Returns false when package resolution selects the production implementation or
+ * {@link emulateProductionBuild} disables non-production code for testing.
  * @alpha
  */
 export function nonProductionConditionalsIncluded(): boolean {
@@ -312,7 +306,8 @@ export function emulateProductionBuild(enable = true): void {
 let emulateProductionBuildCount = 0;
 
 /**
- * Runs `conditional` only in debug/development (non optimized/minified) builds, but optimizes it out of production builds.
+ * Runs `conditional` in development builds and plain Node.js, unless production behavior is being emulated.
+ * The `production` package condition takes precedence over `node`; resolvers matching none of the conditions also use the no-op implementation.
  *
  * @param conditional - This function will only be run in some configurations so it should be pure (at least in production scenarios).
  * It can be used to interact with debug only functionality that is also removed in production builds, or to do validation/testing/debugging that can be assumed to be side effect-free in production where it might be removed.
@@ -326,32 +321,4 @@ export function skipInProduction(conditional: () => void): void {
 	skipInProductionInner(() => {
 		if (emulateProductionBuildCount === 0) conditional();
 	});
-}
-
-/**
- * Run `conditional` only in debug/development (non optimized/minified) builds, but optimize it out of production builds.
- *
- * @param conditional - This function will only be run in some configurations so it should be pure (at least in production scenarios).
- * It can be used to interact with debug only functionality that is also removed in production builds, or to do validation/testing/debugging that can be assumed to be side effect-free in production where it might be removed.
- * @remarks
- * Great care must be taken when using this to ensure that bugs are not introduced which only occur when `conditional` is not run.
- * One way to do this is to provide an alternative way to disable the effects of `conditional` in development builds so both configurations can be tested:
- * {@link debugAssert} uses this pattern.
- *
- * @privateRemarks
- * Since this function has no built in option for toggling it in development for testing, it is not exported and is only used as a building block for other testable options.
- * There are some additional details about syntax and bundler support in https://github.com/javascript-compiler-hints/compiler-notations-spec/tree/main .
- * This code uses both NO_SIDE_EFFECTS and PURE to maximize compatibility: for any bundler supporting both they are redundant.
- */
-// Using the exact syntax from https://github.com/javascript-compiler-hints/compiler-notations-spec/blob/main/no-side-effects-notation-spec.md to maximize compatibility with tree-shaking tools.
-// eslint-disable-next-line spaced-comment
-/*#__NO_SIDE_EFFECTS__*/
-function skipInProductionInner(conditional: () => void): void {
-	// Here __PURE__ annotation is used to indicate that is is safe to optimize out this call.
-	// This is valid since the contract for this function is that "conditional" should be side effect free if it were run in production scenarios
-	// See https://webpack.js.org/guides/tree-shaking/#mark-a-function-call-as-side-effect-free for documentation on this annotation.
-
-	// Using the exact syntax from https://webpack.js.org/guides/tree-shaking/#mark-a-function-call-as-side-effect-free to maximize compatibility with tree-shaking tools.
-	// eslint-disable-next-line spaced-comment
-	/*#__PURE__*/ conditional();
 }
