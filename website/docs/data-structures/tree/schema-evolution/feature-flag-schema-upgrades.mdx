@@ -100,7 +100,10 @@ These are the staged application's imports:
 
 ```typescript
 import type { TreeView, TreeViewConfiguration } from "@fluidframework/tree";
-import { StagedSchemaUpgradePolicy, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
+import {
+	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
+	TreeViewConfigurationAlpha,
+} from "@fluidframework/tree/alpha";
 import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta";
 ```
 
@@ -204,7 +207,10 @@ When the application no longer needs the string-only creation mode and its deplo
 
 ```typescript
 import { SchemaFactory, type TreeViewConfiguration } from "@fluidframework/tree";
-import { StagedSchemaUpgradePolicy, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
+import {
+	StagedSchemaUpgradePolicy, // Retained for other staged features and future rollouts.
+	TreeViewConfigurationAlpha,
+} from "@fluidframework/tree/alpha";
 import type { SchemaUpgrade } from "@fluidframework/tree/beta";
 
 const sf = new SchemaFactory("WhiteboardApp");

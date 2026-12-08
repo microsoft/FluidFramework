@@ -46,7 +46,10 @@ The staged model uses these imports:
 
 ```typescript
 import type { TreeView, TreeViewConfiguration } from "@fluidframework/tree";
-import { StagedSchemaUpgradePolicy, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
+import {
+	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
+	TreeViewConfigurationAlpha,
+} from "@fluidframework/tree/alpha";
 import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta";
 ```
 
@@ -97,8 +100,14 @@ The test functions use the model's `Note`, `RgbColor`, and `rgbUpgrade` exports,
 import { strict as assert } from "node:assert";
 
 import { TreeViewConfiguration } from "@fluidframework/tree";
-import { StagedSchemaUpgradePolicy, TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
-import { createIndependentTreeBeta, createIndependentTreeView } from "@fluidframework/tree/beta";
+import {
+	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
+	TreeViewConfigurationAlpha,
+} from "@fluidframework/tree/alpha";
+import {
+	createIndependentTreeBeta, // Supports reopening the same tree with another view.
+	createIndependentTreeView,
+} from "@fluidframework/tree/beta";
 ```
 
 {/* prettier-ignore-end */}

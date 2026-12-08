@@ -15,11 +15,11 @@ import { strict as assert } from "node:assert";
 
 import { TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy,
+	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import {
-	createIndependentTreeBeta,
+	createIndependentTreeBeta, // Supports reopening the same tree with another view.
 	createIndependentTreeView,
 } from "@fluidframework/tree/beta";
 

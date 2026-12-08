@@ -11,7 +11,7 @@
 
 import type { TreeView, TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy,
+	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta";
