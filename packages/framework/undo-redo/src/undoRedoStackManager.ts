@@ -24,7 +24,7 @@ enum UndoRedoMode {
  */
 class Stack<T> {
 	public itemPushedCallback: (() => void) | undefined;
-	private readonly items: T[] = [];
+	readonly #items: T[] = [];
 	constructor(...items: T[]) {
 		if (items !== undefined) {
 			for (const item of items) this.push(item);
@@ -32,20 +32,20 @@ class Stack<T> {
 	}
 
 	public empty(): boolean {
-		return this.items.length === 0;
+		return this.#items.length === 0;
 	}
 	public top(): T | undefined {
 		if (!this.empty()) {
-			return this.items[0];
+			return this.#items[0];
 		}
 		return undefined;
 	}
 	public pop(): T | undefined {
-		return this.items.shift();
+		return this.#items.shift();
 	}
 
 	public push(item: T): void {
-		this.items.unshift(item);
+		this.#items.unshift(item);
 		if (this.itemPushedCallback !== undefined) {
 			this.itemPushedCallback();
 		}
@@ -59,20 +59,20 @@ class UndoRedoStack extends Stack<Stack<IRevertible> | undefined> {
 	public push(item: Stack<IRevertible> | undefined): void {
 		if (item !== undefined) {
 			// eslint-disable-next-line @typescript-eslint/unbound-method
-			item.itemPushedCallback = () => this.callItemPushedCallback;
+			item.itemPushedCallback = () => this.#callItemPushedCallback;
 		}
 		super.push(item);
 	}
 
 	public closeCurrentOperationIfInProgress(): void {
 		if (this.top() === undefined) {
-			this.callItemPushedCallback();
+			this.#callItemPushedCallback();
 		} else {
 			this.push(undefined);
 		}
 	}
 
-	private callItemPushedCallback(): void {
+	#callItemPushedCallback(): void {
 		if (this.itemPushedCallback !== undefined) {
 			this.itemPushedCallback();
 		}
