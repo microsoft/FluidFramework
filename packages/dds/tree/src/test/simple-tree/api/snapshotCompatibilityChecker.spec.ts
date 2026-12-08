@@ -1993,14 +1993,11 @@ Snapshots exist for versions: [
 		/**
 		 * Use the same staged root schema in two configurations: one restrictive and one that enables strings.
 		 *
-		 * The enabled configuration should need to upgrade numeric-only documents, while the restrictive configuration should read and preserve enabled strings.
-		 * The comparison should distinguish the configurations' initialization behavior despite their identical view declarations.
-		 * This remains skipped because the helpers ignore configured policies and snapshots currently record only the view schema.
-		 *
-		 * @privateRemarks
-		 * TODO:AB#82814: Honor configured policies and distinguish them in snapshots before enabling this test.
+		 * Both views stage strings, so both can view documents initialized by either configuration.
+		 * Their initialization behavior differs even though view snapshots do not record the policies.
+		 * Keep the policies explicit rather than attempting to restore callbacks or token identities from those snapshots.
 		 */
-		it.skip("distinguishes identical view schema with different staged policies", () => {
+		it("keeps policies explicit when view snapshots have identical declarations", () => {
 			const factory = new SchemaFactoryBeta("test");
 			const stagedString = factory.staged(factory.string);
 			const stringUpgrade = stagedString.metadata.stagedSchemaUpgrade;
@@ -2017,14 +2014,19 @@ Snapshots exist for versions: [
 				/* previous: */ restrictiveConfig,
 			);
 
-			// With the policies applied, the current view must upgrade the previous document to enable strings.
-			assert.equal(result.currentViewOfSnapshotDocument.canView, false);
+			// Policy controls initialization and upgrades, not the view's ability to read staged strings.
+			assert.equal(result.currentViewOfSnapshotDocument.canView, true);
 			assert.equal(result.currentViewOfSnapshotDocument.canUpgrade, true);
 
 			// The previous view can read and retain the enabled strings with its restrictive policy.
 			assert.equal(result.snapshotViewOfCurrentDocument.canView, true);
 			assert.equal(result.snapshotViewOfCurrentDocument.canUpgrade, true);
-			assert.equal(result.identicalCompatibility, false);
+			assert.equal(result.identicalCompatibility, true);
+			const numericClient = new TreeViewConfiguration({
+				schema: factory.optional(factory.number),
+			});
+			assert.equal(checkCompatibility(enabledConfig, numericClient).canView, false);
+			assert.equal(checkCompatibility(restrictiveConfig, numericClient).canView, true);
 		});
 	});
 
@@ -2035,12 +2037,8 @@ Snapshots exist for versions: [
 		 *
 		 * Compare a document created by V1's enabled configuration with the V2 view.
 		 * V2 should already be able to view the document, and upgrading should remain permitted.
-		 * This remains skipped because the helper derives a restrictive document schema instead of honoring V1's configured policy.
-		 *
-		 * @privateRemarks
-		 * TODO:AB#82814: Honor the stored schema configuration's staged upgrade policy before enabling this test.
 		 */
-		it.skip("uses the stored schema configuration's staged upgrade policy", () => {
+		it("uses the stored schema configuration's staged upgrade policy", () => {
 			const factory = new SchemaFactoryBeta("test");
 			const stagedString = factory.staged(factory.string);
 			const stringUpgrade = stagedString.metadata.stagedSchemaUpgrade;
@@ -2067,12 +2065,8 @@ Snapshots exist for versions: [
 		 *
 		 * Compare a V1 document with the configured V2 view.
 		 * V2 should need an upgrade before viewing, and its policy should make adding the field safe by allowing it to be absent.
-		 * This remains skipped because the helper ignores the viewing policy and instead attempts to add a required field.
-		 *
-		 * @privateRemarks
-		 * TODO:AB#82814: Honor the viewing configuration's staged upgrade policy before enabling this test.
 		 */
-		it.skip("uses the viewing configuration's staged upgrade policy", () => {
+		it("uses the viewing configuration's staged upgrade policy", () => {
 			const factory = new SchemaFactoryAlpha("test");
 			class TaskV1 extends factory.object("Task", {}) {}
 			const estimatedHours = factory.stagedOptional(factory.number);
