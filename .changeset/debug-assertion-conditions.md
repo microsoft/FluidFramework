@@ -2,9 +2,9 @@
 "@fluidframework/core-utils": minor
 "__section": other
 ---
-Disable production debug checks independently of minification
+Disable Fluid's internal debug checks in production independently of minification
 
-The package condition now determines whether `debugAssert` evaluates its predicate and `skipInProduction` runs its callback.
+The package condition now determines whether Fluid runs its internal debug assertions and other development-only checks.
 Previously, production builds relied on the optimizer to disable these checks.
 
 | Build | Before | Now |
@@ -17,5 +17,5 @@ Previously, production builds relied on the optimizer to disable these checks.
 Plain Node.js still runs debug checks by default. To disable them, use `node --conditions=production`; setting `NODE_ENV=production` alone does not select that condition.
 The `production` condition takes precedence over `node`. Resolvers that select neither `development` nor `node` use the production fallback.
 
-Disabling a check prevents its callback from running. Whether the callback's code is also removed from the bundle depends on the optimizer.
+Disabled checks do not run. Whether their code is also removed from the bundle depends on the optimizer.
 Ordinary assertions still enforce their conditions in every build.
