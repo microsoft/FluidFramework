@@ -6,6 +6,7 @@
 import {
 	cheapRebaseValidation,
 	deltaFieldMapHasChanges,
+	expandDetachedFieldRanges,
 	makeAnonChange,
 	makeChangeAtomId,
 	makeDetachedFieldIndex,
@@ -19,7 +20,8 @@ import {
 	type IEditableForest,
 	type TreeChunk,
 } from "../../core/index.js";
-import { brand, hasSingle, type Mutable, type RangeQueryResult } from "../../util/index.js";
+import { brand, type Mutable, type RangeQueryResult } from "../../util/index.js";
+import { chunkTree, defaultChunkPolicy } from "../chunked-forest/index.js";
 import {
 	getFromChangeAtomIdMap,
 	newChangeAtomIdBTree,
@@ -85,44 +87,49 @@ export function minimizeModularChangeset(
 }
 
 class ModularChangeMinimizer {
-	private readonly builtNodeIds: ChangeAtomIdBTree<true>;
+	readonly #builtNodeIds: ChangeAtomIdBTree<true>;
 
 	/**
 	 * This contains the set of root IDs associated with built nodes.
 	 * Note that this includes both IDs for built roots as well as the detach IDs for nodes detached from another build tree.
 	 */
-	private readonly builtRootIds: ChangeAtomIdRangeMap<true>;
-	private readonly outputAttachStates: ChangeAtomIdBTree<NodeAttachState>;
-	private readonly rootIdToNodeId: ChangeAtomIdBTree<NodeId>;
+	readonly #builtRootIds: ChangeAtomIdRangeMap<true>;
+	readonly #outputAttachStates: ChangeAtomIdBTree<NodeAttachState>;
+	readonly #rootIdToNodeId: ChangeAtomIdBTree<NodeId>;
+
+	readonly #change: ModularChangeset;
+	readonly #fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>;
 
 	public constructor(
-		private readonly change: ModularChangeset,
-		private readonly fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+		change: ModularChangeset,
+		fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
 	) {
+		this.#change = change;
+		this.#fieldKinds = fieldKinds;
 		cheapRebaseValidation("Malformed minimize input", () =>
 			isChangesetValid(change, fieldKinds),
 		);
-		this.outputAttachStates = getOutputNodeAttachStates(change, fieldKinds);
+		this.#outputAttachStates = getOutputNodeAttachStates(change, fieldKinds);
 		const nodeInfo = getNodeInfo(change, fieldKinds);
-		this.builtNodeIds = nodeInfo.builtNodeIds;
-		this.builtRootIds = nodeInfo.builtRootIds;
-		this.rootIdToNodeId = nodeInfo.rootIdToNodeId;
+		this.#builtNodeIds = nodeInfo.builtNodeIds;
+		this.#builtRootIds = nodeInfo.builtRootIds;
+		this.#rootIdToNodeId = nodeInfo.rootIdToNodeId;
 	}
 
 	public minimize(forestFactory: () => IEditableForest): ModularChangeset {
 		const residualChange: Mutable<ModularChangeset> = filterEdits(
-			this.change,
-			this.filterEditsForResidualChange.bind(this),
-			this.filterRenamesForResidualChange.bind(this),
+			this.#change,
+			this.#filterEditsForResidualChange.bind(this),
+			this.#filterRenamesForResidualChange.bind(this),
 			(fieldChanges, roots, nodeChanges, nodeAliases) =>
-				this.updateResidualBuiltNodeLocations(fieldChanges, roots, nodeChanges, nodeAliases),
-			this.fieldKinds,
+				this.#updateResidualBuiltNodeLocations(fieldChanges, roots, nodeChanges, nodeAliases),
+			this.#fieldKinds,
 		);
 
-		this.squashBuilds(residualChange, forestFactory);
+		this.#squashBuilds(residualChange, forestFactory);
 
 		cheapRebaseValidation("Malformed minimize output", () =>
-			isChangesetValid(residualChange, this.fieldKinds),
+			isChangesetValid(residualChange, this.#fieldKinds),
 		);
 		return residualChange;
 	}
@@ -132,26 +139,26 @@ class ModularChangeMinimizer {
 	 * The detaches are squashed into the build trees,
 	 * so in the residual change these nodes should be represented under their new root locations.
 	 */
-	private updateResidualBuiltNodeLocations(
+	#updateResidualBuiltNodeLocations(
 		_residualFieldChanges: FieldChangeMap,
 		residualRoots: RootNodeTable,
 		residualNodeChanges: ChangeAtomIdBTree<NodeChangeset>,
 		_nodeAliases: ChangeAtomIdBTree<NodeId>,
 	): void {
-		for (const rootEntry of this.builtRootIds.entries()) {
+		for (const rootEntry of this.#builtRootIds.entries()) {
 			let rootId = rootEntry.start;
 			let countRemaining = rootEntry.length;
 			while (countRemaining > 0) {
 				let countProcessed = countRemaining;
 				const nodeIdEntry = rangeQueryChangeAtomIdMap(
-					this.rootIdToNodeId,
+					this.#rootIdToNodeId,
 					rootId,
 					countProcessed,
 				);
 				countProcessed = nodeIdEntry.length;
 
 				// In legacy formats, The built root should be represented at the attach location, if any.
-				const residualDetachLocationEntry = this.getResidualRootDetachLocation(
+				const residualDetachLocationEntry = this.#getResidualRootDetachLocation(
 					rootId,
 					countProcessed,
 				);
@@ -169,7 +176,7 @@ class ModularChangeMinimizer {
 					getFromChangeAtomIdMap(residualNodeChanges, nodeIdEntry.value) !== undefined
 				) {
 					const squashedRootId = getNewRootIdFromOldRootId(
-						this.change.rootNodes,
+						this.#change.rootNodes,
 						rootId,
 						1,
 					).value;
@@ -177,11 +184,11 @@ class ModularChangeMinimizer {
 					residualRoots.nodeChanges.delete([rootId.revision, rootId.localId]);
 					assignRootChange(
 						residualRoots,
-						this.change.nodeToParent,
+						this.#change.nodeToParent,
 						squashedRootId,
 						nodeIdEntry.value,
 						residualDetachLocationEntry.value,
-						this.change.rebaseVersion,
+						this.#change.rebaseVersion,
 					);
 				}
 
@@ -191,27 +198,27 @@ class ModularChangeMinimizer {
 		}
 	}
 
-	private getResidualRootDetachLocation(
+	#getResidualRootDetachLocation(
 		rootId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<FieldId | undefined> {
 		let countProcessed = count;
 		const detachEntry = getFirstDetachField(
-			this.change.crossFieldKeys,
+			this.#change.crossFieldKeys,
 			rootId,
 			countProcessed,
 		);
 		countProcessed = detachEntry.length;
 
 		const attachEntry = getAttachFieldForDetach(
-			this.change.crossFieldKeys,
-			this.change.rootNodes,
+			this.#change.crossFieldKeys,
+			this.#change.rootNodes,
 			rootId,
 			countProcessed,
 		);
 		countProcessed = attachEntry.length;
 
-		const detachLocationEntry = this.change.rootNodes.detachLocations.getFirst(
+		const detachLocationEntry = this.#change.rootNodes.detachLocations.getFirst(
 			rootId,
 			countProcessed,
 		);
@@ -223,45 +230,45 @@ class ModularChangeMinimizer {
 		return { value: residualDetachLocation, length: countProcessed };
 	}
 
-	private isNodeIdInBuiltTree(nodeId: NodeId | undefined): boolean {
+	#isNodeIdInBuiltTree(nodeId: NodeId | undefined): boolean {
 		return (
 			nodeId !== undefined &&
 			getFromChangeAtomIdMap(
-				this.builtNodeIds,
-				normalizeNodeId(nodeId, this.change.nodeAliases),
+				this.#builtNodeIds,
+				normalizeNodeId(nodeId, this.#change.nodeAliases),
 			) === true
 		);
 	}
 
-	private isNodeDetachedInOutput(nodeId: NodeId): boolean {
+	#isNodeDetachedInOutput(nodeId: NodeId): boolean {
 		return (
 			(getFromChangeAtomIdMap(
-				this.outputAttachStates,
-				normalizeNodeId(nodeId, this.change.nodeAliases),
+				this.#outputAttachStates,
+				normalizeNodeId(nodeId, this.#change.nodeAliases),
 			) ?? fail(0xd37 /* Should have attach state for every node ID */)) ===
 			NodeAttachState.Detached
 		);
 	}
 
-	private isFieldDetachedInOutput(fieldId: FieldId): boolean {
-		return fieldId.nodeId !== undefined && this.isNodeDetachedInOutput(fieldId.nodeId);
+	#isFieldDetachedInOutput(fieldId: FieldId): boolean {
+		return fieldId.nodeId !== undefined && this.#isNodeDetachedInOutput(fieldId.nodeId);
 	}
 
-	private shouldSquashDetach(fieldId: FieldId): boolean {
-		return this.isNodeIdInBuiltTree(fieldId.nodeId);
+	#shouldSquashDetach(fieldId: FieldId): boolean {
+		return this.#isNodeIdInBuiltTree(fieldId.nodeId);
 	}
 
-	private shouldSquashAttach(
+	#shouldSquashAttach(
 		fieldId: FieldId,
 		rootInputId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<boolean> {
-		if (!this.isNodeIdInBuiltTree(fieldId.nodeId)) {
+		if (!this.#isNodeIdInBuiltTree(fieldId.nodeId)) {
 			return { value: false, length: count };
 		}
 
 		let countProcessed = count;
-		const isMoveOfBuiltRootEntry = this.builtRootIds.getFirst(rootInputId, countProcessed);
+		const isMoveOfBuiltRootEntry = this.#builtRootIds.getFirst(rootInputId, countProcessed);
 		countProcessed = isMoveOfBuiltRootEntry.length;
 
 		const isAttachOfBuiltRoot = isMoveOfBuiltRootEntry?.value ?? false;
@@ -269,15 +276,15 @@ class ModularChangeMinimizer {
 		return { value: isAttachOfBuiltNode, length: countProcessed };
 	}
 
-	private shouldDropAttach(
+	#shouldDropAttach(
 		fieldId: FieldId,
 		rootInputId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<boolean> {
-		const isInDetachedTree = this.isFieldDetachedInOutput(fieldId);
+		const isInDetachedTree = this.#isFieldDetachedInOutput(fieldId);
 
 		let countProcessed = count;
-		const shouldSquashAttachEntry = this.shouldSquashAttach(
+		const shouldSquashAttachEntry = this.#shouldSquashAttach(
 			fieldId,
 			rootInputId,
 			countProcessed,
@@ -290,19 +297,19 @@ class ModularChangeMinimizer {
 		};
 	}
 
-	private shouldDropDetach(
+	#shouldDropDetach(
 		fieldId: FieldId,
 		detachId: ChangeAtomId,
 		count: number,
 		endpoint: FieldId | undefined,
 	): RangeQueryResult<boolean> {
 		let countProcessed = count;
-		if (this.shouldSquashDetach(fieldId)) {
+		if (this.#shouldSquashDetach(fieldId)) {
 			return { value: true, length: countProcessed };
 		}
 
 		if (endpoint !== undefined) {
-			const shouldDropAttachEntry = this.shouldDropAttach(endpoint, detachId, countProcessed);
+			const shouldDropAttachEntry = this.#shouldDropAttach(endpoint, detachId, countProcessed);
 			countProcessed = shouldDropAttachEntry.length;
 
 			if (!shouldDropAttachEntry.value) {
@@ -311,19 +318,19 @@ class ModularChangeMinimizer {
 			}
 		}
 
-		return { value: this.isFieldDetachedInOutput(fieldId), length: countProcessed };
+		return { value: this.#isFieldDetachedInOutput(fieldId), length: countProcessed };
 	}
 
-	private filterEditsForBuildChange(fieldChange: FieldChange, fieldId: FieldId): FieldChange {
+	#filterEditsForBuildChange(fieldChange: FieldChange, fieldId: FieldId): FieldChange {
 		return {
 			...fieldChange,
 			change: brand(
-				getChangeHandler(this.fieldKinds, fieldChange.fieldKind).rebaser.filterEdits(
+				getChangeHandler(this.#fieldKinds, fieldChange.fieldKind).rebaser.filterEdits(
 					fieldChange.change,
 					{
 						filterDetach: (detachId, count) =>
-							this.filterDetachForBuildChange(fieldId, detachId, count),
-						filterAttach: (id, count) => this.filterAttachForBuildChange(fieldId, id, count),
+							this.#filterDetachForBuildChange(fieldId, detachId, count),
+						filterAttach: (id, count) => this.#filterAttachForBuildChange(fieldId, id, count),
 						preserveOtherEdits: false,
 					},
 				),
@@ -331,24 +338,21 @@ class ModularChangeMinimizer {
 		};
 	}
 
-	private filterRenamesForBuildChange(
+	#filterRenamesForBuildChange(
 		oldId: ChangeAtomId,
 		_newId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<EditFilterStatus> {
-		const shouldSquashEntry = this.shouldSquashRename(oldId, count);
+		const shouldSquashEntry = this.#shouldSquashRename(oldId, count);
 		return {
 			value: shouldSquashEntry.value ? EditFilterStatus.Preserve : EditFilterStatus.Remove,
 			length: shouldSquashEntry.length,
 		};
 	}
 
-	private shouldSquashRename(
-		inputRootId: ChangeAtomId,
-		count: number,
-	): RangeQueryResult<boolean> {
+	#shouldSquashRename(inputRootId: ChangeAtomId, count: number): RangeQueryResult<boolean> {
 		let countProcessed = count;
-		const isRenameOfBuiltRootEntry = this.builtRootIds.getFirst(inputRootId, count);
+		const isRenameOfBuiltRootEntry = this.#builtRootIds.getFirst(inputRootId, count);
 		countProcessed = isRenameOfBuiltRootEntry.length;
 		return {
 			value: isRenameOfBuiltRootEntry.value === true,
@@ -356,14 +360,14 @@ class ModularChangeMinimizer {
 		};
 	}
 
-	private filterDetachForBuildChange(
+	#filterDetachForBuildChange(
 		fieldId: FieldId,
 		detachId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<FilterDetachResult> {
 		let countProcessed = count;
 
-		if (!this.shouldSquashDetach(fieldId)) {
+		if (!this.#shouldSquashDetach(fieldId)) {
 			return {
 				value: { action: EditFilterStatus.Remove },
 				length: countProcessed,
@@ -371,8 +375,8 @@ class ModularChangeMinimizer {
 		}
 
 		const moveEndpointEntry = getAttachFieldForDetach(
-			this.change.crossFieldKeys,
-			this.change.rootNodes,
+			this.#change.crossFieldKeys,
+			this.#change.rootNodes,
 			detachId,
 			countProcessed,
 		);
@@ -381,18 +385,18 @@ class ModularChangeMinimizer {
 		return { value: { action: EditFilterStatus.Preserve }, length: countProcessed };
 	}
 
-	private filterAttachForBuildChange(
+	#filterAttachForBuildChange(
 		fieldId: FieldId,
 		id: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<FilterAttachResult> {
 		let countProcessed = count;
 
-		const inputIdEntry = firstDetachIdFromAttachId(this.change.rootNodes, id, countProcessed);
+		const inputIdEntry = firstDetachIdFromAttachId(this.#change.rootNodes, id, countProcessed);
 		countProcessed = inputIdEntry.length;
 
 		const rootInputId = inputIdEntry.value;
-		const shouldSquashEntry = this.shouldSquashAttach(fieldId, rootInputId, countProcessed);
+		const shouldSquashEntry = this.#shouldSquashAttach(fieldId, rootInputId, countProcessed);
 		countProcessed = shouldSquashEntry.length;
 
 		if (!shouldSquashEntry.value) {
@@ -412,18 +416,15 @@ class ModularChangeMinimizer {
 	 * - Detaches of built roots. If part of a move, these are instead represented as an attach at the final location.
 	 * - Edits to nodes which are detached in the output, except for detaches of content which does end attached.
 	 */
-	private filterEditsForResidualChange(
-		fieldChange: FieldChange,
-		fieldId: FieldId,
-	): FieldChange {
+	#filterEditsForResidualChange(fieldChange: FieldChange, fieldId: FieldId): FieldChange {
 		return {
 			...fieldChange,
 			change: brand(
-				getChangeHandler(this.fieldKinds, fieldChange.fieldKind).rebaser.filterEdits(
+				getChangeHandler(this.#fieldKinds, fieldChange.fieldKind).rebaser.filterEdits(
 					fieldChange.change,
 					{
-						filterDetach: (...args) => this.filterDetachForResidualChange(fieldId, ...args),
-						filterAttach: (...args) => this.filterAttachForResidualChange(fieldId, ...args),
+						filterDetach: (...args) => this.#filterDetachForResidualChange(fieldId, ...args),
+						filterAttach: (...args) => this.#filterAttachForResidualChange(fieldId, ...args),
 						preserveOtherEdits: false,
 					},
 				),
@@ -431,21 +432,21 @@ class ModularChangeMinimizer {
 		};
 	}
 
-	private filterRenamesForResidualChange(
+	#filterRenamesForResidualChange(
 		oldId: ChangeAtomId,
 		newId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<EditFilterStatus> {
-		const result = this.shouldDropRename(oldId, count);
+		const result = this.#shouldDropRename(oldId, count);
 		return {
 			...result,
 			value: result.value ? EditFilterStatus.Remove : EditFilterStatus.Preserve,
 		};
 	}
 
-	private shouldDropRename(inputId: ChangeAtomId, count: number): RangeQueryResult<boolean> {
+	#shouldDropRename(inputId: ChangeAtomId, count: number): RangeQueryResult<boolean> {
 		let countProcessed = count;
-		const shouldSquashEntry = this.shouldSquashRename(inputId, countProcessed);
+		const shouldSquashEntry = this.#shouldSquashRename(inputId, countProcessed);
 		countProcessed = shouldSquashEntry.length;
 
 		if (shouldSquashEntry.value) {
@@ -453,15 +454,15 @@ class ModularChangeMinimizer {
 		}
 
 		const attachEntry = getAttachFieldForDetach(
-			this.change.crossFieldKeys,
-			this.change.rootNodes,
+			this.#change.crossFieldKeys,
+			this.#change.rootNodes,
 			inputId,
 			countProcessed,
 		);
 		countProcessed = attachEntry.length;
 
 		if (attachEntry.value !== undefined) {
-			const willDropAttachEntry = this.shouldDropAttach(
+			const willDropAttachEntry = this.#shouldDropAttach(
 				attachEntry.value,
 				inputId,
 				countProcessed,
@@ -475,21 +476,21 @@ class ModularChangeMinimizer {
 		return { value: true, length: countProcessed };
 	}
 
-	private filterDetachForResidualChange(
+	#filterDetachForResidualChange(
 		fieldId: FieldId,
 		detachId: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<FilterDetachResult> {
 		let countProcessed = count;
 		const moveEndpointEntry = getAttachFieldForDetach(
-			this.change.crossFieldKeys,
-			this.change.rootNodes,
+			this.#change.crossFieldKeys,
+			this.#change.rootNodes,
 			detachId,
 			countProcessed,
 		);
 		countProcessed = moveEndpointEntry.length;
 
-		const shouldDropEntry = this.shouldDropDetach(
+		const shouldDropEntry = this.#shouldDropDetach(
 			fieldId,
 			detachId,
 			countProcessed,
@@ -501,7 +502,7 @@ class ModularChangeMinimizer {
 			// If this is a detach from a built node, the detach has been squashed into the build trees
 			// and the detached node will be a root in the input context,
 			// so we should not represent any child change here.
-			const isDetachFromBuild = this.isNodeIdInBuiltTree(fieldId.nodeId);
+			const isDetachFromBuild = this.#isNodeIdInBuiltTree(fieldId.nodeId);
 			return {
 				value: { action: EditFilterStatus.Remove, shouldRemoveChild: isDetachFromBuild },
 				length: countProcessed,
@@ -516,18 +517,18 @@ class ModularChangeMinimizer {
 		};
 	}
 
-	private filterAttachForResidualChange(
+	#filterAttachForResidualChange(
 		fieldId: FieldId,
 		id: ChangeAtomId,
 		count: number,
 	): RangeQueryResult<FilterAttachResult> {
 		let countProcessed = count;
 
-		const inputIdEntry = getOldRootIdFromNewRootId(this.change.rootNodes, id, countProcessed);
+		const inputIdEntry = getOldRootIdFromNewRootId(this.#change.rootNodes, id, countProcessed);
 		countProcessed = inputIdEntry.length;
 
 		const rootInputId = inputIdEntry.value ?? id;
-		const shouldDropEntry = this.shouldDropAttach(fieldId, rootInputId, countProcessed);
+		const shouldDropEntry = this.#shouldDropAttach(fieldId, rootInputId, countProcessed);
 		countProcessed = shouldDropEntry.length;
 
 		if (shouldDropEntry.value) {
@@ -538,8 +539,8 @@ class ModularChangeMinimizer {
 		}
 
 		const moveEndpointEntry = getDetachFieldForAttach(
-			this.change.crossFieldKeys,
-			this.change.rootNodes,
+			this.#change.crossFieldKeys,
+			this.#change.rootNodes,
 			id,
 			countProcessed,
 		);
@@ -547,7 +548,7 @@ class ModularChangeMinimizer {
 		countProcessed = moveEndpointEntry.length;
 
 		if (moveEndpointEntry.value !== undefined) {
-			const willDropEndpointEntry = this.shouldDropDetach(
+			const willDropEndpointEntry = this.#shouldDropDetach(
 				moveEndpointEntry.value,
 				id,
 				countProcessed,
@@ -568,19 +569,19 @@ class ModularChangeMinimizer {
 		};
 	}
 
-	private squashBuilds(
+	#squashBuilds(
 		residualChange: Mutable<ModularChangeset>,
 		forestFactory: () => IEditableForest,
 	): void {
 		const changeForBuilds = filterEdits(
-			this.change,
-			this.filterEditsForBuildChange.bind(this),
-			this.filterRenamesForBuildChange.bind(this),
+			this.#change,
+			this.#filterEditsForBuildChange.bind(this),
+			this.#filterRenamesForBuildChange.bind(this),
 			undefined,
-			this.fieldKinds,
+			this.#fieldKinds,
 		);
 
-		const deltaForBuilds = intoDelta(makeAnonChange(changeForBuilds), this.fieldKinds);
+		const deltaForBuilds = intoDelta(makeAnonChange(changeForBuilds), this.#fieldKinds);
 		assert(
 			!deltaFieldMapHasChanges(deltaForBuilds.fields),
 			0xd38 /* Expected all changes to attached tree to be filtered out */,
@@ -596,15 +597,8 @@ class ModularChangeMinimizer {
 		visitDelta(deltaForBuilds, forest.acquireVisitor(), detachedFieldIndex, undefined);
 		const squashedBuilds = newChangeAtomIdBTree<TreeChunk>();
 		const cursor = forest.getCursorAboveDetachedFields();
-		for (const entry of detachedFieldIndex.entries()) {
+		for (const entry of expandDetachedFieldRanges(detachedFieldIndex.ranges())) {
 			cursor.enterField(detachedFieldIndex.toFieldKey(entry.root));
-			const chunks = forest.chunkField(cursor);
-
-			// Delta visiting currently splits ranges of nodes into individual elements,
-			// so for now we will not have more than one node in a detached field.
-			assert(hasSingle(chunks), 0xd39 /* TODO: Handle multiple chunks */);
-			const chunk = chunks[0];
-			assert(chunk.topLevelLength === 1, 0xd3a /* TODO: Handle chunk with range of nodes */);
 
 			const rootId: ChangeAtomId = {
 				revision: entry.id.major,
@@ -615,16 +609,22 @@ class ModularChangeMinimizer {
 				residualChange.crossFieldKeys,
 				residualChange.rootNodes,
 				rootId,
-				chunk.topLevelLength,
+				1,
 			);
 			assert(
-				attachEntry.length === chunk.topLevelLength,
+				attachEntry.length === 1,
 				0xd3b /* TODO: Handle chunks which are only partially attached */,
 			);
 
 			const isAttached = attachEntry.value !== undefined;
 			if (isAttached) {
-				setInChangeAtomIdMap(squashedBuilds, rootId, chunk);
+				cursor.enterNode(entry.index);
+				setInChangeAtomIdMap(
+					squashedBuilds,
+					rootId,
+					chunkTree(cursor, { policy: defaultChunkPolicy, idCompressor: undefined }),
+				);
+				cursor.exitNode();
 			}
 
 			cursor.exitField();

@@ -4,4 +4,5 @@ nyc
 src/test
 dist/test
 lib/test
+evals
 **/_api-extractor-temp/**
