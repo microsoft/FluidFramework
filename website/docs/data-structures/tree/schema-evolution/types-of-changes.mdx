@@ -135,7 +135,7 @@ See [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) for details.
 
 ### Deprecating an Allowed Type
 
-Use <ApiLink package="fluid-framework" api="SchemaFactoryAlpha.deprecated">`deprecated()`</ApiLink> (alpha) when your application should stop producing a type but still needs to open documents that permit it.
+Use <ApiLink package="fluid-framework" api="SchemaFactoryAlpha.deprecated" newApi>`deprecated()`</ApiLink> (alpha) when your application should stop producing a type but still needs to open documents that permit it.
 For example, to retire numeric colors, keep handling numbers in your code but use strings for new colors.
 Use the same factory scope and node name so the updated schema still identifies the original `Note`:
 
