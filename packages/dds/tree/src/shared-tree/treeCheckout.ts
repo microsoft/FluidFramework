@@ -44,6 +44,7 @@ import {
 	TreeStoredSchemaRepository,
 	type TreeStoredSchemaSubscription,
 	combineVisitors,
+	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
 	rebaseChange,
 	rootFieldKey,
@@ -2051,9 +2052,12 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#assertNoUntrackedRoots();
 		const trees: [string | number | undefined, number, JsonableTree][] = [];
 		const cursor = this.forest.allocateCursor("getRemovedRoots");
-		for (const { id, root } of this.#removedRoots.entries()) {
+		for (const { id, root, index } of expandDetachedFieldRanges(this.#removedRoots.ranges())) {
 			const parentField = this.#removedRoots.toFieldKey(root);
-			this.forest.moveCursorToPath({ parent: undefined, parentField, parentIndex: 0 }, cursor);
+			this.forest.moveCursorToPath(
+				{ parent: undefined, parentField, parentIndex: index },
+				cursor,
+			);
 			const tree = jsonableTreeFromCursor(cursor);
 			// This method is used for tree consistency comparison.
 			const { major, minor } = id;
@@ -2174,7 +2178,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	#assertNoUntrackedRoots(): void {
 		const cursor = this.forest.getCursorAboveDetachedFields();
 		const rootFields = new Set([rootFieldKey]);
-		for (const { root } of this.#removedRoots.entries()) {
+		for (const { root } of this.#removedRoots.ranges()) {
 			rootFields.add(this.#removedRoots.toFieldKey(root));
 		}
 

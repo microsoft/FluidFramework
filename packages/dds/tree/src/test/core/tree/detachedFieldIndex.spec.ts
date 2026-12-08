@@ -15,7 +15,9 @@ import {
 import { FluidClientVersion, type CodecWriteOptions } from "../../../codec/index.js";
 import {
 	DetachedFieldIndex,
+	type DetachedFieldIndexRecord,
 	type DetachedFieldSummary,
+	expandDetachedFieldRanges,
 	type ForestRootId,
 	makeDetachedFieldIndex,
 	makeDetachedNodeId,
@@ -373,7 +375,7 @@ describe("DetachedFieldIndex Codecs", () => {
 						const index = makeDetachedFieldIndex();
 						index.loadData(codec.decode({ version: format.formatVersion, data, maxId: 7 }));
 						assert.deepEqual(
-							new Map([...index.entries()].map(({ id, root }) => [id, root])),
+							new Map([...index.ranges()].map(({ id, root }) => [id, root])),
 							expected,
 						);
 						assert.equal(index.getSummaryData().maxId, 7);
@@ -459,6 +461,80 @@ describe("DetachedFieldIndex Codecs", () => {
 	});
 });
 
+describe("expandDetachedFieldRanges", () => {
+	it("projects empty and singleton fields without adding undefined revisions", () => {
+		assert.deepEqual([...expandDetachedFieldRanges([])], []);
+		const revision = mintRevisionTag();
+		const first = makeDetachedNodeId(undefined, 0);
+		const second = makeDetachedNodeId(revision, 1);
+		assert.deepEqual(
+			[
+				...expandDetachedFieldRanges([
+					{ id: first, root: brand(0), index: 0, count: 1 },
+					{
+						id: second,
+						root: brand(1),
+						index: 0,
+						count: 1,
+						latestRelevantRevision: revision,
+					},
+				]),
+			],
+			[
+				{ id: first, root: 0, index: 0 },
+				{ id: second, root: 1, index: 0, latestRelevantRevision: revision },
+			],
+		);
+	});
+
+	it("preserves IDs, nonzero offsets, and lifetimes when expanding range snapshots", () => {
+		const revision = mintRevisionTag();
+		const laterRevision = mintRevisionTag();
+		const ranges: DetachedFieldIndexRecord[] = [
+			{
+				id: makeDetachedNodeId(revision, 10),
+				root: brand(0),
+				index: 3,
+				count: 2,
+				latestRelevantRevision: revision,
+			},
+			{
+				id: makeDetachedNodeId(revision, 13),
+				root: brand(0),
+				index: 5,
+				count: 1,
+				latestRelevantRevision: laterRevision,
+			},
+			{ id: makeDetachedNodeId(undefined, 20), root: brand(1), index: 2, count: 2 },
+		];
+		const snapshot = structuredClone(ranges);
+		const entries = [...expandDetachedFieldRanges(ranges)];
+		assert.deepEqual(entries, [
+			{
+				id: makeDetachedNodeId(revision, 10),
+				root: 0,
+				index: 3,
+				latestRelevantRevision: revision,
+			},
+			{
+				id: makeDetachedNodeId(revision, 11),
+				root: 0,
+				index: 4,
+				latestRelevantRevision: revision,
+			},
+			{
+				id: makeDetachedNodeId(revision, 13),
+				root: 0,
+				index: 5,
+				latestRelevantRevision: laterRevision,
+			},
+			{ id: makeDetachedNodeId(undefined, 20), root: 1, index: 2 },
+			{ id: makeDetachedNodeId(undefined, 21), root: 1, index: 3 },
+		]);
+		assert.deepEqual(ranges, snapshot);
+	});
+});
+
 describe("DetachedFieldIndex methods", () => {
 	describe("createEntry", () => {
 		it("can retrieve entries after creating", () => {
@@ -497,11 +573,19 @@ describe("DetachedFieldIndex methods", () => {
 			const rootIds = [...detachedIndex.getRootsLastTouchedByRevision(revisionTag2)];
 			assert.equal(rootIds.length, 2);
 
-			const entries = [...detachedIndex.entries()];
+			const entries = [...detachedIndex.ranges()];
 			assert.deepEqual(entries, [
-				{ root: rootIds[0], latestRelevantRevision: revisionTag2, id: detachedNodeId1 },
+				{
+					root: rootIds[0],
+					index: 0,
+					count: 1,
+					latestRelevantRevision: revisionTag2,
+					id: detachedNodeId1,
+				},
 				{
 					root: rootIds[1],
+					index: 0,
+					count: 1,
 					latestRelevantRevision: revisionTag2,
 					id: { major: detachedNodeId1.major, minor: detachedNodeId1.minor + 1 },
 				},
@@ -512,7 +596,7 @@ describe("DetachedFieldIndex methods", () => {
 		});
 	});
 
-	it("entries returns all created entries", () => {
+	it("ranges returns all created entries", () => {
 		const detachedIndex = makeDetachedFieldIndex();
 
 		const revisionTag1 = mintRevisionTag();
@@ -527,12 +611,26 @@ describe("DetachedFieldIndex methods", () => {
 			root: rootId2,
 			index: 0,
 		});
-		const entries = [...detachedIndex.entries()];
+		const entries = [...detachedIndex.ranges()];
 		assert.deepEqual(entries, [
-			{ root: rootId1, latestRelevantRevision: revisionTag2, id: detachedNodeId1 },
-			{ root: rootId2, latestRelevantRevision: revisionTag2, id: detachedNodeId2 },
+			{
+				root: rootId1,
+				index: 0,
+				count: 1,
+				latestRelevantRevision: revisionTag2,
+				id: detachedNodeId1,
+			},
+			{
+				root: rootId2,
+				index: 0,
+				count: 1,
+				latestRelevantRevision: revisionTag2,
+				id: detachedNodeId2,
+			},
 			{
 				root: rootId2 + 1,
+				index: 0,
+				count: 1,
 				latestRelevantRevision: revisionTag2,
 				id: makeDetachedNodeId(undefined, 3),
 			},
@@ -596,7 +694,7 @@ describe("DetachedFieldIndex methods", () => {
 		detachedIndex.createEntry(detachedNodeId2, revisionTag2);
 
 		detachedIndex.purge();
-		assert.equal([...detachedIndex.entries()].length, 0);
+		assert.equal([...detachedIndex.ranges()].length, 0);
 	});
 
 	it("loadData preserves maxId and entries, and sets latestRelevantRevision to undefined.", () => {
@@ -619,7 +717,7 @@ describe("DetachedFieldIndex methods", () => {
 		});
 
 		// Check that loadData set the latestRelevantRevision to undefined.
-		assert.equal([...detachedIndex2.entries()][0].latestRelevantRevision, undefined);
+		assert.equal([...detachedIndex2.ranges()][0].latestRelevantRevision, undefined);
 
 		// Check that the maxId is preserved, and doesn't reset
 		const emptyId = detachedIndex2.createEntry(undefined, undefined);
@@ -666,7 +764,7 @@ describe("DetachedFieldIndex methods", () => {
 		// Sets the new revision tag after loading
 		const revisionTag3 = mintRevisionTag();
 		detachedIndex2.setRevisionsForLoadedData(revisionTag3);
-		assert.equal([...detachedIndex2.entries()][0].latestRelevantRevision, revisionTag3);
+		assert.equal([...detachedIndex2.ranges()][0].latestRelevantRevision, revisionTag3);
 		// Check that it was last touched by revisionTag3
 		assert.deepEqual(
 			[...detachedIndex2.getRootsLastTouchedByRevision(revisionTag3)],
@@ -807,7 +905,7 @@ describe("DetachedFieldIndex methods", () => {
 		 */
 		function snapshot(index: DetachedFieldIndex, revisions: readonly RevisionTag[]): unknown {
 			return {
-				entries: [...index.entries()],
+				ranges: [...index.ranges()],
 				summary: index.getSummaryData(),
 				byRevision: revisions.map((revision) => [
 					...index.getRootsLastTouchedByRevision(revision),
