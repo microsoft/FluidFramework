@@ -88,6 +88,8 @@ export {
 	isCursor,
 	DetachedFieldIndex,
 	type DetachedFieldSummaryData,
+	type DetachedFieldSummary,
+	type DetachedNodeLocation,
 	type ReadOnlyDetachedFieldIndex,
 	type DetachedFieldIndexCheckpoint,
 	type ForestRootId,
