@@ -825,7 +825,7 @@ describe("visitDelta", () => {
 			],
 			index,
 		);
-		assert.deepEqual([...index.entries()], []);
+		assert.deepEqual([...index.ranges()], []);
 	});
 
 	it("keeps indexes aligned around replacements in both passes", () => {
