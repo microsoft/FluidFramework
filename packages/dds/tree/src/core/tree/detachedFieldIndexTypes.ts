@@ -95,28 +95,11 @@ export interface DetachedNodeLocation {
 export interface DetachedFieldIndexRecord extends DetachedNodeLocation, DetachedNodeRange {
 	/**
 	 * The latest relevant revision for every node in this run.
-	 * See {@link DetachedField.latestRelevantRevision}.
-	 */
-	readonly latestRelevantRevision?: RevisionTag;
-}
-
-/**
- * A field that is detached from the main document tree.
- */
-export interface DetachedField {
-	/**
-	 * The atomic ID that the `DetachedFieldIndex` uses to uniquely identify the first (and only) root in the field.
-	 * This ID is scoped to the specific `DetachedFieldIndex` from which this object was retrieved.
 	 *
-	 * This legacy representation only supports a single root per field.
-	 * Use {@link DetachedFieldIndexRecord} for fields that contain multiple roots.
-	 */
-	readonly root: ForestRootId;
-	/**
-	 * The revision that last detached the root node or modified its contents (including its descendant's contents).
+	 * The revision that last detached the nodes or modified their contents (including their descendants' contents).
 	 *
 	 * Once this revision is trimmed from the ancestry on which a `TreeCheckout` is moored,
-	 * the contents of the associated subtree (and the very fact of its past existence) can be erased.
+	 * the contents of the associated subtrees (and the very fact of their past existence) can be erased.
 	 *
 	 * @remarks
 	 * undefined revisions are tolerated but any roots not associated with a revision must be disposed manually.
@@ -125,7 +108,7 @@ export interface DetachedField {
 	 * until {@link DetachedFieldIndex.setRevisionsForLoadedData} is called.
 	 * - When applying a rollback changeset.
 	 * This only occurs within the context of {@link DefaultResubmitMachine} whose repair data is GC-ed when its
-	 * `DetachedField` and `Forest` are GC-ed.
+	 * `DetachedFieldIndex` and `Forest` are GC-ed.
 	 */
 	readonly latestRelevantRevision?: RevisionTag;
 }

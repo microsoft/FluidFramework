@@ -16,8 +16,6 @@ import type { FieldKey } from "../schema-stored/index.js";
 
 import type * as Delta from "./delta.js";
 import type {
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by TSDoc links.
-	DetachedField,
 	DetachedFieldIndexRecord,
 	DetachedFieldSummaryData,
 	DetachedFieldSummary,
@@ -166,7 +164,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * A map from revisions to all detached spans for which the revision is the latest relevant revision.
-	 * See {@link DetachedField.latestRelevantRevision}.
+	 * See {@link DetachedFieldIndexRecord.latestRelevantRevision}.
 	 *
 	 * @remarks
 	 * These sets contain the same immutable record instances as {@link fieldToRanges}.
@@ -364,13 +362,14 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * None of these IDs may already be registered.
 	 * @param revision - The latest relevant revision for every registered node, used for retention.
 	 * This is independent of the major component of `id`.
+	 * If omitted, the nodes are not associated with a retention revision.
 	 * @param count - The positive integer number of nodes in the new field.
 	 * @returns The new field ID. Its nodes occupy indices `[0, count)` in detached node ID order.
 	 * This does not append to an existing field or allocate new detached node IDs; the caller supplies those IDs.
 	 */
 	public createRange(
 		id: Delta.DetachedNodeId,
-		revision: RevisionTag | undefined = undefined,
+		revision?: RevisionTag,
 		count: number = 1,
 	): ForestRootId {
 		this.#assertAvailableIdRange(id, count);
