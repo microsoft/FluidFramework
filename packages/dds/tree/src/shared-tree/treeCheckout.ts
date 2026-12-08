@@ -1443,7 +1443,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		for (const innerChange of change.changes) {
 			if (innerChange.type === "data") {
 				const delta = intoDelta(tagChange(innerChange.innerChange, revision));
-				this.#withCombinedVisitor((visitor) => {
+				this.withCombinedVisitor((visitor) => {
 					visitDelta(delta, visitor, this.#removedRoots, revision);
 				});
 			} else if (innerChange.type === "schema") {
@@ -1494,7 +1494,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		if (!hasRepairData) {
 			return;
 		}
-		this.#withCombinedVisitor((visitor) => {
+		this.withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
 				// Get all the ranges last created or used by the revision before deleting any of them.
 				const roots = this.#removedRoots.getRangesLastTouchedByRevision(revision);
@@ -1508,7 +1508,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	};
 
 	@breakingMethod
-	#withCombinedVisitor(fn: (visitor: DeltaVisitor) => void): void {
+	private withCombinedVisitor(fn: (visitor: DeltaVisitor) => void): void {
 		const anchorVisitor = this.forest.anchors.acquireVisitor();
 		const combinedVisitor = combineVisitors([this.forest.acquireVisitor(), anchorVisitor]);
 		fn(combinedVisitor);

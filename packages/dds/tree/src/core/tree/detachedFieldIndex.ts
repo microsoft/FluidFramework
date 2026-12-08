@@ -159,7 +159,10 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * This reverse mapping supports {@link getFieldRanges} and identifies the IDs whose locations in
 	 * {@link detachedNodeToField} must shift when earlier nodes are removed from a field.
 	 */
-	private readonly fieldToRanges = new Map<ForestRootId, readonly DetachedFieldIndexRecord[]>();
+	private readonly fieldToRanges = new Map<
+		ForestRootId,
+		readonly DetachedFieldIndexRecord[]
+	>();
 
 	/**
 	 * A map from revisions to all detached spans for which the revision is the latest relevant revision.
@@ -230,8 +233,11 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	public *ranges(): Iterable<DetachedFieldIndexRecord> {
 		for (const records of this.fieldToRanges.values()) {
-			for (const record of records) {
-				yield { ...record, id: { ...record.id } };
+			for (const { id, latestRelevantRevision, ...range } of records) {
+				const record = { ...range, id: { ...id } };
+				yield latestRelevantRevision === undefined
+					? record
+					: { ...record, latestRelevantRevision };
 			}
 		}
 	}
@@ -321,7 +327,10 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		return result;
 	}
 
-	private getCheckedField(root: ForestRootId, range: Range): readonly DetachedFieldIndexRecord[] {
+	private getCheckedField(
+		root: ForestRootId,
+		range: Range,
+	): readonly DetachedFieldIndexRecord[] {
 		const records = this.fieldToRanges.get(root);
 		assert(records !== undefined, "Unknown detached field");
 		const last = records[records.length - 1];
@@ -483,7 +492,10 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * @remarks
 	 * Work is proportional to the field's fragmentation, not its node count.
 	 */
-	private replaceField(root: ForestRootId, records: readonly DetachedFieldIndexRecord[]): void {
+	private replaceField(
+		root: ForestRootId,
+		records: readonly DetachedFieldIndexRecord[],
+	): void {
 		const previousRecords = this.fieldToRanges.get(root);
 		for (const previous of previousRecords ?? []) {
 			this.detachedNodeToField.delete(previous.id, previous.count);
