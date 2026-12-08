@@ -966,19 +966,16 @@ describe("DetachedFieldIndex methods", () => {
 					end: location.index + count,
 				});
 			}
-			assert.deepEqual(
-				[...snapshot],
-				[
-					{ id: makeDetachedNodeId(undefined, 0), count: 20 },
-					{ id: makeDetachedNodeId(undefined, 40), count: 20 },
-					{ id: makeDetachedNodeId(undefined, 80), count: 20 },
-				],
-			);
+			assert.deepEqual(snapshot, [
+				{ id: makeDetachedNodeId(undefined, 0), count: 20 },
+				{ id: makeDetachedNodeId(undefined, 40), count: 20 },
+				{ id: makeDetachedNodeId(undefined, 80), count: 20 },
+			]);
 			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 40 }), [
 				{ id: makeDetachedNodeId(undefined, 20), count: 20 },
 				{ id: makeDetachedNodeId(undefined, 60), count: 20 },
 			]);
-			assert.deepEqual([...index.getRangesLastTouchedByRevision(oldRevision)], []);
+			assert.deepEqual(index.getRangesLastTouchedByRevision(oldRevision), []);
 			assert.equal([...index.ranges()].length, 2);
 		});
 
@@ -1300,7 +1297,7 @@ describe("DetachedFieldIndex methods", () => {
 	it("getRangesLastTouchedByRevision returns no ranges for an unknown revision", () => {
 		const detachedIndex = makeDetachedFieldIndex();
 		const revisionTag1 = mintRevisionTag();
-		assert.deepEqual([...detachedIndex.getRangesLastTouchedByRevision(revisionTag1)], []);
+		assert.deepEqual(detachedIndex.getRangesLastTouchedByRevision(revisionTag1), []);
 	});
 
 	it("deleteRange removes a singleton field, and throws if the field does not exist", () => {

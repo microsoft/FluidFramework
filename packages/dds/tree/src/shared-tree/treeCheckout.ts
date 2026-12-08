@@ -1489,9 +1489,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		// trimmed revisions.
 		// Commits without repair data (such as inserts) need no edit to the forest.
 		const hasRepairData = revisions.some(
-			(revision) =>
-				this.#removedRoots.getRangesLastTouchedByRevision(revision)[Symbol.iterator]().next()
-					.done !== true,
+			(revision) => this.#removedRoots.getRangesLastTouchedByRevision(revision).length > 0,
 		);
 		if (!hasRepairData) {
 			return;
@@ -1499,7 +1497,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
 				// Get all the ranges last created or used by the revision before deleting any of them.
-				const roots = [...this.#removedRoots.getRangesLastTouchedByRevision(revision)];
+				const roots = this.#removedRoots.getRangesLastTouchedByRevision(revision);
 
 				// Get the detached fields for the ranges and delete them from the removed roots.
 				for (const { id, count } of roots) {

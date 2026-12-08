@@ -338,10 +338,10 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	/**
-	 * Returns a snapshot of detached node ID ranges last detached or modified by the given revision.
+	 * Returns a snapshot array of detached node ID ranges last detached or modified by the given revision.
 	 * Detached node IDs remain valid when earlier ranges are removed from the same forest field.
 	 */
-	public getRangesLastTouchedByRevision(revision: RevisionTag): Iterable<DetachedNodeRange> {
+	public getRangesLastTouchedByRevision(revision: RevisionTag): readonly DetachedNodeRange[] {
 		return Array.from(this.latestRelevantRevisionToFields.get(revision) ?? [], (record) => ({
 			id: { ...record.id },
 			count: record.count,
