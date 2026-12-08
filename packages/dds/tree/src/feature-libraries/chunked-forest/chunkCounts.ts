@@ -7,7 +7,7 @@ import { type IForestSubscription, rootFieldKey, type TreeChunk } from "../../co
 import type { Mutable } from "../../util/index.js";
 
 import { BasicChunk } from "./basicChunk.js";
-import { ChunkedForest } from "./chunkedForest.js";
+import type { ChunkedForest } from "./chunkedForest.js";
 import { SequenceChunk } from "./sequenceChunk.js";
 import { UniformChunk } from "./uniformChunk.js";
 
@@ -46,7 +46,9 @@ export interface ChunkCounts {
  * @returns The counts, or undefined if the forest is not a {@link ChunkedForest}.
  */
 export function getChunkCounts(forest: IForestSubscription): ChunkCounts | undefined {
-	if (!(forest instanceof ChunkedForest)) {
+	// Do not use instanceof ChunkedForest: a value import of ChunkedForest adds it to every bundle that uses SharedTree.
+	const roots = (forest as Partial<Pick<ChunkedForest, "roots">>).roots;
+	if (!(roots instanceof BasicChunk)) {
 		return undefined;
 	}
 	const counts: Mutable<ChunkCounts> = {
@@ -79,6 +81,6 @@ export function getChunkCounts(forest: IForestSubscription): ChunkCounts | undef
 		}
 	};
 
-	countChunks(forest.roots.fields.get(rootFieldKey) ?? []);
+	countChunks(roots.fields.get(rootFieldKey) ?? []);
 	return counts;
 }
