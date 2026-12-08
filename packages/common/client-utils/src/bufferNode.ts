@@ -131,7 +131,7 @@ export function Uint8ArrayToString(arr: Uint8Array, encoding?: IsoBufferEncoding
  * @internal
  */
 export function stringToBuffer(input: string, encoding: IsoBufferEncoding): ArrayBuffer {
-	const iso = stringToUint8Array(input, encoding);
+	const iso = IsoBuffer.from(input, encoding);
 	// In a Node environment, IsoBuffer may be a Node.js Buffer.  Node.js will
 	// pool multiple small Buffer instances into a single ArrayBuffer, in which
 	// case we need to slice the appropriate span of bytes.
