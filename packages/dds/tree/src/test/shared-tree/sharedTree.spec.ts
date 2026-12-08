@@ -64,6 +64,7 @@ import { UniformChunk } from "../../feature-libraries/chunked-forest/uniformChun
 import {
 	ComparisonForest,
 	flexTreeSlot,
+	getChunkCounts,
 	MockNodeIdentifierManager,
 	TreeCompressionStrategy,
 	TreeStatus,
@@ -637,6 +638,16 @@ describe("SharedTree", () => {
 			assert.equal(events.length, 1);
 			assert.equal(events[0]?.trigger, "summarize");
 			assert.equal(events[0]?.nodeCount, 4);
+			assert.deepEqual(
+				{
+					totalChunkCount: events[0]?.totalChunkCount,
+					uniformChunkCount: events[0]?.uniformChunkCount,
+					basicChunkCount: events[0]?.basicChunkCount,
+					sequenceChunkCount: events[0]?.sequenceChunkCount,
+					nodeCount: events[0]?.nodeCount,
+				},
+				getChunkCounts(tree.kernel.checkout.forest),
+			);
 			assert.deepEqual(events[0]?.channelId, {
 				value: tree.id,
 				tag: TelemetryDataTag.CodeArtifact,
