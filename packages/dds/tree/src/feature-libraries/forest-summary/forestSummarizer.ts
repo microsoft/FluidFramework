@@ -10,6 +10,7 @@ import type {
 	IExperimentalIncrementalSummaryContext,
 	ITelemetryContext,
 } from "@fluidframework/runtime-definitions/internal";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import type { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 
 import type { CodecWriteOptions } from "../../codec/index.js";
@@ -38,14 +39,19 @@ import {
 	type Breakable,
 	type JsonCompatibleReadOnly,
 } from "../../util/index.js";
-// eslint-disable-next-line import-x/no-internal-modules
-import { chunkFieldSingle, defaultChunkPolicy } from "../chunked-forest/chunkTree.js";
+import {
+	chunkFieldSingle,
+	combineChunks,
+	defaultChunkPolicy,
+	// eslint-disable-next-line import-x/no-internal-modules
+} from "../chunked-forest/chunkTree.js";
 import {
 	defaultIncrementalEncodingPolicy,
 	type FieldBatchDecodingContext,
 	type FieldBatchEncodingContext,
 	type IncrementalEncodingPolicy,
 } from "../chunked-forest/index.js";
+import type { SchemaSummarizer } from "../schema-index/index.js";
 import { TreeCompressionStrategy } from "../treeCompressionUtils.js";
 
 import { forestCodecBuilder, type ForestCodec } from "./codec.js";
@@ -70,7 +76,7 @@ export class ForestSummarizer
 	extends VersionedSummarizer<ForestSummaryFormatVersion>
 	implements Summarizable
 {
-	private readonly codec: ForestCodec;
+	readonly #codec: ForestCodec;
 
 	/**
 	 * This object is broken if and only if the forest it owns is broken.
@@ -79,14 +85,23 @@ export class ForestSummarizer
 		return this.forest.breaker;
 	}
 
-	private readonly incrementalSummaryBuilder: ForestIncrementalSummaryBuilder;
-	private readonly forestRootSummaryContentKey: string;
+	readonly #incrementalSummaryBuilder: ForestIncrementalSummaryBuilder;
+	readonly #forestRootSummaryContentKey: string;
 
-	/**
-	 * @param encoderContext - The schema if provided here must be mutated by the caller to keep it up to date.
-	 */
+	public readonly loadDependencies: readonly Summarizable[];
+
 	public constructor(
 		private readonly forest: IEditableForest,
+		/**
+		 * The summarizer for the same stored schema repository used by the forest's chunking policy.
+		 * This establishes the schema-before-forest loading contract, so forest loading can rely on a populated schema.
+		 * Rechunking decoded content uses this schema through the forest's chunking policy.
+		 * Callers that invoke {@link ForestSummarizer.load} directly must ensure the schema is already populated.
+		 */
+		schemaSummarizer: SchemaSummarizer,
+		/**
+		 * The schema if provided here must be mutated by the caller to keep it up to date.
+		 */
 		private readonly encoderContext: FieldBatchEncodingContext,
 		private readonly decoderContext: FieldBatchDecodingContext,
 		options: CodecWriteOptions,
@@ -101,12 +116,15 @@ export class ForestSummarizer
 			true /* supportPreVersioningFormat */,
 		);
 
-		this.codec = forestCodecBuilder.build(options);
+		// SharedTreeCore uses this dependency to load the schema before the forest.
+		this.loadDependencies = [schemaSummarizer];
+
+		this.#codec = forestCodecBuilder.build(options);
 
 		const summaryFormatWriteVersion = minVersionToForestSummaryFormatVersion(
 			options.minVersionForCollab,
 		);
-		this.forestRootSummaryContentKey = getForestRootSummaryContentKey(
+		this.#forestRootSummaryContentKey = getForestRootSummaryContentKey(
 			summaryFormatWriteVersion,
 		);
 
@@ -116,11 +134,16 @@ export class ForestSummarizer
 		const enableIncrementalSummary =
 			summaryFormatWriteVersion >= ForestSummaryFormatVersion.v3 &&
 			encoderContext.encodeType === TreeCompressionStrategy.CompressedIncremental;
-		this.incrementalSummaryBuilder = new ForestIncrementalSummaryBuilder(
+		this.#incrementalSummaryBuilder = new ForestIncrementalSummaryBuilder(
 			enableIncrementalSummary,
 			(cursor: ITreeCursorSynchronous) => this.forest.chunkField(cursor),
 			shouldEncodeIncrementally,
 			initialSequenceNumber,
+			(chunk, shouldRechunk) => {
+				const rechunked = combineChunks(this.forest.chunkField(chunk.cursor(), shouldRechunk));
+				chunk.referenceRemoved();
+				return rechunked;
+			},
 		);
 	}
 
@@ -140,6 +163,7 @@ export class ForestSummarizer
 		trackState?: boolean;
 		telemetryContext?: ITelemetryContext;
 		incrementalSummaryContext?: IExperimentalIncrementalSummaryContext;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		builder: SummaryTreeBuilder;
 	}): void {
 		const { stringify, fullTree = false, incrementalSummaryContext, builder } = props;
@@ -161,7 +185,7 @@ export class ForestSummarizer
 
 		// Let the incremental summary builder know that we are starting a new summary.
 		// It returns whether incremental encoding is enabled.
-		const incrementalSummaryBehavior = this.incrementalSummaryBuilder.startSummary({
+		const incrementalSummaryBehavior = this.#incrementalSummaryBuilder.startSummary({
 			fullTree,
 			incrementalSummaryContext,
 			stringify,
@@ -171,18 +195,18 @@ export class ForestSummarizer
 			...this.encoderContext,
 			incrementalEncoder:
 				incrementalSummaryBehavior === ForestIncrementalSummaryBehavior.Incremental
-					? this.incrementalSummaryBuilder
+					? this.#incrementalSummaryBuilder
 					: undefined,
 		};
-		const encoded = this.codec.encode(fieldMap, encoderContext);
+		const encoded = this.#codec.encode(fieldMap, encoderContext);
 		for (const value of fieldMap.values()) {
 			value.free();
 		}
 
-		this.incrementalSummaryBuilder.completeSummary({
+		this.#incrementalSummaryBuilder.completeSummary({
 			incrementalSummaryContext,
 			forestSummaryRootContent: stringify(encoded),
-			forestSummaryRootContentKey: this.forestRootSummaryContentKey,
+			forestSummaryRootContentKey: this.#forestRootSummaryContentKey,
 			builder,
 		});
 	}
@@ -207,7 +231,7 @@ export class ForestSummarizer
 
 		// Load the incremental summary builder so that it can download any incremental chunks in the
 		// snapshot.
-		await this.incrementalSummaryBuilder.load({
+		await this.#incrementalSummaryBuilder.load({
 			services,
 			readAndParseChunk: async (chunkBlobPath: string) =>
 				readAndParseSnapshotBlob(chunkBlobPath, services, parse),
@@ -215,14 +239,14 @@ export class ForestSummarizer
 
 		// TODO: this code is parsing data without an optional validator, this should be defined in a typebox schema as part of the
 		// forest summary format.
-		const fields = this.codec.decode(
+		const fields = this.#codec.decode(
 			(await readAndParseSnapshotBlob(
 				forestSummaryRootContentKey,
 				services,
 				parse,
 				// TODO: this type cast assumes there are no handles, which should probably be enforced at runtime or the need for this cast should be removed altogether.
 			)) as JsonCompatibleReadOnly,
-			this.decoderContext.withIncrementalDecoder(this.incrementalSummaryBuilder),
+			this.decoderContext.withIncrementalDecoder(this.#incrementalSummaryBuilder),
 		);
 		const allocator = idAllocatorFromMaxId();
 		const fieldChanges: [FieldKey, DeltaFieldChanges][] = [];

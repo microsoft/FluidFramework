@@ -15,6 +15,7 @@ import { Deferred } from "@fluidframework/core-utils/internal";
 import type { ISequencedClient } from "@fluidframework/driver-definitions";
 import { MessageType } from "@fluidframework/driver-definitions/internal";
 import { MockLogger } from "@fluidframework/telemetry-utils/internal";
+import sinon from "sinon";
 
 import {
 	type IConnectedEvents,
@@ -22,12 +23,11 @@ import {
 	type ISerializedElection,
 	type ISummarizer,
 	type ISummaryCollectionOpEvents,
+	SummarizerClientElection,
 	SummaryManager,
 	summarizerClientType,
 } from "../../summary/index.js";
 
-// Replace with the production export when PR #28518 removes the legacy construction adapter.
-import { SummarizerClientElection } from "./legacySummarizerClientElection.js";
 import { TestQuorumClients } from "./testQuorumClients.js";
 
 describe("Summarizer Client Election", () => {
@@ -35,6 +35,7 @@ describe("Summarizer Client Election", () => {
 	const testQuorum = new TestQuorumClients();
 	let currentSequenceNumber: number = 0;
 	const testDeltaManager = {
+		lastMessage: undefined,
 		get lastSequenceNumber() {
 			return currentSequenceNumber;
 		},
@@ -249,6 +250,146 @@ describe("Summarizer Client Election", () => {
 		}
 	});
 
+	describe("Summarizer quorum telemetry", () => {
+		const membershipEvent = "SummarizerClientElection:UnelectedSummarizerMembership";
+
+		it("omits ordinary election and membership changes with no unelected summarizer", () => {
+			createElection();
+			addClient("parent", 1);
+			addClient("next-parent", 2);
+			removeClient("parent");
+			addClient("incumbent", 4, false, summarizerClientType);
+			addClient("unrelated", 5);
+			const getMembers = sinon.spy(testQuorum, "getMembers");
+			try {
+				removeClient("unrelated");
+				sinon.assert.notCalled(getMembers);
+			} finally {
+				getMembers.restore();
+			}
+			removeClient("incumbent");
+			mockLogger.assertMatchNone([{ eventName: membershipEvent }]);
+		});
+
+		it("reports loaded membership with the restored interactive election and bounds the client ID list", () => {
+			addClient("parent", 1);
+			const summarizerIds = Array.from({ length: 11 }, (_, i) => `summarizer-${i}`);
+			for (const [index, id] of summarizerIds.entries()) {
+				addClient(id, index + 2, false, summarizerClientType);
+			}
+			const election = createElection([], {
+				electedClientId: "parent",
+				electedParentId: "parent",
+				electionSequenceNumber: 20,
+			});
+			assertState(election, "parent", "parent", 20, "recorded parent remains elected");
+			mockLogger.assertMatch([
+				{
+					eventName: membershipEvent,
+					trigger: "initial",
+					sequenceNumber: 20,
+					summarizerCount: 11,
+					summarizerClientIds: JSON.stringify(summarizerIds.slice(0, 10)),
+					summarizerClientIdsTruncated: true,
+					electedClientId: "parent",
+					electedParentId: "parent",
+					electedClientIsSummarizerInQuorum: false,
+					presenceRuleWouldPreventCreation: true,
+				},
+			]);
+		});
+
+		it("reports the resulting election when a summarizer joins or remains after the incumbent leaves", () => {
+			addClient("parent", 1);
+			addClient("next-parent", 2);
+			addClient("incumbent", 3, false, summarizerClientType);
+			const election = createElection();
+			addClient("non-summarizer", 4, false);
+			addClient("remaining", 5, false, summarizerClientType);
+			removeClient("non-summarizer");
+			removeClient("parent");
+			removeClient("incumbent");
+			removeClient("remaining");
+			assertState(
+				election,
+				"next-parent",
+				"next-parent",
+				8,
+				"the parent was elected when the incumbent left",
+			);
+			assert.equal(
+				mockLogger.events.filter(({ eventName }) => eventName === membershipEvent).length,
+				4,
+			);
+			mockLogger.assertMatch([
+				{
+					eventName: membershipEvent,
+					trigger: "membershipChange",
+					sequenceNumber: 5,
+					summarizerCount: 2,
+					summarizerClientIds: '["incumbent","remaining"]',
+					electedClientId: "incumbent",
+					electedClientIsSummarizerInQuorum: true,
+					presenceRuleWouldPreventCreation: false,
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "electionChange",
+					sequenceNumber: 7,
+					electedParentId: "next-parent",
+					electedClientId: "incumbent",
+					summarizerCount: 2,
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "electionChange",
+					sequenceNumber: 8,
+					summarizerCount: 1,
+					summarizerClientIds: '["remaining"]',
+					electedClientId: "next-parent",
+					presenceRuleWouldPreventCreation: true,
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "membershipChange",
+					sequenceNumber: 9,
+					summarizerCount: 0,
+					summarizerClientIds: "[]",
+					presenceRuleWouldPreventCreation: false,
+				},
+			]);
+		});
+
+		it("reports the end of overlap when only the elected summarizer remains", () => {
+			addClient("parent", 1);
+			addClient("incumbent", 2, false, summarizerClientType);
+			addClient("other", 3, false, summarizerClientType);
+			createElection();
+			removeClient("other");
+			removeClient("incumbent");
+			assert.equal(
+				mockLogger.events.filter(({ eventName }) => eventName === membershipEvent).length,
+				2,
+			);
+			mockLogger.assertMatch([
+				{
+					eventName: membershipEvent,
+					trigger: "initial",
+					summarizerCount: 2,
+					electedClientId: "incumbent",
+				},
+				{
+					eventName: membershipEvent,
+					trigger: "membershipChange",
+					sequenceNumber: 4,
+					summarizerCount: 1,
+					summarizerClientIds: '["incumbent"]',
+					electedClientIsSummarizerInQuorum: true,
+				},
+			]);
+		});
+	});
+
 	describe("Oldest eligible client election", () => {
 		it("Should initialize with empty quorum", () => {
 			const election = createElection();
@@ -315,7 +456,7 @@ describe("Summarizer Client Election", () => {
 	});
 
 	describe("Summarizer client in quorum", () => {
-		it("Should allow a summarizer to supersede a restored interactive client with a different parent", () => {
+		it("Should derive the oldest parent before a summarizer supersedes a restored interactive client", () => {
 			const election = createElection(
 				[
 					["a", 1, true],
@@ -323,7 +464,13 @@ describe("Summarizer Client Election", () => {
 				],
 				{ electedClientId: "b", electedParentId: "a", electionSequenceNumber: 100 },
 			);
-			assertState(election, "b", "a", 100, "restored interactive identities differ");
+			assertState(
+				election,
+				"a",
+				"a",
+				100,
+				"parent comes from quorum rather than recorded identities",
+			);
 			addClient("s", 101, false, summarizerClientType);
 			assertState(
 				election,
@@ -377,8 +524,7 @@ describe("Summarizer Client Election", () => {
 	});
 
 	describe("electedSummarizerChanged event", () => {
-		// Enable when PR #28518 adds consolidated transition telemetry.
-		it.skip("Should log identity transitions including parent-only handoff, but not ignored joins or resets", () => {
+		it("Should log identity transitions including parent-only handoff, but not ignored joins or resets", () => {
 			const election = createElection([
 				["a", 1, true],
 				["b", 2, true],
@@ -468,7 +614,7 @@ describe("Summarizer Client Election", () => {
 	});
 
 	describe("Op-counting telemetry", () => {
-		it("Should preserve a restored younger parent's election across excess-op windows", () => {
+		it("Should preserve the quorum-derived election across excess-op windows", () => {
 			const election = createElection(
 				[
 					["a", 2, true],
@@ -476,19 +622,19 @@ describe("Summarizer Client Election", () => {
 				],
 				{ electedClientId: "b", electedParentId: "b", electionSequenceNumber: 100 },
 			);
-			assertState(election, "b", "b", 100, "restored younger parent remains elected");
+			assertState(election, "a", "a", 100, "oldest parent replaces recorded younger parent");
 			let eventCount = 0;
 			election.on("electedSummarizerChanged", () => eventCount++);
 			defaultOp(maxOps);
-			assertState(election, "b", "b", 100, "election unchanged at threshold");
+			assertState(election, "a", "a", 100, "election unchanged at threshold");
 			defaultOp();
-			assertState(election, "b", "b", 100, "election unchanged after first excess-op window");
+			assertState(election, "a", "a", 100, "election unchanged after first excess-op window");
 			defaultOp(maxOps + 1);
-			assertState(election, "b", "b", 100, "election unchanged after second excess-op window");
+			assertState(election, "a", "a", 100, "election unchanged after second excess-op window");
 			assert.equal(eventCount, 0, "excess ops should not emit election changes");
 		});
 
-		it("Should preserve a restored younger parent's election across excess-op windows after an ack", () => {
+		it("Should preserve the quorum-derived election across excess-op windows after an ack", () => {
 			const election = createElection(
 				[
 					["a", 2, true],
@@ -499,37 +645,37 @@ describe("Summarizer Client Election", () => {
 			let eventCount = 0;
 			election.on("electedSummarizerChanged", () => eventCount++);
 			defaultOp(maxOps + 1);
-			assertState(election, "b", "b", 100, "election unchanged before ack");
+			assertState(election, "a", "a", 100, "election unchanged before ack");
 			summaryAck();
 			const ackSequenceNumber = currentSequenceNumber;
 			assertState(
 				election,
-				"b",
-				"b",
+				"a",
+				"a",
 				ackSequenceNumber,
 				"ack advances only the progress baseline",
 			);
 			defaultOp(maxOps);
 			assertState(
 				election,
-				"b",
-				"b",
+				"a",
+				"a",
 				ackSequenceNumber,
 				"election unchanged at threshold after ack",
 			);
 			defaultOp();
 			assertState(
 				election,
-				"b",
-				"b",
+				"a",
+				"a",
 				ackSequenceNumber,
 				"election unchanged after first excess-op window",
 			);
 			defaultOp(maxOps + 1);
 			assertState(
 				election,
-				"b",
-				"b",
+				"a",
+				"a",
 				ackSequenceNumber,
 				"election unchanged after second excess-op window",
 			);
@@ -584,8 +730,107 @@ describe("Summarizer Client Election", () => {
 	});
 
 	describe("Serialization", () => {
-		// Enable when PR #28518 preserves progress through parent-only handoff.
-		it.skip("Should preserve matching live and restored progress baselines through parent-only handoff after an ack", () => {
+		it("Should recover an ineligible recorded client to the parent without promoting another child", () => {
+			addClient("a", 1);
+			addClient("ineligible", 2, false);
+			addClient("s", 3, false, summarizerClientType);
+			const election = createElection([], {
+				electedClientId: "ineligible",
+				electedParentId: "a",
+				electionSequenceNumber: 50,
+			});
+			assertState(
+				election,
+				"a",
+				"a",
+				50,
+				"ineligible identity does not promote an unrelated child",
+			);
+			mockLogger.assertMatch([
+				{
+					eventName: "SummarizerClientElection:InitialElectedClientIneligible",
+					expectedClientId: "ineligible",
+					electedClientId: "a",
+				},
+			]);
+			removeClient("s");
+			assertState(election, "a", "a", 50, "untracked child's departure preserves state");
+		});
+
+		it("Should not promote an ignored summarizer when restoring after the incumbent leaves", () => {
+			const election = createElection([
+				["a", 1, true],
+				["b", 2, true],
+			]);
+			addClient("s1", 3, false, summarizerClientType);
+			addClient("s2", 4, false, summarizerClientType);
+			removeClient("s1");
+			assertState(election, "a", "a", 5, "incumbent departure returns election to parent");
+			const restored = createElection([], election.serialize());
+			assert.deepEqual(restored.serialize(), election.serialize());
+			removeClient("a");
+			assertState(election, "b", "b", 6, "next parent may create a replacement");
+			assert.deepEqual(restored.serialize(), election.serialize());
+			addClient("s3", 7, false, summarizerClientType);
+			assertState(election, "s3", "b", 7, "replacement becomes incumbent");
+			assert.deepEqual(restored.serialize(), election.serialize());
+			removeClient("s2");
+			assert.deepEqual(restored.serialize(), election.serialize());
+			assertState(restored, "s3", "b", 7, "ignored child's departure has no effect");
+		});
+
+		it("Should derive the oldest parent from a legacy younger-parent snapshot while retaining its child", () => {
+			const election = createElection([
+				["a", 1, true],
+				["b", 2, true],
+			]);
+			addClient("s", 3, false, summarizerClientType);
+			const legacyState: ISerializedElection = {
+				electedClientId: "s",
+				electedParentId: "b",
+				electionSequenceNumber: 50,
+			};
+			const restored = createElection([], legacyState);
+			assertState(
+				restored,
+				"s",
+				"a",
+				50,
+				"new observer derives A while retaining the legacy child",
+			);
+			assert.deepEqual(restored.serialize(), {
+				electedClientId: "s",
+				electedParentId: "a",
+				electionSequenceNumber: 50,
+			});
+			const roundTripped = createElection([], restored.serialize());
+			assert.deepEqual(roundTripped.serialize(), restored.serialize());
+			removeClient("s");
+			assertState(
+				restored,
+				"a",
+				"a",
+				51,
+				"oldest parent takes over after the incumbent leaves",
+			);
+			assert.deepEqual(roundTripped.serialize(), restored.serialize());
+			assert.equal(election.electedClientId, "a");
+		});
+
+		for (const recordedClientId of [undefined, "missing"]) {
+			it(`Should retain an existing summarizer when the recorded client is ${recordedClientId}`, () => {
+				addClient("a", 1);
+				addClient("s", 2, false, summarizerClientType);
+				const election = createElection([], {
+					electedClientId: recordedClientId,
+					electedParentId: "missing",
+					electionSequenceNumber: 50,
+				});
+				assertState(election, "s", "a", 50, "existing child still gates replacement creation");
+			});
+		}
+
+		it("Should preserve matching live and restored progress baselines through parent-only handoff after an ack", () => {
 			const election = createElection([
 				["a", 1, true],
 				["b", 2, true],
@@ -686,7 +931,7 @@ describe("Summarizer Client Election", () => {
 			assert.strictEqual(serialized.electedParentId, "a");
 		});
 
-		it("Should restore from serialized state", () => {
+		it("Should derive the oldest parent while retaining the serialized progress baseline", () => {
 			const election = createElection(
 				[
 					["a", 2, true],
@@ -694,10 +939,10 @@ describe("Summarizer Client Election", () => {
 				],
 				{ electedClientId: "b", electedParentId: "b", electionSequenceNumber: 100 },
 			);
-			assertState(election, "b", "b", 100, "restored from serialized state");
+			assertState(election, "a", "a", 100, "quorum parent with restored progress");
 		});
 
-		it("Should recover on the next op when serialized client and parent are missing", () => {
+		it("Should recover immediately when serialized client and parent are missing", () => {
 			const election = createElection(
 				[
 					["a", 2, true],
@@ -707,13 +952,13 @@ describe("Summarizer Client Election", () => {
 			);
 			assertState(
 				election,
-				undefined,
-				undefined,
+				"a",
+				"a",
 				100,
-				"missing elected client remains undefined",
+				"missing recorded identity does not delay parent election",
 			);
 			defaultOp();
-			assertState(election, "a", "a", 101, "recovered on the next op");
+			assertState(election, "a", "a", 100, "op preserves restored baseline");
 		});
 
 		it("Should use summary ack seq in serialization when available", () => {
@@ -736,7 +981,7 @@ describe("Summarizer Client Election", () => {
 			assertState(election, "a", "a", 110, "auto-elect on add");
 		});
 
-		it("Should auto-elect on op when eligible clients exist but none elected", () => {
+		it("Should elect on load when eligible clients exist but no identity was recorded", () => {
 			currentSequenceNumber = 100;
 			const election = createElection(
 				[
@@ -749,9 +994,9 @@ describe("Summarizer Client Election", () => {
 					electionSequenceNumber: 50,
 				},
 			);
-			assertState(election, undefined, undefined, 50, "initial state is undefined");
+			assertState(election, "a", "a", 50, "parent derived on load");
 			defaultOp();
-			assertState(election, "a", "a", 101, "auto-elect on op");
+			assertState(election, "a", "a", 50, "op preserves baseline");
 		});
 	});
 
@@ -848,7 +1093,7 @@ describe("Summarizer Client Election", () => {
 			assertState(election, "a", "a", 100, "fell back to oldest eligible");
 		});
 
-		it("Should use electedClientId as parent when electedParentId is undefined (backward compat)", () => {
+		it("Should derive the oldest parent when electedParentId is undefined", () => {
 			const election = createElection(
 				[
 					["a", 2, true],
@@ -856,7 +1101,13 @@ describe("Summarizer Client Election", () => {
 				],
 				{ electedClientId: "b", electedParentId: undefined, electionSequenceNumber: 100 },
 			);
-			assertState(election, "b", "b", 100, "electedClientId used as parent");
+			assertState(
+				election,
+				"a",
+				"a",
+				100,
+				"recorded interactive identity does not select parent",
+			);
 		});
 
 		it("Should not use electedClientId as parent when it is a summarizer type", () => {
@@ -867,7 +1118,7 @@ describe("Summarizer Client Election", () => {
 				electedParentId: undefined,
 				electionSequenceNumber: 100,
 			});
-			assertState(election, "a-summarizer", undefined, 100, "summarizer not used as parent");
+			assertState(election, "a-summarizer", "a", 100, "parent derived independently of child");
 		});
 
 		it("Should select the next eligible client when electedClientId is ineligible", () => {
@@ -893,13 +1144,7 @@ describe("Summarizer Client Election", () => {
 				],
 				{ electedClientId: "x", electedParentId: "x", electionSequenceNumber: 100 },
 			);
-			assertState(
-				election,
-				undefined,
-				undefined,
-				100,
-				"missing elected client remains undefined",
-			);
+			assertState(election, "a", "a", 100, "oldest parent replaces missing recorded client");
 			mockLogger.assertMatch([
 				{
 					eventName: "SummarizerClientElection:InitialElectedClientNotFound",
@@ -1033,7 +1278,7 @@ describe("Summarizer Client Election", () => {
 			assertState(election, "b-summarizer", "b", 12, "b's summarizer elected");
 		});
 
-		it("Should auto-elect on op when initial state has undefined client", async () => {
+		it("Should elect on load when initial state has undefined client", async () => {
 			currentSequenceNumber = 678;
 			const election = createElection(
 				[
@@ -1049,9 +1294,9 @@ describe("Summarizer Client Election", () => {
 				},
 			);
 			const a = createManager(election, "a");
-			assertState(election, undefined, undefined, 432, "no elected client at first");
+			assertState(election, "a", "a", 432, "parent elected on load");
 			defaultOp();
-			assertState(election, "a", "a", 679, "auto-elect first eligible client");
+			assertState(election, "a", "a", 432, "op does not change progress baseline");
 			a.connectedState.connect();
 			await flushPromises();
 			assertState(election, "a-summarizer", "a", 679, "a's summarizer elected on connect");

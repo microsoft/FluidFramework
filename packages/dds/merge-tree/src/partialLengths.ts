@@ -68,7 +68,7 @@ class PartialSequenceLengthsSet extends SortedSet<PartialSequenceLength> {
 	 * @param key - sequence number
 	 */
 	latestLeq(key: number): PartialSequenceLength | undefined {
-		return this.sortedItems[this.latestLeqIndex(key)];
+		return this.sortedItems[this.#latestLeqIndex(key)];
 	}
 
 	/**
@@ -81,13 +81,13 @@ class PartialSequenceLengthsSet extends SortedSet<PartialSequenceLength> {
 		return this.sortedItems[index];
 	}
 
-	private latestLeqIndex(key: number): number {
+	#latestLeqIndex(key: number): number {
 		const { exists, index } = this.findItemPosition({ seq: key, len: 0, seglen: 0 });
 		return exists ? index : index - 1;
 	}
 
 	copyDown(minSeq: number): number {
-		const mindex = this.latestLeqIndex(minSeq);
+		const mindex = this.#latestLeqIndex(minSeq);
 		let minLength = 0;
 		if (mindex >= 0) {
 			minLength = this.sortedItems[mindex].len;
@@ -380,16 +380,13 @@ export class PartialSequenceLengths {
 				childPartials.push(leafPartialLengths);
 			}
 
-			const childPartialsLen = childPartials.length;
-
 			const childPartialLengths: PartialSequenceLength[][] = [];
 			const childUnsequencedPartialLengths: PartialSequenceLength[][] = [];
 			const childPerRefSeqAdjustments: Map<number, PartialSequenceLengthsSet>[] = [];
-			for (let i = 0; i < childPartialsLen; i++) {
-				const { segmentCount, minLength, partialLengths, unsequencedRecords } =
-					childPartials[i];
-				combinedPartialLengths.segmentCount += segmentCount;
-				combinedPartialLengths.minLength += minLength;
+			for (const child of childPartials) {
+				const { partialLengths, unsequencedRecords } = child;
+				combinedPartialLengths.segmentCount += child.getSegmentCount();
+				combinedPartialLengths.minLength += child.getBaselineLength();
 				childPartialLengths.push(partialLengths.items as PartialSequenceLength[]);
 				if (unsequencedRecords) {
 					childUnsequencedPartialLengths.push(
@@ -427,8 +424,7 @@ export class PartialSequenceLengths {
 			}
 
 			// could merge these like we do above rather than do out of order like this
-			for (let i = 0; i < childPartialsLen; i++) {
-				const { perClientAdjustments } = childPartials[i];
+			for (const { perClientAdjustments } of childPartials) {
 				if (perClientAdjustments.length > 0) {
 					for (let clientId = 0; clientId < perClientAdjustments.length; clientId++) {
 						const clientAdjustment = perClientAdjustments[clientId];
@@ -923,7 +919,7 @@ export class PartialSequenceLengths {
 				if (branchPartialLengths.lastIncrementalInvalidationSeq === seq) {
 					// Bail out.
 					const newPartials = PartialSequenceLengths.combine(node, collabWindow, false);
-					newPartials.lastIncrementalInvalidationSeq = seq;
+					newPartials.invalidateIncrementalPropagation(seq);
 					node.partialLengths = newPartials;
 					return;
 				}
@@ -933,7 +929,7 @@ export class PartialSequenceLengths {
 				if (leqPartial && leqPartial.seq === seq) {
 					seqSeglen += leqPartial.seglen;
 				}
-				segCount += branchPartialLengths.segmentCount;
+				segCount += branchPartialLengths.getSegmentCount();
 
 				// .forEach natively ignores undefined entries.
 				// eslint-disable-next-line unicorn/no-array-for-each
@@ -948,7 +944,7 @@ export class PartialSequenceLengths {
 		}
 
 		if (failIncrementalPropagation) {
-			this.lastIncrementalInvalidationSeq = seq;
+			this.invalidateIncrementalPropagation(seq);
 		}
 		this.segmentCount = segCount;
 		this.unsequencedRecords = undefined;
@@ -958,6 +954,28 @@ export class PartialSequenceLengths {
 			this.zamboni(collabWindow);
 		}
 		PartialSequenceLengths.options.verifier?.(this);
+	}
+
+	/**
+	 * Marks `seq` as requiring full parent rebuilds rather than incremental propagation.
+	 * Replaces the previous invalidation marker without changing the calculated lengths.
+	 */
+	public invalidateIncrementalPropagation(seq: number): void {
+		this.lastIncrementalInvalidationSeq = seq;
+	}
+
+	/**
+	 * Returns the tracked segment count, independent of visibility at a particular sequence.
+	 */
+	public getSegmentCount(): number {
+		return this.segmentCount;
+	}
+
+	/**
+	 * Returns the baseline length at `minSeq`, before sequence and client adjustments.
+	 */
+	public getBaselineLength(): number {
+		return this.minLength;
 	}
 
 	/**
@@ -979,7 +997,7 @@ export class PartialSequenceLengths {
 			if (latestClientEntry !== undefined && latestClientEntry.seq > refSeq) {
 				// The client has local edits after refSeq, add in the length adjustments
 				length += latestClientEntry.len;
-				const precedingCli = this.latestClientEntryLEQ(clientId, refSeq);
+				const precedingCli = this.#latestClientEntryLEQ(clientId, refSeq);
 				if (precedingCli) {
 					// Subtract out double-counted lengths: segments still in the collab window but before
 					// the refSeq submitted by the client we're querying for were counted in each addition above.
@@ -1111,10 +1129,7 @@ export class PartialSequenceLengths {
 	 * Returns the partial lengths associated with the latest change associated with `clientId` at or before `refSeq`.
 	 * Returns undefined if no such change exists.
 	 */
-	private latestClientEntryLEQ(
-		clientId: number,
-		refSeq: number,
-	): PartialSequenceLength | undefined {
+	#latestClientEntryLEQ(clientId: number, refSeq: number): PartialSequenceLength | undefined {
 		return this.perClientAdjustments[clientId]?.latestLeq(refSeq);
 	}
 
@@ -1217,7 +1232,7 @@ export function verifyExpectedPartialLengths(
 			continue;
 		}
 		if (thisNode.isLeaf()) {
-			expected += mergeTree["nodeLength"](thisNode, perspective) ?? 0;
+			expected += mergeTree.leafLength(thisNode, perspective) ?? 0;
 		} else {
 			nodesToVisit.push(...thisNode.children.slice(0, thisNode.childCount));
 		}
@@ -1308,12 +1323,12 @@ function mergeSortedListsBySeq<T extends PartialSequenceLength>(lists: T[][]): I
 		 * In other words, the iterator has already yielded elements of sublists[i] *up through*
 		 * sublists[i][nextSmallestIndex[i] - 1].
 		 */
-		private readonly nextSmallestIndex: number[];
+		readonly #nextSmallestIndex: number[];
 
 		constructor(private readonly sublists: T[][]) {
-			this.nextSmallestIndex = Array.from({ length: sublists.length });
+			this.#nextSmallestIndex = Array.from({ length: sublists.length });
 			for (let i = 0; i < sublists.length; i++) {
-				this.nextSmallestIndex[i] = 0;
+				this.#nextSmallestIndex[i] = 0;
 			}
 		}
 
@@ -1322,7 +1337,7 @@ function mergeSortedListsBySeq<T extends PartialSequenceLength>(lists: T[][]): I
 			let currentMin: T | undefined;
 			let currentMinIndex: number | undefined;
 			for (let i = 0; i < len; i++) {
-				const candidateIndex = this.nextSmallestIndex[i];
+				const candidateIndex = this.#nextSmallestIndex[i];
 				if (candidateIndex < this.sublists[i].length) {
 					const candidate = this.sublists[i][candidateIndex];
 					if (!currentMin || candidate.seq < currentMin.seq) {
@@ -1334,7 +1349,7 @@ function mergeSortedListsBySeq<T extends PartialSequenceLength>(lists: T[][]): I
 
 			if (currentMin) {
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-				this.nextSmallestIndex[currentMinIndex!]++;
+				this.#nextSmallestIndex[currentMinIndex!]++;
 				return { value: currentMin, done: false };
 			} else {
 				return { value: undefined, done: true };

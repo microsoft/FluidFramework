@@ -5,8 +5,12 @@
 
 import { strict as assert } from "node:assert";
 
-import type { FieldKey, IForestSubscription, TreeChunk } from "../../core/index.js";
+import type { IForestSubscription } from "../../core/index.js";
 import { ComparisonForest } from "../../feature-libraries/index.js";
+import {
+	ChunkedForest,
+	// eslint-disable-next-line import-x/no-internal-modules
+} from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
 	UniformChunk,
 	// eslint-disable-next-line import-x/no-internal-modules
@@ -28,13 +32,12 @@ import {
 	// eslint-disable-next-line import-x/no-internal-modules -- Importing code being tested
 } from "../../text/textDomain.js";
 import type { requireTrue, areSafelyAssignable } from "../../util/index.js";
+// eslint-disable-next-line import-x/no-internal-modules -- Reuse the chunk traversal shared by storage tests.
+import { forEachChunk } from "../feature-libraries/chunked-forest/fieldCursorTestUtilities.js";
 import { describeHydration, hydrateNode } from "../simple-tree/index.js";
 import { testSchemaCompatibilitySnapshots } from "../snapshots/index.js";
 import { suitesWithAndWithoutProduction } from "../utils.js";
 import { nonProductionConditionalsIncluded } from "@fluidframework/core-utils/internal";
-
-/** Minimal structural view of a chunk that may have child fields, for walking the chunk tree. */
-type ChunkWithFields = TreeChunk & { readonly fields?: Map<FieldKey, TreeChunk[]> };
 
 /**
  * Walks every chunk reachable from a chunked forest's roots and tallies the {@link UniformChunk}s.
@@ -44,24 +47,15 @@ function tallyUniformChunks(forest: IForestSubscription): {
 	uniformChunkCount: number;
 	uniformNodeCount: number;
 } {
-	const roots = (forest as unknown as { readonly roots: ChunkWithFields }).roots;
+	assert(forest instanceof ChunkedForest, "Chunk counting requires a chunked forest");
 	let uniformChunkCount = 0;
 	let uniformNodeCount = 0;
-	function walk(chunk: TreeChunk): void {
+	forEachChunk(forest.roots, (chunk) => {
 		if (chunk instanceof UniformChunk) {
 			uniformChunkCount++;
 			uniformNodeCount += chunk.topLevelLength;
 		}
-		const fields = (chunk as ChunkWithFields).fields;
-		if (fields !== undefined) {
-			for (const chunks of fields.values()) {
-				for (const child of chunks) {
-					walk(child);
-				}
-			}
-		}
-	}
-	walk(roots);
+	});
 	return { uniformChunkCount, uniformNodeCount };
 }
 
@@ -382,7 +376,9 @@ describe("textDomain", () => {
 	// validates every edit against the reference object forest, then the chunked main forest is
 	// inspected to ensure same-shape neighbors were batched instead of remaining one chunk per character.
 	describe("chunked forest storage", () => {
-		it("batches typed characters into multi-node chunks", () => {
+		it("batches typed characters into multi-node chunks", function () {
+			// Validate all 1000 edits against both forests, including expensive text assertions.
+			this.timeout(30000);
 			const size = 1000;
 			const { root, forest } = buildChunkedTextDocument();
 

@@ -48,7 +48,7 @@ export function asAlpha(tree: ITree): ITreeAlpha;
 export function asAlpha(tree: ViewableTree): ViewableTreeAlpha;
 
 /**
- * Retrieve the {@link TreeViewAlpha | alpha API} for a {@link TreeView}.
+ * Retrieve the {@link (TreeViewAlpha:interface) | alpha API} for a {@link TreeView}.
  * @alpha
  */
 export function asAlpha<TSchema extends ImplicitFieldSchema>(
@@ -65,11 +65,26 @@ export function asAlpha<TSchema extends ImplicitFieldSchema>(
 
 /**
  * Retrieve the {@link TreeArrayNodeAlpha | alpha API} for a {@link (TreeArrayNode:interface)}.
+ * @param node - The array node whose alpha API is requested.
+ * @returns The same node, with its existing type and additional alpha methods.
+ * @typeParam TAllowedTypes - The schema types allowed in the array.
+ * @typeParam TNode - The input node type. Let this be inferred to preserve customized node members.
+ * @remarks
+ * If specifying `TAllowedTypes` explicitly, also specify `TNode` to preserve customized node members.
+ * @privateRemarks
+ * Infer read and insertion types directly: schema-derived node types do not reliably infer `TAllowedTypes`.
+ * Only add alpha-only members so existing methods do not acquire broader overloads.
+ * Distribute over `TNode` to keep each member of a union paired with its own alpha methods.
  * @alpha
  */
-export function asAlpha<TAllowedTypes extends ImplicitAllowedTypes>(
-	node: TreeArrayNode<TAllowedTypes>,
-): TreeArrayNodeAlpha<TAllowedTypes>;
+export function asAlpha<
+	TAllowedTypes extends ImplicitAllowedTypes,
+	TNode extends TreeArrayNode<TAllowedTypes> = TreeArrayNode<TAllowedTypes>,
+>(
+	node: TNode & TreeArrayNode<TAllowedTypes>,
+): TNode extends TreeArrayNode<TAllowedTypes, infer TElement, infer TInsertable>
+	? TNode & Omit<TreeArrayNodeAlpha<TAllowedTypes, TElement, TInsertable>, keyof TreeArrayNode>
+	: never;
 
 /**
  * Retrieve the {@link SchemaFactoryAlpha | alpha API} for a {@link SchemaFactory}.
@@ -100,11 +115,34 @@ export function asAlpha<
 
 /**
  * Retrieve the {@link TreeMapNodeAlpha | alpha API} for a {@link TreeMapNode}.
+ * @param node - The map node whose alpha API is requested.
+ * @returns The same node, with its existing type and additional alpha methods.
+ * @typeParam TAllowedTypes - The schema types allowed in the map.
+ * @typeParam TNode - The input node type. Let this be inferred to preserve customized node members.
+ * @remarks
+ * If specifying `TAllowedTypes` explicitly, also specify `TNode` to preserve customized node members.
+ * @privateRemarks
+ * The intersection parameter preserves inference for callers with a generic `TreeMapNode<TAllowedTypes>`.
+ * Derive alpha-only member types from the node because its allowed schema types cannot reliably be inferred.
+ * Distribute over `TNode` so a union of maps does not allow writes valid for only one member.
  * @alpha
  */
-export function asAlpha<TAllowedTypes extends ImplicitAllowedTypes>(
-	node: TreeMapNode<TAllowedTypes>,
-): TreeMapNodeAlpha<TAllowedTypes>;
+export function asAlpha<
+	TAllowedTypes extends ImplicitAllowedTypes,
+	TNode extends TreeMapNode<TAllowedTypes> = TreeMapNode<TAllowedTypes>,
+>(
+	node: TNode & TreeMapNode<TAllowedTypes>,
+): TNode extends TreeMapNode<TAllowedTypes>
+	? TNode &
+			Omit<
+				TreeMapNodeAlpha<
+					TAllowedTypes,
+					Exclude<ReturnType<TNode["get"]>, undefined>,
+					Exclude<Parameters<TNode["set"]>[1], undefined>
+				>,
+				keyof TreeMapNode
+			>
+	: never;
 
 /**
  * Implementation of overloads for {@link asAlpha}.
