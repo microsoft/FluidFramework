@@ -131,7 +131,7 @@ export class Chunker implements IChunker {
 	 * Corresponds to the version of the schema in `schema`.
 	 * Cleared when `schema` changes.
 	 */
-	private readonly typeShapes: Map<TreeNodeSchemaIdentifier, ShapeInfo> = new Map();
+	readonly #typeShapes: Map<TreeNodeSchemaIdentifier, ShapeInfo> = new Map();
 
 	/**
 	 * Unregisters the schema-change callback for the current cache contents.
@@ -139,7 +139,7 @@ export class Chunker implements IChunker {
 	 * This is `undefined` while the cache is empty and no invalidation callback is needed.
 	 * At most one callback is registered at a time.
 	 */
-	private unregisterSchemaCallback: (() => void) | undefined;
+	#unregisterSchemaCallback: (() => void) | undefined;
 
 	public constructor(
 		/**
@@ -196,43 +196,43 @@ export class Chunker implements IChunker {
 	}
 
 	public shapeFromSchema(schema: TreeNodeSchemaIdentifier): ShapeInfo {
-		const cached = this.typeShapes.get(schema);
+		const cached = this.#typeShapes.get(schema);
 		if (cached !== undefined) {
 			debugAssert(
 				() =>
-					this.unregisterSchemaCallback !== undefined ||
+					this.#unregisterSchemaCallback !== undefined ||
 					"Must not hit cache when invalidation is not set up",
 			);
 			return cached;
 		}
 		// This is done after the hot path (cache hit case above) as an optimization:
 		// it should always already be set in the cache hit case, so checking it here instead of above avoids a redundant check.
-		this.unregisterSchemaCallback ??= this.schema.events.on("afterSchemaChange", () =>
-			this.schemaChanged(),
+		this.#unregisterSchemaCallback ??= this.schema.events.on("afterSchemaChange", () =>
+			this.#schemaChanged(),
 		);
-		const result = this.tryShapeWithSchema(schema, this.typeShapes, this.schema);
+		const result = this.tryShapeWithSchema(schema, this.#typeShapes, this.schema);
 		// tryShapeWithSchema may have added this item to the cache:
 		// if so, it should be the same as the returned result.
 		debugAssert(
 			() =>
-				!this.typeShapes.has(schema) ||
-				this.typeShapes.get(schema) === result ||
+				!this.#typeShapes.has(schema) ||
+				this.#typeShapes.get(schema) === result ||
 				"Returned shape does not match cached shape",
 		);
-		this.typeShapes.set(schema, result);
+		this.#typeShapes.set(schema, result);
 		return result;
 	}
 
 	public dispose(): void {
 		// Remove subscription for changes via dependent.
-		this.schemaChanged();
+		this.#schemaChanged();
 	}
 
-	private schemaChanged(): void {
-		this.typeShapes.clear();
-		if (this.unregisterSchemaCallback) {
-			this.unregisterSchemaCallback();
-			this.unregisterSchemaCallback = undefined;
+	#schemaChanged(): void {
+		this.#typeShapes.clear();
+		if (this.#unregisterSchemaCallback) {
+			this.#unregisterSchemaCallback();
+			this.#unregisterSchemaCallback = undefined;
 		}
 	}
 }

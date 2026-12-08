@@ -35,6 +35,7 @@ import {
 	combineVisitors,
 	createAnnouncedVisitor,
 	detachedFieldAsKey,
+	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
 	mapCursorField,
 	moveToDetachedField,
@@ -601,10 +602,13 @@ export function testForest(config: ForestTestConfiguration): void {
 		assert.equal(destroyed, true);
 		assert.equal(forest.anchors.locate(cycleAnchor), undefined);
 		assert.equal(forest.anchors.locate(cycleChild), undefined);
-		const entries = [...index.entries()];
+		const entries = [...expandDetachedFieldRanges(index.ranges())];
 		assert.equal(entries.length, 1);
 		assert.deepEqual(entries[0].id, unrelatedId);
-		assert.deepEqual(readField(index.toFieldKey(entries[0].root)), ["detached"]);
+		assert.deepEqual(
+			readField(index.toFieldKey(entries[0].root))[entries[0].index],
+			"detached",
+		);
 		expectEqualPaths(forest.anchors.locate(unrelated), unrelatedPath);
 	});
 

@@ -960,11 +960,11 @@ class ComposeNodeManagerI implements ComposeNodeManager {
 				addNodesToCompose(this.table, baseNodeId, newChanges);
 			}
 		} else if (newChanges !== undefined) {
-			this.invalidateBaseFields([detachField]);
+			this.#invalidateBaseFields([detachField]);
 		}
 	}
 
-	private invalidateBaseFields(fields: FieldId[]): void {
+	#invalidateBaseFields(fields: FieldId[]): void {
 		if (this.allowInval) {
 			for (const fieldId of fields) {
 				this.table.pendingCompositions.affectedBaseFields.set(
