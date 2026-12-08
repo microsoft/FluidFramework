@@ -168,7 +168,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("throws on build of existing tree", () => {
 		const index = makeDetachedFieldIndex("");
@@ -180,7 +180,10 @@ describe("visitDelta", () => {
 			fields: new Map([[rootKey, rootFieldDelta]]),
 		};
 		assert.throws(() => testDeltaVisit(delta, [], index));
-		assert.deepEqual([...index.entries()], [{ id: { minor: 42 }, root: 0 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 42 }, root: 0, index: 0, count: 1 }],
+		);
 	});
 	it("insert child", () => {
 		const index = makeDetachedFieldIndex("");
@@ -214,7 +217,7 @@ describe("visitDelta", () => {
 			fields: new Map([[rootKey, rootFieldDelta]]),
 		};
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	for (const cycleOffset of [0, 1]) {
 		// TODO: AB#89314: This test validates current behavior, but that behavior likely needs to change
@@ -279,7 +282,10 @@ describe("visitDelta", () => {
 				],
 				index,
 			);
-			assert.deepEqual([...index.entries()], [{ id: { minor: 45 }, root: 3 }]);
+			assert.deepEqual(
+				[...index.ranges()],
+				[{ id: { minor: 45 }, root: 3, index: 0, count: 1 }],
+			);
 		});
 	}
 
@@ -305,10 +311,10 @@ describe("visitDelta", () => {
 			},
 		);
 		assert.deepEqual(
-			[...index.entries()],
+			[...index.ranges()],
 			[
-				{ id: { minor: 42 }, root: 0 },
-				{ id: { minor: 43 }, root: 1 },
+				{ id: { minor: 42 }, root: 0, index: 0, count: 1 },
+				{ id: { minor: 43 }, root: 1, index: 0, count: 1 },
 			],
 		);
 	});
@@ -338,7 +344,10 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks: [mark] }, expected, { detachedFieldIndex: index });
-		assert.deepEqual([...index.entries()], [{ id: { minor: 42 }, root: 0 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 42 }, root: 0, index: 0, count: 1 }],
+		);
 	});
 	it("changes under insert", () => {
 		const index = makeDetachedFieldIndex("");
@@ -382,7 +391,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("move node to the right", () => {
 		const index = makeDetachedFieldIndex("");
@@ -406,7 +415,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("move children to the left", () => {
 		const index = makeDetachedFieldIndex("");
@@ -443,7 +452,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("move cousins", () => {
 		const index = makeDetachedFieldIndex("");
@@ -485,7 +494,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("changes under remove", () => {
 		const index = makeDetachedFieldIndex("");
@@ -524,7 +533,10 @@ describe("visitDelta", () => {
 			["exitField", field1],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.deepEqual([...index.entries()], [{ id: { minor: 42 }, root: 1 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 42 }, root: 1, index: 0, count: 1 }],
+		);
 	});
 	it("changes under destroy", () => {
 		const index = makeDetachedFieldIndex("");
@@ -565,7 +577,7 @@ describe("visitDelta", () => {
 			["destroy", field0, { start: 0, end: 1 }],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("destroy (root level)", () => {
 		const index = makeDetachedFieldIndex("");
@@ -579,7 +591,7 @@ describe("visitDelta", () => {
 			["destroy", field1, { start: 0, end: 1 }],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("build-rename-destroy (field level)", () => {
 		const index = makeDetachedFieldIndex("");
@@ -598,7 +610,7 @@ describe("visitDelta", () => {
 			["destroy", field1, { start: 0, end: 1 }],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("changes under move-out", () => {
 		const index = makeDetachedFieldIndex("");
@@ -641,7 +653,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 
 	it("changes under move-out of range", () => {
@@ -695,7 +707,7 @@ describe("visitDelta", () => {
 		];
 
 		testDeltaVisit(delta, expected, index);
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 
 	it("replace nodes", () => {
@@ -727,10 +739,10 @@ describe("visitDelta", () => {
 		const index = makeDetachedFieldIndex("");
 		testDeltaVisit(delta, expected, index);
 		assert.deepEqual(
-			[...index.entries()],
+			[...index.ranges()],
 			[
-				{ id: { minor: 2 }, root: 2 },
-				{ id: { minor: 3 }, root: 3 },
+				{ id: { minor: 2 }, root: 2, index: 0, count: 1 },
+				{ id: { minor: 3 }, root: 3, index: 0, count: 1 },
 			],
 		);
 	});
@@ -853,7 +865,7 @@ describe("visitDelta", () => {
 			],
 			index,
 		);
-		assert.deepEqual([...index.entries()], [{ id: { minor: 2 }, root: 2 }]);
+		assert.deepEqual([...index.ranges()], [{ id: { minor: 2 }, root: 2, index: 0, count: 1 }]);
 	});
 	it("destroys outgoing content after a combined replacement", () => {
 		const delta: DeltaRoot = {
@@ -877,7 +889,7 @@ describe("visitDelta", () => {
 			],
 			index,
 		);
-		assert.deepEqual([...index.entries()], []);
+		assert.deepEqual([...index.ranges()], []);
 	});
 
 	it("changes under replaced node", () => {
@@ -925,7 +937,10 @@ describe("visitDelta", () => {
 			["exitField", field1],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.deepEqual([...index.entries()], [{ id: { minor: 42 }, root: 1 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 42 }, root: 1, index: 0, count: 1 }],
+		);
 	});
 
 	it("changes under replacement node", () => {
@@ -971,7 +986,10 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.deepEqual([...index.entries()], [{ id: { minor: 42 }, root: 0 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 42 }, root: 0, index: 0, count: 1 }],
+		);
 	});
 	it("transient insert", () => {
 		const index = makeDetachedFieldIndex("");
@@ -986,7 +1004,10 @@ describe("visitDelta", () => {
 			["exitField", field0],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.deepEqual([...index.entries()], [{ id: { minor: 43 }, root: 1 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 43 }, root: 1, index: 0, count: 1 }],
+		);
 	});
 	it("changes under transient", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1027,7 +1048,7 @@ describe("visitDelta", () => {
 			["exitField", field2],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.deepEqual([...index.entries()], [{ id: detachId, root: 2 }]);
+		assert.deepEqual([...index.ranges()], [{ id: detachId, root: 2, index: 0, count: 1 }]);
 	});
 	it("restore", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1046,7 +1067,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index });
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("move removed node", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1074,7 +1095,7 @@ describe("visitDelta", () => {
 			["exitField", rootKey],
 		];
 		testTreeVisit({ marks }, expected, { detachedFieldIndex: index, rename: [rename] });
-		assert.equal(index.entries().next().done, true);
+		assert.deepEqual([...index.ranges()], []);
 	});
 	it("changes under removed node", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1111,7 +1132,7 @@ describe("visitDelta", () => {
 			["exitField", field0],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.deepEqual([...index.entries()], [{ id: { minor: 1 }, root: 0 }]);
+		assert.deepEqual([...index.ranges()], [{ id: { minor: 1 }, root: 0, index: 0, count: 1 }]);
 	});
 	it("changes under transient move-in", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1165,7 +1186,7 @@ describe("visitDelta", () => {
 			["exitField", field2],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.deepEqual([...index.entries()], [{ id: detachId, root: 2 }]);
+		assert.deepEqual([...index.ranges()], [{ id: detachId, root: 2, index: 0, count: 1 }]);
 	});
 	it("transient restore", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1183,7 +1204,10 @@ describe("visitDelta", () => {
 			["exitField", field0],
 		];
 		testDeltaVisit(delta, expected, index);
-		assert.deepEqual([...index.entries()], [{ id: { minor: 42 }, root: 1 }]);
+		assert.deepEqual(
+			[...index.ranges()],
+			[{ id: { minor: 42 }, root: 1, index: 0, count: 1 }],
+		);
 	});
 	it("update detached node", () => {
 		const index = makeDetachedFieldIndex("");
@@ -1216,10 +1240,10 @@ describe("visitDelta", () => {
 		];
 		testDeltaVisit(delta, expected, index);
 		assert.deepEqual(
-			[...index.entries()],
+			[...index.ranges()],
 			[
-				{ id: detachId, root: 2 },
-				{ id: node1, root: 3 },
+				{ id: detachId, root: 2, index: 0, count: 1 },
+				{ id: node1, root: 3, index: 0, count: 1 },
 			],
 		);
 	});
@@ -1242,7 +1266,7 @@ describe("visitDelta", () => {
 				["exitField", rootKey],
 			];
 			testDeltaVisit(delta, expected, index);
-			assert.equal(index.entries().next().done, true);
+			assert.deepEqual([...index.ranges()], []);
 		});
 
 		it("for restores under a child", () => {
@@ -1277,7 +1301,7 @@ describe("visitDelta", () => {
 				fields: new Map([[rootKey, rootFieldDelta]]),
 			};
 			testDeltaVisit(delta, expected, index);
-			assert.equal(index.entries().next().done, true);
+			assert.deepEqual([...index.ranges()], []);
 		});
 
 		it("for partial restores", () => {
@@ -1299,7 +1323,7 @@ describe("visitDelta", () => {
 				["exitField", rootKey],
 			];
 			testDeltaVisit(delta, expected, index);
-			assert.equal(index.entries().next().done, true);
+			assert.deepEqual([...index.ranges()], []);
 		});
 
 		it("for changes to detached trees", () => {
@@ -1360,7 +1384,7 @@ describe("visitDelta", () => {
 		];
 		const revision = mintRevisionTag();
 		testDeltaVisit(delta, expected, index, revision);
-		const iteratorResult = index.entries().next();
+		const iteratorResult = index.ranges()[Symbol.iterator]().next();
 		assert.equal(iteratorResult.done, false);
 		assert.deepEqual(iteratorResult.value.id, moveId);
 		assert.equal(iteratorResult.value.latestRelevantRevision, revision);
@@ -1377,8 +1401,8 @@ describe("visitDelta", () => {
 			const revision = mintRevisionTag();
 			testDeltaVisit(delta, expected, index, revision);
 			assert.deepEqual(
-				[...index.entries()],
-				[{ id: node, root: 0, latestRelevantRevision: revision }],
+				[...index.ranges()],
+				[{ id: node, root: 0, index: 0, count: 1, latestRelevantRevision: revision }],
 			);
 		});
 
@@ -1423,8 +1447,8 @@ describe("visitDelta", () => {
 			const revision = mintRevisionTag();
 			testTreeVisit({ marks: [] }, expected, { detachedFieldIndex: index, revision, global });
 			assert.deepEqual(
-				[...index.entries()],
-				[{ id: node1, root: 0, latestRelevantRevision: revision }],
+				[...index.ranges()],
+				[{ id: node1, root: 0, index: 0, count: 1, latestRelevantRevision: revision }],
 			);
 		});
 
@@ -1458,10 +1482,10 @@ describe("visitDelta", () => {
 			const index = makeDetachedFieldIndex("");
 			testDeltaVisit(delta, expected, index, revision);
 			assert.deepEqual(
-				[...index.entries()],
+				[...index.ranges()],
 				[
-					{ id: { minor: 2 }, root: 2, latestRelevantRevision: revision },
-					{ id: { minor: 3 }, root: 3, latestRelevantRevision: revision },
+					{ id: { minor: 2 }, root: 2, index: 0, count: 1, latestRelevantRevision: revision },
+					{ id: { minor: 3 }, root: 3, index: 0, count: 1, latestRelevantRevision: revision },
 				],
 			);
 		});
@@ -1489,7 +1513,7 @@ describe("visitDelta", () => {
 				["exitField", rootKey],
 			];
 			testDeltaVisit(delta, expected, index);
-			assert.equal(index.entries().next().done, true);
+			assert.deepEqual([...index.ranges()], []);
 		});
 
 		it("when the refreshed tree already exists in the forest", () => {
@@ -1509,7 +1533,7 @@ describe("visitDelta", () => {
 				["exitField", rootKey],
 			];
 			testDeltaVisit(delta, expected, index);
-			assert.equal(index.entries().next().done, true);
+			assert.deepEqual([...index.ranges()], []);
 		});
 
 		it("when the refreshed tree is included in the builds", () => {
@@ -1530,7 +1554,7 @@ describe("visitDelta", () => {
 				["exitField", rootKey],
 			];
 			testDeltaVisit(delta, expected, index);
-			assert.equal(index.entries().next().done, true);
+			assert.deepEqual([...index.ranges()], []);
 		});
 	});
 
@@ -1559,7 +1583,10 @@ describe("visitDelta", () => {
 									["exitField", field0],
 								];
 						testDeltaVisit(delta, expected, index);
-						assert.deepEqual([...index.entries()], [{ id: end, root: cycle ? 0 : 1 }]);
+						assert.deepEqual(
+							[...index.ranges()],
+							[{ id: end, root: cycle ? 0 : 1, index: 0, count: 1 }],
+						);
 					});
 				});
 				describe("2-step", () => {
@@ -1593,7 +1620,10 @@ describe("visitDelta", () => {
 								["exitField", field1],
 							];
 							testDeltaVisit(delta, expected, index);
-							assert.deepEqual([...index.entries()], [{ id: end, root: 2 }]);
+							assert.deepEqual(
+								[...index.ranges()],
+								[{ id: end, root: 2, index: 0, count: 1 }],
+							);
 						});
 					}
 				});
@@ -1641,7 +1671,10 @@ describe("visitDelta", () => {
 							const index = makeDetachedFieldIndex("");
 							index.createEntry(pointA);
 							testDeltaVisit(delta, expected, index);
-							assert.deepEqual([...index.entries()], [{ id: end, root: 3 }]);
+							assert.deepEqual(
+								[...index.ranges()],
+								[{ id: end, root: 3, index: 0, count: 1 }],
+							);
 						});
 					}
 				});

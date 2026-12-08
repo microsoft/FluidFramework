@@ -128,6 +128,7 @@ export {
 
 export {
 	DetachedFieldIndex,
+	expandDetachedFieldRanges,
 	type DetachedFieldIndexCheckpoint,
 	type ReadOnlyDetachedFieldIndex,
 } from "./detachedFieldIndex.js";
@@ -135,7 +136,9 @@ export {
 export {
 	type DetachedFieldSummaryData,
 	type DetachedFieldSummary,
+	type DetachedFieldIndexRecord,
 	type DetachedNodeLocation,
+	type DetachedNodeRange,
 } from "./detachedFieldIndexTypes.js";
 
 export { detachedFieldIndexCodecBuilder } from "./detachedFieldIndexCodecs.js";
