@@ -5,7 +5,7 @@
 
 import * as base64js from "base64-js";
 
-import { assert } from "@fluidframework/core-utils/internal";
+import { assert, debugAssert } from "@fluidframework/core-utils/internal";
 
 import type {
 	IsoBufferConstructor,
@@ -153,7 +153,17 @@ export const IsoBuffer: IsoBufferConstructor = class IsoBuffer<
 			return new IsoBuffer(view.buffer, view.byteOffset, view.byteLength);
 		}
 		if (value instanceof Uint8Array) {
-			// Like Buffer.from(view), copy the visible elements and ignore offset and length.
+			// Extra arguments should not be provided for IsoBuffer.from's Uint8Array overload.
+			debugAssert(
+				() =>
+					encodingOrOffset === undefined ||
+					"Extra arguments are not allowed for Uint8Array input.",
+			);
+			debugAssert(
+				() => length === undefined || "Extra arguments are not allowed for Uint8Array input.",
+			);
+
+			// Copy only the view's visible elements, matching Buffer.from(view).
 			return new IsoBuffer(value);
 		}
 		assertArrayBufferLike(value);
