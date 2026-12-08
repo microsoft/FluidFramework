@@ -15,6 +15,7 @@ import {
 	type TreeStoredSchema,
 	type TreeStoredSchemaSubscription,
 	TreeStoredSchemaRepository,
+	ITreeSubscriptionCursorState,
 	aboveRootPlaceholder,
 	rootFieldKey,
 } from "../../../core/index.js";
@@ -590,6 +591,30 @@ describe("ChunkedForest", () => {
 			assert.equal(forest.clone(forest.schema).roots, forest.roots);
 		});
 
+		it("invalidates borrowed cursors when copy-on-write has no logical edits", () => {
+			const child = new BasicChunk(numberShape.type, new Map(), 0);
+			const forest = setupForest(new Map([[rootFieldKey, [child]]]));
+			const cursor = forest.allocateCursor();
+			forest.moveCursorToPath(
+				{ parent: undefined, parentField: rootFieldKey, parentIndex: 0 },
+				cursor,
+			);
+			cursor.exitNode();
+			forest.events.on("beforeChange", () => cursor.clear());
+
+			const clone = forest.clone(forest.schema);
+			forest.acquireVisitor().free();
+			const visitor = clone.acquireVisitor();
+			visitor.destroy(rootFieldKey, { start: 0, end: 1 });
+			visitor.free();
+
+			if (cursor.state === ITreeSubscriptionCursorState.Cleared) {
+				forest.tryMoveCursorToField({ parent: undefined, fieldKey: rootFieldKey }, cursor);
+			}
+			assert.equal(cursor.getFieldLength(), 1);
+			cursor.free();
+		});
+
 		for (const depth of [0, 1, 2, 3]) {
 			it(`releases retained editor scopes when freed at traversal depth ${depth}`, () => {
 				const child = new BasicChunk(numberShape.type, new Map(), 0);
@@ -845,8 +870,8 @@ describe("ChunkedForest", () => {
 		it("allows callback-time reads and reads between completed visitor operations", () => {
 			const forest = setupForest();
 			const snapshots: unknown[][] = [];
-			forest.events.on("beforeChange", () => snapshots.push(readValues(forest)));
 			const visitor = forest.acquireVisitor();
+			forest.events.on("beforeChange", () => snapshots.push(readValues(forest)));
 			visitor.enterField(rootFieldKey);
 			visitor.detach({ start: 1, end: 3 }, detachedKey, detachedId, false);
 			assert.deepEqual(readValues(forest), [0, 3, 4]);

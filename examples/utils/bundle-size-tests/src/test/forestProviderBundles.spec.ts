@@ -89,37 +89,35 @@ describe("SharedTree forest provider bundles", () => {
 
 		const defaultModules = getEntrypointModules(stats, "sharedTreeDefault");
 		assertUsesEmittedTreeArtifacts(defaultModules);
-		assertIncludesModule(defaultModules, referenceProvider);
-		assertExcludesModule(defaultModules, optimizedProvider);
+		assertExcludesModule(defaultModules, referenceProvider);
+		assertIncludesModule(defaultModules, optimizedProvider);
 		assertExcludesModule(defaultModules, debugProvider);
-		assertIncludesModule(defaultModules, objectForest);
-		assertExcludesModule(defaultModules, chunkedForest);
+		assertExcludesModule(defaultModules, objectForest);
+		assertIncludesModule(defaultModules, chunkedForest);
 		assertExcludesModule(defaultModules, comparisonForest);
 
 		const referenceModules = getEntrypointModules(stats, "sharedTreeReferenceForest");
 		assertUsesEmittedTreeArtifacts(referenceModules);
 		assertIncludesModule(referenceModules, referenceProvider);
-		assertExcludesModule(referenceModules, optimizedProvider);
+		assertIncludesModule(referenceModules, optimizedProvider);
 		assertExcludesModule(referenceModules, debugProvider);
 		assertIncludesModule(referenceModules, objectForest);
-		assertExcludesModule(referenceModules, chunkedForest);
+		assertIncludesModule(referenceModules, chunkedForest);
 		assertExcludesModule(referenceModules, comparisonForest);
 
 		const optimizedModules = getEntrypointModules(stats, "sharedTreeOptimizedForest");
 		assertUsesEmittedTreeArtifacts(optimizedModules);
-		assertIncludesModule(optimizedModules, referenceProvider);
+		assertExcludesModule(optimizedModules, referenceProvider);
 		assertIncludesModule(optimizedModules, optimizedProvider);
 		assertExcludesModule(optimizedModules, debugProvider);
-		// ObjectForest remains reachable because existing APIs use it as the default when no
-		// forest is provided. Removing that default requires a separate API change.
-		assertIncludesModule(optimizedModules, objectForest);
+		assertExcludesModule(optimizedModules, objectForest);
 		assertIncludesModule(optimizedModules, chunkedForest);
 		assertExcludesModule(optimizedModules, comparisonForest);
 
 		const debugModules = getEntrypointModules(stats, "sharedTreeExpensiveDebugForest");
 		assertUsesEmittedTreeArtifacts(debugModules);
-		assertIncludesModule(debugModules, referenceProvider);
-		assertExcludesModule(debugModules, optimizedProvider);
+		assertExcludesModule(debugModules, referenceProvider);
+		assertIncludesModule(debugModules, optimizedProvider);
 		assertIncludesModule(debugModules, debugProvider);
 		assertIncludesModule(debugModules, objectForest);
 		assertIncludesModule(debugModules, chunkedForest);

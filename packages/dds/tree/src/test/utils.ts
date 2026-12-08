@@ -178,7 +178,7 @@ import {
 	type ForestOptions,
 	buildConfiguredForest,
 	type ForestType,
-	ForestTypeReference,
+	defaultSharedTreeOptions,
 	type SharedTreeOptionsInternal,
 	type TreeTransactor,
 } from "../shared-tree/index.js";
@@ -913,7 +913,7 @@ interface CheckoutWithContentOptions {
 		HasListeners<CheckoutEvents>;
 	/**
 	 * The forest implementation to use.
-	 * @defaultValue {@link ForestTypeReference}.
+	 * @defaultValue The default configured by {@link defaultSharedTreeOptions}.
 	 */
 	forestType?: ForestType;
 	/**
@@ -952,7 +952,7 @@ function createCheckoutWithContent(
 	const breaker = new Breakable("createCheckoutWithContent", logger);
 	const forest = buildConfiguredForest(
 		breaker,
-		args?.forestType ?? ForestTypeReference,
+		args?.forestType ?? defaultSharedTreeOptions.forest,
 		schema,
 		idCompressor,
 		args?.shouldEncodeIncrementally ?? defaultIncrementalEncodingPolicy,
