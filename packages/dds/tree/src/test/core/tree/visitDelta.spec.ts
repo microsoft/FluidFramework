@@ -16,20 +16,52 @@ import {
 	type DeltaRoot,
 	type DeltaVisitor,
 	type DetachedFieldIndex,
+	EmptyKey,
 	type FieldKey,
+	type IEditableForest,
 	type MapTree,
 	type RevisionTag,
+	type TreeChunk,
+	type UpPath,
+	TreeStoredSchemaRepository,
+	aboveRootPlaceholder,
 	combineVisitors,
+	createAnnouncedVisitor,
 	createSourceValidationVisitor,
 	makeDetachedFieldIndex,
 	makeDetachedNodeId,
+	mapCursorField,
+	rootFieldKey,
 	visitDelta,
 } from "../../../core/index.js";
-import { mapTreeFromCursor } from "../../../feature-libraries/index.js";
-import { brand } from "../../../util/index.js";
+import {
+	buildForest,
+	defaultIncrementalEncodingPolicy,
+	defaultSchemaPolicy,
+	makeTreeChunker,
+	mapTreeFromCursor,
+} from "../../../feature-libraries/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { BasicChunk } from "../../../feature-libraries/chunked-forest/basicChunk.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { ChunkedForest } from "../../../feature-libraries/chunked-forest/chunkedForest.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { SequenceChunk } from "../../../feature-libraries/chunked-forest/sequenceChunk.js";
+import {
+	TreeShape,
+	UniformChunk,
+	// eslint-disable-next-line import-x/no-internal-modules
+} from "../../../feature-libraries/chunked-forest/uniformChunk.js";
+import { JsonAsTree } from "../../../jsonDomainSchema.js";
+import { numberSchema } from "../../../simple-tree/index.js";
+import { Breakable, brand, makeArray, type JsonCompatible } from "../../../util/index.js";
+import { initializeForest } from "../../feature-libraries/index.js";
+import { cursorToJsonObject, fieldJsonCursor } from "../../json/index.js";
+import { jsonSequenceRootSchema } from "../../sequenceRootUtils.js";
 import {
 	chunkFromJsonTrees,
 	chunkToMapTreeField,
+	expectEqualPaths,
 	mintRevisionTag,
 	rootFromDeltaFieldMap,
 	type DeltaParams,
@@ -40,9 +72,16 @@ function visit(
 	visitor: DeltaVisitor,
 	detachedFieldIndex?: DetachedFieldIndex,
 	revision?: RevisionTag,
+	allowGroupedDetaches = false,
 ): void {
 	deepFreeze(delta);
-	visitDelta(delta, visitor, detachedFieldIndex ?? makeDetachedFieldIndex(""), revision);
+	visitDelta(
+		delta,
+		visitor,
+		detachedFieldIndex ?? makeDetachedFieldIndex(""),
+		revision,
+		allowGroupedDetaches,
+	);
 }
 
 /**
@@ -87,12 +126,14 @@ const visitorMethods: (keyof DeltaVisitor)[] = [
  * @param expected - the expected result of the call to visitDelta
  * @param detachedFieldIndex - an optional detached field index to get refresher data from
  * @param revision - an optional revision for the delta being visited
+ * @param allowGroupedDetaches - whether traversal may create fields containing multiple nodes
  */
 function testDeltaVisit(
 	delta: DeltaRoot,
 	expected: Readonly<VisitScript>,
 	detachedFieldIndex?: DetachedFieldIndex,
 	revision?: RevisionTag,
+	allowGroupedDetaches = false,
 ): void {
 	let callIndex = 0;
 	const result: VisitScript = [];
@@ -121,6 +162,7 @@ function testDeltaVisit(
 		combineVisitors([createSourceValidationVisitor(), visitor]),
 		detachedFieldIndex,
 		revision,
+		allowGroupedDetaches,
 	);
 	assert.deepEqual(result, expected);
 }
@@ -132,6 +174,7 @@ function testTreeVisit(
 	marks: DeltaFieldChanges,
 	expected: Readonly<VisitScript>,
 	params?: DeltaParams,
+	allowGroupedDetaches = false,
 ): void {
 	const { detachedFieldIndex, revision, global, rename, build, destroy } = params ?? {};
 	const rootDelta = rootFromDeltaFieldMap(
@@ -141,7 +184,7 @@ function testTreeVisit(
 		build,
 		destroy,
 	);
-	testDeltaVisit(rootDelta, expected, detachedFieldIndex, revision);
+	testDeltaVisit(rootDelta, expected, detachedFieldIndex, revision, allowGroupedDetaches);
 }
 
 const rootKey: FieldKey = brand("root");
@@ -157,7 +200,719 @@ const field1: FieldKey = brand("-1");
 const field2: FieldKey = brand("-2");
 const field3: FieldKey = brand("-3");
 
+function forestWithChunks(chunks: readonly TreeChunk[]): ChunkedForest {
+	const schema = new TreeStoredSchemaRepository(jsonSequenceRootSchema);
+	return new ChunkedForest(
+		new BasicChunk(aboveRootPlaceholder, new Map([[rootFieldKey, chunks]])),
+		schema,
+		makeTreeChunker(schema, defaultSchemaPolicy, defaultIncrementalEncodingPolicy),
+	);
+}
+
 describe("visitDelta", () => {
+	describe("detached source ancestry", () => {
+		const kinds = [
+			"object",
+			"chunked",
+			"uniform",
+			"shared uniform",
+			"sequence",
+			"shared sequence",
+		] as const;
+
+		function readField(forest: IEditableForest, field: FieldKey): JsonCompatible[] {
+			const cursor = forest.getCursorAboveDetachedFields();
+			cursor.enterField(field);
+			return mapCursorField(cursor, cursorToJsonObject);
+		}
+
+		function setup(
+			kind: (typeof kinds)[number],
+			content: JsonCompatible[] = [[0], [1], [2], [3]],
+			grouped = true,
+		) {
+			const schema = new TreeStoredSchemaRepository(jsonSequenceRootSchema);
+			let original: IEditableForest;
+			if (kind === "object") {
+				original = buildForest(new Breakable("detached source ancestry"), schema);
+				initializeForest(original, fieldJsonCursor(content));
+			} else if (kind === "chunked") {
+				original = forestWithChunks([chunkFromJsonTrees(content)]);
+			} else {
+				const leaf = new TreeShape(brand(numberSchema.identifier), true, []);
+				const array = new TreeShape(brand(JsonAsTree.Array.identifier), false, [
+					[EmptyKey, leaf, 1],
+				]);
+				const chunk =
+					kind === "sequence" || kind === "shared sequence"
+						? new SequenceChunk(
+								makeArray(4, (i) => new UniformChunk(array.withTopLevelLength(1), [i])),
+							)
+						: new UniformChunk(array.withTopLevelLength(4), [0, 1, 2, 3]);
+				original = forestWithChunks([chunk]);
+			}
+			let forest = original;
+			let index = makeDetachedFieldIndex("");
+			const oldRevision = mintRevisionTag();
+			const revision = mintRevisionTag();
+			const detaches: number[] = [];
+			const apply = (
+				delta: DeltaRoot,
+				allowGroupedDetaches = false,
+				latest = revision,
+			): void => {
+				const visitor = combineVisitors([
+					createSourceValidationVisitor(),
+					createAnnouncedVisitor({
+						detach: (range) => detaches.push(range.end - range.start),
+					}),
+					forest.acquireVisitor(),
+					forest.anchors.acquireVisitor(),
+				]);
+				try {
+					visitDelta(delta, visitor, index, latest, allowGroupedDetaches);
+					// Consumers can read surviving locations before the visitor is freed.
+					const cursor = forest.getCursorAboveDetachedFields();
+					const fields = new Set(
+						[...index.ranges()].map(({ root }) => index.toFieldKey(root)),
+					);
+					if (cursor.firstField()) {
+						do {
+							if (cursor.getFieldKey() !== rootFieldKey) {
+								assert(fields.delete(cursor.getFieldKey()));
+							}
+						} while (cursor.nextField());
+					}
+					assert.equal(fields.size, 0);
+					for (const { id, root, index: nodeIndex } of index.ranges()) {
+						assert.deepEqual(index.getLocation(id), { root, index: nodeIndex });
+						assert.equal(
+							readField(forest, index.toFieldKey(root)).length,
+							index.getFieldLength(root),
+						);
+					}
+				} finally {
+					visitor.free();
+				}
+			};
+			apply(
+				{
+					fields: new Map([
+						[rootFieldKey, { marks: [{ count: content.length, detach: { minor: 0 } }] }],
+					]),
+				},
+				grouped,
+				oldRevision,
+			);
+			if (kind === "shared uniform" || kind === "shared sequence") {
+				forest = original.clone(schema);
+				index = index.clone();
+			}
+			detaches.length = 0;
+			const path = (minor: number): UpPath => {
+				const location = index.getLocation({ minor });
+				return {
+					parent: undefined,
+					parentField: index.toFieldKey(location.root),
+					parentIndex: location.index,
+				};
+			};
+			const readRoot = (minor: number): JsonCompatible => {
+				const location = index.getLocation({ minor });
+				return readField(forest, index.toFieldKey(location.root))[location.index];
+			};
+			return {
+				forest,
+				original,
+				index,
+				apply,
+				readRoot,
+				path,
+				detaches,
+				oldRevision,
+				revision,
+			};
+		}
+
+		for (const kind of kinds) {
+			for (const operation of ["attach", "replace"] as const) {
+				for (const before of [true, false]) {
+					for (const policy of [false, true]) {
+						it(`${operation} consumes a ${before ? "preceding" : "following"} sibling (${kind}, grouped producer: ${policy})`, () => {
+							const { forest, original, index, apply, readRoot, path, oldRevision, revision } =
+								setup(kind);
+							const source = before ? 0 : 1;
+							const target = before ? 1 : 0;
+							const targetAnchor = forest.anchors.track(path(target));
+							const sourceAnchor = forest.anchors.track(path(source));
+							const untouchedAnchor = forest.anchors.track(path(3));
+							const expected = operation === "replace" ? [[source]] : [target, [source]];
+							apply(
+								{
+									global: [
+										{
+											id: { minor: target },
+											fields: new Map([
+												[
+													EmptyKey,
+													{
+														marks: [
+															...(operation === "attach" ? [{ count: 1 }] : []),
+															{
+																count: 1,
+																attach: { minor: source },
+																...(operation === "replace" ? { detach: { minor: 10 } } : {}),
+															},
+														],
+													},
+												],
+											]),
+										},
+									],
+								},
+								policy,
+							);
+							assert.deepEqual(readRoot(target), expected);
+							assert.equal(index.tryGetLocation({ minor: source }), undefined);
+							assert.equal(index.getLocation({ minor: target }).index, 0);
+							assert.equal(index.getFirst({ minor: 2 }, 2).length, 2);
+							assert.deepEqual(index.getRangesLastTouchedByRevision(oldRevision), [
+								{ id: { minor: 2 }, count: 2 },
+							]);
+							assert(
+								index
+									.getRangesLastTouchedByRevision(revision)
+									.some(({ id }) => id.minor === target),
+							);
+							expectEqualPaths(forest.anchors.locate(targetAnchor), path(target));
+							expectEqualPaths(forest.anchors.locate(sourceAnchor), {
+								parent: path(target),
+								parentField: EmptyKey,
+								parentIndex: operation === "replace" ? 0 : 1,
+							});
+							expectEqualPaths(forest.anchors.locate(untouchedAnchor), path(3));
+							if (operation === "replace") {
+								assert.deepEqual(readRoot(10), target);
+							}
+							if (kind === "shared uniform" || kind === "shared sequence") {
+								assert.deepEqual(readField(original, field0), [[0], [1], [2], [3]]);
+							}
+							apply(
+								{
+									fields: new Map([
+										[rootFieldKey, { marks: [{ count: 1, attach: { minor: target } }] }],
+									]),
+								},
+								policy,
+							);
+							assert.deepEqual(readField(forest, rootFieldKey), [expected]);
+							assert.equal(index.tryGetLocation({ minor: target }), undefined);
+							expectEqualPaths(forest.anchors.locate(targetAnchor), {
+								parent: undefined,
+								parentField: rootFieldKey,
+								parentIndex: 0,
+							});
+							for (const anchor of [targetAnchor, sourceAnchor, untouchedAnchor]) {
+								forest.anchors.forget(anchor);
+							}
+						});
+					}
+				}
+			}
+		}
+
+		it("does not relocate singleton roots", () => {
+			const { apply, readRoot, detaches } = setup("chunked", undefined, false);
+			apply({
+				global: [
+					{
+						id: { minor: 1 },
+						fields: new Map([[EmptyKey, { marks: [{ count: 1, attach: { minor: 0 } }] }]]),
+					},
+				],
+			});
+			assert.deepEqual(readRoot(1), [[0], 1]);
+			assert.deepEqual(detaches, []);
+		});
+
+		for (const reverse of [false, true]) {
+			it(`isolates transitive pending attachments from another field (reverse global order: ${reverse})`, () => {
+				const { apply, readRoot } = setup("chunked");
+				// C starts in a separate field, so B's immediate source does not share A's field.
+				apply({ rename: [{ oldId: { minor: 2 }, newId: { minor: 20 }, count: 1 }] });
+				const changes = [
+					{
+						id: { minor: 1 },
+						fields: new Map([[EmptyKey, { marks: [{ count: 1, attach: { minor: 20 } }] }]]),
+					},
+					{
+						id: { minor: 20 },
+						fields: new Map([[EmptyKey, { marks: [{ count: 1, attach: { minor: 0 } }] }]]),
+					},
+				];
+				apply({ global: reverse ? changes.reverse() : changes });
+				assert.deepEqual(readRoot(1), [[[0], 2], 1]);
+				assert.deepEqual(readRoot(3), [3]);
+			});
+		}
+
+		it("resolves fragmented fields and later pending roots after extraction", () => {
+			const { apply, readRoot, index, oldRevision } = setup("chunked", [
+				[0],
+				[1],
+				[2],
+				[3],
+				[4],
+				[5],
+			]);
+			apply({ destroy: [{ id: { minor: 1 }, count: 1 }] });
+			apply({
+				global: [2, 4].map((minor) => ({
+					id: { minor },
+					fields: new Map([
+						[EmptyKey, { marks: [{ count: 1, attach: { minor: minor === 2 ? 0 : 3 } }] }],
+					]),
+				})),
+			});
+			assert.deepEqual(readRoot(2), [[0], 2]);
+			assert.deepEqual(readRoot(4), [[3], 4]);
+			assert.deepEqual(readRoot(5), [5]);
+			assert.deepEqual(index.getLocation({ minor: 5 }), { root: 0, index: 0 });
+			assert.deepEqual(index.getRangesLastTouchedByRevision(oldRevision), [
+				{ id: { minor: 5 }, count: 1 },
+			]);
+		});
+
+		it("replaces a sibling under a root restored by the same delta", () => {
+			const { forest, index, apply, readRoot } = setup("chunked");
+			apply({
+				global: [
+					{
+						id: { minor: 1 },
+						fields: new Map([
+							[
+								EmptyKey,
+								{ marks: [{ count: 1, attach: { minor: 0 }, detach: { minor: 10 } }] },
+							],
+						]),
+					},
+				],
+				fields: new Map([[rootFieldKey, { marks: [{ count: 1, attach: { minor: 1 } }] }]]),
+			});
+			assert.deepEqual(readField(forest, rootFieldKey), [[[0]]]);
+			assert.deepEqual(readRoot(10), 1);
+			assert.equal(index.getFirst({ minor: 2 }, 2).length, 2);
+		});
+
+		for (const kind of kinds) {
+			it(`defers a self-replacement instead of bypassing cycle handling (${kind})`, () => {
+				const { forest, index, apply, readRoot, path } = setup(kind);
+				const escaped = forest.anchors.track({
+					parent: path(1),
+					parentField: EmptyKey,
+					parentIndex: 0,
+				});
+				apply({
+					global: [
+						{
+							id: { minor: 1 },
+							fields: new Map([
+								[
+									EmptyKey,
+									{ marks: [{ count: 1, attach: { minor: 1 }, detach: { minor: 10 } }] },
+								],
+							]),
+						},
+					],
+				});
+				assert.equal(index.tryGetLocation({ minor: 1 }), undefined);
+				assert.deepEqual(readRoot(0), [0]);
+				assert.deepEqual(readRoot(2), [2]);
+				assert.deepEqual(readRoot(3), [3]);
+				assert.deepEqual(readRoot(10), 1);
+				expectEqualPaths(forest.anchors.locate(escaped), path(10));
+				forest.anchors.forget(escaped);
+			});
+		}
+
+		for (const cycleOffset of [0, 1]) {
+			it(`consumes only the cycle ID from uniform grouped input (offset: ${cycleOffset})`, () => {
+				const { index, apply, readRoot } = setup("uniform");
+				apply({
+					global: [
+						{
+							id: { minor: cycleOffset },
+							fields: new Map([
+								[
+									EmptyKey,
+									{
+										marks: [
+											{ count: 2, attach: { minor: 0 } },
+											{ count: 1 },
+											{ count: 1, attach: { minor: 2 } },
+										],
+									},
+								],
+							]),
+						},
+					],
+				});
+				assert.deepEqual(
+					[...index.ranges()].map(({ id, count }) => ({ id, count })),
+					[{ id: { minor: 3 }, count: 1 }],
+				);
+				assert.deepEqual(readRoot(3), [3]);
+			});
+		}
+
+		for (const kind of ["object", "chunked"] as const) {
+			for (const cycleOffset of [0, 1]) {
+				for (const replace of [false, true]) {
+					it(`cleans up only a grouped cycle after later edits (${kind}, offset: ${cycleOffset}, replace: ${replace})`, () => {
+						const { forest, index, apply, readRoot, path } = setup(kind, [
+							[[0]],
+							[[1]],
+							[2],
+							[3],
+							[4],
+						]);
+						const cycleAnchor = forest.anchors.track(path(cycleOffset));
+						const childAnchor = forest.anchors.track({
+							parent: path(cycleOffset),
+							parentField: EmptyKey,
+							parentIndex: 0,
+						});
+						const unrelated = forest.anchors.track(path(4));
+						let destroyed = 0;
+						for (const anchor of [cycleAnchor, childAnchor]) {
+							forest.anchors.locate(anchor)?.events.on("afterDestroy", () => destroyed++);
+						}
+						apply({
+							global: [
+								{
+									id: { minor: cycleOffset },
+									fields: new Map([
+										[
+											EmptyKey,
+											{
+												marks: [
+													{ count: 2, attach: { minor: 0 } },
+													{
+														count: 1,
+														fields: new Map([
+															[
+																EmptyKey,
+																{
+																	marks: [
+																		{
+																			count: 1,
+																			attach: { minor: 2 },
+																			...(replace ? { detach: { minor: 10 } } : {}),
+																		},
+																	],
+																},
+															],
+														]),
+													},
+													{ count: 1, attach: { minor: 3 } },
+												],
+											},
+										],
+									]),
+								},
+							],
+						});
+						assert.equal(destroyed, 2);
+						assert.equal(forest.anchors.locate(cycleAnchor), undefined);
+						assert.equal(forest.anchors.locate(childAnchor), undefined);
+						assert.deepEqual(readRoot(4), [4]);
+						expectEqualPaths(forest.anchors.locate(unrelated), path(4));
+						assert.deepEqual(
+							[...index.ranges()].map(({ id, count }) => ({ id, count })),
+							[
+								{ id: { minor: 4 }, count: 1 },
+								...(replace ? [{ id: { minor: 10 }, count: 1 }] : []),
+							],
+						);
+						for (const anchor of [cycleAnchor, childAnchor, unrelated]) {
+							forest.anchors.forget(anchor);
+						}
+					});
+				}
+			}
+		}
+	});
+
+	describe("grouped detached fields", () => {
+		for (const operation of ["detach", "replace", "rename"] as const) {
+			it(`chooses ${operation} destination grouping per call without changing the index`, () => {
+				const index = makeDetachedFieldIndex("");
+				if (operation !== "detach") {
+					index.createRange({ minor: 0 }, undefined, 4);
+				}
+				const counts: number[] = [];
+				const visitor = createAnnouncedVisitor({
+					detach: (range) => counts.push(range.end - range.start),
+					replace: (_source, _sourceRange, range) => counts.push(range.end - range.start),
+				});
+				const delta = (minor: number, source: number): DeltaRoot =>
+					operation === "rename"
+						? { rename: [{ oldId: { minor: source }, newId: { minor }, count: 2 }] }
+						: {
+								fields: new Map([
+									[
+										rootKey,
+										{
+											marks: [
+												{
+													count: 2,
+													detach: { minor },
+													...(operation === "replace" ? { attach: { minor: source } } : {}),
+												},
+											],
+										},
+									],
+								]),
+							};
+				visit(delta(10, 0), visitor, index);
+				assert.deepEqual(counts, [1, 1]);
+				assert.notEqual(
+					index.getLocation({ minor: 10 }).root,
+					index.getLocation({ minor: 11 }).root,
+				);
+				visit(delta(12, 2), visitor, index, undefined, true);
+				visitor.free();
+				assert.deepEqual(counts, [1, 1, 2]);
+				assert.deepEqual(index.getFirst({ minor: 12 }, 2), {
+					value: { root: index.getLocation({ minor: 12 }).root, index: 0 },
+					length: 2,
+				});
+				assert.deepEqual(
+					[...index.ranges()].map(({ count }) => count),
+					[1, 1, 2],
+				);
+			});
+		}
+
+		for (const count of [16, 65_536]) {
+			it(`detaches and destroys ${count} leaves without per-node visitor or index records`, () => {
+				const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+				const chunk = new UniformChunk(
+					shape.withTopLevelLength(count),
+					makeArray(count, () => 0),
+				);
+				const forest = forestWithChunks([chunk]);
+				const last = forest.anchors.track({
+					parent: undefined,
+					parentField: rootFieldKey,
+					parentIndex: count - 1,
+				});
+				const index = makeDetachedFieldIndex("");
+				const calls: unknown[][] = [];
+				const apply = (delta: DeltaRoot): void => {
+					const visitor = combineVisitors([
+						forest.acquireVisitor(),
+						forest.anchors.acquireVisitor(),
+						createAnnouncedVisitor({
+							create: (...args) => calls.push(["create", ...args]),
+							detach: (...args) => calls.push(["detach", ...args]),
+							destroy: (...args) => calls.push(["destroy", ...args]),
+						}),
+					]);
+					visitDelta(delta, visitor, index, mintRevisionTag(), true);
+					visitor.free();
+				};
+				const id = { minor: 10 };
+				apply({ fields: new Map([[rootFieldKey, { marks: [{ count, detach: id }] }]]) });
+				assert.deepEqual(calls, [["detach", { start: 0, end: count }, field0, id, false]]);
+				assert.equal([...index.ranges()].length, 1);
+				assert.deepEqual(index.getFirst(id, count), {
+					value: { root: 0, index: 0 },
+					length: count,
+				});
+				assert.deepEqual(forest.roots.fields.get(field0), [chunk]);
+				assert.equal(forest.roots.fields.has(rootFieldKey), false);
+				assert.deepEqual(forest.anchors.locate(last)?.detachedNodeId, {
+					minor: 10 + count - 1,
+				});
+				index.updateLatestRevision({ minor: 10 + count / 2 }, mintRevisionTag());
+				assert.equal([...index.ranges()].length, 3);
+				apply({ destroy: [{ id, count }] });
+				assert.deepEqual(calls[1], ["destroy", field0, { start: 0, end: count }]);
+				assert.equal(calls.length, 2);
+				assert.equal([...index.ranges()].length, 0);
+				assert.equal(forest.isEmpty, true);
+				assert.equal(chunk.isUnreferenced(), true);
+				assert.equal(forest.anchors.locate(last), undefined);
+				forest.anchors.forget(last);
+			});
+		}
+
+		for (const rename of [false, true]) {
+			it(`preserves pending node identities and skips isolation for no-change maps (rename: ${rename})`, () => {
+				const index = makeDetachedFieldIndex("");
+				index.createRange({ minor: 0 }, undefined, 10);
+				const visited: number[] = [];
+				const attaches: number[] = [];
+				const transfers: number[] = [];
+				const visitor = createAnnouncedVisitor({
+					enterNode: (node) => visited.push(node),
+					attach: (_source, range) => attaches.push(range.end - range.start),
+					detach: (range) => transfers.push(range.end - range.start),
+				});
+				const fields: DeltaDetachedNodeChanges["fields"] = new Map([
+					[fooKey, { marks: [{ count: 1, fields: new Map([[barKey, { marks: [] }]]) }] }],
+				]);
+				visitDelta(
+					{
+						global: [
+							{ id: { minor: 3 }, fields },
+							{ id: { minor: 7 }, fields },
+						],
+						rename: rename ? [{ oldId: { minor: 0 }, newId: { minor: 100 }, count: 10 }] : [],
+						fields: new Map([
+							[rootKey, { marks: [{ count: 10, attach: { minor: rename ? 100 : 0 } }] }],
+						]),
+					},
+					visitor,
+					index,
+					mintRevisionTag(),
+					true,
+				);
+				visitor.free();
+				assert.deepEqual(visited, [3, 0, 7, 0, 3, 0, 7, 0]);
+				assert.deepEqual(attaches, [3, 1, 3, 1, 2]);
+				assert.deepEqual(transfers, rename ? [10] : []);
+				assert.equal([...index.ranges()].length, 0);
+			});
+		}
+
+		it("replaces a contiguous range in one call without revisiting the completed field", () => {
+			const index = makeDetachedFieldIndex("");
+			index.createRange({ minor: 0 }, undefined, 1000);
+			testTreeVisit(
+				{ marks: [{ count: 1000, attach: { minor: 0 }, detach: { minor: 1000 } }] },
+				[
+					["enterField", rootKey],
+					[
+						"replace",
+						field0,
+						{ start: 0, end: 1000 },
+						{ start: 0, end: 1000 },
+						field1,
+						{ minor: 1000 },
+					],
+					["exitField", rootKey],
+				],
+				{ detachedFieldIndex: index },
+				true,
+			);
+			assert.equal([...index.ranges()].length, 1);
+			assert.equal(index.getFirst({ minor: 1000 }, 1000).length, 1000);
+		});
+
+		it("transfers only the requested detached node ID run from a fragmented forest field", () => {
+			const index = makeDetachedFieldIndex("");
+			const root = index.createRange({ minor: 0 }, undefined, 5);
+			index.deleteRange(root, { start: 1, end: 3 });
+			testDeltaVisit(
+				{ rename: [{ oldId: { minor: 3 }, newId: { minor: 20 }, count: 2 }] },
+				[
+					["enterField", field0],
+					["detach", { start: 1, end: 3 }, field1, { minor: 20 }, false],
+					["exitField", field0],
+				],
+				index,
+				undefined,
+				true,
+			);
+			assert.deepEqual(index.getLocation({ minor: 0 }), { root: 0, index: 0 });
+			assert.deepEqual(index.getFirst({ minor: 20 }, 2), {
+				value: { root: 1, index: 0 },
+				length: 2,
+			});
+		});
+
+		for (const shift of [-1, 1]) {
+			it(`renames an overlapping contiguous range in bulk (shift ${shift})`, () => {
+				const index = makeDetachedFieldIndex("");
+				index.createRange({ minor: 10 }, undefined, 1000);
+				const newId = { minor: 10 + shift };
+				testDeltaVisit(
+					{ rename: [{ oldId: { minor: 10 }, newId, count: 1000 }] },
+					[
+						["enterField", field0],
+						["detach", { start: 0, end: 1000 }, field1, newId, false],
+						["exitField", field0],
+					],
+					index,
+					undefined,
+					true,
+				);
+				assert.deepEqual(index.getFirst(newId, 1000), {
+					value: { root: 1, index: 0 },
+					length: 1000,
+				});
+				assert.equal([...index.ranges()].length, 1);
+			});
+
+			it(`preserves overlapping pending-edit identities (shift ${shift})`, () => {
+				const index = makeDetachedFieldIndex("");
+				index.createRange({ minor: 10 }, undefined, 4);
+				const visited: number[] = [];
+				const transfers: number[] = [];
+				const visitor = createAnnouncedVisitor({
+					enterNode: (node) => visited.push(node),
+					detach: (range) => transfers.push(range.end - range.start),
+				});
+				visitDelta(
+					{
+						global: [10, 11, 12].map((minor) => ({
+							id: { minor },
+							fields: new Map([[fooKey, { marks: [] }]]),
+						})),
+						rename: [{ oldId: { minor: 10 }, newId: { minor: 10 + shift }, count: 4 }],
+					},
+					visitor,
+					index,
+					mintRevisionTag(),
+					true,
+				);
+				visitor.free();
+				assert.deepEqual(visited, [0, 1, 2, 0, 1, 2]);
+				assert.deepEqual(transfers, [4]);
+			});
+		}
+
+		it("splits rename dependencies at occupied destination boundaries", () => {
+			const index = makeDetachedFieldIndex("");
+			index.createRange({ minor: 0 }, undefined, 3);
+			index.createRange({ minor: 10 }, undefined, 1);
+			const transfers: number[] = [];
+			const visitor = createAnnouncedVisitor({
+				detach: (range) => transfers.push(range.end - range.start),
+			});
+			visitDelta(
+				{
+					rename: [
+						{ oldId: { minor: 0 }, newId: { minor: 10 }, count: 3 },
+						{ oldId: { minor: 10 }, newId: { minor: 20 }, count: 1 },
+					],
+				},
+				visitor,
+				index,
+				undefined,
+				true,
+			);
+			visitor.free();
+			assert.deepEqual(transfers, [2, 1, 1]);
+			assert.equal(index.tryGetLocation({ minor: 0 }), undefined);
+			assert.equal(index.getFirst({ minor: 11 }, 2).length, 2);
+			assert.notEqual(index.tryGetLocation({ minor: 10 }), undefined);
+			assert.notEqual(index.tryGetLocation({ minor: 20 }), undefined);
+		});
+	});
+
 	it("empty delta", () => {
 		testTreeVisit({ marks: [] }, [
 			["enterField", rootKey],
@@ -392,7 +1147,7 @@ describe("visitDelta", () => {
 	});
 
 	for (const operation of ["attach", "destroy"] as const) {
-		it(`re-resolves grouped input locations during scalar ${operation}`, () => {
+		it(`re-resolves grouped input locations during ${operation} without enabling grouped producers`, () => {
 			const index = makeDetachedFieldIndex("");
 			const root = index.createRange({ minor: 10 }, undefined, 5);
 			const delta: DeltaRoot =
@@ -407,16 +1162,10 @@ describe("visitDelta", () => {
 							["enterField", rootKey],
 							["exitField", rootKey],
 							["enterField", rootKey],
-							["attach", field0, { start: 1, end: 2 }, 0],
-							["attach", field0, { start: 1, end: 2 }, 1],
-							["attach", field0, { start: 1, end: 2 }, 2],
+							["attach", field0, { start: 1, end: 4 }, 0],
 							["exitField", rootKey],
 						]
-					: [
-							["destroy", field0, { start: 1, end: 2 }],
-							["destroy", field0, { start: 1, end: 2 }],
-							["destroy", field0, { start: 1, end: 2 }],
-						];
+					: [["destroy", field0, { start: 1, end: 4 }]];
 			testDeltaVisit(delta, expected, index);
 			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 2 }), [
 				{ id: { minor: 10 }, count: 1 },
@@ -427,6 +1176,28 @@ describe("visitDelta", () => {
 			for (const minor of [11, 12, 13]) {
 				assert.equal(index.tryGetLocation({ minor }), undefined);
 			}
+			if (operation === "attach") {
+				testTreeVisit(
+					{ marks: [{ count: 1, attach: { minor: 14 } }] },
+					[
+						["enterField", rootKey],
+						["exitField", rootKey],
+						["enterField", rootKey],
+						["attach", field0, { start: 1, end: 2 }, 0],
+						["exitField", rootKey],
+					],
+					{ detachedFieldIndex: index },
+				);
+			} else {
+				testDeltaVisit(
+					{ destroy: [{ id: { minor: 14 }, count: 1 }] },
+					[["destroy", field0, { start: 1, end: 2 }]],
+					index,
+				);
+			}
+			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 1 }), [
+				{ id: { minor: 10 }, count: 1 },
+			]);
 		});
 	}
 

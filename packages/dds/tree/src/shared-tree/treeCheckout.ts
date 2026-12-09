@@ -619,7 +619,8 @@ export interface TreeCheckoutOptions {
 
 	/**
 	 * Policy for creating detached fields with multiple nodes.
-	 * Currently reserved: delta traversal still creates singleton detached fields.
+	 * The owner must ensure its summary writer supports those fields.
+	 * This policy does not restrict reading existing grouped content.
 	 * @defaultValue false
 	 */
 	readonly allowGroupedDetaches?: boolean;
