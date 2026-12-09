@@ -405,17 +405,21 @@ export class TestTreeProvider {
 	}
 
 	/**
-	 * Give this {@link TestTreeProvider} the ability to summarize on demand during a test by creating a summarizer
-	 * client for the container at the given index.  This can only be called when the summarizeOnDemand parameter
-	 * was set to true when calling the create() method.
-	 * @returns void after a summary has been resolved. May be called multiple times.
+	 * Generates a summary using the on-demand summarizer created by {@link TestTreeProvider.create}.
+	 * May be called multiple times.
+	 * @param fullTree - Whether to generate a full summary rather than reuse incremental summary handles.
+	 * Defaults to false.
+	 * @returns The summary tree, version, and reference sequence number after acknowledgement.
 	 */
-	public async summarize(): Promise<SummaryInfo> {
+	public async summarize(fullTree = false): Promise<SummaryInfo> {
 		assert(
 			this.summarizer !== undefined,
 			"can't summarize because summarizeOnDemand was not set to true.",
 		);
-		return summarizeNow(this.summarizer, "TestTreeProvider");
+		return summarizeNow(
+			this.summarizer,
+			fullTree ? { reason: "TestTreeProvider", fullTree: true } : "TestTreeProvider",
+		);
 	}
 
 	public [Symbol.iterator](): IterableIterator<ITreePrivate> {
