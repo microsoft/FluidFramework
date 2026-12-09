@@ -90,6 +90,17 @@ export interface DetachedNodeLocation {
 }
 
 /**
+ * A run of consecutive detached node IDs at consecutive positions in one field.
+ */
+export interface DetachedFieldIndexRecord extends DetachedNodeLocation, DetachedNodeRange {
+	/**
+	 * The latest relevant revision for every node in this run.
+	 * See {@link DetachedField.latestRelevantRevision}.
+	 */
+	readonly latestRelevantRevision?: RevisionTag;
+}
+
+/**
  * A field that is detached from the main document tree.
  */
 export interface DetachedField {
