@@ -23,10 +23,15 @@ export type NodFieldKey = NodSequenceFieldKey | "opt";
 
 const sf = new SchemaFactory("axioms");
 export class Nod extends sf.objectRecursive("Nod", {
+	/** Unique identifier for the node. Not intended to be edited. */
+	id: sf.required(sf.string),
 	l: sf.requiredRecursive([() => NodArray]),
 	r: sf.requiredRecursive([() => NodArray]),
-	id: sf.required(sf.string),
 	opt: sf.optionalRecursive([() => Nod]),
+	/**
+	 * A meaningless value whose sole purpose is to offer an easy avenue for generated edits to make changes to required fields.
+	 */
+	number: sf.required(sf.number),
 	/**
 	 * This field is intended have its schema changed by generated edits.
 	 */
@@ -41,7 +46,7 @@ export class NodArray extends sf.arrayRecursive("NodArray", [() => Nod]) {}
 }
 
 function nod(id: string, l?: Nod[], r?: Nod[]): Nod {
-	return new Nod({ id, l: new NodArray(l), r: new NodArray(r) });
+	return new Nod({ id, number: 1, l: new NodArray(l), r: new NodArray(r) });
 }
 export const nodViewConfiguration = new TreeViewConfiguration({ schema: Nod });
 

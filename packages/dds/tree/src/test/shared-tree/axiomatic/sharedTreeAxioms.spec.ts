@@ -5,6 +5,7 @@
 
 import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
+import { numberEditGenerator } from "./requiredFieldWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
 describe("SharedTree axiom tests", () => {
@@ -13,6 +14,12 @@ describe("SharedTree axiom tests", () => {
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
 		generateOperations: moveAndRemoveEditGenerator,
+		config: {},
+	});
+	testSharedTreeAxioms({
+		title: "edit Nod.number fields",
+		createCheckout: createNodCheckout,
+		generateOperations: numberEditGenerator,
 		config: {},
 	});
 });
