@@ -6,4 +6,4 @@
  */
 
 export const pkgName = "@fluidframework/counter";
-export const pkgVersion = "3.16.0";
+export const pkgVersion = "3.16.1";
