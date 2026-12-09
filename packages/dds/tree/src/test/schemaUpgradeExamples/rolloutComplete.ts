@@ -10,7 +10,7 @@
 
 import { SchemaFactory, type TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy, // Retained for other staged features and future rollouts.
+	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import type { SchemaUpgrade } from "@fluidframework/tree/beta";

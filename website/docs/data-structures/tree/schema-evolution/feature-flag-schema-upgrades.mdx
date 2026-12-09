@@ -38,7 +38,9 @@ For a minimal example, suppose a tree permits numbers and a staged change adds s
 Obtain the staged declaration's token, collect the upgrades selected by the application, and use that list to construct the policy:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/policySelection.ts","language":"typescript","start":17,"end":37} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -65,6 +67,7 @@ export function createViewConfiguration(
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The schema is the same for either flag value; only the selected upgrades change.
@@ -95,19 +98,22 @@ The [testing guide](./testing-schema-upgrades.mdx) uses the same staged schema.
 These are the staged application's imports:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":11,"end":17} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
 import type { TreeView, TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
+	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta";
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 ### Step 1: Define the Staged Schema
@@ -115,7 +121,9 @@ import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta
 Add the new type as a [staged allowed type](./allowed-types-rollout.mdx) and capture its upgrade token:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":18,"end":41} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -145,6 +153,7 @@ export class Board extends sf.object("Board", {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 `sf.types()` accepts the annotated staged allowed type.
@@ -158,7 +167,9 @@ Select the upgrade tokens to enable before constructing views.
 Pass them to `createBoardConfiguration`, then share the resulting configuration between the appropriate new-document and existing-document paths:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":42,"end":50} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -173,6 +184,7 @@ export function createBoardConfiguration(
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 How your application maps flags or rollout settings to tokens is up to the application.
@@ -202,13 +214,15 @@ Changing the flag does not reconfigure a view that is already open.
 When the application no longer needs the string-only creation mode and its deployment policy permits always enabling RGB, remove the staged wrappers:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/rolloutComplete.ts","language":"typescript","start":10,"end":33} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
 import { SchemaFactory, type TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy, // Retained for other staged features and future rollouts.
+	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import type { SchemaUpgrade } from "@fluidframework/tree/beta";
@@ -232,6 +246,7 @@ export class Board extends sf.object("Board", {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 Remove `rgbUpgrade` from the application's selected upgrade tokens; RGB no longer needs explicit enablement.

@@ -41,26 +41,31 @@ The tests call each example function.
 The staged model uses these imports:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":11,"end":17} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
 import type { TreeView, TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
+	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import { SchemaFactoryBeta, type SchemaUpgrade } from "@fluidframework/tree/beta";
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The same staged note schema is used in the [feature-controlled rollout guide](./feature-flag-schema-upgrades.mdx#step-1-define-the-staged-schema).
 `sf.types()` accepts the annotated staged allowed type; the token is checked before exporting it for policy selection:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/staged.ts","language":"typescript","start":18,"end":37} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -86,6 +91,7 @@ export class Note extends sf.object("Note", {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 ### Test: Verifying Your Code Reads Future Documents
@@ -93,7 +99,9 @@ export class Note extends sf.object("Note", {
 The test functions use the model's `Note`, `RgbColor`, and `rgbUpgrade` exports, plus these testing imports:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":13,"end":24} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -101,23 +109,26 @@ import { strict as assert } from "node:assert";
 
 import { TreeViewConfiguration } from "@fluidframework/tree";
 import {
-	StagedSchemaUpgradePolicy, // Controls new enablement, not already-permitted writes.
+	StagedSchemaUpgradePolicy,
 	TreeViewConfigurationAlpha,
 } from "@fluidframework/tree/alpha";
 import {
-	createIndependentTreeBeta, // Supports reopening the same tree with another view.
+	createIndependentTreeBeta,
 	createIndependentTreeView,
 } from "@fluidframework/tree/beta";
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 Create the fixture with upgrades enabled, dispose that writer view, and open the same tree with the staged consumer's default restrictive policy.
 The read assertions then exercise the consumer configuration, not the fixture writer:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":40,"end":64} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -148,6 +159,7 @@ function readFutureRgbDocument(): void {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 This checks one representation through the current staged schema with upgrades disabled.
@@ -157,7 +169,9 @@ An enabled writer reading its own data proves fixture construction, not compatib
 ### Test: Verifying Writes Are Rejected Without the Upgrade
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":67,"end":75} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -172,6 +186,7 @@ function rejectPrematureRgbWrite(): void {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 ## Testing Staged Optional Fields
@@ -186,7 +201,9 @@ The token property's type can also contain `undefined` or `false`.
 Exclude both before constructing the policy:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples/stagedOptional.ts","language":"typescript","start":10,"end":24} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -207,12 +224,15 @@ export class Item extends sf.objectAlpha("Item", {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 Using that module's `Item` and `optionalPolicy` exports and the same testing imports, initialize a future document with the field absent, then reopen it with the restrictive consumer:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":78,"end":94} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -235,6 +255,7 @@ function readFutureOptionalDocument(): void {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 ## Checking Schema Compatibility in Tests
