@@ -49,6 +49,11 @@ import {
 } from "../node-kinds/index.js";
 import { convertFieldKind } from "../toStoredSchema.js";
 import type { TreeSchema } from "../treeSchema.js";
+import {
+	getUnknownTypePolicy,
+	normalizeUnknownTypeLocation,
+	type UnknownTypePolicy,
+} from "../unknownTypePolicy.js";
 
 import { tryStoredSchemaAsArray } from "./customTree.js";
 
@@ -207,13 +212,16 @@ export function* getIncompatibilitiesInAllowedContent(
 	stored: TreeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
 ): Iterable<Incompatibility> {
-	// check root field incompatibilities
+	const unknownTypePolicy = getUnknownTypePolicy(view);
+
+	// Check root field incompatibilities.
 	yield* getFieldIncompatibilities(
 		view.root,
 		stored.rootFieldSchema,
 		undefined,
 		undefined,
 		upgradeCollector,
+		unknownTypePolicy,
 	);
 
 	// Check all of the stored nodes, including their fields for incompatibilities.
@@ -222,7 +230,13 @@ export function* getIncompatibilitiesInAllowedContent(
 
 		// if the view schema has a node that's also in the stored schema, check it.
 		if (viewSchema !== undefined) {
-			yield* getNodeIncompatibilities(identifier, viewSchema, storedSchema, upgradeCollector);
+			yield* getNodeIncompatibilities(
+				identifier,
+				viewSchema,
+				storedSchema,
+				upgradeCollector,
+				unknownTypePolicy,
+			);
 		}
 		// Note that nodes that are missing in the view schema are only a problem if other stored schema nodes actually reference them which will produce its own incompatibility, so we can rely on that to produce any needed incompatibilities.
 	}
@@ -233,6 +247,7 @@ function* getNodeIncompatibilities(
 	view: TreeNodeSchema,
 	stored: TreeNodeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
+	unknownTypePolicy?: UnknownTypePolicy,
 ): Iterable<Incompatibility> {
 	if (!doesNodeKindMatchStoredNodeKind(view.kind, getStoredNodeSchemaType(stored))) {
 		yield {
@@ -255,6 +270,7 @@ function* getNodeIncompatibilities(
 				view,
 				stored as ObjectNodeStoredSchema,
 				upgradeCollector,
+				unknownTypePolicy,
 			);
 			break;
 		}
@@ -282,6 +298,8 @@ function* getNodeIncompatibilities(
 				EmptyKey,
 				false,
 				upgradeCollector,
+				unknownTypePolicy,
+				view,
 			);
 
 			break;
@@ -298,6 +316,8 @@ function* getNodeIncompatibilities(
 				identifier,
 				undefined,
 				upgradeCollector,
+				unknownTypePolicy,
+				view,
 			);
 			break;
 		}
@@ -313,6 +333,8 @@ function* getNodeIncompatibilities(
 				identifier,
 				undefined,
 				upgradeCollector,
+				unknownTypePolicy,
+				view,
 			);
 			break;
 		}
@@ -394,6 +416,8 @@ function* getFieldIncompatibilities(
 	identifier: TreeNodeSchemaIdentifier | undefined,
 	fieldKey: FieldKey | undefined,
 	upgradeCollector?: UpgradeLocationCollector,
+	unknownTypePolicy?: UnknownTypePolicy,
+	parentSchema?: TreeNodeSchema,
 ): Iterable<FieldIncompatibility> {
 	assert(
 		view instanceof FieldSchemaAlpha,
@@ -415,6 +439,8 @@ function* getFieldIncompatibilities(
 		fieldKey,
 		view.isStagedOptional !== false,
 		upgradeCollector,
+		unknownTypePolicy,
+		parentSchema,
 	);
 
 	const viewKind =
@@ -458,6 +484,8 @@ function* getAllowedTypeIncompatibilities(
 	fieldKey: FieldKey | undefined,
 	viewIsStagedOptional: boolean,
 	upgradeCollector?: UpgradeLocationCollector,
+	unknownTypePolicy?: UnknownTypePolicy,
+	parentSchema?: TreeNodeSchema,
 ): Iterable<FieldIncompatibility> {
 	// Collect staged allowed type upgrade locations if present.
 	if (upgradeCollector !== undefined) {
@@ -472,7 +500,14 @@ function* getAllowedTypeIncompatibilities(
 	}
 
 	const incompatibilities = findExtraAllowedTypes(view, stored);
-	if (incompatibilities.view.length > 0 || incompatibilities.stored.length > 0) {
+	const toleratesUnknownTypes =
+		unknownTypePolicy?.allowsUnknownTypes(
+			normalizeUnknownTypeLocation(parentSchema, fieldKey),
+		) === true;
+	if (
+		!toleratesUnknownTypes &&
+		(incompatibilities.view.length > 0 || incompatibilities.stored.length > 0)
+	) {
 		yield {
 			...incompatibilities,
 			identifier,
@@ -500,6 +535,7 @@ function* computeObjectNodeIncompatibilities(
 	view: ObjectNodeSchemaPrivate,
 	stored: ObjectNodeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
+	unknownTypePolicy?: UnknownTypePolicy,
 ): Iterable<FieldIncompatibility> {
 	/**
 	 * Similar to the logic used for tracking incompatibilities between two node schemas, we will identify
@@ -540,6 +576,8 @@ function* computeObjectNodeIncompatibilities(
 				identifier,
 				fieldKey,
 				upgradeCollector,
+				unknownTypePolicy,
+				view,
 			);
 		}
 	}

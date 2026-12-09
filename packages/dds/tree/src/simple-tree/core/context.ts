@@ -9,6 +9,7 @@ import type {
 } from "../../feature-libraries/index.js";
 
 import type { TreeNodeSchema } from "./treeNodeSchema.js";
+import type { UnknownTypePolicy } from "../unknownTypePolicy.js";
 
 /**
  * Additional information about a collection of {@link TreeNode}s.
@@ -43,6 +44,10 @@ export class Context {
 		 * This design mirrors how {@link FlexTreeSchema} are accessed off the {@link FlexTreeContext}, making the migration away from them simpler.
 		 */
 		public readonly schema: ReadonlyMap<string, TreeNodeSchema>,
+		/**
+		 * View-only policy for materializing stored types that are absent from {@link Context.schema}.
+		 */
+		public readonly unknownTypePolicy?: UnknownTypePolicy,
 	) {}
 }
 
@@ -54,7 +59,8 @@ export class HydratedContext extends Context {
 	public constructor(
 		public override readonly flexContext: FlexTreeHydratedContext,
 		schema: ReadonlyMap<string, TreeNodeSchema>,
+		unknownTypePolicy?: UnknownTypePolicy,
 	) {
-		super(flexContext, schema);
+		super(flexContext, schema, unknownTypePolicy);
 	}
 }

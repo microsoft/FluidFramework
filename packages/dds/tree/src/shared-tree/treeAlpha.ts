@@ -8,6 +8,7 @@ import {
 	assert,
 	debugAssert,
 	fail,
+	oob,
 	unreachableCase,
 } from "@fluidframework/core-utils/internal";
 import type { IIdCompressor, SessionSpaceCompressedId } from "@fluidframework/id-compressor";
@@ -68,7 +69,7 @@ import {
 	getIdentifierFromNode,
 	unhydratedFlexTreeFromInsertable,
 	getOrCreateNodeFromInnerNode,
-	getOrCreateNodeFromInnerUnboxedNode,
+	getTreeNodeForFieldAt,
 	getInnerNode,
 	NodeKind,
 	tryGetTreeNodeForField,
@@ -1064,14 +1065,7 @@ export const TreeAlpha: TreeAlpha = {
 					return undefined;
 				}
 
-				const childFlexTree = sequence.at(index);
-
-				// No child at the given index.
-				if (childFlexTree === undefined) {
-					return undefined;
-				}
-
-				return getOrCreateNodeFromInnerUnboxedNode(childFlexTree);
+				return getTreeNodeForFieldAt(sequence, index);
 			}
 			case NodeKind.Map: {
 				if (typeof propertyKey !== "string") {
@@ -1127,8 +1121,7 @@ export const TreeAlpha: TreeAlpha = {
 				}
 
 				for (let index = 0; index < sequence.length; index++) {
-					const childFlexTree = sequence.atIndex(index);
-					const childTree = getOrCreateNodeFromInnerUnboxedNode(childFlexTree);
+					const childTree = getTreeNodeForFieldAt(sequence, index) ?? oob();
 					result.push([index, childTree]);
 				}
 				break;
