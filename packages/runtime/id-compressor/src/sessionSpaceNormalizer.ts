@@ -61,7 +61,7 @@ export class SessionSpaceNormalizer {
 		// since this method must find ranges between firstGenCount and lastGenCount
 		let firstRange = this.localIdRanges.getPairOrNextLower(firstGenCount);
 		// if the first range does not contain the first ID, next higher range is between but non-containing
-		if (firstRange === undefined || !this.rangeContains(firstRange, firstGenCount)) {
+		if (firstRange === undefined || !this.#rangeContains(firstRange, firstGenCount)) {
 			firstRange = this.localIdRanges.getPairOrNextHigher(firstGenCount);
 			if (firstRange === undefined) {
 				return ranges;
@@ -83,10 +83,10 @@ export class SessionSpaceNormalizer {
 		// now we touch up the first and last ranges to ensure that if they contain the
 		// queried IDs they are trimmed to start/end with the queried IDs
 		const [baseGenCount, baseCount] = ranges[0];
-		if (this.rangeContains(ranges[0], firstGenCount)) {
+		if (this.#rangeContains(ranges[0], firstGenCount)) {
 			ranges[0] = [firstGenCount, baseCount - (firstGenCount - baseGenCount)];
 			assert(
-				this.rangeContains(ranges[0], firstGenCount),
+				this.#rangeContains(ranges[0], firstGenCount),
 				0x952 /* Expected the touched up range to contain the queried ID */,
 			);
 		} else {
@@ -103,10 +103,10 @@ export class SessionSpaceNormalizer {
 			0x9de /* lastRange is undefined in SessionSpaceNormalizer.getRangesBetween */,
 		);
 		const [limitGenCount, limitCount] = lastRange;
-		if (this.rangeContains(lastRange, lastGenCount)) {
+		if (this.#rangeContains(lastRange, lastGenCount)) {
 			ranges[lastRangeIndex] = [limitGenCount, lastGenCount - limitGenCount + 1];
 			assert(
-				this.rangeContains(lastRange, lastGenCount),
+				this.#rangeContains(lastRange, lastGenCount),
 				0x954 /* Expected the touched up range to contain the queried ID */,
 			);
 		} else {
@@ -118,7 +118,7 @@ export class SessionSpaceNormalizer {
 		return ranges;
 	}
 
-	private rangeContains(range: readonly [number, number], genCount: number): boolean {
+	#rangeContains(range: readonly [number, number], genCount: number): boolean {
 		const [baseGenCount, count] = range;
 		return genCount >= baseGenCount && genCount < baseGenCount + count;
 	}

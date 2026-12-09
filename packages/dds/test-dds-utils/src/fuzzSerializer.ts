@@ -25,12 +25,13 @@ import { PoisonedDDSFuzzHandle } from "./ddsFuzzHandle.js";
  * @internal
  */
 export class DDSFuzzSerializer extends FluidSerializer {
-	public constructor(
-		context: IFluidHandleContext,
-		private readonly clientId: string,
-		private readonly strict: boolean = true,
-	) {
+	readonly #clientId: string;
+	readonly #strict: boolean;
+
+	public constructor(context: IFluidHandleContext, clientId: string, strict: boolean = true) {
 		super(context);
+		this.#clientId = clientId;
+		this.#strict = strict;
 	}
 
 	/**
@@ -47,9 +48,9 @@ export class DDSFuzzSerializer extends FluidSerializer {
 			);
 
 			if (isPoisonedHandle(value)) {
-				if (this.strict && this.clientId !== value.creatingClientId) {
+				if (this.#strict && this.#clientId !== value.creatingClientId) {
 					throw new Error(
-						`Poisoned handle created by client ${value.creatingClientId} should not be referenced by client ${this.clientId}, but was found at deserialization time!`,
+						`Poisoned handle created by client ${value.creatingClientId} should not be referenced by client ${this.#clientId}, but was found at deserialization time!`,
 					);
 				}
 

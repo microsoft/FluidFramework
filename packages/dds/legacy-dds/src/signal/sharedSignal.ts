@@ -92,7 +92,7 @@ export class SharedSignalClass<T extends SerializableTypeForSharedSignal = any>
 			metadata,
 		};
 
-		this.notifyCore(op, true);
+		this.#notifyCore(op, true);
 
 		this.submitLocalMessage(op);
 	}
@@ -151,7 +151,7 @@ export class SharedSignalClass<T extends SerializableTypeForSharedSignal = any>
 
 			switch (op.type) {
 				case "signal": {
-					this.notifyCore(op, local);
+					this.#notifyCore(op, local);
 					break;
 				}
 
@@ -161,7 +161,7 @@ export class SharedSignalClass<T extends SerializableTypeForSharedSignal = any>
 			}
 		}
 	}
-	private notifyCore(op: ISignalOperation<T>, isLocal: boolean): void {
+	#notifyCore(op: ISignalOperation<T>, isLocal: boolean): void {
 		this.emit("notify", op.metadata, isLocal);
 	}
 

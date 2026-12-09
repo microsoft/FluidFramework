@@ -5,6 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
 	updatePackageJsonFile,
 	updatePackageJsonFileAsync,
@@ -13,9 +14,11 @@ import {
 	FluidRepo,
 	getFluidBuildConfig,
 	getTaskDefinitions,
+	isConcurrentlyCommand,
 	normalizeGlobalTaskDefinitions,
 	type Package,
 	type PackageJson,
+	parseConcurrentlyCommand,
 	TscUtils,
 } from "@fluidframework/build-tools";
 import * as semver from "semver";
@@ -821,8 +824,265 @@ function checkTscDependencies({
 	return checkTaskDeps(root, json, script, checkDeps);
 }
 
+/**
+ * Requires entrypoint source generation to follow a compiler using its mainEntrypoint file and matching config.
+ */
+function checkEntrypointSourcesDependencies(
+	packageDir: string,
+	json: Readonly<PackageJson>,
+	root: string,
+): string | undefined {
+	const tscUtils = TscUtils.getTscUtils(packageDir);
+	const ts = tscUtils.baseTs(tscUtils.tsLib);
+	const canonicalPath = (file: string): string =>
+		tscUtils.getCanonicalFileName(path.resolve(packageDir, file));
+	const taskDefinitions = getTaskDefinitions(
+		json,
+		normalizeGlobalTaskDefinitions(getFluidBuildConfig(root).tasks),
+		{ isReleaseGroupRoot: false },
+	);
+	// Program inputs and output paths used by package imports can also change resolution.
+	const resolutionOptions = [
+		"allowArbitraryExtensions",
+		"allowJs",
+		"baseUrl",
+		"checkJs",
+		"customConditions",
+		"declarationDir",
+		"disableSourceOfProjectReferenceRedirect",
+		"forceConsistentCasingInFileNames",
+		"jsx",
+		"jsxImportSource",
+		"lib",
+		"libReplacement",
+		"maxNodeModuleJsDepth",
+		"module",
+		"moduleDetection",
+		"moduleResolution",
+		"moduleSuffixes",
+		"noLib",
+		"noResolve",
+		"outDir",
+		"paths",
+		"preserveSymlinks",
+		"resolveJsonModule",
+		"resolvePackageJsonExports",
+		"resolvePackageJsonImports",
+		"rootDir",
+		"rootDirs",
+		"target",
+		"typeRoots",
+		"types",
+	] as const;
+	const errors: string[] = [];
+
+	for (const [script, commands] of Object.entries(json.scripts)) {
+		const steps = commands?.split("&&").map((command) => command.trim()) ?? [];
+		for (const [index, command] of steps.entries()) {
+			if (!/^flub generate entrypointSources(?:\s|$)/.test(command)) {
+				continue;
+			}
+			const { values } = parseArgs({
+				args: (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((arg: string) =>
+					arg.replace(/["']/g, ""),
+				),
+				options: {
+					mainEntrypoint: { type: "string", default: "./src/index.ts" },
+					tsconfigMain: { type: "string" },
+				},
+				allowPositionals: true,
+				strict: false,
+			});
+			const mainEntrypoint =
+				typeof values.mainEntrypoint === "string" ? values.mainEntrypoint : "./src/index.ts";
+			const mainPath = path.resolve(packageDir, mainEntrypoint);
+			const mainConfig =
+				typeof values.tsconfigMain === "string"
+					? path.resolve(packageDir, values.tsconfigMain)
+					: ts.findConfigFile(path.dirname(mainPath), ts.sys.fileExists);
+			let uncoveredCompiler: string | undefined;
+			let unsupportedCompiler: string | undefined;
+			let mismatchedCompiler: { command: string; options: readonly string[] } | undefined;
+			// TscDependentTask hashes only compiler leaves in its dependency set.
+			// Declared dependencies are flattened transitively, but an && edge adds only
+			// the preceding command's leaves, not those leaves' own prerequisites.
+			// Until TscDependentTask collects transitive compiler leaves, or GroupTask
+			// flattens sequential dependency edges, execution order alone is insufficient.
+			const taskHasMatchingCompiler = (
+				task: string,
+				seen: Set<string>,
+				includeDependencies: boolean,
+			): boolean => {
+				if (seen.has(task)) {
+					return false;
+				}
+				seen.add(task);
+				const definition = taskDefinitions[task];
+				return (
+					(includeDependencies &&
+						(definition?.dependsOn ?? []).some((dependency) =>
+							taskHasMatchingCompiler(dependency, seen, true),
+						)) ||
+					(definition?.script !== false && hasMatchingCompiler(json.scripts[task] ?? "", seen))
+				);
+			};
+			const hasMatchingCompiler = (commandsToCheck: string, seen: Set<string>): boolean =>
+				commandsToCheck.split("&&").some((step) => {
+					const candidate = step.trim();
+					if (/^(?:tsc|fluid-tsc)(?:\s|$)/.test(candidate)) {
+						const parsed = tscUtils.parseCommandLine(candidate);
+						if (parsed === undefined) {
+							throw new Error(
+								`Error parsing tsc command for script '${script}': ${candidate}`,
+							);
+						}
+						// Build mode support would require handling multiple project references.
+						// It is not well supported for an incremental build system and can be rejected outright.
+						if (parsed.options.build) {
+							unsupportedCompiler = candidate;
+							return false;
+						}
+						const config = tscUtils.findConfigFile(packageDir, parsed);
+						if (
+							mainConfig === undefined ||
+							config === undefined ||
+							canonicalPath(config) !== canonicalPath(mainConfig)
+						) {
+							return false;
+						}
+						// Explicit source inputs make tsc ignore the config, including its options.
+						const resolved =
+							parsed.fileNames.length > 0
+								? {
+										...parsed,
+										fileNames: parsed.fileNames.map((file) => path.resolve(packageDir, file)),
+										options: tscUtils.convertOptionPaths(
+											parsed.options,
+											packageDir,
+											path.resolve,
+										),
+									}
+								: TscUtils.getResolvedTsConfig(tscUtils, packageDir, parsed, config);
+						if (resolved === undefined) {
+							throw new Error(`Failed to resolve tsc config '${config}'`);
+						}
+						if (
+							ts.sys.fileExists(mainPath) &&
+							(resolved.fileNames.some(
+								(file) => canonicalPath(file) === canonicalPath(mainPath),
+							) ||
+								ts
+									.createProgram({
+										rootNames: resolved.fileNames,
+										options: tscUtils.castOptionsUnionToIntersection(resolved.options),
+										projectReferences: resolved.projectReferences,
+									})
+									.getSourceFile(mainPath) !== undefined)
+						) {
+							const mainResolved = TscUtils.getResolvedTsConfig(
+								tscUtils,
+								packageDir,
+								{ options: {}, fileNames: [], errors: [] },
+								mainConfig,
+							);
+							if (mainResolved === undefined) {
+								throw new Error(`Failed to resolve main tsc config '${mainConfig}'`);
+							}
+							// The generator reads the main config without compiler CLI overrides.
+							// Different resolution settings can leave its inputs out of the hashed build info.
+							const mismatchedOptions = resolutionOptions.filter(
+								(option) =>
+									!isDeepStrictEqual(resolved.options[option], mainResolved.options[option]),
+							);
+							if (mismatchedOptions.length > 0) {
+								mismatchedCompiler = { command: candidate, options: mismatchedOptions };
+								return false;
+							}
+							return true;
+						}
+						uncoveredCompiler = candidate;
+						return false;
+					}
+					// Concurrent groups and script aliases expose command leaves, not their prerequisites.
+					if (isConcurrentlyCommand(candidate)) {
+						let hasConcurrentCompiler = false;
+						parseConcurrentlyCommand(
+							candidate,
+							Object.keys(json.scripts),
+							(task) => {
+								hasConcurrentCompiler ||= taskHasMatchingCompiler(task, seen, false);
+							},
+							(directCommand) => {
+								hasConcurrentCompiler ||= hasMatchingCompiler(directCommand, seen);
+							},
+						);
+						return hasConcurrentCompiler;
+					}
+					const alias = /^(?:npm|pnpm|yarn) run (\S+)$/.exec(candidate)?.[1];
+					return alias !== undefined && taskHasMatchingCompiler(alias, seen, false);
+				});
+			const prerequisites = taskDefinitions[script]?.dependsOn ?? [];
+			const hasCompiler =
+				hasMatchingCompiler(steps[index - 1] ?? "", new Set([script])) ||
+				prerequisites.some((task) => taskHasMatchingCompiler(task, new Set([script]), true));
+			if (unsupportedCompiler !== undefined) {
+				errors.push(
+					`TypeScript build mode (--build/-b) is not supported for script '${script}'. Use --project with incremental compilation instead: ${unsupportedCompiler}`,
+				);
+				continue;
+			}
+			if (hasCompiler) {
+				continue;
+			}
+			if (mismatchedCompiler !== undefined) {
+				errors.push(
+					`'${script}' compiler command '${mismatchedCompiler.command}' has module resolution options that do not match --tsconfigMain '${mainConfig}': ${mismatchedCompiler.options.join(", ")}. Move resolution settings into the main config or make the compiler overrides match so its build info covers the generator's inputs.`,
+				);
+				continue;
+			}
+			errors.push(
+				uncoveredCompiler !== undefined
+					? `'${script}' compiler command '${uncoveredCompiler}' does not include --mainEntrypoint '${mainEntrypoint}'`
+					: `'${script}' entrypoint sources task must depend on a same-package TypeScript compiler using --tsconfigMain (${mainConfig ?? "no tsconfig.json found"}), or run it immediately before generation in the same '&&' command without intervening prerequisite-only dependencies`,
+			);
+		}
+	}
+	return errors.length === 0 ? undefined : errors.join("\n");
+}
+
 const match = /(^|\/)package\.json/i;
 export const handlers: Handler[] = [
+	{
+		name: "fluid-build-tasks-entrypoint-sources",
+		match,
+		handler: async (file: string, root: string): Promise<string | undefined> => {
+			let json: PackageJson;
+			try {
+				json = JSON.parse(readFile(file)) as PackageJson;
+			} catch {
+				return `Error parsing JSON file: ${file}`;
+			}
+			if (
+				!Object.values(json.scripts ?? {}).some((commands) =>
+					commands
+						?.split("&&")
+						.some((command) =>
+							/^flub generate entrypointSources(?:\s|$)/.test(command.trim()),
+						),
+				)
+			) {
+				return;
+			}
+			if (!isFluidBuildEnabled(root, json)) {
+				return;
+			}
+			try {
+				return checkEntrypointSourcesDependencies(path.dirname(file), json, root);
+			} catch (error: unknown) {
+				return (error as Error).message;
+			}
+		},
+	},
 	{
 		name: "fluid-build-tasks-eslint",
 		match,

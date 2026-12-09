@@ -106,7 +106,7 @@ export class PactMapClass<T = unknown>
 {
 	private readonly values = new Map<string, Pact<T>>();
 
-	private readonly incomingOp: EventEmitter = new EventEmitter();
+	readonly #incomingOp: EventEmitter = new EventEmitter();
 
 	/**
 	 * Constructs a new PactMap. If the object is non-local an id and service interfaces will
@@ -122,10 +122,10 @@ export class PactMapClass<T = unknown>
 	) {
 		super(id, runtime, attributes, "fluid_pactMap_");
 
-		this.incomingOp.on("set", this.handleIncomingSet);
-		this.incomingOp.on("accept", this.handleIncomingAccept);
+		this.#incomingOp.on("set", this.#handleIncomingSet);
+		this.#incomingOp.on("accept", this.#handleIncomingAccept);
 
-		this.runtime.getQuorum().on("removeMember", this.handleQuorumRemoveMember);
+		this.runtime.getQuorum().on("removeMember", this.#handleQuorumRemoveMember);
 	}
 
 	public get(key: string): T | undefined {
@@ -166,7 +166,7 @@ export class PactMapClass<T = unknown>
 			// takes effect.  This more closely resembles the pattern in the attached state, where the ack will not
 			// be received synchronously.
 			queueMicrotask(() => {
-				this.handleIncomingSet(key, value, 0 /* refSeq */, 0 /* setSequenceNumber */);
+				this.#handleIncomingSet(key, value, 0 /* refSeq */, 0 /* setSequenceNumber */);
 			});
 			return;
 		}
@@ -204,12 +204,12 @@ export class PactMapClass<T = unknown>
 	 * join later, they are not added to the list of signoffs).
 	 * @returns The list of clientIds for clients who must sign off to accept the incoming pending value
 	 */
-	private getSignoffClients(): string[] {
+	#getSignoffClients(): string[] {
 		// If detached, we don't need anyone to sign off.  Otherwise, we need all currently connected clients.
 		return this.isAttached() ? [...this.runtime.getQuorum().getMembers().keys()] : [];
 	}
 
-	private readonly handleIncomingSet = (
+	readonly #handleIncomingSet = (
 		key: string,
 		value: T | undefined,
 		refSeq: number,
@@ -230,7 +230,7 @@ export class PactMapClass<T = unknown>
 
 		// We expect signoffs from all connected clients at the time the set was sequenced (including the client who
 		// sent the set).
-		const expectedSignoffs = this.getSignoffClients();
+		const expectedSignoffs = this.#getSignoffClients();
 
 		const newPact: Pact<T> = {
 			accepted,
@@ -265,7 +265,7 @@ export class PactMapClass<T = unknown>
 		}
 	};
 
-	private readonly handleIncomingAccept = (
+	readonly #handleIncomingAccept = (
 		key: string,
 		clientId: string,
 		sequenceNumber: number,
@@ -295,7 +295,7 @@ export class PactMapClass<T = unknown>
 		}
 	};
 
-	private readonly handleQuorumRemoveMember = (clientId: string): void => {
+	readonly #handleQuorumRemoveMember = (clientId: string): void => {
 		for (const [key, { pending }] of this.values) {
 			if (pending !== undefined) {
 				pending.expectedSignoffs = pending.expectedSignoffs.filter(
@@ -377,7 +377,7 @@ export class PactMapClass<T = unknown>
 
 			switch (op.type) {
 				case "set": {
-					this.incomingOp.emit(
+					this.#incomingOp.emit(
 						"set",
 						op.key,
 						op.value,
@@ -388,7 +388,7 @@ export class PactMapClass<T = unknown>
 				}
 
 				case "accept": {
-					this.incomingOp.emit(
+					this.#incomingOp.emit(
 						"accept",
 						op.key,
 						messageEnvelope.clientId,

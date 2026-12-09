@@ -276,12 +276,12 @@ export class SharedMatrix<T = any>
 	private cells = new SparseArray2D<MatrixItem<T>>(); // Stores cell values.
 	private readonly pending = new SparseArray2D<PendingCellChanges<T>>(); // Tracks pending writes.
 
-	private fwwPolicy: FirstWriterWinsPolicy = {
+	#fwwPolicy: FirstWriterWinsPolicy = {
 		state: "off",
 	};
 
 	// Used to track if there is any reentrancy in setCell code.
-	private reentrantCount: number = 0;
+	#reentrantCount: number = 0;
 
 	/**
 	 * Constructor for the Shared Matrix
@@ -302,8 +302,8 @@ export class SharedMatrix<T = any>
 			SnapshotPath.rows,
 			this.logger,
 			runtime,
-			this.onRowDelta,
-			this.onRowHandlesRecycled,
+			this.#onRowDelta,
+			this.#onRowHandlesRecycled,
 			this.getMinInFlightRefSeq,
 		);
 
@@ -311,8 +311,8 @@ export class SharedMatrix<T = any>
 			SnapshotPath.cols,
 			this.logger,
 			runtime,
-			this.onColDelta,
-			this.onColHandlesRecycled,
+			this.#onColDelta,
+			this.#onColHandlesRecycled,
 			this.getMinInFlightRefSeq,
 		);
 	}
@@ -363,7 +363,7 @@ export class SharedMatrix<T = any>
 	}
 
 	public isSetCellConflictResolutionPolicyFWW(): boolean {
-		return this.fwwPolicy.state !== "off";
+		return this.#fwwPolicy.state !== "off";
 	}
 
 	public getCell(row: number, col: number): MatrixItem<T> {
@@ -398,7 +398,7 @@ export class SharedMatrix<T = any>
 			throw new UsageError("Trying to set out-of-bounds cell.");
 		}
 
-		this.setCellCore(row, col, value);
+		this.#setCellCore(row, col, value);
 	}
 
 	public setCells(
@@ -425,7 +425,7 @@ export class SharedMatrix<T = any>
 		let c = colStart;
 
 		for (const value of values) {
-			this.setCellCore(r, c, value);
+			this.#setCellCore(r, c, value);
 
 			if (++c === endCol) {
 				c = colStart;
@@ -434,7 +434,7 @@ export class SharedMatrix<T = any>
 		}
 	}
 
-	private setCellCore(
+	#setCellCore(
 		row: number,
 		col: number,
 		value: MatrixItem<T>,
@@ -442,7 +442,7 @@ export class SharedMatrix<T = any>
 		colHandle = this.cols.getAllocatedHandle(col),
 		rollback?: boolean,
 	): void {
-		this.protectAgainstReentrancy(() => {
+		this.#protectAgainstReentrancy(() => {
 			const oldValue = this.cells.getCell(rowHandle, colHandle) ?? undefined;
 
 			if (this.undo !== undefined) {
@@ -465,7 +465,7 @@ export class SharedMatrix<T = any>
 		});
 	}
 
-	private createOpMetadataLocalRef(
+	#createOpMetadataLocalRef(
 		vector: PermutationVector,
 		pos: number,
 		localSeq: number,
@@ -486,7 +486,7 @@ export class SharedMatrix<T = any>
 		value: MatrixItem<T>,
 		rowHandle: Handle,
 		colHandle: Handle,
-		localSeq = this.nextLocalSeq(),
+		localSeq = this.#nextLocalSeq(),
 	): PendingCellChanges<T> {
 		assert(
 			this.isAttached(),
@@ -498,11 +498,11 @@ export class SharedMatrix<T = any>
 			row,
 			col,
 			value,
-			fwwMode: this.fwwPolicy.state !== "off",
+			fwwMode: this.#fwwPolicy.state !== "off",
 		};
 
-		const rowsRef = this.createOpMetadataLocalRef(this.rows, row, localSeq);
-		const colsRef = this.createOpMetadataLocalRef(this.cols, col, localSeq);
+		const rowsRef = this.#createOpMetadataLocalRef(this.rows, row, localSeq);
+		const colsRef = this.#createOpMetadataLocalRef(this.cols, col, localSeq);
 		const metadata: ISetOpMetadata = {
 			rowHandle,
 			colHandle,
@@ -529,24 +529,24 @@ export class SharedMatrix<T = any>
 	 * a deleted row/col.
 	 * @param callback - code that needs to protected against reentrancy.
 	 */
-	private protectAgainstReentrancy(callback: () => void): void {
-		if (this.reentrantCount !== 0) {
+	#protectAgainstReentrancy(callback: () => void): void {
+		if (this.#reentrantCount !== 0) {
 			// Validate that applications don't submit edits in response to matrix change notifications. This is unsupported.
 			throw new UsageError("Reentrancy detected in SharedMatrix.");
 		}
-		this.reentrantCount++;
+		this.#reentrantCount++;
 		try {
 			callback();
 		} finally {
-			this.reentrantCount--;
+			this.#reentrantCount--;
 		}
 		assert(
-			this.reentrantCount === 0,
+			this.#reentrantCount === 0,
 			0x85e /* indicates a problem with the reentrancy tracking code. */,
 		);
 	}
 
-	private submitVectorMessage(
+	#submitVectorMessage(
 		currentVector: PermutationVector,
 		oppositeVector: PermutationVector,
 		target: SnapshotPath.rows | SnapshotPath.cols,
@@ -582,8 +582,8 @@ export class SharedMatrix<T = any>
 		}
 	}
 
-	private submitColMessage(message: IMergeTreeOp): void {
-		this.submitVectorMessage(this.cols, this.rows, SnapshotPath.cols, message);
+	#submitColMessage(message: IMergeTreeOp): void {
+		this.#submitVectorMessage(this.cols, this.rows, SnapshotPath.cols, message);
 	}
 
 	public insertCols(colStart: number, count: number): void {
@@ -593,10 +593,10 @@ export class SharedMatrix<T = any>
 		if (colStart > this.colCount) {
 			throw new UsageError("insertCols: out of bounds");
 		}
-		this.protectAgainstReentrancy(() => {
+		this.#protectAgainstReentrancy(() => {
 			const message = this.cols.insert(colStart, count);
 			assert(message !== undefined, 0x8b4 /* must be defined */);
-			this.submitColMessage(message);
+			this.#submitColMessage(message);
 		});
 	}
 
@@ -607,13 +607,13 @@ export class SharedMatrix<T = any>
 		if (colStart > this.colCount) {
 			throw new UsageError("removeCols: out of bounds");
 		}
-		this.protectAgainstReentrancy(() =>
-			this.submitColMessage(this.cols.remove(colStart, count)),
+		this.#protectAgainstReentrancy(() =>
+			this.#submitColMessage(this.cols.remove(colStart, count)),
 		);
 	}
 
-	private submitRowMessage(message: IMergeTreeOp): void {
-		this.submitVectorMessage(this.rows, this.cols, SnapshotPath.rows, message);
+	#submitRowMessage(message: IMergeTreeOp): void {
+		this.#submitVectorMessage(this.rows, this.cols, SnapshotPath.rows, message);
 	}
 
 	public insertRows(rowStart: number, count: number): void {
@@ -623,10 +623,10 @@ export class SharedMatrix<T = any>
 		if (rowStart > this.rowCount) {
 			throw new UsageError("insertRows: out of bounds");
 		}
-		this.protectAgainstReentrancy(() => {
+		this.#protectAgainstReentrancy(() => {
 			const message = this.rows.insert(rowStart, count);
 			assert(message !== undefined, 0x8b5 /* must be defined */);
-			this.submitRowMessage(message);
+			this.#submitRowMessage(message);
 		});
 	}
 
@@ -637,15 +637,15 @@ export class SharedMatrix<T = any>
 		if (rowStart > this.rowCount) {
 			throw new UsageError("removeRows: out of bounds");
 		}
-		this.protectAgainstReentrancy(() =>
-			this.submitRowMessage(this.rows.remove(rowStart, count)),
+		this.#protectAgainstReentrancy(() =>
+			this.#submitRowMessage(this.rows.remove(rowStart, count)),
 		);
 	}
 
 	public _undoRemoveRows(rowStart: number, spec: IJSONSegment): void {
 		const { op, inserted } = reinsertSegmentIntoVector(this.rows, rowStart, spec);
 		assert(op !== undefined, 0x8b6 /* must be defined */);
-		this.submitRowMessage(op);
+		this.#submitRowMessage(op);
 
 		// Generate setCell ops for each populated cell in the reinserted rows.
 		let rowHandle = inserted.start;
@@ -669,7 +669,7 @@ export class SharedMatrix<T = any>
 	/***/ public _undoRemoveCols(colStart: number, spec: IJSONSegment): void {
 		const { op, inserted } = reinsertSegmentIntoVector(this.cols, colStart, spec);
 		assert(op !== undefined, 0x8b7 /* must be defined */);
-		this.submitColMessage(op);
+		this.#submitColMessage(op);
 
 		// Generate setCell ops for each populated cell in the reinserted cols.
 		let colHandle = inserted.start;
@@ -717,10 +717,10 @@ export class SharedMatrix<T = any>
 		];
 
 		// Only need to store it in the snapshot if we have switched the policy already.
-		if (this.fwwPolicy.state === "on") {
+		if (this.#fwwPolicy.state === "on") {
 			artifactsToSummarize.push(
-				this.fwwPolicy.switchOpSeqNumber,
-				this.fwwPolicy.cellLastWriteTracker.snapshot(),
+				this.#fwwPolicy.switchOpSeqNumber,
+				this.#fwwPolicy.cellLastWriteTracker.snapshot(),
 			);
 		} else {
 			// back-compat:  used -1 for disabled
@@ -759,7 +759,7 @@ export class SharedMatrix<T = any>
 	 * Do not use with 'submitColMessage()/submitRowMessage()' as these helpers + the MergeTree will
 	 * automatically advance 'localSeq'.
 	 */
-	private nextLocalSeq(): number {
+	#nextLocalSeq(): number {
 		// Ideally, we would have a single 'localSeq' counter that is shared between both PermutationVectors
 		// and the SharedMatrix's cell data.  Instead, we externally bump each MergeTree's 'localSeq' counter
 		// for SharedMatrix ops it's not aware of to keep them synchronized.  (For cell data operations, we
@@ -860,22 +860,22 @@ export class SharedMatrix<T = any>
 				// last set op, or it is the first set op for the cell, then regenerate the op,
 				// otherwise raise conflict. We want to check the current mode here and not that
 				// whether op was made in FWW or not.
-				(this.fwwPolicy.state !== "on" ||
+				(this.#fwwPolicy.state !== "on" ||
 					referenceSeqNumber >=
-						(this.fwwPolicy.cellLastWriteTracker.getCell(rowHandle, colHandle)?.seqNum ?? 0))
+						(this.#fwwPolicy.cellLastWriteTracker.getCell(rowHandle, colHandle)?.seqNum ?? 0))
 			) {
 				this.sendSetCellOp(row, col, setOp.value, rowHandle, colHandle, localSeq);
 			}
 		} else {
 			switch (content.target) {
 				case SnapshotPath.cols: {
-					this.submitColMessage(
+					this.#submitColMessage(
 						this.cols.regeneratePendingOp(content, localOpMetadata, false),
 					);
 					break;
 				}
 				case SnapshotPath.rows: {
-					this.submitRowMessage(
+					this.#submitRowMessage(
 						this.rows.regeneratePendingOp(content, localOpMetadata, false),
 					);
 					break;
@@ -915,7 +915,7 @@ export class SharedMatrix<T = any>
 						? pendingCell.local[pendingCell.local.length - 1].value
 						: pendingCell.consensus;
 
-				this.setCellCore(
+				this.#setCellCore(
 					contents.row,
 					contents.col,
 					previous,
@@ -961,7 +961,7 @@ export class SharedMatrix<T = any>
 				setCellLwwToFwwPolicySwitchOpSeqNumber === -1
 					? undefined
 					: (setCellLwwToFwwPolicySwitchOpSeqNumber ?? undefined);
-			this.fwwPolicy =
+			this.#fwwPolicy =
 				switchOpSeqNumber === undefined
 					? {
 							state: "off",
@@ -983,17 +983,17 @@ export class SharedMatrix<T = any>
 	 * Tells whether the setCell op should be applied or not based on First Write Win policy. It assumes
 	 * we are in FWW mode.
 	 */
-	private shouldSetCellBasedOnFWW(
+	#shouldSetCellBasedOnFWW(
 		rowHandle: Handle,
 		colHandle: Handle,
 		message: ISequencedDocumentMessage,
 	): boolean {
 		assert(
-			this.fwwPolicy.state === "on",
+			this.#fwwPolicy.state === "on",
 			0x85f /* should be in Fww mode when calling this method */,
 		);
 		assert(message.clientId !== null, 0x860 /* clientId should not be null */);
-		const lastCellModificationDetails = this.fwwPolicy.cellLastWriteTracker.getCell(
+		const lastCellModificationDetails = this.#fwwPolicy.cellLastWriteTracker.getCell(
 			rowHandle,
 			colHandle,
 		);
@@ -1057,8 +1057,8 @@ export class SharedMatrix<T = any>
 
 				const { row, col, value, fwwMode } = contents;
 				// If this is the first op notifying us of the policy change, then set the policy change seq number.
-				if (fwwMode === true && this.fwwPolicy.state !== "on") {
-					this.fwwPolicy = {
+				if (fwwMode === true && this.#fwwPolicy.state !== "on") {
+					this.#fwwPolicy = {
 						state: "on",
 						switchOpSeqNumber: msg.sequenceNumber,
 						cellLastWriteTracker: new SparseArray2D(),
@@ -1083,12 +1083,12 @@ export class SharedMatrix<T = any>
 					// If policy is switched and cell should be modified too based on policy, then update the tracker.
 					// If policy is not switched, then also update the tracker in case it is the latest.
 					if (
-						this.fwwPolicy.state === "on" &&
-						this.shouldSetCellBasedOnFWW(rowHandle, colHandle, msg)
+						this.#fwwPolicy.state === "on" &&
+						this.#shouldSetCellBasedOnFWW(rowHandle, colHandle, msg)
 					) {
 						// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
 						pendingCell!.consensus = ackedChange.value;
-						this.fwwPolicy.cellLastWriteTracker.setCell(rowHandle, colHandle, {
+						this.#fwwPolicy.cellLastWriteTracker.setCell(rowHandle, colHandle, {
 							seqNum: msg.sequenceNumber,
 							clientId: msg.clientId,
 						});
@@ -1105,14 +1105,14 @@ export class SharedMatrix<T = any>
 						0x022 /* "SharedMatrix row and/or col handles are invalid!" */,
 					);
 					const pendingCell = this.pending.getCell(rowHandle, colHandle);
-					if (this.fwwPolicy.state === "on") {
+					if (this.#fwwPolicy.state === "on") {
 						// If someone tried to Overwrite the cell value or first write on this cell or
 						// same client tried to modify the cell or if the previous mode was LWW, then we need to still
 						// overwrite the cell and raise conflict if we have pending changes as our change is going to be lost.
-						if (this.shouldSetCellBasedOnFWW(rowHandle, colHandle, msg)) {
+						if (this.#shouldSetCellBasedOnFWW(rowHandle, colHandle, msg)) {
 							const previousValue = this.cells.getCell(rowHandle, colHandle);
 							this.cells.setCell(rowHandle, colHandle, value);
-							this.fwwPolicy.cellLastWriteTracker.setCell(rowHandle, colHandle, {
+							this.#fwwPolicy.cellLastWriteTracker.setCell(rowHandle, colHandle, {
 								seqNum: msg.sequenceNumber,
 								clientId: msg.clientId,
 							});
@@ -1162,7 +1162,7 @@ export class SharedMatrix<T = any>
 	}
 
 	// Invoked by PermutationVector to notify IMatrixConsumers of row insertion/deletions.
-	private readonly onRowDelta = (
+	readonly #onRowDelta = (
 		position: number,
 		removedCount: number,
 		insertedCount: number,
@@ -1173,7 +1173,7 @@ export class SharedMatrix<T = any>
 	};
 
 	// Invoked by PermutationVector to notify IMatrixConsumers of col insertion/deletions.
-	private readonly onColDelta = (
+	readonly #onColDelta = (
 		position: number,
 		removedCount: number,
 		insertedCount: number,
@@ -1183,12 +1183,12 @@ export class SharedMatrix<T = any>
 		}
 	};
 
-	private readonly onRowHandlesRecycled = (rowHandles: Handle[]): void => {
+	readonly #onRowHandlesRecycled = (rowHandles: Handle[]): void => {
 		for (const rowHandle of rowHandles) {
 			this.cells.clearRows(/* rowStart: */ rowHandle, /* rowCount: */ 1);
 			this.pending.clearRows(/* rowStart: */ rowHandle, /* rowCount: */ 1);
-			if (this.fwwPolicy.state === "on") {
-				this.fwwPolicy.cellLastWriteTracker?.clearRows(
+			if (this.#fwwPolicy.state === "on") {
+				this.#fwwPolicy.cellLastWriteTracker?.clearRows(
 					/* rowStart: */ rowHandle,
 					/* rowCount: */ 1,
 				);
@@ -1196,12 +1196,12 @@ export class SharedMatrix<T = any>
 		}
 	};
 
-	private readonly onColHandlesRecycled = (colHandles: Handle[]): void => {
+	readonly #onColHandlesRecycled = (colHandles: Handle[]): void => {
 		for (const colHandle of colHandles) {
 			this.cells.clearCols(/* colStart: */ colHandle, /* colCount: */ 1);
 			this.pending.clearCols(/* colStart: */ colHandle, /* colCount: */ 1);
-			if (this.fwwPolicy.state === "on") {
-				this.fwwPolicy.cellLastWriteTracker?.clearCols(
+			if (this.#fwwPolicy.state === "on") {
+				this.#fwwPolicy.cellLastWriteTracker?.clearCols(
 					/* colStart: */ colHandle,
 					/* colCount: */ 1,
 				);
@@ -1210,8 +1210,8 @@ export class SharedMatrix<T = any>
 	};
 
 	public switchSetCellPolicy(): void {
-		if (this.fwwPolicy.state === "off") {
-			this.fwwPolicy = this.isAttached()
+		if (this.#fwwPolicy.state === "off") {
+			this.#fwwPolicy = this.isAttached()
 				? { state: "local" }
 				: {
 						state: "on",
@@ -1252,9 +1252,9 @@ export class SharedMatrix<T = any>
 			const vector = content.target === SnapshotPath.cols ? this.cols : this.rows;
 			vector.applyStashedOp(content);
 			if (content.target === SnapshotPath.cols) {
-				this.submitColMessage(content);
+				this.#submitColMessage(content);
 			} else {
-				this.submitRowMessage(content);
+				this.#submitRowMessage(content);
 			}
 		}
 	}
