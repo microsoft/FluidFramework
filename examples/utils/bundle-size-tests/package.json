@@ -95,7 +95,7 @@
 				"webpack"
 			],
 			"webpack": [
-				"^build:esm"
+				"^build:package:esm"
 			],
 			"test:mocha:esm": [
 				"...",

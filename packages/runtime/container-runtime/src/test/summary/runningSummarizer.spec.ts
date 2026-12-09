@@ -1284,6 +1284,43 @@ describe("Runtime", () => {
 					);
 				});
 
+				it("returns submission, broadcast, and NACK from the final on-demand attempt", async () => {
+					const results = summarizer.summarizeOnDemand({ reason, retryOnFailure: true });
+					assertRunCounts(1, 0);
+					const firstClientSequenceNumber = lastClientSeq;
+					const firstSummarySequenceNumber = lastSummarySeq;
+					await emitNack(0);
+					assertRunCounts(2, 0);
+					const finalClientSequenceNumber = lastClientSeq;
+					const finalSummarySequenceNumber = lastSummarySeq;
+					assert.notStrictEqual(finalClientSequenceNumber, firstClientSequenceNumber);
+					assert.notStrictEqual(finalSummarySequenceNumber, firstSummarySequenceNumber);
+					await emitNack();
+
+					const [submitted, broadcast, acknowledgement] = await Promise.all([
+						results.summarySubmitted,
+						results.summaryOpBroadcasted,
+						results.receivedSummaryAckOrNack,
+					]);
+					assert(submitted.success && submitted.data.stage === "submit");
+					assert.strictEqual(submitted.data.clientSequenceNumber, finalClientSequenceNumber);
+					assert(broadcast.success);
+					assert.strictEqual(
+						broadcast.data.summarizeOp.clientSequenceNumber,
+						finalClientSequenceNumber,
+					);
+					assert.strictEqual(
+						broadcast.data.summarizeOp.sequenceNumber,
+						finalSummarySequenceNumber,
+					);
+					assert(!acknowledgement.success && acknowledgement.data !== undefined);
+					assert.strictEqual(
+						acknowledgement.data.summaryNackOp.contents.summaryProposal.summarySequenceNumber,
+						finalSummarySequenceNumber,
+					);
+					assertRunCounts(2, 0, undefined, 1);
+				});
+
 				it("Should fail an on-demand summary if stopping", async () => {
 					summarizer.waitStop(true).catch(() => {});
 					const fullTree = true;

@@ -45,20 +45,20 @@ type WorkingState = "working" | "done" | "canceled";
  * @internal
  */
 export class ParallelRequests<T> {
-	private latestRequested: number;
-	private nextToDeliver: number;
+	#latestRequested: number;
+	#nextToDeliver: number;
 	private readonly results = new Map<number, T[]>();
-	private workingState: WorkingState = "working";
-	private requestsInFlight = 0;
-	private readonly endEvent = new Deferred<void>();
+	#workingState: WorkingState = "working";
+	#requestsInFlight = 0;
+	readonly #endEvent = new Deferred<void>();
 	private requests = 0;
-	private readonly knewTo: boolean;
+	readonly #knewTo: boolean;
 
 	private get working(): boolean {
-		return this.workingState === "working";
+		return this.#workingState === "working";
 	}
 	public get canceled(): boolean {
-		return this.workingState === "canceled";
+		return this.#workingState === "canceled";
 	}
 
 	constructor(
@@ -75,15 +75,15 @@ export class ParallelRequests<T> {
 		) => Promise<{ partial: boolean; cancel: boolean; payload: T[] }>,
 		private readonly responseCallback: (payload: T[]) => void,
 	) {
-		this.latestRequested = from;
-		this.nextToDeliver = from;
-		this.knewTo = to !== undefined;
+		this.#latestRequested = from;
+		this.#nextToDeliver = from;
+		this.#knewTo = to !== undefined;
 	}
 
 	public cancel(): void {
 		if (this.working) {
-			this.workingState = "canceled";
-			this.endEvent.resolve();
+			this.#workingState = "canceled";
+			this.#endEvent.resolve();
 		}
 	}
 
@@ -97,47 +97,47 @@ export class ParallelRequests<T> {
 			this.addRequest();
 		}
 		this.dispatch(); // will recalculate and trigger this.endEvent if needed
-		return this.endEvent.promise;
+		return this.#endEvent.promise;
 	}
 
 	private done(): void {
 		// We should satisfy request fully.
 		assert(this.to !== undefined, 0x104 /* "undefined end point for parallel fetch" */);
 		assert(
-			this.nextToDeliver >= this.to,
+			this.#nextToDeliver >= this.to,
 			0x105 /* "unexpected end point for parallel fetch" */,
 		);
 		if (this.working) {
-			this.workingState = "done";
-			this.endEvent.resolve();
+			this.#workingState = "done";
+			this.#endEvent.resolve();
 		}
 	}
 
 	private fail(error): void {
 		if (this.working) {
-			this.workingState = "done";
-			this.endEvent.reject(error);
+			this.#workingState = "done";
+			this.#endEvent.reject(error);
 		}
 	}
 
 	private dispatch(): void {
 		while (this.working) {
-			const value = this.results.get(this.nextToDeliver);
+			const value = this.results.get(this.#nextToDeliver);
 			if (value === undefined) {
 				break;
 			}
-			this.results.delete(this.nextToDeliver);
+			this.results.delete(this.#nextToDeliver);
 			assert(
 				value.length <= this.payloadSize,
 				0x1d9 /* "addRequestCore() should break into smaller chunks" */,
 			);
-			this.nextToDeliver += value.length;
+			this.#nextToDeliver += value.length;
 			this.responseCallback(value);
 		}
 
 		// Account for cancellation - state might be not in consistent state on cancelling operation
 		if (this.working) {
-			if (this.requestsInFlight === 0) {
+			if (this.#requestsInFlight === 0) {
 				// we should have dispatched everything, no matter whether we knew about the end or not.
 				// see comment in addRequestCore() around throwing away chunk if it's above this.to
 				assert(
@@ -145,11 +145,11 @@ export class ParallelRequests<T> {
 					0x107 /* "ending dispatch with remaining results to be sent" */,
 				);
 				this.done();
-			} else if (this.to !== undefined && this.nextToDeliver >= this.to) {
+			} else if (this.to !== undefined && this.#nextToDeliver >= this.to) {
 				// Learned about the end and dispatched all the ops up to it.
 				// Ignore all the in-flight requests above boundary - unblock caller sooner.
 				assert(
-					!this.knewTo,
+					!this.#knewTo,
 					0x108 /* "ending results dispatch but knew in advance about more requests" */,
 				);
 				this.done();
@@ -157,45 +157,45 @@ export class ParallelRequests<T> {
 		}
 	}
 
-	private getNextChunk(): { from: number; to: number } | undefined {
+	#getNextChunk(): { from: number; to: number } | undefined {
 		if (!this.working) {
 			return undefined;
 		}
 
-		const from = this.latestRequested;
+		const from = this.#latestRequested;
 		if (this.to !== undefined && this.to <= from) {
 			return undefined;
 		}
 
-		// this.latestRequested
+		// this.#latestRequested
 		// inclusive on the right side! Exclusive on the left.
-		this.latestRequested += this.payloadSize;
+		this.#latestRequested += this.payloadSize;
 
 		if (this.to !== undefined) {
-			this.latestRequested = Math.min(this.to, this.latestRequested);
+			this.#latestRequested = Math.min(this.to, this.#latestRequested);
 		}
 
-		assert(from < this.latestRequested, 0x109 /* "unexpected next chunk position" */);
+		assert(from < this.#latestRequested, 0x109 /* "unexpected next chunk position" */);
 
-		return { from, to: this.latestRequested };
+		return { from, to: this.#latestRequested };
 	}
 
 	private addRequest(): void {
-		const chunk = this.getNextChunk();
+		const chunk = this.#getNextChunk();
 		if (chunk === undefined) {
 			return;
 		}
-		this.addRequestCore(chunk.from, chunk.to).catch(this.fail.bind(this));
+		this.#addRequestCore(chunk.from, chunk.to).catch(this.fail.bind(this));
 	}
 
-	private async addRequestCore(fromArg: number, toArg: number): Promise<void> {
+	async #addRequestCore(fromArg: number, toArg: number): Promise<void> {
 		assert(this.working, 0x10a /* "cannot add parallel request while not working" */);
 
 		let from = fromArg;
 		let to = toArg;
 
 		// to & from are exclusive
-		this.requestsInFlight++;
+		this.#requestsInFlight++;
 		while (this.working) {
 			const requestedLength = to - from;
 			assert(requestedLength > 0, 0x10b /* "invalid parallel request range" */);
@@ -227,7 +227,7 @@ export class ParallelRequests<T> {
 				// (including consistency checks) much harder to write correctly.
 				// So for now, we are throwing this result out the window.
 				assert(
-					!this.knewTo,
+					!this.#knewTo,
 					0x10e /* "should not throw result if we knew about boundary in advance" */,
 				);
 				// Learn how often it happens and if it's too wasteful to throw these chunks.
@@ -267,7 +267,7 @@ export class ParallelRequests<T> {
 						0x10f /* "empty/partial chunks should not be returned by caching" */,
 					);
 					assert(
-						!this.knewTo,
+						!this.#knewTo,
 						0x110 /* "callback should retry until valid fetch before it learns new boundary" */,
 					);
 				} else {
@@ -292,7 +292,7 @@ export class ParallelRequests<T> {
 				}
 
 				if (!partial && !fullChunk) {
-					if (!this.knewTo) {
+					if (!this.#knewTo) {
 						if (this.to === undefined || this.to > from) {
 							// The END
 							this.to = from;
@@ -313,7 +313,7 @@ export class ParallelRequests<T> {
 					});
 				}
 
-				if (to === this.latestRequested) {
+				if (to === this.#latestRequested) {
 					// we can go after full chunk at the end if we received partial chunk, or more than asked
 					// Also if we got more than we asked to, we can actually use those ops!
 					while (payload.length > 0) {
@@ -322,12 +322,12 @@ export class ParallelRequests<T> {
 						from += data.length;
 					}
 
-					this.latestRequested = from;
+					this.#latestRequested = from;
 					fullChunk = true;
 				}
 
 				if (fullChunk) {
-					const chunk = this.getNextChunk();
+					const chunk = this.#getNextChunk();
 					if (chunk === undefined) {
 						break;
 					}
@@ -336,7 +336,7 @@ export class ParallelRequests<T> {
 				}
 			}
 		}
-		this.requestsInFlight--;
+		this.#requestsInFlight--;
 		this.dispatch();
 	}
 }
