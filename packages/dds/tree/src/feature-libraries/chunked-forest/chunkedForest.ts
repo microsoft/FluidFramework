@@ -58,16 +58,16 @@ function makeRoot(): BasicChunk {
  * This implementation focuses on performance.
  */
 export class ChunkedForest implements IEditableForest, WithBreakable {
-	private activeVisitor?: DeltaVisitor;
+	#activeVisitor?: DeltaVisitor;
 	readonly #rootSequence: ChunkSequenceStorage;
 
 	public get roots(): BasicChunk {
 		const root = this.#rootSequence.chunks[0];
-		assert(root instanceof BasicChunk, "Expected basic forest root");
+		assert(root instanceof BasicChunk, 0xe37 /* Expected basic forest root */);
 		return root;
 	}
 
-	private readonly deltaVisitors: Set<() => AnnouncedVisitor> = new Set();
+	readonly #deltaVisitors: Set<() => AnnouncedVisitor> = new Set();
 	readonly #events = createEmitter<ForestEvents>();
 	public readonly events: Listenable<ForestEvents> = this.#events;
 
@@ -95,7 +95,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 
 	public clone(schema: TreeStoredSchemaSubscription, breaker?: Breakable): ChunkedForest {
 		this.breaker.use();
-		assert(this.activeVisitor === undefined, "Clone with active forest visitor");
+		assert(this.#activeVisitor === undefined, 0xe38 /* Clone with active forest visitor */);
 		this.roots.referenceAdded();
 		return new ChunkedForest(
 			this.roots,
@@ -124,17 +124,17 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 	}
 
 	public registerAnnouncedVisitor(visitor: () => AnnouncedVisitor): void {
-		this.deltaVisitors.add(visitor);
+		this.#deltaVisitors.add(visitor);
 	}
 
 	public deregisterAnnouncedVisitor(visitor: () => AnnouncedVisitor): void {
-		this.deltaVisitors.delete(visitor);
+		this.#deltaVisitors.delete(visitor);
 	}
 
 	public acquireVisitor(): DeltaVisitor {
 		this.breaker.use();
 		assert(
-			this.activeVisitor === undefined,
+			this.#activeVisitor === undefined,
 			0x76a /* Must release existing visitor before acquiring another */,
 		);
 
@@ -170,10 +170,10 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 				editor.free();
 				rootSequenceEditor.close();
 				assert(
-					this.forest.activeVisitor !== undefined,
+					this.forest.#activeVisitor !== undefined,
 					0x76b /* Multiple free calls for same visitor */,
 				);
-				this.forest.activeVisitor = undefined;
+				this.forest.#activeVisitor = undefined;
 			},
 			destroy(detachedField: FieldKey, range: Range): void {
 				this.forest.#events.emit("beforeChange");
@@ -332,7 +332,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 		};
 
 		const announcedVisitors: AnnouncedVisitor[] = [];
-		for (const getVisitor of this.deltaVisitors) {
+		for (const getVisitor of this.#deltaVisitors) {
 			announcedVisitors.push(getVisitor());
 		}
 		const visitor = combineVisitors([
@@ -340,18 +340,18 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			makeBreakingVisitor(forestVisitor, this.breaker),
 			...announcedVisitors,
 		]);
-		this.activeVisitor = visitor;
+		this.#activeVisitor = visitor;
 		return visitor;
 	}
 
-	private nextDetachedFieldIdentifier = 0;
+	#nextDetachedFieldIdentifier = 0;
 	public newDetachedField(): DetachedField {
-		const field: DetachedField = brand(String(this.nextDetachedFieldIdentifier));
+		const field: DetachedField = brand(String(this.#nextDetachedFieldIdentifier));
 		assert(
 			!this.roots.fields.has(detachedFieldAsKey(field)),
 			0x53a /* new field must not already exist */,
 		);
-		this.nextDetachedFieldIdentifier += 1;
+		this.#nextDetachedFieldIdentifier += 1;
 		return field;
 	}
 

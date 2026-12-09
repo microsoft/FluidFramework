@@ -66,7 +66,7 @@ export class SnapshotRefresher implements IDisposable {
 		return this.#disposed;
 	}
 
-	private readonly refreshTracker = new RefreshPromiseTracker(
+	readonly #refreshTracker = new RefreshPromiseTracker(
 		// eslint-disable-next-line unicorn/consistent-function-scoping
 		(error) =>
 			this.mc.logger.sendErrorEvent(
@@ -76,7 +76,7 @@ export class SnapshotRefresher implements IDisposable {
 				error,
 			),
 	);
-	private readonly refreshTimer: Timer | undefined;
+	readonly #refreshTimer: Timer | undefined;
 	private readonly snapshotRefreshTimeoutMs: number = 60 * 60 * 24 * 1000;
 	readonly #snapshotRefreshEnabled: boolean;
 
@@ -99,7 +99,7 @@ export class SnapshotRefresher implements IDisposable {
 			this.offlineLoadEnabled &&
 			(this.mc.config.getBoolean("Fluid.Container.enableOfflineSnapshotRefresh") ?? false);
 
-		this.refreshTimer = this.#snapshotRefreshEnabled
+		this.#refreshTimer = this.#snapshotRefreshEnabled
 			? new Timer(this.snapshotRefreshTimeoutMs, () => this.tryRefreshSnapshot())
 			: undefined;
 	}
@@ -108,11 +108,13 @@ export class SnapshotRefresher implements IDisposable {
 		if (
 			this.#snapshotRefreshEnabled &&
 			!this.#disposed &&
-			!this.refreshTracker.hasPromise &&
+			!this.#refreshTracker.hasPromise &&
 			this.latestSnapshot === undefined
 		) {
 			// Don't block on the refresh snapshot call - it is for the next time we serialize, not booting this incarnation
-			this.refreshTracker.setPromise(this.refreshLatestSnapshot(this.supportGetSnapshotApi()));
+			this.#refreshTracker.setPromise(
+				this.refreshLatestSnapshot(this.supportGetSnapshotApi()),
+			);
 		}
 	}
 
@@ -156,7 +158,7 @@ export class SnapshotRefresher implements IDisposable {
 		const result =
 			this.latestSnapshot === undefined ? -1 : this.onSnapshotRefreshed(this.latestSnapshot);
 
-		this.refreshTimer?.restart();
+		this.#refreshTimer?.restart();
 		return result;
 	}
 
@@ -172,14 +174,14 @@ export class SnapshotRefresher implements IDisposable {
 	 * Starts the refresh timer.
 	 */
 	public startTimer(): void {
-		this.refreshTimer?.start();
+		this.#refreshTimer?.start();
 	}
 
 	/**
 	 * Restarts the refresh timer.
 	 */
 	public restartTimer(): void {
-		this.refreshTimer?.restart();
+		this.#refreshTimer?.restart();
 	}
 
 	/**
@@ -187,7 +189,7 @@ export class SnapshotRefresher implements IDisposable {
 	 * @returns The snapshot sequence number promise, or undefined if no refresh is in progress
 	 */
 	public get refreshSnapshotP(): Promise<number> | undefined {
-		return this.refreshTracker.promise;
+		return this.#refreshTracker.promise;
 	}
 
 	/**
@@ -195,6 +197,6 @@ export class SnapshotRefresher implements IDisposable {
 	 */
 	public dispose(): void {
 		this.#disposed = true;
-		this.refreshTimer?.clear();
+		this.#refreshTimer?.clear();
 	}
 }

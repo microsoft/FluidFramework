@@ -6,4 +6,4 @@
  */
 
 export const pkgName = "@fluid-internal/presence-runtime";
-export const pkgVersion = "3.16.0";
+export const pkgVersion = "3.17.0";

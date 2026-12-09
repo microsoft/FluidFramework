@@ -17,6 +17,7 @@ import {
 	makeDetachedFieldIndex,
 	applyDelta,
 	createAnnouncedVisitor,
+	expandDetachedFieldRanges,
 	tagChange,
 } from "../../core/index.js";
 import { intoDelta } from "../../feature-libraries/index.js";
@@ -169,7 +170,9 @@ describe("rewindDetachedRoots", () => {
 	class Text extends sf.array("Text", sf.string) {}
 	class Document extends sf.object("Document", { left: Text, right: Text }) {}
 	const identities = (index: ReadOnlyDetachedFieldIndex): string[] =>
-		[...index.clone().entries()].map(({ id }) => JSON.stringify([id.major, id.minor])).sort();
+		[...expandDetachedFieldRanges(index.ranges())]
+			.map(({ id }) => JSON.stringify([id.major, id.minor]))
+			.sort();
 
 	for (const operation of [
 		"insert",

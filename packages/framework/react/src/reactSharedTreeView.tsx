@@ -87,17 +87,17 @@ export function treeDataObjectInternal<TSchema extends ImplicitFieldSchema>(
 		 * @param tree - The ITree instance to view.
 		 * @returns A typed TreeView using the TodoList schema.
 		 */
-		private initializeView(): void {
+		#initializeView(): void {
 			this.#treeView = this.tree.viewWith(this.config);
 		}
 
 		protected override async initializingFirstTime(): Promise<void> {
-			this.initializeView();
+			this.#initializeView();
 			this.treeView.initialize(createInitialTree());
 		}
 
 		protected override async initializingFromExisting(): Promise<void> {
-			this.initializeView();
+			this.#initializeView();
 		}
 	}
 	return createDataObjectKind(SchemaAwareTreeDataObject);
