@@ -138,6 +138,9 @@ const tree = createSharedTree(runtime);
 ```
 
 The result has type `ISharedTree`, which describes the instance API that your application can use.
+Direct construction of the implementation class and inheritance from it are not supported.
+To get a factory, use `SharedTree.getFactory()`.
+Its overloads keep the write-format options.
 
 Upon creation, the tree will contain a single node: the [initialTree](./src/InitialTree.ts). All SharedTrees begin with this initial node as their root node, which cannot be deleted or moved. It provides an anchor for new nodes to be inserted underneath it.
 
