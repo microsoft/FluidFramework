@@ -50,9 +50,7 @@ export type DocumentType =
 	/** Document with a SharedMatrix */
 	| "DocumentMatrix"
 	/** Document with a SharedMatrix and plain objects */
-	| "DocumentMatrixPlain"
-	/** Document with SharedTree rows */
-	| "DocumentSharedTree";
+	| "DocumentMatrixPlain";
 
 /**
  * @internal
@@ -98,26 +96,11 @@ export interface DocumentMatrixPlainInfo {
 /**
  * @internal
  */
-export interface DocumentSharedTreeInfo {
-	rowCount: number;
-	retainHistory?: true | number;
-}
-
-/**
- * @internal
- */
-export interface DocumentInfoByType {
-	DocumentMap: DocumentMapInfo;
-	DocumentMultipleDataStores: DocumentMultipleDataStoresInfo;
-	DocumentMatrix: DocumentMatrixInfo;
-	DocumentMatrixPlain: DocumentMatrixPlainInfo;
-	DocumentSharedTree: DocumentSharedTreeInfo;
-}
-
-/**
- * @internal
- */
-export type DocumentTypeInfo = DocumentInfoByType[DocumentType];
+export type DocumentTypeInfo =
+	| DocumentMapInfo
+	| DocumentMultipleDataStoresInfo
+	| DocumentMatrixInfo
+	| DocumentMatrixPlainInfo;
 
 /**
  * @internal
@@ -275,25 +258,14 @@ export function isDocumentMatrixPlainInfo(
 }
 
 /**
- * Type guard to check if document info is {@link DocumentSharedTreeInfo}.
- *
- * @internal
- */
-export function isDocumentSharedTreeInfo(
-	info: DocumentTypeInfo,
-): info is DocumentSharedTreeInfo {
-	return (info as DocumentSharedTreeInfo).rowCount !== undefined;
-}
-
-/**
  * Asserts that document info matches the expected type.
  *
  * @internal
  */
-export function assertDocumentTypeInfo<T extends DocumentType>(
+export function assertDocumentTypeInfo(
 	info: DocumentTypeInfo,
-	type: T,
-): asserts info is DocumentInfoByType[T] {
+	type: DocumentType,
+): asserts info is DocumentMapInfo | DocumentMultipleDataStoresInfo {
 	switch (type) {
 		case "DocumentMap":
 			if (!isDocumentMapInfo(info)) {
@@ -315,11 +287,6 @@ export function assertDocumentTypeInfo<T extends DocumentType>(
 		case "DocumentMatrixPlain":
 			if (!isDocumentMatrixPlainInfo(info)) {
 				throw new Error(`Expected DocumentMatrixPlainInfo but got ${JSON.stringify(info)}`);
-			}
-			break;
-		case "DocumentSharedTree":
-			if (!isDocumentSharedTreeInfo(info)) {
-				throw new Error(`Expected DocumentSharedTreeInfo but got ${JSON.stringify(info)}`);
 			}
 			break;
 		default:
