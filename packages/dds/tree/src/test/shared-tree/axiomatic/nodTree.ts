@@ -18,13 +18,19 @@ import {
 	testIdCompressor,
 } from "../../utils.js";
 
-export type SequenceFieldKey = "l" | "r";
+export type NodSequenceFieldKey = "l" | "r";
+export type NodFieldKey = NodSequenceFieldKey | "opt";
 
 const sf = new SchemaFactory("axioms");
 export class Nod extends sf.objectRecursive("Nod", {
 	l: sf.requiredRecursive([() => NodArray]),
 	r: sf.requiredRecursive([() => NodArray]),
 	id: sf.required(sf.string),
+	opt: sf.optionalRecursive([() => Nod]),
+	/**
+	 * This field is intended have its schema changed by generated edits.
+	 */
+	evolving: sf.optional(sf.string),
 }) {}
 {
 	type _check = ValidateRecursiveSchema<typeof Nod>;
@@ -63,7 +69,7 @@ export function makeInitialTree(): Nod {
 
 export interface FieldLocation {
 	readonly parent: string;
-	readonly field: SequenceFieldKey;
+	readonly field: NodFieldKey;
 	readonly index: number;
 }
 
@@ -72,17 +78,24 @@ export function getAllNods(node: Nod, allNods: Map<string, Nod>): void {
 	for (const child of node.l) {
 		getAllNods(child, allNods);
 	}
+	if (node.opt !== undefined) {
+		getAllNods(node.opt, allNods);
+	}
 	for (const child of node.r) {
 		getAllNods(child, allNods);
 	}
 }
 
 export function nodeLocation(node: Nod): FieldLocation {
-	const parentArray = Tree.parent(node);
-	assert(Tree.is(parentArray, NodArray), "Nod must be under a NodArray");
-	const parentNod = Tree.parent(parentArray);
-	assert(Tree.is(parentNod, Nod), "NodArray must be under a Nod");
-	const field = parentNod.l === parentArray ? "l" : "r";
-	const index = parentArray.indexOf(node);
-	return { parent: parentNod.id ?? node.id, field, index };
+	const parent = Tree.parent(node);
+	if (Tree.is(parent, NodArray)) {
+		const parentNod = Tree.parent(parent);
+		assert(Tree.is(parentNod, Nod), "NodArray must be under a Nod");
+		const field = parentNod.l === parent ? "l" : "r";
+		const index = parent.indexOf(node);
+		return { parent: parentNod.id ?? node.id, field, index };
+	} else {
+		assert(Tree.is(parent, Nod), "Optional Nod must be under a Nod");
+		return { parent: parent.id ?? node.id, field: "opt", index: 0 };
+	}
 }

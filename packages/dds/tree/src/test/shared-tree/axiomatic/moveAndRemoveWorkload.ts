@@ -11,10 +11,11 @@ import type { SharedTreeTestOperation } from "./changeGeneration.js";
 import {
 	getAllNods,
 	Nod,
+	NodArray,
 	nodeLocation,
 	nodViewConfiguration,
 	type FieldLocation,
-	type SequenceFieldKey,
+	type NodSequenceFieldKey,
 } from "./nodTree.js";
 
 /**
@@ -57,7 +58,7 @@ function* editsFromNod(
 
 function* descriptorsFromNodField(
 	parent: Nod,
-	fieldKey: SequenceFieldKey,
+	fieldKey: NodSequenceFieldKey,
 	allNods: Map<string, Nod>,
 	ancestors: Set<Nod>,
 ): IterableIterator<MoveAndRemoveEditDescriptor> {
@@ -103,6 +104,8 @@ function applyEdit(checkout: TreeCheckout, operation: MoveAndRemoveEditDescripto
 		assert(dstParent !== undefined, "Destination parent not found");
 		const srcField = srcParent[operation.src.field];
 		const dstField = dstParent[operation.dst.field];
+		assert(Tree.is(srcField, NodArray), "Source field must be a NodArray");
+		assert(Tree.is(dstField, NodArray), "Destination field must be a NodArray");
 		view.runTransaction(() => {
 			dstField.moveToIndex(operation.dst.index, operation.src.index, srcField);
 			dstField.removeAt(Tree.key(moved) as number);
