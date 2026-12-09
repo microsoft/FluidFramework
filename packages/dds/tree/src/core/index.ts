@@ -95,6 +95,7 @@ export {
 	type DetachedNodeRange,
 	type ReadOnlyDetachedFieldIndex,
 	type DetachedFieldIndexCheckpoint,
+	type DetachedFieldIndexRestorePoint,
 	type ForestRootId,
 	getDetachedFieldContainingPath,
 	aboveRootPlaceholder,
