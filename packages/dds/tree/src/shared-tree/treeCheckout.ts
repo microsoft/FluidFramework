@@ -618,7 +618,7 @@ export interface TreeCheckoutOptions {
 	readonly removedRoots?: DetachedFieldIndex;
 
 	/**
-	 * Policy for creating detached fields with multiple roots.
+	 * Policy for creating detached fields with multiple nodes.
 	 * Currently reserved: delta traversal still creates singleton detached fields.
 	 * @defaultValue false
 	 */
