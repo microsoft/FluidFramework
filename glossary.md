@@ -406,4 +406,4 @@ For an API detail already covered by its reference, link directly to that detail
 [sequence-editor]: ./packages/dds/tree/src/feature-libraries/sequence-field/sequenceFieldEditor.ts
 [sequence-compose]: ./packages/dds/tree/src/feature-libraries/sequence-field/compose.ts
 [compose-query]: ./packages/dds/tree/src/feature-libraries/modular-schema/crossFieldQueries.ts
-[compose-lookup]: ./packages/dds/tree/src/feature-libraries/modular-schema/modularChangeFamily.ts
+[compose-lookup]: ./packages/dds/tree/src/feature-libraries/modular-schema/compose.ts
