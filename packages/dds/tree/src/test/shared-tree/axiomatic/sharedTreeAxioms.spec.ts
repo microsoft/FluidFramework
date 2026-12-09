@@ -8,6 +8,7 @@ import { createNodCheckout } from "./nodTree.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
 describe("SharedTree axiom tests", () => {
+	// This suite exercises the logic that maintains backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
 	testSharedTreeAxioms({
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
