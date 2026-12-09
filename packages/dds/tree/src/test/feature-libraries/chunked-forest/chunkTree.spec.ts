@@ -34,6 +34,7 @@ import {
 	basicOnlyChunkPolicy,
 	basicChunkTree,
 	chunkField,
+	chunkFieldRange,
 	chunkFieldSingle,
 	chunkRange,
 	chunkTree,
@@ -55,6 +56,8 @@ import {
 import { emptyChunk } from "../../../feature-libraries/chunked-forest/emptyChunk.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { SequenceChunk } from "../../../feature-libraries/chunked-forest/sequenceChunk.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { getChunkSequence } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
 import {
 	TreeShape,
 	UniformChunk,
@@ -586,6 +589,173 @@ describe("chunkTree", () => {
 				false,
 			);
 			assert.deepEqual(chunks, []);
+		});
+	});
+
+	describe("chunkFieldRange", () => {
+		it("retains compact uniform chunks at partial boundaries and releases excluded references", () => {
+			const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+			const chunks = [
+				new UniformChunk(shape.withTopLevelLength(4), [0, 1, 2, 3]),
+				new UniformChunk(shape.withTopLevelLength(4), [4, 5, 6, 7]),
+				new UniformChunk(shape.withTopLevelLength(4), [8, 9, 10, 11]),
+			];
+			const source = new SequenceChunk(chunks);
+			const cursor = source.cursor();
+			const slice = chunkFieldRange(
+				cursor,
+				{ policy: defaultChunkPolicy, idCompressor: undefined },
+				{ start: 2, end: 10 },
+			);
+			assert.equal(cursor.mode, CursorLocationType.Fields);
+			assert.equal(slice.topLevelLength, 8);
+			assert(slice instanceof SequenceChunk);
+			assert(slice.subChunks.every((chunk) => chunk instanceof UniformChunk));
+			assert.deepEqual(
+				slice.subChunks.flatMap((chunk) => chunk.values),
+				[2, 3, 4, 5, 6, 7, 8, 9],
+			);
+			assert.equal(slice.subChunks[1], chunks[1]);
+			assert.deepEqual(
+				chunks.map((chunk) => chunk.isShared()),
+				[false, true, false],
+			);
+			slice.referenceRemoved();
+			assert.deepEqual(
+				chunks.map((chunk) => chunk.isShared()),
+				[false, false, false],
+			);
+			source.referenceRemoved();
+			assert(chunks.every((chunk) => chunk.isUnreferenced()));
+		});
+
+		it("reuses a complete interior chunk without reading or retaining unrelated chunks", () => {
+			const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+			const chunks = [0, 1, 2].map(
+				(value) => new UniformChunk(shape.withTopLevelLength(2), [value, value]),
+			);
+			for (const index of [0, 2]) {
+				chunks[index].cursor = () => assert.fail("Unrelated chunk was read");
+			}
+			const source = new SequenceChunk(chunks);
+			const slice = chunkFieldRange(
+				source.cursor(),
+				{ policy: defaultChunkPolicy, idCompressor: undefined },
+				{ start: 2, end: 4 },
+			);
+			assert.equal(slice, chunks[1]);
+			assert.deepEqual(
+				chunks.map((chunk) => chunk.isShared()),
+				[false, true, false],
+			);
+			slice.referenceRemoved();
+			source.referenceRemoved();
+			assert(chunks.every((chunk) => chunk.isUnreferenced()));
+		});
+
+		for (const shared of [false, true]) {
+			it(`slices indexed sequences without changing borrowed content (shared: ${shared})`, () => {
+				const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+				const chunks = Array.from(
+					{ length: 64 },
+					(_, i) =>
+						new UniformChunk(shape.withTopLevelLength(4), [
+							i * 4,
+							i * 4 + 1,
+							i * 4 + 2,
+							i * 4 + 3,
+						]),
+				);
+				const source = new SequenceChunk(chunks);
+				const fork = shared ? source : undefined;
+				fork?.referenceAdded();
+				assert.equal(source.isShared(), shared);
+				const index = getChunkSequence(source.subChunks)?.index;
+				assert(index !== undefined);
+				const originalEnds = [...index];
+				const cursor = source.cursor();
+				const slice = chunkFieldRange(
+					cursor,
+					{ policy: defaultChunkPolicy, idCompressor: undefined },
+					{ start: 65, end: 191 },
+				);
+				assert.equal(cursor.mode, CursorLocationType.Fields);
+				assert.deepEqual(
+					mapCursorField(slice.cursor(), (node) => node.value),
+					Array.from({ length: 126 }, (_, i) => i + 65),
+				);
+				for (const original of [source, ...(fork === undefined ? [] : [fork])]) {
+					assert.deepEqual(
+						mapCursorField(original.cursor(), (node) => node.value),
+						Array.from({ length: 256 }, (_, i) => i),
+					);
+				}
+				assert.deepEqual(index, originalEnds);
+				source.referenceRemoved();
+				fork?.referenceRemoved();
+				assert.deepEqual(
+					mapCursorField(slice.cursor(), (node) => node.value),
+					Array.from({ length: 126 }, (_, i) => i + 65),
+				);
+				slice.referenceRemoved();
+				assert(chunks.every((chunk) => chunk.isUnreferenced()));
+			});
+		}
+
+		it("preserves compressed identifier encoding when slicing a uniform chunk", () => {
+			const shape = new TreeShape(brand(stringSchema.identifier), true, [], true);
+			const values = Array.from({ length: 6 }, () => testIdCompressor.generateCompressedId());
+			const source = UniformChunk.takeValues(
+				shape.withTopLevelLength(6),
+				values,
+				testIdCompressor,
+			);
+			const cursor = source.cursor();
+			const slice = chunkFieldRange(
+				cursor,
+				{ policy: defaultChunkPolicy, idCompressor: undefined },
+				{ start: 1, end: 5 },
+			);
+			assert.equal(cursor.mode, CursorLocationType.Fields);
+			assert(slice instanceof UniformChunk);
+			assert.equal(slice.shape.treeShape, shape);
+			assert.equal(slice.idCompressor, testIdCompressor);
+			assert.deepEqual(slice.values, values.slice(1, 5));
+			assert.deepEqual(
+				mapCursorField(slice.cursor(), (node) => node.value),
+				values.slice(1, 5).map((id) => testIdCompressor.decompress(id)),
+			);
+			slice.referenceRemoved();
+			assert.equal(source.isShared(), false);
+			source.referenceRemoved();
+		});
+
+		it("supports empty ranges and rejects out-of-bounds ranges without moving the cursor", () => {
+			const source = cursorForJsonableTreeField(numberSequenceField(4));
+			for (const index of [0, 2, 4]) {
+				const slice = chunkFieldRange(
+					source,
+					{ policy: defaultChunkPolicy, idCompressor: undefined },
+					{ start: index, end: index },
+				);
+				assert.equal(slice.topLevelLength, 0);
+				assert.equal(source.mode, CursorLocationType.Fields);
+				slice.referenceRemoved();
+			}
+			for (const range of [
+				{ start: -1, end: 1 },
+				{ start: 2, end: 1 },
+				{ start: 0, end: 5 },
+			]) {
+				assert.throws(() =>
+					chunkFieldRange(
+						source,
+						{ policy: defaultChunkPolicy, idCompressor: undefined },
+						range,
+					),
+				);
+				assert.equal(source.mode, CursorLocationType.Fields);
+			}
 		});
 	});
 

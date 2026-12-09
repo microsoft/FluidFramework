@@ -5,7 +5,6 @@
 
 import { assert } from "@fluidframework/core-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
-import { BTree } from "@tylerbu/sorted-btree-es6";
 import { lt } from "semver-ts";
 
 import {
@@ -30,6 +29,7 @@ import {
 	type ChangeRebaser,
 	type ChangesetLocalId,
 	type DeltaDetachedNodeId,
+	type DetachedNodeRange,
 	type FieldKindIdentifier,
 	type NormalizedFieldUpPath,
 	type NormalizedUpPath,
@@ -41,7 +41,7 @@ import {
 } from "../../core/index.js";
 import {
 	brand,
-	getOrCreate,
+	createCoalescableRanges,
 	idAllocatorFromMaxId,
 	type IdAllocator,
 	type Mutable,
@@ -397,7 +397,7 @@ function replaceIdMapRevisions<T>(
 }
 
 /**
- * Returns the set of removed roots that should be in memory for the given change to be applied.
+ * Returns ranges of detached node IDs that should be in memory for the given change to be applied.
  * A removed root is relevant if any of the following is true:
  * - It is being inserted
  * - It is being restored
@@ -409,11 +409,8 @@ function replaceIdMapRevisions<T>(
  * Will never return IDs for non-root trees, even if they are removed.
  *
  * @param change - The change to be applied.
- * @param fieldKinds - The field kinds to delegate to.
  */
-export function* relevantRemovedRoots(
-	change: ModularChangeset,
-): Iterable<DeltaDetachedNodeId> {
+export function relevantRemovedRoots(change: ModularChangeset): Iterable<DetachedNodeRange> {
 	const rootIds: ChangeAtomIdRangeMap<boolean> = newChangeAtomIdRangeMap();
 	addAttachesToSet(change, rootIds);
 	addRenamesToSet(change, rootIds);
@@ -422,12 +419,15 @@ export function* relevantRemovedRoots(
 		rootIds.set({ revision, localId }, 1, true);
 	}
 
-	for (const entry of rootIds.entries()) {
-		for (let offset = 0; offset < entry.length; offset++) {
-			const detachId = offsetChangeAtomId(entry.start, offset);
-			yield makeDetachedNodeId(detachId.revision, detachId.localId);
-		}
+	const ranges = createCoalescableRanges<DetachedNodeRange>(
+		(previous, next) =>
+			previous.id.major === next.id.major &&
+			previous.id.minor + previous.count === next.id.minor,
+	);
+	for (const { start, length } of rootIds.entries()) {
+		ranges.append({ id: makeDetachedNodeId(start.revision, start.localId), count: length });
 	}
+	return ranges.data;
 }
 
 function addAttachesToSet(
@@ -485,7 +485,10 @@ function addRenamesToSet(
  * removes any refreshers from the provided change that are not relevant to the change.
  *
  * @param change - The change that possibly has missing or superfluous refreshers. Not mutated by this function.
- * @param getDetachedNode - The function to retrieve a tree chunk from the corresponding detached node id.
+ * @param getDetachedNodes - Retrieves a nonempty prefix of the requested detached node IDs.
+ * The returned length must not exceed the requested count.
+ * A defined value transfers one owned chunk reference, whose top-level length must equal the returned length.
+ * An undefined value identifies a missing prefix.
  * @param removedRoots - The set of removed roots that should be in memory for the given change to be applied.
  * Can be retrieved by calling {@link relevantRemovedRoots}.
  * @param requireRefreshers - when true, this function enforces that all relevant removed roots have a
@@ -493,43 +496,55 @@ function addRenamesToSet(
  */
 export function updateRefreshers(
 	change: ModularChangeset,
-	getDetachedNode: (id: DeltaDetachedNodeId) => TreeChunk | undefined,
-	removedRoots: Iterable<DeltaDetachedNodeId>,
+	getDetachedNodes: (
+		id: DeltaDetachedNodeId,
+		count: number,
+	) => RangeQueryResult<TreeChunk | undefined>,
+	removedRoots: Iterable<DetachedNodeRange>,
 	requireRefreshers: boolean = true,
 ): ModularChangeset {
 	const refreshers = newChangeAtomIdBTree<TreeChunk>();
-	const chunkLengths: Map<RevisionTag | undefined, BTree<number, number>> = new Map();
+	const coveredRoots = newChangeAtomIdRangeMap<boolean>();
 
 	if (change.builds !== undefined) {
 		for (const [[revision, id], chunk] of change.builds.entries()) {
-			const lengthTree = getOrCreate(chunkLengths, revision, () => new BTree());
-			lengthTree.set(id, chunk.topLevelLength);
+			coveredRoots.set({ revision, localId: id }, chunk.topLevelLength, true);
 		}
 	}
 
-	for (const root of removedRoots) {
-		if (change.builds !== undefined) {
-			const lengthTree = chunkLengths.get(root.major);
-
-			if (lengthTree !== undefined) {
-				const lengthPair = lengthTree.getPairOrNextLower(root.minor);
-				if (lengthPair !== undefined) {
-					const [firstMinor, length] = lengthPair;
-
-					// if the root minor is within the length of the minor of the retrieved pair
-					// then there's no need to check for the detached node
-					if (root.minor < firstMinor + length) {
-						continue;
-					}
-				}
+	for (const { id, count } of removedRoots) {
+		let offset = 0;
+		while (offset < count) {
+			const start = {
+				revision: id.major,
+				localId: brand<ChangesetLocalId>(id.minor + offset),
+			};
+			const covered = coveredRoots.getFirst(start, count - offset);
+			if (covered.value !== undefined) {
+				// Builds and earlier queries already cover this prefix.
+				offset += covered.length;
+				continue;
 			}
-		}
 
-		const node = getDetachedNode(root);
-		if (node === undefined) {
-			assert(!requireRefreshers, 0x8cd /* detached node should exist */);
-		} else {
-			refreshers.set([root.major, brand(root.minor)], node);
+			const { value: nodes, length } = getDetachedNodes(
+				makeDetachedNodeId(start.revision, start.localId),
+				covered.length,
+			);
+			assert(
+				Number.isSafeInteger(length) && length > 0 && length <= covered.length,
+				"Detached nodes must cover a nonempty prefix of the requested range",
+			);
+			if (nodes === undefined) {
+				assert(!requireRefreshers, 0x8cd /* detached node should exist */);
+			} else {
+				assert(
+					nodes.topLevelLength === length,
+					"Refresher chunk length must match its detached node ID range",
+				);
+				refreshers.set([start.revision, start.localId], nodes);
+			}
+			coveredRoots.set(start, length, true);
+			offset += length;
 		}
 	}
 
