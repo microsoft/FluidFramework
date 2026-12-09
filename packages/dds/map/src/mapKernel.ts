@@ -111,24 +111,30 @@ type PendingLocalOpMetadata = PendingKeySet | PendingKeyDelete | PendingClear;
  * A SharedMap is a map-like distributed data structure.
  */
 export class MapKernel {
+	readonly #serializer: IFluidSerializer;
+	readonly #handle: IFluidHandle;
+	readonly #submitMessage: (op: unknown, localOpMetadata: unknown) => void;
+	readonly #isAttached: () => boolean;
+	readonly #eventEmitter: TypedEventEmitter<ISharedMapEvents>;
+
 	/**
 	 * The number of key/value pairs stored in the map.
 	 */
 	public get size(): number {
-		const iterableItems = [...this.internalIterator()];
+		const iterableItems = [...this.#internalIterator()];
 		return iterableItems.length;
 	}
 
 	/**
 	 * Mapping of op types to message handlers.
 	 */
-	private readonly messageHandlers: ReadonlyMap<string, IMapMessageHandler> = new Map();
+	readonly #messageHandlers: ReadonlyMap<string, IMapMessageHandler>;
 
 	/**
 	 * The data the map is storing, but only including sequenced values (no local pending
 	 * modifications are included).
 	 */
-	private readonly sequencedData = new Map<string, ILocalValue>();
+	readonly #sequencedData = new Map<string, ILocalValue>();
 	/**
 	 * A data structure containing all local pending modifications, which is used in combination
 	 * with the sequencedData to compute optimistic values.
@@ -136,7 +142,7 @@ export class MapKernel {
 	 * Pending sets are aggregated into "lifetimes", which permit correct relative iteration order
 	 * even across remote operations and rollbacks.
 	 */
-	private readonly pendingData: PendingDataEntry[] = [];
+	readonly #pendingData: PendingDataEntry[] = [];
 
 	/**
 	 * Create a new shared map kernel.
@@ -148,13 +154,18 @@ export class MapKernel {
 	 * @param eventEmitter - The object that will emit map events
 	 */
 	public constructor(
-		private readonly serializer: IFluidSerializer,
-		private readonly handle: IFluidHandle,
-		private readonly submitMessage: (op: unknown, localOpMetadata: unknown) => void,
-		private readonly isAttached: () => boolean,
-		private readonly eventEmitter: TypedEventEmitter<ISharedMapEvents>,
+		serializer: IFluidSerializer,
+		handle: IFluidHandle,
+		submitMessage: (op: unknown, localOpMetadata: unknown) => void,
+		isAttached: () => boolean,
+		eventEmitter: TypedEventEmitter<ISharedMapEvents>,
 	) {
-		this.messageHandlers = this.getMessageHandlers();
+		this.#serializer = serializer;
+		this.#handle = handle;
+		this.#submitMessage = submitMessage;
+		this.#isAttached = isAttached;
+		this.#eventEmitter = eventEmitter;
+		this.#messageHandlers = this.#getMessageHandlers();
 	}
 
 	/**
@@ -173,13 +184,13 @@ export class MapKernel {
 	 * For this reason, it's important not to internally snapshot the output of the iterator for any purpose that
 	 * does not immediately (synchronously) consume that output and dispose of it.
 	 */
-	private readonly internalIterator = (): IterableIterator<[string, ILocalValue]> => {
+	readonly #internalIterator = (): IterableIterator<[string, ILocalValue]> => {
 		// We perform iteration in two steps - first by iterating over members of the sequenced data that are not
 		// optimistically deleted or cleared, and then over the pending data lifetimes that have not subsequently
 		// been deleted or cleared.  In total, this give an ordering of members based on when they were initially
 		// added to the map (even if they were later modified), similar to the native Map.
-		const sequencedDataIterator = this.sequencedData.keys();
-		const pendingDataIterator = this.pendingData.values();
+		const sequencedDataIterator = this.#sequencedData.keys();
+		const pendingDataIterator = this.#pendingData.values();
 		const next = (): IteratorResult<[string, ILocalValue]> => {
 			let nextSequencedKey = sequencedDataIterator.next();
 			while (!nextSequencedKey.done) {
@@ -188,12 +199,12 @@ export class MapKernel {
 				// Either it is optimistically deleted and will not be part of the iteration, or it was
 				// re-added later and we'll iterate to it when we get to the pending data.
 				if (
-					!this.pendingData.some(
+					!this.#pendingData.some(
 						(entry) =>
 							entry.type === "clear" || (entry.type === "delete" && entry.key === key),
 					)
 				) {
-					const optimisticValue = this.getOptimisticLocalValue(key);
+					const optimisticValue = this.#getOptimisticLocalValue(key);
 					assert(
 						optimisticValue !== undefined,
 						0xbf1 /* Should never iterate to a key with undefined optimisticValue */,
@@ -208,9 +219,9 @@ export class MapKernel {
 				const nextPendingEntry = nextPending.value;
 				// A lifetime entry may need to be iterated.
 				if (nextPendingEntry.type === "lifetime") {
-					const nextPendingEntryIndex = this.pendingData.indexOf(nextPendingEntry);
+					const nextPendingEntryIndex = this.#pendingData.indexOf(nextPendingEntry);
 					const mostRecentDeleteOrClearIndex = findLastIndex(
-						this.pendingData,
+						this.#pendingData,
 						(entry) =>
 							entry.type === "clear" ||
 							(entry.type === "delete" && entry.key === nextPendingEntry.key),
@@ -224,7 +235,7 @@ export class MapKernel {
 						// This is not a perfect check in the case the map has changed since the iterator was created
 						// (e.g. if a remote client added the same key in the meantime).
 						if (
-							!this.sequencedData.has(nextPendingEntry.key) ||
+							!this.#sequencedData.has(nextPendingEntry.key) ||
 							mostRecentDeleteOrClearIndex !== -1
 						) {
 							return { value: [nextPendingEntry.key, latestPendingValue.value], done: false };
@@ -251,7 +262,7 @@ export class MapKernel {
 	 * @returns The iterator
 	 */
 	public entries(): IterableIterator<[string, unknown]> {
-		const internalIterator = this.internalIterator();
+		const internalIterator = this.#internalIterator();
 		const next = (): IteratorResult<[string, unknown]> => {
 			const nextResult = internalIterator.next();
 			if (nextResult.done) {
@@ -276,7 +287,7 @@ export class MapKernel {
 	 * @returns The iterator
 	 */
 	public keys(): IterableIterator<string> {
-		const internalIterator = this.internalIterator();
+		const internalIterator = this.#internalIterator();
 		const next = (): IteratorResult<string> => {
 			const nextResult = internalIterator.next();
 			if (nextResult.done) {
@@ -299,7 +310,7 @@ export class MapKernel {
 	 * @returns The iterator
 	 */
 	public values(): IterableIterator<unknown> {
-		const internalIterator = this.internalIterator();
+		const internalIterator = this.#internalIterator();
 		const next = (): IteratorResult<unknown> => {
 			const nextResult = internalIterator.next();
 			if (nextResult.done) {
@@ -335,7 +346,7 @@ export class MapKernel {
 		// It would be better to iterate over the data without a temp map.  However, we don't have a valid
 		// map to pass for the third argument here (really, it should probably should be a reference to the
 		// SharedMap and not the MapKernel).
-		const tempMap = new Map(this.internalIterator());
+		const tempMap = new Map(this.#internalIterator());
 		// eslint-disable-next-line unicorn/no-array-for-each
 		tempMap.forEach((localValue, key, m) => {
 			callbackFn(localValue.value, key, m);
@@ -346,14 +357,14 @@ export class MapKernel {
 	 * Compute the optimistic local value for a given key. This combines the sequenced data with
 	 * any pending changes that have not yet been sequenced.
 	 */
-	private readonly getOptimisticLocalValue = (key: string): ILocalValue | undefined => {
+	readonly #getOptimisticLocalValue = (key: string): ILocalValue | undefined => {
 		const latestPendingEntry = findLast(
-			this.pendingData,
+			this.#pendingData,
 			(entry) => entry.type === "clear" || entry.key === key,
 		);
 
 		if (latestPendingEntry === undefined) {
-			return this.sequencedData.get(key);
+			return this.#sequencedData.get(key);
 		} else if (latestPendingEntry.type === "lifetime") {
 			const latestPendingSet =
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -369,7 +380,7 @@ export class MapKernel {
 	 * {@inheritDoc ISharedMap.get}
 	 */
 	public get<T = unknown>(key: string): T | undefined {
-		const localValue = this.getOptimisticLocalValue(key);
+		const localValue = this.#getOptimisticLocalValue(key);
 		return localValue === undefined ? undefined : (localValue.value as T);
 	}
 
@@ -379,7 +390,7 @@ export class MapKernel {
 	 * @returns True if the key exists, false otherwise
 	 */
 	public has(key: string): boolean {
-		return this.getOptimisticLocalValue(key) !== undefined;
+		return this.#getOptimisticLocalValue(key) !== undefined;
 	}
 
 	/**
@@ -392,16 +403,16 @@ export class MapKernel {
 		}
 
 		const localValue: ILocalValue = { value };
-		const previousOptimisticLocalValue = this.getOptimisticLocalValue(key);
+		const previousOptimisticLocalValue = this.#getOptimisticLocalValue(key);
 
 		// If we are not attached, don't submit the op.
-		if (!this.isAttached()) {
-			this.sequencedData.set(key, localValue);
-			this.eventEmitter.emit(
+		if (!this.#isAttached()) {
+			this.#sequencedData.set(key, localValue);
+			this.#eventEmitter.emit(
 				"valueChanged",
 				{ key, previousValue: previousOptimisticLocalValue?.value },
 				true,
-				this.eventEmitter,
+				this.#eventEmitter,
 			);
 			return;
 		}
@@ -411,7 +422,7 @@ export class MapKernel {
 		// 2. The most recent pending entry for the key was a deletion (as this terminates the prior lifetime)
 		// 3. A clear was sent after the last pending entry for the key (which also terminates the prior lifetime)
 		let latestPendingEntry = findLast(
-			this.pendingData,
+			this.#pendingData,
 			(entry) => entry.type === "clear" || entry.key === key,
 		);
 		if (
@@ -420,7 +431,7 @@ export class MapKernel {
 			latestPendingEntry.type === "clear"
 		) {
 			latestPendingEntry = { type: "lifetime", key, keySets: [] };
-			this.pendingData.push(latestPendingEntry);
+			this.#pendingData.push(latestPendingEntry);
 		}
 		const pendingKeySet: PendingKeySet = {
 			type: "set",
@@ -433,12 +444,12 @@ export class MapKernel {
 			type: "set",
 			value: { type: ValueType[ValueType.Plain], value: localValue.value },
 		};
-		this.submitMessage(op, pendingKeySet);
-		this.eventEmitter.emit(
+		this.#submitMessage(op, pendingKeySet);
+		this.#eventEmitter.emit(
 			"valueChanged",
 			{ key, previousValue: previousOptimisticLocalValue?.value },
 			true,
-			this.eventEmitter,
+			this.#eventEmitter,
 		);
 	}
 
@@ -448,17 +459,17 @@ export class MapKernel {
 	 * @returns True if the key existed and was deleted, false if it did not exist
 	 */
 	public delete(key: string): boolean {
-		const previousOptimisticLocalValue = this.getOptimisticLocalValue(key);
+		const previousOptimisticLocalValue = this.#getOptimisticLocalValue(key);
 
-		if (!this.isAttached()) {
-			const successfullyRemoved = this.sequencedData.delete(key);
+		if (!this.#isAttached()) {
+			const successfullyRemoved = this.#sequencedData.delete(key);
 			// Only emit if we actually deleted something.
 			if (previousOptimisticLocalValue !== undefined) {
-				this.eventEmitter.emit(
+				this.#eventEmitter.emit(
 					"valueChanged",
 					{ key, previousValue: previousOptimisticLocalValue.value },
 					true,
-					this.eventEmitter,
+					this.#eventEmitter,
 				);
 			}
 			return successfullyRemoved;
@@ -468,22 +479,22 @@ export class MapKernel {
 			type: "delete",
 			key,
 		};
-		this.pendingData.push(pendingKeyDelete);
+		this.#pendingData.push(pendingKeyDelete);
 
 		const op: IMapDeleteOperation = {
 			key,
 			type: "delete",
 		};
-		this.submitMessage(op, pendingKeyDelete);
+		this.#submitMessage(op, pendingKeyDelete);
 		// Only emit if we locally believe we deleted something.  Otherwise we still send the op
 		// (permitting speculative deletion even if we don't see anything locally) but don't emit
 		// a valueChanged since we in fact did not locally observe a value change.
 		if (previousOptimisticLocalValue !== undefined) {
-			this.eventEmitter.emit(
+			this.#eventEmitter.emit(
 				"valueChanged",
 				{ key, previousValue: previousOptimisticLocalValue.value },
 				true,
-				this.eventEmitter,
+				this.#eventEmitter,
 			);
 		}
 
@@ -494,22 +505,22 @@ export class MapKernel {
 	 * Clear all data from the map.
 	 */
 	public clear(): void {
-		if (!this.isAttached()) {
+		if (!this.#isAttached()) {
 			// Collect keys to delete before clearing
 			// eslint-disable-next-line @typescript-eslint/no-shadow
 			const keysToDelete: { key: string; previousValue: unknown }[] = [];
-			for (const [key, value] of this.sequencedData) {
+			for (const [key, value] of this.#sequencedData) {
 				keysToDelete.push({ key, previousValue: value.value });
 			}
-			this.sequencedData.clear();
-			this.eventEmitter.emit("clear", true, this.eventEmitter);
+			this.#sequencedData.clear();
+			this.#eventEmitter.emit("clear", true, this.#eventEmitter);
 			// Emit delete-like valueChanged events for keys that were removed
 			for (const { key, previousValue } of keysToDelete) {
-				this.eventEmitter.emit(
+				this.#eventEmitter.emit(
 					"valueChanged",
 					{ key, previousValue },
 					true,
-					this.eventEmitter,
+					this.#eventEmitter,
 				);
 			}
 			return;
@@ -517,23 +528,28 @@ export class MapKernel {
 
 		// Collect keys that will be deleted (those without pending ops that supersede the clear)
 		const keysToDelete: { key: string; previousValue: unknown }[] = [];
-		for (const [key, value] of this.internalIterator()) {
+		for (const [key, value] of this.#internalIterator()) {
 			keysToDelete.push({ key, previousValue: value.value });
 		}
 
 		const pendingClear: PendingClear = {
 			type: "clear",
 		};
-		this.pendingData.push(pendingClear);
+		this.#pendingData.push(pendingClear);
 
 		const op: IMapClearOperation = {
 			type: "clear",
 		};
-		this.submitMessage(op, pendingClear);
-		this.eventEmitter.emit("clear", true, this.eventEmitter);
+		this.#submitMessage(op, pendingClear);
+		this.#eventEmitter.emit("clear", true, this.#eventEmitter);
 		// Emit delete-like valueChanged events for keys that were removed
 		for (const { key, previousValue } of keysToDelete) {
-			this.eventEmitter.emit("valueChanged", { key, previousValue }, true, this.eventEmitter);
+			this.#eventEmitter.emit(
+				"valueChanged",
+				{ key, previousValue },
+				true,
+				this.#eventEmitter,
+			);
 		}
 	}
 
@@ -544,8 +560,8 @@ export class MapKernel {
 	 */
 	public getSerializedStorage(serializer: IFluidSerializer): IMapDataObjectSerialized {
 		const serializedMapData: IMapDataObjectSerialized = {};
-		for (const [key, localValue] of this.sequencedData.entries()) {
-			serializedMapData[key] = serializeValue(localValue.value, serializer, this.handle);
+		for (const [key, localValue] of this.#sequencedData.entries()) {
+			serializedMapData[key] = serializeValue(localValue.value, serializer, this.#handle);
 		}
 		return serializedMapData;
 	}
@@ -556,10 +572,10 @@ export class MapKernel {
 	 */
 	public populateFromSerializable(json: IMapDataObjectSerializable): void {
 		for (const [key, serializable] of Object.entries(
-			this.serializer.decode(json) as IMapDataObjectSerializable,
+			this.#serializer.decode(json) as IMapDataObjectSerializable,
 		)) {
-			migrateIfSharedSerializable(serializable, this.serializer, this.handle);
-			this.sequencedData.set(key, { value: serializable.value });
+			migrateIfSharedSerializable(serializable, this.#serializer, this.#handle);
+			this.#sequencedData.set(key, { value: serializable.value });
 		}
 	}
 
@@ -572,7 +588,7 @@ export class MapKernel {
 	 * @returns True if the operation was submitted, false otherwise.
 	 */
 	public tryResubmitMessage(op: IMapOperation, localOpMetadata: unknown): boolean {
-		const handler = this.messageHandlers.get(op.type);
+		const handler = this.#messageHandlers.get(op.type);
 		if (handler === undefined) {
 			return false;
 		}
@@ -591,7 +607,7 @@ export class MapKernel {
 				break;
 			}
 			case "set": {
-				migrateIfSharedSerializable(op.value, this.serializer, this.handle);
+				migrateIfSharedSerializable(op.value, this.#serializer, this.#handle);
 				this.set(op.key, op.value.value);
 				break;
 			}
@@ -621,7 +637,7 @@ export class MapKernel {
 		local: boolean,
 		localOpMetadata: unknown,
 	): boolean {
-		const handler = this.messageHandlers.get(op.type);
+		const handler = this.#messageHandlers.get(op.type);
 		if (handler === undefined) {
 			return false;
 		}
@@ -639,7 +655,7 @@ export class MapKernel {
 		const typedLocalOpMetadata = localOpMetadata as PendingLocalOpMetadata;
 		if (mapOp.type === "clear") {
 			// A pending clear will be last in the list, since it terminates all prior lifetimes.
-			const pendingClear = this.pendingData.pop();
+			const pendingClear = this.#pendingData.pop();
 			assert(
 				// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- using ?. could change behavior
 				pendingClear !== undefined &&
@@ -647,22 +663,22 @@ export class MapKernel {
 					pendingClear === typedLocalOpMetadata,
 				0xbf2 /* Unexpected clear rollback */,
 			);
-			for (const [key] of this.internalIterator()) {
-				this.eventEmitter.emit(
+			for (const [key] of this.#internalIterator()) {
+				this.#eventEmitter.emit(
 					"valueChanged",
 					{ key, previousValue: undefined },
 					true,
-					this.eventEmitter,
+					this.#eventEmitter,
 				);
 			}
 		} else {
 			// A pending set/delete may not be last in the list, as the lifetimes' order is based on when
 			// they were created, not when they were last modified.
 			const pendingEntryIndex = findLastIndex(
-				this.pendingData,
+				this.#pendingData,
 				(entry) => entry.type !== "clear" && entry.key === mapOp.key,
 			);
-			const pendingEntry = this.pendingData[pendingEntryIndex];
+			const pendingEntry = this.#pendingData[pendingEntryIndex];
 			assert(
 				pendingEntry !== undefined &&
 					(pendingEntry.type === "delete" || pendingEntry.type === "lifetime"),
@@ -670,14 +686,14 @@ export class MapKernel {
 			);
 			if (pendingEntry.type === "delete") {
 				assert(pendingEntry === typedLocalOpMetadata, 0xbf4 /* Unexpected delete rollback */);
-				this.pendingData.splice(pendingEntryIndex, 1);
+				this.#pendingData.splice(pendingEntryIndex, 1);
 				// Only emit if rolling back the delete actually results in a value becoming visible.
-				if (this.getOptimisticLocalValue(mapOp.key) !== undefined) {
-					this.eventEmitter.emit(
+				if (this.#getOptimisticLocalValue(mapOp.key) !== undefined) {
+					this.#eventEmitter.emit(
 						"valueChanged",
 						{ key: mapOp.key, previousValue: undefined },
 						true,
-						this.eventEmitter,
+						this.#eventEmitter,
 					);
 				}
 			} else if (pendingEntry.type === "lifetime") {
@@ -687,13 +703,13 @@ export class MapKernel {
 					0xbf5 /* Unexpected set rollback */,
 				);
 				if (pendingEntry.keySets.length === 0) {
-					this.pendingData.splice(pendingEntryIndex, 1);
+					this.#pendingData.splice(pendingEntryIndex, 1);
 				}
-				this.eventEmitter.emit(
+				this.#eventEmitter.emit(
 					"valueChanged",
 					{ key: mapOp.key, previousValue: pendingKeySet.value.value },
 					true,
-					this.eventEmitter,
+					this.#eventEmitter,
 				);
 			}
 		}
@@ -703,7 +719,7 @@ export class MapKernel {
 	 * Get the message handlers for the map.
 	 * @returns A map of string op names to IMapMessageHandlers for those ops
 	 */
-	private getMessageHandlers(): Map<string, IMapMessageHandler> {
+	#getMessageHandlers(): Map<string, IMapMessageHandler> {
 		const messageHandlers = new Map<string, IMapMessageHandler>();
 		messageHandlers.set("clear", {
 			process: (
@@ -712,8 +728,8 @@ export class MapKernel {
 				localOpMetadata: PendingLocalOpMetadata | undefined,
 			) => {
 				if (local) {
-					this.sequencedData.clear();
-					const pendingClear = this.pendingData.shift();
+					this.#sequencedData.clear();
+					const pendingClear = this.#pendingData.shift();
 					assert(
 						// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- using ?. could change behavior
 						pendingClear !== undefined &&
@@ -723,9 +739,9 @@ export class MapKernel {
 					);
 				} else {
 					const keysToDelete: { key: string; previousValue: unknown }[] = [];
-					for (const [key, value] of this.sequencedData) {
+					for (const [key, value] of this.#sequencedData) {
 						// Check if this key has pending local operations that supersede the remote op
-						const hasPendingOps = this.pendingData.some(
+						const hasPendingOps = this.#pendingData.some(
 							(entry) =>
 								(entry.type === "delete" && entry.key === key) ||
 								(entry.type === "lifetime" && entry.key === key),
@@ -735,27 +751,27 @@ export class MapKernel {
 							keysToDelete.push({ key, previousValue: value.value });
 						}
 					}
-					this.sequencedData.clear();
+					this.#sequencedData.clear();
 
 					// Only emit for remote ops, we would have already emitted for local ops. Only emit if there
 					// is no optimistically-applied local pending clear that would supersede this remote clear.
-					if (!this.pendingData.some((entry) => entry.type === "clear")) {
-						this.eventEmitter.emit("clear", local, this.eventEmitter);
+					if (!this.#pendingData.some((entry) => entry.type === "clear")) {
+						this.#eventEmitter.emit("clear", local, this.#eventEmitter);
 
 						// Emit delete-like valueChanged events for keys that were removed
 						for (const { key, previousValue } of keysToDelete) {
-							this.eventEmitter.emit(
+							this.#eventEmitter.emit(
 								"valueChanged",
 								{ key, previousValue },
 								local,
-								this.eventEmitter,
+								this.#eventEmitter,
 							);
 						}
 					}
 				}
 			},
 			resubmit: (op: IMapClearOperation, localOpMetadata: PendingLocalOpMetadata) => {
-				this.submitMessage(op, localOpMetadata);
+				this.#submitMessage(op, localOpMetadata);
 			},
 		});
 		messageHandlers.set("delete", {
@@ -767,10 +783,10 @@ export class MapKernel {
 				const { key } = op;
 
 				if (local) {
-					const pendingEntryIndex = this.pendingData.findIndex(
+					const pendingEntryIndex = this.#pendingData.findIndex(
 						(entry) => entry.type !== "clear" && entry.key === key,
 					);
-					const pendingEntry = this.pendingData[pendingEntryIndex];
+					const pendingEntry = this.#pendingData[pendingEntryIndex];
 					assert(
 						// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- using ?. could change behavior
 						pendingEntry !== undefined &&
@@ -778,25 +794,27 @@ export class MapKernel {
 							pendingEntry === localOpMetadata,
 						0xbf7 /* Got a local delete message we weren't expecting */,
 					);
-					this.pendingData.splice(pendingEntryIndex, 1);
+					this.#pendingData.splice(pendingEntryIndex, 1);
 
-					this.sequencedData.delete(key);
+					this.#sequencedData.delete(key);
 				} else {
-					const previousValue: unknown = this.sequencedData.get(key)?.value;
-					this.sequencedData.delete(key);
+					const previousValue: unknown = this.#sequencedData.get(key)?.value;
+					this.#sequencedData.delete(key);
 					// Suppress the event if local changes would cause the incoming change to be invisible optimistically.
-					if (!this.pendingData.some((entry) => entry.type === "clear" || entry.key === key)) {
-						this.eventEmitter.emit(
+					if (
+						!this.#pendingData.some((entry) => entry.type === "clear" || entry.key === key)
+					) {
+						this.#eventEmitter.emit(
 							"valueChanged",
 							{ key, previousValue },
 							local,
-							this.eventEmitter,
+							this.#eventEmitter,
 						);
 					}
 				}
 			},
 			resubmit: (op: IMapDeleteOperation, localOpMetadata: PendingLocalOpMetadata) => {
-				this.submitMessage(op, localOpMetadata);
+				this.#submitMessage(op, localOpMetadata);
 			},
 		});
 		messageHandlers.set("set", {
@@ -808,10 +826,10 @@ export class MapKernel {
 				const { key, value } = op;
 
 				if (local) {
-					const pendingEntryIndex = this.pendingData.findIndex(
+					const pendingEntryIndex = this.#pendingData.findIndex(
 						(entry) => entry.type !== "clear" && entry.key === key,
 					);
-					const pendingEntry = this.pendingData[pendingEntryIndex];
+					const pendingEntry = this.#pendingData[pendingEntryIndex];
 					assert(
 						// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- using ?. could change behavior
 						pendingEntry !== undefined && pendingEntry.type === "lifetime",
@@ -823,29 +841,31 @@ export class MapKernel {
 						0xbf9 /* Got a local set message we weren't expecting */,
 					);
 					if (pendingEntry.keySets.length === 0) {
-						this.pendingData.splice(pendingEntryIndex, 1);
+						this.#pendingData.splice(pendingEntryIndex, 1);
 					}
 
-					this.sequencedData.set(key, pendingKeySet.value);
+					this.#sequencedData.set(key, pendingKeySet.value);
 				} else {
-					migrateIfSharedSerializable(value, this.serializer, this.handle);
+					migrateIfSharedSerializable(value, this.#serializer, this.#handle);
 					const localValue: ILocalValue = { value: value.value };
-					const previousValue: unknown = this.sequencedData.get(key)?.value;
-					this.sequencedData.set(key, localValue);
+					const previousValue: unknown = this.#sequencedData.get(key)?.value;
+					this.#sequencedData.set(key, localValue);
 
 					// Suppress the event if local changes would cause the incoming change to be invisible optimistically.
-					if (!this.pendingData.some((entry) => entry.type === "clear" || entry.key === key)) {
-						this.eventEmitter.emit(
+					if (
+						!this.#pendingData.some((entry) => entry.type === "clear" || entry.key === key)
+					) {
+						this.#eventEmitter.emit(
 							"valueChanged",
 							{ key, previousValue },
 							local,
-							this.eventEmitter,
+							this.#eventEmitter,
 						);
 					}
 				}
 			},
 			resubmit: (op: IMapSetOperation, localOpMetadata: PendingLocalOpMetadata) => {
-				this.submitMessage(op, localOpMetadata);
+				this.#submitMessage(op, localOpMetadata);
 			},
 		});
 

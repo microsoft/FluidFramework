@@ -102,7 +102,7 @@ export class SharedCounter
 		};
 		const messageId = this.nextPendingMessageId++;
 
-		this.incrementCore(incrementAmount);
+		this.#incrementCore(incrementAmount);
 		// We don't need to send the op if we are not attached yet.
 		if (this.isAttached()) {
 			this.pendingOps.push({ ...op, messageId });
@@ -110,7 +110,7 @@ export class SharedCounter
 		}
 	}
 
-	private incrementCore(incrementAmount: number): void {
+	#incrementCore(incrementAmount: number): void {
 		this._value += incrementAmount;
 		this.emit("incremented", incrementAmount, this._value);
 	}
@@ -175,7 +175,7 @@ export class SharedCounter
 			} else {
 				switch (op.type) {
 					case "increment": {
-						this.incrementCore(op.incrementAmount);
+						this.#incrementCore(op.incrementAmount);
 						break;
 					}
 
@@ -221,7 +221,7 @@ export class SharedCounter
 		);
 		// To rollback the optimistic increment we can increment by the opposite amount.
 		// This will also emit another incremented event with the opposite amount.
-		this.incrementCore(-content.incrementAmount);
+		this.#incrementCore(-content.incrementAmount);
 	}
 }
 

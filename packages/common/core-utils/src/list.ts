@@ -178,7 +178,7 @@ export class DoublyLinkedList<T>
 	 * @returns The range of newly inserted nodes.
 	 */
 	public insertAfter(preceding: ListNode<T>, ...items: T[]): ListNodeRange<T> {
-		if (!this._includes(preceding)) {
+		if (!this.#_includes(preceding)) {
 			throw new Error("preceding not in list");
 		}
 		this._len += items.length;
@@ -259,15 +259,15 @@ export class DoublyLinkedList<T>
 	 * @returns True if the node is in the list.
 	 */
 	public includes(node: ListNode<T> | undefined): node is ListNode<T> {
-		return this._includes(node);
+		return this.#_includes(node);
 	}
 
-	private _includes(node: ListNode<T> | undefined): node is DataNode<T> {
+	#_includes(node: ListNode<T> | undefined): node is DataNode<T> {
 		return node instanceof DataNode && node.headNode === this.headNode;
 	}
 
 	private _remove(node: ListNode<T> | undefined): DataNode<T> | undefined {
-		if (this._includes(node)) {
+		if (this.#_includes(node)) {
 			node._prev._next = node._next;
 			node._next._prev = node._prev;
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
