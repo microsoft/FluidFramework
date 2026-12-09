@@ -146,6 +146,11 @@ export function visitDelta(
 	// Destroying the nodes also invalidates retained node references, which can help avoid document
 	// corruption as invalidated nodes will reject edits locally before any ops are submitted.
 	for (const root of cyclicRoots) {
+		// TODO: Before enabling grouped detached fields, isolate cyclic roots or track their locations
+		// through deferred destruction, keeping index compaction synchronized with the forest.
+		// Current singleton fields make recording only the field ID and removing its index entry early safe.
+		// In a grouped field [42, 43], a self-cycle on 43 would instead destroy 42 at [0, 1).
+		// Add grouped self-cycle coverage when enabling grouping.
 		visitor.destroy(detachedFieldIndex.toFieldKey(root), { start: 0, end: 1 });
 	}
 }
@@ -201,6 +206,10 @@ function firstRootChangeOffset(
 	id: Delta.DetachedNodeId,
 	count: number,
 ): number {
+	// Avoid quadratic scans while callers still process ranges one node at a time.
+	if (count === 1) {
+		return roots.get(id.major)?.has(id.minor) === true ? 0 : 1;
+	}
 	let offset = count;
 	for (const minor of roots.get(id.major)?.keys() ?? []) {
 		if (minor >= id.minor) {
@@ -216,6 +225,14 @@ function renameRootChanges(
 	newId: Delta.DetachedNodeId,
 	count: number,
 ): void {
+	// Avoid quadratic copying while callers still rename ranges one node at a time.
+	if (count === 1) {
+		const fields = takeRootChanges(roots, oldId);
+		if (fields !== undefined) {
+			setInNestedMap(roots, newId.major, newId.minor, fields);
+		}
+		return;
+	}
 	const changes = [...(roots.get(oldId.major) ?? [])].filter(
 		([minor]) => minor >= oldId.minor && minor < oldId.minor + count,
 	);
@@ -248,6 +265,10 @@ function fixedPointVisitOfRoots(
 				config.currentRoot = id;
 				const { root, index } = config.detachedFieldIndex.getLocation(id);
 				const field = config.detachedFieldIndex.toFieldKey(root);
+				// TODO: Before enabling grouped detached fields, isolate edited roots before descending.
+				// Otherwise, nested attaches or replacements can consume a sibling from this entered source field,
+				// violating the visitor contract. Current production fields are singleton, so this cannot occur.
+				// Add grouped-input coverage for both attach and replacement when enabling grouping.
 				visitor.enterField(field);
 				// Note: each visit may lead to `roots` being populated with new entries or having some entries removed.
 				visitNode(index, modifications, visitor, config);
