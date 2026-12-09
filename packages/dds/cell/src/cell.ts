@@ -85,9 +85,9 @@ export class SharedCell<T = any>
 	 * This keeps track of the messageId of messages that have been ack'd. It is updated every time
 	 * we a message is ack'd with it's messageId.
 	 */
-	private messageIdObserved: number = -1;
+	#messageIdObserved: number = -1;
 
-	private readonly pendingMessageIds: number[] = [];
+	readonly #pendingMessageIds: number[] = [];
 
 	private attribution: AttributionKey | undefined;
 
@@ -113,8 +113,8 @@ export class SharedCell<T = any>
 
 	public set(value: Serializable<T>): void {
 		// Set the value locally.
-		const previousValue = this.setCore(value);
-		this.setAttribution();
+		const previousValue = this.#setCore(value);
+		this.#setAttribution();
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -129,13 +129,13 @@ export class SharedCell<T = any>
 			type: "setCell",
 			value: operationValue,
 		};
-		this.submitCellMessage(op, previousValue);
+		this.#submitCellMessage(op, previousValue);
 	}
 
 	public delete(): void {
 		// Delete the value locally.
 		const previousValue = this.deleteCore();
-		this.setAttribution();
+		this.#setAttribution();
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -145,7 +145,7 @@ export class SharedCell<T = any>
 		const op: IDeleteCellOperation = {
 			type: "deleteCell",
 		};
-		this.submitCellMessage(op, previousValue);
+		this.#submitCellMessage(op, previousValue);
 	}
 
 	public empty(): boolean {
@@ -160,7 +160,7 @@ export class SharedCell<T = any>
 	 * Set the Op-based attribution through the SequencedDocumentMessage,
 	 * or set the local/detached attribution.
 	 */
-	private setAttribution(messageEnvelope?: ISequencedMessageEnvelope): void {
+	#setAttribution(messageEnvelope?: ISequencedMessageEnvelope): void {
 		if (this.options?.attribution?.track ?? false) {
 			this.attribution = messageEnvelope
 				? { type: "op", seq: messageEnvelope.sequenceNumber }
@@ -210,10 +210,10 @@ export class SharedCell<T = any>
 	 *
 	 * @param content - ICellOperation content
 	 */
-	private applyInnerOp(content: ICellOperation): Serializable<T> | undefined {
+	#applyInnerOp(content: ICellOperation): Serializable<T> | undefined {
 		switch (content.type) {
 			case "setCell": {
-				return this.setCore(content.value.value as Serializable<T>);
+				return this.#setCore(content.value.value as Serializable<T>);
 			}
 
 			case "deleteCell": {
@@ -239,7 +239,7 @@ export class SharedCell<T = any>
 		local: boolean,
 	): void {
 		const cellOpMetadata = messageContent.localOpMetadata as ICellLocalOpMetadata;
-		if (this.messageId !== this.messageIdObserved) {
+		if (this.messageId !== this.#messageIdObserved) {
 			// We are waiting for an ACK on our change to this cell - we will ignore all messages until we get it.
 			if (local) {
 				const messageIdReceived = cellOpMetadata.pendingMessageId;
@@ -249,15 +249,15 @@ export class SharedCell<T = any>
 				);
 				assert(
 					// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- TODO: ADO#58518 Code owners should verify if this code change is safe and make it if so or update this comment otherwise
-					this.pendingMessageIds !== undefined &&
-						this.pendingMessageIds[0] === cellOpMetadata.pendingMessageId,
+					this.#pendingMessageIds !== undefined &&
+						this.#pendingMessageIds[0] === cellOpMetadata.pendingMessageId,
 					0x471 /* Unexpected pending message received */,
 				);
-				this.pendingMessageIds.shift();
+				this.#pendingMessageIds.shift();
 				// We got an ACK. Update messageIdObserved.
-				this.messageIdObserved = cellOpMetadata.pendingMessageId;
+				this.#messageIdObserved = cellOpMetadata.pendingMessageId;
 				// update the attributor
-				this.setAttribution(messageEnvelope);
+				this.#setAttribution(messageEnvelope);
 			}
 			return;
 		}
@@ -266,12 +266,12 @@ export class SharedCell<T = any>
 		if (messageEnvelope.type === MessageType.Operation && !local) {
 			const op = messageContent.contents as ICellOperation;
 			// update the attributor
-			this.setAttribution(messageEnvelope);
-			this.applyInnerOp(op);
+			this.#setAttribution(messageEnvelope);
+			this.#applyInnerOp(op);
 		}
 	}
 
-	private setCore(value: Serializable<T>): Serializable<T> | undefined {
+	#setCore(value: Serializable<T>): Serializable<T> | undefined {
 		const previousLocalValue = this.get();
 		this.data = value;
 		this.emit("valueChanged", value);
@@ -285,12 +285,12 @@ export class SharedCell<T = any>
 		return previousLocalValue;
 	}
 
-	private createLocalOpMetadata(
+	#createLocalOpMetadata(
 		op: ICellOperation,
 		previousValue?: Serializable<T>,
 	): ICellLocalOpMetadata {
 		const pendingMessageId = ++this.messageId;
-		this.pendingMessageIds.push(pendingMessageId);
+		this.#pendingMessageIds.push(pendingMessageId);
 		const localMetadata: ICellLocalOpMetadata = {
 			pendingMessageId,
 			previousValue,
@@ -330,10 +330,10 @@ export class SharedCell<T = any>
 			if (cellOpMetadata.previousValue === undefined) {
 				this.deleteCore();
 			} else {
-				this.setCore(cellOpMetadata.previousValue as Serializable<T>);
+				this.#setCore(cellOpMetadata.previousValue as Serializable<T>);
 			}
 
-			const lastPendingMessageId = this.pendingMessageIds.pop();
+			const lastPendingMessageId = this.#pendingMessageIds.pop();
 			if (lastPendingMessageId !== cellOpMetadata.pendingMessageId) {
 				throw new Error("Rollback op does not match last pending");
 			}
@@ -348,8 +348,8 @@ export class SharedCell<T = any>
 	 * @param op - The cell message.
 	 * @param previousValue - The value of the cell before this op.
 	 */
-	private submitCellMessage(op: ICellOperation, previousValue?: Serializable<T>): void {
-		const localMetadata = this.createLocalOpMetadata(op, previousValue);
+	#submitCellMessage(op: ICellOperation, previousValue?: Serializable<T>): void {
+		const localMetadata = this.#createLocalOpMetadata(op, previousValue);
 		this.submitLocalMessage(op, localMetadata);
 	}
 }
