@@ -235,6 +235,8 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	public *ranges(): Iterable<DetachedFieldIndexRecord> {
 		for (const records of this.fieldToRanges.values()) {
 			for (const { id, latestRelevantRevision, ...range } of records) {
+				// Copy the record and its ID to avoid exposing index-owned objects.
+				// The conditional only omits the optional revision property when undefined.
 				const record = { ...range, id: { ...id } };
 				yield latestRelevantRevision === undefined
 					? record
@@ -442,34 +444,23 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			assert(fragment.value !== undefined, "Detached node ID does not exist in the index");
 			roots.add(fragment.value.root);
 		}
+		const range = { id, count };
 		for (const root of roots) {
 			const records = this.fieldToRanges.get(root);
 			assert(records !== undefined, "Unknown detached field");
 			const updated: DetachedFieldIndexRecord[] = [];
 			for (const record of records) {
-				const start = Math.max(id.minor, record.id.minor);
-				const end = Math.min(id.minor + count, record.id.minor + record.count);
-				if (record.id.major !== id.major || start >= end) {
+				const parts = splitRecordByIdRange(record, range);
+				if (parts === undefined) {
 					updated.push(record);
 					continue;
 				}
-				if (record.id.minor < start) {
-					updated.push({ ...record, count: start - record.id.minor });
+				if (parts.before !== undefined) {
+					updated.push(parts.before);
 				}
-				updated.push({
-					...record,
-					id: offsetDetachId(record.id, start - record.id.minor),
-					count: end - start,
-					index: record.index + start - record.id.minor,
-					latestRelevantRevision: revision,
-				});
-				if (end < record.id.minor + record.count) {
-					updated.push({
-						...record,
-						id: offsetDetachId(record.id, end - record.id.minor),
-						count: record.id.minor + record.count - end,
-						index: record.index + end - record.id.minor,
-					});
+				updated.push({ ...parts.overlap, latestRelevantRevision: revision });
+				if (parts.after !== undefined) {
+					updated.push(parts.after);
 				}
 			}
 			this.#replaceField(root, updated);
@@ -606,6 +597,49 @@ export function* expandDetachedFieldRanges(
 				: { ...entry, latestRelevantRevision };
 		}
 	}
+}
+
+interface SplitDetachedFieldRecord {
+	readonly before?: DetachedFieldIndexRecord;
+	readonly overlap: DetachedFieldIndexRecord;
+	readonly after?: DetachedFieldIndexRecord;
+}
+
+/**
+ * Splits a record around its overlap with a detached node ID range without changing the input.
+ * @returns The nonempty pieces, or undefined if the ID ranges do not overlap.
+ * Empty before and after pieces are undefined.
+ * Each piece preserves its nodes' IDs, forest locations, and retention revision.
+ */
+function splitRecordByIdRange(
+	record: DetachedFieldIndexRecord,
+	range: DetachedNodeRange,
+): SplitDetachedFieldRecord | undefined {
+	const recordEnd = record.id.minor + record.count;
+	const start = Math.max(range.id.minor, record.id.minor);
+	const end = Math.min(range.id.minor + range.count, recordEnd);
+	if (record.id.major !== range.id.major || start >= end) {
+		return undefined;
+	}
+	return {
+		before:
+			record.id.minor < start ? { ...record, count: start - record.id.minor } : undefined,
+		overlap: {
+			...record,
+			id: offsetDetachId(record.id, start - record.id.minor),
+			count: end - start,
+			index: record.index + start - record.id.minor,
+		},
+		after:
+			end < recordEnd
+				? {
+						...record,
+						id: offsetDetachId(record.id, end - record.id.minor),
+						count: recordEnd - end,
+						index: record.index + end - record.id.minor,
+					}
+				: undefined,
+	};
 }
 
 /**
