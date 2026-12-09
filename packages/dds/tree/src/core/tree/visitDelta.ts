@@ -37,8 +37,8 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  *
  * The core idea is that before content can be attached, it must first exist and be in a detached field.
  *
- * While the detach pass ensures that nodes to be attached are in a detached state, it does not guarantee that they
- * reside in the correct detached field. That is the responsibility of the root transfers phase.
+ * While the detach pass makes moved content available in detached fields, it does not necessarily assign
+ * the detached node IDs used by subsequent attaches. The root transfers phase applies these renames.
  *
  * The attach phase carries out attaches.
  * Replacements whose incoming roots are available and have no pending nested changes can run in the detach pass.
@@ -47,8 +47,21 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * Although more incoming roots are available in the attach pass, deferring replacements to that pass would also defer their detaches.
  * Their outgoing roots may be needed by root transfers or by attaches visited before the replacement.
  * Replacement cycles (such as swapping two nodes) cannot all wait for their incoming roots to become available.
- * Keeping all detaches in the first pass avoids dependency analysis and backtracking.
+ * Keeping detaches specified by delta marks in the first pass avoids dependency analysis and backtracking.
  * Fields with completed replacements and no remaining attaches or nested edits are not revisited in the attach pass.
+ *
+ * Both passes also visit pending changes beneath nodes that remain detached.
+ * Before descending into such a node, {@link fixedPointVisitOfRoots} isolates it in its own detached field
+ * if it shares its field with other nodes and its nested field map contains changes.
+ * This storage relocation preserves the detached node ID and prevents nested attaches or replacements
+ * from consuming a sibling in an entered ancestor's field, including through pending edits on other nodes.
+ * These isolation detaches can occur in either pass, even when grouped field creation is disabled.
+ * Single-node detached fields and nested field maps without changes do not require isolation.
+ *
+ * Operations consume contiguous spans within a detached field, subject to pending-edit and rename dependencies.
+ * Attaches stop before a node with pending nested changes, attach that node individually,
+ * and visit its changes before continuing with subsequent nodes.
+ * Operations that create detached fields use singleton destinations unless `allowGroupedDetaches` permits multiple nodes.
  *
  * After the attach phase, roots destruction is carried out.
  * This needs to happen last to allow modifications to detached roots to be applied before they are destroyed.
@@ -191,6 +204,7 @@ export function destroyDetachedRange(
  * Entries are removed as their changes are visited.
  * Visiting one root can add pending changes for other roots, so traversal continues until none remain.
  * Entries are keyed by detached node ID because forest locations can change before a visit.
+ * Visit order follows the pending maps and rename processing, not a global detached node ID order.
  */
 type RootChanges = NestedMap<Major, Minor, Delta.FieldMap>;
 
