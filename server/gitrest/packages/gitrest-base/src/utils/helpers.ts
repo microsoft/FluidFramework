@@ -233,7 +233,9 @@ export async function retrieveLatestFullSummaryFromStorage(
  *
  * A valid component must be a single path segment: it cannot be empty, "." or "..",
  * cannot contain a path separator, and cannot be an absolute path. This prevents path
- * traversal when the components are joined into a filesystem path.
+ * traversal when the components are joined into a filesystem path. Glob metacharacters
+ * (`*`, `?`, `[`, `]`) are also rejected as defense in depth for storage backends that
+ * look up keys by pattern.
  *
  * Note: the previous check relied on `path.parse(x).dir !== ""`, but Node returns an
  * empty `dir` for a bare "..", so a lone ".." bypassed validation.
@@ -244,6 +246,7 @@ export function isInvalidRepoPathComponent(value: string): boolean {
 		value === ".." ||
 		value.includes("/") ||
 		value.includes("\\") ||
+		/[*?[\]]/.test(value) ||
 		path.posix.isAbsolute(value) ||
 		path.win32.isAbsolute(value)
 	);

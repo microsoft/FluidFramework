@@ -242,6 +242,16 @@ describe("helpers", () => {
 		it("rejects an empty tenantId", () => {
 			assert.throws(() => getRepoPath(""), /Invalid repo name \(tenantId\)/);
 		});
+		it("rejects pattern characters in components", () => {
+			for (const value of ["a*", "a*b", "a?", "[a]", "a]"]) {
+				assert.throws(
+					() => getRepoPath("tenant", value),
+					/Invalid repo name \(documentId\)/,
+				);
+				assert.throws(() => getRepoPath(value, "doc"), /Invalid repo name \(tenantId\)/);
+				assert.throws(() => getRepoPath("tenant", "doc", value), /Invalid repo owner/);
+			}
+		});
 	});
 
 	describe("authorized repository root", () => {
