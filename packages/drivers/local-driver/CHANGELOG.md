@@ -1,5 +1,15 @@
 # @fluidframework/local-driver
 
+## 3.16.0
+
+### Minor Changes
+
+#### Release local-service resources when initialization fails ([#28724](https://github.com/microsoft/FluidFramework/pull/28724)) [8c5a09810a0](https://github.com/microsoft/FluidFramework/commit/8c5a09810a0eb223669e13b95bdb515d4e8bb512)
+
+The alpha local service client returned by [`EphemeralService.newClient`](https://fluidframework.com/docs/api/local-driver/ephemeralservice-interface#newclient-methodsignature) now disposes a runtime whose root initialization fails and closes and disposes a created or loaded container if resolving its application entry point fails.
+The error is still propagated to the caller.
+This prevents failed initialization from leaving untracked runtimes, containers, and their timers alive.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -103,6 +113,7 @@ The Driver layer uses this property to publish the requirements that the Loader 
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -133,6 +144,7 @@ FluidFramework Client SDK is now built using TypeScript 6. Consumers should buil
 #### Rename minVersionForCollab to oldestSupportedClient ([#27806](https://github.com/microsoft/FluidFramework/pull/27806)) [86b912170c](https://github.com/microsoft/FluidFramework/commit/86b912170c0e12ebeb481c5201f923c72bf94498)
 
 The cross-client compatibility parameter has new names:
+
 - The
   [`MinimumVersionForCollab`](https://fluidframework.com/docs/api/runtime-definitions/minimumversionforcollab-typealias)
   type is now
@@ -209,6 +221,7 @@ const container = await client.createAttachedContainer(dataStoreKind);
 This introduces an experimental (`@alpha`), service-agnostic API for working with Fluid containers whose root is an arbitrary data store, along with an in-memory implementation for testing.
 
 The new surface is made up of:
+
 - `ServiceClient` (`@fluidframework/driver-definitions`): the entry point for creating and loading containers. Along with it come the supporting container types (`FluidContainer`, `FluidContainerWithService`, `FluidContainerAttached`), the data store model (`DataStoreKind`, `DataStoreKey`, `DataStoreRegistry`, `DataStoreCreator`), and the generic registry primitives (`Registry`, `RegistryKey`, `lookupInRegistry`, `createBasicRegistryKey`).
 - `defineDataStore` and `sharedObjectRegistryFromIterable` (`@fluidframework/shared-object-base`): build a `DataStoreKind` from a root shared object and a registry of shared object kinds.
 - `defineTreeDataStore` and `instantiateTreeFirstTime` (`@fluidframework/tree`): a SharedTree-specific convenience wrapper that produces a `DataStoreKind` backed by a `TreeView`.
@@ -265,6 +278,7 @@ assert.equal(container2.data.root, 2);
 ```
 
 Note that this example does a couple of things which are difficult to do with the other API surfaces:
+
 1. It creates a container, then loads a second copy of it, allowing for collaboration. There is currently no non-legacy API surface which allows this without spawning a server process. This is also cleaner than the exacting legacy API options, and can replace the test specific APIs for this as well.
 2. It creates a container which has a SharedTree at the root, and nothing else. This avoids depending on legacy DDS implementations, which is great for long-term document support and bundle size. This is currently impossible using `fluid-static`, which forces a special root data store. It is also impossible if using `aqueduct`, which forces a root directory in every data store. It can be done using the low level legacy APIs directly, but this new API for it is much simpler.
 3. There is a common interface all services implement (`ServiceClient`), making the container creation part of the code work for any service implementation.
@@ -487,6 +501,7 @@ Dependency updates only.
 #### Updated server dependencies ([#21514](https://github.com/microsoft/FluidFramework/pull/21514)) [9629f1d93a](https://github.com/microsoft/FluidFramework/commit/9629f1d93a7e412c0cb2f65cc21da0c95ff8981d)
 
 The following Fluid server dependencies have been updated to the latest version, 5.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/blob/main/server/routerlicious/RELEASE_NOTES/5.0.0.md)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -527,6 +542,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -571,6 +587,7 @@ The `ISignalEnvelope` interface has been moved to the @fluidframework/core-inter
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -630,6 +647,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -644,6 +662,7 @@ Dead concepts blob aggregation like `aggregateBlobsSmallerThanBytes` and `minBlo
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1

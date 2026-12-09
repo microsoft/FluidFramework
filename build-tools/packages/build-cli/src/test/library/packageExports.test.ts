@@ -5,12 +5,13 @@
 
 /* eslint-disable max-nested-callbacks */
 
-import type { Logger, PackageJson } from "@fluidframework/build-tools";
+import type { ExportData, Logger, PackageJson } from "@fluidframework/build-tools";
+import { queryResolutionPathsFromPackageExports } from "@fluidframework/build-tools";
 
 import { assert } from "chai";
 import { describe, it } from "mocha";
 
-import type { ExportData, Node10CompatExportData } from "../../library/packageExports.js";
+import type { Node10CompatExportData } from "../../library/packageExports.js";
 import { queryTypesResolutionPathsFromPackageExports } from "../../library/packageExports.js";
 
 const typeOnlyExportPackage: PackageJson = {
@@ -262,6 +263,74 @@ function assertEquivalentMaps<TKeys, TValues>(
 }
 
 describe("library/packageExports", () => {
+	it("finds a root-string export as an unconditional root target", () => {
+		assert.deepEqual(
+			queryResolutionPathsFromPackageExports(
+				{ exports: "./lib/entrypoints/public.js" },
+				new Map([[/\.js$/, "public"]]),
+			),
+			[
+				{
+					exportPath: ".",
+					relPath: "./lib/entrypoints/public.js",
+					conditions: [],
+					isTypeOnly: false,
+					outKey: "public",
+				},
+			],
+		);
+	});
+
+	it("finds all runtime and declaration targets with their custom conditions", () => {
+		assert.deepEqual(
+			queryResolutionPathsFromPackageExports(
+				{
+					exports: {
+						"./beta": {
+							browser: {
+								types: "./lib/browser/beta.d.ts",
+								default: "./lib/browser/beta.js",
+							},
+							custom: { types: "./lib/custom/beta.d.ts" },
+							default: "./lib/beta.js",
+						},
+					},
+				},
+				new Map([[/.+/, "beta"]]),
+			),
+			[
+				{
+					exportPath: "./beta",
+					relPath: "./lib/browser/beta.d.ts",
+					conditions: ["browser", "types"],
+					isTypeOnly: false,
+					outKey: "beta",
+				},
+				{
+					exportPath: "./beta",
+					relPath: "./lib/browser/beta.js",
+					conditions: ["browser"],
+					isTypeOnly: false,
+					outKey: "beta",
+				},
+				{
+					exportPath: "./beta",
+					relPath: "./lib/custom/beta.d.ts",
+					conditions: ["custom", "types"],
+					isTypeOnly: true,
+					outKey: "beta",
+				},
+				{
+					exportPath: "./beta",
+					relPath: "./lib/beta.js",
+					conditions: [],
+					isTypeOnly: false,
+					outKey: "beta",
+				},
+			],
+		);
+	});
+
 	describe("queryTypesResolutionPathsFromPackageExports", () => {
 		for (const [desc, path, condition] of [
 			["commonjs (dist path)", "dist", "require"],

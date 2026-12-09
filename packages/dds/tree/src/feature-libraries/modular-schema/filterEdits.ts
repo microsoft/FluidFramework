@@ -12,11 +12,7 @@ import {
 } from "../../core/index.js";
 import { brand, type RangeQueryResult } from "../../util/index.js";
 import { setInChangeAtomIdMap, type ChangeAtomIdBTree } from "../changeAtomIdBTree.js";
-import {
-	EditFilterStatus,
-	type FilterAttachResult,
-	type FilterDetachResult,
-} from "./fieldChangeHandler.js";
+import { EditFilterStatus } from "./fieldChangeHandler.js";
 import type { FlexFieldKind } from "./fieldKind.js";
 import type {
 	FieldChange,
@@ -34,23 +30,6 @@ import {
 	isChangesetValid,
 } from "./modularChangeUtils.js";
 import { pruneChangeset } from "./prune.js";
-
-export function removeAllDetachesFilter(
-	_id: ChangeAtomId,
-	count: number,
-): RangeQueryResult<FilterDetachResult> {
-	return {
-		value: { action: EditFilterStatus.Remove },
-		length: count,
-	};
-}
-
-export function removeAllAttachesFilter(
-	_id: ChangeAtomId,
-	count: number,
-): RangeQueryResult<FilterAttachResult> {
-	return { value: { action: EditFilterStatus.Remove }, length: count };
-}
 
 /**
  * Returns a modified copy of the given changeset with field edits and renames filtered according to the provided functions.

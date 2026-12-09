@@ -1,5 +1,9 @@
 # @fluid-example/app-integration-live-schema-upgrade
 
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.

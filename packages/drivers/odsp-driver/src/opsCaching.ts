@@ -45,11 +45,11 @@ export class OpsCache {
 		 * `startingSequenceNumber` are never going to show up (undefined)
 		 */
 		const remainingSlots =
-			this.batchSize - this.getPositionInBatchArray(startingSequenceNumber) - 1;
+			this.batchSize - this.#getPositionInBatchArray(startingSequenceNumber) - 1;
 		if (remainingSlots !== 0) {
-			this.batches.set(this.getBatchNumber(startingSequenceNumber), {
+			this.batches.set(this.#getBatchNumber(startingSequenceNumber), {
 				remainingSlots,
-				batchData: this.initializeNewBatchDataArray(),
+				batchData: this.#initializeNewBatchDataArray(),
 				dirty: false,
 			});
 		}
@@ -86,15 +86,15 @@ export class OpsCache {
 		}
 
 		for (const op of ops) {
-			const batchNumber = this.getBatchNumber(op.sequenceNumber);
-			const positionInBatch = this.getPositionInBatchArray(op.sequenceNumber);
+			const batchNumber = this.#getBatchNumber(op.sequenceNumber);
+			const positionInBatch = this.#getPositionInBatchArray(op.sequenceNumber);
 
 			let currentBatch = this.batches.get(batchNumber);
 
 			if (currentBatch === undefined) {
 				currentBatch = {
 					remainingSlots: this.batchSize - 1,
-					batchData: this.initializeNewBatchDataArray(),
+					batchData: this.#initializeNewBatchDataArray(),
 					dirty: true,
 				};
 				currentBatch.batchData[positionInBatch] = op;
@@ -138,7 +138,7 @@ export class OpsCache {
 	 */
 	private async getCore(from: number, to?: number): Promise<IMessage[]> {
 		const messages: IMessage[] = [];
-		let batchNumber = this.getBatchNumber(from);
+		let batchNumber = this.#getBatchNumber(from);
 		while (true) {
 			const res = await this.cache.read(`${this.batchSize}_${batchNumber}`);
 			if (res === undefined) {
@@ -218,15 +218,15 @@ export class OpsCache {
 		}
 	}
 
-	private getBatchNumber(sequenceNumber: number): number {
+	#getBatchNumber(sequenceNumber: number): number {
 		return Math.floor(sequenceNumber / this.batchSize);
 	}
 
-	private getPositionInBatchArray(sequenceNumber: number): number {
+	#getPositionInBatchArray(sequenceNumber: number): number {
 		return sequenceNumber % this.batchSize;
 	}
 
-	private initializeNewBatchDataArray(): IMessage[] {
+	#initializeNewBatchDataArray(): IMessage[] {
 		const tempArray: IMessage[] = [];
 		tempArray.length = this.batchSize; // fill with empty, undefined elements
 		return tempArray;

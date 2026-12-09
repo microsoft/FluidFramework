@@ -63,7 +63,7 @@ class ServiceAudience<TMember extends IMember = IMember>
 	 * every `addMember` event. It is mapped `clientId` to `M` to be better work with what the {@link IServiceAudience}
 	 * events provide.
 	 */
-	private lastMembers = new Map<string, TMember>();
+	#lastMembers = new Map<string, TMember>();
 
 	public constructor(
 		/**
@@ -80,7 +80,7 @@ class ServiceAudience<TMember extends IMember = IMember>
 		this.getMembers();
 
 		this.audience.on("addMember", (clientId: string, details: IClient) => {
-			if (this.shouldIncludeAsMember(details)) {
+			if (this.#shouldIncludeAsMember(details)) {
 				const member = this.getMember(clientId);
 				this.emit("memberAdded", clientId, member);
 				this.emit("membersChanged");
@@ -88,8 +88,8 @@ class ServiceAudience<TMember extends IMember = IMember>
 		});
 
 		this.audience.on("removeMember", (clientId: string) => {
-			if (this.lastMembers.has(clientId)) {
-				this.emit("memberRemoved", clientId, this.lastMembers.get(clientId));
+			if (this.#lastMembers.has(clientId)) {
+				this.emit("memberRemoved", clientId, this.#lastMembers.get(clientId));
 				this.emit("membersChanged");
 			}
 		});
@@ -102,7 +102,7 @@ class ServiceAudience<TMember extends IMember = IMember>
 		const clientMemberMap = new Map<string, TMember>();
 		// Iterate through the members and get the user specifics.
 		for (const [clientId, member] of this.audience.getMembers()) {
-			if (this.shouldIncludeAsMember(member)) {
+			if (this.#shouldIncludeAsMember(member)) {
 				const userId = member.user.id;
 				// Ensure we're tracking the user
 				let user = users.get(userId);
@@ -116,7 +116,7 @@ class ServiceAudience<TMember extends IMember = IMember>
 				clientMemberMap.set(clientId, user);
 			}
 		}
-		this.lastMembers = clientMemberMap;
+		this.#lastMembers = clientMemberMap;
 		return users;
 	}
 
@@ -159,7 +159,7 @@ class ServiceAudience<TMember extends IMember = IMember>
 	 *
 	 * @param member - Member to be included/omitted.
 	 */
-	private shouldIncludeAsMember(member: IClient): boolean {
+	#shouldIncludeAsMember(member: IClient): boolean {
 		// Include only human members
 		return member.details.capabilities.interactive;
 	}

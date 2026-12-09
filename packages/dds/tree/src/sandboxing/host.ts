@@ -55,11 +55,11 @@ import { getCheckout, getIdCompressor } from "./synchronizationUtils.js";
  */
 export class HostImplementation implements Sandboxing.Host {
 	public readonly codec: HostTransportCodec;
-	private readonly session: SandboxSessionEndpoint;
+	readonly #session: SandboxSessionEndpoint;
 	/** Internal synchronization state exposed for testing. */
 	public readonly synchronization: HostSynchronization;
 	/** The checkout extracted from the application-provided view. */
-	private readonly mainCheckout: CheckoutBase;
+	readonly #mainCheckout: CheckoutBase;
 
 	/**
 	 * The port connecting this Host to the Guest.
@@ -68,60 +68,58 @@ export class HostImplementation implements Sandboxing.Host {
 	 * The odd typing here is intentional and important.
 	 * Without it, we take an implicit dependency on DOM types, which may not be available in all environments.
 	 */
-	private readonly port: InstanceType<typeof MessagePort>;
+	readonly #port: InstanceType<typeof MessagePort>;
 
-	private readonly logger: TelemetryLoggerExt;
-	private readonly idCompressor: ReturnType<typeof toIdCompressorWithCore>;
+	readonly #logger: TelemetryLoggerExt;
+	readonly #idCompressor: ReturnType<typeof toIdCompressorWithCore>;
 	/**
 	 * Last accepted progress token from the Guest's ID space shard.
 	 * @remarks Used to reclaim the shard after the Guest is closed.
 	 */
-	private guestIdSpaceShardToken: ShardSynchronizationToken | undefined;
+	#guestIdSpaceShardToken: ShardSynchronizationToken | undefined;
 	/** ID for the next finalized creation range sent to the Guest, starting at zero for each session. */
-	private nextIdRangeId = 0;
+	#nextIdRangeId = 0;
 	/**
 	 * Removes the listener that forwards finalized ID ranges to the Guest.
 	 * @remarks
 	 * This is `undefined` if Host initialization fails before the listener is registered.
 	 */
-	private readonly offRangeFinalized: (() => void) | undefined;
-	private disposed = false;
+	readonly #offRangeFinalized: (() => void) | undefined;
+	#disposed = false;
 
-	private readonly messageDispatcher = new DiscriminatedUnionDispatcher<
-		GuestToHostMessage,
-		[],
-		void
-	>({
-		guestChange: (message) => {
-			this.synchronization.receiveChangeFromGuest(message);
+	readonly #messageDispatcher = new DiscriminatedUnionDispatcher<GuestToHostMessage, [], void>(
+		{
+			guestChange: (message) => {
+				this.synchronization.receiveChangeFromGuest(message);
+			},
+			hostUpdateAck: (message) => {
+				this.synchronization.receiveUpdateAck(message);
+			},
+			blobRequest: (message) => {
+				this.#receiveBlobRequest(message).catch((error: unknown) => {
+					this.#session.fail(error);
+				});
+			},
+			sessionFailure: (message) => {
+				this.#session.fail(SandboxProtocolError.fromPeerMessage(message, "Guest"), false);
+			},
 		},
-		hostUpdateAck: (message) => {
-			this.synchronization.receiveUpdateAck(message);
-		},
-		blobRequest: (message) => {
-			this.receiveBlobRequest(message).catch((error: unknown) => {
-				this.session.fail(error);
-			});
-		},
-		sessionFailure: (message) => {
-			this.session.fail(SandboxProtocolError.fromPeerMessage(message, "Guest"), false);
-		},
-	});
+	);
 
 	/** Receives and routes protocol messages from the Guest. */
-	private readonly onMessage = (event: MessageEvent<unknown>): void => {
-		this.session.run(() => {
+	readonly #onMessage = (event: MessageEvent<unknown>): void => {
+		this.#session.run(() => {
 			const normalized = this.codec.decode(event.data);
 			if (!guestToHostMessageValidator.check(normalized)) {
 				throw new SandboxProtocolError("Invalid Host and Guest protocol message.");
 			}
-			this.messageDispatcher.dispatch(normalized);
+			this.#messageDispatcher.dispatch(normalized);
 		});
 	};
 
 	/** Reports a protocol message that the platform cannot deserialize. */
-	private readonly onMessageError = (): void => {
-		this.session.fail(
+	readonly #onMessageError = (): void => {
+		this.#session.fail(
 			new SandboxProtocolError("The Host could not deserialize a protocol message."),
 		);
 	};
@@ -132,11 +130,11 @@ export class HostImplementation implements Sandboxing.Host {
 		logger,
 		handleProtocolError = throwProtocolError,
 	}: Sandboxing.HostOptions) {
-		this.port = port;
-		this.idCompressor = toIdCompressorWithCore(getIdCompressor(main));
+		this.#port = port;
+		this.#idCompressor = toIdCompressorWithCore(getIdCompressor(main));
 		this.codec = new HostTransportCodec();
-		this.mainCheckout = getCheckout(main);
-		this.session = new SandboxSessionEndpoint(
+		this.#mainCheckout = getCheckout(main);
+		this.#session = new SandboxSessionEndpoint(
 			port,
 			(error) => {
 				this.synchronization.stop(error);
@@ -144,58 +142,58 @@ export class HostImplementation implements Sandboxing.Host {
 			},
 			handleProtocolError,
 		);
-		this.logger = createChildLogger({
-			logger: logger ?? this.mainCheckout.breaker.logger,
+		this.#logger = createChildLogger({
+			logger: logger ?? this.#mainCheckout.breaker.logger,
 			namespace: "Host",
 		});
 		this.synchronization = new HostSynchronization(
-			this.mainCheckout,
-			(message) => this.postMessage(message),
-			(action) => this.session.run(action),
-			(error) => this.session.fail(error),
-			this.logger,
-			(token) => this.synchronizeGuestIdSpaceShard(token),
-			() => this.getParentIdSpaceShardSyncToken(),
+			this.#mainCheckout,
+			(message) => this.#postMessage(message),
+			(action) => this.#session.run(action),
+			(error) => this.#session.fail(error),
+			this.#logger,
+			(token) => this.#synchronizeGuestIdSpaceShard(token),
+			() => this.#getParentIdSpaceShardSyncToken(),
 		);
-		this.port.addEventListener("message", this.onMessage);
-		this.port.addEventListener("messageerror", this.onMessageError);
-		this.port.start();
+		this.#port.addEventListener("message", this.#onMessage);
+		this.#port.addEventListener("messageerror", this.#onMessageError);
+		this.#port.start();
 		try {
-			this.postMessage({
-				hostInitialization: this.createInitializationMessage(this.idCompressor),
+			this.#postMessage({
+				hostInitialization: this.#createInitializationMessage(this.#idCompressor),
 			});
 		} catch (error) {
 			this.dispose();
 			throw error;
 		}
-		this.offRangeFinalized = this.idCompressor.events.on("rangeFinalized", (range) =>
-			this.session.run(() => this.sendFinalizedRange(range)),
+		this.#offRangeFinalized = this.#idCompressor.events.on("rangeFinalized", (range) =>
+			this.#session.run(() => this.#sendFinalizedRange(range)),
 		);
 	}
 
 	public dispose(): void {
-		if (this.disposed) {
+		if (this.#disposed) {
 			return;
 		}
-		this.disposed = true;
-		this.offRangeFinalized?.();
+		this.#disposed = true;
+		this.#offRangeFinalized?.();
 
 		try {
-			this.session.dispose();
+			this.#session.dispose();
 		} finally {
 			// Session shutdown can fail while stopping pending work; still release the
 			// branches and reclaim the shard before propagating that error.
-			this.port.removeEventListener("message", this.onMessage);
-			this.port.removeEventListener("messageerror", this.onMessageError);
+			this.#port.removeEventListener("message", this.#onMessage);
+			this.#port.removeEventListener("messageerror", this.#onMessageError);
 			try {
 				this.synchronization.dispose();
 			} finally {
 				// Branch cleanup can also fail, and must not leave the shard reserved.
-				const token = this.guestIdSpaceShardToken;
+				const token = this.#guestIdSpaceShardToken;
 				if (token !== undefined) {
 					// No further Guest changes can reach this session.
-					this.idCompressor.synchronizeWithShard({ ...token, disposed: true });
-					this.guestIdSpaceShardToken = undefined;
+					this.#idCompressor.synchronizeWithShard({ ...token, disposed: true });
+					this.#guestIdSpaceShardToken = undefined;
 				}
 			}
 		}
@@ -203,18 +201,18 @@ export class HostImplementation implements Sandboxing.Host {
 
 	/** Terminal failure requiring application-managed Host/Guest recreation, if this session failed. */
 	public get error(): Error | undefined {
-		return this.session.error;
+		return this.#session.error;
 	}
 
-	private async receiveBlobRequest(message: BlobRequestMessage): Promise<void> {
+	async #receiveBlobRequest(message: BlobRequestMessage): Promise<void> {
 		const resolution = this.codec.resolveBlob(message.token);
 		let blob: ArrayBuffer;
 		try {
 			blob = await resolution;
 		} catch (error) {
-			this.logger.sendErrorEvent({ eventName: "BlobResolutionFailed" }, error);
-			if (this.session.active) {
-				this.postMessage({
+			this.#logger.sendErrorEvent({ eventName: "BlobResolutionFailed" }, error);
+			if (this.#session.active) {
+				this.#postMessage({
 					blobResponseError: {
 						requestId: message.requestId,
 						error: "The service failed to resolve the handle.",
@@ -224,9 +222,9 @@ export class HostImplementation implements Sandboxing.Host {
 			return;
 		}
 
-		if (this.session.active) {
+		if (this.#session.active) {
 			// Do not transfer: detaching the Host's buffer could break other consumers.
-			this.postMessage({
+			this.#postMessage({
 				blobResponse: {
 					requestId: message.requestId,
 					blob: createBufferPlaceholder(blob),
@@ -235,12 +233,12 @@ export class HostImplementation implements Sandboxing.Host {
 		}
 	}
 
-	private postMessage(message: HostToGuestMessage): void {
+	#postMessage(message: HostToGuestMessage): void {
 		const normalized = normalizeTransportData(message);
 		if (!hostToGuestMessageValidator.check(normalized)) {
 			throw new SandboxProtocolError("Invalid Host and Guest protocol message.");
 		}
-		this.port.postMessage(this.codec.encode(normalized));
+		this.#port.postMessage(this.codec.encode(normalized));
 	}
 
 	/**
@@ -256,8 +254,8 @@ export class HostImplementation implements Sandboxing.Host {
 	 * @param token - The Guest ID space shard's progress after it encoded the change.
 	 * @throws {@link SandboxProtocolError} if initialization is incomplete, the token belongs to another ID space shard, or progress moves backward.
 	 */
-	private synchronizeGuestIdSpaceShard(token: GuestChangeMessage["idSpaceShardToken"]): void {
-		const previous = this.guestIdSpaceShardToken;
+	#synchronizeGuestIdSpaceShard(token: GuestChangeMessage["idSpaceShardToken"]): void {
+		const previous = this.#guestIdSpaceShardToken;
 		if (previous === undefined) {
 			throw new SandboxProtocolError(
 				"Guest ID space shard token received before initialization.",
@@ -275,8 +273,8 @@ export class HostImplementation implements Sandboxing.Host {
 		// The wire shape is validated before routing; this check authorizes its shard and progress.
 		// The compressor token brand has no runtime representation.
 		const authorizedToken = token as ShardSynchronizationToken;
-		this.idCompressor.synchronizeWithShard(authorizedToken);
-		this.guestIdSpaceShardToken = authorizedToken;
+		this.#idCompressor.synchronizeWithShard(authorizedToken);
+		this.#guestIdSpaceShardToken = authorizedToken;
 	}
 
 	/**
@@ -291,10 +289,10 @@ export class HostImplementation implements Sandboxing.Host {
 	 *
 	 * @returns The parent synchronization token addressed to this Guest's ID space shard.
 	 */
-	private getParentIdSpaceShardSyncToken(): ParentShardSynchronizationToken {
-		const child = this.guestIdSpaceShardToken;
+	#getParentIdSpaceShardSyncToken(): ParentShardSynchronizationToken {
+		const child = this.#guestIdSpaceShardToken;
 		assert(child !== undefined, 0xd5f /* Expected an initialized Guest ID space shard */);
-		return this.idCompressor.getChildShardSyncToken(child);
+		return this.#idCompressor.getChildShardSyncToken(child);
 	}
 
 	/**
@@ -311,23 +309,23 @@ export class HostImplementation implements Sandboxing.Host {
 	 * @param range - The creation range finalized by the Host runtime.
 	 * @throws {@link SandboxProtocolError} if the range IDs are exhausted.
 	 */
-	private sendFinalizedRange(range: IdCreationRange): void {
-		if (this.nextIdRangeId > Number.MAX_SAFE_INTEGER) {
+	#sendFinalizedRange(range: IdCreationRange): void {
+		if (this.#nextIdRangeId > Number.MAX_SAFE_INTEGER) {
 			throw new SandboxProtocolError("Host ID range identifiers are exhausted.");
 		}
 		assert(range.ids !== undefined, 0xd60 /* Finalized ID range must contain IDs */);
-		this.postMessage({
+		this.#postMessage({
 			hostIdRange: {
-				rangeId: brand<HostIdRangeId>(this.nextIdRangeId++),
-				parentIdSpaceShardSyncToken: this.getParentIdSpaceShardSyncToken(),
+				rangeId: brand<HostIdRangeId>(this.#nextIdRangeId++),
+				parentIdSpaceShardSyncToken: this.#getParentIdSpaceShardSyncToken(),
 				range: { ...range, ids: range.ids },
 			},
 		});
 	}
 
-	private createInitializationMessage(idCompressor: IIdCompressor): HostInitializationMessage {
+	#createInitializationMessage(idCompressor: IIdCompressor): HostInitializationMessage {
 		const initialization = this.synchronization.guestInitialization;
-		const checkout = this.mainCheckout.forkWith((options) => new TreeCheckout(options));
+		const checkout = this.#mainCheckout.forkWith((options) => new TreeCheckout(options));
 		try {
 			const branch = checkout.mainBranch;
 			const base = findAncestor(
@@ -366,8 +364,8 @@ export class HostImplementation implements Sandboxing.Host {
 				// so that the child snapshot includes every ID the Guest needs during
 				// initialization.
 				const { serialized: serializedShard, syncToken } =
-					this.idCompressor.shard(1)[0] ?? oob();
-				this.guestIdSpaceShardToken = syncToken;
+					this.#idCompressor.shard(1)[0] ?? oob();
+				this.#guestIdSpaceShardToken = syncToken;
 
 				return {
 					...initialization,
@@ -393,7 +391,7 @@ export class HostImplementation implements Sandboxing.Host {
 	 * Pending promises reject on failure or disposal. Access after failure throws.
 	 */
 	public get updateGuestPromise(): Promise<void> | undefined {
-		this.session.breaker.use();
+		this.#session.breaker.use();
 		return this.synchronization.updateGuestPromise;
 	}
 }
