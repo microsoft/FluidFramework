@@ -286,7 +286,7 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 		logLevel?: typeof LogLevel.verbose | typeof LogLevel.info,
 	): void {
 		this.sendTelemetryEventCore(
-			{ ...event, category: event.category ?? "generic" },
+			convertToBaseEvent(event, "generic"),
 			error,
 			event.category === "error" ? LogLevel.essential : (logLevel ?? LogLevel.essential),
 		);
@@ -295,16 +295,15 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 	/**
 	 * Send a telemetry event with the logger
 	 *
-	 * @param event - the event to send
+	 * @param newEvent - the event to send, which has already been converted to a base event that this function may modify.
 	 * @param error - optional error object to log
 	 * @param logLevel - level of the log.
 	 */
 	private sendTelemetryEventCore(
-		event: ITelemetryGenericEventExt & { category: TelemetryEventCategory },
+		newEvent: ITelemetryBaseEvent,
 		error: unknown,
 		logLevel: LogLevel,
 	): void {
-		const newEvent = convertToBaseEvent(event);
 		if (error !== undefined) {
 			TelemetryLogger.prepareErrorObject(newEvent, error, false);
 		}
@@ -325,13 +324,16 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 	 */
 	public sendErrorEvent(event: ITelemetryErrorEventExt, error?: unknown): void {
 		this.sendTelemetryEventCore(
-			{
-				// ensure the error field has some value,
-				// this can and will be overridden by event, or error
-				error: event.eventName,
-				...event,
-				category: "error",
-			},
+			convertToBaseEvent(
+				{
+					// ensure the error field has some value,
+					// this can and will be overridden by event, or error
+					error: event.eventName,
+					...event,
+					category: "error",
+				},
+				"error",
+			),
 			error,
 			LogLevel.essential,
 		);
@@ -350,23 +352,16 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 		error?: unknown,
 		logLevel?: typeof LogLevel.verbose | typeof LogLevel.info,
 	): void {
-		const perfEvent = {
-			...event,
-			category: event.category ?? "performance",
-		};
-
 		this.sendTelemetryEventCore(
-			perfEvent,
+			convertToBaseEvent(event, "performance"),
 			error,
-			perfEvent.category === "error" ? LogLevel.essential : (logLevel ?? LogLevel.essential),
+			event.category === "error" ? LogLevel.essential : (logLevel ?? LogLevel.essential),
 		);
 	}
 
 	protected prepareEvent(event: ITelemetryBaseEvent): ITelemetryBaseEvent {
 		const includeErrorProps = event.category === "error" || event.error !== undefined;
-		const newEvent: ITelemetryBaseEvent = {
-			...event,
-		};
+		const newEvent = copyEvent(event);
 		if (this.namespace !== undefined) {
 			newEvent.eventName = `${this.namespace}${TelemetryLogger.eventNamespaceSeparator}${newEvent.eventName}`;
 		}
@@ -376,27 +371,10 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 	private extendProperties<
 		T extends ITelemetryLoggerPropertyBag = ITelemetryLoggerPropertyBag,
 	>(toExtend: T, includeErrorProps: boolean): T {
-		const eventLike: ITelemetryLoggerPropertyBag = toExtend;
 		if (this.properties) {
-			const properties: (undefined | ITelemetryLoggerPropertyBag)[] = [];
-			properties.push(this.properties.all);
+			extendWithPropertyBag(toExtend, this.properties.all);
 			if (includeErrorProps) {
-				properties.push(this.properties.error);
-			}
-			for (const props of properties) {
-				if (props !== undefined) {
-					for (const [key, getterOrValue] of Object.entries(props)) {
-						if (eventLike[key] !== undefined) {
-							continue;
-						}
-						// If this throws, hopefully it is handled elsewhere
-						const value =
-							typeof getterOrValue === "function" ? getterOrValue() : getterOrValue;
-						if (value !== undefined) {
-							eventLike[key] = value;
-						}
-					}
-				}
+				extendWithPropertyBag(toExtend, this.properties.error);
 			}
 		}
 		return toExtend;
@@ -955,17 +933,78 @@ export class PerformanceEvent {
  * Takes in an event object, and converts all of its values to a basePropertyType.
  * In the case of an invalid property type, the value will be converted to an error string.
  * @param event - Event with fields you want to stringify.
+ * @param defaultCategory - Category to use if the event does not specify one.
  */
-function convertToBaseEvent({
-	category,
-	eventName,
-	...props
-}: ITelemetryEventExt): ITelemetryBaseEvent {
-	const newEvent: ITelemetryBaseEvent = { category, eventName };
-	for (const key of Object.keys(props)) {
-		newEvent[key] = convertToBasePropertyType(props[key]);
+function convertToBaseEvent(
+	event: ITelemetryGenericEventExt | ITelemetryPerformanceEventExt | ITelemetryEventExt,
+	defaultCategory: TelemetryEventCategory,
+): ITelemetryBaseEvent {
+	const newEvent: ITelemetryBaseEvent = {
+		category: event.category ?? defaultCategory,
+		eventName: event.eventName,
+	};
+	for (const key of Object.keys(event)) {
+		if (key !== "category" && key !== "eventName") {
+			newEvent[key] = convertToBasePropertyType(event[key]);
+		}
 	}
 	return newEvent;
+}
+
+/**
+ * Creates a shallow copy of the own enumerable properties of the given event.
+ *
+ * @remarks
+ * This is equivalent to `{ ...event }`, but is significantly faster for events with many properties.
+ * Such events are typically in V8's dictionary mode, for which object spread takes a slow generic path.
+ */
+function copyEvent(event: ITelemetryBaseEvent): ITelemetryBaseEvent {
+	const copy = {} as unknown as ITelemetryBaseEvent;
+	for (const key of Object.keys(event)) {
+		if (key === "__proto__") {
+			// Plain assignment would invoke the Object.prototype.__proto__ setter rather than create a property.
+			Object.defineProperty(copy, key, {
+				value: event[key],
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+		} else {
+			copy[key] = event[key];
+		}
+	}
+	for (const symbol of Object.getOwnPropertySymbols(event)) {
+		if (Object.prototype.propertyIsEnumerable.call(event, symbol)) {
+			(copy as unknown as Record<symbol, unknown>)[symbol] = (
+				event as unknown as Record<symbol, unknown>
+			)[symbol];
+		}
+	}
+	return copy;
+}
+
+/**
+ * Adds the properties from the given property bag to the event, for keys that are not already defined on the event.
+ * Function values are treated as getters and invoked to get the value; undefined values are skipped.
+ */
+function extendWithPropertyBag(
+	event: ITelemetryLoggerPropertyBag,
+	properties: ITelemetryLoggerPropertyBag | undefined,
+): void {
+	if (properties === undefined) {
+		return;
+	}
+	for (const key of Object.keys(properties)) {
+		const getterOrValue = properties[key];
+		if (event[key] !== undefined) {
+			continue;
+		}
+		// If this throws, hopefully it is handled elsewhere
+		const value = typeof getterOrValue === "function" ? getterOrValue() : getterOrValue;
+		if (value !== undefined) {
+			event[key] = value;
+		}
+	}
 }
 
 /**
