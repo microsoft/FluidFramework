@@ -7,6 +7,7 @@ import { assert } from "@fluidframework/core-utils/internal";
 import {
 	type IdAllocator,
 	type RangeQueryResult,
+	MapOfSets,
 	RangeMap,
 	areAdjacentIntegerRanges,
 	brand,
@@ -174,9 +175,9 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 *
 	 * undefined revisions are tolerated but any roots not associated with a revision must be disposed manually
 	 */
-	private readonly latestRelevantRevisionToFields = new Map<
+	private readonly latestRelevantRevisionToFields = new MapOfSets<
 		RevisionTag | undefined,
-		Set<DetachedFieldIndexRecord>
+		DetachedFieldIndexRecord
 	>();
 
 	/**
@@ -485,14 +486,11 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		const previousRecords = this.fieldToRanges.get(root);
 		for (const previous of previousRecords ?? []) {
 			this.detachedNodeToField.delete(previous.id, previous.count);
-			const revisionRecords = this.latestRelevantRevisionToFields.get(
+			const removed = this.latestRelevantRevisionToFields.delete(
 				previous.latestRelevantRevision,
+				previous,
 			);
-			assert(revisionRecords !== undefined, "Missing detached field lifetime");
-			revisionRecords.delete(previous);
-			if (revisionRecords.size === 0) {
-				this.latestRelevantRevisionToFields.delete(previous.latestRelevantRevision);
-			}
+			assert(removed, "Missing detached field lifetime");
 		}
 		const coalesced = createCoalescableRanges<DetachedFieldIndexRecord>(
 			(previous, next) =>
@@ -510,22 +508,12 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			this.fieldToRanges.set(root, coalesced.data);
 		}
 		for (const record of coalesced.data) {
-			const { id, count, root, index, latestRelevantRevision } = record;
+			const { id, count, root: recordRoot, index, latestRelevantRevision } = record;
 			this.detachedNodeToField.set(id, count, {
-				root,
+				root: recordRoot,
 				index,
 			});
-			let revisionRecords = this.latestRelevantRevisionToFields.get(
-				latestRelevantRevision,
-			);
-			if (revisionRecords === undefined) {
-				revisionRecords = new Set();
-				this.latestRelevantRevisionToFields.set(
-					latestRelevantRevision,
-					revisionRecords,
-				);
-			}
-			revisionRecords.add(record);
+			this.latestRelevantRevisionToFields.add(latestRelevantRevision, record);
 		}
 	}
 
