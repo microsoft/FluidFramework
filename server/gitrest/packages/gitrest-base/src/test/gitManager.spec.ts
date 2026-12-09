@@ -160,11 +160,18 @@ describe("isomorphic-git manager", () => {
 			assert.strictEqual(omitted.rootStats, expectedRootStats);
 		});
 
-		it("bypasses reuse for ephemeral storage even when enabled", async () => {
+		it("reuses one confirmed ephemeral root stat with identical Git output", async () => {
 			const disabled = await roundTrip(false, true);
 			const enabled = await roundTrip(true, true);
-			assert.deepStrictEqual(enabled, disabled);
-			assert.strictEqual(enabled.rootStats, expectedRootStats);
+			assert.deepStrictEqual(enabled.output, disabled.output);
+			assert.strictEqual(disabled.rootStats, expectedRootStats);
+			assert.strictEqual(enabled.rootStats, expectedRootStats === 0 ? 0 : 1);
+		});
+
+		it("preserves ephemeral root probes when the option is omitted", async () => {
+			const omitted = await roundTrip(undefined, true);
+			assert.deepStrictEqual(omitted, await roundTrip(false, true));
+			assert.strictEqual(omitted.rootStats, expectedRootStats);
 		});
 	});
 

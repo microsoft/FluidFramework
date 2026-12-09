@@ -438,7 +438,7 @@ export class IsomorphicGitManagerFactory extends RepositoryManagerFactoryBase<vo
 		maxBlobSizeBytes?: number,
 	): IRepositoryManager {
 		return new IsomorphicGitRepositoryManager(
-			this.enableGitDirectoryDiscoveryReuse && !isEphemeralContainer
+			this.enableGitDirectoryDiscoveryReuse
 				? createGitDirectoryDiscoveryView(fileSystemManager, gitdir)
 				: fileSystemManager,
 			repoOwner,
