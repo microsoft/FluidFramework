@@ -5,7 +5,7 @@
 
 import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
-import { numberEditGenerator } from "./requiredFieldWorkload.js";
+import { numberEditGenerator } from "./numberFieldWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
 describe("SharedTree axiom tests", () => {
