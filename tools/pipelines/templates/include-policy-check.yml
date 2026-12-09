@@ -28,7 +28,7 @@ stages:
 - stage: run_checks
   dependsOn: [] # Has no prereqs
   displayName: Policy checks
-  pool: Large-tests-eastus2
+  pool: Small-eastus2
   jobs:
   - job:
     displayName: Run checks

@@ -214,7 +214,7 @@ extends:
     reportCodeCoverageComparison: ${{ eq(variables['Build.Reason'], 'PullRequest') }}
     buildDirectory: ${{ variables.FluidFrameworkDirectory }}
     tagName: client
-    poolBuild: Large-tests-eastus2
+    poolBuild: Large-eastus2
     checkoutSubmodules: true
     taskBundleAnalysis: true
     taskLint: false # Linting is captured by `ci:build` via fluid-build
