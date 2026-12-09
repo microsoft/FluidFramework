@@ -299,5 +299,68 @@ describe("MultiSinkLogger", () => {
 			assert.deepStrictEqual(sent, ["child:test", "multiSink:child:test"]);
 			assert.strictEqual(recorded[0]?.event.eventName, "child:test");
 		});
+
+		it("Lets the last logger take the event after readonly loggers", () => {
+			const readonlySeen: ITelemetryBaseEvent[] = [];
+			const readonlyEvents: ITelemetryBaseEvent[] = [];
+			const readonlyLogger: ITelemetryBaseLogger = {
+				send: (sent): void => {
+					readonlyEvents.push(sent);
+					readonlySeen.push({ ...sent });
+				},
+			};
+			const { sink, recorded } = createRecordingSink();
+			const multiSink = createMultiSinkLogger({
+				namespace: "multi",
+				loggers: [createChildLogger({ logger: sink, properties: { all: { fromChild: 1 } } })],
+				readonlyLoggers: [readonlyLogger],
+			});
+
+			const event = { eventName: "test", custom: 2 };
+			multiSink.sendTelemetryEvent(event);
+
+			assert.deepStrictEqual(event, { eventName: "test", custom: 2 });
+			assert.deepStrictEqual(readonlySeen, [
+				{ category: "generic", eventName: "multi:test", custom: 2 },
+			]);
+			assert.deepStrictEqual(recorded[0]?.event, {
+				category: "generic",
+				eventName: "multi:test",
+				custom: 2,
+				fromChild: 1,
+			});
+			// The child logger extended the event it was sent, rather than a copy of it.
+			assert.strictEqual(recorded[0]?.event, readonlyEvents[0]);
+		});
+
+		it("Does not let the last logger take the event if an earlier logger may retain it", () => {
+			const { sink: readonlySink, recorded: readonlyRecorded } = createRecordingSink();
+			const { sink: sinkA, recorded: recordedA } = createRecordingSink();
+			const { sink: sinkB, recorded: recordedB } = createRecordingSink();
+			const multiSink = createMultiSinkLogger({
+				loggers: [sinkA],
+				readonlyLoggers: [readonlySink],
+			});
+			(multiSink as MultiSinkLogger).addLogger(
+				createChildLogger({
+					logger: sinkB,
+					namespace: "B",
+					properties: { all: { fromB: 1 } },
+				}),
+			);
+
+			multiSink.sendTelemetryEvent({ eventName: "test" });
+
+			assert.deepStrictEqual(readonlyRecorded[0]?.event, {
+				category: "generic",
+				eventName: "test",
+			});
+			assert.deepStrictEqual(recordedA[0]?.event, { category: "generic", eventName: "test" });
+			assert.deepStrictEqual(recordedB[0]?.event, {
+				category: "generic",
+				eventName: "B:test",
+				fromB: 1,
+			});
+		});
 	});
 });

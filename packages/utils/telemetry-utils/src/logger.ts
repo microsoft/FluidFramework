@@ -595,6 +595,15 @@ export interface MultiSinkLoggerProperties {
 	loggers?: (ITelemetryBaseLogger | undefined)[];
 
 	/**
+	 * Loggers which only read events while they are being sent, never modifying them or keeping references to them.
+	 *
+	 * @remarks
+	 * Events are sent to these loggers before {@link MultiSinkLoggerProperties.loggers}.
+	 * This lets the last logger modify the event rather than copy it, as no other logger can observe the changes.
+	 */
+	readonlyLoggers?: (ITelemetryBaseLogger | undefined)[];
+
+	/**
 	 * If true, the logger will attempt to copy the custom properties (if they are of a known type, i.e. one from this package) of all the base loggers passed to it, to apply them itself to logs that flow through.
 	 */
 	tryInheritProperties?: true;
@@ -611,6 +620,7 @@ export function createMultiSinkLogger(props: MultiSinkLoggerProperties): Telemet
 		props.properties,
 		props.loggers?.filter((l): l is ITelemetryBaseLogger => l !== undefined),
 		props.tryInheritProperties,
+		props.readonlyLoggers?.filter((l): l is ITelemetryBaseLogger => l !== undefined),
 	);
 }
 
@@ -622,6 +632,10 @@ export class MultiSinkLogger extends TelemetryLogger {
 	protected loggers: ITelemetryBaseLogger[];
 	// This is minimum of minLlogLevel of all loggers.
 	private _minLogLevelOfAllLoggers: LogLevel;
+	/**
+	 * The number of loggers at the start of {@link MultiSinkLogger.loggers} which never modify or retain events.
+	 */
+	private readonly readonlyLoggerCount: number;
 
 	/**
 	 * Create multiple sink logger (i.e. logger that sends events to multiple sinks)
@@ -629,13 +643,16 @@ export class MultiSinkLogger extends TelemetryLogger {
 	 * @param properties - Base properties to add to all events
 	 * @param loggers - The list of loggers to use as sinks
 	 * @param tryInheritProperties - Will attempted to copy those loggers properties to this loggers if they are of a known type e.g. one from this package
+	 * @param readonlyLoggers - Sinks which never modify or retain events, to send events to before `loggers`
 	 */
 	public constructor(
 		namespace?: string,
 		properties?: ITelemetryLoggerPropertyBags,
-		loggers: ITelemetryBaseLogger[] = [],
+		sinks: ITelemetryBaseLogger[] = [],
 		tryInheritProperties?: true,
+		readonlyLoggers: ITelemetryBaseLogger[] = [],
 	) {
+		const loggers = readonlyLoggers.length === 0 ? sinks : [...readonlyLoggers, ...sinks];
 		let realProperties = properties === undefined ? undefined : { ...properties };
 		if (tryInheritProperties === true) {
 			const merge = (realProperties ??= {});
@@ -654,6 +671,7 @@ export class MultiSinkLogger extends TelemetryLogger {
 
 		super(namespace, realProperties);
 		this.loggers = loggers;
+		this.readonlyLoggerCount = readonlyLoggers.length;
 		this._minLogLevelOfAllLoggers = LogLevel.info;
 		this.calculateMinLogLevel();
 	}
@@ -709,10 +727,26 @@ export class MultiSinkLogger extends TelemetryLogger {
 		}
 	}
 
+	/**
+	 * Sends an event which this logger owns to all of its loggers.
+	 */
 	private sendToLoggers(newEvent: ITelemetryBaseEvent, logLevel: LogLevel | undefined): void {
-		// Each logger is sent the same event, so none of them own it.
-		for (const logger of this.loggers) {
-			logger.send(newEvent, logLevel ?? LogLevel.essential);
+		const loggers = this.loggers;
+		const level = logLevel ?? LogLevel.essential;
+		const last = loggers.length - 1;
+		// Each logger is sent the same event, so the loggers before the last do not own it.
+		for (let i = 0; i < last; i++) {
+			loggers[i]?.send(newEvent, level);
+		}
+		const lastLogger = loggers[last];
+		if (lastLogger === undefined) {
+			return;
+		}
+		// If every earlier logger neither modifies nor retains the event, nothing can observe the last logger's changes to it.
+		if (last <= this.readonlyLoggerCount) {
+			TelemetryLogger.sendOwnedEventTo(lastLogger, newEvent, level);
+		} else {
+			lastLogger.send(newEvent, level);
 		}
 	}
 }

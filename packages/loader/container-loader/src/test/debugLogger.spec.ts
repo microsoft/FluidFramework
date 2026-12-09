@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import type { ITelemetryBaseEvent } from "@fluidframework/core-interfaces";
+import { createChildLogger } from "@fluidframework/telemetry-utils/internal";
 // This import style is necessary to ensure the emitted JS code works in both CJS and ESM.
 import debugPkg from "debug";
 
@@ -56,5 +58,25 @@ describe("DebugLogger", () => {
 
 		assert.equal(output.length, 1);
 		assert(output[0].includes("Second"));
+	});
+
+	it("outputs events unchanged by the base logger, which also receives them", () => {
+		const received: ITelemetryBaseEvent[] = [];
+		const baseLogger = createChildLogger({
+			logger: { send: (event): number => received.push(event) },
+			namespace: "base",
+			properties: { all: { fromBase: 1 } },
+		});
+		const logger = mixinDebugLogger("debugLoggerTest", baseLogger);
+		registerDebug.enable("debugLoggerTest:debugLoggerTest:Enabled");
+
+		logger.sendTelemetryEvent({ eventName: "Enabled:First" });
+
+		// Had the base logger's namespace been added to the event first, it would not be output.
+		assert.equal(output.length, 1);
+		assert(output[0].includes("First"));
+		assert.equal(received.length, 1);
+		assert.equal(received[0].eventName, "base:debugLoggerTest:Enabled:First");
+		assert.equal(received[0].fromBase, 1);
 	});
 });

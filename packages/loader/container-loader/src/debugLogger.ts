@@ -127,7 +127,9 @@ export function mixinDebugLogger(
 
 	return createMultiSinkLogger({
 		namespace,
-		loggers: [baseLogger, new DebugLogger(debug, debugErr)],
+		loggers: [baseLogger],
+		// DebugLogger only reads events while they are sent, which lets the base logger take the event rather than copy it.
+		readonlyLoggers: [new DebugLogger(debug, debugErr)],
 		properties,
 		tryInheritProperties: true,
 	});
