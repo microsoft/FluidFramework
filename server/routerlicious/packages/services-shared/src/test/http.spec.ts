@@ -109,6 +109,25 @@ describe("HTTP Utils", () => {
 		it("catches windows-style absolute traversal", () => {
 			assert.strictEqual(containsPathTraversal("\\path"), true);
 		});
+		for (const testPath of [
+			"%2e%2e/path",
+			"%2E%2E%2Fpath",
+			"path/%2e",
+			"%252e%252e/path",
+			"%25252e%25252e%25252fpath",
+			"%zz/%2e%2e/path",
+			"%2fpath",
+			"%5c%2e%2e%5cpath",
+		]) {
+			it(`catches escaped traversal ${JSON.stringify(testPath)}`, () => {
+				assert.strictEqual(containsPathTraversal(testPath), true);
+			});
+		}
+		for (const testPath of ["path%2fother", "100%25", "%zz", "path%2e", "a%20b"]) {
+			it(`does not flag escaped value ${JSON.stringify(testPath)}`, () => {
+				assert.strictEqual(containsPathTraversal(testPath), false);
+			});
+		}
 		it("does not flag downward traversal", () => {
 			const testPath = "path/other";
 			assert.strictEqual(containsPathTraversal(testPath), false);

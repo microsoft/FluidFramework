@@ -20,18 +20,43 @@ import type { RequestHandler, Response } from "express";
  * Note: the previous implementation relied on `parse(x).dir`, but Node returns an empty
  * `dir` for a bare ".." (and "foo" for "foo/.."), so those traversal values slipped
  * through. This segment-based check closes that gap.
+ *
+ * The check is applied to the value as given and to every percent-decoded form of it, since
+ * values may be decoded again before reaching a file system or downstream URL.
  * @internal
  */
 export function containsPathTraversal(path: string): boolean {
 	if (!path) {
 		return false;
 	}
+	let current = path;
+	for (;;) {
+		if (containsLiteralPathTraversal(current)) {
+			return true;
+		}
+		const decoded = decodePercentEscapes(current);
+		if (decoded === current) {
+			return false;
+		}
+		current = decoded;
+	}
+}
+
+function containsLiteralPathTraversal(path: string): boolean {
 	// Absolute paths (POSIX "/..." or Windows "C:\\..." / "\\...") are not allowed.
 	if (posix.isAbsolute(path) || win32.isAbsolute(path)) {
 		return true;
 	}
 	// Reject any "." or ".." segment (using either separator).
 	return path.split(/[/\\]/).some((segment) => segment === "." || segment === "..");
+}
+
+// Decodes each "%XX" escape independently so one malformed escape cannot hide the others.
+// Every replacement shortens the string, so repeated calls reach a fixed point.
+function decodePercentEscapes(value: string): string {
+	return value.replace(/%([\dA-Fa-f]{2})/g, (_match, hex: string) =>
+		String.fromCharCode(Number.parseInt(hex, 16)),
+	);
 }
 
 /**
