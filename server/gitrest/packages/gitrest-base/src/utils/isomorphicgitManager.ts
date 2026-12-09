@@ -20,6 +20,7 @@ import type {
 	IStorageDirectoryConfig,
 } from "./definitions";
 import { BaseGitRestTelemetryProperties } from "./gitrestTelemetryDefinitions";
+import { createGitDirectoryDiscoveryView } from "./gitDirectoryDiscovery";
 import * as helpers from "./helpers";
 import * as conversions from "./isomorphicgitConversions";
 import { type IRepositoryManagerBaseOptions, RepositoryManagerBase } from "./repositoryManagerBase";
@@ -391,6 +392,7 @@ export class IsomorphicGitManagerFactory extends RepositoryManagerFactoryBase<vo
 		private readonly enableSlimGitInit: boolean = false,
 		apiMetricsSamplingPeriod?: number,
 		maxBlobSizeBytes?: number,
+		private readonly enableGitDirectoryDiscoveryReuse: boolean = false,
 	) {
 		super(
 			storageDirectoryConfig,
@@ -436,7 +438,9 @@ export class IsomorphicGitManagerFactory extends RepositoryManagerFactoryBase<vo
 		maxBlobSizeBytes?: number,
 	): IRepositoryManager {
 		return new IsomorphicGitRepositoryManager(
-			fileSystemManager,
+			this.enableGitDirectoryDiscoveryReuse
+				? createGitDirectoryDiscoveryView(fileSystemManager, gitdir)
+				: fileSystemManager,
 			repoOwner,
 			repoName,
 			gitdir,
