@@ -59,6 +59,7 @@ export {
 	sizeof,
 	validateBlobContent,
 	validateBlobEncoding,
+	validateGitRef,
 	validateGitSha,
 } from "./helpers";
 export {

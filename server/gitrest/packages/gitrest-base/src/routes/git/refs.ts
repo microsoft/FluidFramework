@@ -21,6 +21,7 @@ import {
 	type IFileSystemManagerFactories,
 	type IRepositoryManagerFactory,
 	logAndThrowApiError,
+	validateGitRef,
 	validateGitSha,
 } from "../../utils";
 
@@ -109,6 +110,7 @@ export function create(
 			repoPerDocEnabled,
 		)
 			.then(async (repoManager) => {
+				validateGitRef(createRefParams?.ref);
 				validateGitSha(createRefParams?.sha);
 				const fileSystemManagerFactory = getFilesystemManagerFactory(
 					fileSystemManagerFactories,
