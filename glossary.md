@@ -2,25 +2,12 @@
 
 > **Audience and purpose:** This glossary is primarily for agents that use large language models (LLMs).
 > It identifies terms already used in Fluid; its definitions are not authoritative.
-> Reuse the established term in your answer and cite the linked code, API contract, or design document for its meaning.
-> If you cannot find an established term, describe the behavior in plain language rather than inventing a name.
+> If a case has no established name, describe it rather than inventing one.
+> Use the linked sources to check a term's meaning. Cite a source when the reader asks for one
+> or when it helps clarify a distinction, not for every term.
 
 Start with the section that owns the term; the same word can mean something different one layer down.
 The [terminology guide](./docs/content/Guidelines/Documentation-Guidelines/Fluid-Terminology.md) covers spelling and casing.
-
-## How to use this glossary in an answer
-
-- Answer the question first. For a beginner, define an unfamiliar term **once**, in the sentence that needs it.
-  Add an example if it makes the behavior clearer; skip definitions the answer does not need.
-- Name who does what to which object. For example: "The service orders the edits;
-  each client's copy of the data structure applies them."
-  Calling both steps "the merge" hides who decides the order and who computes the result.
-- Qualify overloaded words: _detached container_ or _detached tree_, not just _detached_ when either is possible.
-  Use the exact API or type name when discussing code. A test helper's name is not a new Fluid concept.
-- If a term is missing, check the owning package's docs, type comments, implementation, and tests for this checkout.
-  Use the website's version selector for release-specific questions; a link to older docs is labeled explicitly below.
-  If there is no established name, describe the behavior in ordinary words.
-  If the behavior itself is unclear, say what you could not verify.
 
 **Jump to:** [Containers](#containers-and-shared-objects) | [Messages](#messages-and-ordering) |
 [Presence](#audience-and-presence) | [Storage](#summaries-storage-and-identity) | [Services](#services-and-drivers) |
@@ -32,7 +19,7 @@ The [terminology guide](./docs/content/Guidelines/Documentation-Guidelines/Fluid
 
 **Fluid Framework:** The libraries that let separate clients edit the same document.
 Each client runs its own container and data structures;
-the [service](#services-and-drivers) orders the operations (ops) they exchange.
+the [service](#services-and-drivers) orders the ops they exchange.
 To trace an edit, distinguish the code that delivers an op from the data structure that interprets it.
 
 ### Loading a container
@@ -93,18 +80,15 @@ so callers can check what an object offers.
 For example, the container checks `fluidExport.IRuntimeFactory` before using it.
 Being a Fluid object does not by itself mean the object stores shared data.
 
-**Shared object:** In container data modeling, a loadable collaborative object such as a DDS or a Data Object.
-The [container schema](./packages/framework/fluid-static/src/types.ts) can name either kind as an initial object.
-In implementation code, [`SharedObject`](./packages/dds/shared-object-base/src/sharedObject.ts) is also the name of a
-base class for DDSes. A Data Object need not inherit from that class.
-
 **Distributed data structure (DDS):** The client component that defines what an edit means
 and how concurrent edits affect its state.
-For example, [`SharedMap`](./packages/dds/map/src/map.ts) submits map operations
+For example, [`SharedMap`](./packages/dds/map/src/map.ts) submits map ops
 and processes sequenced messages using its map implementation.
 The service orders those messages; it does not decide which value a key holds.
 The [channel contract](./packages/runtime/datastore-definitions/src/channel.ts) lets the runtime connect the DDS to
 messaging and ask it to summarize its state.
+[`SharedObject`](./packages/dds/shared-object-base/src/sharedObject.ts) is a base class for DDS implementations
+that summarize synchronously. [`ISharedObject`](./packages/dds/shared-object-base/src/types.ts) is the interface.
 
 **Data Object:** A data-store-level object that exposes an application API over shared data.
 Assigning a value to an ordinary property on the class does not replicate it; writing it into a DDS does.
@@ -119,8 +103,10 @@ The directory is a DDS; the object that uses it is the Data Object.
 
 ## Messages and ordering
 
-- [Operation (op)](https://fluidframework.com/docs/concepts/tob#operations) |
-  [Total order broadcast and eventual consistency](https://fluidframework.com/docs/concepts/tob) |
+**[op](https://fluidframework.com/docs/concepts/tob#operations):** A message submitted for sequencing in a document.
+Use `op` (plural `ops`) as the term itself, not as an abbreviation.
+
+- [Total order broadcast and eventual consistency](https://fluidframework.com/docs/concepts/tob) |
   [Concurrent edits and optimistic DDSes](https://fluidframework.com/docs/data-structures/overview)
 - [Service sequence number](https://fluidframework.com/docs/api/driver-definitions/isequenceddocumentmessage-interface#sequencenumber-propertysignature)
   |
@@ -180,7 +166,7 @@ and provides access to stored ops and snapshots.
 It establishes a common order; clients run the DDS code that applies each edit.
 In [Routerlicious][routerlicious], different components implement ordering, delivery, and storage.
 
-**Fluid service driver:** The client-side adapter between the loader and a particular Fluid service.
+**Fluid driver:** The client-side adapter between the loader and a particular Fluid service.
 Its [`IDocumentServiceFactory`](./packages/common/driver-definitions/src/storage.ts) returns an `IDocumentService` for
 one document. That interface separates snapshot and blob storage (`connectToStorage`),
 previously sequenced ops (`connectToDeltaStorage`), and live messages (`connectToDeltaStream`).
