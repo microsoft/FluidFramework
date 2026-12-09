@@ -61,7 +61,9 @@ Encapsulation hides representation, not necessarily logical structure.
 Place these contracts in a module that does not import any item implementation:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":44,"end":69} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -93,6 +95,7 @@ export interface GroupMembers extends ItemMembers {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 `ItemSchema` is a runtime schema with a public `create()` factory.
@@ -106,7 +109,9 @@ The text library adds a readable `text` property and `replaceText()`.
 It has no logical children and no dependency on the final item set, so its schema can be defined once:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":74,"end":112} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -151,6 +156,7 @@ export const textComponent = (() => ({
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The explicit `TextItemSchema` annotation hides `content` while retaining the public factory and runtime identity.
@@ -166,7 +172,9 @@ A row needs the final item set, which is not yet available when its component fa
 Capture that dependency in a memoized schema getter:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":117,"end":147} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -203,6 +211,7 @@ export const rowComponent = ((lazyComposition) => {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 `RowSchema` exposes `getItems()`, `add()`, orientation, and construction, but not the backing `children` field.
@@ -226,7 +235,9 @@ The independently authored column library uses the same public operations with a
 It depends on the shared contracts, not on the row implementation:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":152,"end":180} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -261,6 +272,7 @@ export const columnComponent = ((lazyComposition) => {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The distinct scopes apply to both the group and its named child collection.
@@ -291,7 +303,9 @@ Only after composition does it obtain the public schemas and define the root and
 Application code can then export `EditorText`, `EditorRow`, and `EditorColumn` for consumers that need those runtime schema values:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":185,"end":205} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -318,6 +332,7 @@ function createEditorView() {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The resulting document contains a column, a row inside that column, and another column holding text inside the row.
@@ -335,7 +350,9 @@ Consumers need only public item contracts and the public text schema.
 Use `Tree.is` to narrow an item to text; otherwise traverse its logical children:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":210,"end":222} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -354,12 +371,15 @@ function findText(item: Item, schema: TextItemSchema): TextItem | undefined {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The following consumer gets its starting item from an existing view, reports missing text explicitly, displays the current value, subscribes, and edits:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":227,"end":244} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -383,6 +403,7 @@ function editExistingText(
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 `display` is an application callback, not a SharedTree API.
