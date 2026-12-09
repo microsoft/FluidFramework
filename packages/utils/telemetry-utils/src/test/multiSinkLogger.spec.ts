@@ -237,4 +237,67 @@ describe("MultiSinkLogger", () => {
 			assert.strictEqual(recordedB[0]?.logLevel, LogLevel.verbose);
 		});
 	});
+
+	describe("Event ownership", () => {
+		it("Does not leak changes made by one sink's logger into other sinks or the caller's event", () => {
+			const { sink: sinkA, recorded: recordedA } = createRecordingSink();
+			const { sink: sinkB, recorded: recordedB } = createRecordingSink();
+			const multiSink = createMultiSinkLogger({
+				loggers: [
+					createChildLogger({
+						logger: sinkA,
+						namespace: "A",
+						properties: { all: { fromA: 1 } },
+					}),
+					sinkB,
+				],
+			});
+			const logger = createChildLogger({
+				logger: multiSink,
+				namespace: "top",
+				properties: { all: { fromTop: 2 } },
+			});
+
+			const event = { eventName: "test", custom: 3 };
+			logger.sendTelemetryEvent(event);
+
+			assert.deepStrictEqual(event, { eventName: "test", custom: 3 });
+			assert.deepStrictEqual(recordedA[0]?.event, {
+				category: "generic",
+				eventName: "A:top:test",
+				custom: 3,
+				fromTop: 2,
+				fromA: 1,
+			});
+			assert.deepStrictEqual(recordedB[0]?.event, {
+				category: "generic",
+				eventName: "top:test",
+				custom: 3,
+				fromTop: 2,
+			});
+		});
+
+		it("Calls replaced send methods of loggers in a chain", () => {
+			const { sink, recorded } = createRecordingSink();
+			const multiSink = createMultiSinkLogger({ loggers: [sink] });
+			const logger = createChildLogger({ logger: multiSink, namespace: "child" });
+
+			const sent: string[] = [];
+			const originalMultiSinkSend = multiSink.send.bind(multiSink);
+			multiSink.send = (event, logLevel): void => {
+				sent.push(`multiSink:${event.eventName}`);
+				originalMultiSinkSend(event, logLevel);
+			};
+			const originalChildSend = logger.send.bind(logger);
+			logger.send = (event, logLevel): void => {
+				sent.push(`child:${event.eventName}`);
+				originalChildSend(event, logLevel);
+			};
+
+			logger.sendTelemetryEvent({ eventName: "test" });
+
+			assert.deepStrictEqual(sent, ["child:test", "multiSink:child:test"]);
+			assert.strictEqual(recorded[0]?.event.eventName, "child:test");
+		});
+	});
 });

@@ -12,11 +12,7 @@ import {
 	type TelemetryBaseEventPropertyType,
 } from "@fluidframework/core-interfaces";
 
-import {
-	CachedConfigProvider,
-	loggerIsMonitoringContext,
-	mixinMonitoringContext,
-} from "./config.js";
+import { loggerIsMonitoringContext, mixinMonitoringContext } from "./config.js";
 import {
 	extractLogSafeErrorProperties,
 	generateStack,
@@ -313,7 +309,41 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 			newEvent.duration = formatTick(newEvent.duration);
 		}
 
-		this.send(newEvent, logLevel);
+		this.sendOwnedEvent(newEvent, logLevel);
+	}
+
+	/**
+	 * Send an event which no other code will use after this call, so it may be modified rather than copied.
+	 *
+	 * @remarks
+	 * By default, this just calls {@link TelemetryLogger.send}.
+	 * The loggers in this package override it to add their properties to the event itself,
+	 * which avoids copying the event at every logger it flows through.
+	 *
+	 * @param event - the event to send, which this function may modify.
+	 * @param logLevel - the level of the log.
+	 */
+	protected sendOwnedEvent(event: ITelemetryBaseEvent, logLevel: LogLevel): void {
+		this.send(event, logLevel);
+	}
+
+	/**
+	 * Send an event which no other code will use after this call to the given logger.
+	 *
+	 * @param logger - the logger to send the event to.
+	 * @param event - the event to send, which the logger may modify.
+	 * @param logLevel - the level of the log.
+	 */
+	protected static sendOwnedEventTo(
+		logger: ITelemetryBaseLogger,
+		event: ITelemetryBaseEvent,
+		logLevel: LogLevel,
+	): void {
+		if (logger instanceof TelemetryLogger) {
+			logger.sendOwnedEvent(event, logLevel);
+		} else {
+			logger.send(event, logLevel);
+		}
 	}
 
 	/**
@@ -359,9 +389,16 @@ export abstract class TelemetryLogger implements TelemetryLoggerExt {
 		);
 	}
 
-	protected prepareEvent(event: ITelemetryBaseEvent): ITelemetryBaseEvent {
+	/**
+	 * Prepares an event to be sent by this logger, by adding this logger's namespace and properties to it.
+	 *
+	 * @param event - the event to prepare.
+	 * @param owned - whether no other code will use the event after this call, so it can be modified rather than copied.
+	 * @returns The event if it is owned, otherwise a copy of it.
+	 */
+	protected prepareEvent(event: ITelemetryBaseEvent, owned = false): ITelemetryBaseEvent {
 		const includeErrorProps = event.category === "error" || event.error !== undefined;
-		const newEvent = copyEvent(event);
+		const newEvent = owned ? event : copyEvent(event);
 		if (this.namespace !== undefined) {
 			newEvent.eventName = `${this.namespace}${TelemetryLogger.eventNamespaceSeparator}${newEvent.eventName}`;
 		}
@@ -438,21 +475,14 @@ export class ChildLogger extends TelemetryLogger {
 		// the callstack overhead, just generate a new logger that includes everything from the previous
 		if (baseLogger instanceof ChildLogger) {
 			const combinedProperties: ITelemetryLoggerPropertyBags = {};
-			for (const extendedProps of [baseLogger.properties, properties]) {
-				if (extendedProps !== undefined) {
-					if (extendedProps.all !== undefined) {
-						combinedProperties.all = {
-							...combinedProperties.all,
-							...extendedProps.all,
-						};
-					}
-					if (extendedProps.error !== undefined) {
-						combinedProperties.error = {
-							...combinedProperties.error,
-							...extendedProps.error,
-						};
-					}
-				}
+			const baseProperties = baseLogger.properties;
+			const all = mergePropertyBags(baseProperties?.all, properties?.all);
+			if (all !== undefined) {
+				combinedProperties.all = all;
+			}
+			const error = mergePropertyBags(baseProperties?.error, properties?.error);
+			if (error !== undefined) {
+				combinedProperties.error = error;
 			}
 
 			const combinedNamespace =
@@ -486,9 +516,15 @@ export class ChildLogger extends TelemetryLogger {
 
 		// propagate the monitoring context
 		if (loggerIsMonitoringContext(baseLogger)) {
-			mixinMonitoringContext(this, new CachedConfigProvider(this, baseLogger.config));
+			mixinMonitoringContext(this, baseLogger.config);
 		}
 	}
+
+	/**
+	 * The implementation of {@link ChildLogger.send} in this class, used to detect whether it has been replaced.
+	 */
+	// eslint-disable-next-line @typescript-eslint/unbound-method -- Only compared by identity, never called.
+	private static readonly classSend = ChildLogger.prototype.send;
 
 	public get minLogLevel(): LogLevel | undefined {
 		return this.baseLogger.minLogLevel;
@@ -508,10 +544,32 @@ export class ChildLogger extends TelemetryLogger {
 	 * @param logLevel - the level of the log
 	 */
 	public send(event: ITelemetryBaseEvent, logLevel?: LogLevel): void {
+		this.sendCore(event, logLevel, false);
+	}
+
+	protected override sendOwnedEvent(event: ITelemetryBaseEvent, logLevel: LogLevel): void {
+		// If send has been replaced, for example by a test spy, it must still see the event.
+		if (this.send === ChildLogger.classSend) {
+			this.sendCore(event, logLevel, true);
+		} else {
+			this.send(event, logLevel);
+		}
+	}
+
+	private sendCore(
+		event: ITelemetryBaseEvent,
+		logLevel: LogLevel | undefined,
+		owned: boolean,
+	): void {
 		if (this.shouldFilterOutEvent(event, logLevel)) {
 			return;
 		}
-		this.baseLogger.send(this.prepareEvent(event), logLevel ?? LogLevel.essential);
+		// The prepared event is either owned or a new copy, so no other code uses it after this call.
+		TelemetryLogger.sendOwnedEventTo(
+			this.baseLogger,
+			this.prepareEvent(event, owned),
+			logLevel ?? LogLevel.essential,
+		);
 	}
 }
 
@@ -633,7 +691,26 @@ export class MultiSinkLogger extends TelemetryLogger {
 	 * @param logLevel - the level of the log
 	 */
 	public send(event: ITelemetryBaseEvent, logLevel?: LogLevel): void {
-		const newEvent = this.prepareEvent(event);
+		this.sendToLoggers(this.prepareEvent(event), logLevel);
+	}
+
+	/**
+	 * The implementation of {@link MultiSinkLogger.send} in this class, used to detect whether it has been replaced.
+	 */
+	// eslint-disable-next-line @typescript-eslint/unbound-method -- Only compared by identity, never called.
+	private static readonly classSend = MultiSinkLogger.prototype.send;
+
+	protected override sendOwnedEvent(event: ITelemetryBaseEvent, logLevel: LogLevel): void {
+		// If send has been overridden or replaced, for example by a test spy, it must still see the event.
+		if (this.send === MultiSinkLogger.classSend) {
+			this.sendToLoggers(this.prepareEvent(event, true), logLevel);
+		} else {
+			this.send(event, logLevel);
+		}
+	}
+
+	private sendToLoggers(newEvent: ITelemetryBaseEvent, logLevel: LogLevel | undefined): void {
+		// Each logger is sent the same event, so none of them own it.
 		for (const logger of this.loggers) {
 			logger.send(newEvent, logLevel ?? LogLevel.essential);
 		}
@@ -981,6 +1058,20 @@ function copyEvent(event: ITelemetryBaseEvent): ITelemetryBaseEvent {
 		}
 	}
 	return copy;
+}
+
+/**
+ * Merges two property bags into a new one, where the properties of the second take precedence.
+ * @returns The merged property bag, or undefined if both are undefined.
+ */
+function mergePropertyBags(
+	first: ITelemetryLoggerPropertyBag | undefined,
+	second: ITelemetryLoggerPropertyBag | undefined,
+): ITelemetryLoggerPropertyBag | undefined {
+	if (first === undefined) {
+		return second === undefined ? undefined : { ...second };
+	}
+	return second === undefined ? { ...first } : { ...first, ...second };
 }
 
 /**
