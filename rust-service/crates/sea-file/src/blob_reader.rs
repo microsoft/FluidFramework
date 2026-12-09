@@ -5,7 +5,7 @@ use std::{
     io::{self, Read},
     pin::Pin,
     sync::Arc,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
 use bytes::Bytes;
@@ -90,21 +90,17 @@ impl<Source: Read + Send + Unpin + 'static> AsyncRead for BlobFileReader<Source>
                     })
                 }));
             }
-            match self.job.as_mut().expect("active read").as_mut().poll(cx) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(result) => {
-                    self.job = None;
-                    match result {
-                        Ok((source, bytes)) => {
-                            self.source = Some(source);
-                            self.remaining -= bytes.len() as u64;
-                            self.buffered = bytes;
-                        }
-                        Err(error) => {
-                            self.failed = true;
-                            return Poll::Ready(Err(error));
-                        }
-                    }
+            let result = ready!(self.job.as_mut().expect("active read").as_mut().poll(cx));
+            self.job = None;
+            match result {
+                Ok((source, bytes)) => {
+                    self.source = Some(source);
+                    self.remaining -= bytes.len() as u64;
+                    self.buffered = bytes;
+                }
+                Err(error) => {
+                    self.failed = true;
+                    return Poll::Ready(Err(error));
                 }
             }
         }
