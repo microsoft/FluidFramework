@@ -256,7 +256,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rebase over rollback: (B ↷ A⁻¹) ↷ A <=> B", () => {
+		it("rebase over empty sandwich: (B ↷ A⁻¹) ↷ A <=> B", () => {
 			let scenarioNumber = 0;
 			for (const [changeA] of historiesOfDepth(1)) {
 				const fork = parent.fork();
