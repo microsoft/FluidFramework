@@ -3,6 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import { strict as assert } from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -901,7 +902,6 @@ function checkEntrypointSourcesDependencies(
 					? path.resolve(packageDir, values.tsconfigMain)
 					: ts.findConfigFile(path.dirname(mainPath), ts.sys.fileExists);
 			let uncoveredCompiler: string | undefined;
-			let unsupportedCompiler: string | undefined;
 			let mismatchedCompiler: { command: string; options: readonly string[] } | undefined;
 			// TscDependentTask hashes only compiler leaves in its dependency set.
 			// Declared dependencies are flattened transitively, but an && edge adds only
@@ -937,11 +937,9 @@ function checkEntrypointSourcesDependencies(
 							);
 						}
 						// Build mode support would require handling multiple project references.
-						// It is not well supported for an incremental build system and can be rejected outright.
-						if (parsed.options.build) {
-							unsupportedCompiler = candidate;
-							return false;
-						}
+						// It is not well supported for an incremental build system and should
+						// have rejected outright under TscUtil.parseCommandLine.
+						assert(!parsed.options.build, "Build mode is not supported for Fluid builds");
 						const config = tscUtils.findConfigFile(packageDir, parsed);
 						if (
 							mainConfig === undefined ||
@@ -1025,12 +1023,6 @@ function checkEntrypointSourcesDependencies(
 			const hasCompiler =
 				hasMatchingCompiler(steps[index - 1] ?? "", new Set([script])) ||
 				prerequisites.some((task) => taskHasMatchingCompiler(task, new Set([script]), true));
-			if (unsupportedCompiler !== undefined) {
-				errors.push(
-					`TypeScript build mode (--build/-b) is not supported for script '${script}'. Use --project with incremental compilation instead: ${unsupportedCompiler}`,
-				);
-				continue;
-			}
 			if (hasCompiler) {
 				continue;
 			}
