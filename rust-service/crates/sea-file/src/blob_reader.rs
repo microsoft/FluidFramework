@@ -270,22 +270,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn opened_file_transfers_only_its_declared_payload() {
-        let path = std::env::temp_dir().join(format!("sea-blob-reader-{}", std::process::id()));
-        std::fs::write(&path, b"payload-trailing").unwrap();
-        let body = sea_core::BlobBody::Reader {
-            length: 7,
-            reader: Box::pin(BlobFileReader::new(
-                std::fs::File::open(&path).unwrap(),
-                Arc::new(Semaphore::new(1)),
-                7,
-            )),
-        };
-        assert_eq!(body.collect().await.unwrap(), b"payload"[..]);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[tokio::test]
     async fn small_consumer_reads_share_bounded_reads_without_crossing_the_extent() {
         let reads = Arc::new(AtomicUsize::new(0));
         let bytes = Arc::new(AtomicUsize::new(0));

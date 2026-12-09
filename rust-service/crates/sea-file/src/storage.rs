@@ -3512,13 +3512,13 @@ mod tests {
             assert_eq!(components.blobs.get_blob(id).await.unwrap(), b"Payload"[..]);
             drop(components);
 
-            for record in [&original[..33], &original[..34]] {
+            for (record, expected) in [(&original[..33], &b""[..]), (&original[..34], &b"p"[..])] {
                 fs::write(&path, record).unwrap();
                 let components = storage.open_document(&created.id).await.unwrap().unwrap();
-                assert_eq!(components.blobs.get_blob(id).await.unwrap(), record[33..]);
+                assert_eq!(components.blobs.get_blob(id).await.unwrap(), expected);
                 drop(components);
             }
-            for record in [vec![], original[..32].to_vec(), vec![2; 33]] {
+            for record in [&[][..], &original[..32], &[2; 33]] {
                 fs::write(&path, record).unwrap();
                 let components = storage.open_document(&created.id).await.unwrap().unwrap();
                 assert!(matches!(
