@@ -1778,14 +1778,14 @@ impl SnapshotArchive for FileSnapshots {
 }
 
 /// A body's independent cursor retains the document lease, including during blocking reads.
-struct BlobSource {
+struct LeasedBlobFile {
     /// Positioned immediately after the immutable blob record header.
     file: fs::File,
     /// Keeps the sidecar lock alive without retaining a worker permit.
     _opening: Arc<Opening>,
 }
 
-impl std::io::Read for BlobSource {
+impl std::io::Read for LeasedBlobFile {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         self.file.read(bytes)
     }
@@ -1879,7 +1879,7 @@ impl FileBlobs {
         Ok(BlobBody::Reader {
             length,
             reader: Box::pin(crate::blob_reader::BlobFileReader::new(
-                BlobSource {
+                LeasedBlobFile {
                     file,
                     _opening: self.0.clone(),
                 },
