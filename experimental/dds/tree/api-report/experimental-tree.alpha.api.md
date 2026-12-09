@@ -425,14 +425,18 @@ export interface IRevertible {
 // @alpha @sealed
 export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdContext {
     applyEdit(...changes: readonly Change[]): Edit<InternalizedChange>;
+    // (undocumented)
     applyEdit(changes: readonly Change[]): Edit<InternalizedChange>;
     applyEditInternal(editOrChanges: Edit<ChangeInternal> | readonly ChangeInternal[]): Edit<ChangeInternal>;
     attributeNodeId(id: NodeId): AttributionId;
     readonly attributionId: AttributionId;
     readonly connected: boolean;
+    // (undocumented)
     readonly currentView: RevisionView;
+    // (undocumented)
     readonly edits: OrderedEditSet<InternalizedChange>;
     equals(sharedTree: ISharedTree): boolean;
+    // (undocumented)
     getRuntime(): IFluidDataStoreRuntime;
     getWriteFormat(): WriteFormat;
     initializeLocal(): void;

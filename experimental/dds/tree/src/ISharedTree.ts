@@ -7,8 +7,7 @@ import type { ITelemetryBaseProperties } from '@fluidframework/core-interfaces';
 import type { IChannelServices, IFluidDataStoreRuntime } from '@fluidframework/datastore-definitions/internal';
 import type { ISummaryTreeWithStats } from '@fluidframework/runtime-definitions/internal';
 import type { IFluidSerializer, ISharedObject } from '@fluidframework/shared-object-base/internal';
-// eslint-disable-next-line import-x/no-internal-modules -- Preserve the existing logger contract.
-import type { ITelemetryLoggerExt } from '@fluidframework/telemetry-utils/legacy';
+import type { ITelemetryLoggerExt } from '@fluidframework/telemetry-utils/internal';
 
 import type { Change } from './ChangeTypes.js';
 import type { OrderedEditSet } from './EditLog.js';
@@ -36,150 +35,129 @@ import type {
  */
 export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdContext {
 	/**
-	 * The attribution ID for nodes that this tree creates.
-	 * With write format 0.1.1 or later, the constructor can configure this ID.
-	 * Trees with write format 0.0.2 use the nil UUID instead.
+	 * The UUID used for attribution of nodes created by this SharedTree. All shared trees with a write format of 0.1.1 or
+	 * greater have a unique attribution ID which may be configured in the constructor. All other shared trees (i.e. those
+	 * with a write format of 0.0.2) use the nil UUID as their attribution ID.
 	 */
 	readonly attributionId: AttributionId;
 
 	/**
-	 * Whether this tree has an active connection to the delta stream.
-	 * A local tree remains disconnected until it attaches to the document and establishes that connection.
+	 * Gets the connection state
+	 * @returns The state of the connection
 	 */
 	readonly connected: boolean;
 
 	/**
-	 * The view after all known edits, including local edits.
+	 * @returns the current view of the tree.
 	 */
 	readonly currentView: RevisionView;
 
 	/**
-	 * The ordered edit history, including local edits.
+	 * @returns the edit history of the tree.
 	 */
 	readonly edits: OrderedEditSet<InternalizedChange>;
 
 	/**
-	 * The logger for tree events.
+	 * logger for SharedTree events.
 	 */
 	readonly logger: ITelemetryLoggerExt;
 
 	/**
-	 * Access to revision views through the current and deprecated history methods.
+	 * Viewer for trees defined by editLog. This allows access to views of the tree at different revisions (various points in time).
 	 */
 	readonly logViewer: LogViewer;
 
 	/**
-	 * Applies changes to the most recent revision.
-	 * Because this revision can change as remote edits arrive, use {@link Checkout} when you need snapshot isolation.
-	 *
-	 * @param changes - The changes to apply.
-	 * @returns The new edit.
+	 * Applies a set of changes to this tree. The result will be reflected in `SharedTree.currentView`.
+	 * This method does not allow for snapshot isolation, as the changes are always applied to the most recent revision.
+	 * If it is desireable to read from and apply changes to a fixed view that does not change when remote changes arrive, `Checkout`
+	 * should be used instead.
 	 */
 	applyEdit(...changes: readonly Change[]): Edit<InternalizedChange>;
-
-	/**
-	 * Applies an array of changes to the most recent revision.
-	 * Because this revision can change as remote edits arrive, use {@link Checkout} when you need snapshot isolation.
-	 *
-	 * @param changes - The changes to apply.
-	 * @returns The new edit.
-	 */
 	applyEdit(changes: readonly Change[]): Edit<InternalizedChange>;
 
 	/**
-	 * Applies internal changes or an edit to the most recent revision.
-	 * This method is for internal use only, so application code must use `applyEdit` instead.
-	 *
-	 * @param editOrChanges - The edit or internal changes to apply.
-	 * @returns The applied edit.
+	 * Applies a set of internal changes to this tree. The result will be reflected in `SharedTree.currentView`.
+	 * External users should use one of the more specialized functions, like `applyEdit` which handles constructing the actual `Edit`
+	 * and uses public Change types.
+	 * This is exposed for internal use only.
 	 */
 	applyEditInternal(editOrChanges: Edit<ChangeInternal> | readonly ChangeInternal[]): Edit<ChangeInternal>;
 
 	/**
-	 * Gets the attribution ID of the tree that generated a node ID.
-	 * Attribution requires write format 0.1.1 or later.
-	 * With write format 0.0.2, attribution is unavailable and this method returns the nil UUID instead.
-	 *
-	 * @param id - The node ID to inspect.
-	 * @returns The attribution ID, or the nil UUID for write format 0.0.2.
+	 * Returns the attribution ID associated with the SharedTree that generated the given node ID. This is generally only useful for clients
+	 * with a write format of 0.1.1 or greater since older clients cannot be given an attribution ID and will always use the default
+	 * `attributionId` of the tree.
 	 */
 	attributeNodeId(id: NodeId): AttributionId;
 
 	/**
-	 * Compares semantic views and ordered edit IDs for internal correctness tests.
-	 * This comparison ignores whether edits are local or sequenced, and it also excludes:
+	 * Compares this shared tree to another for equality. Should only be used for internal correctness testing.
 	 *
-	 * - Open edits.
-	 * - Tree IDs.
-	 * - Event listeners.
-	 * - Cache state.
+	 * Equality means that the histories as captured by the EditLogs are equivalent.
 	 *
-	 * @param sharedTree - The tree to compare.
-	 * @returns Whether the trees have equal views and edit IDs.
+	 * Equality does not include:
+	 *
+	 * - if an edit is open
+	 *
+	 * - the shared tree's id
+	 *
+	 * - local vs sequenced status of edits
+	 *
+	 * - registered event listeners
+	 *
+	 * - state of caches
 	 */
 	equals(sharedTree: ISharedTree): boolean;
 
-	/**
-	 * Gets the runtime that owns this tree.
-	 * @returns The data store runtime.
-	 */
 	getRuntime(): IFluidDataStoreRuntime;
 
 	/**
-	 * Gets the write format that this tree currently uses.
-	 * The constructor sets the initial format, but the tree can upgrade it during collaboration or summary load.
-	 *
-	 * @returns The current write format.
+	 * The write format version currently used by this `SharedTree`. This is always initialized to the write format
+	 * passed to the tree's constructor, but it may automatically upgrade over time (e.g. when connected to another
+	 * SharedTree with a higher write format, or when loading a summary with a higher write format).
 	 */
 	getWriteFormat(): WriteFormat;
 
 	/**
-	 * Converts a public change to the internal representation used by `applyEditInternal`.
-	 * Like `applyEditInternal`, this method is for internal use only.
-	 *
-	 * @param change - The change to convert.
-	 * @returns The internal change.
+	 * Converts a public Change type to an internal representation.
+	 * This is exposed for internal use only.
 	 */
 	internalizeChange(change: Change): ChangeInternal;
 
 	/**
-	 * Initializes a new tree as a local object.
-	 * The tree can later attach to the document and become shared.
+	 * Initializes the object as a local, non-shared object. This object can become shared after
+	 * it is attached to the document.
 	 */
 	initializeLocal(): void;
 
 	/**
-	 * Loads an existing tree from storage and connects it to the supplied services.
-	 * For a new tree, use `initializeLocal` instead.
-	 *
-	 * @param services - The storage and delta services for the tree.
-	 * @returns A promise that resolves after the tree loads and connects to the services.
+	 * A shared object, after construction, can either be loaded in the case that it is already part of
+	 * a shared document. Or later attached if it is being newly added.
+	 * @param services - Services used by the shared object
 	 */
 	load(services: IChannelServices): Promise<void>;
 
 	/**
-	 * Initializes the tree from a serialized summary for tests.
-	 * Because this method initializes the tree, call it before local state exists.
-	 *
-	 * @param blobData - The serialized summary.
+	 * Initialize shared tree with a serialized summary. This is used for testing.
 	 * @returns Statistics about the loaded summary.
 	 */
 	loadSerializedSummary(blobData: string): ITelemetryBaseProperties;
 
 	/**
-	 * Loads a deserialized summary before local state exists.
-	 * @param summary - The summary to load.
+	 * Initialize shared tree with a deserialized summary.
 	 */
 	loadSummary(summary: SharedTreeSummaryBase): void;
 
 	/**
-	 * Applies edits from another tree, with optional stable ID conversion.
-	 * This conversion changes references to stable IDs but leaves edit payloads unchanged.
+	 * Merges `edits` from `other` into this SharedTree.
+	 * @param other - Tree containing the edits that should be applied to this one.
+	 * @param edits - Iterable of edits from `other` to apply.
+	 * @param stableIdRemapper - Optional remapper to translate stable identities from `other` into stable identities on this tree.
+	 * Any references that `other` contains to a stable id `foo` will be replaced with references to the id `stableIdRemapper(foo)`.
 	 *
-	 * @param other - The source tree.
-	 * @param edits - The source edits to apply, in order.
-	 * @param stableIdRemapper - An optional function that replaces each reference to a stable ID `id` from `other` with `stableIdRemapper(id)`.
-	 * @returns The IDs of the new edits.
+	 * Payloads on the edits are left intact.
+	 * @returns a list containing `EditId`s for all applied edits.
 	 */
 	mergeEditsFrom(
 		other: ISharedTree,
@@ -188,39 +166,35 @@ export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdCon
 	): EditId[];
 
 	/**
-	 * Applies an edit that reverses a previous edit.
-	 * @param editId - The ID of the edit to revert.
-	 * @returns The replacement edit ID, or undefined if the edit cannot be inverted.
+	 * Reverts a previous edit by applying a new edit containing the inverse of the original edit's changes.
+	 * @param editId - the edit to revert
+	 * @returns the id of the new edit, or undefined if the original edit could not be inverted given the current tree state.
 	 */
 	revert(editId: EditId): EditId | undefined;
 
 	/**
-	 * Computes the inverse of internal changes.
-	 * @param changes - The changes to invert.
-	 * @param before - The view before the original changes.
-	 * @returns The inverse changes, or undefined if inversion fails.
+	 * Revert the given changes
+	 * @param changes - the changes to revert
+	 * @param before - the revision view before the changes were originally applied
+	 * @returns the inverse of `changes` or undefined if the changes could not be inverted for the given tree state.
 	 */
 	revertChanges(changes: readonly InternalizedChange[], before: RevisionView): ChangeInternal[] | undefined;
 
 	/**
-	 * Saves the tree as a serialized summary for tests.
-	 * The tree must have no local edits before it can create this summary.
+	 * Saves this SharedTree into a serialized summary. This is used for testing.
 	 *
-	 * @param options - An optional serializer. The tree serializer is the default.
-	 * @returns The serialized summary.
+	 * @param options - Optional serializer to use. If not passed in, SharedTree's serializer is used.
 	 */
 	saveSerializedSummary(options?: { serializer?: IFluidSerializer }): string;
 
 	/**
-	 * Saves a deserialized summary when no local edits remain.
-	 * @returns The summary.
+	 * Saves this SharedTree into a deserialized summary.
 	 */
 	saveSummary(): SharedTreeSummaryBase;
 
 	/**
-	 * Creates a single-blob summary when no local edits remain.
-	 * @param serializer - The serializer for handles in the summary.
-	 * @returns The summary and its statistics.
+	 * Gets a form of the object that can be serialized.
+	 * @returns A tree representing the snapshot of the shared object.
 	 */
 	summarizeCore(serializer: IFluidSerializer): ISummaryTreeWithStats;
 }

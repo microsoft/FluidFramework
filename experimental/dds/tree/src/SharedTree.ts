@@ -26,7 +26,7 @@ import {
 	SharedObject,
 	createSingleBlobSummary,
 } from '@fluidframework/shared-object-base/internal';
-import type { TelemetryLoggerExt } from '@fluidframework/telemetry-utils/internal';
+import type { ITelemetryLoggerExt, TelemetryLoggerExt } from '@fluidframework/telemetry-utils/internal';
 import {
 	IEventSampler,
 	ITelemetryLoggerPropertyBags,
@@ -34,8 +34,6 @@ import {
 	createChildLogger,
 	createSampledLogger,
 } from '@fluidframework/telemetry-utils/internal';
-// eslint-disable-next-line import-x/no-internal-modules -- Needed to avoid specialized /internal ITelemetryLoggerExt
-import type { ITelemetryLoggerExt } from '@fluidframework/telemetry-utils/legacy';
 
 import { BuildNode, BuildTreeNode, Change, ChangeType } from './ChangeTypes.js';
 import { RestOrArray, copyPropertyIfDefined, fail, unwrapRestOrArray } from './Common.js';
