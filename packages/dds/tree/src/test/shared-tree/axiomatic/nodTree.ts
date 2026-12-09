@@ -1,0 +1,88 @@
+/*!
+ * Copyright (c) Microsoft Corporation and contributors. All rights reserved.
+ * Licensed under the MIT License.
+ */
+
+import { strict as assert } from "node:assert";
+
+import { ForestTypeOptimized, Tree, type TreeCheckout } from "../../../shared-tree/index.js";
+import {
+	TreeViewConfiguration,
+	SchemaFactory,
+	toInitialSchema,
+	type ValidateRecursiveSchema,
+} from "../../../simple-tree/index.js";
+import {
+	checkoutWithContent,
+	fieldCursorFromInsertable,
+	testIdCompressor,
+} from "../../utils.js";
+
+export type SequenceFieldKey = "l" | "r";
+
+const sf = new SchemaFactory("axioms");
+export class Nod extends sf.objectRecursive("Nod", {
+	l: sf.requiredRecursive([() => NodArray]),
+	r: sf.requiredRecursive([() => NodArray]),
+	id: sf.required(sf.string),
+}) {}
+{
+	type _check = ValidateRecursiveSchema<typeof Nod>;
+}
+export class NodArray extends sf.arrayRecursive("NodArray", [() => Nod]) {}
+{
+	type _check = ValidateRecursiveSchema<typeof NodArray>;
+}
+
+function nod(id: string, l?: Nod[], r?: Nod[]): Nod {
+	return new Nod({ id, l: new NodArray(l), r: new NodArray(r) });
+}
+export const nodViewConfiguration = new TreeViewConfiguration({ schema: Nod });
+
+/**
+ * Create a JSON object root containing two arrays and an initially absent optional property.
+ * The caller owns the checkout.
+ */
+export function createNodCheckout(): TreeCheckout {
+	return checkoutWithContent(
+		{
+			schema: toInitialSchema(Nod),
+			initialTree: fieldCursorFromInsertable(Nod, makeInitialTree()),
+		},
+		{ forestType: ForestTypeOptimized, idCompressor: testIdCompressor },
+	);
+}
+
+export function makeInitialTree(): Nod {
+	return nod(
+		"root",
+		[nod("L1"), nod("L2", [nod("LL")], [])],
+		[nod("R1"), nod("R2", [], [nod("RR")])],
+	);
+}
+
+export interface FieldLocation {
+	readonly parent: string;
+	readonly field: SequenceFieldKey;
+	readonly index: number;
+}
+
+export function getAllNods(node: Nod, allNods: Map<string, Nod>): void {
+	allNods.set(node.id, node);
+	for (const child of node.l) {
+		getAllNods(child, allNods);
+	}
+	for (const child of node.r) {
+		getAllNods(child, allNods);
+	}
+}
+
+export function nodeLocation(node: Nod): FieldLocation {
+	const parentArray = Tree.parent(node);
+	assert(Tree.is(parentArray, NodArray), "Nod must be under a NodArray");
+	const parentNod = Tree.parent(parentArray);
+	assert(Tree.is(parentNod, Nod), "NodArray must be under a Nod");
+	const field = parentNod.l === parentArray ? "l" : "r";
+	const index = parentArray.indexOf(node);
+	return { parent: parentNod.id ?? node.id, field, index };
+}
