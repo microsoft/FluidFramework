@@ -3,7 +3,6 @@
 **Status:** Draft design direction with an implemented first milestone, not a complete specification.
 
 **Implementation baseline:** [microsoft/FluidFramework#28520](https://github.com/microsoft/FluidFramework/pull/28520), now merged.
-Implementation claims below refer to its final head, `e11581cbbed5666d9e43987d50ba0fb2afb93490` on `branch-checkout-api`, rather than the current workspace.
 
 This document distinguishes implemented behavior from design principles, illustrative APIs, and open questions.
 
