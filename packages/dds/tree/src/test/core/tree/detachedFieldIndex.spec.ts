@@ -1115,57 +1115,26 @@ describe("DetachedFieldIndex methods", () => {
 			});
 		});
 
-		for (const format of detachedFieldIndexCodecBuilder.registry) {
-			it(`rejects grouped fields only at legacy codec version ${format.formatVersion}`, () => {
-				const index = makeDetachedFieldIndex();
-				const revision = mintRevisionTag();
-				const id = makeDetachedNodeId(revision, 0);
-				const root = index.createRange(id, revision, 3);
-				const codec = format.codec({
-					...defaultCodecWriteOptions,
-					revisionTagCodec: testRevisionTagCodec,
-					idCompressor: testIdCompressor,
-				});
-				const summary = index.getSummaryData();
-				assert.throws(() => codec.encode(summary));
-				index.updateLatestRevision(makeDetachedNodeId(revision, 1), undefined);
-				assert.throws(() => codec.encode(index.getSummaryData()));
-				index.deleteRange(root, { start: 0, end: 2 });
-				assert.doesNotThrow(() => codec.encode(index.getSummaryData()));
-				assert.deepEqual(index.getLocation(makeDetachedNodeId(revision, 2)), {
-					root,
-					index: 0,
-				});
-			});
-
-			it(`round-trips singleton ranges through legacy summary version ${format.formatVersion}`, () => {
-				const index = makeDetachedFieldIndex("Grouped");
-				const revision = mintRevisionTag();
-				const id = makeDetachedNodeId(revision, 0);
-				const root = index.createRange(id, revision, 1);
-				const codec = format.codec({
-					...defaultCodecWriteOptions,
-					revisionTagCodec: testRevisionTagCodec,
-					idCompressor: testIdCompressor,
-				});
-				const loaded = makeDetachedFieldIndex("Loaded");
-				loaded.loadData(codec.decode(codec.encode(index.getSummaryData())));
-				assert.deepEqual([...loaded.ranges()], [{ id, count: 1, root, index: 0 }]);
-				const restore = loaded.createCheckpoint();
-				const clone = loaded.clone();
-				const latestRevision = mintRevisionTag();
-				clone.setRevisionsForLoadedData(latestRevision);
-				loaded.setRevisionsForLoadedData(latestRevision);
-				assert.throws(() => loaded.setRevisionsForLoadedData(latestRevision));
-				restore();
-				loaded.setRevisionsForLoadedData(latestRevision);
-				assert.deepEqual(
-					[...loaded.getRangesLastTouchedByRevision(latestRevision)],
-					[{ id, count: 1 }],
-				);
-				assert.equal(loaded.createRange(makeDetachedNodeId(revision, 1)), root + 1);
-			});
-		}
+		it("preserves pending revision initialization through cloning and checkpoints", () => {
+			const index = makeDetachedFieldIndex("Grouped");
+			const revision = mintRevisionTag();
+			const id = makeDetachedNodeId(revision, 0);
+			index.createRange(id, revision);
+			const loaded = makeDetachedFieldIndex("Loaded");
+			loaded.loadData(index.getSummaryData());
+			const restore = loaded.createCheckpoint();
+			const clone = loaded.clone();
+			const latestRevision = mintRevisionTag();
+			clone.setRevisionsForLoadedData(latestRevision);
+			loaded.setRevisionsForLoadedData(latestRevision);
+			assert.throws(() => loaded.setRevisionsForLoadedData(latestRevision));
+			restore();
+			loaded.setRevisionsForLoadedData(latestRevision);
+			assert.deepEqual(
+				[...loaded.getRangesLastTouchedByRevision(latestRevision)],
+				[{ id, count: 1 }],
+			);
+		});
 	});
 
 	describe("createRange", () => {

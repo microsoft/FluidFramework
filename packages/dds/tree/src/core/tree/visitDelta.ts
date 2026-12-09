@@ -502,7 +502,13 @@ interface PassConfig {
 	readonly func: Pass;
 
 	/**
-	 * The detached root whose subtree is being visited, if any.
+	 * The detached node ID of the root whose subtree is being visited, if any.
+	 *
+	 * @remarks
+	 * Remains unchanged while visiting descendants, including newly attached nodes.
+	 * Used to detect attachments that would place this root beneath itself and close a cycle.
+	 * This identifies a node, not a forest field: sharing a field does not itself imply a cycle.
+	 * This field is undefined when the pass is not currently in the subtree of a detached root.
 	 */
 	currentRoot: Delta.DetachedNodeId | undefined;
 
