@@ -66,12 +66,15 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * @param visitor - The object to notify of the changes encountered.
  * @param detachedFieldIndex - Index responsible for keeping track of the existing detached fields.
  * @param latestRevision - The latest revision tag associated with this delta.
+ * @param allowGroupedDetaches - The owning checkout's grouped-detach policy.
+ * Currently reserved: traversal still creates singleton detached fields.
  */
 export function visitDelta(
 	delta: Delta.Root,
 	visitor: DeltaVisitor,
 	detachedFieldIndex: DetachedFieldIndex,
 	latestRevision: RevisionTag | undefined,
+	allowGroupedDetaches: boolean = false,
 ): void {
 	const detachPassRoots: RootChanges = new Map();
 	const attachPassRoots: RootChanges = new Map();
@@ -93,6 +96,7 @@ export function visitDelta(
 	}
 	const detachConfig: PassConfig = {
 		func: detachPass,
+		allowGroupedDetaches,
 		latestRevision,
 		refreshers,
 		detachedFieldIndex,
@@ -116,10 +120,11 @@ export function visitDelta(
 		detachedFieldIndex,
 		visitor,
 		refreshers,
-		latestRevision,
+		detachConfig,
 	);
 	const attachConfig: PassConfig = {
 		func: attachPass,
+		allowGroupedDetaches,
 		latestRevision,
 		refreshers,
 		detachedFieldIndex,
@@ -291,6 +296,7 @@ function fixedPointVisitOfRoots(
  * @param mapToUpdate - A map to update based on the transfers being performed.
  * @param detachedFieldIndex - The index to update based on the transfers being performed.
  * @param visitor - The visitor to inform of the transfers being performed.
+ * @param config - The revision and detached-field creation policy for these transfers.
  */
 function transferRoots(
 	rootTransfers: readonly Delta.DetachedNodeRename[],
@@ -298,8 +304,9 @@ function transferRoots(
 	detachedFieldIndex: DetachedFieldIndex,
 	visitor: DeltaVisitor,
 	refreshers: NestedMap<Major, Minor, ITreeCursorSynchronous>,
-	revision?: RevisionTag,
+	config: PassConfig,
 ): void {
+	const revision = config.latestRevision;
 	let nextBatch = rootTransfers.filter(({ oldId, newId, count }) => {
 		// It's possible for a detached node to be revived transiently such that it ends up back in the same detached field.
 		// Making such a transfer wouldn't just be inefficient, it would lead us to mistakenly think we have moved all content
@@ -503,6 +510,7 @@ export interface DeltaVisitor {
 
 interface PassConfig {
 	readonly func: Pass;
+	readonly allowGroupedDetaches: boolean;
 
 	/**
 	 * The detached node ID of the root whose subtree is being visited, if any.
