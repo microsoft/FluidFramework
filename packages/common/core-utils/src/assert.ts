@@ -174,7 +174,7 @@ export function prefixPredicate(
 }
 
 /**
- * Checks a predicate in development. The production implementation does not evaluate the predicate.
+ * Asserts that can be conditionally enabled in debug/development builds but will be optimized out of production builds.
  *
  * Enabled when {@link nonProductionConditionalsIncluded} is true.
  *
@@ -198,8 +198,9 @@ export function prefixPredicate(
  * @privateRemarks
  * This design was chosen to accomplish two main goals:
  *
- * 1. Disable debug checks through package resolution, independently of minification.
- * Since the production implementation is a no-op, a minifier can safely remove calls and unused predicate code.
+ * 1. Make it easy to compile debug asserts fully out of production builds.
+ * For webpack this happens by default, avoiding the need for customers to do special configuration.
+ * This is important for both performance and bundle size.
  *
  * 2. Make it easy to test (both manually and automated) with and without the predicates running.
  * This ensures it is possible to benefit from the asserts when enabled, but also test with them disabled to ensure this disablement doesn't cause bugs.
