@@ -1381,6 +1381,7 @@ export interface SchemaCompatibilityStatus {
 // @beta @sealed
 export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus {
     readonly discrepancies: readonly SchemaDiscrepancy[] | undefined;
+    readonly toleratedDiscrepancies: readonly SchemaViewToleratedDiscrepancy[];
     readonly upgrade: CompatibilityResult<SchemaUpgradeIncompatibility>;
     readonly view: CompatibilityResult<SchemaViewIncompatibility>;
 }
@@ -1588,6 +1589,11 @@ export type SchemaValueSchemaDiscrepancy = {
 
 // @beta @sealed
 export type SchemaViewIncompatibility = SchemaDiscrepancy & {
+    readonly reason: SchemaIncompatibilityReason;
+};
+
+// @beta @sealed
+export type SchemaViewToleratedDiscrepancy = SchemaDiscrepancy & {
     readonly reason: SchemaIncompatibilityReason;
 };
 
