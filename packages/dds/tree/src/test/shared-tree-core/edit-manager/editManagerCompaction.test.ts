@@ -11,6 +11,8 @@ import {
 	type CustomMetadataTree,
 	diffHistories,
 	flattenCustomMetadata,
+	rebaseChange,
+	tagChange,
 } from "../../../core/index.js";
 import {
 	decodeCustomMetadataTree,
@@ -94,8 +96,50 @@ export function testCompaction(): void {
 		}
 
 		describe("Adjacent pairs", () => {
+			// Re-enable when rollback-cache invalidation is restored.
+			it.skip("invalidates cached rollback data when a survivor absorbs another commit", () => {
+				// Example: cache C's inverse, compact B/C, then roll back both B and C to A.
+				// Setup
+				const { manager, a, b, c } = setupExample();
+				const pending = tagChange(TestChange.mint([1, 2, 3], 4), mintRevisionTag());
+				const rebased = rebaseChange(manager.changeFamily, pending, c, a, mintRevisionTag);
+				assert.deepEqual(rebased.change, TestChange.mint([1], 4));
+
+				// Act
+				assert.equal(manager.compactHistory([[b, c]]), 1);
+
+				const rollback = diffHistories(manager.changeFamily.rebaser, c, a, mintRevisionTag);
+				// Verify
+				assert.deepEqual(rollback, TestChange.mint([1, 2, 3], [-3, -2]));
+			});
+
+			it("updates the cached branch count after combining commits", () => {
+				// Example: A <-- B <-- C <-- D; cached count = 4.
+				// After: A+B+C+D; the surviving D is the only counted commit.
+				// Setup
+				const manager = setupRetainedHistory(4, 4);
+				const main = manager.getLocalBranch("main");
+				assert.equal(main.getCommitCount(), 4);
+				const [a, b, c, d] = manager.getTrunkCommits("main");
+				assert(a !== undefined && b !== undefined && c !== undefined && d !== undefined);
+
+				// Act
+				assert.equal(
+					manager.compactHistory([
+						[a, b],
+						[b, c],
+						[c, d],
+					]),
+					3,
+				);
+
+				// Verify
+				assert.equal(main.getCommitCount(), 1);
+			});
+
 			for (const pair of ["A/B", "B/C"] as const) {
 				it(`compacts adjacent ${pair} while preserving the survivor and its neighbor`, () => {
+					// Example: A/B leaves AB <-- C; B/C leaves A <-- BC.
 					// Setup: Base <-- A <-- B <-- C <-- HEAD, MSN = 3.
 					const { manager, base, a, b, c } = setupExample();
 					const [current, target, neighbor] = pair === "A/B" ? [a, b, c] : [b, c, a];
@@ -126,6 +170,7 @@ export function testCompaction(): void {
 			}
 
 			it("absorbs the next commit into an already-combined pair", () => {
+				// Example: AB <-- C becomes ABC, keeping C's identity.
 				// Setup: compact A/B first, leaving Base <-- AB <-- C <-- HEAD.
 				const { manager, base, a, b, c: survivor } = setupExample();
 				const revision = survivor.revision;
@@ -145,7 +190,7 @@ export function testCompaction(): void {
 			});
 
 			it("combines a middle pair without changing its neighboring edits", () => {
-				// Before: A <-- B <-- C <-- D <-- HEAD.
+				// Example: A <-- B <-- C <-- D <-- HEAD.
 				// After:  A <-- B+C <-- D <-- HEAD.
 
 				// Setup
@@ -177,6 +222,7 @@ export function testCompaction(): void {
 				"base",
 			] as const) {
 				it(`skips a ${shape} pair without changing history`, () => {
+					// Example: A/C is nonadjacent, B/A is reversed, and Base/A would absorb the base.
 					// Setup: all of A/B/C are old enough; only the candidate's shape is invalid.
 					const { manager, base, a, b, c } = setupExample();
 					const foreign = setupExample();
@@ -203,6 +249,7 @@ export function testCompaction(): void {
 			}
 
 			it("rechecks candidates against earlier compactions in the same call", () => {
+				// Example: [A/B, A/C, B/C, B/C] absorbs A and B exactly once, leaving ABC.
 				// Setup: Base <-- A <-- B <-- C. After A/B, A/C is stale but B/C is adjacent.
 				const { manager, base, a, b, c } = setupExample();
 
@@ -224,6 +271,7 @@ export function testCompaction(): void {
 			});
 
 			it("skips trimmed candidates without reading their discarded changes", () => {
+				// Example: after trimming A, skip A/B and compact the remaining B/C pair.
 				// Setup: trim A from the example, leaving Base' <-- B <-- C.
 				const { manager, a, b, c } = setupExample();
 				manager.setHistoryRetention(2);
@@ -244,6 +292,7 @@ export function testCompaction(): void {
 
 		describe("Authorship and sequencing", () => {
 			it("rebases internal peers before compacting chained pairs", () => {
+				// Example: compact A/B/C, then accept E and F from their original authors without replaying A.
 				// Setup: extend the example to D; peer 2 authors A and peer 1 authors B/C/D.
 				const { manager } = testChangeEditManagerFactory({ historyRetention: true });
 				sequencePeerCommits(manager, 1, 1, 1, peer2);
@@ -272,7 +321,7 @@ export function testCompaction(): void {
 			});
 
 			it("combines acknowledged local commits without creating pending edits", () => {
-				// Before: A <-- B <-- C <-- HEAD; trunk and local heads both point to C.
+				// Example: A <-- B <-- C <-- HEAD; trunk and local heads both point to C.
 				// A, B, and C are local-authored but acknowledged at sequence numbers 1, 2, and 3.
 				// After:  A+B+C <-- HEAD; both heads point to the combined commit.
 				// A+B+C keeps C's revision and sequence ID, with undefined metadata.
@@ -309,7 +358,7 @@ export function testCompaction(): void {
 			});
 
 			it("combines commits from the same sequenced batch", () => {
-				// Before: A <-- B <-- C <-- HEAD.
+				// Example: A <-- B <-- C <-- HEAD.
 				// A, B, and C share sequence number 1, with batch indexes 0, 1, and 2.
 				// At minimum sequence number 1, all three are eligible.
 				// After:  A+B+C <-- HEAD; the combined commit keeps C's revision.
@@ -343,6 +392,7 @@ export function testCompaction(): void {
 		describe("Shared branch bases", () => {
 			for (const hasPendingEdit of [false, true]) {
 				it(`preserves a saved shared branch base ${hasPendingEdit ? "with" : "without"} pending edits while compacting older history`, () => {
+					// Example: a branch based at C protects B/C and C/D, but permits A/B.
 					// Setup: extend A/B/C with D. A saved shared branch starts at C.
 					const source = setupRetainedHistory(4, 4);
 					const summary = source.getSummaryData();
@@ -398,6 +448,7 @@ export function testCompaction(): void {
 
 		describe("Collaboration window", () => {
 			it("skips B/C inside the window but still compacts A/B ending at MSN", () => {
+				// Example: MSN=2 permits A(1)/B(2), but protects C(3).
 				// Setup: Base <-- A(1) <-- B(2) | MSN=2 | <-- C(3) <-- HEAD.
 				const { manager, base, a, b, c } = setupExample(2);
 				const cChange = c.change;
@@ -418,6 +469,7 @@ export function testCompaction(): void {
 			});
 
 			it("makes B/C eligible only after MSN advances from 2 to 3", () => {
+				// Example: advancing MSN from 2 to 3 changes B/C from protected to compactable.
 				// Setup: B/C is adjacent but C is still in the collaboration window.
 				const { manager, a, b, c } = setupExample(2);
 				assert.equal(manager.compactHistory([[b, c]]), 0);
@@ -434,6 +486,7 @@ export function testCompaction(): void {
 			});
 
 			it("keeps newly sequenced D/E inside the window as older history compacts", () => {
+				// Example: MSN=3 permits AB/C while D(4) and E(5) remain separate.
 				// Setup: Base <-- AB(2) <-- C(3); append D(4)/E(5) without advancing MSN=2.
 				const { manager, a, b, c } = setupExample(2);
 				assert.equal(manager.compactHistory([[a, b]]), 1);
@@ -467,6 +520,7 @@ export function testCompaction(): void {
 				for (const forkAt of ["none", "A", "B", "C"] as const) {
 					for (const pair of ["A/B", "B/C"] as const) {
 						it(`${pair} at MSN=${msn} with fork at ${forkAt}`, () => {
+							// Example: at MSN=3, a fork at C permits A/B but protects B/C.
 							// Setup: the same A(1)/B(2)/C(3) chain; vary only its two eligibility bounds.
 							const { manager, a, b, c } = setupExample(msn);
 							const commits = { A: a, B: b, C: c };
@@ -512,7 +566,7 @@ export function testCompaction(): void {
 			}
 
 			it("compacts a pair before a fork base", () => {
-				// Before: A <-- B <-- C <-- D <-- E <-- HEAD; the fork points to C.
+				// Example: A <-- B <-- C <-- D <-- E <-- HEAD; the fork points to C.
 				// After:  A+B <-- C <-- D <-- E <-- HEAD.
 				// A+B keeps B's revision. The fork still points to the same C object/change.
 				// Even with minimum sequence number 5, C/D/E cannot be composed while the fork exists.
@@ -539,6 +593,7 @@ export function testCompaction(): void {
 			});
 
 			it("compacts a protected pair after its fork is disposed", () => {
+				// Example: releasing a fork at C allows A <-- B <-- C to become A <-- BC.
 				// Setup: Base <-- A <-- B <-- C; a fork at C prevents B/C from compacting.
 				const { manager, a, b, c } = setupExample();
 				const fork = manager.getLocalBranch("main").fork();
@@ -560,8 +615,8 @@ export function testCompaction(): void {
 		 * Verifies that a returning peer does not replay an absorbed edit.
 		 */
 		it("does not replay an absorbed edit when its author returns", () => {
-			// Peer 2 authors A, then peer 1 authors B/C/D.
-			// Before: A <-- B <-- C <-- D <-- HEAD.
+			// Example: peer 2 authors A, then peer 1 authors B/C/D.
+			// Example: A <-- B <-- C <-- D <-- HEAD.
 			// Combine A/B: A+B <-- C <-- D <-- HEAD, keeping B's revision.
 			// Peer 2 returns with E: A+B <-- C <-- D <-- E <-- HEAD.
 			// A is already included in A+B and must not be replayed.
@@ -586,49 +641,13 @@ export function testCompaction(): void {
 			assert.deepEqual(getTrunkIntentions(manager), [[1, 2], [3], [4], [5]]);
 		});
 
-		describe("Known failures after compaction", () => {
-			/**
-			 * Verifies that an already-read branch count reflects compaction.
-			 * @remarks
-			 * Previously the single-pair path returned the stale count 4 instead of 1.
-			 * The unified path updates trimming counts; keep this historical regression skipped
-			 * until runtime validation confirms that the cached count now updates correctly.
-			 */
-			it.skip("invalidates the cached branch count after combining commits", () => {
-				// Before: A <-- B <-- C <-- D <-- HEAD; cached count = 4.
-				// After:  A+B+C+D <-- HEAD; the combined commit keeps D's revision.
-				// Required: invalidate the branch count cache so the next read returns 1, not 4.
-				// Custom metadata stays undefined; it is the history cache that is stale.
-
-				// Setup
-				const manager = setupRetainedHistory(4, 4);
-				const main = manager.getLocalBranch("main");
-				assert.equal(main.getCommitCount(), 4);
-				const [a, b, c, d] = manager.getTrunkCommits("main");
-				assert(a !== undefined && b !== undefined && c !== undefined && d !== undefined);
-
-				// Act
-				manager.compactHistory([[a, b]]);
-				manager.compactHistory([[b, c]]);
-				manager.compactHistory([[c, d]]);
-
-				// Verify
-				assert.equal(main.getCommitCount(), 1);
-			});
-
-			/**
-			 * Verifies that rollback uses the inverse of the entire composed change.
-			 * @remarks
-			 * Skipped: replacing D's change leaves its previously computed inverse cached.
-			 * Rollback returns only [-4], not [-4, -3, -2, -1].
-			 * Re-enable when replacing a commit's change invalidates its cached inverse.
-			 */
+		describe("Cached rollback data", () => {
+			// Re-enable when rollback-cache invalidation is restored.
 			it.skip("invalidates the cached inverse to roll back every combined edit", () => {
-				// Before: A <-- B <-- C <-- D <-- HEAD.
+				// Example: A <-- B <-- C <-- D <-- HEAD.
 				// A divergent fork from A adds X; a temporary fork rebases onto X.
-				// That rebase caches an inverse for D alone; both forks are disposed before compaction.
+				// Rebasing caches inverses for B/C/D; diffHistories alone does not populate the cache.
 				// After: A+B+C+D <-- HEAD, keeping D's revision with undefined metadata.
-				// Required: discard D's cached inverse; rollback to before A must undo D, C, B, and A.
 
 				// Setup
 				const { manager, family } = testChangeEditManagerFactory({
@@ -636,22 +655,35 @@ export function testCompaction(): void {
 				});
 				sequencePeerCommits(manager, 4, 1, 1);
 				manager.advanceMinimumSequenceNumber(brand(4));
-				const first = manager.getTrunkCommits("main")[0];
-				const base = first?.parent ?? assert.fail("Expected a trunk base");
-				const main = manager.getLocalBranch("main");
-				const divergent = main.fork(first);
-				applyBranchCommit(divergent, [1], 99);
-				const temporary = main.fork();
-				temporary.rebaseOnto(divergent);
-				temporary.dispose();
-				divergent.dispose();
 				const [a, b, c, d] = manager.getTrunkCommits("main");
 				assert(a !== undefined && b !== undefined && c !== undefined && d !== undefined);
+				const base = a.parent;
+				assert(base !== undefined);
+				const main = manager.getLocalBranch("main");
+				const divergent = main.fork(a);
+				const temporary = main.fork();
+				const expectedRollback = TestChange.mint([1, 2, 3, 4], [-4, -3, -2, -1]);
+				try {
+					applyBranchCommit(divergent, [1], 99);
+					temporary.rebaseOnto(divergent);
+					assert.deepEqual(
+						diffHistories(family.rebaser, main.getHead(), base, mintRevisionTag),
+						expectedRollback,
+					);
+				} finally {
+					temporary.dispose();
+					divergent.dispose();
+				}
 
 				// Act
-				manager.compactHistory([[a, b]]);
-				manager.compactHistory([[b, c]]);
-				manager.compactHistory([[c, d]]);
+				assert.equal(
+					manager.compactHistory([
+						[a, b],
+						[b, c],
+						[c, d],
+					]),
+					3,
+				);
 				const rollback = diffHistories(
 					family.rebaser,
 					manager.getTrunkHead("main"),
@@ -660,8 +692,8 @@ export function testCompaction(): void {
 				);
 
 				// Verify
-				assert(TestChange.isNonEmptyChange(rollback));
-				assert.deepEqual(rollback.intentions, [-4, -3, -2, -1]);
+				assert.equal(manager.getTrunkHead("main"), d);
+				assert.deepEqual(rollback, expectedRollback);
 			});
 		});
 
@@ -740,7 +772,7 @@ export function testCompaction(): void {
 			}
 
 			it("preserves both metadata trees with newer values taking precedence", () => {
-				// Before: A <-- B <-- HEAD.
+				// Example: A <-- B <-- HEAD.
 				// A's metadata is { label: "before", keep: true }; B's is { label: "after" }.
 				// After: A+B <-- HEAD; the combined commit keeps B's revision.
 				// Its metadata has an undefined root value and both original trees as children, A then B.
@@ -768,7 +800,7 @@ export function testCompaction(): void {
 
 			for (const position of ["neither", "older", "newer"] as const) {
 				it(`preserves metadata without a wrapper when ${position === "neither" ? "neither commit is annotated" : `only the ${position} commit is annotated`}`, () => {
-					// Before: A <-- B <-- HEAD.
+					// Example: A <-- B <-- HEAD.
 					// After:  A+B <-- HEAD; the combined commit keeps B's revision in all three cases.
 					// older: only A has metadata; A+B inherits A's exact metadata tree.
 					// newer: only B has metadata; A+B keeps B's exact metadata tree.

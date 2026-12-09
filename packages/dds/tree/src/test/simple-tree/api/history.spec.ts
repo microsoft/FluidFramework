@@ -59,7 +59,7 @@ function createBranch(branchTrimmer?: Listenable<BranchTrimmingEvents>): BranchT
 		},
 		changeFamily,
 		mintRevisionTag,
-		{ trimmedCommitCount: 0 },
+		{ trimmedCommitCount: 0, compactedCommitCount: 0 },
 	);
 	branch.trimmer = branchTrimmer;
 	return branch;

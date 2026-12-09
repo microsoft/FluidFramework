@@ -81,7 +81,7 @@ export class EditManager<
 	TChangeProcessingContext = never,
 > {
 	private readonly trimmer = createEmitter<BranchTrimmingEvents>();
-	private readonly trimState = { trimmedCommitCount: 0 };
+	private readonly trimState = { trimmedCommitCount: 0, compactedCommitCount: 0 };
 
 	private readonly sharedBranches = new Map<
 		BranchId,
@@ -511,11 +511,11 @@ export class EditManager<
 			for (const branch of this.sharedBranches.values()) {
 				branch.rebasePeers(target);
 			}
-			mainBranch.combineTrunkCommits(
+			mainBranch.compactTrunkCommits(
 				target as GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
 			);
 			// Count each successful pair even if a later composition throws.
-			this.trimState.trimmedCommitCount++;
+			this.trimState.compactedCommitCount++;
 			retained.delete(current);
 			compacted++;
 		}
@@ -1135,11 +1135,11 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	 * @remarks
 	 * Does not invalidate cached rollback data or notify checkouts.
 	 */
-	public combineTrunkCommits(
+	public compactTrunkCommits(
 		target: GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
 	): void {
 		const parent = target.parent;
-		assert(parent.parent !== undefined, "The trunk base cannot be composed away");
+		assert(!parent.wasTrimmed, "Trunk commits cannot be composed away");
 		const parentSequencingMetadata = this.commitMetadata.get(parent.revision);
 		assert(
 			parentSequencingMetadata !== undefined,
@@ -1147,10 +1147,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		);
 
 		const composed = target as Mutable<GraphCommit<TChangeset>>;
-		composed.change = this.changeFamily.rebaser.compose([
-			tagChange(parent.change, parent.revision),
-			tagChange(target.change, target.revision),
-		]);
+		composed.change = this.changeFamily.rebaser.compose([parent, target]);
 		composed.customMetadata = composeCustomMetadata(
 			parent.customMetadata,
 			target.customMetadata,

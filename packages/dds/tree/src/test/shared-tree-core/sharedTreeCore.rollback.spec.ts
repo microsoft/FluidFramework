@@ -88,6 +88,7 @@ describe("SharedTreeCore rollback", () => {
 		}
 
 		it("sequences a pending edit after compacting older history", () => {
+			// Example: compact A(1)/B(2), then acknowledge pending P(4) without changing C(3).
 			// Setup: sequenced A/B/C and pending P; MSN has reached B.
 			const {
 				tree,
@@ -136,6 +137,7 @@ describe("SharedTreeCore rollback", () => {
 		});
 
 		it("rolls back a pending edit after compacting older history", () => {
+			// Example: roll back pending child=4 to C's child=3 while preserving compacted A/B.
 			// Setup: compact A/B, retaining C and pending P.
 			const {
 				tree,

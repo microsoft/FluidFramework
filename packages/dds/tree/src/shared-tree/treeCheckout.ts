@@ -428,7 +428,7 @@ export function createTreeCheckout(
 			},
 			changeFamily,
 			() => idCompressor.generateCompressedId(),
-			{ trimmedCommitCount: 0 },
+			{ trimmedCommitCount: 0, compactedCommitCount: 0 },
 		);
 
 	return new TreeCheckout({
@@ -869,11 +869,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	/**
-	 * Checks lifecycle constraints and whether compaction can run outside a transaction.
+	 * Whether compaction can run without invalidating a transaction's removed-root checkpoint.
 	 */
 	public checkHistoryCompactionAllowed(): boolean {
+		// Disposed transaction stacks have no active checkpoints and cannot be queried for their size.
 		this.checkNotDisposed("Cannot compact history after the checkout has been disposed.");
-		this.editLock.checkUnlocked("Accessing history compaction APIs");
 		return this.#transaction.size === 0;
 	}
 
