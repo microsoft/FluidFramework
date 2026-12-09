@@ -411,19 +411,19 @@ describe("TreeAlpha.release", () => {
 	it("releases a node with more anchored children than a function call can take as arguments", () => {
 		class Wide extends sf.object("Wide", { entries: sf.map(sf.number) }) {}
 		const view = getView(new TreeViewConfiguration({ schema: Wide }));
-		const entryCount = 200_000;
-		view.initialize({
-			entries: new Map(Array.from({ length: entryCount }, (_, index) => [`${index}`, index])),
-		});
+		view.initialize({ entries: new Map([["7", 7]]) });
 		const entries = view.root.entries;
 		const anchorNode = getKernel(entries).anchorNode;
 		assert(anchorNode !== undefined);
-		// Each map entry is its own field, so anchoring every entry gives the map node that many anchored children.
+		// Each map key is its own field. The anchor set does not require anchored paths to exist in the tree,
+		// so anchoring keys the map does not have gives it many anchored children without building a large tree.
+		// With Node's default stack size, spreading more than about 126,000 values into one call throws a RangeError.
+		const anchoredChildCount = 200_000;
 		const anchorSet = view.checkout.forest.anchors;
-		const anchors = Array.from({ length: entryCount }, (_, index) =>
+		const anchors = Array.from({ length: anchoredChildCount }, (_, index) =>
 			anchorSet.track({
 				parent: anchorNode,
-				parentField: brand(`${index}`),
+				parentField: brand(`absent ${index}`),
 				parentIndex: 0,
 			}),
 		);
