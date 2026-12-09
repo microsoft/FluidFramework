@@ -7,6 +7,8 @@ import type { TObject, TObjectOptions, TProperties, TRecord, TSchema } from "typ
 import { Memory } from "typebox/system";
 import * as Type from "typebox/type";
 
+import { getOrCreate } from "./utils.js";
+
 /**
  * Merges property maps in assignment order, preserving the last schema and its modifiers for each key.
  * Dynamically sized heritage lists cannot provide a precise property map.
@@ -55,6 +57,52 @@ export function typeboxInterface<
 		) as MergedProperties<Heritage, Properties>,
 		options,
 	);
+}
+
+/**
+ * An argument to a schema factory wrapped by {@link memoizeSchemaFactory}.
+ */
+type SchemaFactoryArgument = TSchema | string | number | boolean;
+
+/**
+ * Node in the argument trie used by {@link memoizeSchemaFactory}.
+ */
+class SchemaFactoryCacheNode<TResult> {
+	public result: TResult | undefined;
+	private readonly schemaChildren = new WeakMap<TSchema, SchemaFactoryCacheNode<TResult>>();
+	private readonly valueChildren = new Map<
+		string | number | boolean,
+		SchemaFactoryCacheNode<TResult>
+	>();
+
+	public child(argument: SchemaFactoryArgument): SchemaFactoryCacheNode<TResult> {
+		return typeof argument === "object"
+			? getOrCreate(this.schemaChildren, argument, () => new SchemaFactoryCacheNode())
+			: getOrCreate(this.valueChildren, argument, () => new SchemaFactoryCacheNode());
+	}
+}
+
+/**
+ * Wraps a schema factory so that calls with the same arguments return the same schema object.
+ * @remarks
+ * JSON validators cache compiled schemas by schema identity,
+ * so a factory that builds a new schema on every call makes the validator recompile an identical schema for every codec built from it.
+ * Schema arguments are compared by identity and held weakly; other arguments are compared by value.
+ * The returned schemas are shared and must not be mutated.
+ */
+export function memoizeSchemaFactory<
+	TArguments extends SchemaFactoryArgument[],
+	TResult extends TSchema,
+>(factory: (...args: TArguments) => TResult): (...args: TArguments) => TResult {
+	const root = new SchemaFactoryCacheNode<TResult>();
+	return (...args: TArguments): TResult => {
+		let node = root;
+		for (const argument of args) {
+			node = node.child(argument);
+		}
+		node.result ??= factory(...args);
+		return node.result;
+	};
 }
 
 /**

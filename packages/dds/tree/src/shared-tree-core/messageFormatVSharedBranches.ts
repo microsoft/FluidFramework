@@ -8,7 +8,7 @@ import * as Type from "typebox/type";
 import type { TSchema } from "typebox";
 
 import { type EncodedRevisionTag, RevisionTagSchema, SessionIdSchema } from "../core/index.js";
-import type { JsonCompatibleReadOnly } from "../util/index.js";
+import { type JsonCompatibleReadOnly, memoizeSchemaFactory } from "../util/index.js";
 
 import type { EncodedBranchId } from "./branch.js";
 import { EncodedCustomMetadataTree } from "./customMetadataFormat.js";
@@ -55,14 +55,15 @@ export interface Message {
 }
 
 // Return type is intentionally derived.
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export const Message = <ChangeSchema extends TSchema>(tChange: ChangeSchema) =>
-	Type.Object({
-		revision: Type.Optional(RevisionTagSchema),
-		originatorId: SessionIdSchema,
-		changeset: Type.Optional(tChange),
-		branchId: Type.Optional(Type.Number()),
-		branchName: Type.Optional(Type.String()),
-		customMetadata: Type.Optional(EncodedCustomMetadataTree),
-		version: Type.Literal(MessageFormatVersion.vSharedBranches),
-	});
+export const Message = memoizeSchemaFactory(
+	<ChangeSchema extends TSchema>(tChange: ChangeSchema) =>
+		Type.Object({
+			revision: Type.Optional(RevisionTagSchema),
+			originatorId: SessionIdSchema,
+			changeset: Type.Optional(tChange),
+			branchId: Type.Optional(Type.Number()),
+			branchName: Type.Optional(Type.String()),
+			customMetadata: Type.Optional(EncodedCustomMetadataTree),
+			version: Type.Literal(MessageFormatVersion.vSharedBranches),
+		}),
+);
