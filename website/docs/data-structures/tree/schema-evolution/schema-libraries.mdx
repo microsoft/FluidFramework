@@ -43,7 +43,9 @@ The library documents how the application can opt into the upgrade.
 The RGB-capable release retains the existing text and string-color operations and adds this member:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":210,"end":213} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -53,6 +55,7 @@ export interface RgbTextItemMembers extends TextItemMembers {
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 `TextItemMembers` is the existing public contract; callers do not need the stored RGB schema.
@@ -75,7 +78,9 @@ In the [executable walkthrough](https://github.com/microsoft/FluidFramework/blob
 Both the policy type and its factory are named `StagedSchemaUpgradePolicy` and come from `@fluidframework/tree/alpha`:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":268,"end":273} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -87,13 +92,16 @@ export const rgbUpgradePolicy: StagedSchemaUpgradePolicy =
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 The application imports `RgbTextItem` and `rgbUpgradePolicy` from the library.
 When its rollout is ready, it uses that policy in one shared configuration for both new and existing documents:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":276,"end":282} */}
+
 {/* prettier-ignore-start */}
+
 {/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
 
 ```typescript
@@ -106,6 +114,7 @@ const rgbDocumentConfiguration = new TreeViewConfigurationAlpha({
 ```
 
 {/* prettier-ignore-end */}
+
 {/* markdown-magic:end */}
 
 Here, `applicationFactory` is the application's module-level `SchemaFactory`, and `TreeViewConfigurationAlpha` comes from `@fluidframework/tree/alpha`.
