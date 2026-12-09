@@ -195,9 +195,9 @@ export abstract class ChunkTraversal
 	 * Its root field and paths are relative to the active chunk, not the traversal's original root.
 	 * Inline ancestors remain in this adapter's state; separately stored ancestors are retained in {@link ChunkTraversal.parentStack}.
 	 */
-	private current: ChunkLocalCursor | undefined;
+	#current: ChunkLocalCursor | undefined;
 	/** Active adapter as a {@link ChunkInlineCursor}, if it supports node navigation. */
-	private currentInline: ChunkInlineCursor | undefined;
+	#currentInline: ChunkInlineCursor | undefined;
 
 	/**
 	 * Starts traversal at the root field exposed by a {@link ChunkLocalCursor}.
@@ -214,16 +214,19 @@ export abstract class ChunkTraversal
 
 	/** Active adapter, rejecting access after navigation state has been released. */
 	protected get local(): ChunkLocalCursor {
-		return this.current ?? fail(0xdf6 /* Cursor has been freed */);
+		return this.#current ?? fail(0xdf6 /* Cursor has been freed */);
 	}
 	protected set local(cursor: ChunkLocalCursor) {
-		this.current = cursor;
-		this.currentInline = "enterNode" in cursor ? (cursor as ChunkInlineCursor) : undefined;
+		this.#current = cursor;
+		this.#currentInline = "enterNode" in cursor ? (cursor as ChunkInlineCursor) : undefined;
 	}
 
-	/** Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation. */
+	/**
+	 * Active {@link ChunkInlineCursor}; requires an adapter that supports node navigation.
+	 * @privateRemarks Kept as a TypeScript `private` getter because using a native JavaScript `#inline` getter slowed formatted-text traversal.
+	 */
 	private get inline(): ChunkInlineCursor {
-		return this.currentInline ?? this.failInline();
+		return this.#currentInline ?? this.#failInline();
 	}
 
 	/**
@@ -238,9 +241,9 @@ export abstract class ChunkTraversal
 	}
 
 	/** Reports why the active adapter cannot provide {@link ChunkInlineCursor} navigation. */
-	private failInline(): never {
+	#failInline(): never {
 		// Keep invalid-state handling out of the frequently inlined accessor.
-		if (this.current === undefined) {
+		if (this.#current === undefined) {
 			fail(0xdf7 /* Cursor has been freed */);
 		}
 		return fail(0xdf8 /* Expected an inline-node adapter */);
@@ -248,14 +251,14 @@ export abstract class ChunkTraversal
 
 	/** Discards all adapters and boundary frames. */
 	protected clearTraversal(): void {
-		if (this.navigationHooks !== undefined && this.current !== undefined) {
+		if (this.navigationHooks !== undefined && this.#current !== undefined) {
 			while (this.parentStack.length > 0) {
 				this.restoreParent();
 			}
 			this.navigationHooks.releaseChunk?.(this.local);
 		}
-		this.current = undefined;
-		this.currentInline = undefined;
+		this.#current = undefined;
+		this.#currentInline = undefined;
 		this.parentStack.length = 0;
 	}
 
@@ -357,7 +360,7 @@ export abstract class ChunkTraversal
 	}
 
 	public firstNode(): boolean {
-		const inline = this.currentInline;
+		const inline = this.#currentInline;
 		if (!this.#localCursorExposesChunkFields && inline?.firstNode !== undefined) {
 			return inline.firstNode();
 		}
@@ -383,7 +386,7 @@ export abstract class ChunkTraversal
 
 	public enterNode(index: number): void {
 		if (this.#localCursorExposesChunkFields) {
-			this.enterNodeAt(index);
+			this.#enterNodeAt(index);
 		} else {
 			// Entirely inline storage already validates and navigates its own fields.
 			this.inline.enterNode(index);
@@ -397,7 +400,7 @@ export abstract class ChunkTraversal
 	 * @param reuse - Exited adapter that is no longer retained by a boundary frame and may be reset for a sibling.
 	 * @param reuseFrame - Popped {@link ChunkCursorFrame} for the same owning field, available for reuse at the first crossed boundary.
 	 */
-	private enterNodeAt(
+	#enterNodeAt(
 		index: number,
 		location?: ReturnType<typeof locateNodeInChunks>,
 		reuse?: ChunkLocalCursor,
@@ -485,7 +488,7 @@ export abstract class ChunkTraversal
 				return inline.nextNode();
 			}
 			// A failed forward step is exactly one past the chunk's last root node.
-			return inline.nextNode() || this.seekAcrossChunks(inline.rootLength, inline);
+			return inline.nextNode() || this.#seekAcrossChunks(inline.rootLength, inline);
 		}
 		return this.seekNodes(1);
 	}
@@ -501,11 +504,11 @@ export abstract class ChunkTraversal
 		}
 		// Only the exited adapter can be reused: ancestor adapters remain suspended in the stack.
 		inline.exitNode();
-		return this.seekAcrossChunks(index, inline);
+		return this.#seekAcrossChunks(index, inline);
 	}
 
 	/** Continues a seek after the active adapter has exited its root sequence. */
-	private seekAcrossChunks(localIndex: number, exited: ChunkInlineCursor): boolean {
+	#seekAcrossChunks(localIndex: number, exited: ChunkInlineCursor): boolean {
 		let index = localIndex;
 		while (this.parentStack.length > 0) {
 			const frame = this.restoreParent();
@@ -517,7 +520,7 @@ export abstract class ChunkTraversal
 			if (owner !== undefined || this.navigationHooks !== undefined) {
 				const length = owner?.length ?? this.local.getFieldLength();
 				if (fieldIndex >= 0 && fieldIndex < length) {
-					this.enterNodeAt(
+					this.#enterNodeAt(
 						fieldIndex,
 						locateNodeInChunks(frame.chunks, fieldIndex),
 						exited,
@@ -540,7 +543,7 @@ export abstract class ChunkTraversal
 				const chunk = frame.chunks[slot] ?? oob();
 				const length = chunk.topLevelLength;
 				if (index < length) {
-					this.enterNodeAt(
+					this.#enterNodeAt(
 						fieldIndex,
 						{ chunk, indexOfChunk: slot, indexWithinChunk: index },
 						exited,
@@ -568,7 +571,7 @@ export abstract class ChunkTraversal
 	 * Repeated path or anchor creation could amortize this by caching a prefix, possibly reusing anchor paths.
 	 * Such a cache would need to be adjusted or invalidated when navigation moves above its saved depth.
 	 */
-	private pathPrefix(prefix?: PathRootPrefix): PathRootPrefix | undefined {
+	#pathPrefix(prefix?: PathRootPrefix): PathRootPrefix | undefined {
 		let result = prefix;
 		for (const frame of this.parentStack) {
 			const field = frame.cursor.getFieldPath(result);
@@ -585,12 +588,12 @@ export abstract class ChunkTraversal
 
 	public getPath(prefix?: PathRootPrefix): UpPath {
 		return (
-			this.inline.getPath(this.pathPrefix(prefix)) ?? fail(0xdfd /* Expected a node path */)
+			this.inline.getPath(this.#pathPrefix(prefix)) ?? fail(0xdfd /* Expected a node path */)
 		);
 	}
 
 	public getFieldPath(prefix?: PathRootPrefix): FieldUpPath {
-		return this.local.getFieldPath(this.pathPrefix(prefix));
+		return this.local.getFieldPath(this.#pathPrefix(prefix));
 	}
 }
 

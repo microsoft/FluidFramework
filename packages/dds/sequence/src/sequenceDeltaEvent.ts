@@ -64,9 +64,9 @@ export abstract class SequenceEventClass<
 {
 	public readonly isLocal: boolean;
 	public readonly deltaOperation: TOperation;
-	private readonly sortedRanges: Lazy<SortedSegmentSet<ISequenceDeltaRange<TOperation>>>;
-	private readonly pFirst: Lazy<ISequenceDeltaRange<TOperation>>;
-	private readonly pLast: Lazy<ISequenceDeltaRange<TOperation>>;
+	readonly #sortedRanges: Lazy<SortedSegmentSet<ISequenceDeltaRange<TOperation>>>;
+	readonly #pFirst: Lazy<ISequenceDeltaRange<TOperation>>;
+	readonly #pLast: Lazy<ISequenceDeltaRange<TOperation>>;
 
 	constructor(
 		public readonly opArgs: IMergeTreeDeltaOpArgs | undefined,
@@ -88,7 +88,7 @@ export abstract class SequenceEventClass<
 		this.deltaOperation = deltaArgs.operation;
 		this.isLocal = opArgs?.sequencedMessage === undefined;
 
-		this.sortedRanges = new Lazy<SortedSegmentSet<ISequenceDeltaRange<TOperation>>>(() => {
+		this.#sortedRanges = new Lazy<SortedSegmentSet<ISequenceDeltaRange<TOperation>>>(() => {
 			const set = new SortedSegmentSet<ISequenceDeltaRange<TOperation>>();
 			for (const delta of this.deltaArgs.deltaSegments) {
 				const newRange: ISequenceDeltaRange<TOperation> = {
@@ -102,12 +102,12 @@ export abstract class SequenceEventClass<
 			return set;
 		});
 
-		this.pFirst = new Lazy<ISequenceDeltaRange<TOperation>>(
-			() => this.sortedRanges.value.items[0],
+		this.#pFirst = new Lazy<ISequenceDeltaRange<TOperation>>(
+			() => this.#sortedRanges.value.items[0],
 		);
 
-		this.pLast = new Lazy<ISequenceDeltaRange<TOperation>>(
-			() => this.sortedRanges.value.items[this.sortedRanges.value.size - 1],
+		this.#pLast = new Lazy<ISequenceDeltaRange<TOperation>>(
+			() => this.#sortedRanges.value.items[this.#sortedRanges.value.size - 1],
 		);
 	}
 
@@ -119,7 +119,7 @@ export abstract class SequenceEventClass<
 	 * {@link @fluidframework/merge-tree#IMergeTreeDeltaCallbackArgs.deltaSegments|deltaSegments} field on {@link SequenceEvent.deltaArgs|deltaArgs}.
 	 */
 	public get ranges(): readonly Readonly<ISequenceDeltaRange<TOperation>>[] {
-		return this.sortedRanges.value.items;
+		return this.#sortedRanges.value.items;
 	}
 
 	/**
@@ -133,14 +133,14 @@ export abstract class SequenceEventClass<
 	 * The first of the modified ranges.
 	 */
 	public get first(): Readonly<ISequenceDeltaRange<TOperation>> {
-		return this.pFirst.value;
+		return this.#pFirst.value;
 	}
 
 	/**
 	 * The last of the modified ranges.
 	 */
 	public get last(): Readonly<ISequenceDeltaRange<TOperation>> {
-		return this.pLast.value;
+		return this.#pLast.value;
 	}
 }
 

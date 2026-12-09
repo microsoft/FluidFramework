@@ -164,19 +164,19 @@ export class SharedTreeBranch<
 		SharedTreeBranchEvents<TEditor, TChange, TChangeProcessingContext>
 	> = this.#events;
 	public readonly editor: TEditor;
-	private disposed = false;
+	#disposed = false;
 	/**
 	 * The cached commit count before subtracting {@link BranchTrimState.trimmedCommitCount} and {@link BranchTrimState.compactedCommitCount}.
 	 * @remarks `undefined` until the count is first requested or inherited from a fork's parent.
 	 */
-	private logicalCommitCount?: number;
+	#logicalCommitCount?: number;
 	/**
 	 * The event source that notifies this branch when its ancestry is trimmed.
 	 * See {@link BranchTrimmingEvents} for details on trimming.
 	 * Set through {@link SharedTreeBranch.trimmer} and cleared when this branch is disposed.
 	 */
-	private branchTrimmer?: Listenable<BranchTrimmingEvents>;
-	private unsubscribeBranchTrimmer?: () => void;
+	#branchTrimmer?: Listenable<BranchTrimmingEvents>;
+	#unsubscribeBranchTrimmer?: () => void;
 	/**
 	 * Construct a new branch.
 	 * @param head - the head of the branch
@@ -212,12 +212,12 @@ export class SharedTreeBranch<
 	 */
 	public set trimmer(branchTrimmer: Listenable<BranchTrimmingEvents> | undefined) {
 		if (branchTrimmer !== undefined) {
-			this.assertNotDisposed();
+			this.#assertNotDisposed();
 		}
 
-		this.unsubscribeBranchTrimmer?.();
-		this.branchTrimmer = branchTrimmer;
-		this.unsubscribeBranchTrimmer = branchTrimmer?.on("ancestryTrimmed", (commit) => {
+		this.#unsubscribeBranchTrimmer?.();
+		this.#branchTrimmer = branchTrimmer;
+		this.#unsubscribeBranchTrimmer = branchTrimmer?.on("ancestryTrimmed", (commit) => {
 			this.#events.emit("ancestryTrimmed", commit);
 		});
 	}
@@ -230,12 +230,12 @@ export class SharedTreeBranch<
 	 * This might be necessary as a performance optimization, or to prevent parts of the system updating incorrectly (this method emits no change events!).
 	 */
 	public setHead(head: GraphCommit<TChange>, commitCountDelta: number): void {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 		if (head === this.head) {
 			return;
 		}
-		if (this.logicalCommitCount !== undefined) {
-			this.logicalCommitCount += commitCountDelta;
+		if (this.#logicalCommitCount !== undefined) {
+			this.#logicalCommitCount += commitCountDelta;
 		}
 		this.head = head;
 	}
@@ -253,7 +253,7 @@ export class SharedTreeBranch<
 		kind: CommitKind,
 		customMetadata: CustomMetadataTree | undefined,
 	): void {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 
 		const revisionTag = change.revision;
 		assert(revisionTag !== undefined, 0xa49 /* Revision tag must be provided */);
@@ -299,10 +299,10 @@ export class SharedTreeBranch<
 	 * Cannot be called after this branch is disposed.
 	 */
 	public getCommitCount(): number {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 		const removedCommitCount =
 			this.trimState.trimmedCommitCount + this.trimState.compactedCommitCount;
-		if (this.logicalCommitCount === undefined) {
+		if (this.#logicalCommitCount === undefined) {
 			let count = -1; // Exclude the sentinel commit at the root.
 			for (
 				let commit: GraphCommit<TChange> | undefined = this.head;
@@ -311,9 +311,9 @@ export class SharedTreeBranch<
 			) {
 				count++;
 			}
-			this.logicalCommitCount = count + removedCommitCount;
+			this.#logicalCommitCount = count + removedCommitCount;
 		}
-		return this.logicalCommitCount - removedCommitCount;
+		return this.#logicalCommitCount - removedCommitCount;
 	}
 
 	/**
@@ -327,7 +327,7 @@ export class SharedTreeBranch<
 		commit: GraphCommit<TChange> = this.head,
 		mintRevisionTag: () => RevisionTag = this.mintRevisionTag,
 	): SharedTreeBranch<TEditor, TChange, TChangeProcessingContext> {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 		const fork = new SharedTreeBranch(
 			commit,
 			this.changeFamily,
@@ -335,9 +335,9 @@ export class SharedTreeBranch<
 			this.trimState,
 		);
 		if (commit === this.head) {
-			fork.logicalCommitCount = this.logicalCommitCount;
+			fork.#logicalCommitCount = this.#logicalCommitCount;
 		}
-		fork.trimmer = this.branchTrimmer;
+		fork.trimmer = this.#branchTrimmer;
 		this.#events.emit("fork", fork);
 		return fork;
 	}
@@ -354,10 +354,10 @@ export class SharedTreeBranch<
 		branch: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 		upTo = branch.getHead(),
 	): void {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 
 		// Rebase this branch onto the given branch
-		const rebaseResult = this.rebaseBranch(this, branch, upTo);
+		const rebaseResult = this.#rebaseBranch(this, branch, upTo);
 		if (rebaseResult === undefined) {
 			return;
 		}
@@ -429,15 +429,15 @@ export class SharedTreeBranch<
 	public merge(
 		branch: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 	): { sourceCommits: GraphCommit<TChange>[] } | undefined {
-		this.assertNotDisposed();
-		branch.assertNotDisposed();
+		this.#assertNotDisposed();
+		branch.#assertNotDisposed();
 
 		if (branch === this) {
 			return undefined;
 		}
 
 		// Rebase the given branch onto this branch
-		const rebaseResult = this.rebaseBranch(branch, this);
+		const rebaseResult = this.#rebaseBranch(branch, this);
 		if (rebaseResult === undefined) {
 			return undefined;
 		}
@@ -463,7 +463,7 @@ export class SharedTreeBranch<
 	}
 
 	/** Rebase `branchHead` onto `onto`, but return undefined if nothing changed */
-	private rebaseBranch(
+	#rebaseBranch(
 		branch: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 		onto: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 		upTo = onto.getHead(),
@@ -496,18 +496,18 @@ export class SharedTreeBranch<
 	 * Calling dispose more than once has no effect.
 	 */
 	public dispose(): void {
-		if (this.disposed) {
+		if (this.#disposed) {
 			return;
 		}
 
 		this.trimmer = undefined;
 
-		this.disposed = true;
+		this.#disposed = true;
 		this.#events.emit("dispose");
 	}
 
-	private assertNotDisposed(): void {
-		assert(!this.disposed, 0x66e /* Branch is disposed */);
+	#assertNotDisposed(): void {
+		assert(!this.#disposed, 0x66e /* Branch is disposed */);
 	}
 }
 

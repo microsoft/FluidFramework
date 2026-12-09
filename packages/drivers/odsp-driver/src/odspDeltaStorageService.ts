@@ -136,7 +136,9 @@ export class OdspDeltaStorageService {
 }
 
 export class OdspDeltaStorageWithCache implements IDocumentDeltaStorageService {
-	private useCacheForOps = true;
+	#useCacheForOps = true;
+	readonly #requestFromSocket: (from: number, to: number) => void;
+	readonly #storageManagerGetter: () => OdspDocumentStorageService | undefined;
 
 	public constructor(
 		private snapshotOps: ISequencedDocumentMessage[] | undefined,
@@ -153,10 +155,13 @@ export class OdspDeltaStorageWithCache implements IDocumentDeltaStorageService {
 			from: number,
 			to: number,
 		) => Promise<ISequencedDocumentMessage[]>,
-		private readonly requestFromSocket: (from: number, to: number) => void,
+		requestFromSocket: (from: number, to: number) => void,
 		private readonly opsReceived: (ops: ISequencedDocumentMessage[]) => void,
-		private readonly storageManagerGetter: () => OdspDocumentStorageService | undefined,
-	) {}
+		storageManagerGetter: () => OdspDocumentStorageService | undefined,
+	) {
+		this.#requestFromSocket = requestFromSocket;
+		this.#storageManagerGetter = storageManagerGetter;
+	}
 
 	public fetchMessages(
 		fromTotal: number,
@@ -172,8 +177,9 @@ export class OdspDeltaStorageWithCache implements IDocumentDeltaStorageService {
 		assert(!cachedOnly || toTotal === undefined, 0x1e3);
 
 		// Don't use cache for ops is snapshot is fetched from network or if it was not fetched at all.
-		this.useCacheForOps =
-			this.useCacheForOps && this.storageManagerGetter()?.isFirstSnapshotFromNetwork === false;
+		this.#useCacheForOps =
+			this.#useCacheForOps &&
+			this.#storageManagerGetter()?.isFirstSnapshotFromNetwork === false;
 		let opsFromSnapshot = 0;
 		let opsFromCache = 0;
 		let opsFromStorage = 0;
@@ -197,16 +203,16 @@ export class OdspDeltaStorageWithCache implements IDocumentDeltaStorageService {
 			}
 
 			// Kick out request to PUSH for ops if it has them
-			this.requestFromSocket(from, to);
+			this.#requestFromSocket(from, to);
 
 			// Cache in normal flow is continuous. Once there is a miss, stop consulting cache.
 			// This saves a bit of processing time.
-			if (this.useCacheForOps) {
+			if (this.#useCacheForOps) {
 				const messagesFromCache = await this.getCached(from, to);
 				validateMessages("cached", messagesFromCache, from, this.logger);
 				// Set the firstCacheMiss as true in case we didn't get all the ops.
 				// This will save an extra cache read on "DocumentOpen" or "PostDocumentOpen".
-				this.useCacheForOps = from + messagesFromCache.length >= to;
+				this.#useCacheForOps = from + messagesFromCache.length >= to;
 				if (messagesFromCache.length > 0) {
 					opsFromCache += messagesFromCache.length;
 					return {

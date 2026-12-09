@@ -131,7 +131,7 @@ export class Chunker implements IChunker {
 	 * Corresponds to the version of the schema in `schema`.
 	 * Cleared when `schema` changes.
 	 */
-	private readonly typeShapes: Map<TreeNodeSchemaIdentifier, ShapeInfo> = new Map();
+	readonly #typeShapes: Map<TreeNodeSchemaIdentifier, ShapeInfo> = new Map();
 
 	/**
 	 * Unregisters the schema-change callback for the current cache contents.
@@ -139,7 +139,7 @@ export class Chunker implements IChunker {
 	 * This is `undefined` while the cache is empty and no invalidation callback is needed.
 	 * At most one callback is registered at a time.
 	 */
-	private unregisterSchemaCallback: (() => void) | undefined;
+	#unregisterSchemaCallback: (() => void) | undefined;
 
 	public constructor(
 		/**
@@ -196,43 +196,43 @@ export class Chunker implements IChunker {
 	}
 
 	public shapeFromSchema(schema: TreeNodeSchemaIdentifier): ShapeInfo {
-		const cached = this.typeShapes.get(schema);
+		const cached = this.#typeShapes.get(schema);
 		if (cached !== undefined) {
 			debugAssert(
 				() =>
-					this.unregisterSchemaCallback !== undefined ||
+					this.#unregisterSchemaCallback !== undefined ||
 					"Must not hit cache when invalidation is not set up",
 			);
 			return cached;
 		}
 		// This is done after the hot path (cache hit case above) as an optimization:
 		// it should always already be set in the cache hit case, so checking it here instead of above avoids a redundant check.
-		this.unregisterSchemaCallback ??= this.schema.events.on("afterSchemaChange", () =>
-			this.schemaChanged(),
+		this.#unregisterSchemaCallback ??= this.schema.events.on("afterSchemaChange", () =>
+			this.#schemaChanged(),
 		);
-		const result = this.tryShapeWithSchema(schema, this.typeShapes, this.schema);
+		const result = this.tryShapeWithSchema(schema, this.#typeShapes, this.schema);
 		// tryShapeWithSchema may have added this item to the cache:
 		// if so, it should be the same as the returned result.
 		debugAssert(
 			() =>
-				!this.typeShapes.has(schema) ||
-				this.typeShapes.get(schema) === result ||
+				!this.#typeShapes.has(schema) ||
+				this.#typeShapes.get(schema) === result ||
 				"Returned shape does not match cached shape",
 		);
-		this.typeShapes.set(schema, result);
+		this.#typeShapes.set(schema, result);
 		return result;
 	}
 
 	public dispose(): void {
 		// Remove subscription for changes via dependent.
-		this.schemaChanged();
+		this.#schemaChanged();
 	}
 
-	private schemaChanged(): void {
-		this.typeShapes.clear();
-		if (this.unregisterSchemaCallback) {
-			this.unregisterSchemaCallback();
-			this.unregisterSchemaCallback = undefined;
+	#schemaChanged(): void {
+		this.#typeShapes.clear();
+		if (this.#unregisterSchemaCallback) {
+			this.#unregisterSchemaCallback();
+			this.#unregisterSchemaCallback = undefined;
 		}
 	}
 }
@@ -724,7 +724,7 @@ export function groupChunks(chunks: TreeChunk[], policy: ChunkPolicy): TreeChunk
 		const chunk = next.value;
 		const nextHeight = chunk instanceof SequenceChunk ? chunk.getBalancedHeight(maximum) : 0;
 		if (nextHeight === undefined) {
-			assert(chunk instanceof SequenceChunk, "Unbalanced non-sequence chunk");
+			assert(chunk instanceof SequenceChunk, 0xe72 /* Unbalanced non-sequence chunk */);
 			pending.push(chunk.takeChildren().values());
 			continue;
 		}
@@ -780,7 +780,7 @@ function wrapChunkGroups(chunks: TreeChunk[], maximum: number): TreeChunk[] {
 		output.push(group);
 		start = end;
 	}
-	assert(start === chunks.length, "Incomplete chunk grouping");
+	assert(start === chunks.length, 0xe73 /* Incomplete chunk grouping */);
 	return output;
 }
 
@@ -798,7 +798,7 @@ function joinChunks(
 	if (leftHeight === rightHeight) {
 		assert(
 			left instanceof SequenceChunk && right instanceof SequenceChunk,
-			"Expected sequence roots",
+			0xe74 /* Expected sequence roots */,
 		);
 		const minimum = Math.ceil(maximum / 2);
 		if (
@@ -811,13 +811,13 @@ function joinChunks(
 		return wrapChunkGroups([...left.takeChildren(), ...right.takeChildren()], maximum);
 	}
 	if (leftHeight > rightHeight) {
-		assert(left instanceof SequenceChunk, "Expected taller sequence root");
+		assert(left instanceof SequenceChunk, 0xe75 /* Expected taller sequence root */);
 		const leftChildren = left.takeChildren();
 		const last = leftChildren.pop() ?? oob();
 		leftChildren.push(...joinChunks(last, leftHeight - 1, right, rightHeight, maximum));
 		return wrapChunkGroups(leftChildren, maximum);
 	}
-	assert(right instanceof SequenceChunk, "Expected taller sequence root");
+	assert(right instanceof SequenceChunk, 0xe76 /* Expected taller sequence root */);
 	const children = right.takeChildren();
 	const first = children.shift() ?? oob();
 	return wrapChunkGroups(
@@ -1005,7 +1005,7 @@ function spliceRoot(
 			if (replacement !== undefined) {
 				if (replacement.height === height) {
 					// Promote an overflowing child's two groups into this parent.
-					assert(replacement.chunk instanceof SequenceChunk, "Expected split root");
+					assert(replacement.chunk instanceof SequenceChunk, 0xe77 /* Expected split root */);
 					inserted = replacement.chunk.takeChildren();
 				} else if (
 					children.length > 1 &&
@@ -1021,9 +1021,12 @@ function spliceRoot(
 							: concatenateRoots(replacement, neighbor, maximum);
 					first = Math.min(first, neighborIndex);
 					count = 2;
-					assert(replacement !== undefined, "Missing repaired root");
+					assert(replacement !== undefined, 0xe78 /* Missing repaired root */);
 					if (replacement.height === height) {
-						assert(replacement.chunk instanceof SequenceChunk, "Expected repaired groups");
+						assert(
+							replacement.chunk instanceof SequenceChunk,
+							0xe79 /* Expected repaired groups */,
+						);
 						inserted = replacement.chunk.takeChildren();
 					} else {
 						inserted = [replacement.chunk];
@@ -1082,12 +1085,12 @@ export function spliceGroupedField(
 	}
 	const incoming = groupChunks([...content], compressor.policy);
 	const incomingHeight = uniformChunkHeight(incoming, maximum);
-	assert(incomingHeight !== undefined, "Expected balanced incoming chunks");
+	assert(incomingHeight !== undefined, 0xe7a /* Expected balanced incoming chunks */);
 	const insertion = sequenceRoot(incoming, incomingHeight, maximum);
 	let removed: TreeChunk[] = [];
 	field.transformRange(0, chunks.length, (owned) => {
 		const root = sequenceRoot(owned, height, maximum);
-		assert(root !== undefined, "Expected grouped field");
+		assert(root !== undefined, 0xe7b /* Expected grouped field */);
 		const edited = spliceRoot(root, range, insertion, compressor, maximum);
 		removed = edited.removed === undefined ? [] : [edited.removed.chunk];
 		return edited.root === undefined
@@ -1124,7 +1127,7 @@ export function splitFieldAtIndex(
 	const chunks = field instanceof ChunkSequenceEditor ? field.chunks : field;
 	assertNonNegativeSafeInteger(nodeIndex);
 	const length = getFieldLength(chunks);
-	assert(nodeIndex <= length, "Node index exceeds field length");
+	assert(nodeIndex <= length, 0xe7c /* Node index exceeds field length */);
 	if (nodeIndex === 0) {
 		return 0;
 	}

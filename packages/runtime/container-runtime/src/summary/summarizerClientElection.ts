@@ -9,6 +9,7 @@ import type {
 	IEvent,
 	IEventProvider,
 	ITelemetryBaseLogger,
+	ITelemetryBaseProperties,
 } from "@fluidframework/core-interfaces";
 import type {
 	IClient,
@@ -87,6 +88,7 @@ export class SummarizerClientElection
 	private lastSummaryAckSeqForClient: number | undefined;
 	/** Sequence number of the last warning, used to rate-limit progress telemetry. */
 	private lastReportedSeq = 0;
+	private lastReportedUnelectedSummarizerCount = 0;
 
 	private readonly logger: TelemetryLoggerExt;
 
@@ -100,7 +102,10 @@ export class SummarizerClientElection
 
 	constructor(
 		logger: ITelemetryBaseLogger,
-		deltaManager: Pick<IDeltaManager<unknown, unknown>, "lastSequenceNumber">,
+		private readonly deltaManager: Pick<
+			IDeltaManager<unknown, unknown>,
+			"lastSequenceNumber" | "lastMessage"
+		>,
 		private readonly quorum: Pick<IQuorumClients, "getMembers" | "getMember" | "on">,
 		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		private readonly summaryCollection: IEventProvider<ISummaryCollectionOpEvents>,
@@ -118,6 +123,7 @@ export class SummarizerClientElection
 			this._electionSequenceNumber = initialState.electionSequenceNumber;
 			this.initFromSerializedState(initialState);
 		}
+		this.reportUnelectedSummarizerMembership("initial");
 		quorum.on("addMember", (clientId: string, client: ISequencedClient) => {
 			const sequenceNumber = deltaManager.lastSequenceNumber;
 			if (!isClientEligible(client)) {
@@ -136,6 +142,8 @@ export class SummarizerClientElection
 				);
 			} else if (this.electedParentId === undefined && !isSummarizer) {
 				this.updateElection(this.electedClientId, clientId, sequenceNumber);
+			} else if (isSummarizer) {
+				this.reportUnelectedSummarizerMembership("membershipChange");
 			}
 		});
 
@@ -151,6 +159,9 @@ export class SummarizerClientElection
 					this.findOldestEligibleParent(),
 					sequenceNumber,
 				);
+			} else if (this.lastReportedUnelectedSummarizerCount > 0) {
+				// A departure that leaves the election unchanged cannot introduce an unelected summarizer.
+				this.reportUnelectedSummarizerMembership("membershipChange");
 			}
 		});
 
@@ -260,6 +271,67 @@ export class SummarizerClientElection
 			this.resetElectedClient(sequenceNumber);
 		}
 		this.emit("electedSummarizerChanged");
+		this.reportUnelectedSummarizerMembership("electionChange");
+	}
+
+	/** Captures the current quorum and election state for telemetry. */
+	public getSummarizerQuorumTelemetry(): ITelemetryBaseProperties & {
+		summarizerCount: number;
+		electedClientIsSummarizerInQuorum: boolean;
+	} {
+		let summarizerCount = 0;
+		const summarizerIds: string[] = [];
+		let electedClientIsSummarizerInQuorum = false;
+		for (const [id, member] of this.quorum.getMembers()) {
+			if (member.client.details?.type === summarizerClientType) {
+				summarizerCount++;
+				if (summarizerIds.length < 10) {
+					summarizerIds.push(id);
+				}
+				electedClientIsSummarizerInQuorum ||= id === this.electedClientId;
+			}
+		}
+		const { lastSequenceNumber: sequenceNumber, lastMessage } = this.deltaManager;
+		return {
+			sequenceNumber,
+			sequencedTimestamp:
+				lastMessage?.sequenceNumber === sequenceNumber ? lastMessage.timestamp : undefined,
+			summarizerCount,
+			summarizerClientIds: JSON.stringify(summarizerIds),
+			summarizerClientIdsTruncated: summarizerCount > summarizerIds.length,
+			electedClientId: this.electedClientId,
+			electedParentId: this.electedParentId,
+			electedClientIsSummarizerInQuorum,
+			presenceRuleWouldPreventCreation:
+				this.electedParentId !== undefined &&
+				this.electedClientId === this.electedParentId &&
+				summarizerCount > 0,
+		};
+	}
+
+	private reportUnelectedSummarizerMembership(
+		trigger: "initial" | "membershipChange" | "electionChange",
+	): void {
+		const quorumTelemetry = this.getSummarizerQuorumTelemetry();
+		const unelectedSummarizerCount =
+			quorumTelemetry.summarizerCount -
+			(quorumTelemetry.electedClientIsSummarizerInQuorum ? 1 : 0);
+		const previousCount = this.lastReportedUnelectedSummarizerCount;
+		// Skip uninteresting cases with no unelected summarizer now or in the last report.
+		if (unelectedSummarizerCount === 0 && previousCount === 0) {
+			return;
+		}
+		// Skip membership-only changes that leave the unelected summarizer count unchanged,
+		// such as a non-elected interactive client leaving.
+		if (trigger === "membershipChange" && unelectedSummarizerCount === previousCount) {
+			return;
+		}
+		this.lastReportedUnelectedSummarizerCount = unelectedSummarizerCount;
+		this.logger.sendTelemetryEvent({
+			...quorumTelemetry,
+			eventName: "UnelectedSummarizerMembership",
+			trigger,
+		});
 	}
 
 	/**

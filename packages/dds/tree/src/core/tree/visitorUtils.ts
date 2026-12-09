@@ -300,7 +300,7 @@ export function createSourceValidationVisitor(): AnnouncedVisitor {
 	const assertNotAncestorSource = (source: FieldKey): void => {
 		assert(
 			nodeDepth === 0 || source !== detachedField,
-			"Cannot consume roots from the detached field containing an entered node",
+			0xe32 /* Cannot consume roots from the detached field containing an entered node */,
 		);
 	};
 	return createAnnouncedVisitor({

@@ -193,7 +193,7 @@ export class SharedTreeKernel
 		return this.checkout.storedSchema;
 	}
 
-	private readonly checkouts: Map<BranchId, TreeCheckout> = new Map();
+	readonly #checkouts: Map<BranchId, TreeCheckout> = new Map();
 
 	/**
 	 * The app-facing API for SharedTree implemented by this Kernel.
@@ -365,7 +365,7 @@ export class SharedTreeKernel
 				isAttached: this.sharedObject.isAttached(),
 			}));
 		}
-		this.checkouts.set(branchId, checkout);
+		this.#checkouts.set(branchId, checkout);
 	}
 
 	public exportVerbose(): VerboseTree | undefined {
@@ -455,7 +455,7 @@ export class SharedTreeKernel
 	}
 
 	private getCheckout(branchId: BranchId): TreeCheckout {
-		return this.checkouts.get(branchId) ?? this.checkoutBranch(branchId);
+		return this.#checkouts.get(branchId) ?? this.checkoutBranch(branchId);
 	}
 
 	private checkoutBranch(branchId: BranchId): TreeCheckout {
@@ -472,7 +472,7 @@ export class SharedTreeKernel
 	}
 
 	public override didAttach(): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			if (checkout.transaction.size > 0) {
 				// Attaching during a transaction is not currently supported.
 				// At least part of of the system is known to not handle this case correctly - commit enrichment - and there may be others.
@@ -493,7 +493,7 @@ export class SharedTreeKernel
 			>["applyStashedOp"]
 		>
 	): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			assert(
 				checkout.transaction.size === 0,
 				0x674 /* Unexpected transaction is open while applying stashed ops */,
