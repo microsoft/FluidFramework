@@ -110,7 +110,11 @@ describe("RestGitService Git object SHA validation", () => {
 	});
 
 	describe("path parameter encoding", () => {
-		for (const ref of ["heads/main", "heads/%2e%2e/main", "heads/main?x=1#y"]) {
+		for (const [ref, encodedRef] of [
+			["heads/main", "heads%2Fmain"],
+			["heads/%2e%2e/main", "heads%2F%252e%252e%2Fmain"],
+			["heads/main?x=1#y", "heads%2Fmain%3Fx%3D1%23y"],
+		] as const) {
 			it(`encodes ref ${JSON.stringify(ref)} on update`, async () => {
 				const downstream = sandbox.stub(BasicRestWrapper.prototype, "patch").resolves();
 
@@ -119,7 +123,7 @@ describe("RestGitService Git object SHA validation", () => {
 				sinon.assert.calledOnce(downstream);
 				assert.strictEqual(
 					downstream.firstCall.args[0],
-					`/repos/owner/repository/git/refs/${encodeURIComponent(ref)}`,
+					`/repos/owner/repository/git/refs/${encodedRef}`,
 				);
 			});
 
@@ -131,7 +135,7 @@ describe("RestGitService Git object SHA validation", () => {
 				sinon.assert.calledOnce(downstream);
 				assert.strictEqual(
 					downstream.firstCall.args[0],
-					`/repos/owner/repository/git/refs/${encodeURIComponent(ref)}`,
+					`/repos/owner/repository/git/refs/${encodedRef}`,
 				);
 			});
 		}

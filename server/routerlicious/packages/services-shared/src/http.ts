@@ -10,6 +10,8 @@ import { ITenantManager, type ITenantConfig } from "@fluidframework/server-servi
 import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import type { RequestHandler, Response } from "express";
 
+const maxPercentDecodePasses = 3;
+
 /**
  * Check a given path string for path traversal (e.g. "..", "../", "/", "\\").
  *
@@ -21,8 +23,9 @@ import type { RequestHandler, Response } from "express";
  * `dir` for a bare ".." (and "foo" for "foo/.."), so those traversal values slipped
  * through. This segment-based check closes that gap.
  *
- * The check is applied to the value as given and to every percent-decoded form of it, since
- * values may be decoded again before reaching a file system or downstream URL.
+ * The check is also applied to percent-decoded forms of the value, since values may be decoded
+ * again before reaching a file system or downstream URL. Values that are still percent-encoded
+ * after a few decode passes are treated as invalid.
  * @internal
  */
 export function containsPathTraversal(path: string): boolean {
@@ -30,7 +33,7 @@ export function containsPathTraversal(path: string): boolean {
 		return false;
 	}
 	let current = path;
-	for (;;) {
+	for (let pass = 0; pass <= maxPercentDecodePasses; pass++) {
 		if (containsLiteralPathTraversal(current)) {
 			return true;
 		}
@@ -40,6 +43,7 @@ export function containsPathTraversal(path: string): boolean {
 		}
 		current = decoded;
 	}
+	return true;
 }
 
 function containsLiteralPathTraversal(path: string): boolean {
@@ -52,7 +56,7 @@ function containsLiteralPathTraversal(path: string): boolean {
 }
 
 // Decodes each "%XX" escape independently so one malformed escape cannot hide the others.
-// Every replacement shortens the string, so repeated calls reach a fixed point.
+// Bytes are decoded as Latin-1; only ASCII results matter for the traversal check.
 function decodePercentEscapes(value: string): string {
 	return value.replace(/%([\dA-Fa-f]{2})/g, (_match, hex: string) =>
 		String.fromCharCode(Number.parseInt(hex, 16)),

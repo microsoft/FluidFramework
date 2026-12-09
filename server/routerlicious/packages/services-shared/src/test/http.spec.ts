@@ -123,11 +123,15 @@ describe("HTTP Utils", () => {
 				assert.strictEqual(containsPathTraversal(testPath), true);
 			});
 		}
-		for (const testPath of ["path%2fother", "100%25", "%zz", "path%2e", "a%20b"]) {
+		for (const testPath of ["path%2fother", "100%25", "%zz", "path%2e", "a%20b", "a%252541"]) {
 			it(`does not flag escaped value ${JSON.stringify(testPath)}`, () => {
 				assert.strictEqual(containsPathTraversal(testPath), false);
 			});
 		}
+		it("flags values that are still escaped after the decode limit", () => {
+			assert.strictEqual(containsPathTraversal("a%25252541"), true);
+			assert.strictEqual(containsPathTraversal(`a%${"25".repeat(10_000)}41`), true);
+		});
 		it("does not flag downward traversal", () => {
 			const testPath = "path/other";
 			assert.strictEqual(containsPathTraversal(testPath), false);
