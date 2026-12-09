@@ -112,10 +112,9 @@ export function transformSimpleSchema(
 ): SimpleTreeSchema<SchemaType.Stored>;
 
 /**
- * Copies stored declarations from a {@link SimpleTreeSchema}.
+ * Copies a {@link SimpleTreeSchema} that is expected to describe a stored schema.
  * @remarks
- * Preserves all stored definitions and allowed-type references, including references without definitions.
- * Rejects view-only staging annotations and unknown optional-field settings.
+ * Rejects view-only staging annotations and unknown optional-field settings encountered during conversion.
  */
 export function transformSimpleSchema(
 	schema: SimpleTreeSchema,
@@ -146,19 +145,8 @@ export function transformSimpleSchema(
 	schema: SimpleTreeSchema,
 	options: SimpleSchemaTransformationOptions,
 ): SimpleTreeSchema {
-	const root = filterFieldAllowedTypes(schema.root, options);
-	if (options === ExpectStored) {
-		// Detached content can use definitions unreachable from the root; missing definitions permit no nodes.
-		// Validate and copy stored declarations without a reachability walk.
-		return {
-			root,
-			definitions: transformMapValues(schema.definitions, (node) =>
-				transformSimpleNodeSchema(node, options),
-			),
-			...(schema.schemaVersion === undefined ? {} : { schemaVersion: schema.schemaVersion }),
-		};
-	}
 	const simpleNodeSchema = new Map<string, SimpleNodeSchema>();
+	const root = filterFieldAllowedTypes(schema.root, options);
 	const queue = [...root.simpleAllowedTypes.keys()];
 	for (const identifier of queue) {
 		getOrCreate(simpleNodeSchema, identifier, (id) => {
