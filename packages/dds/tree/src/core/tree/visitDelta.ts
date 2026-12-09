@@ -53,8 +53,12 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * Both passes also visit pending changes beneath nodes that remain detached.
  * Before descending into such a node, {@link fixedPointVisitOfRoots} isolates it in its own detached field
  * if it shares its field with other nodes and its nested field map contains changes.
- * This storage relocation preserves the detached node ID and prevents nested attaches or replacements
- * from consuming a sibling in an entered ancestor's field, including through pending edits on other nodes.
+ * This storage relocation preserves the detached node ID and satisfies the source-field preconditions
+ * of {@link DeltaVisitor.attach} and {@link DeltaVisitor.replace}.
+ * A source field must not contain any currently entered node, even outside the consumed range
+ * (assertion `0xe32` in `createSourceValidationVisitor`).
+ * Without isolation, nested edits can consume a sibling in an entered ancestor's field,
+ * either directly or through pending edits on other nodes.
  * These isolation detaches can occur in either pass, even when grouped field creation is disabled.
  * Single-node detached fields and nested field maps without changes do not require isolation.
  *
