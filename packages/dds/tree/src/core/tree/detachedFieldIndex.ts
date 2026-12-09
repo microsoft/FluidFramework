@@ -11,6 +11,7 @@ import {
 	RangeMap,
 	areAdjacentIntegerRanges,
 	brand,
+	createCoalescableRanges,
 	idAllocatorFromMaxId,
 } from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
@@ -653,43 +654,4 @@ function areAdjacentIdRanges(
 	return (
 		first.major === second.major && areAdjacentIntegerRanges(first.minor, count, second.minor)
 	);
-}
-
-interface HasCount {
-	readonly count: number;
-}
-
-/**
- * Accumulates ranges using a fixed coalescing policy.
- */
-interface CoalescableRanges<T extends HasCount> {
-	/**
-	 * The accumulated ranges, exposed as a live readonly view.
-	 */
-	readonly data: readonly T[];
-	append(value: T): void;
-}
-
-/**
- * Creates an accumulator that coalesces compatible neighboring ranges.
- * @param canCoalesce - Whether the previous record's other properties can be retained while adding the next record's count.
- */
-function createCoalescableRanges<T extends HasCount>(
-	canCoalesce: (previous: T, next: T) => boolean,
-): CoalescableRanges<T> {
-	const data: T[] = [];
-	return {
-		data,
-		append(value: T): void {
-			const previous = data[data.length - 1];
-			if (previous !== undefined && canCoalesce(previous, value)) {
-				data[data.length - 1] = {
-					...previous,
-					count: previous.count + value.count,
-				};
-			} else {
-				data.push(value);
-			}
-		},
-	};
 }
