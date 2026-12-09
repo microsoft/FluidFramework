@@ -8,7 +8,10 @@ import { createNodCheckout } from "./nodTree.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
 describe("SharedTree axiom tests", () => {
-	describe("move and remove in sequence fields", () => {
-		testSharedTreeAxioms(createNodCheckout, moveAndRemoveEditGenerator, {});
+	testSharedTreeAxioms({
+		title: "move and remove in sequence fields",
+		createCheckout: createNodCheckout,
+		generateOperations: moveAndRemoveEditGenerator,
+		config: {},
 	});
 });
