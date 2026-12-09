@@ -1095,7 +1095,10 @@ function copyEvent(event: ITelemetryBaseEvent): ITelemetryBaseEvent {
 }
 
 /**
- * Merges two property bags into a new one, where the properties of the second take precedence.
+ * Merges two property bags, where the properties of the second take precedence.
+ * @remarks
+ * Loggers never modify their property bags, so if only one bag is defined it is returned rather than copied,
+ * just as a logger which is not created from a {@link ChildLogger} uses the property bags it is given.
  * @returns The merged property bag, or undefined if both are undefined.
  */
 function mergePropertyBags(
@@ -1103,9 +1106,9 @@ function mergePropertyBags(
 	second: ITelemetryLoggerPropertyBag | undefined,
 ): ITelemetryLoggerPropertyBag | undefined {
 	if (first === undefined) {
-		return second === undefined ? undefined : { ...second };
+		return second;
 	}
-	return second === undefined ? { ...first } : { ...first, ...second };
+	return second === undefined ? first : { ...first, ...second };
 }
 
 /**
