@@ -288,26 +288,15 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public getFieldRanges(root: ForestRootId, range: Range): readonly DetachedNodeRange[] {
-		const result: DetachedNodeRange[] = [];
 		if (range.start === range.end) {
-			return result;
+			return [];
 		}
 
-		const appendRange = (id: Delta.DetachedNodeId, count: number): void => {
-			const previous = result[result.length - 1];
-			// Records with consecutive IDs can be split when they have different retention revisions.
-			// That doesn't matter for this API, thus combining them in this case can be more efficient.
-			const canCoalesce =
-				previous !== undefined && areAdjacentIdRanges(previous.id, previous.count, id);
-			if (canCoalesce) {
-				result[result.length - 1] = {
-					id: previous.id,
-					count: previous.count + count,
-				};
-			} else {
-				result.push({ id, count });
-			}
-		};
+		// Records with consecutive IDs can be split when they have different retention revisions.
+		// That doesn't matter for this API, thus combining them in this case can be more efficient.
+		const result = createCoalescableRanges<DetachedNodeRange>((previous, next) =>
+			areAdjacentIdRanges(previous.id, previous.count, next.id),
+		);
 		let position = range.start;
 		for (const record of this.#getCheckedField(root, range)) {
 			const recordEnd = record.index + record.count;
@@ -323,12 +312,12 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			const count = end - start;
 			assert(start === position, "Forest field range contains untracked nodes");
 			const startId = offsetDetachId(record.id, start - record.index);
-			appendRange(startId, count);
+			result.append({ id: startId, count });
 
 			position = end;
 		}
 		assert(position === range.end, "Forest field range contains untracked nodes");
-		return result;
+		return result.data;
 	}
 
 	#getCheckedField(root: ForestRootId, range: Range): readonly DetachedFieldIndexRecord[] {
@@ -505,41 +494,34 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				this.latestRelevantRevisionToFields.delete(previous.latestRelevantRevision);
 			}
 		}
-		const coalesced: DetachedFieldIndexRecord[] = [];
+		const coalesced = createCoalescableRanges<DetachedFieldIndexRecord>(
+			(previous, next) =>
+				areAdjacentIdRanges(previous.id, previous.count, next.id) &&
+				areAdjacentIntegerRanges(previous.index, previous.count, next.index) &&
+				previous.latestRelevantRevision === next.latestRelevantRevision,
+		);
 		for (const record of records) {
-			const previous = coalesced[coalesced.length - 1];
-			if (
-				previous !== undefined &&
-				areAdjacentIdRanges(previous.id, previous.count, record.id) &&
-				previous.index + previous.count === record.index &&
-				previous.latestRelevantRevision === record.latestRelevantRevision
-			) {
-				coalesced[coalesced.length - 1] = {
-					...previous,
-					count: previous.count + record.count,
-				};
-			} else {
-				coalesced.push(record);
-			}
+			coalesced.append(record);
 		}
-		if (coalesced.length === 0) {
+		if (coalesced.data.length === 0) {
 			assert(previousRecords !== undefined, "Unknown detached field");
 			this.fieldToRanges.delete(root);
 		} else {
-			this.fieldToRanges.set(root, coalesced);
+			this.fieldToRanges.set(root, coalesced.data);
 		}
-		for (const record of coalesced) {
-			this.detachedNodeToField.set(record.id, record.count, {
-				root: record.root,
-				index: record.index,
+		for (const record of coalesced.data) {
+			const { id, count, root, index, latestRelevantRevision } = record;
+			this.detachedNodeToField.set(id, count, {
+				root,
+				index,
 			});
 			let revisionRecords = this.latestRelevantRevisionToFields.get(
-				record.latestRelevantRevision,
+				latestRelevantRevision,
 			);
 			if (revisionRecords === undefined) {
 				revisionRecords = new Set();
 				this.latestRelevantRevisionToFields.set(
-					record.latestRelevantRevision,
+					latestRelevantRevision,
 					revisionRecords,
 				);
 			}
@@ -649,4 +631,43 @@ function areAdjacentIdRanges(
 	return (
 		first.major === second.major && areAdjacentIntegerRanges(first.minor, count, second.minor)
 	);
+}
+
+interface HasCount {
+	readonly count: number;
+}
+
+/**
+ * Accumulates ranges using a fixed coalescing policy.
+ */
+interface CoalescableRanges<T extends HasCount> {
+	/**
+	 * The accumulated ranges, exposed as a live readonly view.
+	 */
+	readonly data: readonly T[];
+	append(value: T): void;
+}
+
+/**
+ * Creates an accumulator that coalesces compatible neighboring ranges.
+ * @param canCoalesce - Whether the previous record's other properties can be retained while adding the next record's count.
+ */
+function createCoalescableRanges<T extends HasCount>(
+	canCoalesce: (previous: T, next: T) => boolean,
+): CoalescableRanges<T> {
+	const data: T[] = [];
+	return {
+		data,
+		append(value: T): void {
+			const previous = data[data.length - 1];
+			if (previous !== undefined && canCoalesce(previous, value)) {
+				data[data.length - 1] = {
+					...previous,
+					count: previous.count + value.count,
+				};
+			} else {
+				data.push(value);
+			}
+		},
+	};
 }
