@@ -1,0 +1,318 @@
+---
+title: Encapsulation and Exports
+sidebar_position: 2
+---
+
+import { ApiLink } from "@site/src/components/shortLinks";
+
+When you share a SharedTree model across modules or packages, its exports define what other code can depend on.
+Encapsulation lets you expose the model's operations and state without making its stored representation part of the public TypeScript contract.
+
+This guide shows how to choose that boundary, export an embeddable schema, and construct, read, edit, and observe nodes through its public contract.
+It assumes basic [schema definition](../schema-definition/index.mdx) and [node access](../reading-and-editing.mdx).
+You do not need configurable libraries or component-composition utilities.
+
+If you are using a model that already has a public contract, jump to [Read, edit, and observe an existing item](#read-edit-and-observe-an-existing-item).
+Application code supplies the prepared view or node; you do not need to implement the schema to use its operations.
+
+## Choose what to expose
+
+Start by deciding what consumers need, rather than hiding every field.
+If the stored data model is the intended public API, export concrete schema classes and let TypeScript infer their types.
+This preserves their fields and constructors; annotating them only as <ApiLink package="fluid-framework" api="TreeNodeSchema" /> would discard that information.
+
+For the walkthrough, consider a document editor with text items.
+In this example, UI code needs to read and edit text, choose its display color, and observe updates.
+The text-item implementation initially stores an optional string color, with black as the example's default when no color is stored.
+Later it might also support an RGB representation.
+A `getCssColor()` operation lets the consumer display the item without handling each stored representation itself.
+
+Keep this representation-specific behavior with the schema implementation.
+That gives consumers one contract even when storage requirements change because of compatibility, merge behavior, or SharedTree's structural constraints.
+It does not require a separate package or an interface for every stored type.
+
+## Encapsulate a component root
+
+A component that owns a subtree can expose its root node and domain operations while hiding stored fields and child schemas.
+Here, the text item is that component.
+The application still needs its runtime schema to embed it in a document, even though ordinary consumers only need its public operations.
+
+The alpha <ApiLink package="fluid-framework" api="eraseSchemaDetails" /> helper lets the library expose:
+
+-   Domain operations and observable state through an <ApiLink package="fluid-framework" api="ErasedNode" /> type.
+-   A runtime schema for embedding, explicitly typed with <ApiLink package="fluid-framework" api="ErasedSchema" />.
+-   Static factories such as `create` or `fromString`, since erasure removes construction from the stored object shape.
+
+Keep the identifier literal in the public type aligned with the runtime identifier.
+Erasure returns the same runtime schema; it is not a wrapper or access-control mechanism.
+
+The [executable walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts) contains all imports and tests.
+Import `ErasedNode`, `ErasedSchema`, and `eraseSchemaDetails` from `@fluidframework/tree/alpha`.
+The example's `SchemaFactory`, `Tree`, `TreeViewConfiguration`, and `TreeView` type imports come from `@fluidframework/tree`; `createIndependentTreeView` comes from `@fluidframework/tree/beta`.
+
+### Explicit public types
+
+Define the operations before the stored fields.
+Consumers can read text, replace it, obtain a CSS color, and set a string color.
+They create new items through `create`, not by constructing the stored object shape.
+`ErasedNode` retains the node identity needed for embedding, type checks, and change subscriptions:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":47,"end":68} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+/**
+ * Text and display operations, without the stored fields.
+ */
+export interface TextItemMembers {
+	readonly text: string;
+	replaceText(text: string): void;
+	getCssColor(): string;
+	setColor(color: string): void;
+}
+
+/**
+ * Retain node identity for embedding, type checks, and change subscriptions.
+ */
+export type TextItem = ErasedNode<TextItemMembers, "com.example.editor.TextItem">;
+
+/**
+ * Construct new content without exposing its stored object shape.
+ */
+export interface TextItemStatics {
+	create(text: string): TextItem;
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+#### Keep the implementation private
+
+Implement that contract on a schema class the library does not export.
+The `text` getter reads the stored `content` field; editing methods update stored data.
+`getCssColor()` handles the absent-color case in one place:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":73,"end":102} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+const factory = new SchemaFactory("com.example.editor");
+
+class TextItemImplementation
+	extends factory.object("TextItem", {
+		content: factory.string,
+		color: factory.optional(factory.string),
+	})
+	implements TextItemMembers
+{
+	public get text(): string {
+		return this.content;
+	}
+
+	public replaceText(text: string): void {
+		this.content = text;
+	}
+
+	public getCssColor(): string {
+		return this.color ?? "black";
+	}
+
+	public setColor(color: string): void {
+		this.color = color;
+	}
+
+	public static create(text: string): TextItemImplementation {
+		return new TextItemImplementation({ content: text });
+	}
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+#### Export the erased schema
+
+Export that same runtime schema with an explicit public type.
+The exported value retains `create`, but its type does not expose the stored `content` or `color` fields or their constructor:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":107,"end":111} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+export const TextItem: TextItemStatics & ErasedSchema<TextItem> = eraseSchemaDetails<
+	TextItem,
+	TextItemStatics
+>()(TextItemImplementation);
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+The identifier in the public `TextItem` type matches the implementation's persisted identifier.
+Keep both stable when publishing changes to the same persisted type.
+
+### Obtain new and existing instances
+
+Create new content with the domain factory, then insert it or initialize a view with it.
+Obtain existing nodes, including their domain methods, through the view or a parent node; a creation factory does not load stored content.
+
+The application embeds the exported `TextItem` schema in its own root.
+Define that root once, then reuse it for each view:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":116,"end":124} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+const applicationFactory = new SchemaFactory("com.example.editor.app");
+class Document extends applicationFactory.object("Document", { item: TextItem }) {}
+
+function createDocumentView(text: string) {
+	const view = createIndependentTreeView(new TreeViewConfiguration({ schema: Document }));
+	view.initialize({ item: TextItem.create(text) });
+	return view;
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+This example uses `createIndependentTreeView` to exercise the model without a Fluid service.
+In an application, obtain the view from your SharedTree and follow the [initialization flow](../recommended-init-flow.mdx).
+
+### Read, edit, and observe an existing item
+
+In this example, the application's prepared view has a `view.root.item` node with a public `text` property and `replaceText`, `getCssColor`, and `setColor` methods.
+Only that contract is needed for the consumer below; its stored fields and construction implementation are not.
+This example accesses the item through the view, as a consumer opening an existing document would.
+Read its initial public state, then subscribe with <ApiLink package="fluid-framework" api="TreeNodeApi.on">`Tree.on`</ApiLink> to refresh that state after changes.
+The following consumer function takes an already-obtained view and a `display` callback that updates your UI.
+`Document` is the application's root schema containing the item, not a Fluid API.
+Import `Tree` and the `TreeView` type from `@fluidframework/tree`; the application supplies its `Document` schema.
+The function obtains the existing item through `view.root.item`, displays its current state, and returns editing callbacks and cleanup while leaving the subscription active:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":125,"end":144} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+function bindTextItem(
+	view: TreeView<typeof Document>,
+	display: (text: string, cssColor: string) => void,
+): {
+	replaceText(text: string): void;
+	setColor(color: string): void;
+	dispose(): void;
+} {
+	const item = view.root.item;
+	const refresh = () => display(item.text, item.getCssColor());
+	refresh();
+
+	const unsubscribe = Tree.on(item, "treeChanged", refresh);
+	return {
+		replaceText: (text) => item.replaceText(text),
+		setColor: (color) => item.setColor(color),
+		dispose: unsubscribe,
+	};
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+Call `const binding = bindTextItem(view, display)` when the consumer starts displaying the item; `display` is your UI update callback, not a SharedTree API.
+Call `binding.replaceText(...)` and `binding.setColor(...)` from user-action handlers.
+The subscription continues to refresh the display for later edits, including edits made elsewhere.
+Call `binding.dispose()` when the consumer is torn down, and remove its UI event handlers as part of that teardown.
+This releases the consumer's subscription, not the application-owned view.
+The walkthrough tests the initial display, subsequent updates, and cleanup separately from this consumer code.
+
+The consumer knows neither the stored field names nor how a color is represented.
+It only uses the public operations and the node's `treeChanged` event.
+That event covers descendants too: if a later implementation stores an RGB child, editing that child's channels must still notify the consumer.
+`nodeChanged` on the text item alone would not cover that edit.
+The walkthrough's RGB tests exercise this case.
+
+The callback can run for other changes in the subtree; it is not a property-specific notification.
+Read the current public state rather than relying on one event per operation, and do not edit the tree inside the callback.
+The binding's `dispose()` calls the unsubscribe function returned by `Tree.on`.
+See [Events](../events.mdx) for the event semantics.
+
+The subscription observes that particular node; it does not automatically follow replacement of `view.root.item`.
+When the application supplies a different item or view, dispose the old binding and call `bindTextItem` with the replacement's view.
+For schema changes that invalidate view compatibility, follow the [shared initialization guidance](../recommended-init-flow.mdx#shared-configuration-and-schema-change-handling).
+
+## Preserve compatibility and invariants
+
+The text item can later handle both string and RGB colors behind `getCssColor()`.
+That keeps existing callers independent of the representation, but it does not make the new stored schema compatible with old deployed clients.
+Follow [Schema Libraries and Versioning](../schema-evolution/schema-libraries.mdx) to deploy support before enabling that change.
+
+Erasure is not access control and does not enforce invariants against concurrent edits or other clients.
+Use applicable [transactions](../transactions.mdx) and [collaboration tests](./testing-schema-libraries.mdx#application-composition-and-collaboration).
+If a public operation must update several stored values atomically, treat that as a separate model requirement.
+
+The standalone pattern is now complete.
+The remaining sections cover optional extension and application-boundary choices.
+
+## Decide whether to allow subclassing
+
+Allow subclassing only when it is part of the extension contract, using <ApiLink package="fluid-framework" api="eraseSchemaDetailsSubclassable" /> and <ApiLink package="fluid-framework" api="ErasedSchemaSubclassable" />.
+
+Subclass members can collide with hidden runtime members; follow the helper's collision mitigations and document reserved names.
+TypeScript `private` does not provide the runtime isolation of JavaScript `#private` members or non-exported symbols.
+
+Specify construction: `new this(...)` can construct a derived class, while naming the implementation class always constructs that class.
+Test the runtime instance and the promised return type; inherited factory types do not automatically specialize.
+
+## Package export boundaries
+
+Source-file exports need not be package exports, but declaration emitters can process both, and inferred public types can expose implementation types indirectly.
+Keep full inferred schema types local when consumers need only an encapsulated contract.
+
+Test each [built package entry point](./testing-schema-libraries.mdx#package-and-type-contracts), not just same-file examples: declarations must resolve installed imports without leaking unavailable system types.
+For explicit declaration boundaries and alternative build strategies, follow [Isolated declarations](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md).
+
+## Apply boundaries at multiple layers
+
+An application component can configure a general-purpose library, embed it in its own root, and expose a smaller contract to UI code.
+Add a boundary only when it hides a meaningful implementation decision, not when it repeats fields and methods.
+Returning a child node also exposes that child's public API.
+
+### Package a vertical component
+
+Keep a component's schema, domain operations, construction, and configuration together behind a module boundary; a separate package is optional.
+If independently authored components need to contain each other, follow the [mutually recursive, encapsulated component walkthrough](./composing-schema-libraries.mdx#mutually-recursive-encapsulated-components).
+It shows public construction, logical child access, editing, and observation without exporting stored fields.
+Component utilities are not required for the standalone boundary shown here.
+
+## Adapt to existing interfaces and layers
+
+In a layered application, keep SharedTree-dependent code in the model or persistence implementation rather than exposing it throughout the application.
+A separate model layer can be appropriate, but mirroring each stored type creates more interfaces, adapters, and lifetime management to maintain as representations evolve.
+Prefer boundaries based on application components and their operations where these fit the architecture, rather than mirroring the schema type hierarchy.
+
+Choose how to implement existing domain interfaces:
+
+| Implementation | Suitable for                                                  | Obtain an instance                                                                                      |
+| -------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Schema node    | One node or its owned subtree, with the same lifetime.        | Create content through a domain factory, or obtain existing nodes through the view.                     |
+| Adapter        | Several nodes, application services, or a different lifetime. | Pass existing nodes to an adapter factory that can see both the implementation and the domain contract. |
+
+For adapters, distinguish creating stored content from wrapping existing nodes.
+Define reuse and identity, behavior after node removal or replacement and view disposal, change notifications, and subscription cleanup.
+
+## Learn from the built-in domains
+
+These are references, not templates to copy in full; source can be newer than your installed release.
+Use public API contracts and release tags, not internal helpers, as extension points.
+
+| Domain                                                    | Pattern illustrated                                                        | Source and tests                                                                                                                                                                                                                                      |
+| --------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <ApiLink package="fluid-framework" api="PlainText" />     | Domain operations hide a backing array.                                    | [Implementation](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/text/textDomain.ts), [tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/text/textDomain.spec.ts)                   |
+| <ApiLink package="fluid-framework" api="FormattedText" /> | Erased member and static interfaces retain subclassability.                | [Implementation](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/text/textDomainFormatted.ts), [tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/text/textDomainFormatted.spec.ts) |
+| <ApiLink package="fluid-framework" api="TableSchema" />   | Structural edits are encapsulated while some child schemas remain exposed. | [Implementation](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/tableSchema.ts), [tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/tableSchema.spec.ts)                           |

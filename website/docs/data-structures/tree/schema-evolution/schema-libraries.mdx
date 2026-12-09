@@ -1,0 +1,232 @@
+---
+title: Schema Libraries and Versioning
+sidebar_position: 6
+---
+
+import { ApiLink } from "@site/src/components/shortLinks";
+
+Schema libraries have compatibility commitments to both the applications that use their public APIs and the documents that use their persisted schemas.
+A library release can add support for a new representation without deciding when deployed applications can enable it in documents.
+
+This guide explains how library authors and application authors coordinate releases, schema upgrades, and new-format writes.
+It assumes the [stored/view schema distinction](./index.mdx#stored-vs-view-schema).
+
+As a running example, consider a text-item library used by a document editor.
+Each item exposes text-editing operations and `getCssColor()`, which returns a CSS color for display.
+In this example, the library initially stores colors as optional strings, using black when no color is stored.
+Suppose a new release needs to support an `RgbColor` child as another representation.
+
+Keeping both representations behind `getCssColor()` lets existing consumers keep using that operation.
+But older deployed clients still cannot understand the new stored schema.
+The library must provide support before the application enables the change in documents.
+
+The [encapsulation walkthrough](../schema-patterns/encapsulation-and-exports.mdx) shows how to implement the text item's public boundary; understanding that implementation is not required here.
+
+## Prepare support before enabling the change
+
+The rollout changes the allowed types of the existing color field.
+It does not add the field, rename the text item, or remove support for strings or absent colors.
+Adding a new optional field would be a [different schema change](./types-of-changes.mdx#adding-optional-fields), with its own compatibility requirements.
+
+### 1. The library adds support without enabling upgrades
+
+The library adds `RgbColor` as a [staged allowed type](./allowed-types-rollout.mdx).
+The updated `getCssColor()` handles strings, RGB children, and absent colors.
+Existing text-editing and string-color operations keep working, and an additive `setRgbColor()` operation provides a way to write RGB values.
+
+This can be a minor package release: existing public operations remain supported, and RGB upgrades are disabled by default.
+Updating the dependency does not, by itself, upgrade an existing string-only document or permit RGB writes to it.
+The library documents how the application can opt into the upgrade.
+
+#### Extend the public editing contract
+
+The RGB-capable release retains the existing text and string-color operations and adds this member:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":210,"end":213} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+export interface RgbTextItemMembers extends TextItemMembers {
+	setRgbColor(r: number, g: number, b: number): void;
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+`TextItemMembers` is the existing public contract; callers do not need the stored RGB schema.
+The example uses `RgbTextItem` to distinguish releases within one test file, not to require a library to rename its existing `TextItem` export.
+Once the document permits RGB values, a consumer can set red through the public operation:
+
+```typescript
+view.root.item.setRgbColor(255, 0, 0);
+```
+
+The arguments are the red, green, and blue channels.
+The walkthrough tests this call through the application view for both newly initialized and upgraded documents.
+The policy below enables the schema change; it does not replace the requirement to initialize or upgrade the document before writing RGB values.
+
+#### Expose upgrade control without exposing storage
+
+The library can export a policy alongside its erased schema.
+In the [executable walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts), `rgbUpgrade` is the token obtained from the library's private staged RGB declaration.
+`RgbColor`, the stored fields, and the token remain private; the public policy selects that upgrade.
+Both the policy type and its factory are named `StagedSchemaUpgradePolicy` and come from `@fluidframework/tree/alpha`:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":268,"end":273} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+/**
+ * Opt into the library's RGB schema upgrade without exposing its stored representation.
+ */
+export const rgbUpgradePolicy: StagedSchemaUpgradePolicy =
+	StagedSchemaUpgradePolicy.enabledStagedUpgrades(rgbUpgrade);
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+The application imports `RgbTextItem` and `rgbUpgradePolicy` from the library.
+When its rollout is ready, it uses that policy in one shared configuration for both new and existing documents:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":276,"end":282} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+class RgbDocument extends applicationFactory.object("Document", { item: RgbTextItem }) {}
+
+const rgbDocumentConfiguration = new TreeViewConfigurationAlpha({
+	schema: RgbDocument,
+	stagedUpgradePolicy: rgbUpgradePolicy,
+});
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+Here, `applicationFactory` is the application's module-level `SchemaFactory`, and `TreeViewConfigurationAlpha` comes from `@fluidframework/tree/alpha`.
+The walkthrough uses `RgbTextItem` and `RgbDocument` to distinguish two releases in one test file; the persisted identifiers remain unchanged.
+Before rollout, use the same schema with the default restrictive policy.
+Do not select different schema classes based on a feature flag.
+The [recommended initialization flow](../recommended-init-flow.mdx) applies this configuration, initializes new documents, and checks and upgrades existing ones.
+The policy does not itself open a view, upgrade a document, or enforce an application-level write restriction.
+
+### 2. The application deploys and verifies support
+
+The application updates to that release while retaining the previous write behavior.
+Before enabling upgrades, it tests its text operations on existing documents and on [future stored states](./testing-schema-upgrades.mdx#creating-test-documents-with-future-schema), including documents with RGB values.
+It then deploys support to the client versions that must collaborate and decides how to handle unsupported older clients.
+
+The rollback build must also support RGB.
+Rolling back to the original string-only library will not be safe after documents are upgraded.
+
+### 3. The application enables upgrades, then new writes
+
+Once deployment and rollback requirements permit it, the application enables the staged upgrade when creating views.
+For a new document, initialization uses that policy to include RGB in the stored schema.
+For an existing document, the application applies the permitted upgrade with <ApiLink package="fluid-framework" api="TreeView.upgradeSchema" />.
+See [feature-controlled upgrades](./feature-flag-schema-upgrades.mdx) for the mechanism.
+
+Only after the stored schema permits RGB can the application write RGB values.
+The schema upgrade alone excludes string-only clients, even if every color in the document is still a string.
+No further library release is needed to make this application-controlled transition.
+
+Turning the upgrade flag off does not reverse this transition.
+It does not downgrade stored schema, remove RGB data, or reconfigure existing views.
+An RGB-capable client with upgrades disabled can still read and edit upgraded documents, including writing RGB values where they are already permitted.
+If the application must stop new RGB writes, use an application-level write control as well.
+
+### 4. Retire old write modes separately from reading support
+
+After consumers transition, the library can deprecate the option to create string-only documents under an explicit compatibility policy.
+Changing default writes or removing a supported write mode is a breaking behavior change requiring versioning communication and rollout instructions.
+Retiring that mode does not imply dropping promised support for reading or editing existing documents.
+Retain support for existing data across major releases as described in the [schema-versioning principles](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/SchemaVersioning.md#libraries).
+
+## Check the expected outcomes
+
+The RGB-capable builds below retain string support and the staged declaration; they differ only in upgrade policy.
+“Supported” means the application can open and use the document through its compatibility/upgrade flow.
+Check <ApiLink package="fluid-framework" api="TreeView.compatibility" /> rather than inferring the required action from a package version.
+
+| Consumer                             | Original string-only schema | Upgraded schema, string content | Upgraded schema, RGB content |
+| ------------------------------------ | --------------------------- | ------------------------------- | ---------------------------- |
+| String-only build                    | Supported                   | Incompatible                    | Incompatible                 |
+| RGB-capable build, upgrades disabled | Supported                   | Supported                       | Supported                    |
+| RGB-capable build, upgrades enabled  | Supported                   | Supported                       | Supported                    |
+
+Write permissions are a separate question:
+
+| RGB-capable consumer         | Current stored schema | Can write RGB values?                            |
+| ---------------------------- | --------------------- | ------------------------------------------------ |
+| Upgrades disabled            | String-only           | No                                               |
+| Upgrades enabled             | String-only           | Only after applying the schema upgrade           |
+| Upgrades disabled or enabled | Already upgraded      | Yes, subject to application-level write controls |
+
+These tables do not cover a later cleanup release that removes the staged declaration.
+Treat that as a separate rollout state and test the compatibility actions it requires.
+
+## Keep the contracts separate
+
+The timeline involves three independently changing contracts:
+
+| Contract                             | Compatibility commitment                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| Package semantic versioning (SemVer) | Imports, types, behavior, construction, and configuration.                |
+| Persisted schema and data            | Reading existing documents, preserving data, and supported edits.         |
+| Application deployment               | Collaborating client versions, new-write enablement, and rollback builds. |
+
+The RGB-capable library can preserve its existing package API while the application later enables a schema change that excludes old clients.
+Conversely, removing `replaceText()` in favor of a differently named method would break the package API, but would not require a document upgrade if identifiers and stored fields stayed the same.
+Package versions are not document-schema versions.
+
+### Encapsulate representation changes
+
+Keep representation-specific operations behind a [component-root boundary](../schema-patterns/encapsulation-and-exports.mdx#encapsulate-a-component-root).
+The text library implements `getCssColor()` for every representation it promises to support.
+Its consumers can also observe changes through `treeChanged` without knowing whether the edit replaced a string or changed an RGB child's channel.
+
+Type erasure does not convert values, change the stored schema, or give older clients the new implementation.
+Keep identifiers and stored field keys stable for the same persisted type, rather than encoding package versions.
+Follow the [schema-change rules](./types-of-changes.mdx) when changing stored structure.
+
+## Responsibilities of library authors
+
+Publish a policy that lets applications plan their rollout:
+
+-   **Format support and opt-in:** identify the first release supporting each representation and the controls for enabling schema upgrades and writes.
+-   **Supported configurations:** document accepted child schemas, stable identifier construction, and which configuration choices affect stored schemas.
+    An unchanged factory signature does not guarantee an unchanged schema; defaults and contributed types can also change the result.
+    See [configuration boundaries](../schema-patterns/configuration-and-composition.mdx#schema-factory-functions).
+-   **Deployment prerequisites:** identify the support applications must deploy before enabling an upgrade, including a suitable rollback build.
+-   **Write-mode lifetime:** announce when an old creation/write mode will be deprecated or removed, separately from support for existing data.
+
+Independently deployed applications may need [model variants, feature flags, or compatibility thresholds](../schema-patterns/configuration-and-composition.mdx#versioning-configurable-libraries).
+These are explicit choices based on the library's compatibility policy, not automatic detection that every client has updated.
+
+## Responsibilities of applications
+
+The application owns the final composition and deployment schedule.
+Before enabling the new representation:
+
+1. Test its actual root schema, child schemas, scopes, and supported configurations.
+2. Verify the supported client combinations, including offline/older clients and the selected rollback build.
+3. Decide how unsupported clients are handled and when upgrades and new-format writes may begin.
+
+Follow the [recommended initialization flow](../recommended-init-flow.mdx) to create or load documents, apply upgrades configured by your rollout plan, and report incompatible application versions.
+If deployment is rolled back, retain a build capable of opening already-upgraded documents.
+Disabling a feature flag does not reverse their schema upgrades.
+
+## Verify the final composition
+
+The [text-item walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts) tests the matrix's stored states through the public text and color operations.
+It also tests rejection of premature RGB writes and observation of an in-place RGB child edit by a consumer with upgrades disabled.
+The test names its two library versions `TextItem` and `RgbTextItem` so both can be exercised in one source file; they represent separate releases of the same persisted type and are not combined in one view schema.
+
+These independent-tree tests do not test network delivery or cross-client merging.
+Reuse applicable [staged-upgrade regression coverage](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/simple-tree/api/stagedSchemaUpgrade.spec.ts), and test the application's promised client combinations using multiple clients.
+See [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx) for checks at each boundary.

@@ -1,0 +1,252 @@
+---
+title: Configurable Schema Libraries
+sidebar_position: 3
+---
+
+import { ApiLink } from "@site/src/components/shortLinks";
+
+A reusable schema library sometimes needs to accept child schemas chosen by its consumers.
+A schema factory lets the application make that choice once, then share the resulting schema classes throughout the model.
+This guide shows how to preserve the selected types and give each configuration a stable persisted identity.
+
+<span id="fixed-schemas-as-the-default" />
+
+Start with a fixed schema when all consumers can use the same model.
+Ordinary content belongs in construction or editing: a text model does not need a different schema for each string.
+Configuration is useful when callers need different _types of content_, not merely different values.
+
+If independently authored components need references to the application's final selected type set, see [Composing Schema Libraries](./composing-schema-libraries.mdx).
+That is a separate problem; this walkthrough does not require component utilities or recursion.
+
+## Schema factory functions
+
+<span id="schema-factory-examples" />
+
+For a small example, consider a library that provides a box for caller-selected content.
+An application needs one box for notes or strings and another for a numeric quantity.
+The library should preserve those differences: reading the first box yields a note or string, while the second yields a number.
+Construction should also reject inputs outside the selected types.
+
+The [executable walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts) includes all imports and tests.
+Import the erasure APIs from `@fluidframework/tree/alpha`, `createIndependentTreeView` from `@fluidframework/tree/beta`, and the other APIs from `@fluidframework/tree`.
+
+### Preserve the selected child types
+
+The library exposes a readable `value` and a static `create` method.
+
+<ApiLink package="fluid-framework" api="TreeNodeFromImplicitAllowedTypes" /> describes readable
+values.
+<ApiLink package="fluid-framework" api="InsertableTreeNodeFromImplicitAllowedTypes" /> also accepts
+plain objects where the selected child schema supports them. These are different contracts; do not
+replace them with plain objects or `any`.
+
+This example deliberately hides the box's stored field:
+`ErasedNode` exposes the public value while retaining node identity, and `ErasedSchema` retains the runtime schema needed for embedding.
+The explicit `BoxSchema` adds the public construction method.
+Erasure changes the TypeScript surface, not the runtime schema or stored data.
+See [Encapsulation and Exports](./encapsulation-and-exports.mdx) for when to use that boundary rather than expose concrete classes.
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts","language":"typescript","start":42,"end":66} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+/**
+ * A box whose persisted identity includes the caller's scope.
+ */
+export type Box<Scope extends string, Allowed extends ImplicitAllowedTypes> = ErasedNode<
+	{ readonly value: TreeNodeFromImplicitAllowedTypes<Allowed> },
+	`com.example.box<${Scope}>.Box`
+>;
+
+/**
+ * Construction without exposing stored fields.
+ */
+export interface BoxStatics<Scope extends string, Allowed extends ImplicitAllowedTypes> {
+	/** Accepts plain objects for child schemas that support them, not just existing nodes. */
+	create(value: InsertableTreeNodeFromImplicitAllowedTypes<Allowed>): Box<Scope, Allowed>;
+}
+
+/**
+ * The public schema and construction contract.
+ */
+export type BoxSchema<Scope extends string, Allowed extends ImplicitAllowedTypes> = BoxStatics<
+	Scope,
+	Allowed
+> &
+	ErasedSchema<Box<Scope, Allowed>>;
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+### Implement the factory
+
+The required `content` field stores the selected value.
+The public getter returns that value, and `create` accepts the selected insertable types.
+The return annotation hides the local implementation class while preserving the caller's child types and scope:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts","language":"typescript","start":71,"end":94} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+/**
+ * Creates one configured box schema with identifier `com.example.box<scope>.Box`.
+ * Reuse the result and keep the scope stable; configurations that coexist need distinct scopes.
+ */
+export function createBoxSchema<Scope extends string, Allowed extends ImplicitAllowedTypes>(
+	scope: Scope,
+	allowed: Allowed,
+): BoxSchema<Scope, Allowed> {
+	const boxFactory = new SchemaFactory("com.example");
+	class BoxNode extends boxFactory.object(`box<${scope}>.Box`, {
+		content: boxFactory.required(allowed),
+	}) {
+		public get value(): TreeNodeFromImplicitAllowedTypes<Allowed> {
+			return this.content;
+		}
+
+		public static create(value: InsertableTreeNodeFromImplicitAllowedTypes<Allowed>): BoxNode {
+			return new BoxNode({ content: value });
+		}
+	}
+
+	return eraseSchemaDetails<Box<Scope, Allowed>, BoxStatics<Scope, Allowed>>()(BoxNode);
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+### Configure once at the application boundary
+
+The application defines its `Note` type and creates two box schemas.
+The readonly tuple preserves the choice between a note and a string.
+The scopes distinguish the two configured schema kinds, allowing both in the same root:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts","language":"typescript","start":99,"end":110} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+const applicationFactory = new SchemaFactory("com.example.boxes.app");
+class Note extends applicationFactory.object("Note", {
+	text: applicationFactory.string,
+}) {}
+
+const NotesBox = createBoxSchema("notes", [Note, applicationFactory.string] as const);
+const QuantityBox = createBoxSchema("quantity", applicationFactory.number);
+class Root extends applicationFactory.object("Root", {
+	notes: NotesBox,
+	quantity: QuantityBox,
+}) {}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+Create each configuration once and share the result.
+Repeated calls can produce distinct JavaScript classes with the same identifier, which cannot coexist in one view schema.
+Do not use a single global cache for configuration-dependent results: it could return a class with a different caller's allowed types.
+
+<span id="construct-content-through-the-configured-schemas" />
+
+### Construct and use the configured model
+
+`NotesBox.create` accepts an insertable note object; `QuantityBox.create` accepts a number:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts","language":"typescript","start":111,"end":119} */}
+{/* prettier-ignore-start */}
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+function createBoxesView() {
+	const view = createIndependentTreeView(new TreeViewConfiguration({ schema: Root }));
+	view.initialize({
+		notes: NotesBox.create({ text: "Remember this" }),
+		quantity: QuantityBox.create(3),
+	});
+	return view;
+}
+```
+
+{/* prettier-ignore-end */}
+{/* markdown-magic:end */}
+
+After calling `createBoxesView()`, `view.root.notes.value` is a `Note` or a string, while `view.root.quantity.value` is a number.
+Use `Tree.is(value, Note)` to narrow the note value before editing its `text`.
+Passing a string to `QuantityBox.create` is a type error; the walkthrough also tests its runtime rejection.
+
+This independent view exercises the model without a Fluid service.
+For application view creation, follow the [initialization flow](../recommended-init-flow.mdx).
+
+## Avoiding Schema Identifier Collisions
+
+The example's identifiers are `com.example.box<notes>.Box` and `com.example.box<quantity>.Box`.
+The library supplies the naming rule, and the application supplies distinct scopes for configurations that coexist.
+Choose those scopes once and reuse them across clients and when reopening documents.
+Do not generate a fresh scope on each run or derive it from a build number.
+A UUID generated once and retained as the model's fixed scope is valid.
+If a factory creates other named schemas, their identifiers must also avoid collisions.
+
+For a fixed schema, a library-owned <ApiLink package="fluid-framework" api="SchemaFactory.scope" /> is enough, provided consumers do not combine distinct classes from multiple library versions in one view.
+For configurable schemas, document how the supplied scope forms the identifiers:
+
+| Pattern             | Identifier construction                                               | Example                                                                                                                                         |
+| ------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Caller-owned scope  | The library supplies names within a scope reserved by the caller.     | <ApiLink package="fluid-framework" api="enumFromStrings" /> and <ApiLink package="fluid-framework" api="adaptEnum" /> use enum values as names. |
+| Library-owned scope | The library incorporates the caller's scope into its own identifiers. | <ApiLink package="fluid-framework" api="TableSchema" /> uses `com.fluidframework.tableV2<user-scope>.TableRoot`.                                |
+
+Give separate enums distinct scopes when their values overlap.
+
+<ApiLink package="fluid-framework" api="SchemaFactoryBeta.scopedFactory" /> can help assign distinct
+scopes. Keep the naming rule stable: distinct scopes prevent collisions, not incompatibility, and
+matching identifiers do not prove configurations are interchangeable. Handle changes through [schema
+evolution](../schema-evolution/schema-libraries.mdx), not automatic package-version suffixes.
+
+<span id="minimal-configuration-boundaries" />
+
+## Keep configuration limited
+
+Only make the schemas that depend on consumer choices generic; unrelated types and operations can remain fixed.
+Pass options that affect only local behavior to ordinary operations or adapters instead of schema factories.
+An application component can configure the library once and expose a fixed model to its callers.
+
+Pass inputs explicitly rather than mutating an import-time registry.
+Document accepted child schema kinds, required behaviors, supported combinations, construction, and whether subclassing is supported.
+Keep precise inferred types when exposing concrete schema classes and readonly tuples of allowed types; use explicit public return types when intentionally hiding those details.
+
+For larger configurable models, see <ApiLink package="fluid-framework" api="FormattedText.createSchema" /> or <ApiLink package="fluid-framework" api="TableSchema" />.
+Use their public contracts and release tags, not internal helpers, as extension points.
+
+## Versioning configurable libraries
+
+An unchanged factory signature does not guarantee an unchanged persisted schema.
+Test concrete child types and scopes with the [library's compatibility policy](../schema-evolution/schema-libraries.mdx) and the [library testing guide](./testing-schema-libraries.mdx).
+Prefer one shared, tested configuration for each application's model.
+
+If a library must support different rollout stages, explicitly documented model variants or a compatibility threshold can select supported features.
+Such a threshold specifies the oldest schema-library version with which the selected model must collaborate; document which features each setting enables.
+A threshold should refer to the schema library's own versions, not Fluid Framework versions.
+Such choices are not automatic client-version detection.
+Dependency updates alone should not enable incompatible writes, and every supported configuration needs appropriate compatibility coverage.
+
+## Composition of independently authored schemas
+
+Ordinary factory calls suffice when the application can supply child schemas without dependencies on the final composed type set.
+For independently authored contributions that refer back to that set, use the separate [composition guide](./composing-schema-libraries.mdx).
+
+### Mutually recursive libraries
+
+The [mutually recursive, encapsulated component walkthrough](./composing-schema-libraries.mdx#mutually-recursive-encapsulated-components) now has its own page.
+
+<span id="component-composition-lifecycle" />
+<span id="types-at-composition-boundaries" />
+<span id="runnable-composition-examples" />
+<span id="define-shared-item-contracts" />
+<span id="contribute-text-items" />
+<span id="contribute-groups" />
+<span id="compose-and-use-the-application-model" />
+
+The same guide covers [evaluation order](./composing-schema-libraries.mdx#component-composition-lifecycle), [insertion typing](./composing-schema-libraries.mdx#types-at-composition-boundaries), and [using existing nested content](./composing-schema-libraries.mdx#find-edit-and-observe-existing-text).
