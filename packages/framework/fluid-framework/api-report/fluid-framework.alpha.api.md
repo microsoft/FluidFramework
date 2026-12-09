@@ -173,10 +173,18 @@ export function asAlpha<TSchema extends ImplicitFieldSchema>(view: TreeViewConfi
 export function asAlpha<TAllowedTypes extends ImplicitAllowedTypes, TNode extends TreeArrayNode<TAllowedTypes> = TreeArrayNode<TAllowedTypes>>(node: TNode & TreeArrayNode<TAllowedTypes>): TNode extends TreeArrayNode<TAllowedTypes, infer TElement, infer TInsertable> ? TNode & Omit<TreeArrayNodeAlpha<TAllowedTypes, TElement, TInsertable>, keyof TreeArrayNode> : never;
 
 // @alpha
+export function asAlpha<TScope extends string | undefined, TFactory extends SchemaFactory<string | undefined, never>>(factory: TFactory & {
+    readonly scope: TScope;
+}): SchemaFactoryAlpha<TScope, Parameters<TFactory["object"]>[0]>;
+
+// @alpha
 export function asAlpha<TAllowedTypes extends ImplicitAllowedTypes, TNode extends TreeMapNode<TAllowedTypes> = TreeMapNode<TAllowedTypes>>(node: TNode & TreeMapNode<TAllowedTypes>): TNode extends TreeMapNode<TAllowedTypes> ? TNode & Omit<TreeMapNodeAlpha<TAllowedTypes, Exclude<ReturnType<TNode["get"]>, undefined>, Exclude<Parameters<TNode["set"]>[1], undefined>>, keyof TreeMapNode> : never;
 
 // @beta
-export function asBeta<TSchema extends ImplicitFieldSchema>(view: TreeView<TSchema>): TreeViewBeta<TSchema>;
+export function asBeta<TSchema extends ImplicitFieldSchema, TInput extends object = TreeView<TSchema>>(value: TInput & (TreeView<TSchema> | SchemaFactory<string | undefined, never>)): TInput extends {
+    readonly scope: infer TScope extends string | undefined;
+    object: (...args: infer TParameters) => unknown;
+} ? SchemaFactoryBeta<TScope, TParameters[0] & (number | string)> : TreeViewBeta<TSchema>;
 
 // @public
 export enum AttachState {
