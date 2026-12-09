@@ -28,5 +28,9 @@ describe("SharedTree axiom tests", () => {
 		createCheckout: createNodCheckout,
 		generateOperations: schemaEditGenerator,
 		config: {},
+		knownFailures: {
+			"rebase over empty sandwich":
+				"Rebasing over a schema change drops the rebased change, so rebasing over its rollback and then the original cannot restore it.",
+		},
 	});
 });

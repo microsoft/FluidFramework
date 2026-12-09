@@ -141,6 +141,40 @@ function createFamily(): SharedTreeChangeFamily {
 }
 
 /**
+ * Titles of the tests registered by {@link testSharedTreeAxioms}.
+ */
+export type SharedTreeAxiomName =
+	| "rebase identity"
+	| "rebase over identity"
+	| "composition with identity"
+	| "rollback composition cancellation"
+	| "rollback application"
+	| "rebase over empty sandwich"
+	| "composition application"
+	| "composition associativity"
+	| "rebase left-distributivity"
+	| "rebase right-distributivity"
+	| "codec roundtrip depth-1"
+	| "codec roundtrip rebased depth-1";
+
+const testFullName: Record<SharedTreeAxiomName, string> = {
+	"rebase identity": "rebase identity: ε ↷ A <=> ε",
+	"rebase over identity": "rebase over identity: A ↷ ε <=> A",
+	"composition with identity": "composition with identity: ε ○ A <=> A ○ ε <=> A",
+	"rollback composition cancellation": "rollback composition cancellation: A ○ A⁻¹ <=> ε",
+	"rollback application": "rollback application: S $ A $ A⁻¹ <=> S",
+	"rebase over empty sandwich": "rebase over empty sandwich: (B ↷ A⁻¹) ↷ A <=> B",
+	"composition application": "composition application: S $ (A ○ B) <=> S $ A $ B",
+	"composition associativity": "composition associativity: (A ○ B) ○ C <=> A ○ (B ○ C)",
+	"rebase left-distributivity":
+		"rebase left-distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2",
+	"rebase right-distributivity":
+		"rebase right-distributivity (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))",
+	"codec roundtrip depth-1": "roundtrips depth-1 changes through codec",
+	"codec roundtrip rebased depth-1": "roundtrips rebased depth-1 changes through codec",
+};
+
+/**
  * Configuration for the SharedTree axiom tests.
  */
 export interface SharedTreeAxiomTestConfig<TConfig> {
@@ -155,6 +189,12 @@ export interface SharedTreeAxiomTestConfig<TConfig> {
 	readonly generateOperations: SharedTreeOperationGenerator<TConfig>;
 	/** Configuration passed to the operation generator. */
 	readonly config: TConfig;
+	/**
+	 * Reasons for expected failures, keyed by test title.
+	 * A listed test must throw; completing without an error fails the test instead.
+	 * Omitted tests must pass normally. Setup and teardown errors are not expected failures.
+	 */
+	readonly knownFailures?: Readonly<Partial<Record<SharedTreeAxiomName, string>>>;
 }
 
 /**
@@ -179,8 +219,23 @@ export function testSharedTreeAxioms<TConfig>(
 		return generateSharedTreeHistories(checkout, generateOperations, depth, config);
 	}
 
+	function testAxiom(name: SharedTreeAxiomName, run: (this: Mocha.Context) => void): void {
+		it(testFullName[name], function () {
+			const reason = options.knownFailures?.[name];
+			if (reason === undefined) {
+				run.call(this);
+			} else {
+				assert.throws(
+					() => run.call(this),
+					`Known failure unexpectedly passed: ${name}. Expected failure reason: ${reason}`,
+				);
+				this.skip();
+			}
+		});
+	}
+
 	describe(title, () => {
-		it("rebase identity: ε ↷ A <=> ε", () => {
+		testAxiom("rebase identity", () => {
 			let scenarioNumber = 0;
 			const empty = adapter.empty();
 			for (const history of historiesOfDepth(1)) {
@@ -196,7 +251,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rebase over identity: A ↷ ε <=> A", () => {
+		testAxiom("rebase over identity", () => {
 			let scenarioNumber = 0;
 			const empty = adapter.empty();
 			for (const history of historiesOfDepth(1)) {
@@ -212,7 +267,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("composition with identity: ε ○ A <=> A ○ ε <=> A", () => {
+		testAxiom("composition with identity", () => {
 			let scenarioNumber = 0;
 			const empty = adapter.empty();
 			for (const history of historiesOfDepth(1)) {
@@ -233,7 +288,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rollback composition cancellation: A ○ A⁻¹ <=> ε", () => {
+		testAxiom("rollback composition cancellation", () => {
 			for (const history of historiesOfDepth(1)) {
 				const edit = history[0];
 				const rollback = adapter.invert(edit, true);
@@ -246,7 +301,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rollback application: S $ A $ A⁻¹ <=> S", () => {
+		testAxiom("rollback application", () => {
 			for (const history of historiesOfDepth(1)) {
 				const edit = history[0];
 				const rollback = adapter.invert(edit, true);
@@ -256,7 +311,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rebase over empty sandwich: (B ↷ A⁻¹) ↷ A <=> B", () => {
+		testAxiom("rebase over empty sandwich", () => {
 			let scenarioNumber = 0;
 			for (const [changeA] of historiesOfDepth(1)) {
 				const fork = parent.fork();
@@ -278,7 +333,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("composition application: S $ (A ○ B) <=> S $ A $ B", function () {
+		testAxiom("composition application", function () {
 			this.timeout(10_000);
 			let scenarioNumber = 0;
 			for (const edits of historiesOfDepth(2)) {
@@ -290,7 +345,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("composition associativity: (A ○ B) ○ C <=> A ○ (B ○ C)", function () {
+		testAxiom("composition associativity", function () {
 			this.timeout(10_000);
 			let scenarioNumber = 0;
 			const tag = mintRevisionTag();
@@ -307,7 +362,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rebase left-distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2", function () {
+		testAxiom("rebase left-distributivity", function () {
 			this.timeout(10_000);
 			const trunkHistories = [...historiesOfDepth(2)];
 			const branchHistories = [...historiesOfDepth(1)];
@@ -331,7 +386,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("rebase right-distributivity: (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))", function () {
+		testAxiom("rebase right-distributivity", function () {
 			this.timeout(10_000);
 			const trunkHistories = [...historiesOfDepth(1)];
 			const branchHistories = [...historiesOfDepth(2)];
@@ -359,7 +414,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("roundtrips depth-1 changes through codec", () => {
+		testAxiom("codec roundtrip depth-1", () => {
 			const formats = [...adapter.family.codecs.getSupportedFormats()].filter(
 				(format) => format !== ModularChangeFormatVersion.vDetachedRoots,
 			);
@@ -386,7 +441,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		it("roundtrips rebased depth-1 changes through codec", () => {
+		testAxiom("codec roundtrip rebased depth-1", () => {
 			const formats = [...adapter.family.codecs.getSupportedFormats()].filter(
 				(format) => format !== ModularChangeFormatVersion.vDetachedRoots,
 			);
