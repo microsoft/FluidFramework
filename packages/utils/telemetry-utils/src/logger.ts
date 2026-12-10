@@ -1055,7 +1055,9 @@ function convertToBaseEvent(
 		eventName: event.eventName,
 	};
 	for (const key of Object.keys(event)) {
-		if (key !== "category" && key !== "eventName") {
+		// Assigning "__proto__" would set the prototype of the new event rather than add a property to it,
+		// and the new event may be sent to loggers as is.
+		if (key !== "category" && key !== "eventName" && key !== "__proto__") {
 			newEvent[key] = convertToBasePropertyType(event[key]);
 		}
 	}
@@ -1095,10 +1097,9 @@ function copyEvent(event: ITelemetryBaseEvent): ITelemetryBaseEvent {
 }
 
 /**
- * Merges two property bags, where the properties of the second take precedence.
+ * Merges two property bags into a new one, where the properties of the second take precedence.
  * @remarks
- * Loggers never modify their property bags, so if only one bag is defined it is returned rather than copied,
- * just as a logger which is not created from a {@link ChildLogger} uses the property bags it is given.
+ * The result is always a new object, so it does not change if the caller later modifies either of the bags it was merged from.
  * @returns The merged property bag, or undefined if both are undefined.
  */
 function mergePropertyBags(
@@ -1106,9 +1107,9 @@ function mergePropertyBags(
 	second: ITelemetryLoggerPropertyBag | undefined,
 ): ITelemetryLoggerPropertyBag | undefined {
 	if (first === undefined) {
-		return second;
+		return second === undefined ? undefined : { ...second };
 	}
-	return second === undefined ? first : { ...first, ...second };
+	return second === undefined ? { ...first } : { ...first, ...second };
 }
 
 /**
