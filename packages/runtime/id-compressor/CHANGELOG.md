@@ -1,5 +1,9 @@
 # @fluidframework/id-compressor
 
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -74,6 +78,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -181,6 +186,7 @@ This was previously deprecated in 2.92.0.
 The return types of `createIdCompressor` and `deserializeIdCompressor` have been narrowed from `IIdCompressor & IIdCompressorCore` to `IIdCompressor`.
 
 ##### Migration
+
 - **`serialize()`**:
   Use the `serializeIdCompressor(compressor, withSession)` free function instead of calling `compressor.serialize(withSession)` directly.
 - **`takeNextCreationRange()`, `takeUnfinalizedCreationRange()`, `finalizeCreationRange()`, `beginGhostSession()`**:
@@ -202,6 +208,7 @@ Dependency updates only.
 The `IIdCompressorCore` interface is deprecated and will be removed from the public API surface in 2.100.0. This also affects the return types of `createIdCompressor` and `deserializeIdCompressor`, which currently return `IIdCompressor & IIdCompressorCore` but will be narrowed to `IIdCompressor`.
 
 ##### Migration
+
 - **`serialize()`**: Use the new `serializeIdCompressor(compressor, withSession)` free function instead of calling `compressor.serialize(withSession)` directly.
 - **`takeNextCreationRange()`, `takeUnfinalizedCreationRange()`, `finalizeCreationRange()`, `beginGhostSession()`**: These are internal runtime operations that should not be called by external consumers. If you depend on these APIs, please file an issue on the FluidFramework repository describing your use case.
 - **Return types of `createIdCompressor` / `deserializeIdCompressor`**: Stop relying on the `IIdCompressorCore` portion of the intersection type. Type your variables as `IIdCompressor` instead of `IIdCompressor & IIdCompressorCore`.
@@ -389,6 +396,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
