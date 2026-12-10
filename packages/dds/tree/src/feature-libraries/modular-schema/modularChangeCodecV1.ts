@@ -57,6 +57,7 @@ import {
 } from "../chunked-forest/index.js";
 import { TreeCompressionStrategy } from "../treeCompressionUtils.js";
 
+import { EncodeValidationMemo } from "./encodeValidationMemo.js";
 import type {
 	FieldChangeEncodingContext,
 	FieldChangeDecodingContext,
@@ -404,6 +405,9 @@ export function makeModularChangeCodecV1(
 		codecOptions,
 	);
 
+	// Lazily created by the encode-output validation so that nothing is allocated when validation is disabled or optimized out.
+	let validatedEncodings: EncodeValidationMemo | undefined;
+
 	const modularChangeCodec: ModularChangeCodec = {
 		encode: (change, context) => {
 			strictRebaseValidation("Malformed V1 encode input", () =>
@@ -420,11 +424,14 @@ export function makeModularChangeCodecV1(
 			);
 
 			cheapRebaseValidation("V1 encode output", (): true | string => {
-				const decoded = modularChangeCodec.decode(encoded, context);
-				return (
-					areDeltaEquivalent(change, decoded, fieldKindsFromConfiguration(fieldKinds)) ||
-					"does not match decode output"
-				);
+				validatedEncodings ??= new EncodeValidationMemo();
+				return validatedEncodings.validate(change, encoded, context, () => {
+					const decoded = modularChangeCodec.decode(encoded, context);
+					return (
+						areDeltaEquivalent(change, decoded, fieldKindsFromConfiguration(fieldKinds)) ||
+						"does not match decode output"
+					);
+				});
 			});
 
 			return encoded;
