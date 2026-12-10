@@ -28,4 +28,7 @@ const sharedObjects = [new SharedTreeFactory(WriteFormat.v0_1_1)];
 const tree: ISharedTree = createSharedTree(runtime);
 ```
 
+The `Checkout`, `EagerCheckout`, and `LazyCheckout` constructors now accept an `ISharedTree`, and `Checkout.tree` is now typed as `ISharedTree`.
+This lets you use a checkout without a reference to the deprecated class.
+
 See [issue #28630](https://github.com/microsoft/FluidFramework/issues/28630) for details.

@@ -14,8 +14,6 @@ const config: Linter.Config[] = [
 		rules: {
 			"@typescript-eslint/no-unsafe-argument": "off",
 			"@fluid-internal/fluid/no-unchecked-record-access": "warn",
-			// This benchmark uses the deprecated experimental SharedTree from @fluid-experimental/tree.
-			"import-x/no-deprecated": "off",
 		},
 	},
 	{

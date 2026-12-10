@@ -3,10 +3,11 @@
  * Licensed under the MIT License.
  */
 
-/* eslint-disable import-x/no-deprecated -- This probe measures the bundle size of the deprecated experimental SharedTree. */
+import { SharedTreeFactory, createSharedTree } from "@fluid-experimental/tree";
 
-import { SharedTree } from "@fluid-experimental/tree";
-
-export function apisToBundle(): typeof SharedTree {
-	return SharedTree;
+export function apisToBundle(): {
+	createSharedTree: typeof createSharedTree;
+	SharedTreeFactory: typeof SharedTreeFactory;
+} {
+	return { createSharedTree, SharedTreeFactory };
 }

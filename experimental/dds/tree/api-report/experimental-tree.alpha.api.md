@@ -125,7 +125,7 @@ export enum ChangeTypeInternal {
 
 // @alpha
 export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEvents> implements IDisposable {
-    protected constructor(tree: SharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler);
+    protected constructor(tree: ISharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler);
     abortEdit(): void;
     applyChanges(changes: readonly Change[]): void;
     // (undocumented)
@@ -147,7 +147,7 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
     openEdit(): void;
     rebaseCurrentEdit(): EditValidationResult.Valid | EditValidationResult.Invalid;
     revert(editId: EditId): void;
-    readonly tree: SharedTree;
+    readonly tree: ISharedTree;
     protected tryApplyChangesInternal(changes: readonly ChangeInternal[]): EditStatus;
     // (undocumented)
     protected tryApplyChangesInternal(...changes: readonly ChangeInternal[]): EditStatus;
@@ -256,7 +256,7 @@ export interface DetachInternal_0_0_2 {
 
 // @alpha @sealed
 export class EagerCheckout extends Checkout {
-    constructor(tree: SharedTree);
+    constructor(tree: ISharedTree);
     // (undocumented)
     protected get latestCommittedView(): RevisionView;
     // (undocumented)
