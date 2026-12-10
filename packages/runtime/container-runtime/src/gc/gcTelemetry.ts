@@ -199,6 +199,16 @@ export class GCTelemetryTracker {
 		// Note: For SubDataStore Load usage, trackedId will be the DataStore's id, not the full path in question.
 		// This is necessary because the SubDataStore path may be unrecognized by GC (if suited for a custom request handler)
 		const nodeStateTracker = this.getNodeStateTracker(trackedId);
+
+		// Usage of a node that is neither tombstoned nor in a non-active unreferenced state is never logged.
+		// This is the common case, so skip building the event properties for it.
+		if (
+			!isTombstoned &&
+			(nodeStateTracker === undefined || nodeStateTracker.state === UnreferencedState.Active)
+		) {
+			return;
+		}
+
 		const nodeType = this.getNodeType(untaggedId);
 
 		const timeout = (() => {
