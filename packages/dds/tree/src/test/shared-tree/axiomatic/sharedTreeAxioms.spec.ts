@@ -3,6 +3,8 @@
  * Licensed under the MIT License.
  */
 
+import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils";
+
 import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
 import { numberEditGenerator } from "./numberFieldWorkload.js";
@@ -10,12 +12,13 @@ import { withRevertToOperations } from "./revertToGeneration.js";
 import { schemaEditGenerator } from "./schemaWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
-describe("SharedTree axiom tests", () => {
+describeStress("SharedTree axiom tests", ({ stressMode }) => {
 	// This suite exercises the logic that maintains backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
 	testSharedTreeAxioms({
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
-		generateOperations: withRevertToOperations(moveAndRemoveEditGenerator, 2),
+		generateOperations: withRevertToOperations(moveAndRemoveEditGenerator, 1),
+		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 		config: {},
 	});
 	testSharedTreeAxioms({

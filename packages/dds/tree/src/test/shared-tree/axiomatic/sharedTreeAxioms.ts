@@ -190,6 +190,12 @@ export interface SharedTreeAxiomTestConfig<TConfig> {
 	/** Configuration passed to the operation generator. */
 	readonly config: TConfig;
 	/**
+	 * Number of commits in each history used to test composition associativity.
+	 * Must be an integer of at least 3. Left-leaning and right-leaning compositions are compared.
+	 * @defaultValue 3
+	 */
+	readonly numberOfEditsToVerifyCompositionAssociativity?: number;
+	/**
 	 * Reasons for expected failures, keyed by test title.
 	 * A listed test must throw; completing without an error fails the test instead.
 	 * Omitted tests must pass normally. Setup and teardown errors are not expected failures.
@@ -205,6 +211,12 @@ export function testSharedTreeAxioms<TConfig>(
 	options: SharedTreeAxiomTestConfig<TConfig>,
 ): void {
 	const { title, createCheckout, generateOperations, config } = options;
+	const compositionAssociativityLength =
+		options.numberOfEditsToVerifyCompositionAssociativity ?? 3;
+	assert(
+		Number.isInteger(compositionAssociativityLength) && compositionAssociativityLength >= 3,
+		"Composition associativity length must be an integer of at least 3",
+	);
 	let parent: TreeCheckout;
 	let adapter: SharedTreeAxiomAdapter;
 	beforeEach(() => {
@@ -346,17 +358,26 @@ export function testSharedTreeAxioms<TConfig>(
 		});
 
 		testAxiom("composition associativity", function () {
-			this.timeout(10_000);
+			this.timeout(600_000);
 			let scenarioNumber = 0;
 			const tag = mintRevisionTag();
-			for (const [a, b, c] of historiesOfDepth(3)) {
-				// Act: (A ○ B) ○ C and A ○ (B ○ C)
-				const ab = adapter.compose([a, b], tag);
-				const left = adapter.compose([ab, c], tag);
-				const bc = adapter.compose([b, c], tag);
-				const right = adapter.compose([a, bc], tag);
 
-				// Verify: (A ○ B) ○ C <=> A ○ (B ○ C)
+			for (const history of historiesOfDepth(compositionAssociativityLength)) {
+				let left: TaggedChange<SharedTreeChange> = history[0];
+				const leftCompositions: TaggedChange<SharedTreeChange>[] = [];
+				for (let index = 1; index < history.length; index++) {
+					left = adapter.compose([left, history[index]], tag);
+					leftCompositions.push(left);
+				}
+				let right: TaggedChange<SharedTreeChange> | undefined = history.at(-1);
+				assert(right !== undefined, "Associativity history must not be empty");
+				const rightCompositions: TaggedChange<SharedTreeChange>[] = [];
+				for (let index = history.length - 2; index >= 0; index--) {
+					right = adapter.compose([history[index], right], tag);
+					rightCompositions.push(right);
+				}
+
+				// Compare left-leaning and right-leaning compositions without changing commit order.
 				assertSharedTreeReplayEqual(parent, [left], [right]);
 				scenarioNumber++;
 			}
