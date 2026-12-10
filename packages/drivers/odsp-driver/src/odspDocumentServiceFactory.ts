@@ -84,7 +84,9 @@ export function createOdspDocumentServiceFactory(
 	const persistedCache = options.persistedCache ?? new LocalPersistentCache();
 	const pointInTimeImplementation = options.pointInTimeDocumentServiceImplementation;
 	const sealedVersionCaches =
-		pointInTimeImplementation === undefined ? undefined : new Map<string, SealedVersionCache>();
+		pointInTimeImplementation === undefined
+			? undefined
+			: new Map<string, SealedVersionCache>();
 
 	class ConfiguredOdspDocumentServiceFactory extends OdspDocumentServiceFactory {
 		public override readonly createPointInTimeDocumentService:

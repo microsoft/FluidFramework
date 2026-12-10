@@ -464,7 +464,8 @@ describe("OdspVersionManager", () => {
 				},
 			);
 			versionEpochs["40.0"] = "epoch-live";
-			assert.equal((await manager.findBaseForSeq(430)).kind, "found");
+			const retried = await manager.findBaseForSeq(430);
+			assert.equal(retried.kind, "found");
 		});
 	});
 

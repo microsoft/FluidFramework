@@ -150,10 +150,7 @@ describe("OdspPointInTimeDocumentServiceFactory", () => {
 			const respond: MockResponseFactory = async (headers, url) => {
 				const path = url?.split(`/items/${file}/`)[1];
 				assert(path !== undefined && remaining.delete(path), `Unexpected request: ${url}`);
-				assert.equal(
-					headers?.["x-clp-compliant-app"],
-					isClpCompliantApp ? "true" : undefined,
-				);
+				assert.equal(headers?.["x-clp-compliant-app"], isClpCompliantApp ? "true" : undefined);
 				if (path === versions) {
 					return okResponse({}, { value: [{ id: "2.0" }, { id: "1.0" }] });
 				}
