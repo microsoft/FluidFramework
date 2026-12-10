@@ -338,6 +338,7 @@ describe("OdspFileVersionFetcher (integration, stubbed fetch)", () => {
 			async () => fetcher.getLiveDocumentEpoch(),
 		);
 		assert.equal(result, "epoch-live");
+		assert.equal(epochTracker.fluidEpoch, "epoch-live", "later reads must use the live epoch");
 		assert.ok(
 			urls[0]?.includes(`/drives/${driveId}/items/${itemId}/opStream/snapshots/trees/latest`),
 			`expected the live snapshot URL, got ${urls[0]}`,

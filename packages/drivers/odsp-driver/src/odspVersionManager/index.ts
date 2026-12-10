@@ -9,4 +9,5 @@ export {
 	type IOdspVersionManager,
 	type OdspFileVersionRef,
 	type ResolvedVersion,
+	SealedVersionCache,
 } from "./odspVersionManager.js";

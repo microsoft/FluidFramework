@@ -446,11 +446,12 @@ describe("OdspVersionManager", () => {
 
 		it("throws (fails closed) when only the base version's epoch is unknown", async () => {
 			// @q M-VALIDATE-05
+			const versionEpochs: Record<string, string | undefined> = {};
 			const { manager } = makeManager(
 				[ref("tip"), ref("40.0")],
 				{ tip: 460, "40.0": 418 },
 				// The live epoch is known but the chosen base's version-scoped read returns undefined.
-				{ liveEpoch: "epoch-live", versionEpochs: {} },
+				{ liveEpoch: "epoch-live", versionEpochs },
 			);
 			await assert.rejects(
 				async () => manager.findBaseForSeq(430),
@@ -462,6 +463,8 @@ describe("OdspVersionManager", () => {
 					return true;
 				},
 			);
+			versionEpochs["40.0"] = "epoch-live";
+			assert.equal((await manager.findBaseForSeq(430)).kind, "found");
 		});
 	});
 

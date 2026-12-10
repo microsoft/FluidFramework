@@ -22,6 +22,7 @@ import type { TelemetryLoggerExt } from "@fluidframework/telemetry-utils/interna
 
 import { currentReadVersion, parseCompactSnapshotResponse } from "../compactSnapshotParser.js";
 import type { IOdspSnapshot } from "../contracts.js";
+import { ClpCompliantAppHeader } from "../contractsPublic.js";
 import type { EpochTracker } from "../epochTracker.js";
 import { getHeadersWithAuth } from "../getUrlAndHeadersWithAuth.js";
 import { convertOdspSnapshotToSnapshotTreeAndBlobs } from "../odspSnapshotParser.js";
@@ -98,6 +99,7 @@ export interface OdspFileVersionFetcherProps {
 	readonly epochTracker: EpochTracker;
 	readonly logger: TelemetryLoggerExt;
 	readonly requestHeaders?: Readonly<Record<string, string>>;
+	readonly isClpCompliantApp?: boolean;
 }
 
 /**
@@ -211,6 +213,9 @@ export function createOdspFileVersionFetcher(
 				scenarioName,
 			);
 			const headers = getHeadersWithAuth(token);
+			if (props.isClpCompliantApp === true) {
+				headers[ClpCompliantAppHeader.isClpCompliantApp] = "true";
+			}
 			const response = await fetchArray(url, {
 				method,
 				headers: mergeRequestHeaders(requestHeaders, headers),
@@ -218,10 +223,19 @@ export function createOdspFileVersionFetcher(
 			return response.headers.get("x-fluid-epoch") ?? undefined;
 		});
 
-	const getLiveDocumentEpoch = async (): Promise<string | undefined> =>
+	const getLiveDocumentEpoch = async (): Promise<string | undefined> => {
 		// The (unversioned) live snapshot endpoint is a current-file read, so its epoch is the live
 		// document's epoch. `blobs=0` keeps the response to the tree metadata.
-		readEpoch(`${itemRoot}/opStream/snapshots/trees/latest?blobs=0`, "LiveEpoch");
+		const epoch = await readEpoch(
+			`${itemRoot}/opStream/snapshots/trees/latest?blobs=0`,
+			"LiveEpoch",
+		);
+		if (epoch !== undefined && epochTracker.fluidEpoch === undefined) {
+			// A cache hit can skip every version snapshot read that would otherwise pin this load's tracker.
+			await epochTracker.validateEpoch(epoch, "treesLatest");
+		}
+		return epoch;
+	};
 
 	const getRecoverableVersionEpoch = async (versionId: string): Promise<string | undefined> =>
 		readEpoch(
