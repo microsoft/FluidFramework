@@ -6,6 +6,7 @@
 import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
 import { numberEditGenerator } from "./numberFieldWorkload.js";
+import { withRevertToOperations } from "./revertToGeneration.js";
 import { schemaEditGenerator } from "./schemaWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
@@ -14,7 +15,7 @@ describe("SharedTree axiom tests", () => {
 	testSharedTreeAxioms({
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
-		generateOperations: moveAndRemoveEditGenerator,
+		generateOperations: withRevertToOperations(moveAndRemoveEditGenerator, 2),
 		config: {},
 	});
 	testSharedTreeAxioms({
