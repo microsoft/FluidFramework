@@ -51,7 +51,12 @@ import {
 	type requireTrue,
 } from "../../../util/index.js";
 import { snapshotCodecFormats, useSnapshotDirectory } from "../../snapshots/index.js";
-import { assertIsSessionId, testIdCompressor, testRevisionTagCodec } from "../../utils.js";
+import {
+	assertIsSessionId,
+	mintRevisionTag,
+	testIdCompressor,
+	testRevisionTagCodec,
+} from "../../utils.js";
 
 describe("detachedFieldIndexCodec", () => {
 	useSnapshotDirectory("codecFormats");
@@ -118,6 +123,30 @@ describe("detachedFieldIndexCodec", () => {
 		});
 	});
 
+	for (const format of detachedFieldIndexCodecBuilder.registry) {
+		it(`rejects grouped fields only at legacy codec version ${format.formatVersion}`, () => {
+			const index = makeDetachedFieldIndex();
+			const revision = mintRevisionTag();
+			const id = makeDetachedNodeId(revision, 0);
+			const root = index.createRange(id, revision, 3);
+			const codec = format.codec({
+				jsonValidator: FormatValidatorBasic,
+				revisionTagCodec: testRevisionTagCodec,
+				idCompressor: testIdCompressor,
+			});
+			const summary = index.getSummaryData();
+			assert.throws(() => codec.encode(summary));
+			index.updateLatestRevision(makeDetachedNodeId(revision, 1), undefined);
+			assert.throws(() => codec.encode(index.getSummaryData()));
+			index.deleteRange(root, { start: 0, end: 2 });
+			assert.doesNotThrow(() => codec.encode(index.getSummaryData()));
+			assert.deepEqual(index.getLocation(makeDetachedNodeId(revision, 2)), {
+				root,
+				index: 0,
+			});
+		});
+	}
+
 	describe("detachedFieldIndex range codec", () => {
 		const version = DetachedFieldIndexFormatVersion.vRangeExperimental;
 		const rawCodec = makeDetachedNodeToFieldCodecRange(testRevisionTagCodec, testIdCompressor);
@@ -148,9 +177,10 @@ describe("detachedFieldIndexCodec", () => {
 			assert.deepEqual([...actual.fields].sort(byRoot), [...expected.fields].sort(byRoot));
 		}
 
-		it("round-trips the singleton index through the shared summary representation", () => {
+		it("round-trips singleton fields through the shared summary representation", () => {
 			const index = makeDetachedFieldIndex();
-			index.createEntry(makeDetachedNodeId("root", 10), "root", 2);
+			index.createRange(makeDetachedNodeId("root", 10), "root");
+			index.createRange(makeDetachedNodeId("root", 11), "root");
 			const summary = index.getSummaryData();
 			const loaded = makeDetachedFieldIndex();
 			loaded.loadData(codec.decode(jsonRoundTrip(codec.encode(summary))));

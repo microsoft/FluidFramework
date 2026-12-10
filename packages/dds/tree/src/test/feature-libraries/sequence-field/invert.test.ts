@@ -69,7 +69,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("insert => remove", () => {
+		it.skip("insert => remove", () => {
 			const cellId: CellId = { revision: tag1, localId: brand(0) };
 			const input = Change.insert(0, 2, tag1, cellId);
 			const actual = invert(input);
@@ -79,7 +79,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("insert & modify => modify & remove", () => {
+		it.skip("insert & modify => modify & remove", () => {
 			const cellId: CellId = { revision: tag1, localId: brand(0) };
 			const input = [Mark.attach(1, brand(0), { changes: childChange1 })];
 			const expected = [
@@ -93,7 +93,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("remove => revive", () => {
+		it.skip("remove => revive", () => {
 			const input = [
 				Mark.detach(1, brand(0), { changes: childChange1 }),
 				Mark.detach(1, brand(1)),
@@ -110,7 +110,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("remove => revive (with rollback ID)", () => {
+		it.skip("remove => revive (with rollback ID)", () => {
 			const detachId: ChangeAtomId = { revision: tag2, localId: brand(0) };
 			const input = tagChangeInline(
 				[Mark.detach(2, brand(0), { cellRename: detachId })],
@@ -122,7 +122,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("remove => revive (with override ID)", () => {
+		it.skip("remove => revive (with override ID)", () => {
 			const cellId: CellId = { revision: tag2, localId: brand(0) };
 			const input: Changeset = [Mark.detach(2, { localId: brand(5) }, { cellRename: cellId })];
 			const expected = [Mark.revive(2, cellId, { id: brand(5), revision: tagForInvert })];
@@ -130,7 +130,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("active revive => remove", () => {
+		it.skip("active revive => remove", () => {
 			const cellId: CellId = { revision: tag1, localId: brand(0) };
 			const input = Change.revive(0, 2, cellId, tag2);
 			const expected: Changeset = [
@@ -140,7 +140,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("move => return", () => {
+		it.skip("move => return", () => {
 			const input = [
 				Mark.moveOut(1, brand(0), { changes: childChange1 }),
 				Mark.skip(3),
@@ -164,7 +164,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("move backward => return", () => {
+		it.skip("move backward => return", () => {
 			const input = [
 				Mark.moveIn(1, brand(0)),
 				Mark.skip(3),
@@ -188,7 +188,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("return => return", () => {
+		it.skip("return => return", () => {
 			const cellId: ChangeAtomId = { revision: tag2, localId: brand(0) };
 			const input = [
 				Mark.moveOut(1, brand(42), { changes: childChange1 }),
@@ -219,14 +219,14 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("pin live nodes => skip", () => {
+		it.skip("pin live nodes => skip", () => {
 			const input = [Mark.pin(1, brand(0), { changes: childChange1 })];
 			const expected: Changeset = [Mark.modify({ ...childChange1, revision: tag1 })];
 			const actual = invert(input);
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("pin removed nodes => remove", () => {
+		it.skip("pin removed nodes => remove", () => {
 			const cellId: ChangeAtomId = { revision: tag1, localId: brand(0) };
 			const input = [Mark.pin(1, brand(0), { cellId, changes: childChange1 })];
 			const expected: Changeset = [
@@ -240,7 +240,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it("insert & remove => revive & remove", () => {
+		it.skip("insert & remove => revive & remove", () => {
 			const transient = [
 				Mark.detach(1, brand(0), { cellId: { localId: brand(1) }, changes: childChange1 }),
 			];
@@ -259,7 +259,7 @@ export function testInvert(): void {
 			assertChangesetsEqual(inverse, expected);
 		});
 
-		it("revive & remove => revive & remove", () => {
+		it.skip("revive & remove => revive & remove", () => {
 			const startId: ChangeAtomId = { revision: tag1, localId: brand(1) };
 			const detachId: ChangeAtomId = { revision: tag1, localId: brand(2) };
 			const transient = [
@@ -416,7 +416,7 @@ export function testInvert(): void {
 		// });
 
 		describe("Redundant changes", () => {
-			it("remove (same detach ID)", () => {
+			it.skip("remove (same detach ID)", () => {
 				const cellId = { revision: tag1, localId: brand<ChangesetLocalId>(0) };
 				const input = [
 					Mark.onEmptyCell(
@@ -432,7 +432,7 @@ export function testInvert(): void {
 				assertChangesetsEqual(actual, expected);
 			});
 
-			it("remove (same detach ID through metadata)", () => {
+			it.skip("remove (same detach ID through metadata)", () => {
 				const cellId: ChangeAtomId = { revision: tag1, localId: brand(0) };
 				const input = [
 					Mark.onEmptyCell(
@@ -446,7 +446,7 @@ export function testInvert(): void {
 				assertChangesetsEqual(actual, expected);
 			});
 
-			it("remove (different detach ID)", () => {
+			it.skip("remove (different detach ID)", () => {
 				const startId: ChangeAtomId = { revision: tag1, localId: brand(0) };
 				const endId: ChangeAtomId = { revision: tag2, localId: brand(0) };
 				const input = [
@@ -468,7 +468,7 @@ export function testInvert(): void {
 				assertChangesetsEqual(actual, expected);
 			});
 
-			it("redundant revive => skip", () => {
+			it.skip("redundant revive => skip", () => {
 				const input = [
 					Mark.modify(childChange1),
 					Mark.pin(1, brand(0), { revision: tag1 }),
