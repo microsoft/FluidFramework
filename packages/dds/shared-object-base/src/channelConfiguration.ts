@@ -3,11 +3,13 @@
  * Licensed under the MIT License.
  */
 
+import { createEmitter } from "@fluid-internal/client-utils";
+import type { Listenable } from "@fluidframework/core-interfaces/internal";
 import type { ReadonlyJsonTypeWith } from "@fluidframework/core-interfaces/internal/exposedUtilityTypes";
 import { assert } from "@fluidframework/core-utils/internal";
 
 import {
-	parseChannelConfigurationSnapshot,
+	parseChannelConfigurationState,
 	parseChannelConfigurationMessage,
 	type ChannelConfigurationMessageV1,
 } from "./channelConfigurationFormat.js";
@@ -22,7 +24,7 @@ import {
  * such as history retention, where inconsistent settings could cause apparent data loss.
  *
  * Consider versioning the channel-defined schema for persisted values.
- * {@link ChannelConfigurationDefinition.validateConfiguration} rejects unsupported configurations.
+ * {@link ChannelConfigurationDefinition.assertValidConfiguration} rejects unsupported configurations.
  * The configuration schema version is separate from the shared protocol's encoding version.
  * @internal
  */
@@ -34,7 +36,7 @@ export type ChannelConfiguration = Readonly<Record<string, ReadonlyJsonTypeWith<
  * The persisted encoding adds a format version to this in-memory view.
  * @internal
  */
-export interface ChannelConfigurationSnapshot<
+export interface ChannelConfigurationState<
 	TConfig extends ChannelConfiguration = ChannelConfiguration,
 > {
 	/**
@@ -75,20 +77,21 @@ export interface ChannelConfigurationDefinition<TConfig extends ChannelConfigura
 	 * @remarks
 	 * Consider rejecting unknown properties to prevent older implementations from misinterpreting new settings.
 	 */
-	validateConfiguration(values: ChannelConfiguration): asserts values is TConfig;
+	assertValidConfiguration(values: ChannelConfiguration): asserts values is TConfig;
 	/**
-	 * Validates that replacing the current configuration preserves the channel's invariants and data.
+	 * Asserts that replacing the current configuration preserves the channel's invariants and data.
 	 * Called after support validation, before submitting a proposal and before applying a winning proposal.
 	 * Not called when creating or loading a channel.
 	 *
 	 * This function must be pure and deterministic.
-	 * Throwing before submission rejects only that request; receive-side validation failures are fatal.
+	 * Throws if the transition is unsafe.
+	 * Throwing before submission prevents that proposal; receive-side validation failures are fatal.
 	 * Use the changed event to update channel state after a replacement is applied.
 	 *
 	 * @param previous - The current supported configuration.
 	 * @param next - The proposed supported configuration.
 	 */
-	validateTransition(previous: TConfig, next: TConfig): void;
+	assertValidTransition(previous: TConfig, next: TConfig): void;
 }
 
 /**
@@ -134,33 +137,64 @@ export type ChannelConfigurationChangeContext =
 /**
  * Describes an accepted configuration replacement.
  *
- * Listeners run synchronously after the current snapshot changes and before the next channel op
- * is delivered. There is no notification for a conflicting proposal or for the initial snapshot.
+ * Listeners run synchronously after the current state changes and before the next channel op
+ * is delivered. There is no notification for a conflicting proposal or for the initial state.
  * @internal
  */
 export type ChannelConfigurationChange<TConfig extends ChannelConfiguration> = {
-	readonly previous: ChannelConfigurationSnapshot<TConfig>;
-	readonly current: ChannelConfigurationSnapshot<TConfig>;
+	readonly previous: ChannelConfigurationState<TConfig>;
+	readonly current: ChannelConfigurationState<TConfig>;
 } & ChannelConfigurationChangeContext;
 
 /**
- * The outcome of a request to replace a channel's configuration.
+ * The outcome of processing a proposal to replace a channel's configuration.
  *
- * An applied request replaces all values. A conflict means another request changed the revision
- * first, so this request did not change the configuration. Unattached local changes cannot conflict.
- * The result contains the snapshot at the time the request was processed. Another replacement can
- * be accepted before the caller resumes after awaiting the result.
+ * An applied proposal replaces all values. A conflict means another proposal changed the revision
+ * first, so this proposal did not change the configuration. Unattached local changes cannot conflict.
+ * The result contains the state at the time the proposal was processed.
  * @internal
  */
 export type ConfigurationChangeResult<TConfig extends ChannelConfiguration> =
 	| ({
 			readonly status: "applied";
-			readonly current: ChannelConfigurationSnapshot<TConfig>;
+			readonly current: ChannelConfigurationState<TConfig>;
 	  } & ChannelConfigurationChangeContext)
 	| ({
 			readonly status: "conflict";
-			readonly current: ChannelConfigurationSnapshot<TConfig>;
+			readonly current: ChannelConfigurationState<TConfig>;
 	  } & ChannelConfigurationAttachedContext);
+
+/**
+ * Synchronous notifications for configuration changes, processing outcomes, and closure.
+ * @internal
+ */
+export interface ChannelConfigurationEvents<TConfig extends ChannelConfiguration> {
+	/**
+	 * Raised after an accepted replacement updates the state.
+	 * Listeners must not submit channel ops or request another configuration change.
+	 * Removing a listener during notification prevents its later invocation in that emission.
+	 */
+	changed(change: ChannelConfigurationChange<TConfig>): void;
+	/**
+	 * Raised for an applied or conflicting sequenced proposal after processing finishes.
+	 *
+	 * @remarks
+	 * Runs after any `changed` notification, before `process` returns, with processing guards reset.
+	 * Fatal processing failures do not raise this event. Listener exceptions propagate without
+	 * closing the controller and may prevent later listeners from receiving the outcome.
+	 * Detached changes raise only `changed`.
+	 */
+	processed(result: ConfigurationChangeResult<TConfig>): void;
+	/**
+	 * Raised once after closure, with the original disposal reason.
+	 *
+	 * @remarks
+	 * Subscribers must unsubscribe their listeners, including this one, during cleanup.
+	 * Disposal listeners must not throw. Exceptions propagate and can mask the initiating failure
+	 * or prevent later subscribers from cleaning up.
+	 */
+	disposed(error: unknown): void;
+}
 
 /**
  * The channel author's API for managing one instance's configuration.
@@ -168,9 +202,9 @@ export type ConfigurationChangeResult<TConfig extends ChannelConfiguration> =
  */
 export interface ChannelConfigurationFacet<TConfig extends ChannelConfiguration> {
 	/**
-	 * The latest accepted configuration. Attached requests do not update it optimistically.
+	 * The latest accepted configuration. Attached proposals do not update it optimistically.
 	 */
-	readonly current: ChannelConfigurationSnapshot<TConfig>;
+	readonly current: ChannelConfigurationState<TConfig>;
 	/**
 	 * Proposes a full replacement of the configuration.
 	 * Compare-and-swap accepts the first sequenced proposal based on the current revision.
@@ -179,20 +213,17 @@ export interface ChannelConfigurationFacet<TConfig extends ChannelConfiguration>
 	 * Proposals made reentrantly during submission are unsupported.
 	 *
 	 * @param next - The complete set of configuration values.
-	 * @returns The applied or conflicting outcome. Rejects if validation or submission fails,
-	 * or the channel closes before the request completes.
+	 * @remarks
+	 * Normal return does not mean acceptance. Observe `current` and `events.changed` for accepted state.
+	 * Attached proposals wait for sequencing; detached changes apply synchronously.
+	 * @throws Throws if validation, a lifecycle precondition, or submission fails.
 	 */
-	set(next: TConfig): Promise<ConfigurationChangeResult<TConfig>>;
+	set(next: TConfig): void;
 
 	/**
-	 * Registers a synchronous listener for accepted replacements.
-	 * Listeners must not submit channel ops or request another configuration change.
+	 * Configuration and processing notifications. Subscribers own unsubscription.
 	 */
-	on(event: "changed", listener: (change: ChannelConfigurationChange<TConfig>) => void): void;
-	/**
-	 * Removes a previously registered change listener.
-	 */
-	off(event: "changed", listener: (change: ChannelConfigurationChange<TConfig>) => void): void;
+	readonly events: Listenable<ChannelConfigurationEvents<TConfig>>;
 }
 
 /**
@@ -205,27 +236,25 @@ export interface ChannelConfigurationFacet<TConfig extends ChannelConfiguration>
 export interface ChannelConfigurationControllerOptions<TConfig extends ChannelConfiguration> {
 	readonly definition: ChannelConfigurationDefinition<TConfig>;
 	/**
-	 * The initial snapshot, from default values, explicit creation settings, or persisted attributes.
+	 * The initial state, from default values, explicit creation settings, or persisted attributes.
 	 * All sources receive the same format and reader-support validation.
 	 */
-	readonly snapshot: unknown;
+	readonly state: unknown;
 	/**
 	 * Whether the channel is attached.
 	 *
 	 * @remarks While detached, configuration changes can be applied immediately.
 	 */
 	readonly isAttached: () => boolean;
-	readonly verifyCanChange: () => void;
+	/**
+	 * Throws if the channel lifecycle or permissions prohibit changing configuration.
+	 */
+	readonly assertCanChange: () => void;
 	readonly submit: (message: ChannelConfigurationMessageV1, localOpMetadata: unknown) => void;
 }
 
-interface PendingChange<TConfig extends ChannelConfiguration> {
-	readonly resolve: (result: ConfigurationChangeResult<TConfig>) => void;
-	readonly reject: (error: unknown) => void;
-}
-
 /**
- * Maintains a channel's committed configuration and completes local requests.
+ * Maintains a channel's committed configuration.
  *
  * Matching the committed revision wins and commits immediately, without a distributed pending phase.
  * See the README for a future PactMap extension that preserves current and changed semantics.
@@ -235,13 +264,10 @@ interface PendingChange<TConfig extends ChannelConfiguration> {
 export class ChannelConfigurationController<TConfig extends ChannelConfiguration>
 	implements ChannelConfigurationFacet<TConfig>
 {
-	#snapshot: ChannelConfigurationSnapshot<TConfig>;
-	readonly #listeners = new Set<(change: ChannelConfigurationChange<TConfig>) => void>();
+	#state: ChannelConfigurationState<TConfig>;
+	readonly #events = createEmitter<ChannelConfigurationEvents<TConfig>>();
+	public readonly events: Listenable<ChannelConfigurationEvents<TConfig>> = this.#events;
 
-	/**
-	 * Local requests awaiting sequenced outcomes, not distributed pending pacts.
-	 */
-	readonly #pending = new Map<unknown, PendingChange<TConfig>>();
 	#processing = false;
 
 	#disposed = false;
@@ -250,23 +276,23 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 	public constructor(
 		private readonly options: ChannelConfigurationControllerOptions<TConfig>,
 	) {
-		const snapshot = parseChannelConfigurationSnapshot(options.snapshot);
-		this.options.definition.validateConfiguration(snapshot.values);
-		this.#snapshot = { revision: snapshot.revision, values: snapshot.values };
+		const state = parseChannelConfigurationState(options.state);
+		this.options.definition.assertValidConfiguration(state.values);
+		this.#state = { revision: state.revision, values: state.values };
 	}
 
-	public get current(): ChannelConfigurationSnapshot<TConfig> {
-		return this.#snapshot;
+	public get current(): ChannelConfigurationState<TConfig> {
+		return this.#state;
 	}
 
 	/**
 	 * Captures the revision and replacement synchronously. Unattached changes also apply
-	 * synchronously; attached changes complete only after their sequenced outcome.
+	 * synchronously; attached proposals await sequencing without an individual completion result.
 	 */
-	public async set(next: TConfig): Promise<ConfigurationChangeResult<TConfig>> {
-		this.verifyCanSubmit();
-		this.options.verifyCanChange();
-		const previous = this.#snapshot;
+	public set(next: TConfig): void {
+		this.assertCanSubmit();
+		this.options.assertCanChange();
+		const previous = this.#state;
 		const values = next;
 		const message: ChannelConfigurationMessageV1 = {
 			version: 1,
@@ -277,95 +303,63 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 		};
 		this.#processing = true;
 		try {
-			this.#checkOverflow();
-			this.options.definition.validateConfiguration(values);
-			this.options.definition.validateTransition(previous.values, values);
+			this.options.definition.assertValidConfiguration(values);
+			this.options.definition.assertValidTransition(previous.values, values);
 		} finally {
 			this.#processing = false;
 		}
-		this.verifyCanSubmit();
+		this.assertCanSubmit();
 		if (!this.options.isAttached()) {
 			this.#processing = true;
 			try {
-				return this.#commit(values, { source: "local", local: true });
+				this.#commit(values, { source: "local", local: true });
 			} catch (error) {
 				this.dispose(error);
 				throw error;
 			} finally {
 				this.#processing = false;
 			}
+			return;
 		}
-		return new Promise<ConfigurationChangeResult<TConfig>>((resolve, reject) => {
-			const metadata = {};
-			this.#pending.set(metadata, { resolve, reject });
-			this.#submitPendingChange(message, metadata);
-		});
-	}
-
-	#submitPendingChange(message: ChannelConfigurationMessageV1, metadata: unknown): void {
 		try {
-			this.verifyCanSubmit();
-			this.options.verifyCanChange();
-			this.options.submit(message, metadata);
+			this.assertCanSubmit();
+			this.options.assertCanChange();
+			this.options.submit(message, undefined);
 		} catch (error) {
 			this.dispose(error);
 			throw error;
 		}
 	}
 
-	public on(
-		event: "changed",
-		listener: (change: ChannelConfigurationChange<TConfig>) => void,
-	): void {
-		this.#listeners.add(listener);
-	}
-
-	public off(
-		event: "changed",
-		listener: (change: ChannelConfigurationChange<TConfig>) => void,
-	): void {
-		this.#listeners.delete(listener);
-	}
-
 	/**
 	 * Processes exactly one configuration envelope before the next ordinary DDS message.
-	 * Receive-side failures are fatal and reject all outstanding requests.
+	 * Receive-side failures are fatal; successful processing raises `processed` synchronously.
 	 */
-	public process(
-		content: unknown,
-		context: ChannelConfigurationAttachedContext,
-		localOpMetadata?: unknown,
-	): ConfigurationChangeResult<TConfig> {
+	public process(content: unknown, context: ChannelConfigurationAttachedContext): void {
+		let result: ConfigurationChangeResult<TConfig>;
 		try {
-			this.#verifyNotDisposed();
+			this.#assertNotDisposed();
 			this.#processing = true;
 			const message = parseChannelConfigurationMessage(content);
 			assert(
-				message.expectedRevision <= this.#snapshot.revision,
+				message.expectedRevision <= this.#state.revision,
 				"Channel configuration proposal has a future revision",
 			);
-			let result: ConfigurationChangeResult<TConfig>;
-			if (message.expectedRevision < this.#snapshot.revision) {
-				result = { ...context, status: "conflict", current: this.#snapshot };
+			if (message.expectedRevision < this.#state.revision) {
+				result = { ...context, status: "conflict", current: this.#state };
 			} else {
 				const values = message.values;
-				this.#checkOverflow();
-				this.options.definition.validateConfiguration(values);
-				this.options.definition.validateTransition(this.#snapshot.values, values);
+				this.options.definition.assertValidConfiguration(values);
+				this.options.definition.assertValidTransition(this.#state.values, values);
 				result = this.#commit(values, context);
 			}
-			if (context.local) {
-				const pending = this.#pending.get(localOpMetadata);
-				this.#pending.delete(localOpMetadata);
-				pending?.resolve(result);
-			}
-			return result;
 		} catch (error) {
 			this.dispose(error);
 			throw error;
 		} finally {
 			this.#processing = false;
 		}
+		this.#events.emit("processed", result);
 	}
 
 	/**
@@ -377,7 +371,7 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 
 	/**
 	 * Reconstructs restored intent through the runtime's stashed-op submission capture,
-	 * without activating it or recreating process-local promises.
+	 * without activating it.
 	 * The caller must call this during stashed-op capture, not ordinary submission.
 	 */
 	public applyStashedOp(content: unknown): void {
@@ -385,7 +379,7 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 	}
 
 	#replay(content: unknown, localOpMetadata: unknown): void {
-		this.verifyCanSubmit();
+		this.assertCanSubmit();
 		try {
 			const message = parseChannelConfigurationMessage(content);
 			this.options.submit(message, localOpMetadata);
@@ -396,14 +390,11 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 	}
 
 	/**
-	 * Cancels an unsent staged proposal without changing authoritative configuration.
+	 * Validates an unsent staged proposal rolled back by the caller without changing authoritative configuration.
 	 */
-	public rollback(content: unknown, localOpMetadata: unknown): void {
+	public rollback(content: unknown): void {
 		try {
 			parseChannelConfigurationMessage(content);
-			const pending = this.#pending.get(localOpMetadata);
-			this.#pending.delete(localOpMetadata);
-			pending?.reject(new Error("Channel configuration request was rolled back"));
 		} catch (error) {
 			this.dispose(error);
 			throw error;
@@ -411,7 +402,8 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 	}
 
 	/**
-	 * Rejects live promises. Rejection does not assert that uncertain delivery cannot commit.
+	 * Closes the controller and notifies disposal subscribers once.
+	 * Closure does not assert that uncertain delivery cannot commit on another client.
 	 */
 	public dispose(
 		error: unknown = new Error("Channel configuration controller disposed"),
@@ -421,32 +413,21 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 		}
 		this.#disposed = true;
 		this.#disposalError = error;
-		for (const pending of this.#pending.values()) {
-			pending.reject(error);
-		}
-		this.#pending.clear();
-		this.#listeners.clear();
+		this.#events.emit("disposed", error);
 	}
 
 	/**
 	 * Can also be used by the caller to prohibit ordinary submission from configuration callbacks.
 	 */
-	public verifyCanSubmit(): void {
-		this.#verifyNotDisposed();
+	public assertCanSubmit(): void {
+		this.#assertNotDisposed();
 		assert(!this.#processing, "Cannot submit during a channel configuration callback");
 	}
 
-	#verifyNotDisposed(): void {
+	#assertNotDisposed(): void {
 		if (this.#disposed) {
 			throw this.#disposalError;
 		}
-	}
-
-	#checkOverflow(): void {
-		assert(
-			this.#snapshot.revision !== Number.MAX_SAFE_INTEGER,
-			"Channel configuration revision overflow",
-		);
 	}
 
 	/**
@@ -458,18 +439,14 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 		values: TConfig,
 		context: ChannelConfigurationChangeContext,
 	): ConfigurationChangeResult<TConfig> {
-		const previous = this.#snapshot;
-		this.#snapshot = {
+		const previous = this.#state;
+		this.#state = {
 			revision: previous.revision + 1,
 			values,
 		};
-		const change = { ...context, previous, current: this.#snapshot };
-		for (const listener of [...this.#listeners]) {
-			listener(change);
-			if (this.#disposed) {
-				throw this.#disposalError;
-			}
-		}
-		return { ...context, status: "applied", current: this.#snapshot };
+		const change = { ...context, previous, current: this.#state };
+		this.#events.emit("changed", change);
+		this.#assertNotDisposed();
+		return { ...context, status: "applied", current: this.#state };
 	}
 }

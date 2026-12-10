@@ -30,7 +30,7 @@ export interface ChannelConfigurationValuesV1 {
  * including replacements with unchanged values. It is not the channel's op sequence number.
  * @internal
  */
-export interface ChannelConfigurationSnapshotV1 {
+export interface ChannelConfigurationStateV1 {
 	/**
 	 * Encoding version, separate from the configuration revision exposed to the DDS.
 	 * Change this when the persisted format requires a backward-incompatible change.
@@ -68,7 +68,7 @@ export function hasChannelConfigurationMarker(value: unknown): boolean {
  * Prevents ordinary ops on participating channels from using the reserved configuration key.
  * Channels that do not opt in retain their ordinary message dispatch.
  */
-export function verifyOrdinaryChannelMessage(value: unknown): void {
+export function assertOrdinaryChannelMessage(value: unknown): void {
 	if (hasChannelConfigurationMarker(value)) {
 		throw DataProcessingError.create(
 			"Ordinary DDS ops cannot use the reserved isChannelConfigurationOp key",
@@ -81,7 +81,7 @@ export function verifyOrdinaryChannelMessage(value: unknown): void {
  * Rejects invalid revision identities.
  * @internal
  */
-export function validateConfigurationRevision(revision: unknown): asserts revision is number {
+export function assertConfigurationRevision(revision: unknown): asserts revision is number {
 	assert(
 		typeof revision === "number" && revision >= 0 && Number.isSafeInteger(revision),
 		"Channel configuration revision must be a non-negative safe integer",
@@ -106,7 +106,7 @@ export function parseChannelConfigurationMessage(
 	const record = readRecord(value);
 	assert(record.version === 1, "Unsupported channel configuration protocol version");
 	assert(record.type === "set", "Unsupported channel configuration operation kind");
-	validateConfigurationRevision(record.expectedRevision);
+	assertConfigurationRevision(record.expectedRevision);
 	assert(
 		record.isChannelConfigurationOp === true &&
 			Object.keys(record).length === 5 &&
@@ -119,17 +119,15 @@ export function parseChannelConfigurationMessage(
 }
 
 /**
- * Reads a version 1 snapshot, allowing additional fields. Reader-specific validation is separate.
+ * Reads a version 1 state, allowing additional fields. Reader-specific validation is separate.
  * The reserved future `pending` field is not supported: ignoring it could lose an unfinished pact.
  * @internal
  */
-export function parseChannelConfigurationSnapshot(
-	value: unknown,
-): ChannelConfigurationSnapshotV1 {
+export function parseChannelConfigurationState(value: unknown): ChannelConfigurationStateV1 {
 	const record = readRecord(value);
-	assert(record.version === 1, "Invalid channel configuration snapshot version");
+	assert(record.version === 1, "Invalid channel configuration state version");
 	assert(!Object.hasOwn(record, "pending"), "Pending channel configuration is not supported");
-	validateConfigurationRevision(record.revision);
+	assertConfigurationRevision(record.revision);
 	readRecord(record.values);
-	return value as ChannelConfigurationSnapshotV1;
+	return value as ChannelConfigurationStateV1;
 }

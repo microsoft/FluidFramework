@@ -43,32 +43,42 @@ Read the **@fluidframework/shared-object-base** API documentation at <https://fl
 The internal `ChannelConfigurationController` maintains one configuration for each participating distributed data structure (DDS) channel.
 It is a protocol helper; production DDS adoption and policy remain separate.
 The separate SharedKernel and datastore load-compatibility changes are not included here.
-Adopters must initialize the snapshot, route configuration operations, forward lifecycle callbacks, expose the typed facet, persist the envelope, and validate it before factory loading.
+Adopters must initialize the state, route configuration operations, forward lifecycle callbacks, expose the typed facet, persist the envelope, and validate it before factory loading.
 
 ### Proposals and compare-and-swap
 
 `set(next)` proposes a full replacement, not a patch, using PactMap's action vocabulary.
+It returns `void`: normal return does not mean acceptance; observe `current` and `events.changed` instead.
+Validation, lifecycle preconditions, and submission failures throw synchronously.
 It captures the current revision in `{ version: 1, isChannelConfigurationOp: true, type: "set", expectedRevision, values }`.
 The parser requires this exact shape; missing/unsupported kinds and earlier untyped prototypes are rejected.
 For attached channels, the first sequenced proposal matching the current revision wins the compare-and-swap (CAS) check.
-Stale proposals return `conflict` without interpreting obsolete values or retrying.
+Stale proposals produce a `conflict` outcome without interpreting obsolete values or retrying.
 Every applied replacement increments the revision, including identical values; detached channels apply synchronously without an operation.
 
 `current`, `changed`, and `applied` describe committed state, not all-client acknowledgment.
-The snapshot updates before synchronous `changed` listeners and the next ordinary DDS operation.
+The state updates before synchronous `changed` listeners and the next ordinary DDS operation.
 Ordinary DDS operations retain their existing formats and processing behavior.
+
+Subscribe through `configuration.events.on("changed", listener)`.
+`process` returns `void` and raises `processed(outcome)` for applied and conflicting sequenced proposals, after any `changed` notification and before returning.
+It carries the state and sequencing context for observers such as telemetry; detached changes raise only `changed`, and fatal processing raises no outcome.
+Processing guards are reset before `processed`; its listener exceptions propagate without closing the controller.
+Subscribers own cleanup: on `disposed(reason)`, unsubscribe all their listeners, including the disposal listener.
+Disposal closes the controller before notifying subscribers; it does not itself interrupt an in-progress emission, but prevents the operation from reporting success or processing further messages.
+Disposal listeners must not throw: exceptions propagate and can mask the initiating failure or prevent later cleanup.
 
 ### Validation and persistent data
 
 The generic layer validates its envelope, protocol version, and revision.
 The DDS supplies two pure, deterministic hooks:
 
-- `validateConfiguration(values)` checks supported values, including any schema version and unknown properties.
+- `assertValidConfiguration(values)` checks supported values, including any schema version and unknown properties.
   Initialization validates defaults, creation values, or loaded configuration without applying transition rules.
-- `validateTransition(previous, next)` checks that a live replacement preserves DDS invariants and data, after support validation, before submission and before applying a winning proposal.
+- `assertValidTransition(previous, next)` checks that a live replacement preserves DDS invariants and data, after support validation, before submission and before applying a winning proposal.
 
 A configuration can be safe to load but unsafe as a live transition.
-Local validation failures reject before submission; receive-side failures are fatal and reject outstanding requests.
+Local validation failures throw before submission; receive-side failures are fatal and propagate after closing the controller.
 
 The persisted envelope is `{ version: 1, revision, values }`; its version does not version DDS-defined values.
 Values must round-trip through JSON without functions or Fluid handles.
@@ -81,7 +91,7 @@ Removing or changing properties must preserve the interpretation of old persiste
 ### Additive PactMap extension
 
 This unimplemented design follows [PactMap](../pact-map/src/pactMap.ts), with one configuration slot rather than one per key.
-Local requests awaiting sequencing are not distributed pending pacts.
+Submitted proposals awaiting sequencing are not distributed pending pacts.
 
 #### Operation and state family
 
