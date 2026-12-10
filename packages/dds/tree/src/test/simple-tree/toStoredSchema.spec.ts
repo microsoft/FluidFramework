@@ -42,11 +42,16 @@ import {
 import {
 	generateSchemaFromSimpleSchema,
 	isObjectNodeSchema,
+	NodeKind,
 	SchemaFactory,
 	SchemaFactoryAlpha,
 	TreeViewConfigurationAlpha,
 	type ImplicitFieldSchema,
+	type SchemaType,
 	type SimpleAllowedTypeAttributes,
+	type SimpleNodeSchema,
+	type SimpleObjectNodeSchema,
+	type SimpleTreeSchema,
 } from "../../simple-tree/index.js";
 import {
 	getStoredSchema,
@@ -750,6 +755,85 @@ describe("toStoredSchema", () => {
 			const field = node.getFieldSchema(EmptyKey);
 			assert.equal(field.types.size, 1);
 		});
+	});
+
+	describe("transformSimpleSchema with ExpectStored", () => {
+		const sf = new SchemaFactoryAlpha("storedCopy");
+		const numeric = exportSimpleSchema(toInitialSchema(sf.number));
+		const stagedOptional = sf.stagedOptional(sf.number).isStagedOptional;
+		assert(stagedOptional !== undefined && stagedOptional !== false);
+		const object: SimpleObjectNodeSchema<SchemaType.Stored> = {
+			kind: NodeKind.Object,
+			metadata: {},
+			persistedMetadata: undefined,
+			allowUnknownOptionalFields: undefined,
+			fields: new Map(),
+		};
+		const withReachableObject = (node: SimpleObjectNodeSchema): SimpleTreeSchema => ({
+			...numeric,
+			root: {
+				...numeric.root,
+				simpleAllowedTypes: new Map([["storedCopy.Object", { isStaged: undefined }]]),
+			},
+			definitions: new Map<string, SimpleNodeSchema>([
+				...numeric.definitions,
+				["storedCopy.Object", node],
+			]),
+		});
+
+		for (const isStagedOptional of [false, stagedOptional] as const) {
+			it(`rejects ${isStagedOptional === false ? "false-marker" : "token"} staged optionality at the root and in reachable object fields`, () => {
+				const field = { ...numeric.root, isStagedOptional };
+				for (const schema of [
+					{ ...numeric, root: field },
+					withReachableObject({
+						...object,
+						fields: new Map([["value", { ...field, storedKey: "value" }]]),
+					}),
+				]) {
+					assert.throws(
+						() => transformSimpleSchema(schema, ExpectStored),
+						validateUsageError(/view-only staged optionality/u),
+					);
+				}
+			});
+		}
+
+		for (const allowUnknownOptionalFields of [false, true]) {
+			it(`rejects unknown optional-field setting ${allowUnknownOptionalFields} in reachable objects`, () => {
+				assert.throws(
+					() =>
+						transformSimpleSchema(
+							withReachableObject({ ...object, allowUnknownOptionalFields }),
+							ExpectStored,
+						),
+					validateUsageError(/view-only schema information/u),
+				);
+			});
+		}
+
+		for (const isStaged of [false, stagedOptional] as const) {
+			it(`rejects ${isStaged === false ? "false-marker" : "token"} staged allowed-type annotations at the root and in reachable object fields`, () => {
+				const field = {
+					...numeric.root,
+					simpleAllowedTypes: new Map([[sf.number.identifier, { isStaged }]]),
+				};
+				for (const schema of [
+					{ ...numeric, root: field },
+					withReachableObject({
+						...object,
+						fields: new Map([["value", { ...field, storedKey: "value" }]]),
+					}),
+				]) {
+					assert.throws(
+						() => transformSimpleSchema(schema, ExpectStored),
+						validateUsageError(
+							/use of `ExpectStored`, but view schema specific content was encountered/u,
+						),
+					);
+				}
+			});
+		}
 	});
 
 	describe("filterAllowedTypes", () => {

@@ -293,6 +293,7 @@ export function createIndependentTreeCheckout(
 	const checkout = createTreeCheckout(idCompressor, mintRevisionTag, revisionTagCodec, {
 		forest,
 		schema: schemaRepository,
+		allowGroupedDetaches: false,
 		codecOptions: options,
 	});
 

@@ -112,10 +112,12 @@ export function transformSimpleSchema(
 ): SimpleTreeSchema<SchemaType.Stored>;
 
 /**
- * Copies a `SchemaType.Stored` {@link SimpleTreeSchema}.
+ * Copies a {@link SimpleTreeSchema} that is expected to describe a stored schema.
+ * @remarks
+ * Rejects view-only staging annotations and unknown optional-field settings encountered during conversion.
  */
 export function transformSimpleSchema(
-	schema: SimpleTreeSchema<SchemaType.Stored>,
+	schema: SimpleTreeSchema,
 	options: ExpectStored,
 ): SimpleTreeSchema<SchemaType.Stored>;
 
@@ -394,6 +396,11 @@ function filterFieldAllowedTypes(
 	f: SimpleFieldSchema,
 	options: SimpleSchemaTransformationOptions,
 ): SimpleFieldSchema {
+	if (options === ExpectStored && f.isStagedOptional !== undefined) {
+		throw new UsageError(
+			"Expected stored schema, but a field contains view-only staged optionality.",
+		);
+	}
 	const isStagedOptional =
 		preservesViewData(options) && f.isStagedOptional instanceof SchemaUpgrade
 			? f.isStagedOptional
@@ -481,6 +488,11 @@ function filterViewData<T>(
 	options: SimpleSchemaTransformationOptions,
 	data: T,
 ): T | undefined {
+	if (options === ExpectStored && data !== undefined) {
+		throw new UsageError(
+			"Expected stored schema, but a node contains view-only schema information.",
+		);
+	}
 	return preservesViewData(options) ? data : undefined;
 }
 
