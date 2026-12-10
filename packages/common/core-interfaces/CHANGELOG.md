@@ -1,5 +1,9 @@
 # @fluidframework/core-interfaces
 
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -67,6 +71,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -83,6 +88,7 @@ They were aliases for existing numeric levels, and the semantically clearer `Log
 ##### Migration
 
 The replacement for `LogLevel.default` depends on how the value is used:
+
 - For an event's `logLevel` (for example the `logLevel` argument to [`ITelemetryBaseLogger.send`](https://fluidframework.com/docs/api/core-interfaces/itelemetrybaselogger-interface#send-methodsignature)), use `LogLevel.essential`.
 - For a logger's `minLogLevel` threshold, use `LogLevel.info`.
 
@@ -253,6 +259,7 @@ Dependency updates only.
 ##### Migration
 
 The recommended replacement for `LogLevel.default` depends on how the value is used:
+
 - For an **event's default `logLevel`** (e.g. the `logLevel` argument to `ITelemetryBaseLogger.send`), the recommendation is `LogLevel.essential`.
 - For a logger's **default `minLogLevel`** (the threshold that filters events), `LogLevel.info` is the recommendation.
 
@@ -280,6 +287,7 @@ This works to uncouple Fluid's public API surface to the TypeScript standard lib
 #### Promote tree index APIs from alpha to beta ([#26993](https://github.com/microsoft/FluidFramework/pull/26993)) [37f2f17c118](https://github.com/microsoft/FluidFramework/commit/37f2f17c118baea142b0e842f5b262255d8bb12c)
 
 The following APIs have been promoted from `@alpha` to `@beta`:
+
 - `TreeIndex`
 - `TreeIndexKey`
 - `TreeIndexNodes`
@@ -288,6 +296,7 @@ The following APIs have been promoted from `@alpha` to `@beta`:
 - `createIdentifierIndex`
 
 Additionally, the following `@fluidframework/core-interfaces` types have been promoted from `@alpha` to `@beta`:
+
 - `FluidReadonlyMap`
 - `FluidIterable`
 - `FluidIterableIterator`
@@ -505,6 +514,7 @@ This allows several types referenced by `ISharedObjectKind` to be made `@alpha` 
 
 Access to these now less public types should not be required for users of the `@public` "declarative API" exposed in the `fluid-framework` package, but can still be accessed for those who need them under the `/legacy` import paths.
 The full list of such types is:
+
 - `SharedTree` as exported from `@fluidframwork/tree`: It is still exported as `@public` from `fluid-framework` as `SharedObjectKind`.
 - `ISharedObjectKind`: See new `SharedObjectKind` type for use in `@public` APIs.
   `ISharedObject`
@@ -522,6 +532,7 @@ The full list of such types is:
 - `IProvideFluidHandleContext`
 
 Removed APIs:
+
 - `DataObjectClass`: Usages replaced with `SharedObjectKind`.
 - `LoadableObjectClass`: Replaced with `SharedObjectKind`.
 - `LoadableObjectClassRecord`: Replaced with `Record<string, SharedObjectKind>`.
@@ -557,6 +568,7 @@ Such handle implementation may break in the future and thus should be replaced w
 #### core-interfaces: Code details and package API surface removed [97d68aa06b](https://github.com/microsoft/FluidFramework/commit/97d68aa06bd5c022ecb026655814aea222a062ae)
 
 The code details and package API surface was deprecated in @fluidframework/core-interfaces in 0.53 and has now been removed. Please import them from @fluidframework/container-definitions instead. These include:
+
 - IFluidCodeDetails
 - IFluidCodeDetailsComparer
 - IFluidCodeDetailsConfig
@@ -573,6 +585,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -669,6 +682,7 @@ Dependency updates only.
 #### test-utils: provideEntryPoint is required [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 The optional `provideEntryPoint` method has become required on a number of constructors. A value will need to be provided to the following classes:
+
 - `BaseContainerRuntimeFactory`
 - `RuntimeFactory`
 - `ContainerRuntime` (constructor and `loadRuntime`)
@@ -702,6 +716,7 @@ Dependency updates only.
 #### Cleaning up duplicate or misnamed telemetry types ([#17149](https://github.com/microsoft/FluidFramework/issues/17149)) [f9236942fa](https://github.com/microsoft/FluidFramework/commits/f9236942faf03cde860bfcbc7c28f8fbd81d3868)
 
 We have two sets of telemetry-related interfaces:
+
 - The "Base" ones
   - These have a very bare API surface
   - They are used on public API surfaces to transmit logs across layers
@@ -711,12 +726,14 @@ We have two sets of telemetry-related interfaces:
   - They are used for instrumenting our code, and then normalize and pass off the logs via the Base interface
 
 There are two problems with the given state of the world:
+
 1. The "Base" ones were not named consistently, so the distinction was not as apparent as it could be
 2. The internal ones were copied to `@fluidframework/telemetry-utils` and futher extended, but the original duplicates remain.
 
 This change addresses these by adding "Base" to the name of each base type, and deprecating the old duplicate internal types.
 
 Additionally, the following types were adjusted:
+
 - `TelemetryEventCategory` is moving from `@fluidframework/core-interfaces` to `@fluidframework/telemetry-utils`
 - Several types modeling "tagged" telemetry properties are deprecated in favor of a generic type `Tagged<V>`
 
@@ -728,6 +745,7 @@ Additionally, the following types were adjusted:
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent

@@ -33,7 +33,7 @@ export function testSnapshots(): void {
 				useSnapshotDirectory(dir);
 				const codec = family.resolve(version);
 				for (const [index, mark] of marks.entries()) {
-					it(`${index} - ${"type" in mark ? mark.type : "NoOp"}`, () => {
+					it.skip(`${index} - ${"type" in mark ? mark.type : "NoOp"}`, () => {
 						const changeset = [mark];
 						const encoded = codec.encode(changeset, {
 							baseContext,

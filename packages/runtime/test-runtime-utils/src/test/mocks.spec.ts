@@ -21,7 +21,17 @@ import {
 	MockContainerRuntime,
 	MockContainerRuntimeFactory,
 	MockFluidDataStoreRuntime,
+	MockObjectStorageService,
 } from "../mocks.js";
+
+describe("MockObjectStorageService", () => {
+	it("distinguishes a missing blob from an empty blob", async () => {
+		const storage = new MockObjectStorageService({ empty: "" });
+		await assert.rejects(storage.readBlob("missing"), /Missing blob: missing/);
+		const emptyBlob = await storage.readBlob("empty");
+		assert.equal(emptyBlob.byteLength, 0);
+	});
+});
 
 describe("MockContainerRuntime", () => {
 	it("inherits its id from the datastore when set", () => {

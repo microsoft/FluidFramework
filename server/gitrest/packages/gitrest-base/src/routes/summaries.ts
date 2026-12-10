@@ -375,6 +375,7 @@ export function create(
 					repoManagerParams,
 					repoPerDocEnabled,
 					optimizeForInitialSummary,
+					isInitialSummary,
 				);
 				const fileSystemManagerFactory = getFilesystemManagerFactory(
 					fileSystemManagerFactories,

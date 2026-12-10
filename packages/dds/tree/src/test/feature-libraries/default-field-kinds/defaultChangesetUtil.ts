@@ -28,7 +28,7 @@ import type { RebaseRevisionMetadata } from "../../../feature-libraries/modular-
 import {
 	rebaseRevisionMetadataFromInfo,
 	// eslint-disable-next-line import-x/no-internal-modules
-} from "../../../feature-libraries/modular-schema/modularChangeFamily.js";
+} from "../../../feature-libraries/modular-schema/rebase.js";
 import type { CodecWriteOptions } from "../../../index.js";
 import { ajvValidator } from "../../codec/index.js";
 import type { BoundFieldChangeRebaser } from "../../exhaustiveRebaserUtils.js";

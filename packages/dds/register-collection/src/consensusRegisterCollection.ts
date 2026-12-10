@@ -161,7 +161,7 @@ export class ConsensusRegisterCollection<T>
 		}
 
 		if (!this.isAttached()) {
-			this.processInboundWrite(key, value, 0, 0, true);
+			this.#processInboundWrite(key, value, 0, 0, true);
 			return true;
 		}
 
@@ -225,7 +225,7 @@ export class ConsensusRegisterCollection<T>
 	 */
 	public read(key: string, readPolicy: ReadPolicy = ReadPolicy.Atomic): T | undefined {
 		if (readPolicy === ReadPolicy.Atomic) {
-			return this.readAtomic(key);
+			return this.#readAtomic(key);
 		}
 
 		const versions = this.readVersions(key);
@@ -306,7 +306,7 @@ export class ConsensusRegisterCollection<T>
 					const value = incomingOpMatchesPlainFormat<T>(op)
 						? op.value.value
 						: (this.parse(op.serializedValue, this.serializer) as T);
-					const isWinner = this.processInboundWrite(
+					const isWinner = this.#processInboundWrite(
 						op.key,
 						value,
 						refSeqWhenCreated,
@@ -334,7 +334,7 @@ export class ConsensusRegisterCollection<T>
 		}
 	}
 
-	private readAtomic(key: string): T | undefined {
+	#readAtomic(key: string): T | undefined {
 		const data = this.data.get(key);
 		return data?.atomic.value.value;
 	}
@@ -347,7 +347,7 @@ export class ConsensusRegisterCollection<T>
 	 * @param sequenceNumber - Sequence Number of this write op
 	 * @param local - Did this write originate on this client
 	 */
-	private processInboundWrite(
+	#processInboundWrite(
 		key: string,
 		value: T,
 		refSeq: number,

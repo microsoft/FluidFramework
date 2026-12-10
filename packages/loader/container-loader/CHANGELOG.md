@@ -1,5 +1,30 @@
 # @fluidframework/container-loader
 
+## 3.16.0
+
+### Minor Changes
+
+#### Preserve the cause of delta connection disposal ([#28867](https://github.com/microsoft/FluidFramework/pull/28867)) [bcf7a32d985](https://github.com/microsoft/FluidFramework/commit/bcf7a32d9852dee2c7180be62cf1f9ebaab5ac6a)
+
+When a disconnect or NACK causes the loader to dispose of the delta connection, interrupted operations receive the normalized error and its retry information when available.
+
+#### Wait for known updates when loading an older snapshot ([#28811](https://github.com/microsoft/FluidFramework/pull/28811)) [9af815ba937](https://github.com/microsoft/FluidFramework/commit/9af815ba9370d53213ee36642d9d196dba0ad110)
+
+Loading a container now preserves the latest known sequence number when the service connection completes before snapshot initialization.
+This prevents catch-up checks from reporting completion before updates already known to the connection have been processed.
+
+#### Container runtimes receive more error details during disposal ([#28891](https://github.com/microsoft/FluidFramework/pull/28891)) [12491ccc7b8](https://github.com/microsoft/FluidFramework/commit/12491ccc7b896db025e6e28233c22fa72bb1f2ae)
+
+If you implement the legacy [`IRuntime`](https://fluidframework.com/docs/api/container-definitions/iruntime-interface), its [`dispose(error)` method](https://fluidframework.com/docs/api/core-interfaces/idisposable-interface#dispose-methodsignature) now receives the original Fluid error rather than a new `Error` containing only its message.
+This lets your implementation inspect the Fluid error type and any retry information the error carries.
+If you use the standard runtime, these details can appear in `ContainerRuntimeDisposed` telemetry.
+
+#### Reduced the size of minified client bundles ([#28881](https://github.com/microsoft/FluidFramework/pull/28881)) [892e3171f93](https://github.com/microsoft/FluidFramework/commit/892e3171f936747d99d8906b54d19aba048ad488)
+
+Client packages now use native JavaScript private members for more of their internal state and methods.
+This lets minifiers shorten those names without renaming public properties.
+The size reduction depends on the application's imports and bundler; no application changes are required.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -184,6 +209,7 @@ This prevents captured state from omitting operations that have been broadcast o
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -591,6 +617,7 @@ The inbound and outbound properties were [deprecated in version 2.0.0-rc.2.0.0](
 Similarly, `IDeltaManager.outbound` contained functionality that could break core runtime features such as generation of batches and chunking. Data loss or corruption could occur when `IDeltaManger.inbound.pause()` or `IDeltaManager.inbound.resume()` were called.
 
 ##### Alternatives
+
 - Alternatives to `IDeltaManager.inbound.on("op", ...)` are `IDeltaManager.on("op", ...)`
 - Alternatives to calling `IDeltaManager.inbound.pause`, `IDeltaManager.outbound.pause` for `IContainer` disconnect use `IContainer.disconnect`.
 - Alternatives to calling `IDeltaManager.inbound.resume`, `IDeltaManager.outbound.resume` for `IContainer` reconnect use `IContainer.connect`.
@@ -649,10 +676,12 @@ Update tsconfig to target ES 2022.
 #### Audience & connection sequencing improvements [96872186d0](https://github.com/microsoft/FluidFramework/commit/96872186d0d0f245c1fece7d19b3743e501679b6)
 
 Here are breaking changes in Audience behavior:
+
 1. IAudience no longer implements EventEmmiter. If you used addListener() or removeListener(), please replace with on() & off() respectively.
 2. IAudience interface implements getSelf() method and "selfChanged" event.
 3. IContainerContext.audience is no longer optional
 4. "connected" events are now raised (various API surfaces - IContainer, IContainerRuntime, IFluidDataStoreRuntime, etc.) a bit later in reconnection sequence for "read" connections - only after client receives its own "join" signal and caught up on ops, which makes it symmetrical with "write" connections.
+
 - If this change in behavior breaks some scenario, please let us know immediately, but you can revert that behavior using the following feature gates:
   - "Fluid.Container.DisableCatchUpBeforeDeclaringConnected"
   - "Fluid.Container.DisableJoinSignalWait"
@@ -672,6 +701,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -744,6 +774,7 @@ The `ISignalEnvelope` interface has been moved to the @fluidframework/core-inter
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -846,6 +877,7 @@ container.deltaManager.on(
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -856,6 +888,7 @@ This included the following changes from the protocol-definitions release:
 #### DEPRECATED: container-loader: Various request related APIs have been deprecated [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Please remove all calls to the following functions and instead use the new `entryPoint` pattern:
+
 - `requestFluidObject`
 - `requestResolvedObjectFromContainer`
 - `getDefaultObjectFromContainer`
@@ -877,6 +910,7 @@ Dead concepts blob aggregation like `aggregateBlobsSmallerThanBytes` and `minBlo
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1
@@ -901,6 +935,7 @@ Dependencies on the following Fluid server package have been updated to version 
 #### test-utils: provideEntryPoint is required [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 The optional `provideEntryPoint` method has become required on a number of constructors. A value will need to be provided to the following classes:
+
 - `BaseContainerRuntimeFactory`
 - `RuntimeFactory`
 - `ContainerRuntime` (constructor and `loadRuntime`)
@@ -948,6 +983,7 @@ The original deprecation announcement can be found [here](https://github.com/mic
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent
@@ -998,6 +1034,7 @@ Experimental features should not be used in production environments.
 Loader container caching will now be off by default and the ability to control it is deprecated. Loader caching is deprecated and will be removed in a future release, as well as all caching functionality of containers. Please try not to rely on caching and inform us if you cannot do so.
 
 If you run into trouble with this behavior, please report it ASAP to the FluidFramework team and use the following options (available in this release only) to unblock you:
+
 - set `ILoaderProps.options.cache` to `true` when constructing a `Loader` object (see the `ILoaderOptions` interface)
 - set `[LoaderHeader.cache]` header to `true` when requesting a container
 
@@ -1124,6 +1161,7 @@ Dependency updates only.
 #### Container-loader deprecations ([#14891](https://github.com/microsoft/FluidFramework/pull-requests/14891)) [961e96f3c9](https://github.com/microsoft/FluidFramework/commits/961e96f3c92d1dcf9575e56c703fe1779af5442d)
 
 The following types in the @fluidframework/container-loader package are not used by, or necessary to use our public api, so will be removed from export in the next major release:
+
 - IContainerLoadOptions
 - IContainerConfig
 - IPendingContainerState

@@ -31,14 +31,11 @@ import type {
 	JsonCompatibleReadOnlyObject,
 } from "../../util/index.js";
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- This is referenced by doc comments.
-import type { SchemaUpgrade, Unhydrated } from "../core/index.js";
+import type { Unhydrated } from "../core/index.js";
 import type { TreeNodeSchema } from "../core/index.js";
 import type {
 	ImplicitFieldSchema,
-	InsertableField,
 	InsertableTreeFieldFromImplicitField,
-	ReadableField,
-	ReadSchema,
 	TreeFieldFromImplicitField,
 } from "../fieldSchema.js";
 import type {
@@ -46,11 +43,9 @@ import type {
 	SimpleObjectFieldSchema,
 	SimpleTreeSchema,
 } from "../simpleSchema.js";
-import type { UnsafeUnknownSchema } from "../unsafeUnknownSchema.js";
 
 import type { TreeViewConfiguration } from "./configuration.js";
 import type { TreeLocationResolver } from "./locations.js";
-import type { StagedUpgradeStatus } from "./schemaCompatibilityTester.js";
 import type {
 	RunTransactionParamsAlpha,
 	RunTransactionParamsBeta,
@@ -63,6 +58,7 @@ import type {
 	WithValue,
 } from "./transactionTypes.js";
 import type { VerboseTree } from "./verboseTree.js";
+import type { TreeViewAlpha } from "./treeViewAlpha.js";
 
 /**
  * A tree from which a {@link TreeView} can be created.
@@ -100,6 +96,8 @@ export interface ViewableTree {
 	 * Only one schematized view may exist for a given ITree at a time.
 	 * If creating a second, the first must be disposed before calling `viewWith` again.
 	 *
+	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree, or {@link (TreeViewAlpha:namespace).openExisting} to open an initialized one.
+	 *
 	 * @privateRemarks
 	 * TODO: Support adapters for handling out-of-schema data.
 	 */
@@ -135,7 +133,7 @@ export interface ViewableTreeAlpha extends ViewableTree {
 	 *
 	 * @remarks
 	 * This reads the document's current versions rather than the versions configured for a particular view.
-	 * These {@link SchemaVersions} can change when a {@link TreeViewAlpha} initializes or upgrades the stored schema.
+	 * These {@link SchemaVersions} can change when a {@link (TreeViewAlpha:interface) | TreeViewAlpha} initializes or upgrades the stored schema.
 	 */
 	readonly storedSchemaVersion: SchemaVersions | undefined;
 
@@ -518,7 +516,7 @@ export interface TreeContextAlpha extends TreeContextBeta {
 	 * This is `undefined` if this context has no view schema, for example the context of an {@link Unhydrated | unhydrated} node.
 	 *
 	 * The value can change when the stored schema changes, for example when another client upgrades the schema.
-	 * To be notified of these changes, listen to {@link TreeViewEvents.schemaChanged} on the {@link TreeViewAlpha | view}, then read this property again.
+	 * To be notified of these changes, listen to {@link TreeViewEvents.schemaChanged} on the {@link (TreeViewAlpha:interface) | view}, then read this property again.
 	 * Reading this property is not tracked by {@link (TreeAlpha:interface).trackObservations} or {@link (TreeAlpha:interface).trackObservationsOnce},
 	 * so a stored schema change does not invalidate their results.
 	 *
@@ -638,7 +636,7 @@ export interface TreeBranchHistory {
  * and check {@link TreeContextAlpha.isView | isView()}.
  *
  * An untyped view does not necessarily know the schema of its SharedTree.
- * To convert it to a {@link TreeViewAlpha | view with a schema}, use {@link UntypedTreeViewAlpha.hasRootSchema | hasRootSchema()}.
+ * To convert it to a {@link (TreeViewAlpha:interface) | view with a schema}, use {@link UntypedTreeViewAlpha.hasRootSchema | hasRootSchema()}.
  * @sealed @alpha
  */
 export interface UntypedTreeViewAlpha
@@ -661,7 +659,7 @@ export interface UntypedTreeViewAlpha
 
 	/**
 	 * Returns true if this view has the given schema as its root schema.
-	 * @remarks This is a type guard which allows this view to become strongly typed as a {@link TreeViewAlpha | view} of the given schema.
+	 * @remarks This is a type guard which allows this view to become strongly typed as a {@link (TreeViewAlpha:interface) | view} of the given schema.
 	 *
 	 * To succeed, the given schema must be invariant to the schema of the view - it must include exactly the same allowed types.
 	 * For example, a schema of `Foo | Bar` will not match a view schema of `Foo`, and likewise a schema of `Foo` will not match a view schema of `Foo | Bar`.
@@ -808,7 +806,7 @@ export interface UntypedTreeViewAlpha
  * Application authors are encouraged to read {@link https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/schema-evolution.md | schema-evolution.md}
  * and choose a schema compatibility policy that aligns with their application's needs.
  *
- * See also {@link TreeViewAlpha}, {@link TreeViewBeta} and {@link UntypedTreeView} for additional APIs that are in earlier stages of development.
+ * See also {@link (TreeViewAlpha:interface) | TreeViewAlpha}, {@link TreeViewBeta} and {@link UntypedTreeView} for additional APIs that are in earlier stages of development.
  *
  * @privateRemarks
  * From an API design perspective, `upgradeSchema` could be merged into `viewWith` and/or `viewWith` could return errors explicitly on incompatible documents.
@@ -817,7 +815,7 @@ export interface UntypedTreeViewAlpha
  * It also seems more complex to handle invalidation with that pattern.
  * Thus this design was chosen at the risk of apps blindly accessing `root` then breaking unexpectedly when the document is incompatible.
  *
- * @see {@link TreeViewAlpha}
+ * @see {@link (TreeViewAlpha:interface) | TreeViewAlpha}
  * @see {@link TreeViewBeta}
  * @see {@link (asAlpha:3)} to access alpha APIs on this view
  * @see {@link asBeta} to access beta APIs on this view
@@ -941,16 +939,20 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 }
 
 /**
- * A schema difference that prevents the view from reading or writing a document.
+ * A difference between the view schema and the stored schema of a document.
  *
  * @remarks
- * These entries explain why {@link SchemaCompatibilityStatusBeta.view} does not permit access to the document.
+ * In {@link SchemaCompatibilityStatusBeta.view}, these entries explain why the view cannot access the document.
+ * In {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}, these entries describe differences that do not prevent access.
  * They compare the view schema with the document's current stored schema.
  * They do not check the document's content or a proposed upgrade.
  *
  * Use `mismatch` to identify the failed schema requirement and the fields that describe it.
  * Some entries also describe staged schema changes: `stagedView` lists staged node types, and `viewIsStagedOptional` marks a staged optional field.
- * These details describe the schema change, but `view` and `stored` show the difference that prevents access.
+ * In an entry that prevents access, these details describe the schema change.
+ * `view` and `stored` show the difference that prevents access.
+ * In an entry that does not prevent access, `view` and `stored` can be empty.
+ * Then `stagedView` shows the difference.
  *
  * @sealed @beta
  */
@@ -984,7 +986,8 @@ export type SchemaDiscrepancyFieldLocation =
 	  };
 
 /**
- * A human-readable explanation of a schema requirement that prevents viewing or upgrading.
+ * A human-readable explanation of a schema difference.
+ * Some differences prevent viewing or upgrading, and some differences do not prevent viewing or upgrading.
  *
  * @remarks
  * Use this text for logging and debugging.
@@ -1044,7 +1047,7 @@ export type SchemaAllowedTypesDiscrepancy = {
 };
 
 /**
- * A difference between the view and stored field kinds that prevents viewing.
+ * A difference between the view and stored field kinds.
  *
  * @remarks
  * A field's kind specifies how many children it permits, not which node types those children can have.
@@ -1053,7 +1056,7 @@ export type SchemaAllowedTypesDiscrepancy = {
  * If you change between these field kinds, you change whether a child can be absent.
  *
  * A staged optional field in the view is compatible with a required field in the stored schema.
- * This transition does not produce a field-kind discrepancy.
+ * {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies} reports this transition.
  * Differences in allowed node types can still prevent viewing and are reported separately.
  * Whether an upgrade is permitted is checked separately and reported through {@link SchemaUpgradeIncompatibility}.
  * @sealed @beta
@@ -1423,6 +1426,22 @@ export type SchemaViewIncompatibility = SchemaDiscrepancy & {
 };
 
 /**
+ * A difference between the view schema and the stored schema that does not prevent read/write access to a document.
+ *
+ * @remarks
+ * This combines the structured details from {@link SchemaDiscrepancy} with a human-readable reason.
+ * For guidance about the reason, see {@link SchemaIncompatibilityReason}.
+ *
+ * @sealed @beta
+ */
+export type SchemaViewToleratedDiscrepancy = SchemaDiscrepancy & {
+	/**
+	 * Describes the difference and its location.
+	 */
+	readonly reason: SchemaIncompatibilityReason;
+};
+
+/**
  * Whether a schema operation is permitted, including its blocking incompatibilities when it is not.
  *
  * @typeParam TIncompatibility - The incompatibilities that can prevent the operation.
@@ -1476,6 +1495,7 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 *
 	 * Because this result concerns viewing, it does not list every schema difference or determine whether an upgrade is permitted.
 	 * To check whether upgrading is an option, use {@link SchemaCompatibilityStatusBeta.upgrade}.
+	 * To get the differences that do not prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
 	 *
 	 * @example Interpreting an allowed-types incompatibility
 	 *
@@ -1527,14 +1547,37 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 * @remarks
 	 * When {@link SchemaCompatibilityStatus.canView} is false, this is the same nonempty list
 	 * exposed by {@link SchemaCompatibilityStatusBeta.view} as `incompatibilities`.
+	 *
+	 * This list contains only the differences that prevent viewing.
+	 * For the differences that do not prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
 	 */
 	readonly discrepancies: readonly SchemaDiscrepancy[] | undefined;
+
+	/**
+	 * Differences between the view schema and the stored schema of the document that do not prevent viewing or upgrading.
+	 *
+	 * @remarks
+	 * This list contains only the differences that do not prevent viewing or upgrading.
+	 * For the differences that prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.view} and {@link SchemaCompatibilityStatusBeta.upgrade}.
+	 *
+	 * These are the differences that do not prevent viewing or upgrading:
+	 *
+	 * - The view allows a staged node type that the stored schema does not allow.
+	 * - The view makes a field optional with a staged upgrade, and the stored schema requires the field.
+	 * - The stored schema has an optional field that the view does not declare, and the view allows unknown optional fields.
+	 *
+	 * If there are no such differences, the list is empty.
+	 *
+	 * If `view.isCompatible` is true and this list is empty, the schemas can still be different.
+	 * Neither this list nor `view.incompatibilities` includes unreferenced stored node schemas, schema versions, or metadata.
+	 */
+	readonly toleratedDiscrepancies: readonly SchemaViewToleratedDiscrepancy[];
 }
 
 /**
  * {@link TreeView} with additional beta APIs.
  *
- * @see {@link TreeViewAlpha} for additional alpha APIs
+ * @see {@link (TreeViewAlpha:interface) | TreeViewAlpha} for additional alpha APIs
  * @see {@link asBeta} to access these APIs on an existing {@link TreeView}
  * @see {@link (asAlpha:3)} to access alpha APIs on this view
  *
@@ -1555,7 +1598,7 @@ export interface TreeViewBeta<in out TSchema extends ImplicitFieldSchema>
 }
 
 /**
- * The configured and stored application-defined schema versions available through a {@link TreeViewAlpha}.
+ * The configured and stored application-defined schema versions available through a {@link (TreeViewAlpha:interface) | TreeViewAlpha}.
  *
  * @remarks
  * Comparing these maps helps identify differences between the application configuration and the document.
@@ -1573,75 +1616,6 @@ export interface TreeViewSchemaVersions {
 	 * Versions currently stored in the document.
 	 */
 	readonly stored: SchemaVersions | undefined;
-}
-
-/**
- * {@link TreeView} with proposed changes to the schema aware typing to allow use with `UnsafeUnknownSchema`.
- *
- * @see {@link TreeViewBeta} for beta APIs
- * @see {@link (asAlpha:3)} to access these APIs on an existing {@link TreeView}
- * @see {@link asBeta} to access beta APIs on a {@link TreeView}
- *
- * @sealed @alpha
- */
-export interface TreeViewAlpha<
-	in out TSchema extends ImplicitFieldSchema | UnsafeUnknownSchema,
-> extends Omit<
-			TreeViewBeta<ReadSchema<TSchema>>,
-			"root" | "initialize" | "fork" | "runTransaction" | "runTransactionAsync" | "isView"
-		>,
-		UntypedTreeViewAlpha {
-	/**
-	 * Contains the configured and stored application-defined schema versions.
-	 *
-	 * @remarks
-	 * {@link TreeViewSchemaVersions} describes how these maps relate to the view and document.
-	 * The {@link TreeViewEvents.schemaChanged} event reports updates to the stored schema.
-	 */
-	readonly schemaVersion: TreeViewSchemaVersions;
-
-	get root(): ReadableField<TSchema>;
-
-	set root(newRoot: InsertableField<TSchema>);
-
-	/**
-	 * Initialize the tree, setting the stored schema to match this view's schema and setting the tree content.
-	 *
-	 * @remarks
-	 * Only valid to call when this view's {@link SchemaCompatibilityStatus.canInitialize} is true.
-	 *
-	 * If the initial content fails schema validation, you can retry on the same view with valid content.
-	 * Calling this method on an already initialized tree throws without changing the tree or invalidating the view.
-	 *
-	 * Enables staged schema upgrades declared by {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy} when generating the initial stored schema.
-	 *
-	 * Applications should typically call this function before attaching a `SharedTree`.
-	 * @param content - The content to initialize the tree with.
-	 */
-	initialize(content: InsertableField<TSchema>): void;
-
-	/**
-	 * Checks whether a staged schema upgrade has been applied to the document's stored schema.
-	 *
-	 * @param upgrade - The upgrade token to check.
-	 *
-	 * @returns The {@link StagedUpgradeStatus} of the upgrade.
-	 *
-	 * @remarks
-	 * Use this to determine whether a document has already been upgraded, for example when deciding
-	 * whether to include an upgrade token in the view configuration after a feature flag rollback.
-	 *
-	 * Results are derived from this view's schema and the existing stored schema.
-	 * The full schema is checked even when the view is incompatible with the stored schema, so the
-	 * result includes all locations declared by the view schema.
-	 */
-	isStagedUpgradeEnabled(upgrade: SchemaUpgrade): StagedUpgradeStatus;
-
-	readonly events: Listenable<TreeViewEvents & TreeBranchEvents>;
-
-	// Override the base fork method to return a TreeViewAlpha.
-	// Keep the alpha view first so event listeners infer alpha metadata.
-	fork(): TreeViewAlpha<TSchema> & ReturnType<UntypedTreeView["fork"]>;
 }
 
 /**
@@ -1845,15 +1819,4 @@ export interface TreeViewEvents {
 	 * this commit is not revertible.
 	 */
 	commitApplied(data: CommitMetadata, getRevertible?: RevertibleFactory): void;
-}
-
-/**
- * Retrieve the {@link TreeViewAlpha | alpha API} for a {@link TreeView}.
- * @remarks
- * This function can be used within the tree package (outside of tests) rather than {@link asAlpha} in order to avoid circular import dependencies.
- */
-export function asTreeViewAlpha<TSchema extends ImplicitFieldSchema>(
-	view: TreeView<TSchema>,
-): TreeViewAlpha<TSchema> {
-	return view as TreeViewAlpha<TSchema>;
 }

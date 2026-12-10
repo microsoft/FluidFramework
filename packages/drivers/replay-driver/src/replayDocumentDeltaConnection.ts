@@ -32,8 +32,8 @@ export class ReplayControllerStatic extends ReplayController {
 	private static readonly DelayInterval = 50;
 	private static readonly ReplayResolution = 15;
 
-	private firstTimeStamp: number | undefined;
-	private replayCurrent = 0;
+	#firstTimeStamp: number | undefined;
+	#replayCurrent = 0;
 	// Simulated delay interval for emitting the ops
 
 	/**
@@ -87,8 +87,8 @@ export class ReplayControllerStatic extends ReplayController {
 			if (this.unitIsTime === true) {
 				return (
 					lastTimeStamp !== undefined &&
-					this.firstTimeStamp !== undefined &&
-					lastTimeStamp - this.firstTimeStamp >= this.replayTo
+					this.#firstTimeStamp !== undefined &&
+					lastTimeStamp - this.#firstTimeStamp >= this.replayTo
 				);
 			}
 			return currentOp >= this.replayTo;
@@ -103,17 +103,16 @@ export class ReplayControllerStatic extends ReplayController {
 		if (this.unitIsTime === true) {
 			for (const [i, { timestamp }] of fetchedOps.entries()) {
 				if (timestamp !== undefined) {
-					// eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- using ??= could change behavior if value is falsy
-					if (this.firstTimeStamp === undefined) {
-						this.firstTimeStamp = timestamp;
+					if (this.#firstTimeStamp === undefined) {
+						this.#firstTimeStamp = timestamp;
 					}
-					if (timestamp - this.firstTimeStamp >= this.replayFrom) {
+					if (timestamp - this.#firstTimeStamp >= this.replayFrom) {
 						return i;
 					}
 				}
 			}
-		} else if (this.replayFrom > this.replayCurrent) {
-			return this.replayFrom - this.replayCurrent;
+		} else if (this.replayFrom > this.#replayCurrent) {
+			return this.replayFrom - this.#replayCurrent;
 		}
 		return 0;
 	}
@@ -170,9 +169,9 @@ export class ReplayControllerStatic extends ReplayController {
 						}
 
 						if (
-							this.firstTimeStamp !== undefined &&
+							this.#firstTimeStamp !== undefined &&
 							this.replayTo >= 0 &&
-							currentTimeStamp + nextInterval - this.firstTimeStamp > this.replayTo
+							currentTimeStamp + nextInterval - this.#firstTimeStamp > this.replayTo
 						) {
 							nextInterval = -1;
 						}
@@ -185,7 +184,7 @@ export class ReplayControllerStatic extends ReplayController {
 				if (nextInterval >= 0 && current < fetchedOps.length) {
 					setTimeout(replayNextOps, nextInterval);
 				} else {
-					this.replayCurrent += current;
+					this.#replayCurrent += current;
 					resolve();
 				}
 			};
