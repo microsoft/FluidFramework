@@ -128,6 +128,52 @@ jobs:
 
           echo "PR #${PR_NUMBER} | ${REVIEWER_COUNT} reviewer(s): ${REVIEWERS}"
 
+      # For workflow_run triggers, treat artifact data as untrusted and
+      # re-validate it against live GitHub PR metadata before any side effects.
+      - name: Validate PR context from API
+        if: github.event_name == 'workflow_run'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.params.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.params.outputs.head_sha }}
+          BASE_REF: ${{ steps.params.outputs.base_ref }}
+        run: |
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number from dispatch artifact: '$PR_NUMBER'"
+            exit 1
+          fi
+
+          if ! [[ "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid head SHA from dispatch artifact: '$HEAD_SHA'"
+            exit 1
+          fi
+
+          PR_JSON=$(curl -fsSL \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/repos/${REPOSITORY}/pulls/${PR_NUMBER}")
+
+          API_HEAD_SHA=$(echo "$PR_JSON" | jq -r '.head.sha')
+          API_BASE_REF=$(echo "$PR_JSON" | jq -r '.base.ref')
+          HAS_FLEET_LABEL=$(echo "$PR_JSON" | jq -r '[.labels[].name] | any(. == "fleet-review")')
+
+          if [ "$HAS_FLEET_LABEL" != "true" ]; then
+            echo "::error::PR #${PR_NUMBER} no longer has the fleet-review label."
+            exit 1
+          fi
+
+          if [ "$HEAD_SHA" != "$API_HEAD_SHA" ]; then
+            echo "::error::Artifact head SHA does not match PR head. artifact=${HEAD_SHA} api=${API_HEAD_SHA}"
+            exit 1
+          fi
+
+          if [ "$BASE_REF" != "$API_BASE_REF" ]; then
+            echo "::error::Artifact base ref does not match PR base. artifact=${BASE_REF} api=${API_BASE_REF}"
+            exit 1
+          fi
+
       # ── Create a check run on the PR head ─────────────────────────────────
       # workflow_dispatch runs are free-standing — they don't appear on the
       # PR's Checks tab on their own. Creating a check run against the PR head
@@ -221,9 +267,9 @@ jobs:
             exit 1
           fi
 
-          # Substitute context placeholders
-          sed -i "s|__REPO__|${REPO}|g" "$PROMPT_FILE"
-          sed -i "s|__PR_NUMBER__|${PR_NUMBER}|g" "$PROMPT_FILE"
+          # Substitute context placeholders with literal replacement (no
+          # sed-language interpolation of untrusted values).
+          python3 .github/scripts/replace_prompt_placeholders.py "$PROMPT_FILE" "$REPO" "$PR_NUMBER"
 
           # Inject API conventions into the api-compatibility reviewer prompt
           if [ "$REVIEWER" = "api-compatibility" ]; then
