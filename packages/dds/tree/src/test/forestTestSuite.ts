@@ -702,7 +702,6 @@ export function testForest(config: ForestTestConfiguration): void {
 				const content = [{ x: 0 }, { x: 1 }, { x: 2 }];
 				initializeForest(forest, fieldJsonCursor(content));
 				const notifications: string[] = [];
-				forest.events.on("beforeChange", () => notifications.push("beforeChange"));
 				forest.registerAnnouncedVisitor(() =>
 					createAnnouncedVisitor({
 						beforeAttach: () => notifications.push("beforeAttach"),
@@ -711,6 +710,7 @@ export function testForest(config: ForestTestConfiguration): void {
 					}),
 				);
 				const visitor = forest.acquireVisitor();
+				forest.events.on("beforeChange", () => notifications.push("beforeChange"));
 				visitor.enterField(rootFieldKey);
 				visitor.enterNode(1);
 				visitor.enterField(xField);
@@ -1006,6 +1006,7 @@ export function testForest(config: ForestTestConfiguration): void {
 			const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
 			initializeForest(forest, fieldJsonCursor([1]));
 
+			const visitor = forest.acquireVisitor();
 			const log: string[] = [];
 			forest.events.on("beforeChange", () => {
 				log.push("beforeChange");
@@ -1013,7 +1014,8 @@ export function testForest(config: ForestTestConfiguration): void {
 
 			const mark: DeltaMark = { count: 1, detach: detachId };
 			const delta: DeltaFieldMap = new Map([[rootFieldKey, { marks: [mark] }]]);
-			applyTestDelta(delta, forest);
+			visitDelta({ fields: delta }, visitor, makeDetachedFieldIndex(), undefined);
+			visitor.free();
 			assert.deepEqual(log, ["beforeChange"]);
 		});
 
@@ -1169,14 +1171,14 @@ export function testForest(config: ForestTestConfiguration): void {
 					},
 				}),
 			);
-			forest.events.on("beforeChange", () => {
-				events.push("beforeChange");
-				assert.deepEqual(readField(rootFieldKey), [1, 2, 3, 4]);
-			});
 			const visitor = combineVisitors([
 				forest.acquireVisitor(),
 				forest.anchors.acquireVisitor(),
 			]);
+			forest.events.on("beforeChange", () => {
+				events.push("beforeChange");
+				assert.deepEqual(readField(rootFieldKey), [1, 2, 3, 4]);
+			});
 			visitor.enterField(rootFieldKey);
 			visitor.replace(
 				source,

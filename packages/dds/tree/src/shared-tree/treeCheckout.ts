@@ -81,8 +81,8 @@ import {
 	type FieldBatchCodec,
 	type TreeCompressionStrategy,
 	allowsRepoSuperset,
-	buildForest,
 	createNodeIdentifierManager,
+	defaultIncrementalEncodingPolicy,
 	defaultSchemaPolicy,
 	fieldBatchCodecBuilder,
 	TreeStatus,
@@ -133,6 +133,8 @@ import {
 } from "../util/index.js";
 
 import { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
+import { buildConfiguredForest } from "./forestType.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import { DefaultTreeBranchHistory } from "./history.js";
 import { DefaultTreeLocationResolver, type LocationRevisionSource } from "./locations.js";
 import { SharedTreeChangeEnricher } from "./sharedTreeChangeEnricher.js";
@@ -401,7 +403,15 @@ export function createTreeCheckout(
 	},
 ): TreeCheckout {
 	const schema = args?.schema ?? new TreeStoredSchemaRepository();
-	const forest = args?.forest ?? buildForest(new Breakable("TreeCheckout"), schema);
+	const forest =
+		args?.forest ??
+		buildConfiguredForest(
+			new Breakable("TreeCheckout"),
+			ForestTypeOptimized,
+			schema,
+			idCompressor,
+			defaultIncrementalEncodingPolicy,
+		);
 	const defaultCodecOptions: CodecWriteOptions = {
 		jsonValidator: FormatValidatorNoOp,
 		minVersionForCollab: FluidClientVersion.v2_0,
