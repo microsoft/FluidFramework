@@ -22,23 +22,18 @@ This walkthrough does not require component utilities or recursion.
 
 <span id="schema-factory-examples" />
 
-For a small example, consider a library that provides a box for caller-selected content.
-An application needs one box for notes or strings and another for a numeric quantity.
-The library should preserve those differences: reading the first box yields a note or string, while the second yields a number.
-Construction should also reject inputs outside the selected types.
+Suppose an application uses a box library in two places: one box holds notes or strings, and another holds a numeric quantity.
+A single box schema allowing all three types would also allow a note in the quantity box.
+Instead, let the application pass the allowed child schemas to a factory. Its choice determines both what callers may put in each box and what they get back when they read it.
 
 The [executable walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts) includes all imports and tests.
 Import the erasure APIs from `@fluidframework/tree/alpha`, `createIndependentTreeView` from `@fluidframework/tree/beta`, and the other APIs from `@fluidframework/tree`.
 
 ### Preserve the selected child types
 
-The library exposes a readable `value` and a static `create` method.
-
-<ApiLink package="fluid-framework" api="TreeNodeFromImplicitAllowedTypes" /> describes readable
-values.
-<ApiLink package="fluid-framework" api="InsertableTreeNodeFromImplicitAllowedTypes" /> also accepts
-plain objects where the selected child schema supports them. These are different contracts; do not
-replace them with plain objects or `any`.
+When a caller reads a stored note, it gets a note node. When it creates a box, it can also supply the plain object from which to construct that note.
+So the library uses two types derived from the same caller selection: <ApiLink package="fluid-framework" api="TreeNodeFromImplicitAllowedTypes" /> for the readable `value`, and <ApiLink package="fluid-framework" api="InsertableTreeNodeFromImplicitAllowedTypes" /> for the argument to `create`.
+This preserves the distinction without widening either type to `any` or assuming every child accepts plain objects.
 
 This example deliberately hides the box's stored field:
 `ErasedNode` exposes the public value while retaining node identity, and `ErasedSchema` retains the runtime schema needed for embedding.
