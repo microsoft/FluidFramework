@@ -1,5 +1,13 @@
 # @fluidframework/telemetry-utils
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -63,6 +71,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -431,6 +440,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -472,6 +482,7 @@ on the replacements.
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -540,6 +551,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -550,6 +562,7 @@ This included the following changes from the protocol-definitions release:
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1
@@ -580,6 +593,7 @@ The minimum supported TypeScript version for Fluid 2.0 clients is now 5.1.6.
 All members of the **@fluidframework/container-utils** package have been deprecated and the package is now removed.
 
 Migration by API member:
+
 - `ClientSessionExpiredError` (deprecated in `2.0.0-internal.6.2.0`): No replacement API offered.
 - `DataCorruptionError` (deprecated in `2.0.0-internal.6.2.0`): Import from [@fluidframework/telemetry-utils](https://www.npmjs.com/package/@fluidframework/telemetry-utils) instead.
 - `DataProcessingError` (deprecated in `2.0.0-internal.6.2.0`): Import from [@fluidframework/telemetry-utils](https://www.npmjs.com/package/@fluidframework/telemetry-utils) instead.
@@ -594,6 +608,7 @@ Migration by API member:
 ### Minor Changes
 
 #### Upcoming: The type of the logger property/param in various APIs will be changing ([#17350](https://github.com/microsoft/FluidFramework/issues/17350)) [27284bcda3](https://github.com/microsoft/FluidFramework/commits/27284bcda3d63cc4306cf76806f8a075db0db60f)
+
 - @fluidframework/runtime-definitions
   - `IFluidDataStoreRuntime.logger` will be re-typed as `ITelemetryBaseLogger`
 - @fluidframework/odsp-driver
@@ -609,6 +624,7 @@ Additionally, several of @fluidframework/telemetry-utils's exports are being mar
 #### Cleaning up duplicate or misnamed telemetry types ([#17149](https://github.com/microsoft/FluidFramework/issues/17149)) [f9236942fa](https://github.com/microsoft/FluidFramework/commits/f9236942faf03cde860bfcbc7c28f8fbd81d3868)
 
 We have two sets of telemetry-related interfaces:
+
 - The "Base" ones
   - These have a very bare API surface
   - They are used on public API surfaces to transmit logs across layers
@@ -618,12 +634,14 @@ We have two sets of telemetry-related interfaces:
   - They are used for instrumenting our code, and then normalize and pass off the logs via the Base interface
 
 There are two problems with the given state of the world:
+
 1. The "Base" ones were not named consistently, so the distinction was not as apparent as it could be
 2. The internal ones were copied to `@fluidframework/telemetry-utils` and futher extended, but the original duplicates remain.
 
 This change addresses these by adding "Base" to the name of each base type, and deprecating the old duplicate internal types.
 
 Additionally, the following types were adjusted:
+
 - `TelemetryEventCategory` is moving from `@fluidframework/core-interfaces` to `@fluidframework/telemetry-utils`
 - Several types modeling "tagged" telemetry properties are deprecated in favor of a generic type `Tagged<V>`
 
@@ -635,6 +653,7 @@ Additionally, the following types were adjusted:
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent
@@ -677,6 +696,7 @@ For external consumers we recommend writing a trivial implementation of `ITeleme
 #### Remove Deprecated Loggers [8abce8cdb4](https://github.com/microsoft/FluidFramework/commits/8abce8cdb4e2832fb6405fb44e393bef03d5648a)
 
 This change removes the previously deprecated logger implementations. The following replacements are available:
+
 - replace ChildLogger.create, new TelemetryNullLogger, and new BaseTelemetryNullLogger with createChildLogger
 - replace new MultiSinkLogger with createMultiSinkLogger
 - replace TelemetryUTLogger with MockLogger
@@ -699,6 +719,7 @@ Upgraded typescript transpilation target to ES2020. This is done in order to dec
 This change deprecates our internal TelemetryLogger implementations and unifies our exported and consumed surface area on our telemetry interfaces.
 
 For the deprecated implementations the following replacement function should be used:
+
 - replace ChildLogger.create, new TelemetryNullLogger, and new BaseTelemetryNullLogger with createChildLogger
 - replace new MultiSinkLogger with createMultiSinkLogger
 - replace TelemetryUTLogger with MockLogger
@@ -727,6 +748,7 @@ This is technically a breaking change but based on typical logger configuration,
 ### Major Changes
 
 #### `ITelemetryLoggerExt` is a replacement for `ITelemetryLogger`, which adds additional types that can be logged as property values. ([#15667](https://github.com/microsoft/FluidFramework/pull-requests/15667)) [8c851e4c4b](https://github.com/microsoft/FluidFramework/commits/8c851e4c4b9a18a5189ace0608a1d8c3190a606b)
+
 This interface is not expected to be used outside the codebase, and all Logger implementations already use the new interface.
 In this release, the new type is used throughout the codebase to allow richer instrumentation.
 

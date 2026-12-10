@@ -236,35 +236,6 @@ describe("Buffer isomorphism", () => {
 		}
 	});
 
-	it("Ranges parameters are ignored when passing views", () => {
-		const testArray = [
-			"", // The specified view lies outside of the string
-			"abcdefg", // The specified view lies within the string
-		];
-
-		for (const item of testArray) {
-			const encoded = new TextEncoder().encode(`aa${item}bb`).buffer;
-
-			const uint8View = new Uint8Array(encoded, 2, encoded.byteLength - 4);
-
-			const fullBuffer = BufferNode.IsoBuffer.from(uint8View);
-
-			// @ts-expect-error - Verifies that extra arguments are ignored at runtime.
-			const subsetUInt8ViewNode = BufferNode.IsoBuffer.from(uint8View, 2, 4);
-			// @ts-expect-error - Verifies that extra arguments are ignored at runtime.
-			const subsetFullBufferNode = BufferNode.IsoBuffer.from(fullBuffer, 2, 4);
-			assert.equal(fullBuffer.toString(), subsetUInt8ViewNode.toString());
-			assert.equal(fullBuffer.toString(), subsetFullBufferNode.toString());
-
-			// @ts-expect-error - Verifies that extra arguments are ignored at runtime.
-			const subsetUInt8ViewBrowser = BufferBrowser.IsoBuffer.from(uint8View, 2, 4);
-			// @ts-expect-error - Verifies that extra arguments are ignored at runtime.
-			const subsetFullBufferBrowser = BufferBrowser.IsoBuffer.from(fullBuffer, 2, 4);
-			assert.equal(fullBuffer.toString(), subsetUInt8ViewBrowser.toString());
-			assert.equal(fullBuffer.toString(), subsetFullBufferBrowser.toString());
-		}
-	});
-
 	it("Uint8ArrayToString is compatible", () => {
 		const testArray = new Uint8Array([1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377]);
 

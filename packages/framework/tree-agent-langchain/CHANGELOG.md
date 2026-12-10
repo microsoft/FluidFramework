@@ -1,5 +1,13 @@
 # @fluidframework/tree-agent-langchain
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -63,6 +71,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -143,6 +152,7 @@ Dependency updates only.
 #### Upgrade LangChain dependencies to v1 ([#27259](https://github.com/microsoft/FluidFramework/pull/27259)) [eeebc233c69](https://github.com/microsoft/FluidFramework/commit/eeebc233c692e875fcbf2539fffdcc4f1d28af8b)
 
 `@fluidframework/tree-agent-langchain` (and the LangChain dev-dependencies on `@fluidframework/tree-agent`) now target the LangChain v1 line:
+
 - `@langchain/core`: `^0.3.80` → `^1.1.44`
 - `@langchain/anthropic`: `^0.3.24` → `^1.3.28`
 - `@langchain/google-genai`: `^0.2.16` → `^2.1.30`

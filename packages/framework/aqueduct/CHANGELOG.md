@@ -1,5 +1,13 @@
 # @fluidframework/aqueduct
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -102,6 +110,7 @@ This lets callers select compatibility explicitly before the setting becomes req
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -132,6 +141,7 @@ FluidFramework Client SDK is now built using TypeScript 6. Consumers should buil
 #### Rename minVersionForCollab to oldestSupportedClient ([#27806](https://github.com/microsoft/FluidFramework/pull/27806)) [86b912170c](https://github.com/microsoft/FluidFramework/commit/86b912170c0e12ebeb481c5201f923c72bf94498)
 
 The cross-client compatibility parameter has new names:
+
 - The
   [`MinimumVersionForCollab`](https://fluidframework.com/docs/api/runtime-definitions/minimumversionforcollab-typealias)
   type is now
@@ -240,6 +250,7 @@ This change is a follow-up for [pull request 25130](https://github.com/microsoft
 which was released as part of [2.61.0](https://github.com/microsoft/FluidFramework/releases/tag/client_v2.61.0).
 
 The `minVersionForCollab` property has been made non-optional in the following `@beta` `@legacy` interfaces in the Runtime layer:
+
 - `IFluidParentContext.minVersionForCollab` in `@fluidframework/runtime-definitions`.
 - `IFluidDataStoreContext.minVersionForCollab` in `@fluidframework/runtime-definitions`.
 - `IFluidDataStoreContextDetached.minVersionForCollab` in `@fluidframework/runtime-definitions`.
@@ -247,6 +258,7 @@ The `minVersionForCollab` property has been made non-optional in the following `
 Consumers of Fluid aren't expected to implement these interfaces directly, so no impact is expected.
 
 Additionally the following properties now always return a value, rather than possibly returning `undefined`:
+
 - `FluidDataStoreRuntime.minVersionForCollab` in `@fluidframework/datastore`.
   Note that API Extractor shows this as a breaking change since FluidDataStoreRuntime is beta + legacy and non-sealed.
   However, FluidDataStoreRuntime is not intended to be extended directly outside of a known legacy use-case.
@@ -411,6 +423,7 @@ Replace uses of these APIs with `PureDataObjectFactory.createInstanceWithDataSto
 parameter.
 
 These changes were originally announced in version 0.25.0. See the following issues for more details:
+
 - [#1537](https://github.com/microsoft/FluidFramework/issues/1537)
 - [#2931](https://github.com/microsoft/FluidFramework/pull/2931)
 
@@ -427,10 +440,12 @@ Dependency updates only.
 The class `ContainerRuntime` is deprecated and will no longer be exported starting in version 2.20.0.
 
 There are two possible migration paths to stop using `ContainerRuntime`:
+
 - When using it as a type, replace it with an interface like `IContainerRuntime`
 - When using the static function `ContainerRuntime.loadRuntime` replace it with the free function `loadContainerRuntime`.
 
 `BaseContainerRuntimeFactory` has some changes as well, since it exposed `ContainerRuntime` in several function signatures:
+
 - `instantiateFirstTime` - Takes the wider type `IContainerRuntime` instead of `ContainerRuntime`
 - `instantiateFromExisting` - Takes the wider type `IContainerRuntime` instead of `ContainerRuntime`
 - `preInitialize` - deprecated as well, since it returns `ContainerRuntime`
@@ -454,6 +469,7 @@ The inbound and outbound properties were [deprecated in version 2.0.0-rc.2.0.0](
 Similarly, `IDeltaManager.outbound` contained functionality that could break core runtime features such as generation of batches and chunking. Data loss or corruption could occur when `IDeltaManger.inbound.pause()` or `IDeltaManager.inbound.resume()` were called.
 
 ##### Alternatives
+
 - Alternatives to `IDeltaManager.inbound.on("op", ...)` are `IDeltaManager.on("op", ...)`
 - Alternatives to calling `IDeltaManager.inbound.pause`, `IDeltaManager.outbound.pause` for `IContainer` disconnect use `IContainer.disconnect`.
 - Alternatives to calling `IDeltaManager.inbound.resume`, `IDeltaManager.outbound.resume` for `IContainer` reconnect use `IContainer.connect`.
@@ -501,6 +517,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -561,6 +578,7 @@ for more details.
 #### data-object-base: Removed IFluidRouter from DataObject interfaces and classes [9a451d4946](https://github.com/microsoft/FluidFramework/commits/9a451d4946b5c51a52e4d1ab5bf51e7b285b0d74)
 
 The `IFluidRouter` property has been removed from a number of DataObject related classes:
+
 - `PureDataObject`
 - `LazyLoadedDataObject`
 - `TestFluidObject`
@@ -578,6 +596,7 @@ The `IRootDataObjectFactory` interface has been removed. Please remove all usage
 #### aqueduct: Removed requestHandler utilities [9a451d4946](https://github.com/microsoft/FluidFramework/commits/9a451d4946b5c51a52e4d1ab5bf51e7b285b0d74)
 
 The following `requestHandler` utilities have been removed:
+
 - `makeModelRequestHandler`
 - `defaultFluidObjectRequestHandler`
 - `defaultRouteRequestHandler`
@@ -619,6 +638,7 @@ Dependency updates only.
 #### aqueduct: ContainerRuntimeFactory constructors have changed [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 The following class constructors have been changed to allow for better flexible in arguments passed:
+
 - `BaseContainerRuntimeFactory`
 - `ContainerRuntimeFactoryWithDefaultDataStore`
 - `RuntimeFactory`
@@ -648,6 +668,7 @@ new BaseContainerRuntimeFactory({
 #### DEPRECATED: container-runtime: requestHandlers are deprecated [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 The concept of `requestHandlers` has been deprecated. Please migrate all usage of the following APIs to the new `entryPoint` pattern:
+
 - `requestHandler` property in `ContainerRuntime.loadRuntime(...)`
 - `RuntimeRequestHandler`
 - `RuntimeRequestHandlerBuilder`
@@ -664,6 +685,7 @@ See [Removing-IFluidRouter.md](https://github.com/microsoft/FluidFramework/blob/
 #### DEPRECATED: container-loader: Various request related APIs have been deprecated [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Please remove all calls to the following functions and instead use the new `entryPoint` pattern:
+
 - `requestFluidObject`
 - `requestResolvedObjectFromContainer`
 - `getDefaultObjectFromContainer`
@@ -681,6 +703,7 @@ See [Removing-IFluidRouter.md](https://github.com/microsoft/FluidFramework/blob/
 #### test-utils: provideEntryPoint is required [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 The optional `provideEntryPoint` method has become required on a number of constructors. A value will need to be provided to the following classes:
+
 - `BaseContainerRuntimeFactory`
 - `RuntimeFactory`
 - `ContainerRuntime` (constructor and `loadRuntime`)
@@ -731,6 +754,7 @@ you'll have to remove the `override` keyword.
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent
@@ -764,6 +788,7 @@ Dependency updates only.
 #### `initializeEntryPoint` will become required [8abce8cdb4](https://github.com/microsoft/FluidFramework/commits/8abce8cdb4e2832fb6405fb44e393bef03d5648a)
 
 The optional `initializeEntryPoint` method has been added to a number of constructors. **This method argument will become required in an upcoming release** and a value will need to be provided to the following classes:
+
 - `BaseContainerRuntimeFactory`
 - `ContainerRuntimeFactoryWithDefaultDataStore`
 - `RuntimeFactory`
@@ -807,6 +832,7 @@ Dependency updates only.
 ### Major Changes
 
 #### The following functions and classes were deprecated in previous releases and have been removed: [8b242fdc79](https://github.com/microsoft/FluidFramework/commits/8b242fdc796714cf1da9ad3f90d02efb122af0c2)
+
 - `PureDataObject.getFluidObjectFromDirectory`
 - `IProvideContainerRuntime` and its `IContainerRuntime` member.
 - `ContainerRuntime`'s `IProvideContainerRuntime` has also been removed.

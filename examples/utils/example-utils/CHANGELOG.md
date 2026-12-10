@@ -1,5 +1,13 @@
 # @fluid-example/example-utils
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -307,6 +315,7 @@ Dependency updates only.
 #### aqueduct: Removed requestHandler utilities [9a451d4946](https://github.com/microsoft/FluidFramework/commits/9a451d4946b5c51a52e4d1ab5bf51e7b285b0d74)
 
 The following `requestHandler` utilities have been removed:
+
 - `makeModelRequestHandler`
 - `defaultFluidObjectRequestHandler`
 - `defaultRouteRequestHandler`

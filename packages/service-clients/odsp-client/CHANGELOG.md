@@ -1,5 +1,19 @@
 # @fluid-experimental/odsp-client
 
+## 3.16.0
+
+### Minor Changes
+
+#### Reduced the size of minified client bundles ([#28881](https://github.com/microsoft/FluidFramework/pull/28881)) [892e3171f93](https://github.com/microsoft/FluidFramework/commit/892e3171f936747d99d8906b54d19aba048ad488)
+
+Client packages now use native JavaScript private members for more of their internal state and methods.
+This lets minifiers shorten those names without renaming public properties.
+The size reduction depends on the application's imports and bundler; no application changes are required.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -91,6 +105,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -121,6 +136,7 @@ FluidFramework Client SDK is now built using TypeScript 6. Consumers should buil
 #### Rename minVersionForCollab to oldestSupportedClient ([#27806](https://github.com/microsoft/FluidFramework/pull/27806)) [86b912170c](https://github.com/microsoft/FluidFramework/commit/86b912170c0e12ebeb481c5201f923c72bf94498)
 
 The cross-client compatibility parameter has new names:
+
 - The
   [`MinimumVersionForCollab`](https://fluidframework.com/docs/api/runtime-definitions/minimumversionforcollab-typealias)
   type is now
@@ -411,6 +427,7 @@ Update package implementations to use TypeScript 5.4.5.
 ### Minor Changes
 
 #### Rename `AzureMember.userName` to `AzureMember.name` and `IMember.userId` to `IMember.id` [96872186d0](https://github.com/microsoft/FluidFramework/commit/96872186d0d0f245c1fece7d19b3743e501679b6)
+
 1. Renamed `AzureMember.userName` to `AzureMember.name` to establish uniform naming across odsp-client and azure-client.
 2. Renamed `IMember.userId` to `IMember.id` to align with the properties received from AFR.
 
@@ -425,6 +442,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -447,6 +465,7 @@ Dependency updates only.
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas

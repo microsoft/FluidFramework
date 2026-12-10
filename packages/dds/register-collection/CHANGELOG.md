@@ -1,5 +1,13 @@
 # @fluidframework/register-collection
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -85,6 +93,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -175,6 +184,7 @@ Dependency updates only.
 #### Deprecated DDS implementation classes ([#26501](https://github.com/microsoft/FluidFramework/pull/26501)) [583a96c3d44](https://github.com/microsoft/FluidFramework/commit/583a96c3d44fa47095a0858d7da981afc574f64e)
 
 The following DDS implementation classes are now deprecated and will be removed in a future release:
+
 - `ConsensusRegisterCollectionClass` — use `ConsensusRegisterCollectionFactory` to create instances and `IConsensusRegisterCollection` for typing
 - `ConsensusOrderedCollection` — use `IConsensusOrderedCollection` for typing
 - `ConsensusQueueClass` — use the `ConsensusQueue` singleton to create instances and `IConsensusOrderedCollection` for typing
@@ -369,6 +379,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -391,6 +402,7 @@ Dependency updates only.
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -444,6 +456,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -454,6 +467,7 @@ This included the following changes from the protocol-definitions release:
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1

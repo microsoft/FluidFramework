@@ -1,5 +1,13 @@
 # @fluid-internal/test-service-load
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -366,6 +374,7 @@ Upon enabling this option, if any issues arise, use the `Fluid.ContainerRuntime.
 
 This option will change a couple of expectations around message structure and runtime layer expectations. Only enable this option after testing
 and verifying that the following expectation changes won't have any effects:
+
 - batch messages observed at the runtime layer will not match messages seen at the loader layer
 - messages within the same batch will have the same sequence number
 - client sequence numbers on batch messages can only be used to order messages with the same sequenceNumber

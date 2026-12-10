@@ -1,5 +1,274 @@
 # fluid-framework
 
+## 3.16.0
+
+### Minor Changes
+
+#### Honor staged upgrade policies when checking schema compatibility ([#28886](https://github.com/microsoft/FluidFramework/pull/28886)) [50b1ad696f2](https://github.com/microsoft/FluidFramework/commit/50b1ad696f2f93c05adfee090c0a11fbe8d4c7d4)
+
+`checkCompatibility` now uses the document configuration's staged upgrade policy to derive its initial stored schema and the client configuration's policy to determine which upgrades are permitted.
+Previously, it ignored both policies and used restrictive defaults, which could produce incorrect compatibility results.
+The comparison represents a document initialized from the supplied configuration, not its later upgrade history.
+
+#### Add an alternative flow for loading and initializing tree views ([#28821](https://github.com/microsoft/FluidFramework/pull/28821)) [6b3696e4dfd](https://github.com/microsoft/FluidFramework/commit/6b3696e4dfd3da0faad17d0f482494de82982312)
+
+Use `TreeViewAlpha.initializeNew(tree, config, initialContent)` when creating a tree, and `TreeViewAlpha.openExisting(tree, config)` when loading an initialized document.
+The first returns the editable view directly.
+The second applies a permitted upgrade only when needed and returns either a view or structured diagnostics explaining why viewing the tree isn't possible.
+
+Use `tree.viewWith(config)` if you need to inspect compatibility and decide whether to upgrade yourself.
+
+##### Caller experience
+
+Both of the following examples use the same note schema and a configured Fluid client named `client`.
+The container schema identifies the SharedTree; the view configuration describes the note stored in it.
+Whether you create or load a note, you get a `NoteDocument` with the open container and the editable view.
+
+```typescript
+import {
+  SchemaFactory,
+  SharedTree,
+  TreeViewConfiguration,
+  type IFluidContainer,
+} from "fluid-framework";
+import { TreeViewAlpha } from "@fluidframework/tree/alpha";
+
+const schemaFactory = new SchemaFactory("notes");
+class Note extends schemaFactory.object("Note", {
+  title: schemaFactory.string,
+}) {}
+const treeViewConfig = new TreeViewConfiguration({ schema: Note });
+const containerSchema = { initialObjects: { tree: SharedTree } } as const;
+
+interface NoteDocument {
+  readonly container: IFluidContainer<typeof containerSchema>;
+  readonly view: TreeViewAlpha<typeof Note>;
+}
+```
+
+###### Creating a new document
+
+When creating a container, prefer to initialize its tree before attaching it so other clients cannot open the tree before it is ready.
+
+```typescript
+async function createNote(title: string): Promise<NoteDocument> {
+  const { container } = await client.createContainer(containerSchema, "2.0.0");
+  try {
+    const view = TreeViewAlpha.initializeNew(
+      container.initialObjects.tree,
+      treeViewConfig,
+      { title },
+    );
+    try {
+      await container.attach();
+    } catch (error) {
+      view.dispose();
+      throw error;
+    }
+    return { container, view };
+  } catch (error) {
+    container.dispose();
+    throw error;
+  }
+}
+```
+
+###### Loading an existing document
+
+`loadNote` loads the container by its saved ID, then calls `TreeViewAlpha.openExisting` with the note schema.
+If the note is already compatible or a permitted upgrade makes it compatible, the function returns the view in `result.view`.
+If neither is possible, `result.canView` is `false` and `result.incompatibilities` explains why.
+An uninitialized tree is different: there is no existing note to open, so `openExisting` throws a usage error.
+
+```typescript
+async function loadNote(documentId: string): Promise<NoteDocument> {
+  const { container } = await client.getContainer(
+    documentId,
+    containerSchema,
+    "2.0.0",
+  );
+  try {
+    const result = TreeViewAlpha.openExisting(
+      container.initialObjects.tree,
+      treeViewConfig,
+    );
+    if (!result.canView) {
+      throw new Error("This version of the app cannot open the note.", {
+        cause: result.incompatibilities,
+      });
+    }
+    return { container, view: result.view };
+  } catch (error) {
+    container.dispose();
+    throw error;
+  }
+}
+```
+
+On success, the caller can read or edit `view.root.title` immediately.
+The caller owns the returned view and container and disposes both when it closes the note.
+
+#### Tree views remain usable after initialization rejects invalid content ([#28844](https://github.com/microsoft/FluidFramework/pull/28844)) [f545462d85f](https://github.com/microsoft/FluidFramework/commit/f545462d85fe8a481057aa9dbe9252e552b04bfb)
+
+If [`view.initialize(content)`](https://fluidframework.com/docs/api/fluid-framework/treeview-interface#initialize-methodsignature) rejects content that does not match the schema, you can now correct the content and retry on the same view.
+Calling it on an already initialized tree still throws, but leaves the existing content and view usable.
+
+#### ServiceClient.loadContainer (alpha) rejects a mismatched root kind ([#28796](https://github.com/microsoft/FluidFramework/pull/28796)) [90424a7268c](https://github.com/microsoft/FluidFramework/commit/90424a7268c85c81be6ce7d82caf5fcd61e41ac5)
+
+When passed a single [data store kind](https://fluidframework.com/docs/api/fluid-framework/datastorekind-interface), [`ServiceClient.loadContainer`](https://fluidframework.com/docs/api/fluid-framework/serviceclient-interface#loadcontainer-methodsignature) now rejects a document whose persisted root type differs from the supplied kind's type, even if the two kinds use the same storage layout.
+Applications that intentionally support multiple type identifiers can still supply a [registry](https://fluidframework.com/docs/api/fluid-framework/datastoreregistry-typealias).
+
+#### Reduced the size of minified client bundles ([#28881](https://github.com/microsoft/FluidFramework/pull/28881)) [892e3171f93](https://github.com/microsoft/FluidFramework/commit/892e3171f936747d99d8906b54d19aba048ad488)
+
+Client packages now use native JavaScript private members for more of their internal state and methods.
+This lets minifiers shorten those names without renaming public properties.
+The size reduction depends on the application's imports and bundler; no application changes are required.
+
+#### Preserve stored schema versions during application rollbacks ([#28846](https://github.com/microsoft/FluidFramework/pull/28846)) [ca59c926b5e](https://github.com/microsoft/FluidFramework/commit/ca59c926b5ecd48553ce1fe0550b7185c9524de6)
+
+Additive schema upgrades already compose schema changes while preserving previously allowed content.
+This change makes schema versions compose as well: SharedTree keeps the highest version for each identifier and retains stored identifiers that the application's configuration omits.
+Rolling back the application does not roll back the document's schema versions.
+
+##### Example
+
+The original application uses schema version `1` and allows numbers, with string support staged.
+It can handle strings in documents that already allow them, but does not enable strings itself.
+A newer release uses version `2` and enables strings.
+The application is then rolled back to the original release.
+The table follows the same document from creation by the original release, through an upgrade by the newer release, to reopening after rollback:
+
+| Application         | Configured schema version | Stored schema after upgrade | Stored schema version |
+| ------------------- | ------------------------- | --------------------------- | --------------------- |
+| Original release    | `1`                       | Numbers                     | `1`                   |
+| Newer release       | `2`                       | Numbers or strings          | `2`                   |
+| Rolled-back release | `1`                       | Numbers or strings          | `2`                   |
+
+The rolled-back application retains this existing document's string support and stored version `2`.
+Its staged string support lets it continue to read and write either type.
+Calling the upgrade again does not submit another schema change just because the application configures version `1`.
+
+Documents created by the rolled-back release start with numbers only and stored schema version `1`.
+Opening these new documents again with the rolled-back release leaves their stored schema and version unchanged.
+If the newer release later opens and upgrades one of these documents, it enables string support and stores version `2`.
+
+##### What is allowed
+
+- Rolling back to a configuration with lower or omitted schema versions; the document retains its stored versions.
+- Adding allowed content with lower, unchanged, or omitted schema versions.
+- Reusing a schema version for additive changes, such as adding allowed types or making required fields optional.
+  For example, a release can allow numbers at version `1`, and a later release can add strings while keeping version `1`.
+  The shared version does not make these schemas identical; schema compatibility checks still use their allowed content.
+- Adding or increasing named versions while retaining the others.
+  For example, an existing document stores schema versions `{ A: 2, B: 1 }`.
+  If a view configured with `{ A: 1, C: 0 }` makes an additive upgrade, the document stores `{ A: 2, B: 1, C: 0 }`: it keeps the higher `A`, retains the omitted `B`, and adds `C`.
+
+##### What is not allowed
+
+- Removing previously allowed content, even with higher schema versions.
+- Reversing a field-kind change in the stored schema without increasing schema versions, even alongside another additive change.
+  For example, a version-2 upgrade changes a required string field to an identifier field in the stored schema.
+  Rolling back to a compatible version-1 view leaves that stored schema unchanged; opening the document does not restore the required string field or require an upgrade.
+  If another change requires a stored-schema upgrade that also restores the required string field, the configuration must use version `3` or higher.
+  With version `1` or `2`, `upgradeSchema()` throws instead of applying that upgrade.
+- Using lower, unchanged, or omitted versions to authorize non-monotonic structural changes, such as switching between required string and identifier fields.
+  For example, a configuration with `{ A: 1, B: 2 }` cannot change a required string field to an identifier field in a document storing `{ A: 2, B: 1 }`.
+  Increasing `B` does not compensate for decreasing `A`; a configuration with `{ A: 2, B: 2 }` can authorize this change instead.
+- Skipping schema compatibility checks: the upgraded document must still work with the application's view.
+
+For field-kind changes that require a version increase, the configuration must include every stored version identifier without decreasing any value, and must increase at least one value or add an identifier.
+The upgrade must save that increase in the document; retaining a higher version already stored in the document does not count as increasing it.
+
+#### Improve editing performance in wide SharedTree fields ([#28785](https://github.com/microsoft/FluidFramework/pull/28785)) [0f72f25b092](https://github.com/microsoft/FluidFramework/commit/0f72f25b09211b05867e7f066d5d505691258a08)
+
+Small insertions and deletions in grouped fields now repair the affected chunk path instead of regrouping boundary fragments across the field.
+Unchanged subtrees remain shared when editing a cloned tree.
+
+## 3.15.0
+
+### Minor Changes
+
+#### Import trees that contain unknown optional fields ([#28676](https://github.com/microsoft/FluidFramework/pull/28676)) [1582be0f290](https://github.com/microsoft/FluidFramework/commit/1582be0f2901eb3c90d852922c23d1c8ca67c107)
+
+[`TreeAlpha.importVerbose`](https://fluidframework.com/docs/api/fluid-framework/treealpha-interface#importverbose-methodsignature) now supports [`KeyEncodingOptions.allStoredKeys`](https://fluidframework.com/docs/api/fluid-framework/keyencodingoptions-enum#allstoredkeys-enummember).
+Before this change, you could use `allStoredKeys` only for export.
+Data that [`TreeAlpha.exportVerbose`](https://fluidframework.com/docs/api/fluid-framework/treealpha-interface#exportverbose-methodsignature) exports with `allStoredKeys` includes [unknown optional fields](https://fluidframework.com/docs/api/fluid-framework/objectschemaoptions-interface#allowunknownoptionalfields-propertysignature), and the import could not read them.
+Now you can export a tree and import it again without losing data.
+
+To import with `allStoredKeys`, use the new [`TreeImportOptions`](https://fluidframework.com/docs/api/fluid-framework/treeimportoptions-typealias).
+Set `keys` to `KeyEncodingOptions.allStoredKeys`.
+Set `view` to a view of the document.
+The import then uses the stored schema of the view's document.
+All of the data must agree with this stored schema, and you can insert the result into that document.
+The view must be able to view its document (see [`TreeView.compatibility`](https://fluidframework.com/docs/api/fluid-framework/treeview-interface#compatibility-propertysignature)).
+The import must use the same schema objects as the view.
+Each node schema in the schema that you give to the import must come from the `TreeViewConfiguration` of the view.
+If you give a different schema object that has the same identifier, the import throws an error.
+This occurs also if the two schema objects define the same schema.
+
+To find the unknown optional fields in the imported tree, use [`TreeContextAlpha.unknownFieldSchemas`](https://fluidframework.com/docs/api/fluid-framework/treecontextalpha-interface#unknownfieldschemas-propertysignature) of the view.
+
+##### Example
+
+Version 1 of an application defines a `Person` with a `name` field, and allows unknown optional fields:
+
+```typescript
+const sf = new SchemaFactoryBeta("com.example");
+class Person extends sf.object(
+  "Person",
+  { name: sf.string },
+  { allowUnknownOptionalFields: true },
+) {}
+```
+
+Version 2 of the application adds an optional `nickname` field to `Person`:
+
+```typescript
+class Person extends sf.object(
+  "Person",
+  { name: sf.string, nickname: sf.optional(sf.string) },
+  { allowUnknownOptionalFields: true },
+) {}
+```
+
+After version 2 upgrades the schema of a document, the `nickname` field is unknown to version 1.
+Version 1 can export a `Person`, keep the data outside of the tree, and import it again without losing `nickname`:
+
+```typescript
+// In version 1 of the application:
+// `importVerbose` needs an alpha view: use `asAlpha` to get one from a `TreeView`.
+const view = asAlpha(
+  tree.viewWith(new TreeViewConfiguration({ schema: Person })),
+);
+const person = view.root;
+const data = TreeAlpha.exportVerbose(person, {
+  keys: KeyEncodingOptions.allStoredKeys,
+});
+// { type: "com.example.Person", fields: { name: "Alice", nickname: "Al" } }
+
+// Keep `data` outside of the tree, for example in a file.
+// ...
+
+// Later, import `data` into the same document:
+const copy = TreeAlpha.importVerbose(Person, data, {
+  keys: KeyEncodingOptions.allStoredKeys,
+  view,
+});
+view.root = copy; // The copy keeps `nickname`.
+```
+
+#### SharedTree preserves the schema of an initialized empty root ([#28826](https://github.com/microsoft/FluidFramework/pull/28826)) [e5a14807d81](https://github.com/microsoft/FluidFramework/commit/e5a14807d816431c267d11ee8072e5da119314b3)
+
+An empty tree is not necessarily a new tree.
+Previously, if you initialized a tree with an optional root that allowed no node types, reopening it reported `view.compatibility.canInitialize` as `true`.
+A second call to `view.initialize()` could then replace its schema.
+Now `canInitialize` is `false`, and a second initialization throws without replacing the schema.
+
+#### SharedTree applies schema upgrades needed to make a view usable ([#28827](https://github.com/microsoft/FluidFramework/pull/28827)) [ddca9a51a39](https://github.com/microsoft/FluidFramework/commit/ddca9a51a3944489db5544c086c729b335b6a478)
+
+Previously, `view.upgradeSchema()` could return successfully while `view.compatibility.canView` remained `false`.
+It now applies the permitted schema change needed to make the view usable.
+
 ## 3.14.0
 
 ### Minor Changes
@@ -737,6 +1006,7 @@ Compatibility snapshot files are now written with a trailing newline so regenera
 The option defaults to `true`.
 
 This option controls how an object node's view schema handles optional fields that are declared in the document's stored schema but not in the view schema:
+
 - Set `allowUnknownOptionalFields` to `true` to let an older application version continue to view and edit a document after a newer version adds new optional fields to the object schema, provided the schemas are otherwise compatible.
   The older version cannot access those fields through its view.
   Copying nodes by reading their fields or spreading them into new nodes can drop data in the unknown fields.
@@ -786,6 +1056,7 @@ class StrictPerson extends sf.object(
 ```
 
 You can read and extend factory settings without changing the original factory:
+
 - [`settings`](https://fluidframework.com/docs/api/fluid-framework/schemafactory-class#settings-property) provides the factory's options without its scope.
 - [`scopedFactory`](https://fluidframework.com/docs/api/fluid-framework/schemafactory-class#scopedfactory-method) creates a child factory by merging provided object-option properties with the current settings, without changing the original factory.
 
@@ -1061,8 +1332,7 @@ Version 1 can use `unknownFieldSchemas` to find the schema of that field, then u
 
 ```typescript
 // In version 1 of the application:
-const fieldSchemas =
-  TreeAlpha.context(person).unknownFieldSchemas?.get(Person);
+const fieldSchemas = TreeAlpha.context(person).unknownFieldSchemas?.get(Person);
 // Map { "nickname" => { kind: FieldKind.Optional, simpleAllowedTypes: Map { "com.fluidframework.leaf.string" => ... }, ... } }
 
 const content = TreeAlpha.exportVerbose(person, {
@@ -1144,6 +1414,7 @@ Running the test with strict validation is more likely to yield actionable feedb
 These checks are tree-shaken out of production builds, so they have no impact on shipped applications.
 
 There are three levels of checking available:
+
 - `RebaseValidation.Level.None`: No rebase validation is performed.
 - `RebaseValidation.Level.Cheap`: A minimal amount of rebase validation is performed, with minimal performance overhead.
 - `RebaseValidation.Level.Strict`: Extensive rebase validation is performed, with the highest performance overhead.
@@ -1935,9 +2206,7 @@ class Todo extends sf.object("Todo", {
   title: sf.number,
 }) {}
 
-const view = asBeta(
-  tree.viewWith(new TreeViewConfiguration({ schema: Todo })),
-);
+const view = asBeta(tree.viewWith(new TreeViewConfiguration({ schema: Todo })));
 if (!view.compatibility.canView) {
   console.error(view.compatibility.discrepancies);
 }
@@ -1968,6 +2237,7 @@ When a view schema cannot access a document's stored schema, the error now repor
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -2065,6 +2335,7 @@ They were aliases for existing numeric levels, and the semantically clearer `Log
 ##### Migration
 
 The replacement for `LogLevel.default` depends on how the value is used:
+
 - For an event's `logLevel` (for example the `logLevel` argument to [`ITelemetryBaseLogger.send`](https://fluidframework.com/docs/api/core-interfaces/itelemetrybaselogger-interface#send-methodsignature)), use `LogLevel.essential`.
 - For a logger's `minLogLevel` threshold, use `LogLevel.info`.
 
@@ -2098,6 +2369,7 @@ The function signature and behavior are unchanged.
 #### Deprecated Tree APIs are removed for 3.0 ([#27911](https://github.com/microsoft/FluidFramework/pull/27911)) [c0f78a74690](https://github.com/microsoft/FluidFramework/commit/c0f78a74690726e457689bafe7aa2b38865246fe)
 
 The following deprecated APIs have been removed:
+
 - The `IsListener`, `Listenable`, `Listeners`, and `Off` type aliases. Import [IsListener](https://fluidframework.com/docs/api/core-interfaces/islistener-typealias), [Listenable](https://fluidframework.com/docs/api/core-interfaces/listenable-interface), [Listeners](https://fluidframework.com/docs/api/core-interfaces/listeners-typealias), and [Off](https://fluidframework.com/docs/api/core-interfaces/off-typealias) from `@fluidframework/core-interfaces` or `fluid-framework` instead.
 - `asTreeViewAlpha`. Use [asAlpha](https://fluidframework.com/docs/api/fluid-framework#asalpha-function) instead.
 - `TreeAlpha.branch`. Use [TreeAlpha.context(node)](https://fluidframework.com/docs/api/fluid-framework/treealpha-interface#context-methodsignature) and call [isBranch()](https://fluidframework.com/docs/api/fluid-framework/treecontextalpha-interface#isbranch-methodsignature) on the returned context to narrow it to a branch.
@@ -2249,6 +2521,7 @@ Impacted users can use a tool like [babel](https://babeljs.io/) to transpile out
 #### New alpha APIs for inspecting history and restoring past states ([#28012](https://github.com/microsoft/FluidFramework/pull/28012)) [920e94699cd](https://github.com/microsoft/FluidFramework/commit/920e94699cddb3bc77bbcc4a35bfffb228a74fce)
 
 `UntypedTreeViewAlpha` (formerly [`TreeBranchAlpha`](https://fluidframework.com/docs/api/fluid-framework/treebranchalpha-interface)) now exposes a `branchHistory` property which returns a `TreeBranchHistory` object with:
+
 - `commitCount`: the number of commits currently in the branch's history.
   This number grows when a new edit is made on the branch, when a branch containing new commits is merged into it, or when it is rebased onto a branch containing new commits.
   It shrinks when past commits are trimmed from the history.
@@ -2256,6 +2529,7 @@ Impacted users can use a tool like [babel](https://babeljs.io/) to transpile out
   Each `TreeBranchCommitMetadata` exposes the commit's `revision` string and its `parent` commit metadata, so the history can be walked backwards from the head.
 
 A `revision` obtained this way can be passed to either of two new methods on `UntypedTreeViewAlpha` implementations:
+
 - `revertTo(revision)`: applies a new change which reverts all changes made since `revision`.
   The generated change is subject to the same merge semantics as the reverts of individual commits, so concurrent changes sequenced before the revert which affect different parts of the document are not overwritten.
 - `rewindTo(revision)`: switches the view to a new underlying branch whose head is the commit at `revision`, without applying a change.
@@ -2291,6 +2565,7 @@ This also reduces the risk of document corruption by catching invalid data earli
 #### Additional change validation options ([#27977](https://github.com/microsoft/FluidFramework/pull/27977)) [d3a9a3e1bf](https://github.com/microsoft/FluidFramework/commit/d3a9a3e1bf5b45f5e9bc050759729515ba070367)
 
 Adds the following new options to `SharedTreeOptions` (alpha):
+
 - `validateCommitsOnFirstSubmission`: (default: `false`) When `true`, validates that commits being submitted for the first time can be applied without errors to a view.
 - `validateRebasedCommitsBeforeResubmission`: (default: `false`) When `true`, validates that the commits being resubmitted can be applied without errors to a view.
 
@@ -2307,6 +2582,7 @@ We recommend [configuring SharedTree](https://fluidframework.com/docs/api/fluid-
 #### Rename minVersionForCollab to oldestSupportedClient ([#27806](https://github.com/microsoft/FluidFramework/pull/27806)) [86b912170c](https://github.com/microsoft/FluidFramework/commit/86b912170c0e12ebeb481c5201f923c72bf94498)
 
 The cross-client compatibility parameter has new names:
+
 - The
   [`MinimumVersionForCollab`](https://fluidframework.com/docs/api/runtime-definitions/minimumversionforcollab-typealias)
   type is now
@@ -2429,6 +2705,7 @@ This should not break any existing users as this behavior was allowed under the 
 `LocalChangeMetadata` now exposes an `events: Listenable<LocalCommitEvents>` property that fires a `"settled"` event once a commit has been ordered by the sequencing service.
 
 Once a commit is sequenced, the following guarantees hold:
+
 1. The changes carried by the commit have been persisted and other peers are able to see them.
 2. There can be no more concurrent changes sequenced before this commit, which means this commit has reached its settled form.
 
@@ -2576,6 +2853,7 @@ This ensures these types remain safe to implement without `lib` changes breaking
 [`TreeMapNodeAlpha`](https://fluidframework.com/docs/api/fluid-framework/treemapnodealpha-interface) now has a `clear` method, further aligning it with JavaScript's built-in Map API. It removes all elements from the map.
 
 The merge semantics of `clear` are loosely specified: either of the following may occur:
+
 - `clear` may remove all elements that were in the map when the edit was authored, even if some of those elements have since been moved elsewhere in the tree (in which case they are removed from their new location).
 - `clear` may remove all elements that are in the map when the edit is sequenced, even if some of those elements were not yet in the map when the edit was authored.
 
@@ -2611,6 +2889,7 @@ They can now be used in public API surfaces.
 This introduces an experimental (`@alpha`), service-agnostic API for working with Fluid containers whose root is an arbitrary data store, along with an in-memory implementation for testing.
 
 The new surface is made up of:
+
 - `ServiceClient` (`@fluidframework/driver-definitions`): the entry point for creating and loading containers. Along with it come the supporting container types (`FluidContainer`, `FluidContainerWithService`, `FluidContainerAttached`), the data store model (`DataStoreKind`, `DataStoreKey`, `DataStoreRegistry`, `DataStoreCreator`), and the generic registry primitives (`Registry`, `RegistryKey`, `lookupInRegistry`, `createBasicRegistryKey`).
 - `defineDataStore` and `sharedObjectRegistryFromIterable` (`@fluidframework/shared-object-base`): build a `DataStoreKind` from a root shared object and a registry of shared object kinds.
 - `defineTreeDataStore` and `instantiateTreeFirstTime` (`@fluidframework/tree`): a SharedTree-specific convenience wrapper that produces a `DataStoreKind` backed by a `TreeView`.
@@ -2667,6 +2946,7 @@ assert.equal(container2.data.root, 2);
 ```
 
 Note that this example does a couple of things which are difficult to do with the other API surfaces:
+
 1. It creates a container, then loads a second copy of it, allowing for collaboration. There is currently no non-legacy API surface which allows this without spawning a server process. This is also cleaner than the exacting legacy API options, and can replace the test specific APIs for this as well.
 2. It creates a container which has a SharedTree at the root, and nothing else. This avoids depending on legacy DDS implementations, which is great for long-term document support and bundle size. This is currently impossible using `fluid-static`, which forces a special root data store. It is also impossible if using `aqueduct`, which forces a root directory in every data store. It can be done using the low level legacy APIs directly, but this new API for it is much simpler.
 3. There is a common interface all services implement (`ServiceClient`), making the container creation part of the code work for any service implementation.
@@ -2741,6 +3021,7 @@ This is useful for fine-grained rollout control or integration tests.
 ##### Pre-built Policies
 
 The `StagedSchemaUpgradePolicy` namespace provides convenient pre-built policies:
+
 - **`restrictive`** (default): excludes all staged upgrades.
 - **`permissive`**: includes all staged upgrades. Useful in tests.
 - **`enabledStagedUpgrades(...)`**: includes only the specified upgrades.
@@ -2876,8 +3157,7 @@ const textComponent: MyAppComponent = () => ({
 // A component which creates an item type which recursively depends on all item types.
 const containerComponent: MyAppComponent = (config) => ({
   items: () => [
-    () =>
-      class extends sf.array("Container", config().getComposed("items")) {},
+    () => class extends sf.array("Container", config().getComposed("items")) {},
   ],
 });
 
@@ -2907,12 +3187,9 @@ so any standard Fluid telemetry logger can be passed directly.
 
 ```typescript
 // ...
-const view = independentView(
-  new TreeViewConfiguration({ schema: MySchema }),
-  {
-    logger: myTelemetryLogger,
-  },
-);
+const view = independentView(new TreeViewConfiguration({ schema: MySchema }), {
+  logger: myTelemetryLogger,
+});
 // ...
 ```
 
@@ -2926,6 +3203,7 @@ Note that, unlike the shared branch IDs, shared branch names are not guaranteed 
 ##### Compatibility Implications
 
 This change breaks compatibility in the following ways:
+
 - A document written by a client running an earlier FF version cannot be opened by a client running this version.
 - A document written by a client running this version cannot be opened by a client running an earlier FF version.
 - Clients running earlier FF versions will crash upon receiving ops from clients running this version.
@@ -2936,6 +3214,7 @@ These breaks are only applicable for clients with `enableSharedBranches` turned 
 #### Add at, pop, shift, unshift, findLast, and findLastIndex methods to TreeArrayNodeAlpha ([#27686](https://github.com/microsoft/FluidFramework/pull/27686)) [59669008b9](https://github.com/microsoft/FluidFramework/commit/59669008b9f9f70ccb94030a6382afcdf8f28cd4)
 
 `TreeArrayNodeAlpha` now has `at`, `pop`, `shift`, `unshift`, `findLast`, and `findLastIndex` methods, further aligning it with JavaScript's built-in Array API:
+
 - `at(index)` `at` was already implemented at runtime, and consumers compiling with `lib: ES2022` or later could already see it through the inherited `ReadonlyArray` typings. This change adds no new runtime behavior, but makes `at` an explicitly declared, documented part of the API, independent of the consumer's TypeScript `lib` configuration.
 - `unshift(...items)` is an alias for `insertAtStart`, mirroring how `push` aliases `insertAtEnd`: it inserts new item(s) at the start of the array. Unlike `Array.prototype.unshift`, it does not return the new length of the array.
 - `pop()` removes and returns the last item in the array, or returns `undefined` (without modifying the array) if it is empty.
@@ -2975,6 +3254,7 @@ inventory.shift(); // "Oranges"
 #### Re-export telemetry types from `fluid-framework` ([#27567](https://github.com/microsoft/FluidFramework/pull/27567)) [5fbbcab0af](https://github.com/microsoft/FluidFramework/commit/5fbbcab0aff87519ae6f112611f0c1e62f30d97e)
 
 The `fluid-framework` package now re-exports the following telemetry types from `@fluidframework/core-interfaces`:
+
 - `ITelemetryBaseEvent`
 - `ITelemetryBaseLogger`
 - `LogLevel`
@@ -3051,6 +3331,7 @@ With the introduction of new beta types, existing alpha types have been replaced
 | `VoidTransactionCallbackStatus` | `VoidTransactionCallbackStatusAlpha` | `VoidTransactionCallbackStatusBeta` |
 
 **Other Renames**
+
 - `TransactionResult` (alpha) -> `TransactionVoidResult` (beta)
 - `TransactionResultExt` (alpha) -> `TransactionValueResult` (beta)
 
@@ -3197,6 +3478,7 @@ This works to uncouple Fluid's public API surface to the TypeScript standard lib
 #### Promote tree index APIs from alpha to beta ([#26993](https://github.com/microsoft/FluidFramework/pull/26993)) [37f2f17c118](https://github.com/microsoft/FluidFramework/commit/37f2f17c118baea142b0e842f5b262255d8bb12c)
 
 The following APIs have been promoted from `@alpha` to `@beta`:
+
 - `TreeIndex`
 - `TreeIndexKey`
 - `TreeIndexNodes`
@@ -3205,6 +3487,7 @@ The following APIs have been promoted from `@alpha` to `@beta`:
 - `createIdentifierIndex`
 
 Additionally, the following `@fluidframework/core-interfaces` types have been promoted from `@alpha` to `@beta`:
+
 - `FluidReadonlyMap`
 - `FluidIterable`
 - `FluidIterableIterator`
@@ -3224,6 +3507,7 @@ Or, use `TreeAlpha.context` to get a view from a `TreeNode`.
 The `nodeChanged` event for array nodes (accessed via `TreeAlpha.on`) now provides a `delta` field, a sequence of `ArrayNodeDeltaOp` values that describe exactly what changed in the array. This lets you efficiently sync an external representation with tree changes, without taking a snapshot of the old state or diffing the entire array.
 
 The delta follows [Quill](https://quilljs.com/docs/)-style semantics: each op covers a contiguous run of positions in the array before the change.
+
 - `{ type: "retain", count: N }`—N elements stayed in place. Their positions are unchanged, though their contents may have changed (which would fire separate `nodeChanged` events on those elements).
 - `{ type: "insert", count: N }`—N elements were inserted; read their values from the current tree at these positions.
 - `{ type: "remove", count: N }`—N elements were removed.
@@ -3231,6 +3515,7 @@ The delta follows [Quill](https://quilljs.com/docs/)-style semantics: each op co
 Trailing unchanged elements are not represented by a trailing `"retain"` op.
 
 Use `TreeAlpha.on` to subscribe to the richer alpha events. The data passed to the callback is typed as `NodeChangedDataAlpha<TNode>`:
+
 - Object, map, and record nodes receive `NodeChangedDataProperties` (with a required `changedProperties` set).
 - Array nodes receive `NodeChangedDataDelta` (with a `delta` field).
 
@@ -3340,6 +3625,7 @@ This provides a better developer experience by reducing boilerplate when creatin
 
 The `withDefault` API wraps a field schema and defines a default value to use when the field is not provided during
 construction. The default value must be of an allowed type of the field. You can provide defaults in two ways:
+
 - **A value**: When a value is provided directly, the data is copied for each use to ensure independence between instances
 - **A generator function**: A function that is called each time to produce a fresh value
 
@@ -3479,10 +3765,7 @@ Generator functions also work with primitive types:
 let counter = 0;
 
 class GameState extends sf.object("GameState", {
-  playerId: sf.withDefault(
-    sf.required(sf.string),
-    () => `player-${counter++}`,
-  ),
+  playerId: sf.withDefault(sf.required(sf.string), () => `player-${counter++}`),
   score: sf.withDefault(sf.required(sf.number), () =>
     Math.floor(Math.random() * 100),
   ),
@@ -3765,6 +4048,7 @@ Documents from before this are not supported with the beta version of the schema
 
 A multi-step move can be authored by moving the same array element multiple times within the scope of a single transaction.
 Such multi-step would lead to errors in the following scenarios:
+
 - Reverting a multi-step move would fail with error code 0x92a on the peer attempting the revert, thus putting the peer in a broken read-only state without corrupting the document.
 - If the set of pending edits generated by a peer included an edit with a multi-step move, followed by further edits to any of the moved items, reconciling these edits with concurrent edits sequenced earlier could lead to a document corruption with error code 0x9c7.
 
@@ -3871,6 +4155,7 @@ This change provides better observability by allowing listeners to distinguish b
 #### TreeBranch operations throw when called during transactions ([#26097](https://github.com/microsoft/FluidFramework/pull/26097)) [33b1ec0827c](https://github.com/microsoft/FluidFramework/commit/33b1ec0827c433ce9afc126f26457a9245bd43eb)
 
 This breaking change only affects the behavior of `TreeBranch` methods (currently released as beta).
+
 - Invoking `TreeBranch.fork()` now throws an error if a transaction is ongoing on the branch.
 - Invoking `TreeBranch.merge(sourceBranch)` now throws an error if a transaction is ongoing on the source branch.
   As before, it also throws an error if a transaction is ongoing on the target (i.e., `this`) branch.
@@ -3903,6 +4188,7 @@ This change adds alpha APIs for creating snapshots of view schema and testing th
 of schema migrations.
 
 New APIs:
+
 - `checkCompatibility` - Checks the compatibility of the view schema which created the document against the view schema
   being used to open it.
 - `importCompatibilitySchemaSnapshot` - Parse a JSON representation of a tree schema into a concrete schema.
@@ -4005,6 +4291,7 @@ The concept of `SharedTreeFormatVersion` has been removed altogether.
 Instead, users are expected to leverage the already existing `minVersionForCollab` field.
 
 For migration purposes, the mapping from `SharedTreeFormatVersion` to `minVersionForCollab` is as follows:
+
 - `SharedTreeFormatVersion.v1`: no supported equivalent
 - `SharedTreeFormatVersion.v2`: no supported equivalent
 - `SharedTreeFormatVersion.v3`: `minVersionForCollab: FluidClientVersion.v2_0`
@@ -4075,6 +4362,7 @@ not just `SchemaFactoryAlpha` and a subset of `SchemaFactoryBeta`.
 #### A minimal set of branching APIs has been promoted to beta. ([#25744](https://github.com/microsoft/FluidFramework/pull/25744)) [32cc2c75d8](https://github.com/microsoft/FluidFramework/commit/32cc2c75d82c35403caa91e67e81f71baee5d092)
 
 The following APIs have been promoted to beta in `@fluidframework/tree`:
+
 - `TreeBranch.fork()`
 - `TreeBranch.merge()`
 - `TreeBranch.rebaseOnto()`
@@ -4199,6 +4487,7 @@ const SharedTree = configuredSharedTreeBeta({
 The `@alpha` API `JsonValidator` has been removed: its replacement `FormatValidator` must now be used.
 
 As part of this:
+
 - `typeboxValidator` has been replaced with `FormatValidatorBasic`.
 - `noopValidator` has been replaced with `FormatValidatorNoOp`.
 
@@ -4354,6 +4643,7 @@ To help encourage more performant usage patterns, single-node insertion and remo
 The APIs that operate on batches should be used instead.
 
 Specifically:
+
 - `insertColumn`
   - Use `insertColumns` instead
 - `insertRow`
@@ -4373,6 +4663,7 @@ Additionally, the relevant options interfaces have been marked as `@input`, indi
 #### Remove unnecessary and internal APIs in ISequenceIntervalCollection and related interval types ([#25244](https://github.com/microsoft/FluidFramework/pull/25244)) [15d476ea706](https://github.com/microsoft/FluidFramework/commit/15d476ea7069eb4de317a726733aa8fb9e8486e8)
 
 The following APIs are now removed:
+
 - `IInterval.clone`
 - `IInterval.modify`
 - `IInterval.union`
@@ -4518,6 +4809,7 @@ assert.deepEqual(viewB.root, "test");
 #### Allow edits in arrays to be concurrent to dependent edits of transactions with violated constraints ([#25191](https://github.com/microsoft/FluidFramework/pull/25191)) [ef64bae6ab2](https://github.com/microsoft/FluidFramework/commit/ef64bae6ab2848c67d778d14ad56ae021f54ac7a)
 
 Before this release, making concurrent edits to an array could lead to assertion error `0x8a2` being thrown if the following conditions were met:
+
 - Some edit `e1` was a transaction with a constraint that turned out to be violated by edits concurrent to (and sequenced before) `e1`
 - Some edit `e2` was dependent on `e1` (from before the violation of its constraint)
 - Some edit `e3` was concurrent to and sequenced after both `e1` and `e2`
@@ -4567,6 +4859,7 @@ Before this release, attaching a SharedTree instance to an already attached cont
 (This is the case when nodes are removed before attaching and there is a local branch that forks from a commit that made such a removal or from an earlier commit. This is also the case when retaining `Revertible` objects for those commits).
 
 After this release, the behavior depends on the `CodecWriteOptions.oldestCompatibleClient` value:
+
 - For values < `FluidClientVersion.v2_52`, the behavior is the same.
 - For values >= `FluidClientVersion.v2_52`, the attach will succeed, but use a newer storage format.
 
@@ -4662,6 +4955,7 @@ This change may break code that treats it that way.
 We recommend updating your code to be more tolerant of unknown node kinds going forward.
 
 Also see alternative options for schema-agnostic tree traversal if needed:
+
 - [Tree.parent](https://fluidframework.com/docs/api/fluid-framework/treenodeapi-interface#parent-methodsignature)
 - [TreeAlpha.child](https://fluidframework.com/docs/api/fluid-framework/treealpha-interface#child-methodsignature)
 - [TreeAlpha.children](https://fluidframework.com/docs/api/fluid-framework/treealpha-interface#children-methodsignature)
@@ -5073,6 +5367,7 @@ const table = new MyTable({
 
 Table trees created using `TableSchema` offer various APIs to make working with tabular data easy.
 These include:
+
 - Insertion and removal of columns, rows, and cells.
 - Cell access by column/row.
 
@@ -5218,6 +5513,7 @@ Tree.runTransaction(table, () => {
 You can retrieve the long identifier with `TreeAlpha.identifier(node)`, where `node` is a `TreeNode`. The long identifier is a stable, compressible UUID generated by the tree.
 In cases where the node does not yet have an identifier assigned, this will return `undefined`.
 These cases include:
+
 - The node does not contain an identifier field.
 - The node is a non-hydrated node with a user provided identifier. Note that if it is a non-hydrated node without an identifier provided, it will throw an error.
 
@@ -5228,6 +5524,7 @@ If the method returns a valid short identifier, this identifier can be passed in
 to get the original valid long `identifier` back.
 In the cases where it's not possible to shorten the `identifier`, it will return `undefined`.
 These cases include:
+
 - A compressible long identifier, but it is unrecognized by the tree that the node belongs to. This can occur if the identifier is not generated from the tree.
 - An identifier which is not compressible by the tree. This can occur if the node's identifier was a user provided string.
 
@@ -5237,6 +5534,7 @@ You can lengthen a short identifier with `TreeAlpha.identifier.lengthen(branch, 
 If the method returns a valid long identifier, this identifier can be passed into `TreeAlpha.identifier.shorten` to get the original `identifier` back.
 In the cases where it's not possible to lengthen the `identifier`, this method will throw an error.
 These cases include:
+
 - An unrecognized short identifier. This can occur if the identifier is not generated from the tree.
 
 ##### TreeAlpha.identifier.getShort
@@ -5248,15 +5546,14 @@ If it is not possible to retrieve the short identifier, it will return `undefine
 
 ```typescript
 // This will retrieve the short identifier from the node.
-const shortIdentifier = TreeAlpha.identifier.getShort(
-  nodeWithValidIdentifier,
-);
+const shortIdentifier = TreeAlpha.identifier.getShort(nodeWithValidIdentifier);
 ```
 
 ###### Examples for when you get undefined
 
 In cases where the node provided does not contain an identifier that is recognized or compressible by the tree that the node belongs to, this method will return undefined.
 This will occur in the following cases:
+
 - The node is an non-hydrated node with a user provided identifier. Note that if it is an non-hydrated node without an identifier provided, it will throw an error.
 - The node does not contain an identifier field.
 - The node contains a compressible long identifier, but it is unrecognized by the tree that the node belongs to. This can occur if the identifier is not generated from the tree.
@@ -5391,6 +5688,7 @@ allowUnused<ValidateRecursiveSchema<typeof Test>>(); // Reports compile error du
 
 [TreeNodes](https://fluidframework.com/docs/api/fluid-framework/treenode-class) which are [deleted](https://fluidframework.com/docs/api/fluid-framework/treestatus-enum#deleted-enummember) were not handled correctly.
 This has been improved in two ways:
+
 1. Accessing fields of deleted nodes now consistently throws a usage error indicating that doing so is invalid.
    Previously, this would throw an assertion error, which was a bug.
 2. When a `TreeNode` is deleted, but that node still exists within the [`ITree`](https://fluidframework.com/docs/api/driver-definitions/itree-interface), then becomes accessible again later, a new `TreeNode` is now allocated instead of trying to reuse the deleted one.
@@ -5400,6 +5698,7 @@ This has been improved in two ways:
 #### Generic types for IntervalCollections have been replaced with non-generic types ([#24411](https://github.com/microsoft/FluidFramework/pull/24411)) [1c743e825ed](https://github.com/microsoft/FluidFramework/commit/1c743e825ed29a81b0e66775ce3553477361d335)
 
 This change deprecates the following generic types and provides non-generic alternatives where necessary:
+
 - `IIntervalCollection` is replaced by `ISequenceIntervalCollection`
 - `IIntervalCollectionEvent` is replaced by `ISequenceIntervalCollectionEvents`
 - `IntervalIndex` is replaced by `SequenceIntervalIndex`
@@ -5467,6 +5766,7 @@ Most ways to provide incorrectly typed data for fields of [recursive object sche
 As a side effect of this work, some schema which violated the documented allowed patterns specified by [SchemaFactory](https://fluidframework.com/docs/api/fluid-framework/schemafactory-class#schemafactory-remarks) but used to work (as long as they were not package exported) no longer compile.
 
 The specific case known to break is when:
+
 1. An Object node schema is co-recursive with an Array node schema.
 2. The Array does not declare a named subclass.
 3. The schema reference from the Object to the Array is not using the [lazy syntax](https://fluidframework.com/docs/api/fluid-framework/lazyitem-typealias).
@@ -5516,6 +5816,7 @@ commits are received in a bunch. With 1 trunk commits and 10 peer commits, the p
 trunk commits and 100 peer commits, the performance increases by 97%.
 
 Some example scenarios where the performance will be improved:
+
 - A client makes some local changes and another client simultaneously makes a large number of changes in a single JavaScript turn.
   For example, a client is typing into a canvas while another client pastes a large amount of content into a table.
 - A client makes a local branch with some changes and rebases it into the trunk. For example, an AI agent makes changes
@@ -5536,6 +5837,7 @@ This new `ObjectNodeSchema` type exposes a `fields: ReadonlyMap<string, FieldSch
 Additionally an alpha `ObjectNodeSchema` object is added to enable support for `schema instanceof ObjectNodeSchema` to safely narrow `TreeNodeSchema` to this new type.
 
 In support of this work, several typing details were fixed including:
+
 - `info` field of `[typeSchemaSymbol]` type brand on recursive object schema was specified to match non-recursive variants.
 - Type of field metadata was correctly plumbed through `optionalReclusive` and `requiredRecursive`.
 - When fields object provided to [SchemaFactory.object](https://fluidframework.com/docs/api/fluid-framework/schemafactory-class#object-method) is typed as `RestrictiveStringRecord<ImplicitFieldSchema>` the resulting [TreeObjectNode](https://fluidframework.com/docs/api/fluid-framework/treeobjectnode-typealias) no longer gets a `Record<string, TreeNode | TreeLeafValue>` signature which could incorrectly conflict with custom members added to the object. Instead `{}` is used to provide no information about felids on the type when the schema provides no information about them. Additionally this case is explicitly made non-constructable: the constructor takes in `never` instead of a `Record<string,never>` which could be erroneously satisfied with an empty object due to how TypeScript assignability rules consider records to have all allowed fields, but also allow objects missing those fields to be assigned to them.
@@ -5562,6 +5864,7 @@ method has been added, providing an easy way to create a new `SchemaFactory` wit
 The various import and export [`VerboseTree`](https://fluidframework.com/docs/api/fluid-framework/verbosetree-typealias) and [`ConciseTree`](https://fluidframework.com/docs/api/fluid-framework/concisetree-typealias) APIs no longer include `valueConverter` options.
 Instead the resulting tree can be further processed to do any desired replacements.
 The following `@alpha` APIs have been added to assist with this:
+
 1. `cloneWithReplacements`
 2. `replaceHandles`
 3. `replaceConciseTreeHandles`
@@ -5612,6 +5915,7 @@ the number of local ops and incoming ops increase, the processing time will redu
 For example, with 10 local ops + 10 incoming ops, the performance increases by 70%; with 100 local ops + 100 incoming ops, the performance increases by 94%.
 
 This will help improve performance in the following scenarios:
+
 - A client makes a large number of changes in a single JS turn. For example, copy pasting large data like a table.
 - A client has a large number of local changes. For example, slow clients whose changes are slow to ack or clients with
   a local branch with large number of changes.
@@ -5688,6 +5992,7 @@ Custom, user-defined properties can also be specified.
 These properties will not be used by the system by default, but can be used to associate common application-specific properties with Node Schema.
 
 ##### `SchemaFactoryAlpha` Updates
+
 - `object` and `objectRecursive`, `arrayRecursive`, and `mapRecursive` now support `metadata` in their `options` parameter.
 - (new) `arrayAlpha` - Variant of `array` that accepts an options parameter which supports `metadata`
 - (new) `mapAlpha` - Variant of `map` that accepts an options parameter which supports `metadata`
@@ -5740,6 +6045,7 @@ SharedTree has many safety checks in place to ensure applications understand the
 One of these checks verifies that the view schema (defined in application's code) aligns with the document schema (determined by the document data at rest).
 This helps to ensure that clients running incompatible versions of the application's code don't collaborate at the same time on some document, which could cause data loss or disrupt application invariants.
 One general solution application authors can perform is to stage the rollout of a feature which changes document schema into multiple phases:
+
 1. Release an application version which understands documents written with the new format but doesn't attempt to upgrade any documents
 2. Wait for this application version to saturate in the app's ecosystem
 3. Release an application version which upgrades documents to start leveraging the new format.
@@ -5856,6 +6162,7 @@ const node = identifierIndex.get("node12345");
 As part of ongoing improvements, several internal types and related APIs have been removed. These types are unnecessary for any supported scenarios and could lead to errors if used. Since directly using these types would likely result in errors, these changes are not likely to impact any Fluid Framework consumers.
 
 Removed types:
+
 - IMergeTreeTextHelper
 - MergeNode
 - ObliterateInfo
@@ -5867,10 +6174,12 @@ Removed types:
 In addition to removing the above types, they are no longer exposed through the following interfaces and their implementations: `ISegment`, `ReferencePosition`, and `ISerializableInterval`.
 
 Removed functions:
+
 - addProperties
 - ack
 
 Removed properties:
+
 - propertyManager
 - segmentGroups
 
@@ -5953,6 +6262,7 @@ This update introduces a new feature to the `SharedString` DDS, allowing for the
 An adjustment is a modification applied to a property value within a specified range. Adjustments can be used to increment or decrement property values dynamically. They are particularly useful in scenarios where property values need to be updated based on user interactions or other events. For example, in a rich text editor, adjustments can be used for modifying indentation levels or font sizes, where multiple users could apply differing numerical adjustments.
 
 ##### Key Features and Use Cases:
+
 - **Adjustments with Constraints**: Adjustments can include optional minimum and maximum constraints to ensure the final value falls within specified bounds. This is particularly useful for maintaining consistent formatting in rich text editors.
 - **Consistent Property Changes**: The feature ensures that property changes are consistent, managing both local and remote changes effectively. This is essential for collaborative rich text editing where multiple users may be making adjustments simultaneously.
 - **Rich Text Formatting**: Adjustments can be used to modify text properties such as font size, indentation, or other formatting attributes dynamically based on user actions.
@@ -5974,6 +6284,7 @@ sharedString.annotateAdjustRange(start, end, {
 The `Client` class in the merge-tree package has been removed. Types that directly or indirectly expose the merge-tree `Client` class have also been removed.
 
 The removed types were not meant to be used directly, and direct usage was not supported:
+
 - AttributionPolicy
 - IClientEvents
 - IMergeTreeAttributionOptions
@@ -5981,6 +6292,7 @@ The removed types were not meant to be used directly, and direct usage was not s
 - SharedStringClass
 
 Some classes that referenced the `Client` class have been transitioned to interfaces. Direct instantiation of these classes was not supported or necessary for any supported scenario, so the change to an interface should not impact usage. This applies to the following types:
+
 - SequenceInterval
 - SequenceEvent
 - SequenceDeltaEvent
@@ -6005,6 +6317,7 @@ This allows replicating the schema evolution process for Fluid documents stored 
 `independentView` has also been added, which is similar but handles the case of creating a new view without an existing schema or tree.
 
 Together these APIs address several use-cases:
+
 1. Using SharedTree as an in-memory non-collaborative datastore.
 2. Importing and exporting data from a SharedTree to and from other services or storage locations (such as locally saved files).
 3. Testing various scenarios without relying on a service.
@@ -6499,6 +6812,7 @@ Tree.on(point, "nodeChanged", () => f()); // Safe
 
 The `PropertyManager` class, along with the `propertyManager` properties and `addProperties` functions on segments and intervals, are not intended for external use.
 These elements will be removed in a future release for the following reasons:
+
 - There are no scenarios where they need to be used directly.
 - Using them directly will cause eventual consistency problems.
 - Upcoming features will require modifications to these mechanisms.
@@ -6601,6 +6915,7 @@ schema(node: TreeNode | TreeLeafValue): TreeNodeSchema;
 The runtime behavior is unaffected: any code which worked and still compiles is fine and does not need changes.
 
 `Tree.schema` was changed to mitigate two different issues:
+
 1. It tried to give a more specific type based on the type of the passed in value.
    When the type of the input is not known precisely (for example it is a union of node types like `Foo | Bar`, or `TreeNode` or even `TreeNode | TreeLeafValue`), this was fine since schema are covariant over their node type.
    However when the input was more specific that the schema type, for example the type is simply `0`, this would result in unsound typing, since the create function could actually return values that did not conform with that schema (for example `schema.create(1)` for the number schema typed with `0` would return `1` with type `0`).
@@ -6727,6 +7042,7 @@ const view = tree.viewWith(new TreeViewConfiguration({ schema: TestNode }));
 ```
 
 Skipping the constructor causes the following problems:
+
 1. `TreeViewConfiguration` does validation in its constructor, so skipping it also skips the validation which leads to much less friendly error messages for invalid schema.
 2. Skipping the constructor also discards any default values for options like `enableSchemaValidation`.
    This means that code written in that style would break if more options were added. Since such changes are planned,
@@ -6761,6 +7077,7 @@ sealed/readonly nature. That is, they are not to be implemented externally to Fl
 already the case, but the documentation was not clear.
 
 Updated APIs:
+
 - [IDirectory](https://fluidframework.com/docs/api/v2/fluid-framework/idirectory-interface) sealed
 - [IDirectoryEvents](https://fluidframework.com/docs/api/v2/fluid-framework/idirectoryevents-interface) sealed
 - [IDirectoryValueChanged](https://fluidframework.com/docs/api/v2/fluid-framework/idirectoryvaluechanged-interface) sealed and path property is readonly
@@ -6785,6 +7102,7 @@ enabled. This does not work correctly at runtime and now produces an informative
 
 Several cases of invalid usage patterns for tree APIs have gained improved error reporting, as well as improved documentation on the APIs detailing what usage is supported.
 These improvements include:
+
 - Unsupported usages of schema classes: using more than one schema class derived from a single SchemaFactory generated base class. This used to hit internal asserts, but now has a descriptive user-facing UsageError. Most of this work was done in [9fb3dcf](https://github.com/microsoft/FluidFramework/commit/9fb3dcf491a7f0d66f4abbdc64ab97ccabef4707).
 - Improved detection of when prior exception may have left SharedTree in an invalid state.
   These cases now report a UsageError including a reference to the prior exception. This was mainly done in [9fb3dcf](https://github.com/microsoft/FluidFramework/commit/9fb3dcf491a7f0d66f4abbdc64ab97ccabef4707) and [b77d530](https://github.com/microsoft/FluidFramework/commit/b77d530b9252201c40a90d1a2a6315f76f1a4a4b).
@@ -6803,6 +7121,7 @@ This allows several types referenced by `ISharedObjectKind` to be made `@alpha` 
 
 Access to these now less public types should not be required for users of the `@public` "declarative API" exposed in the `fluid-framework` package, but can still be accessed for those who need them under the `/legacy` import paths.
 The full list of such types is:
+
 - `SharedTree` as exported from `@fluidframwork/tree`: It is still exported as `@public` from `fluid-framework` as `SharedObjectKind`.
 - `ISharedObjectKind`: See new `SharedObjectKind` type for use in `@public` APIs.
   `ISharedObject`
@@ -6820,6 +7139,7 @@ The full list of such types is:
 - `IProvideFluidHandleContext`
 
 Removed APIs:
+
 - `DataObjectClass`: Usages replaced with `SharedObjectKind`.
 - `LoadableObjectClass`: Replaced with `SharedObjectKind`.
 - `LoadableObjectClassRecord`: Replaced with `Record<string, SharedObjectKind>`.
@@ -6843,6 +7163,7 @@ Update package implementations to use TypeScript 5.4.5.
 #### fluid-framework: Remove some types from `@public` that are not needed ([#21326](https://github.com/microsoft/FluidFramework/pull/21326)) [b629cb80b0](https://github.com/microsoft/FluidFramework/commit/b629cb80b0e5ecdc750270807f77a0e30fab4559)
 
 Mark the following APIs `@alpha` instead of `@public`:
+
 - IBranchOrigin
 - ISequencedDocumentMessage
 - ISignalMessage
@@ -6857,6 +7178,7 @@ Constraints passed to the `runTransaction` API are now marked as `readonly`.
 #### fluid-framework: Remove several types from `@public` scope ([#21142](https://github.com/microsoft/FluidFramework/pull/21142)) [983e9f09f7](https://github.com/microsoft/FluidFramework/commit/983e9f09f7b10fef9ffa1e9af86166f0ccda7e14)
 
 The following types have been moved from `@public` to `@alpha`:
+
 - `IFluidSerializer`
 - `ISharedObjectEvents`
 - `IChannelServices`
@@ -6880,6 +7202,7 @@ Update tsconfig to target ES 2022.
 
 The stable public API surface for Tree has been reduced.
 Several types have been moved into InternalTypes, indicating that they are not fully stable nor intended to be referenced by users of Tree.
+
 - NodeBuilderData
 - FieldHasDefault
 - TreeNodeSchemaNonClass
@@ -6906,6 +7229,7 @@ Several types have been moved into InternalTypes, indicating that they are not f
 - TreeApi
 
 Additionally a few more types which could not be moved due to technically limitations have been documented that they should be treated similarly.
+
 - TreeNodeApi
 - TreeNodeSchemaCore
 - All \*Unsafe type (use for construction of recursive schema).
@@ -6981,6 +7305,7 @@ Changes constructor for `FieldSchema` from public to private. Users should call 
 #### Make several driver types no longer public [b7ad7d0b55](https://github.com/microsoft/FluidFramework/commit/b7ad7d0b55884dd8954abf7c398e518838b9bda0)
 
 Move the following types from `@public` to `@alpha`:
+
 - ITokenClaims
 - IDocumentMessage
 - IClientConfiguration
@@ -6991,6 +7316,7 @@ Move the following types from `@public` to `@alpha`:
 `DriverErrorTypes` is no longer exported from the `fluid-framework` package.
 
 #### Rename `AzureMember.userName` to `AzureMember.name` and `IMember.userId` to `IMember.id` [96872186d0](https://github.com/microsoft/FluidFramework/commit/96872186d0d0f245c1fece7d19b3743e501679b6)
+
 1. Renamed `AzureMember.userName` to `AzureMember.name` to establish uniform naming across odsp-client and azure-client.
 2. Renamed `IMember.userId` to `IMember.id` to align with the properties received from AFR.
 
@@ -7014,6 +7340,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -7120,6 +7447,7 @@ Dependency updates only.
 Several FluidStatic classes were unnecessarily exposed and were deprecated in an earlier release. They have been replaced with creation functions. This helps us
 keep implementations decoupled from usage which is easier to maintain and extend. It has very minimal impact on the
 public surface area of downstream packages. The removed classes are as follows:
+
 - `AzureAudience` (use `IAzureAudience` instead)
 - `TinyliciousAudience` (use `ITinyliciousAudience` instead)
 - `DOProviderContainerRuntimeFactory`
@@ -7135,6 +7463,7 @@ public surface area of downstream packages. The removed classes are as follows:
 Several FluidStatic classes were unnecessarily exposed. They have been replaced with creation functions. This helps us
 keep implementations decoupled from usage which is easier to maintain and extend. It has very minimal impact on the
 public surface area of downstream packages. The deprecated classes are as follows:
+
 - `AzureAudience` (use `IAzureAudience` instead)
 - `TinyliciousAudience` (use `ITinyliciousAudience` instead)
 - `DOProviderContainerRuntimeFactory`

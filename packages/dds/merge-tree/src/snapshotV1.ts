@@ -51,7 +51,7 @@ export class SnapshotV1 {
 
 	private readonly header: MergeTreeHeaderMetadata;
 	private readonly segments: JsonSegmentSpecs[];
-	private readonly segmentLengths: number[];
+	readonly #segmentLengths: number[];
 	private readonly attributionCollections: IAttributionCollection<AttributionKey>[];
 	private readonly logger: TelemetryLoggerExt;
 	private readonly chunkSize: number;
@@ -76,7 +76,7 @@ export class SnapshotV1 {
 		};
 
 		this.segments = [];
-		this.segmentLengths = [];
+		this.#segmentLengths = [];
 		this.attributionCollections = [];
 	}
 
@@ -139,7 +139,7 @@ export class SnapshotV1 {
 		do {
 			const chunk = this.getSeqLengthSegs(
 				this.segments,
-				this.segmentLengths,
+				this.#segmentLengths,
 				this.attributionCollections,
 				this.chunkSize,
 				this.header.totalSegmentCount,
@@ -207,7 +207,7 @@ export class SnapshotV1 {
 		): void => {
 			segmentsAfterCombine += 1;
 			this.segments.push(json);
-			this.segmentLengths.push(length);
+			this.#segmentLengths.push(length);
 			if (attribution) {
 				this.attributionCollections.push(attribution);
 			}

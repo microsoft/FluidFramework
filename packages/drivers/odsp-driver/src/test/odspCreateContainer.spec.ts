@@ -182,8 +182,9 @@ describe("Odsp Create Container Test", () => {
 				folder: "the folder at the file path",
 				createRequest: (): IRequest =>
 					createOdspCreateContainerRequest(siteUrl, driveId, filePath, fileName),
-				fileItemPath: `root:%2F${filePath}/${fileName}`,
+				fileItemPath: `items/root:%2F${filePath}/${fileName}`,
 				isWithParentFolderId: false,
+				isWithSpecialFolder: false,
 			},
 			{
 				folder: "the folder with the parent folder ID",
@@ -194,11 +195,59 @@ describe("Odsp Create Container Test", () => {
 						parentFolderId,
 						fileName,
 					}),
-				fileItemPath: `${parentFolderId}:/${fileName}`,
+				fileItemPath: `items/${parentFolderId}:/${fileName}`,
 				isWithParentFolderId: true,
+				isWithSpecialFolder: false,
+			},
+			{
+				folder: "the special folder",
+				createRequest: (): IRequest =>
+					createOdspCreateContainerRequestFromOptions({
+						siteUrl,
+						driveId,
+						specialFolder: "approot",
+						fileName,
+					}),
+				fileItemPath: `special/approot:/${fileName}`,
+				isWithParentFolderId: false,
+				isWithSpecialFolder: true,
+			},
+			{
+				folder: "the special folder with an empty path",
+				createRequest: (): IRequest =>
+					createOdspCreateContainerRequestFromOptions({
+						siteUrl,
+						driveId,
+						specialFolder: "approot",
+						filePath: "",
+						fileName,
+					}),
+				fileItemPath: `special/approot:/${fileName}`,
+				isWithParentFolderId: false,
+				isWithSpecialFolder: true,
+			},
+			{
+				folder: "a nested folder relative to the special folder",
+				createRequest: (): IRequest =>
+					createOdspCreateContainerRequestFromOptions({
+						siteUrl,
+						driveId,
+						specialFolder: "approot",
+						filePath: "Drafts/Run 5 #&%",
+						fileName,
+					}),
+				fileItemPath: `special/approot:%2FDrafts%2FRun%205%20%23%26%25/${fileName}`,
+				isWithParentFolderId: false,
+				isWithSpecialFolder: true,
 			},
 		];
-		for (const { folder, createRequest, fileItemPath, isWithParentFolderId } of testCases) {
+		for (const {
+			folder,
+			createRequest,
+			fileItemPath,
+			isWithParentFolderId,
+			isWithSpecialFolder,
+		} of testCases) {
 			it(`Should create the file in ${folder}`, async () => {
 				const resolved = await resolver.resolve(createRequest());
 				const { result: docService, url } = await mockFetchOkAndGetUrl(
@@ -208,7 +257,7 @@ describe("Odsp Create Container Test", () => {
 				);
 				assert.strictEqual(
 					url,
-					`${siteUrl}/_api/v2.1/drives/${driveId}/items/${fileItemPath}:/opStream/snapshots/snapshot?ump=1`,
+					`${siteUrl}/_api/v2.1/drives/${driveId}/${fileItemPath}:/opStream/snapshots/snapshot?ump=1`,
 					"Create file url should match",
 				);
 				assert.strictEqual(
@@ -217,7 +266,13 @@ describe("Odsp Create Container Test", () => {
 					"ItemId should match",
 				);
 				logger.assertMatchAny(
-					[{ eventName: "OdspDriver:CreateNew_end", isWithParentFolderId }],
+					[
+						{
+							eventName: "OdspDriver:CreateNew_end",
+							isWithParentFolderId,
+							isWithSpecialFolder,
+						},
+					],
 					undefined /* message */,
 					false /* inlineDetailsProp */,
 					false /* clearEventsAfterCheck */,
@@ -232,18 +287,32 @@ describe("Odsp Create Container Test", () => {
 				folder: "no folder",
 				query: "",
 				message:
-					"Either a file path or a parent folder ID must be provided to create a new file",
+					"Either a file path, a parent folder ID or a special folder must be provided to create a new file",
 			},
 			{
 				folder: "both a file path and a parent folder ID",
 				query: "&path=path&parentFolderId=id",
-				message:
-					"Only one of a file path or a parent folder ID can be provided to create a new file",
+				message: "A parent folder ID cannot be combined with a file path or special folder",
 			},
 			{
 				folder: "an empty parent folder ID",
 				query: "&parentFolderId=",
 				message: "The parent folder ID for a new file must not be empty",
+			},
+			{
+				folder: "an empty special-folder alias",
+				query: "&specialFolder=",
+				message: "The special folder for a new file must not be empty",
+			},
+			{
+				folder: "an empty special-folder alias with a path",
+				query: "&specialFolder=&path=Drafts",
+				message: "The special folder for a new file must not be empty",
+			},
+			{
+				folder: "both a special folder and a parent folder ID",
+				query: "&specialFolder=approot&parentFolderId=id",
+				message: "A parent folder ID cannot be combined with a file path or special folder",
 			},
 		];
 		for (const { folder, query, message } of testCases) {

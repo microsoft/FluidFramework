@@ -1,5 +1,35 @@
 # @fluidframework/odsp-driver
 
+## 3.16.0
+
+### Minor Changes
+
+#### Create Fluid files directly in ODSP special folders ([#28880](https://github.com/microsoft/FluidFramework/pull/28880)) [ed79eb1437d](https://github.com/microsoft/FluidFramework/commit/ed79eb1437db2eb7c50f4008819d48d7f67009d0)
+
+Use the `specialFolder` option of `createOdspCreateContainerRequestFromOptions` to create a Fluid file relative to a special folder, such as the application's `approot`, without a separate folder lookup.
+The special folder replaces the drive root as the base for `filePath`, so you can create files in a subfolder.
+Omit `filePath` or pass an empty path to select the special folder itself.
+The `parentFolderId` destination cannot be combined with `filePath` or `specialFolder`.
+Both initial-summary creation and attachment with detached blobs use the selected special folder.
+Supported aliases and permissions depend on the drive and the ODSP service.
+
+```typescript
+const request = createOdspCreateContainerRequestFromOptions({
+  siteUrl,
+  driveId,
+  fileName: "notes.fluid",
+  specialFolder: "approot",
+  filePath: "Drafts/Project notes",
+});
+await detachedContainer.attach(request);
+```
+
+This option is available through the ODSP driver request helper; `OdspClient` is unchanged.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 ### Minor Changes
@@ -201,6 +231,7 @@ and `OdspDocumentServiceFactoryCore` constructor signatures remain unchanged.
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -371,6 +402,7 @@ Dependency updates only.
 In an effort to decouple the driver web cache from the odsp driver a number of types have been moved from `@fluidframework/odsp-driver-definitions` to `@fluidframework/driver-definitions`. The moved types have been deprecated in `@fluidframework/odsp-driver-definitions`, and any usages should be moved to `@fluidframework/driver-definitions`.
 
 The moved types are:
+
 - `IEntry`
 - `IFileEntry`
 - `ICacheEntry`
@@ -534,6 +566,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -602,6 +635,7 @@ The `ISignalEnvelope` interface has been moved to the @fluidframework/core-inter
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -655,6 +689,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -669,6 +704,7 @@ Dead concepts blob aggregation like `aggregateBlobsSmallerThanBytes` and `minBlo
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1
@@ -699,6 +735,7 @@ The minimum supported TypeScript version for Fluid 2.0 clients is now 5.1.6.
 ### Minor Changes
 
 #### Upcoming: The type of the logger property/param in various APIs will be changing ([#17350](https://github.com/microsoft/FluidFramework/issues/17350)) [27284bcda3](https://github.com/microsoft/FluidFramework/commits/27284bcda3d63cc4306cf76806f8a075db0db60f)
+
 - @fluidframework/runtime-definitions
   - `IFluidDataStoreRuntime.logger` will be re-typed as `ITelemetryBaseLogger`
 - @fluidframework/odsp-driver
@@ -719,6 +756,7 @@ Dependency updates only.
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent

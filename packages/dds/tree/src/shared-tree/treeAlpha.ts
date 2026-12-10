@@ -634,8 +634,8 @@ class NodeSubscription {
 	 * If "deep", subscribes to all changes in the subtree.
 	 * Otherwise only subscribes to the keys in the set.
 	 */
-	private keys: Set<FieldKey> | undefined | "deep";
-	private readonly unsubscribe: () => void;
+	#keys: Set<FieldKey> | undefined | "deep";
+	readonly #unsubscribe: () => void;
 	private constructor(
 		private readonly onInvalidation: () => void,
 		flexNode: FlexTreeNode,
@@ -645,10 +645,10 @@ class NodeSubscription {
 		assert(node instanceof TreeNode, 0xc54 /* Unexpected leaf value */);
 
 		const handler = (data: NodeChangedData): void => {
-			if (this.keys === "deep") {
+			if (this.#keys === "deep") {
 				return;
 			}
-			if (this.keys === undefined || data.changedProperties === undefined) {
+			if (this.#keys === undefined || data.changedProperties === undefined) {
 				this.onInvalidation();
 			} else {
 				let keyMap: ReadonlyMap<FieldKey, string> | undefined;
@@ -657,7 +657,7 @@ class NodeSubscription {
 					keyMap = schema.storedKeyToPropertyKey;
 				}
 				// TODO:Performance: Ideally this would use Set.prototype.isDisjointFrom when available.
-				for (const flexKey of this.keys) {
+				for (const flexKey of this.#keys) {
 					// TODO:Performance: doing everything at the flex tree layer could avoid this translation
 					const key = keyMap?.get(flexKey) ?? flexKey;
 
@@ -672,11 +672,11 @@ class NodeSubscription {
 		// TODO:Performance: It would be better to defer subscribing to events so that this can subscribe to the correct one instead of both.
 		const shallow = TreeBeta.on(node, "nodeChanged", handler);
 		const deep = TreeBeta.on(node, "treeChanged", () => {
-			if (this.keys === "deep") {
+			if (this.#keys === "deep") {
 				this.onInvalidation();
 			}
 		});
-		this.unsubscribe = () => {
+		this.#unsubscribe = () => {
 			shallow();
 			deep();
 		};
@@ -700,11 +700,11 @@ class NodeSubscription {
 				const subscription = subscriptions.get(flexNode);
 				if (subscription === undefined) {
 					const newSubscription = new NodeSubscription(invalidate, flexNode);
-					newSubscription.keys = "deep";
+					newSubscription.#keys = "deep";
 					subscriptions.set(flexNode, newSubscription);
 				} else {
 					// Already subscribed to this node.
-					subscription.keys = "deep"; // Now subscribed to subtree changes (deep observation).
+					subscription.#keys = "deep"; // Now subscribed to subtree changes (deep observation).
 				}
 			},
 			observeNodeFields(flexNode: FlexTreeNode): void {
@@ -721,8 +721,8 @@ class NodeSubscription {
 					subscriptions.set(flexNode, newSubscription);
 				} else {
 					// Already subscribed to this node.
-					if (subscription.keys instanceof Set) {
-						subscription.keys = undefined; // Now subscribed to all keys.
+					if (subscription.#keys instanceof Set) {
+						subscription.#keys = undefined; // Now subscribed to all keys.
 					}
 				}
 			},
@@ -734,14 +734,14 @@ class NodeSubscription {
 				const subscription = subscriptions.get(flexNode);
 				if (subscription === undefined) {
 					const newSubscription = new NodeSubscription(invalidate, flexNode);
-					newSubscription.keys = new Set([key]);
+					newSubscription.#keys = new Set([key]);
 					subscriptions.set(flexNode, newSubscription);
 				} else {
 					// Already subscribed to this node: if not subscribed to all keys or "deep", subscribe to this one.
-					if (subscription.keys instanceof Set) {
+					if (subscription.#keys instanceof Set) {
 						// TODO:Performance: due to how JavaScript set ordering works,
 						// it might be faster to check `has` and only add if not present in case the same field is viewed many times.
-						subscription.keys.add(key);
+						subscription.#keys.add(key);
 					}
 				}
 			},
@@ -781,7 +781,7 @@ class NodeSubscription {
 				}
 				subscribed = false;
 				for (const subscription of subscriptions.values()) {
-					subscription.unsubscribe();
+					subscription.#unsubscribe();
 				}
 			},
 		};
@@ -906,11 +906,11 @@ export const TreeAlpha: TreeAlpha = {
 		const view = options?.view;
 		// The type of TreeImportOptions prevents these cases.
 		if (options?.keys === KeyEncodingOptions.allStoredKeys) {
-			assert(view !== undefined, "Importing with `allStoredKeys` requires a view.");
+			assert(view !== undefined, 0xe20 /* Importing with `allStoredKeys` requires a view. */);
 		} else {
 			assert(
 				view === undefined,
-				"A view can be used only when importing with `allStoredKeys`.",
+				0xe21 /* A view can be used only when importing with `allStoredKeys`. */,
 			);
 		}
 		const config: TreeEncodingOptions = { ...options };
@@ -927,7 +927,10 @@ export const TreeAlpha: TreeAlpha = {
 		let context: Parameters<typeof createFromCursor>[3];
 		if (view !== undefined) {
 			// Use the stored schema of the view's document.
-			assert(view instanceof SchematizingSimpleTreeView, "Unexpected view implementation");
+			assert(
+				view instanceof SchematizingSimpleTreeView,
+				0xe22 /* Unexpected view implementation */,
+			);
 			if (!view.compatibility.canView) {
 				throw new UsageError(
 					"Cannot import with a view that cannot view its document. See `TreeView.compatibility`.",

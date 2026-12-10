@@ -1,5 +1,19 @@
 # @fluidframework/azure-client
 
+## 3.16.0
+
+### Minor Changes
+
+#### Reduced the size of minified client bundles ([#28881](https://github.com/microsoft/FluidFramework/pull/28881)) [892e3171f93](https://github.com/microsoft/FluidFramework/commit/892e3171f936747d99d8906b54d19aba048ad488)
+
+Client packages now use native JavaScript private members for more of their internal state and methods.
+This lets minifiers shorten those names without renaming public properties.
+The size reduction depends on the application's imports and bundler; no application changes are required.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -92,6 +106,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 Deprecated `CompatibilityMode` exports and overloads have been removed from `@fluidframework/fluid-static`, `@fluidframework/azure-client`, and `@fluidframework/tinylicious-client`.
 
 Use `OldestSupportedClientVersion` SemVer strings instead:
+
 - Pass `oldestSupportedClient` to `createTreeContainerRuntimeFactory`.
 - Pass an `OldestSupportedClientVersion` as the `oldestSupportedClient` argument to `AzureClient.createContainer`, `AzureClient.getContainer`, `AzureClient.viewContainerVersion`, `TinyliciousClient.createContainer`, and `TinyliciousClient.getContainer`.
 - Legacy mode `"1"` has no Client 3.0 equivalent. Upgrade every collaborating 1.x deployment before adopting Client 3.0.
@@ -105,6 +120,7 @@ See [Remove `CompatibilityMode`](https://github.com/microsoft/FluidFramework/iss
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -187,6 +203,7 @@ FluidFramework Client SDK is now built using TypeScript 6. Consumers should buil
 #### Rename minVersionForCollab to oldestSupportedClient ([#27806](https://github.com/microsoft/FluidFramework/pull/27806)) [86b912170c](https://github.com/microsoft/FluidFramework/commit/86b912170c0e12ebeb481c5201f923c72bf94498)
 
 The cross-client compatibility parameter has new names:
+
 - The
   [`MinimumVersionForCollab`](https://fluidframework.com/docs/api/runtime-definitions/minimumversionforcollab-typealias)
   type is now
@@ -494,6 +511,7 @@ To support migration from 1.x to 2.0, a compatibility mode parameter has been ad
 ### Minor Changes
 
 #### Rename `AzureMember.userName` to `AzureMember.name` and `IMember.userId` to `IMember.id` [96872186d0](https://github.com/microsoft/FluidFramework/commit/96872186d0d0f245c1fece7d19b3743e501679b6)
+
 1. Renamed `AzureMember.userName` to `AzureMember.name` to establish uniform naming across odsp-client and azure-client.
 2. Renamed `IMember.userId` to `IMember.id` to align with the properties received from AFR.
 
@@ -512,6 +530,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -534,6 +553,7 @@ Dependency updates only.
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -569,6 +589,7 @@ changelog.](https://github.com/microsoft/FluidFramework/blob/main/common/lib/pro
 Several FluidStatic classes were unnecessarily exposed and were deprecated in an earlier release. They have been replaced with creation functions. This helps us
 keep implementations decoupled from usage which is easier to maintain and extend. It has very minimal impact on the
 public surface area of downstream packages. The removed classes are as follows:
+
 - `AzureAudience` (use `IAzureAudience` instead)
 - `TinyliciousAudience` (use `ITinyliciousAudience` instead)
 - `DOProviderContainerRuntimeFactory`
@@ -584,6 +605,7 @@ public surface area of downstream packages. The removed classes are as follows:
 Several FluidStatic classes were unnecessarily exposed. They have been replaced with creation functions. This helps us
 keep implementations decoupled from usage which is easier to maintain and extend. It has very minimal impact on the
 public surface area of downstream packages. The deprecated classes are as follows:
+
 - `AzureAudience` (use `IAzureAudience` instead)
 - `TinyliciousAudience` (use `ITinyliciousAudience` instead)
 - `DOProviderContainerRuntimeFactory`
@@ -609,6 +631,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -619,6 +642,7 @@ This included the following changes from the protocol-definitions release:
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1

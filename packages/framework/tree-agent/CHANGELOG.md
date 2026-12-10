@@ -1,5 +1,13 @@
 # @fluidframework/tree-agent
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -63,6 +71,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -143,6 +152,7 @@ Dependency updates only.
 #### Upgrade LangChain dependencies to v1 ([#27259](https://github.com/microsoft/FluidFramework/pull/27259)) [eeebc233c69](https://github.com/microsoft/FluidFramework/commit/eeebc233c692e875fcbf2539fffdcc4f1d28af8b)
 
 `@fluidframework/tree-agent-langchain` (and the LangChain dev-dependencies on `@fluidframework/tree-agent`) now target the LangChain v1 line:
+
 - `@langchain/core`: `^0.3.80` → `^1.1.44`
 - `@langchain/anthropic`: `^0.3.24` → `^1.3.28`
 - `@langchain/google-genai`: `^0.2.16` → `^2.1.30`
@@ -199,6 +209,7 @@ defining method and property types. This new system is available in the `/alpha`
 API for type definitions.
 
 ##### Key features
+
 - **Familiar API**: Use `tf.string()`, `tf.object()`, etc. - similar to Zod's syntax (where `tf` is aliased from
   `typeFactory`)
 - **Same API surface**: The existing `expose`, `exposeProperty`, and `buildFunc` methods work with both Zod and Type
@@ -238,6 +249,7 @@ class TodoList extends sf.object("TodoList", {
 ##### Available types
 
 All common types are supported:
+
 - **Primitives**: `tf.string()`, `tf.number()`, `tf.boolean()`, `tf.void()`, `tf.undefined()`, `tf.null()`,
   `tf.unknown()`
 - **Collections**: `tf.array(elementType)`, `tf.object({ shape })`, `tf.map(keyType, valueType)`,
@@ -310,6 +322,7 @@ Dependency updates only.
 #### A minimal set of branching APIs has been promoted to beta. ([#25744](https://github.com/microsoft/FluidFramework/pull/25744)) [32cc2c75d8](https://github.com/microsoft/FluidFramework/commit/32cc2c75d82c35403caa91e67e81f71baee5d092)
 
 The following APIs have been promoted to beta in `@fluidframework/tree`:
+
 - `TreeBranch.fork()`
 - `TreeBranch.merge()`
 - `TreeBranch.rebaseOnto()`

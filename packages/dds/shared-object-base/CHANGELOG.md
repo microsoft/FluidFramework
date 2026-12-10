@@ -1,5 +1,13 @@
 # @fluidframework/shared-object-base
 
+## 3.16.0
+
+Dependency updates only.
+
+## 3.15.0
+
+Dependency updates only.
+
 ## 3.14.0
 
 Dependency updates only.
@@ -80,6 +88,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -120,6 +129,7 @@ Dependency updates only.
 This introduces an experimental (`@alpha`), service-agnostic API for working with Fluid containers whose root is an arbitrary data store, along with an in-memory implementation for testing.
 
 The new surface is made up of:
+
 - `ServiceClient` (`@fluidframework/driver-definitions`): the entry point for creating and loading containers. Along with it come the supporting container types (`FluidContainer`, `FluidContainerWithService`, `FluidContainerAttached`), the data store model (`DataStoreKind`, `DataStoreKey`, `DataStoreRegistry`, `DataStoreCreator`), and the generic registry primitives (`Registry`, `RegistryKey`, `lookupInRegistry`, `createBasicRegistryKey`).
 - `defineDataStore` and `sharedObjectRegistryFromIterable` (`@fluidframework/shared-object-base`): build a `DataStoreKind` from a root shared object and a registry of shared object kinds.
 - `defineTreeDataStore` and `instantiateTreeFirstTime` (`@fluidframework/tree`): a SharedTree-specific convenience wrapper that produces a `DataStoreKind` backed by a `TreeView`.
@@ -176,6 +186,7 @@ assert.equal(container2.data.root, 2);
 ```
 
 Note that this example does a couple of things which are difficult to do with the other API surfaces:
+
 1. It creates a container, then loads a second copy of it, allowing for collaboration. There is currently no non-legacy API surface which allows this without spawning a server process. This is also cleaner than the exacting legacy API options, and can replace the test specific APIs for this as well.
 2. It creates a container which has a SharedTree at the root, and nothing else. This avoids depending on legacy DDS implementations, which is great for long-term document support and bundle size. This is currently impossible using `fluid-static`, which forces a special root data store. It is also impossible if using `aqueduct`, which forces a root directory in every data store. It can be done using the low level legacy APIs directly, but this new API for it is much simpler.
 3. There is a common interface all services implement (`ServiceClient`), making the container creation part of the code work for any service implementation.
@@ -226,6 +237,7 @@ This change is a follow-up for [pull request 25130](https://github.com/microsoft
 which was released as part of [2.61.0](https://github.com/microsoft/FluidFramework/releases/tag/client_v2.61.0).
 
 The `minVersionForCollab` property has been made non-optional in the following `@beta` `@legacy` interfaces in the Runtime layer:
+
 - `IFluidParentContext.minVersionForCollab` in `@fluidframework/runtime-definitions`.
 - `IFluidDataStoreContext.minVersionForCollab` in `@fluidframework/runtime-definitions`.
 - `IFluidDataStoreContextDetached.minVersionForCollab` in `@fluidframework/runtime-definitions`.
@@ -233,6 +245,7 @@ The `minVersionForCollab` property has been made non-optional in the following `
 Consumers of Fluid aren't expected to implement these interfaces directly, so no impact is expected.
 
 Additionally the following properties now always return a value, rather than possibly returning `undefined`:
+
 - `FluidDataStoreRuntime.minVersionForCollab` in `@fluidframework/datastore`.
   Note that API Extractor shows this as a breaking change since FluidDataStoreRuntime is beta + legacy and non-sealed.
   However, FluidDataStoreRuntime is not intended to be extended directly outside of a known legacy use-case.
@@ -434,6 +447,7 @@ We further encourage consumers of any of these APIs to add runtime checks
 to validate that the returned object actually matches the expected type.
 
 The list of affected APIs is as follows:
+
 - `IFluidSerializer.encode(...)` now takes `value: unknown` instead of `value: any` and returns `unknown` instead of `any`.
 - `IFluidSerializer.decode(...)` now takes `input: unknown` instead of `input: any` and returns `unknown` instead of `any`.
 - `IFluidSerializer.stringify(...)` now takes `value: unknown` instead of `value: any`.
@@ -448,6 +462,7 @@ The list of affected APIs is as follows:
 - `parseHandles(...)` now returns `unknown` instead of `any`.
 
 Additionally, the following APIs were never designed to return a value and have thus been updated to return `void` instead of `any`:
+
 - `SharedObjectCore.processCore(...)`.
 - `SharedObjectCore.onDisconnect(...)`
 
@@ -523,6 +538,7 @@ This allows several types referenced by `ISharedObjectKind` to be made `@alpha` 
 
 Access to these now less public types should not be required for users of the `@public` "declarative API" exposed in the `fluid-framework` package, but can still be accessed for those who need them under the `/legacy` import paths.
 The full list of such types is:
+
 - `SharedTree` as exported from `@fluidframwork/tree`: It is still exported as `@public` from `fluid-framework` as `SharedObjectKind`.
 - `ISharedObjectKind`: See new `SharedObjectKind` type for use in `@public` APIs.
   `ISharedObject`
@@ -540,6 +556,7 @@ The full list of such types is:
 - `IProvideFluidHandleContext`
 
 Removed APIs:
+
 - `DataObjectClass`: Usages replaced with `SharedObjectKind`.
 - `LoadableObjectClass`: Replaced with `SharedObjectKind`.
 - `LoadableObjectClassRecord`: Replaced with `Record<string, SharedObjectKind>`.
@@ -552,6 +569,7 @@ Update package implementations to use TypeScript 5.4.5.
 #### fluid-framework: Remove several types from `@public` scope ([#21142](https://github.com/microsoft/FluidFramework/pull/21142)) [983e9f09f7](https://github.com/microsoft/FluidFramework/commit/983e9f09f7b10fef9ffa1e9af86166f0ccda7e14)
 
 The following types have been moved from `@public` to `@alpha`:
+
 - `IFluidSerializer`
 - `ISharedObjectEvents`
 - `IChannelServices`
@@ -585,6 +603,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -621,6 +640,7 @@ They is no longer publicly exported: any users should fine their own solution or
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -678,6 +698,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -688,6 +709,7 @@ This included the following changes from the protocol-definitions release:
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1
@@ -733,6 +755,7 @@ Dependency updates only.
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent
