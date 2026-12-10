@@ -48,6 +48,16 @@ docker-compose restart gitrest
 
 `docker run -t gitrest npm test`
 
+## Git directory discovery
+
+`git:enableGitDirectoryDiscoveryReuse` defaults to `false`.
+When enabled for ephemeral or durable storage, each repository manager's Git filesystem view reuses an exact repository-root `stat` only after storage confirms that it is a directory.
+The original storage-facing filesystem is unchanged.
+File results, failed stats, other paths, and stats with options are not cached.
+Root mutations through the view invalidate the result.
+Another request can still delete the root while a manager holds a directory result; this option does not replace ownership validation, storage proof, or deletion checks.
+The locked Git engine predates these discovery probes; the option targets engines that perform them without changing the engine dependency.
+
 ## Example REST API usage
 
 Create the repo
