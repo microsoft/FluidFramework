@@ -335,6 +335,7 @@ export class SharedTreeKernel
 			forest,
 			fieldBatchCodec,
 			removedRoots,
+			allowGroupedDetaches: false,
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
 			getFinalizedCommit: () => this.getTrunkHead(),
