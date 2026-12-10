@@ -134,12 +134,12 @@ const numberSchema: TreeStoredSchema = toStoredSchema(
 	SchemaFactory.optional(SchemaFactory.number),
 	StagedSchemaUpgradePolicy.restrictive,
 );
-const requiredNumberSchema = toStoredSchema(
-	SchemaFactory.number,
-	StagedSchemaUpgradePolicy.restrictive,
-);
 const numberOrStringSchema: TreeStoredSchema = toStoredSchema(
 	SchemaFactory.optional([SchemaFactory.number, SchemaFactory.string]),
+	StagedSchemaUpgradePolicy.restrictive,
+);
+const numberOrNullSchema: TreeStoredSchema = toStoredSchema(
+	SchemaFactory.optional([SchemaFactory.number, SchemaFactory.null]),
 	StagedSchemaUpgradePolicy.restrictive,
 );
 const innerSchemaChange = new CompareAndSwapSchemaChangeset(emptySchema, emptySchema);
@@ -596,613 +596,647 @@ describe("SharedTreeChangeFamily", () => {
 		 * Each case describes its "true compatibility": whether the change could _possibly_ be applied successfully after rebasing over one or more changes.
 		 */
 		const cases = {
-			/**
-			 * A data edit rebases over a schema edit.
-			 * The resulting schema allows every state permitted by the data edit's authoring schema.
-			 */
-			dataOverCompatibleSchema: "dataOverCompatibleSchema",
-			/**
-			 * A data edit rebases over a schema edit.
-			 * The resulting schema excludes the value being written, which the data edit's authoring schema allowed.
-			 */
-			dataOverIncompatibleSchema: "dataOverIncompatibleSchema",
-			/**
-			 * A schema change rebases over a data edit.
-			 * Its proposed schema allows every state permitted by the data edit's authoring schema.
-			 */
-			schemaOverCompatibleData: "schemaOverCompatibleData",
-			/**
-			 * A schema change rebases over a data edit.
-			 * Its proposed schema excludes the value written by the data edit.
-			 */
-			schemaOverIncompatibleData: "schemaOverIncompatibleData",
-			// A second data edit cannot change the schema that made the first data edit incompatible with the proposal.
-			// Only a schema change can resolve that conflict.
-			// dataConflictedSchemaOverCompatibleData: "dataConflictedSchemaOverCompatibleData",
-			/**
-			 * A schema change conflicts when it rebases over a data edit.
-			 * The next data edit replaces the first value with another value the proposed schema excludes.
-			 */
-			dataConflictedSchemaOverIncompatibleData: "dataConflictedSchemaOverIncompatibleData",
-			/**
-			 * A schema change rebases over another schema change.
-			 * The proposed schema is compatible with the schema produced by the base change.
-			 */
-			schemaOverCompatibleSchema: "schemaOverCompatibleSchema",
-			/**
-			 * A schema change rebases over another schema change, but their proposals are divergent.
-			 * Neither proposed schema allows every state permitted by the other.
-			 */
-			schemaOverIncompatibleSchema: "schemaOverIncompatibleSchema",
-			/**
-			 * A schema change conflicts when it rebases over the first schema change.
-			 * It then rebases over a second schema change whose resulting schema is compatible with the proposal.
-			 */
-			schemaConflictedSchemaOverCompatibleSchema: "schemaConflictedSchemaOverCompatibleSchema",
-			/**
-			 * A schema change conflicts when it rebases over the first schema change.
-			 * The second schema change also produces a schema incompatible with the proposal.
-			 */
-			schemaConflictedSchemaOverIncompatibleSchema:
-				"schemaConflictedSchemaOverIncompatibleSchema",
-			/**
-			 * A schema change conflicts when it rebases over a data edit.
-			 * It then rebases over a compatible schema change that can resolve the data conflict.
-			 */
-			dataConflictedSchemaOverCompatibleSchemaResolvingDataConflict:
-				"dataConflictedSchemaOverCompatibleSchemaResolvingDataConflict",
-			/**
-			 * A schema change conflicts when it rebases over a data edit.
-			 * The next schema change is compatible with the proposal but still permits data the proposal excludes.
-			 */
-			dataConflictedSchemaOverCompatibleSchemaNotResolvingDataConflict:
-				"dataConflictedSchemaOverCompatibleSchemaNotResolvingDataConflict",
-			/**
-			 * A schema change conflicts when it rebases over a data edit.
-			 * The next schema change is incompatible with the proposal and still permits data the proposal excludes.
-			 */
-			dataConflictedSchemaOverIncompatibleSchemaNotResolvingDataConflict:
-				"dataConflictedSchemaOverIncompatibleSchemaNotResolvingDataConflict",
-			/**
-			 * A schema change conflicts when it rebases over a data edit.
-			 * The next schema change can resolve the data conflict, but the schema change itself is incompatible.
-			 */
-			dataConflictedSchemaOverIncompatibleSchemaResolvingDataConflict:
-				"dataConflictedSchemaOverIncompatibleSchemaResolvingDataConflict",
-			/**
-			 * A conflicted data edit rebases over a schema change.
-			 * The resulting schema again allows every state permitted by the data edit's authoring schema.
-			 */
-			schemaConflictedDataOverCompatibleSchema: "schemaConflictedDataOverCompatibleSchema",
-			/**
-			 * A data edit conflicts when it rebases over the first schema change.
-			 * It then rebases over a second schema change that still excludes the value being written.
-			 */
-			schemaConflictedDataOverIncompatibleSchema: "schemaConflictedDataOverIncompatibleSchema",
+			dataOverSchema: {
+				/**
+				 * A data edit rebases over a schema edit.
+				 * The resulting schema allows every state permitted by the data edit's authoring schema.
+				 */
+				compatible: "compatible",
+				/**
+				 * A data edit rebases over a schema edit.
+				 * The resulting schema excludes the value being written, which the data edit's authoring schema allowed.
+				 */
+				incompatible: "incompatible",
+				/**
+				 * A conflicted data edit rebases over a schema change.
+				 * The resulting schema again allows every state permitted by the data edit's authoring schema.
+				 */
+				schemaConflictedThenCompatible: "schemaConflictedThenCompatible",
+				/**
+				 * A data edit conflicts when it rebases over the first schema change.
+				 * It then rebases over a second schema change that still excludes the value being written.
+				 */
+				schemaConflictedThenIncompatible: "schemaConflictedThenIncompatible",
+			},
+			schemaOverData: {
+				/**
+				 * A schema change rebases over a data edit.
+				 * Its proposed schema allows every state permitted by the data edit's authoring schema.
+				 */
+				compatible: "compatible",
+				/**
+				 * A schema change rebases over a data edit.
+				 * Its proposed schema excludes the value written by the data edit.
+				 */
+				incompatible: "incompatible",
+				// A second data edit cannot change the schema that made the first data edit incompatible with the proposal.
+				// Only a schema change can resolve that conflict.
+				// dataConflictedThenCompatible: "dataConflictedThenCompatible",
+				/**
+				 * A schema change conflicts when it rebases over a data edit.
+				 * The next data edit replaces the first value with another value the proposed schema excludes.
+				 */
+				dataConflictedThenIncompatible: "dataConflictedThenIncompatible",
+			},
+			schemaOverSchema: {
+				/**
+				 * A schema change rebases over another schema change.
+				 * The proposed schema is compatible with the schema produced by the base change.
+				 */
+				compatible: "compatible",
+				/**
+				 * A schema change rebases over another schema change, but their proposals are divergent.
+				 * Neither proposed schema allows every state permitted by the other.
+				 */
+				incompatible: "incompatible",
+				/**
+				 * A schema change conflicts when it rebases over the first schema change.
+				 * It then rebases over a second schema change whose resulting schema is compatible with the proposal.
+				 */
+				schemaConflictedThenCompatible: "schemaConflictedThenCompatible",
+				/**
+				 * A schema change conflicts when it rebases over the first schema change.
+				 * The second schema change also produces a schema incompatible with the proposal.
+				 */
+				schemaConflictedThenIncompatible: "schemaConflictedThenIncompatible",
+				/**
+				 * A schema change conflicts when it rebases over a data edit.
+				 * It then rebases over a compatible schema change that can resolve the data conflict.
+				 */
+				dataConflictedThenCompatibleCanResolve: "dataConflictedThenCompatibleCanResolve",
+				/**
+				 * A schema change conflicts when it rebases over a data edit.
+				 * The next schema change is compatible with the proposal but still permits data the proposal excludes.
+				 */
+				dataConflictedThenCompatibleCannotResolve: "dataConflictedThenCompatibleCannotResolve",
+				/**
+				 * A schema change conflicts when it rebases over a data edit.
+				 * The next schema change is incompatible with the proposal and still permits data the proposal excludes.
+				 */
+				dataConflictedThenIncompatibleCannotResolve:
+					"dataConflictedThenIncompatibleCannotResolve",
+				/**
+				 * A schema change conflicts when it rebases over a data edit.
+				 * The next schema change can resolve the data conflict, but the schema change itself is incompatible.
+				 */
+				dataConflictedThenIncompatibleCanResolve: "dataConflictedThenIncompatibleCanResolve",
+			},
 		} as const;
-		cases satisfies { [K in keyof typeof cases]: K };
+		type Cases = typeof cases;
+		cases satisfies { [Group in keyof Cases]: { [Name in keyof Cases[Group]]: Name } };
 
 		/**
 		 * The outcome expected for each of the {@link cases} under one rebase policy.
 		 * Different policies may produce different outcomes for the same case.
 		 * These outcomes show how closely the policy preserves compatible changes (its "fidelity").
 		 */
-		type ExpectedOutcomes = { readonly [K in keyof typeof cases]: ExpectedOutcome };
+		type ExpectedOutcomes = {
+			readonly [Group in keyof Cases]: {
+				readonly [Name in keyof Cases[Group]]: ExpectedOutcome;
+			};
+		};
 
 		const { ImplicitViolation, Satisfied } = ConstraintStatus;
 
 		describe("current policy", () => {
 			testRebases({
-				dataOverCompatibleSchema: outcome([], numberOrStringSchema, ImplicitViolation),
-				dataOverIncompatibleSchema: outcome([], nullSchema, ImplicitViolation),
-				schemaOverCompatibleData: outcome([42], numberSchema, ImplicitViolation),
-				schemaOverIncompatibleData: outcome([42], numberSchema, ImplicitViolation),
-				dataConflictedSchemaOverIncompatibleData: outcome(
-					[43],
-					numberSchema,
-					ImplicitViolation,
-				),
-				schemaOverCompatibleSchema: outcome([], numberSchema, ImplicitViolation),
-				schemaOverIncompatibleSchema: outcome([], nullSchema, ImplicitViolation),
-				schemaConflictedSchemaOverCompatibleSchema: outcome(
-					[],
-					numberSchema,
-					ImplicitViolation,
-				),
-				schemaConflictedSchemaOverIncompatibleSchema: outcome(
-					[],
-					numberOrStringSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverCompatibleSchemaResolvingDataConflict: outcome(
-					[42],
-					numberSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverCompatibleSchemaNotResolvingDataConflict: outcome(
-					[42],
-					numberSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverIncompatibleSchemaNotResolvingDataConflict: outcome(
-					[42],
-					requiredNumberSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverIncompatibleSchemaResolvingDataConflict: outcome(
-					[42],
-					requiredNumberSchema,
-					ImplicitViolation,
-				),
-				schemaConflictedDataOverCompatibleSchema: outcome(
-					[],
-					numberOrStringSchema,
-					ImplicitViolation,
-				),
-				schemaConflictedDataOverIncompatibleSchema: outcome([], nullSchema, ImplicitViolation),
+				dataOverSchema: {
+					compatible: outcome([], numberOrStringSchema, ImplicitViolation),
+					incompatible: outcome([], nullSchema, ImplicitViolation),
+					schemaConflictedThenCompatible: outcome([], numberOrStringSchema, ImplicitViolation),
+					schemaConflictedThenIncompatible: outcome([], nullSchema, ImplicitViolation),
+				},
+				schemaOverData: {
+					compatible: outcome([42], numberSchema, ImplicitViolation),
+					incompatible: outcome([42], numberSchema, ImplicitViolation),
+					dataConflictedThenIncompatible: outcome([43], numberSchema, ImplicitViolation),
+				},
+				schemaOverSchema: {
+					compatible: outcome([], numberSchema, ImplicitViolation),
+					incompatible: outcome([], nullSchema, ImplicitViolation),
+					schemaConflictedThenCompatible: outcome([], numberSchema, ImplicitViolation),
+					schemaConflictedThenIncompatible: outcome(
+						[],
+						numberOrStringSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenCompatibleCanResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenCompatibleCannotResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenIncompatibleCannotResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenIncompatibleCanResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+				},
 			});
 		});
 
 		// This (currently not implemented) policy describes the future behavior we want when schema and data changes properly rebase over each other.
 		describe.skip("future policy", () => {
 			testRebases({
-				dataOverCompatibleSchema: outcome([42], numberOrStringSchema, Satisfied),
-				dataOverIncompatibleSchema: outcome([], nullSchema, ImplicitViolation),
-				schemaOverCompatibleData: outcome([42], numberOrStringSchema, Satisfied),
-				schemaOverIncompatibleData: outcome([42], numberSchema, ImplicitViolation),
-				dataConflictedSchemaOverIncompatibleData: outcome(
-					[43],
-					numberSchema,
-					ImplicitViolation,
-				),
-				schemaOverCompatibleSchema: outcome([], numberOrStringSchema, Satisfied),
-				schemaOverIncompatibleSchema: outcome([], nullSchema, ImplicitViolation),
-				schemaConflictedSchemaOverCompatibleSchema: outcome(
-					[],
-					numberOrStringSchema,
-					Satisfied,
-				),
-				schemaConflictedSchemaOverIncompatibleSchema: outcome(
-					[],
-					numberOrStringSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverCompatibleSchemaResolvingDataConflict: outcome(
-					[42],
-					numberSchema,
-					Satisfied,
-				),
-				dataConflictedSchemaOverCompatibleSchemaNotResolvingDataConflict: outcome(
-					[42],
-					numberSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverIncompatibleSchemaNotResolvingDataConflict: outcome(
-					[42],
-					requiredNumberSchema,
-					ImplicitViolation,
-				),
-				dataConflictedSchemaOverIncompatibleSchemaResolvingDataConflict: outcome(
-					[42],
-					requiredNumberSchema,
-					ImplicitViolation,
-				),
-				schemaConflictedDataOverCompatibleSchema: outcome(
-					[42],
-					numberOrStringSchema,
-					Satisfied,
-				),
-				schemaConflictedDataOverIncompatibleSchema: outcome([], nullSchema, ImplicitViolation),
+				dataOverSchema: {
+					compatible: outcome([42], numberOrStringSchema, Satisfied),
+					incompatible: outcome([], nullSchema, ImplicitViolation),
+					schemaConflictedThenCompatible: outcome([42], numberOrStringSchema, Satisfied),
+					schemaConflictedThenIncompatible: outcome([], nullSchema, ImplicitViolation),
+				},
+				schemaOverData: {
+					compatible: outcome([42], numberOrStringSchema, Satisfied),
+					incompatible: outcome([42], numberSchema, ImplicitViolation),
+					dataConflictedThenIncompatible: outcome([43], numberSchema, ImplicitViolation),
+				},
+				schemaOverSchema: {
+					compatible: outcome([], numberOrStringSchema, Satisfied),
+					incompatible: outcome([], nullSchema, ImplicitViolation),
+					schemaConflictedThenCompatible: outcome([], numberOrStringSchema, Satisfied),
+					schemaConflictedThenIncompatible: outcome(
+						[],
+						numberOrStringSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenCompatibleCanResolve: outcome([42], numberSchema, Satisfied),
+					dataConflictedThenCompatibleCannotResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenIncompatibleCannotResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+					dataConflictedThenIncompatibleCanResolve: outcome(
+						[42],
+						numberSchema,
+						ImplicitViolation,
+					),
+				},
 			});
 		});
 
 		function testRebases(expectations: ExpectedOutcomes): void {
-			it(cases.dataOverCompatibleSchema, () => {
-				// Rebase `undefined -> 42` over `[number] -> [number | string]`
-				// The new value 42 is valid in both the original and the widened schema.
-				const setRootChange = makeSetRootChange(42);
-				const allowNumberOrString = tag(
-					makeWideningChange(numberSchema, numberOrStringSchema),
-				);
-				const rebased = sharedTreeFamily.rebaser.rebase(
-					setRootChange,
-					allowNumberOrString,
-					revisionMetadataSourceFromInfo([]),
-				);
+			describe("dataOverSchema", () => {
+				it(cases.dataOverSchema.compatible, () => {
+					// Rebase `undefined -> 42` over `[number] -> [number | string]`
+					// The new value 42 is valid in both the original and the widened schema.
+					const setRootChange = makeSetRootChange(42);
+					const allowNumberOrString = tag(
+						makeWideningChange(numberSchema, numberOrStringSchema),
+					);
+					const rebased = sharedTreeFamily.rebaser.rebase(
+						setRootChange,
+						allowNumberOrString,
+						revisionMetadataSourceFromInfo([]),
+					);
 
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, allowNumberOrString);
-				expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
-				apply(checkout, tag(rebased, setRootChange.revision));
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, allowNumberOrString);
+					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+					apply(checkout, tag(rebased, setRootChange.revision));
 
-				expectOutcome(checkout, rebased, expectations.dataOverCompatibleSchema);
-			});
-
-			it(cases.dataOverIncompatibleSchema, () => {
-				// Rebase `undefined -> 42` over `[number] -> [null]`
-				// The new value 42 is valid in the original schema but not the new schema.
-				const setRootChange = makeSetRootChange(42);
-				const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
-				const rebased = sharedTreeFamily.rebaser.rebase(
-					setRootChange,
-					nullSchemaChange,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, nullSchemaChange);
-				expectSchemaEqual(checkout.storedSchema, nullSchema);
-				apply(checkout, tag(rebased, setRootChange.revision));
-
-				expectOutcome(checkout, rebased, expectations.dataOverIncompatibleSchema);
-			});
-
-			it(cases.schemaOverCompatibleData, () => {
-				// Rebase `[number] -> [number | string]` over `undefined -> 42`.
-				const setRootChange = makeSetRootChange(42);
-				const allowNumberOrString = tag(
-					makeWideningChange(numberSchema, numberOrStringSchema),
-				);
-				const rebased = sharedTreeFamily.rebaser.rebase(
-					allowNumberOrString,
-					setRootChange,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, setRootChange);
-				expectJsonTree(checkout, [42]);
-				apply(checkout, tag(rebased, allowNumberOrString.revision));
-
-				expectOutcome(checkout, rebased, expectations.schemaOverCompatibleData);
-			});
-
-			it(cases.schemaOverIncompatibleData, () => {
-				// Rebase `[number] -> [null]` over `undefined -> 42`.
-				const setRootChange = makeSetRootChange(42);
-				const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
-				const rebased = sharedTreeFamily.rebaser.rebase(
-					nullSchemaChange,
-					setRootChange,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, setRootChange);
-				expectJsonTree(checkout, [42]);
-				apply(checkout, tag(rebased, nullSchemaChange.revision));
-
-				expectOutcome(checkout, rebased, expectations.schemaOverIncompatibleData);
-			});
-
-			it(cases.dataConflictedSchemaOverIncompatibleData, () => {
-				// Rebase `[number] -> [null]` over `undefined -> 42 -> 43`.
-				const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
-				const set42 = makeSetRootChange(42);
-				const replaceWith43 = makeSetRootChange(43, false);
-
-				const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-					nullSchemaChange,
-					set42,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-				const rebasedOver43 = sharedTreeFamily.rebaser.rebase(
-					tag(rebasedOver42, nullSchemaChange.revision),
-					replaceWith43,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, set42);
-				expectJsonTree(checkout, [42]);
-				apply(checkout, replaceWith43);
-				expectJsonTree(checkout, [43]);
-				apply(checkout, tag(rebasedOver43, nullSchemaChange.revision));
-
-				expectOutcome(
-					checkout,
-					rebasedOver43,
-					expectations.dataConflictedSchemaOverIncompatibleData,
-				);
-			});
-
-			it(cases.schemaOverCompatibleSchema, () => {
-				// Rebase `[] -> [number | string]` over `[] -> [number]`.
-				const allowNumbersAndStrings = makeAnonChange(
-					makeWideningChange(emptySchema, numberOrStringSchema),
-				);
-				const allowNumbers = tag(makeWideningChange(emptySchema, numberSchema));
-				const rebased = sharedTreeFamily.rebaser.rebase(
-					allowNumbersAndStrings,
-					allowNumbers,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({ schema: emptySchema, initialTree: undefined });
-				apply(checkout, allowNumbers);
-				expectSchemaEqual(checkout.storedSchema, numberSchema);
-				apply(checkout, tag(rebased));
-
-				expectOutcome(checkout, rebased, expectations.schemaOverCompatibleSchema);
-			});
-
-			it(cases.schemaOverIncompatibleSchema, () => {
-				// Rebase `[] -> [number | string]` over `[] -> [null]`.
-				const allowNumbersAndStrings = makeAnonChange(
-					makeWideningChange(emptySchema, numberOrStringSchema),
-				);
-				const allowNull = tag(makeWideningChange(emptySchema, nullSchema));
-				const rebased = sharedTreeFamily.rebaser.rebase(
-					allowNumbersAndStrings,
-					allowNull,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({ schema: emptySchema, initialTree: undefined });
-				apply(checkout, allowNull);
-				expectSchemaEqual(checkout.storedSchema, nullSchema);
-				apply(checkout, tag(rebased));
-
-				expectOutcome(checkout, rebased, expectations.schemaOverIncompatibleSchema);
-			});
-
-			it(cases.schemaConflictedSchemaOverCompatibleSchema, () => {
-				// Rebase `[] -> [number | string]` over `[] -> [null] -> [number]`.
-				// The proposed schema conflicts with [null] but is strictly wider than [number].
-				const rebasingChange = makeAnonChange(
-					makeWideningChange(emptySchema, numberOrStringSchema),
-				);
-
-				const addNullSchema = tag(makeWideningChange(emptySchema, nullSchema));
-
-				const replaceNullWithNumber = tag(makeCompareAndSwapChange(nullSchema, numberSchema));
-
-				const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
-					rebasingChange,
-					addNullSchema,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(getConstraintStatus(rebasedOverNull), ConstraintStatus.ImplicitViolation);
-
-				const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
-					makeAnonChange(rebasedOverNull),
-					replaceNullWithNumber,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				// Check that a checkout's stored schema evolves as expected as we apply the changes
-				const checkout = checkoutWithContent({ schema: emptySchema, initialTree: undefined });
-				apply(checkout, addNullSchema);
-				expectSchemaEqual(checkout.storedSchema, nullSchema);
-				apply(checkout, replaceNullWithNumber);
-				expectSchemaEqual(checkout.storedSchema, numberSchema);
-				apply(checkout, tag(rebasedOverNumber));
-
-				expectOutcome(
-					checkout,
-					rebasedOverNumber,
-					expectations.schemaConflictedSchemaOverCompatibleSchema,
-				);
-			});
-
-			it(cases.schemaConflictedSchemaOverIncompatibleSchema, () => {
-				// Rebase `[] -> [null]` over `[] -> [number] -> [number | string]`.
-				const allowNull = makeAnonChange(makeWideningChange(emptySchema, nullSchema));
-				const allowNumbers = tag(makeWideningChange(emptySchema, numberSchema));
-				const allowNumberOrString = tag(
-					makeWideningChange(numberSchema, numberOrStringSchema),
-				);
-
-				const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
-					allowNull,
-					allowNumbers,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(
-					getConstraintStatus(rebasedOverNumber),
-					ConstraintStatus.ImplicitViolation,
-				);
-				const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
-					makeAnonChange(rebasedOverNumber),
-					allowNumberOrString,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({
-					schema: emptySchema,
-					initialTree: undefined,
+					expectOutcome(checkout, rebased, expectations.dataOverSchema.compatible);
 				});
-				apply(checkout, allowNumbers);
-				expectSchemaEqual(checkout.storedSchema, numberSchema);
-				apply(checkout, allowNumberOrString);
-				expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
-				apply(checkout, tag(rebasedOverNumberOrString));
 
-				expectOutcome(
-					checkout,
-					rebasedOverNumberOrString,
-					expectations.schemaConflictedSchemaOverIncompatibleSchema,
-				);
-			});
+				it(cases.dataOverSchema.incompatible, () => {
+					// Rebase `undefined -> 42` over `[number] -> [null]`
+					// The new value 42 is valid in the original schema but not the new schema.
+					const setRootChange = makeSetRootChange(42);
+					const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
+					const rebased = sharedTreeFamily.rebaser.rebase(
+						setRootChange,
+						nullSchemaChange,
+						revisionMetadataSourceFromInfo([]),
+					);
 
-			it(cases.dataConflictedSchemaOverCompatibleSchemaResolvingDataConflict, () => {
-				// The write of 42 is valid under both schemas, but its authoring schema also permits strings.
-				const narrowToNumber = tag(
-					makeSchemaChange(new NarrowingSchemaChangeset(numberOrStringSchema, numberSchema)),
-				);
-				const set42 = makeSetRootChange(42);
-				const installNumber = tag(
-					makeCompareAndSwapChange(numberOrStringSchema, numberSchema),
-				);
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, nullSchemaChange);
+					expectSchemaEqual(checkout.storedSchema, nullSchema);
+					apply(checkout, tag(rebased, setRootChange.revision));
 
-				const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-					narrowToNumber,
-					set42,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-				const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
-					tag(rebasedOver42, narrowToNumber.revision),
-					installNumber,
-					revisionMetadataSourceFromInfo([]),
-				);
-
-				const checkout = checkoutWithContent({
-					schema: numberOrStringSchema,
-					initialTree: undefined,
+					expectOutcome(checkout, rebased, expectations.dataOverSchema.incompatible);
 				});
-				apply(checkout, set42);
-				expectJsonTree(checkout, [42]);
-				apply(checkout, installNumber);
-				expectSchemaEqual(checkout.storedSchema, numberSchema);
-				apply(checkout, tag(rebasedOverNumber, narrowToNumber.revision));
 
-				expectOutcome(
-					checkout,
-					rebasedOverNumber,
-					expectations.dataConflictedSchemaOverCompatibleSchemaResolvingDataConflict,
-				);
-			});
+				it(cases.dataOverSchema.schemaConflictedThenCompatible, () => {
+					// Rebase `undefined -> 42` over `[number] -> [] -> [number | string]`.
+					const setRootChange = makeSetRootChange(42);
+					const emptySchemaChange = tag(makeCompareAndSwapChange(numberSchema, emptySchema));
+					const allowNumbersAndStrings = tag(
+						makeWideningChange(emptySchema, numberOrStringSchema),
+					);
 
-			it(cases.dataConflictedSchemaOverCompatibleSchemaNotResolvingDataConflict, () => {
-				// The number schema allows both an empty root and 42, but the proposal allows only an empty root.
-				const requireEmptyRoot = tag(
-					makeSchemaChange(new NarrowingSchemaChangeset(numberOrStringSchema, emptySchema)),
-				);
-				const set42 = makeSetRootChange(42);
-				const installNumber = tag(
-					makeCompareAndSwapChange(numberOrStringSchema, numberSchema),
-				);
+					const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
+						setRootChange,
+						emptySchemaChange,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(
+						getConstraintStatus(rebasedOverEmpty),
+						ConstraintStatus.ImplicitViolation,
+					);
+					const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
+						tag(rebasedOverEmpty, setRootChange.revision),
+						allowNumbersAndStrings,
+						revisionMetadataSourceFromInfo([]),
+					);
 
-				const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-					requireEmptyRoot,
-					set42,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-				const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
-					tag(rebasedOver42, requireEmptyRoot.revision),
-					installNumber,
-					revisionMetadataSourceFromInfo([]),
-				);
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, emptySchemaChange);
+					expectSchemaEqual(checkout.storedSchema, emptySchema);
+					apply(checkout, allowNumbersAndStrings);
+					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+					apply(checkout, tag(rebasedOverNumberOrString, setRootChange.revision));
 
-				const checkout = checkoutWithContent({
-					schema: numberOrStringSchema,
-					initialTree: undefined,
+					expectOutcome(
+						checkout,
+						rebasedOverNumberOrString,
+						expectations.dataOverSchema.schemaConflictedThenCompatible,
+					);
 				});
-				apply(checkout, set42);
-				expectJsonTree(checkout, [42]);
-				apply(checkout, installNumber);
-				expectSchemaEqual(checkout.storedSchema, numberSchema);
-				apply(checkout, tag(rebasedOverNumber, requireEmptyRoot.revision));
 
-				expectOutcome(
-					checkout,
-					rebasedOverNumber,
-					expectations.dataConflictedSchemaOverCompatibleSchemaNotResolvingDataConflict,
-				);
+				it(cases.dataOverSchema.schemaConflictedThenIncompatible, () => {
+					// Rebase `undefined -> 42` over `[number] -> [] -> [null]`.
+					// The second change widens the empty schema but still does not allow numbers.
+					const setRootChange = makeSetRootChange(42);
+					const emptySchemaChange = tag(makeCompareAndSwapChange(numberSchema, emptySchema));
+					const allowNull = tag(makeWideningChange(emptySchema, nullSchema));
+
+					const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
+						setRootChange,
+						emptySchemaChange,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(
+						getConstraintStatus(rebasedOverEmpty),
+						ConstraintStatus.ImplicitViolation,
+					);
+					const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
+						tag(rebasedOverEmpty, setRootChange.revision),
+						allowNull,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, emptySchemaChange);
+					expectSchemaEqual(checkout.storedSchema, emptySchema);
+					apply(checkout, allowNull);
+					expectSchemaEqual(checkout.storedSchema, nullSchema);
+					apply(checkout, tag(rebasedOverNull, setRootChange.revision));
+
+					expectOutcome(
+						checkout,
+						rebasedOverNull,
+						expectations.dataOverSchema.schemaConflictedThenIncompatible,
+					);
+				});
 			});
 
-			it(cases.dataConflictedSchemaOverIncompatibleSchemaNotResolvingDataConflict, () => {
-				// The proposal forbids 42, whereas the base schema requires a number.
-				checkDataConflictedProposalOverRequiredNumber(
-					emptySchema,
-					expectations.dataConflictedSchemaOverIncompatibleSchemaNotResolvingDataConflict,
-				);
+			describe("schemaOverData", () => {
+				it(cases.schemaOverData.compatible, () => {
+					// Rebase `[number] -> [number | string]` over `undefined -> 42`.
+					const setRootChange = makeSetRootChange(42);
+					const allowNumberOrString = tag(
+						makeWideningChange(numberSchema, numberOrStringSchema),
+					);
+					const rebased = sharedTreeFamily.rebaser.rebase(
+						allowNumberOrString,
+						setRootChange,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, setRootChange);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, tag(rebased, allowNumberOrString.revision));
+
+					expectOutcome(checkout, rebased, expectations.schemaOverData.compatible);
+				});
+
+				it(cases.schemaOverData.incompatible, () => {
+					// Rebase `[number] -> [null]` over `undefined -> 42`.
+					const setRootChange = makeSetRootChange(42);
+					const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
+					const rebased = sharedTreeFamily.rebaser.rebase(
+						nullSchemaChange,
+						setRootChange,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, setRootChange);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, tag(rebased, nullSchemaChange.revision));
+
+					expectOutcome(checkout, rebased, expectations.schemaOverData.incompatible);
+				});
+
+				it(cases.schemaOverData.dataConflictedThenIncompatible, () => {
+					// Rebase `[number] -> [null]` over `undefined -> 42 -> 43`.
+					const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
+					const set42 = makeSetRootChange(42);
+					const replaceWith43 = makeSetRootChange(43, false);
+
+					const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
+						nullSchemaChange,
+						set42,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
+					const rebasedOver43 = sharedTreeFamily.rebaser.rebase(
+						tag(rebasedOver42, nullSchemaChange.revision),
+						replaceWith43,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: numberSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, set42);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, replaceWith43);
+					expectJsonTree(checkout, [43]);
+					apply(checkout, tag(rebasedOver43, nullSchemaChange.revision));
+
+					expectOutcome(
+						checkout,
+						rebasedOver43,
+						expectations.schemaOverData.dataConflictedThenIncompatible,
+					);
+				});
 			});
 
-			it(cases.dataConflictedSchemaOverIncompatibleSchemaResolvingDataConflict, () => {
-				// Every required number is allowed by the optional-number proposal, so only the schema conflict remains under the future policy.
-				checkDataConflictedProposalOverRequiredNumber(
-					numberSchema,
-					expectations.dataConflictedSchemaOverIncompatibleSchemaResolvingDataConflict,
-				);
-			});
+			describe("schemaOverSchema", () => {
+				it(cases.schemaOverSchema.compatible, () => {
+					// Rebase `[] -> [number | string]` over `[] -> [number]`.
+					const allowNumbersAndStrings = makeAnonChange(
+						makeWideningChange(emptySchema, numberOrStringSchema),
+					);
+					const allowNumbers = tag(makeWideningChange(emptySchema, numberSchema));
+					const rebased = sharedTreeFamily.rebaser.rebase(
+						allowNumbersAndStrings,
+						allowNumbers,
+						revisionMetadataSourceFromInfo([]),
+					);
 
-			it(cases.schemaConflictedDataOverCompatibleSchema, () => {
-				// Rebase `undefined -> 42` over `[number] -> [] -> [number | string]`.
-				const setRootChange = makeSetRootChange(42);
-				const emptySchemaChange = tag(makeCompareAndSwapChange(numberSchema, emptySchema));
-				const allowNumbersAndStrings = tag(
-					makeWideningChange(emptySchema, numberOrStringSchema),
-				);
+					const checkout = checkoutWithContent({
+						schema: emptySchema,
+						initialTree: undefined,
+					});
+					apply(checkout, allowNumbers);
+					expectSchemaEqual(checkout.storedSchema, numberSchema);
+					apply(checkout, tag(rebased));
 
-				const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
-					setRootChange,
-					emptySchemaChange,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(
-					getConstraintStatus(rebasedOverEmpty),
-					ConstraintStatus.ImplicitViolation,
-				);
-				const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
-					tag(rebasedOverEmpty, setRootChange.revision),
-					allowNumbersAndStrings,
-					revisionMetadataSourceFromInfo([]),
-				);
+					expectOutcome(checkout, rebased, expectations.schemaOverSchema.compatible);
+				});
 
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, emptySchemaChange);
-				expectSchemaEqual(checkout.storedSchema, emptySchema);
-				apply(checkout, allowNumbersAndStrings);
-				expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
-				apply(checkout, tag(rebasedOverNumberOrString, setRootChange.revision));
+				it(cases.schemaOverSchema.incompatible, () => {
+					// Rebase `[] -> [number | string]` over `[] -> [null]`.
+					const allowNumbersAndStrings = makeAnonChange(
+						makeWideningChange(emptySchema, numberOrStringSchema),
+					);
+					const allowNull = tag(makeWideningChange(emptySchema, nullSchema));
+					const rebased = sharedTreeFamily.rebaser.rebase(
+						allowNumbersAndStrings,
+						allowNull,
+						revisionMetadataSourceFromInfo([]),
+					);
 
-				expectOutcome(
-					checkout,
-					rebasedOverNumberOrString,
-					expectations.schemaConflictedDataOverCompatibleSchema,
-				);
-			});
+					const checkout = checkoutWithContent({
+						schema: emptySchema,
+						initialTree: undefined,
+					});
+					apply(checkout, allowNull);
+					expectSchemaEqual(checkout.storedSchema, nullSchema);
+					apply(checkout, tag(rebased));
 
-			it(cases.schemaConflictedDataOverIncompatibleSchema, () => {
-				// Rebase `undefined -> 42` over `[number] -> [] -> [null]`.
-				// The second change widens the empty schema but still does not allow numbers.
-				const setRootChange = makeSetRootChange(42);
-				const emptySchemaChange = tag(makeCompareAndSwapChange(numberSchema, emptySchema));
-				const allowNull = tag(makeWideningChange(emptySchema, nullSchema));
+					expectOutcome(checkout, rebased, expectations.schemaOverSchema.incompatible);
+				});
 
-				const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
-					setRootChange,
-					emptySchemaChange,
-					revisionMetadataSourceFromInfo([]),
-				);
-				assert.equal(
-					getConstraintStatus(rebasedOverEmpty),
-					ConstraintStatus.ImplicitViolation,
-				);
-				const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
-					tag(rebasedOverEmpty, setRootChange.revision),
-					allowNull,
-					revisionMetadataSourceFromInfo([]),
-				);
+				it(cases.schemaOverSchema.schemaConflictedThenCompatible, () => {
+					// Rebase `[] -> [number | string]` over `[] -> [null] -> [number]`.
+					// The proposed schema conflicts with [null] but is strictly wider than [number].
+					const rebasingChange = makeAnonChange(
+						makeWideningChange(emptySchema, numberOrStringSchema),
+					);
 
-				const checkout = checkoutWithContent({ schema: numberSchema, initialTree: undefined });
-				apply(checkout, emptySchemaChange);
-				expectSchemaEqual(checkout.storedSchema, emptySchema);
-				apply(checkout, allowNull);
-				expectSchemaEqual(checkout.storedSchema, nullSchema);
-				apply(checkout, tag(rebasedOverNull, setRootChange.revision));
+					const addNullSchema = tag(makeWideningChange(emptySchema, nullSchema));
 
-				expectOutcome(
-					checkout,
-					rebasedOverNull,
-					expectations.schemaConflictedDataOverIncompatibleSchema,
-				);
+					const replaceNullWithNumber = tag(
+						makeCompareAndSwapChange(nullSchema, numberSchema),
+					);
+
+					const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
+						rebasingChange,
+						addNullSchema,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(
+						getConstraintStatus(rebasedOverNull),
+						ConstraintStatus.ImplicitViolation,
+					);
+
+					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+						makeAnonChange(rebasedOverNull),
+						replaceNullWithNumber,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					// Check that a checkout's stored schema evolves as expected as we apply the changes
+					const checkout = checkoutWithContent({
+						schema: emptySchema,
+						initialTree: undefined,
+					});
+					apply(checkout, addNullSchema);
+					expectSchemaEqual(checkout.storedSchema, nullSchema);
+					apply(checkout, replaceNullWithNumber);
+					expectSchemaEqual(checkout.storedSchema, numberSchema);
+					apply(checkout, tag(rebasedOverNumber));
+
+					expectOutcome(
+						checkout,
+						rebasedOverNumber,
+						expectations.schemaOverSchema.schemaConflictedThenCompatible,
+					);
+				});
+
+				it(cases.schemaOverSchema.schemaConflictedThenIncompatible, () => {
+					// Rebase `[] -> [null]` over `[] -> [number] -> [number | string]`.
+					const allowNull = makeAnonChange(makeWideningChange(emptySchema, nullSchema));
+					const allowNumbers = tag(makeWideningChange(emptySchema, numberSchema));
+					const allowNumberOrString = tag(
+						makeWideningChange(numberSchema, numberOrStringSchema),
+					);
+
+					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+						allowNull,
+						allowNumbers,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(
+						getConstraintStatus(rebasedOverNumber),
+						ConstraintStatus.ImplicitViolation,
+					);
+					const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
+						makeAnonChange(rebasedOverNumber),
+						allowNumberOrString,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: emptySchema,
+						initialTree: undefined,
+					});
+					apply(checkout, allowNumbers);
+					expectSchemaEqual(checkout.storedSchema, numberSchema);
+					apply(checkout, allowNumberOrString);
+					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+					apply(checkout, tag(rebasedOverNumberOrString));
+
+					expectOutcome(
+						checkout,
+						rebasedOverNumberOrString,
+						expectations.schemaOverSchema.schemaConflictedThenIncompatible,
+					);
+				});
+
+				it(cases.schemaOverSchema.dataConflictedThenCompatibleCanResolve, () => {
+					// Rebase `[number | string] -> [number]` over `undefined -> 42`, then over `[number | string] -> [number]`.
+					// The write of 42 is valid under both schemas, but its authoring schema also permits strings.
+					const narrowToNumber = tag(
+						makeSchemaChange(new NarrowingSchemaChangeset(numberOrStringSchema, numberSchema)),
+					);
+					const set42 = makeSetRootChange(42);
+					const installNumber = tag(
+						makeCompareAndSwapChange(numberOrStringSchema, numberSchema),
+					);
+
+					const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
+						narrowToNumber,
+						set42,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
+					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+						tag(rebasedOver42, narrowToNumber.revision),
+						installNumber,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: numberOrStringSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, set42);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, installNumber);
+					expectSchemaEqual(checkout.storedSchema, numberSchema);
+					apply(checkout, tag(rebasedOverNumber, narrowToNumber.revision));
+
+					expectOutcome(
+						checkout,
+						rebasedOverNumber,
+						expectations.schemaOverSchema.dataConflictedThenCompatibleCanResolve,
+					);
+				});
+
+				it(cases.schemaOverSchema.dataConflictedThenCompatibleCannotResolve, () => {
+					// Rebase `[number | string] -> []` over `undefined -> 42`, then over `[number | string] -> [number]`.
+					// The number schema allows both an empty root and 42, but the proposal allows only an empty root.
+					const requireEmptyRoot = tag(
+						makeSchemaChange(new NarrowingSchemaChangeset(numberOrStringSchema, emptySchema)),
+					);
+					const set42 = makeSetRootChange(42);
+					const installNumber = tag(
+						makeCompareAndSwapChange(numberOrStringSchema, numberSchema),
+					);
+
+					const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
+						requireEmptyRoot,
+						set42,
+						revisionMetadataSourceFromInfo([]),
+					);
+					assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
+					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+						tag(rebasedOver42, requireEmptyRoot.revision),
+						installNumber,
+						revisionMetadataSourceFromInfo([]),
+					);
+
+					const checkout = checkoutWithContent({
+						schema: numberOrStringSchema,
+						initialTree: undefined,
+					});
+					apply(checkout, set42);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, installNumber);
+					expectSchemaEqual(checkout.storedSchema, numberSchema);
+					apply(checkout, tag(rebasedOverNumber, requireEmptyRoot.revision));
+
+					expectOutcome(
+						checkout,
+						rebasedOverNumber,
+						expectations.schemaOverSchema.dataConflictedThenCompatibleCannotResolve,
+					);
+				});
+
+				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve, () => {
+					// Rebase `[number | null] -> [null]` over `undefined -> 42`, then over `[number | null] -> [number]`.
+					// The installed schema allows 42, but the proposal still excludes it.
+					checkDataConflictedProposalOverNumber(
+						nullSchema,
+						expectations.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve,
+					);
+				});
+
+				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCanResolve, () => {
+					// Rebase `[number | null] -> [number | string]` over `undefined -> 42`, then over `[number | null] -> [number]`.
+					// The proposal excludes null, but allows every state permitted by the installed number schema.
+					checkDataConflictedProposalOverNumber(
+						numberOrStringSchema,
+						expectations.schemaOverSchema.dataConflictedThenIncompatibleCanResolve,
+					);
+				});
 			});
 		}
 
-		function checkDataConflictedProposalOverRequiredNumber(
+		function checkDataConflictedProposalOverNumber(
 			proposed: TreeStoredSchema,
 			expected: ExpectedOutcome,
 		): void {
-			const proposal = tag(makeCompareAndSwapChange(numberOrStringSchema, proposed));
+			const proposal = tag(makeCompareAndSwapChange(numberOrNullSchema, proposed));
 			const set42 = makeSetRootChange(42);
-			const requireNumber = tag(
-				makeCompareAndSwapChange(numberOrStringSchema, requiredNumberSchema),
-			);
+			const installNumber = tag(makeCompareAndSwapChange(numberOrNullSchema, numberSchema));
 
 			const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
 				proposal,
@@ -1210,23 +1244,23 @@ describe("SharedTreeChangeFamily", () => {
 				revisionMetadataSourceFromInfo([]),
 			);
 			assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-			// The proposal still expects the original number-or-string schema, not the required-number schema.
-			const rebasedOverRequiredNumber = sharedTreeFamily.rebaser.rebase(
+			// Installing the number schema breaks the proposal's CAS precondition in both cases.
+			const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
 				tag(rebasedOver42, proposal.revision),
-				requireNumber,
+				installNumber,
 				revisionMetadataSourceFromInfo([]),
 			);
 
 			const checkout = checkoutWithContent({
-				schema: numberOrStringSchema,
+				schema: numberOrNullSchema,
 				initialTree: undefined,
 			});
 			apply(checkout, set42);
 			expectJsonTree(checkout, [42]);
-			apply(checkout, requireNumber);
-			expectSchemaEqual(checkout.storedSchema, requiredNumberSchema);
-			apply(checkout, tag(rebasedOverRequiredNumber, proposal.revision));
-			expectOutcome(checkout, rebasedOverRequiredNumber, expected);
+			apply(checkout, installNumber);
+			expectSchemaEqual(checkout.storedSchema, numberSchema);
+			apply(checkout, tag(rebasedOverNumber, proposal.revision));
+			expectOutcome(checkout, rebasedOverNumber, expected);
 		}
 
 		function outcome(
