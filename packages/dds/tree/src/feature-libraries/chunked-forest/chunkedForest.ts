@@ -138,7 +138,8 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			0x76a /* Must release existing visitor before acquiring another */,
 		);
 
-		// Copy-on-write can replace borrowed storage even when the visitor makes no logical edits.
+		// acquireChild replaces a shared root with a copy even if the visitor never edits the tree.
+		// Notify readers now so they clear cursors that still point at the old root.
 		this.#events.emit("beforeChange");
 		const rootSequenceEditor = this.#rootSequence.acquireEditor();
 		const rootScope = rootSequenceEditor.acquireChild(0);

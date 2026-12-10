@@ -91,11 +91,24 @@ const detachId = { minor: 43 };
 
 const optionalArraySchema = toInitialSchema(SchemaFactory.optional(JsonAsTree.Array));
 
+/** Test handle for checking a forest cursor and its fork against the field or node they started on. */
 interface RetainedCursor {
+	/**
+	 * Compares the cursor passed to `retainCursor` and the fork it creates with a fresh cursor at the saved anchor after the edit.
+	 * For example, if the anchor tracks `20` in `[10, 20, 30]`, removing `10` means both cursors should find `20` at index 0.
+	 * If the node was destroyed, pass `TreeNavigationResult.NotFound` to check that the anchor no longer resolves and both cursors are cleared.
+	 */
 	check(expectedLocation?: TreeNavigationResult): void;
+	/** Unsubscribe from forest events, free both cursors, and forget the anchor. */
 	dispose(): void;
 }
 
+/**
+ * Takes ownership of a positioned forest cursor and saves an anchor for its current field or node.
+ * The helper clears the cursor and its fork on `beforeChange`, as a forest reader would.
+ * A check restores only cleared cursors from the anchor; restoring a cursor still marked current would hide a missed notification.
+ * @returns A handle the caller must dispose after the last check.
+ */
 function retainCursor(
 	forest: IEditableForest,
 	cursor: ITreeSubscriptionCursor,

@@ -3,6 +3,7 @@
 "fluid-framework": minor
 "__section": tree
 ---
-Fix stale reads when using the optimized forest
+Fix reads that returned a fork's root before it was merged
 
-Fixes incorrect reads and out-of-bounds edits when working with forked trees using `ForestTypeOptimized`.
+When using `ForestTypeOptimized`, reading the original view's root could return a value set only on a fork.
+For example, this could happen if you forked the view, ran a transaction on the original with a `nodeInDocument` precondition but no edits, and then replaced the fork's root.
