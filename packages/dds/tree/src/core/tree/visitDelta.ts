@@ -329,9 +329,12 @@ function transferRoots(
 				if (source.value === undefined) {
 					// The source field is not populated.
 					// This can happen when another rename needs to be performed first.
-					for (const minor of refreshers.get(oldId.major)?.keys() ?? []) {
-						if (minor > oldId.minor) {
-							count = Math.min(count, minor - oldId.minor);
+					// A singleton cannot be shortened by a later refresher.
+					if (count > 1) {
+						for (const minor of refreshers.get(oldId.major)?.keys() ?? []) {
+							if (minor > oldId.minor) {
+								count = Math.min(count, minor - oldId.minor);
+							}
 						}
 					}
 					delayed.push({ oldId, newId, count });
