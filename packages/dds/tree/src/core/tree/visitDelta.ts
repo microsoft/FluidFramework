@@ -55,12 +55,10 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * if it shares its field with other nodes and its nested field map contains changes.
  * This storage relocation preserves the detached node ID and satisfies the source-field preconditions
  * of {@link DeltaVisitor.attach} and {@link DeltaVisitor.replace}.
- * A source field must not contain any currently entered node, even outside the consumed range
- * (assertion `0xe32` in `createSourceValidationVisitor`).
- * Without isolation, nested edits can consume a sibling in an entered ancestor's field,
- * either directly or through pending edits on other nodes.
+ * Specifically, move sources cannot come from the same field their destination resides in, even if the source node
+ * is a sibling of the destination's ancestor which is part of the same field.
  * These isolation detaches can occur in either pass, even when grouped field creation is disabled.
- * Single-node detached fields and nested field maps without changes do not require isolation.
+ * Note: failure to properly enforce this precondition would in practice result in hitting `0xe32` in `createSourceValidationVisitor`.
  *
  * Operations consume contiguous spans within a detached field, subject to pending-edit and rename dependencies.
  * Attaches stop before a node with pending nested changes, attach that node individually,
@@ -88,8 +86,8 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * @param detachedFieldIndex - Index responsible for keeping track of the existing detached fields.
  * @param latestRevision - The latest revision tag associated with this delta.
  * @param allowGroupedDetaches - Whether to create detached fields containing multiple nodes.
- * The owner must select this policy consistently with its summary writer.
- * Existing grouped input can be read and consumed regardless of this policy.
+ * The owner must select this policy consistently with persisted formats permitted by the current client compatibility settings
+ * (older client versions may not support encoding grouped detaches).
  */
 export function visitDelta(
 	delta: Delta.Root,
