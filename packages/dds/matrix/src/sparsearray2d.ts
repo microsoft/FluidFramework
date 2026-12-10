@@ -97,10 +97,10 @@ export class SparseArray2D<T>
 		const keyHi = r0c0ToMorton2x16(row >>> 16, col >>> 16);
 		const keyLo = r0c0ToMorton2x16(row, col);
 
-		const level0 = this.getLevel(this.root, keyHi);
-		const level1 = this.getLevel(level0, byte0(keyLo));
-		const level2 = this.getLevel(level1, byte1(keyLo));
-		const level3 = this.getLevel(level2, byte2(keyLo));
+		const level0 = this.#getLevel(this.root, keyHi);
+		const level1 = this.#getLevel(level0, byte0(keyLo));
+		const level2 = this.#getLevel(level1, byte1(keyLo));
+		const level3 = this.#getLevel(level2, byte2(keyLo));
 		level3[byte3(keyLo)] = value;
 	}
 
@@ -110,7 +110,7 @@ export class SparseArray2D<T>
 	 * (Note that 'rowBits' is the appropriate byte from 'r0ToMorton16' for the current
 	 * level being traversed.)
 	 */
-	private forEachKeyInRow(rowBits: number, callback: (key: number) => void): void {
+	#forEachKeyInRow(rowBits: number, callback: (key: number) => void): void {
 		for (let col = 0; col < 16; col++) {
 			// Perf: Potentially faster to replace 'c0ToMorton16()' with a short look up table?
 			callback((rowBits | c0ToMorton16(col)) >>> 0);
@@ -123,7 +123,7 @@ export class SparseArray2D<T>
 	 * (Note that 'colBits' is the appropriate byte from 'c0ToMorton16' for the current
 	 * level being traversed.)
 	 */
-	private forEachKeyInCol(col: number, callback: (key: number) => void): void {
+	#forEachKeyInCol(col: number, callback: (key: number) => void): void {
 		for (let row = 0; row < 16; row++) {
 			// Perf: Potentially faster to replace 'r0ToMorton16()' with a short look up table?
 			callback((r0ToMorton16(row) | col) >>> 0);
@@ -140,12 +140,12 @@ export class SparseArray2D<T>
 	// The suppression is needed because forEachInRow is called in a loop, and expected to
 	// use various abstractions on UA<T> at each level of the loop.
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	private forEachInRow<V extends UA<any>, U extends UA<V>>(
+	#forEachInRow<V extends UA<any>, U extends UA<V>>(
 		currentLevel: U,
 		rowBits: number,
 		callback: (level: V) => void,
 	): void {
-		this.forEachKeyInRow(rowBits, (key) => {
+		this.#forEachKeyInRow(rowBits, (key) => {
 			const nextLevel = currentLevel[key];
 			if (nextLevel !== undefined) {
 				callback(nextLevel);
@@ -163,12 +163,12 @@ export class SparseArray2D<T>
 	// The suppression is needed because forEachInRow is called in a loop, and expected to
 	// use various abstractions on UA<T> at each level of the loop.
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	private forEachInCol<V extends UA<any>, U extends UA<V>>(
+	#forEachInCol<V extends UA<any>, U extends UA<V>>(
 		currentLevel: U,
 		colBits: number,
 		callback: (level: V) => void,
 	): void {
-		this.forEachKeyInCol(colBits, (key) => {
+		this.#forEachKeyInCol(colBits, (key) => {
 			const nextLevel = currentLevel[key];
 			if (nextLevel !== undefined) {
 				callback(nextLevel);
@@ -191,10 +191,10 @@ export class SparseArray2D<T>
 				if (level0 !== undefined) {
 					// The remainder of the tree is divided in 16 x 16 tiles.
 					const rowLo = r0ToMorton16(row);
-					this.forEachInRow(level0, byte0(rowLo), (level1) => {
-						this.forEachInRow(level1, byte1(rowLo), (level2) => {
-							this.forEachInRow(level2, byte2(rowLo), (level3) => {
-								this.forEachKeyInRow(byte3(rowLo), (key) => {
+					this.#forEachInRow(level0, byte0(rowLo), (level1) => {
+						this.#forEachInRow(level1, byte1(rowLo), (level2) => {
+							this.#forEachInRow(level2, byte2(rowLo), (level3) => {
+								this.#forEachKeyInRow(byte3(rowLo), (key) => {
 									level3[key] = undefined;
 								});
 							});
@@ -220,10 +220,10 @@ export class SparseArray2D<T>
 				if (level0 !== undefined) {
 					// The remainder of the tree is divided in 16 x 16 tiles.
 					const colLo = c0ToMorton16(col);
-					this.forEachInCol(level0, byte0(colLo), (level1) => {
-						this.forEachInCol(level1, byte1(colLo), (level2) => {
-							this.forEachInCol(level2, byte2(colLo), (level3) => {
-								this.forEachKeyInCol(byte3(colLo), (key) => {
+					this.#forEachInCol(level0, byte0(colLo), (level1) => {
+						this.#forEachInCol(level1, byte1(colLo), (level2) => {
+							this.#forEachInCol(level2, byte2(colLo), (level3) => {
+								this.#forEachKeyInCol(byte3(colLo), (key) => {
 									level3[key] = undefined;
 								});
 							});
@@ -234,7 +234,7 @@ export class SparseArray2D<T>
 		}
 	}
 
-	private getLevel<T>(parent: UA<UA<T>>, subKey: number): UA<T> {
+	#getLevel<T>(parent: UA<UA<T>>, subKey: number): UA<T> {
 		const level = parent[subKey];
 		// Using new Array is needed because the array created with Array.from does not
 		// satisfy (T|undefined)[].
