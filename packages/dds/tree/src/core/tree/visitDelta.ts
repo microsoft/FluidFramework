@@ -349,14 +349,6 @@ function transferRoots(
 		const delayed: Delta.DetachedNodeRename[] = [];
 		let madeProgress = false;
 		for (const rename of nextBatch) {
-			if (
-				config.allowGroupedDetaches &&
-				nextBatch.length === 1 &&
-				tryTransferOverlappingRange(rename, mapToUpdate, detachedFieldIndex, visitor, revision)
-			) {
-				madeProgress = true;
-				continue;
-			}
 			for (let offset = 0; offset < rename.count; ) {
 				const oldId = offsetDetachId(rename.oldId, offset);
 				const newId = offsetDetachId(rename.newId, offset);
@@ -398,6 +390,9 @@ function transferRoots(
 				} else {
 					// The destination field is already occupied.
 					// This can happen when another rename needs to be performed first.
+					// A rename can also overlap itself: renaming minor IDs [10, 11, 12] to [11, 12, 13]
+					// has to free 12 before reusing it. If this becomes common, a fast path could transfer
+					// all three nodes together when they are consecutive in one field and 13 is free.
 					delayed.push({ oldId, newId, count });
 				}
 				offset += count;
@@ -406,46 +401,6 @@ function transferRoots(
 		assert(madeProgress, 0x7cf /* transferRoots should make progress */);
 		nextBatch = delayed;
 	}
-}
-
-/**
- * Renames a contiguous range over its own IDs without splitting the dependency chain into singletons.
- *
- * @remarks
- * The destination IDs outside the source range must be free.
- * Used only for the sole remaining rename so other chains retain their dependency ordering.
- */
-function tryTransferOverlappingRange(
-	{ oldId, newId, count }: Delta.DetachedNodeRename,
-	changes: RootChanges,
-	index: DetachedFieldIndex,
-	visitor: DeltaVisitor,
-	revision: RevisionTag | undefined,
-): boolean {
-	const shift = newId.minor - oldId.minor;
-	if (oldId.major !== newId.major || shift === 0 || Math.abs(shift) >= count) {
-		return false;
-	}
-	const source = index.getFirst(oldId, count);
-	if (source.value === undefined || source.length !== count) {
-		return false;
-	}
-	const outside = index.getFirst(
-		shift > 0 ? offsetDetachId(oldId, count) : newId,
-		Math.abs(shift),
-	);
-	if (outside.value !== undefined || outside.length !== Math.abs(shift)) {
-		return false;
-	}
-	const range = { start: source.value.index, end: source.value.index + count };
-	const sourceField = index.toFieldKey(source.value.root);
-	index.deleteRange(source.value.root, range);
-	const destination = index.createRange(newId, revision, count);
-	visitor.enterField(sourceField);
-	visitor.detach(range, index.toFieldKey(destination), newId, false);
-	visitor.exitField(sourceField);
-	renameRootChanges(changes, oldId, newId, count);
-	return true;
 }
 
 /**

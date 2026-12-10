@@ -834,44 +834,30 @@ describe("visitDelta", () => {
 		});
 
 		for (const shift of [-1, 1]) {
-			it(`renames an overlapping contiguous range in bulk (shift ${shift})`, () => {
+			it(`preserves node order and pending edits across an overlapping rename (shift ${shift})`, () => {
+				const forest = forestWithChunks([chunkFromJsonTrees([[0], [1], [2], [3]])]);
 				const index = makeDetachedFieldIndex("");
-				index.createRange({ minor: 10 }, undefined, 1000);
+				const visitor = forest.acquireVisitor();
+				const oldId = { minor: 10 };
 				const newId = { minor: 10 + shift };
-				testDeltaVisit(
-					{ rename: [{ oldId: { minor: 10 }, newId, count: 1000 }] },
-					[
-						["enterField", field0],
-						["detach", { start: 0, end: 1000 }, field1, newId, false],
-						["exitField", field0],
-					],
+				visitDelta(
+					{ fields: new Map([[rootFieldKey, { marks: [{ count: 4, detach: oldId }] }]]) },
+					visitor,
 					index,
 					undefined,
 					true,
 				);
-				assert.deepEqual(index.getFirst(newId, 1000), {
-					value: { root: 1, index: 0 },
-					length: 1000,
-				});
-				assert.equal([...index.ranges()].length, 1);
-			});
-
-			it(`preserves overlapping pending-edit identities (shift ${shift})`, () => {
-				const index = makeDetachedFieldIndex("");
-				index.createRange({ minor: 10 }, undefined, 4);
-				const visited: number[] = [];
-				const transfers: number[] = [];
-				const visitor = createAnnouncedVisitor({
-					enterNode: (node) => visited.push(node),
-					detach: (range) => transfers.push(range.end - range.start),
-				});
 				visitDelta(
 					{
-						global: [10, 11, 12].map((minor) => ({
+						build: [{ id: { minor: 20 }, trees: chunkXY }],
+						global: [10, 11].map((minor, i) => ({
 							id: { minor },
-							fields: new Map([[fooKey, { marks: [] }]]),
+							fields: new Map([
+								[EmptyKey, { marks: [{ count: 1, attach: { minor: 20 + i } }] }],
+							]),
 						})),
-						rename: [{ oldId: { minor: 10 }, newId: { minor: 10 + shift }, count: 4 }],
+						rename: [{ oldId, newId, count: 4 }],
+						fields: new Map([[rootFieldKey, { marks: [{ count: 4, attach: newId }] }]]),
 					},
 					visitor,
 					index,
@@ -879,8 +865,15 @@ describe("visitDelta", () => {
 					true,
 				);
 				visitor.free();
-				assert.deepEqual(visited, [0, 1, 2, 0, 1, 2]);
-				assert.deepEqual(transfers, [4]);
+				const cursor = forest.getCursorAboveDetachedFields();
+				cursor.enterField(rootFieldKey);
+				assert.deepEqual(mapCursorField(cursor, cursorToJsonObject), [
+					["X", 0],
+					["Y", 1],
+					[2],
+					[3],
+				]);
+				assert.equal([...index.ranges()].length, 0);
 			});
 		}
 
