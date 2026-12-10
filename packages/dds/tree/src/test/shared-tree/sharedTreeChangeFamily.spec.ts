@@ -17,6 +17,7 @@ import {
 	type TaggedChange,
 	type TreeStoredSchema,
 	makeAnonChange,
+	rebaseChangeOverChanges,
 	revisionMetadataSourceFromInfo,
 	rootFieldKey,
 	storedEmptyFieldSchema,
@@ -662,12 +663,14 @@ describe("SharedTreeChangeFamily", () => {
 				/**
 				 * A schema change conflicts when it rebases over a data edit.
 				 * The next schema change is incompatible with the proposal and still permits data the proposal excludes.
+				 * Restoring the original schema leaves the data conflict in place.
 				 */
 				dataConflictedThenIncompatibleCannotResolve:
 					"dataConflictedThenIncompatibleCannotResolve",
 				/**
 				 * A schema change conflicts when it rebases over a data edit.
 				 * The next schema change can resolve the data conflict, but the schema change itself is incompatible.
+				 * Restoring the original schema then allows the proposal to apply if the data conflict was cleared.
 				 */
 				dataConflictedThenIncompatibleCanResolve: "dataConflictedThenIncompatibleCanResolve",
 			},
@@ -739,7 +742,7 @@ describe("SharedTreeChangeFamily", () => {
 					dataConflictedThenCompatibleCanResolve: "preserved",
 					dataConflictedThenCompatibleCannotResolve: "dropped",
 					dataConflictedThenIncompatibleCannotResolve: "dropped",
-					dataConflictedThenIncompatibleCanResolve: "dropped",
+					dataConflictedThenIncompatibleCanResolve: "preserved",
 				},
 			});
 		});
@@ -753,11 +756,7 @@ describe("SharedTreeChangeFamily", () => {
 					const allowNumberOrString = tag(
 						makeWideningChange(numberSchema, numberOrStringSchema),
 					);
-					const rebased = sharedTreeFamily.rebaser.rebase(
-						setRootChange,
-						allowNumberOrString,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebased = rebase(setRootChange, allowNumberOrString);
 
 					const checkout = checkoutWithContent({
 						schema: numberSchema,
@@ -778,11 +777,7 @@ describe("SharedTreeChangeFamily", () => {
 					// The new value 42 is valid in the original schema but not the new schema.
 					const setRootChange = makeSetRootChange(42);
 					const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
-					const rebased = sharedTreeFamily.rebaser.rebase(
-						setRootChange,
-						nullSchemaChange,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebased = rebase(setRootChange, nullSchemaChange);
 
 					const checkout = checkoutWithContent({
 						schema: numberSchema,
@@ -806,19 +801,14 @@ describe("SharedTreeChangeFamily", () => {
 						makeWideningChange(emptySchema, numberOrStringSchema),
 					);
 
-					const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
-						setRootChange,
-						emptySchemaChange,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOverEmpty = rebase(setRootChange, emptySchemaChange);
 					assert.equal(
 						getConstraintStatus(rebasedOverEmpty),
 						ConstraintStatus.ImplicitViolation,
 					);
-					const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
+					const rebasedOverNumberOrString = rebase(
 						tag(rebasedOverEmpty, setRootChange.revision),
 						allowNumbersAndStrings,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					const checkout = checkoutWithContent({
@@ -844,19 +834,14 @@ describe("SharedTreeChangeFamily", () => {
 					const emptySchemaChange = tag(makeCompareAndSwapChange(numberSchema, emptySchema));
 					const allowNull = tag(makeWideningChange(emptySchema, nullSchema));
 
-					const rebasedOverEmpty = sharedTreeFamily.rebaser.rebase(
-						setRootChange,
-						emptySchemaChange,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOverEmpty = rebase(setRootChange, emptySchemaChange);
 					assert.equal(
 						getConstraintStatus(rebasedOverEmpty),
 						ConstraintStatus.ImplicitViolation,
 					);
-					const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
+					const rebasedOverNull = rebase(
 						tag(rebasedOverEmpty, setRootChange.revision),
 						allowNull,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					const checkout = checkoutWithContent({
@@ -883,11 +868,7 @@ describe("SharedTreeChangeFamily", () => {
 					const allowNumberOrString = tag(
 						makeWideningChange(numberSchema, numberOrStringSchema),
 					);
-					const rebased = sharedTreeFamily.rebaser.rebase(
-						allowNumberOrString,
-						setRootChange,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebased = rebase(allowNumberOrString, setRootChange);
 
 					const checkout = checkoutWithContent({
 						schema: numberSchema,
@@ -910,11 +891,7 @@ describe("SharedTreeChangeFamily", () => {
 					// Rebase `[number] -> [null]` over `undefined -> 42`.
 					const setRootChange = makeSetRootChange(42);
 					const nullSchemaChange = tag(makeCompareAndSwapChange(numberSchema, nullSchema));
-					const rebased = sharedTreeFamily.rebaser.rebase(
-						nullSchemaChange,
-						setRootChange,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebased = rebase(nullSchemaChange, setRootChange);
 
 					const checkout = checkoutWithContent({
 						schema: numberSchema,
@@ -939,16 +916,11 @@ describe("SharedTreeChangeFamily", () => {
 					const set42 = makeSetRootChange(42);
 					const replaceWith43 = makeSetRootChange(43, false);
 
-					const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-						nullSchemaChange,
-						set42,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOver42 = rebase(nullSchemaChange, set42);
 					assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-					const rebasedOver43 = sharedTreeFamily.rebaser.rebase(
+					const rebasedOver43 = rebase(
 						tag(rebasedOver42, nullSchemaChange.revision),
 						replaceWith43,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					const checkout = checkoutWithContent({
@@ -978,11 +950,7 @@ describe("SharedTreeChangeFamily", () => {
 						makeWideningChange(emptySchema, numberOrStringSchema),
 					);
 					const allowNumbers = tag(makeWideningChange(emptySchema, numberSchema));
-					const rebased = sharedTreeFamily.rebaser.rebase(
-						allowNumbersAndStrings,
-						allowNumbers,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebased = rebase(allowNumbersAndStrings, allowNumbers);
 
 					const checkout = checkoutWithContent({
 						schema: emptySchema,
@@ -1007,11 +975,7 @@ describe("SharedTreeChangeFamily", () => {
 						makeWideningChange(emptySchema, numberOrStringSchema),
 					);
 					const allowNull = tag(makeWideningChange(emptySchema, nullSchema));
-					const rebased = sharedTreeFamily.rebaser.rebase(
-						allowNumbersAndStrings,
-						allowNull,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebased = rebase(allowNumbersAndStrings, allowNull);
 
 					const checkout = checkoutWithContent({
 						schema: emptySchema,
@@ -1043,20 +1007,15 @@ describe("SharedTreeChangeFamily", () => {
 						makeCompareAndSwapChange(nullSchema, numberSchema),
 					);
 
-					const rebasedOverNull = sharedTreeFamily.rebaser.rebase(
-						rebasingChange,
-						addNullSchema,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOverNull = rebase(rebasingChange, addNullSchema);
 					assert.equal(
 						getConstraintStatus(rebasedOverNull),
 						ConstraintStatus.ImplicitViolation,
 					);
 
-					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+					const rebasedOverNumber = rebase(
 						makeAnonChange(rebasedOverNull),
 						replaceNullWithNumber,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					// Check that a checkout's stored schema evolves as expected as we apply the changes
@@ -1087,19 +1046,14 @@ describe("SharedTreeChangeFamily", () => {
 						makeWideningChange(numberSchema, numberOrStringSchema),
 					);
 
-					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
-						allowNull,
-						allowNumbers,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOverNumber = rebase(allowNull, allowNumbers);
 					assert.equal(
 						getConstraintStatus(rebasedOverNumber),
 						ConstraintStatus.ImplicitViolation,
 					);
-					const rebasedOverNumberOrString = sharedTreeFamily.rebaser.rebase(
+					const rebasedOverNumberOrString = rebase(
 						makeAnonChange(rebasedOverNumber),
 						allowNumberOrString,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					const checkout = checkoutWithContent({
@@ -1132,16 +1086,11 @@ describe("SharedTreeChangeFamily", () => {
 						makeCompareAndSwapChange(numberOrStringSchema, numberSchema),
 					);
 
-					const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-						narrowToNumber,
-						set42,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOver42 = rebase(narrowToNumber, set42);
 					assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+					const rebasedOverNumber = rebase(
 						tag(rebasedOver42, narrowToNumber.revision),
 						installNumber,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					const checkout = checkoutWithContent({
@@ -1174,16 +1123,11 @@ describe("SharedTreeChangeFamily", () => {
 						makeCompareAndSwapChange(numberOrStringSchema, numberSchema),
 					);
 
-					const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-						requireEmptyRoot,
-						set42,
-						revisionMetadataSourceFromInfo([]),
-					);
+					const rebasedOver42 = rebase(requireEmptyRoot, set42);
 					assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
-					const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
+					const rebasedOverNumber = rebase(
 						tag(rebasedOver42, requireEmptyRoot.revision),
 						installNumber,
-						revisionMetadataSourceFromInfo([]),
 					);
 
 					const checkout = checkoutWithContent({
@@ -1207,18 +1151,18 @@ describe("SharedTreeChangeFamily", () => {
 				});
 
 				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve, () => {
-					// Rebase `[number | null] -> [null]` over `undefined -> 42`, then over `[number | null] -> [number]`.
+					// Rebase `[number | null] -> [null]` over `undefined -> 42`, then over `[number | null] -> [number] -> [number | null]`.
 					// The installed schema allows 42, but the proposal still excludes it.
-					checkDataConflictedProposalOverNumber(
+					checkDataConflictedProposalAfterSchemaRestore(
 						nullSchema,
 						expectations.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve,
 					);
 				});
 
 				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCanResolve, () => {
-					// Rebase `[number | null] -> [number | string]` over `undefined -> 42`, then over `[number | null] -> [number]`.
+					// Rebase `[number | null] -> [number | string]` over `undefined -> 42`, then over `[number | null] -> [number] -> [number | null]`.
 					// The proposal excludes null, but allows every state permitted by the installed number schema.
-					checkDataConflictedProposalOverNumber(
+					checkDataConflictedProposalAfterSchemaRestore(
 						numberOrStringSchema,
 						expectations.schemaOverSchema.dataConflictedThenIncompatibleCanResolve,
 					);
@@ -1226,25 +1170,23 @@ describe("SharedTreeChangeFamily", () => {
 			});
 		}
 
-		function checkDataConflictedProposalOverNumber(
+		function checkDataConflictedProposalAfterSchemaRestore(
 			proposed: TreeStoredSchema,
-			expected: "preserved" | "dropped",
+			expectedAfterRestore: "preserved" | "dropped",
 		): void {
 			const proposal = tag(makeCompareAndSwapChange(numberOrNullSchema, proposed));
 			const set42 = makeSetRootChange(42);
 			const installNumber = tag(makeCompareAndSwapChange(numberOrNullSchema, numberSchema));
+			const restoreOriginalSchema = tag(makeWideningChange(numberSchema, numberOrNullSchema));
 
-			const rebasedOver42 = sharedTreeFamily.rebaser.rebase(
-				proposal,
-				set42,
-				revisionMetadataSourceFromInfo([]),
-			);
+			const rebasedOver42 = rebase(proposal, set42);
 			assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
 			// Installing the number schema breaks the proposal's CAS precondition in both cases.
-			const rebasedOverNumber = sharedTreeFamily.rebaser.rebase(
-				tag(rebasedOver42, proposal.revision),
-				installNumber,
-				revisionMetadataSourceFromInfo([]),
+			const rebasedOverNumber = rebase(tag(rebasedOver42, proposal.revision), installNumber);
+			expectRebaseStatus(rebasedOverNumber, "dropped");
+			const rebasedOverRestore = rebase(
+				tag(rebasedOverNumber, proposal.revision),
+				restoreOriginalSchema,
 			);
 
 			const checkout = checkoutWithContent({
@@ -1255,13 +1197,15 @@ describe("SharedTreeChangeFamily", () => {
 			expectJsonTree(checkout, [42]);
 			apply(checkout, installNumber);
 			expectSchemaEqual(checkout.storedSchema, numberSchema);
-			apply(checkout, tag(rebasedOverNumber, proposal.revision));
+			apply(checkout, restoreOriginalSchema);
+			expectSchemaEqual(checkout.storedSchema, numberOrNullSchema);
+			apply(checkout, tag(rebasedOverRestore, proposal.revision));
 			expectJsonTree(checkout, [42]);
 			expectSchemaEqual(
 				checkout.storedSchema,
-				expected === "preserved" ? proposed : numberSchema,
+				expectedAfterRestore === "preserved" ? proposed : numberOrNullSchema,
 			);
-			expectRebaseStatus(rebasedOverNumber, expected);
+			expectRebaseStatus(rebasedOverRestore, expectedAfterRestore);
 		}
 
 		function expectRebaseStatus(
@@ -1313,6 +1257,13 @@ describe("SharedTreeChangeFamily", () => {
 			revision = mintRevisionTag(),
 		): TaggedChange<SharedTreeChange> {
 			return tagChange(change, revision);
+		}
+
+		function rebase(
+			change: TaggedChange<SharedTreeChange>,
+			over: TaggedChange<SharedTreeChange>,
+		): SharedTreeChange {
+			return rebaseChangeOverChanges(sharedTreeFamily.rebaser, change, [over]);
 		}
 
 		function apply(checkout: TreeCheckout, change: TaggedChange<SharedTreeChange>): void {
