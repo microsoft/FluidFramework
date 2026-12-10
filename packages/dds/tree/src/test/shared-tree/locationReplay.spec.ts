@@ -39,7 +39,7 @@ describe("LocationReplay", () => {
 	it("tracks virtual end gaps and deletion collapse without creating any forest", () => {
 		const detached = makeDetachedFieldIndex();
 		for (let i = 0; i < 3; i++) {
-			detached.createEntry({ minor: i }, undefined);
+			detached.createRange({ minor: i });
 		}
 		const replay = new LocationReplay(detached);
 		const before = replay.track(array, { index: 0, affinity: "before" });
@@ -83,7 +83,7 @@ describe("LocationReplay", () => {
 
 	it("can seed repair roots that predate the replay and rename them before attaching", () => {
 		const detached = makeDetachedFieldIndex();
-		detached.createEntry({ minor: 0 }, undefined);
+		detached.createRange({ minor: 0 });
 		const replay = new LocationReplay(detached);
 		const gap = replay.track(array, { index: 1, affinity: "after" });
 		replay.apply(
@@ -135,7 +135,7 @@ describe("LocationReplay", () => {
 		it(`tracks renames when an intermediate ID ${intermediateExisted ? "existed" : "did not exist"}`, () => {
 			const current = makeDetachedFieldIndex();
 			if (intermediateExisted) {
-				current.createEntry({ minor: 1 }, undefined);
+				current.createRange({ minor: 1 });
 			}
 			const replay = new LocationReplay(current);
 			const node = replay.track(array);

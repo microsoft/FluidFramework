@@ -46,6 +46,7 @@ import {
 	combineVisitors,
 	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
+	destroyDetachedRange,
 	rebaseChange,
 	rootFieldKey,
 	tagChange,
@@ -1488,24 +1489,20 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		// trimmed revisions.
 		// Commits without repair data (such as inserts) need no edit to the forest.
 		const hasRepairData = revisions.some(
-			(revision) =>
-				this.#removedRoots.getRootsLastTouchedByRevision(revision)[Symbol.iterator]().next()
-					.done !== true,
+			(revision) => this.#removedRoots.getRangesLastTouchedByRevision(revision).length > 0,
 		);
 		if (!hasRepairData) {
 			return;
 		}
 		this.withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
-				// get all the roots last created or used by the revision
-				const roots = this.#removedRoots.getRootsLastTouchedByRevision(revision);
+				// Get all the ranges last created or used by the revision before deleting any of them.
+				const roots = this.#removedRoots.getRangesLastTouchedByRevision(revision);
 
-				// get the detached field for the root and delete it from the removed roots
-				for (const root of roots) {
-					visitor.destroy(this.#removedRoots.toFieldKey(root), { start: 0, end: 1 });
+				// Get the detached fields for the ranges and delete them from the removed roots.
+				for (const { id, count } of roots) {
+					destroyDetachedRange(id, count, visitor, this.#removedRoots);
 				}
-
-				this.#removedRoots.deleteRootsLastTouchedByRevision(revision);
 			}
 		});
 	};
