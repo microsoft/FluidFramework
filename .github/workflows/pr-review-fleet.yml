@@ -269,7 +269,13 @@ jobs:
 
           # Substitute context placeholders with literal replacement (no
           # sed-language interpolation of untrusted values).
-          python3 .github/scripts/replace_prompt_placeholders.py "$PROMPT_FILE" "$REPO" "$PR_NUMBER"
+          HELPER_PATH=".github/scripts/replace_prompt_placeholders.py"
+          HELPER_FILE="/tmp/replace-prompt-placeholders-${REVIEWER}.py"
+          if ! git show "origin/${BASE_REF}:${HELPER_PATH}" > "$HELPER_FILE" 2>/dev/null; then
+            echo "::error::Placeholder helper not found on base branch: ${HELPER_PATH}"
+            exit 1
+          fi
+          python3 "$HELPER_FILE" "$PROMPT_FILE" "$REPO" "$PR_NUMBER"
 
           # Inject API conventions into the api-compatibility reviewer prompt
           if [ "$REVIEWER" = "api-compatibility" ]; then
