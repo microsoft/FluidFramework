@@ -1736,7 +1736,9 @@ export function detectOutboundReferences(
 
 	function recursivelyFindHandles(obj: unknown): void {
 		if (typeof obj === "object" && obj !== null) {
-			for (const [key, value] of Object.entries(obj)) {
+			// Every op is traversed, so iterate keys rather than allocating an entry pair per property.
+			for (const key of Object.keys(obj)) {
+				const value: unknown = (obj as Record<string, unknown>)[key];
 				// If 'value' is a serialized IFluidHandle, it represents a new outbound route.
 				if (isSerializedHandle(value)) {
 					outboundPaths.push(value.url);
