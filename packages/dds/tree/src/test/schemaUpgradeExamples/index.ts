@@ -4,14 +4,20 @@
  */
 
 /*
- * Test-harness entry point for the documentation examples.
- * staged.ts and rolloutComplete.ts represent successive versions of the same application module,
- * retaining source names and persisted identities. Only these test imports distinguish the versions.
- * stagedOptional.ts is a separate required-to-optional field example, not another whiteboard version.
+ * Test entry point for the schema upgrade examples used in the guides.
+ *
+ * Two files show successive versions of the same whiteboard schema module:
+ * staged.ts shows it during the rollout of RGB note colors; rolloutComplete.ts shows it after rollout.
+ * Both versions keep the same export names and stored schema identifiers.
+ * The aliases below let tests use both versions together.
+ *
+ * The other two examples are independent of the whiteboard app and of each other:
+ * policySelection.ts shows how to use a feature flag to allow an additional type.
+ * stagedOptional.ts shows how to make a required field optional.
  *
  * The guides include application source directly, omitting unchanged helpers where appropriate.
- * schemaUpgradeExamples.integration.ts exercises these modules together, including cleanup upgrades
- * of old documents and reopening their results with the staged version.
+ * schemaUpgradeExamples.integration.ts tests the examples, including upgrading old boards
+ * with the post-rollout version and reopening them with the staged version.
  */
 
 export { createViewConfiguration as createMechanismConfiguration } from "./policySelection.js";
