@@ -9,8 +9,8 @@ import { ApiLink } from "@site/src/components/shortLinks";
 
 When you define a [staged schema upgrade](./index.mdx#staged-schema-upgrades) (using <ApiLink package="fluid-framework" api="SchemaFactoryBeta.staged">`staged()`</ApiLink> or <ApiLink package="fluid-framework" api="SchemaFactoryAlpha.stagedOptional">`stagedOptional()`</ApiLink>), you need to verify that your current code works correctly with documents that a _future_ version will produce.
 
-Runtime schema upgrades let you create test documents whose stored schema matches a future state.
-Creating that fixture is only the first step: reopen it with the consumer configuration you plan to deploy and test its public operations.
+Runtime schema upgrades let you create a test document with the stored schema you expect a future version to produce.
+Then use the current production configuration to test that the app handles it properly.
 
 :::note
 These examples include alpha and beta APIs; see [API support levels and import paths](../../../build/releases-and-apitags.mdx).
@@ -94,7 +94,11 @@ export class Note extends sf.object("Note", {
 
 {/* markdown-magic:end */}
 
-### Test: Verifying Your Code Reads Future Documents
+### Test: Verifying Your Code Correctly Handles Future Documents
+
+Create a document with content that exercises the staged change, then open it with your current production configuration.
+Run the operations your app needs to support on that content.
+For example, the whiteboard test below checks that the current app can read a note with an RGB color.
 
 The test functions use the model's `Note`, `RgbColor`, and `rgbUpgrade` exports, plus these testing imports:
 
@@ -122,8 +126,10 @@ import {
 
 {/* markdown-magic:end */}
 
-Create the fixture with upgrades enabled, dispose that writer view, and open the same tree with the staged consumer's default restrictive policy.
-The read assertions then exercise the consumer configuration, not the fixture writer:
+To create the document containing the upgraded schema,
+first we create a tree using a special view configuration that enables the staged schema change,
+and initialize it with our test content.
+We then close that view, and re-view the tree with the production configuration we want to test and validate that it handles the new feature correctly.
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":40,"end":64} */}
 
@@ -167,6 +173,14 @@ Add your actual rendering and editing operations, and use the schema and impleme
 An enabled writer reading its own data proves fixture construction, not compatibility with another consumer.
 
 ### Test: Verifying Writes Are Rejected Without the Upgrade
+
+The other half of the rollout promise is that your app can still edit documents that haven’t been upgraded.
+To keep those edits working, the app must avoid writes that the document’s stored schema disallows,
+because the tree throws an error when it rejects such a write.
+
+The test below deliberately attempts such a write to verify that the tree rejects it.
+In your application tests, verify the other side of that behavior:
+normal editing operations still work without attempting the disallowed write.
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":67,"end":75} */}
 
