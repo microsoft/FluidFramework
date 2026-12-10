@@ -1340,7 +1340,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		transaction: () => VoidTransactionCallbackStatusAlpha | void,
 		params?: RunTransactionParamsAlpha,
 	): TransactionVoidResult;
-	@breakingMethod
+	@throwIfBroken
 	public runTransaction<TSuccessValue, TFailureValue>(
 		transaction: () =>
 			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
@@ -1348,7 +1348,20 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			| void,
 		params?: RunTransactionParamsAlpha,
 	): TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult {
-		this.#mountTransaction(params, false);
+		const customMetadata = this.#snapshotCustomMetadata(params);
+		return this.#runTransaction(transaction, params, customMetadata);
+	}
+
+	@breakingMethod
+	#runTransaction<TSuccessValue, TFailureValue>(
+		transaction: () =>
+			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
+			| VoidTransactionCallbackStatusAlpha
+			| void,
+		params: RunTransactionParamsAlpha | undefined,
+		customMetadata: JsonCompatibleReadOnlyObject | undefined,
+	): TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult {
+		this.#mountTransaction(params, customMetadata, false);
 		const transactionCallbackStatus = transaction();
 		return this.#unmountTransaction(transactionCallbackStatus, params);
 	}
@@ -1361,7 +1374,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		transaction: () => Promise<VoidTransactionCallbackStatusAlpha | void>,
 		params?: RunTransactionParamsAlpha,
 	): Promise<TransactionVoidResult>;
-	@breakingMethod
+	@throwIfBroken
 	public async runTransactionAsync<TSuccessValue, TFailureValue>(
 		transaction: () => Promise<
 			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
@@ -1370,18 +1383,36 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		>,
 		params: RunTransactionParamsAlpha | undefined,
 	): Promise<TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult> {
-		this.#mountTransaction(params, true);
+		const customMetadata = this.#snapshotCustomMetadata(params);
+		return this.#runTransactionAsync(transaction, params, customMetadata);
+	}
+
+	@breakingMethod
+	async #runTransactionAsync<TSuccessValue, TFailureValue>(
+		transaction: () => Promise<
+			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
+			| VoidTransactionCallbackStatusAlpha
+			| void
+		>,
+		params: RunTransactionParamsAlpha | undefined,
+		customMetadata: JsonCompatibleReadOnlyObject | undefined,
+	): Promise<TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult> {
+		this.#mountTransaction(params, customMetadata, true);
 		const transactionCallbackStatus = await transaction();
 		return this.#unmountTransaction(transactionCallbackStatus, params);
 	}
 
-	#mountTransaction(params: RunTransactionParamsAlpha | undefined, isAsync: boolean): void {
+	#mountTransaction(
+		params: RunTransactionParamsAlpha | undefined,
+		customMetadata: JsonCompatibleReadOnlyObject | undefined,
+		isAsync: boolean,
+	): void {
 		this.#checkNotDisposed();
 		// Starting a transaction is an edit, so it is forbidden from within a change-event
 		// callback (where the edit lock is held), the same as direct edits. For the async
 		// entry point this throw is captured as a rejected promise by the `async` wrapper.
 		//
-		// Note: because runTransaction/runTransactionAsync are `@breakingMethod`, this throw also
+		// Note: because #runTransaction/#runTransactionAsync are `@breakingMethod`, this throw also
 		// puts the checkout into a broken state (unlike a direct edit, which throws recoverably).
 		// That is the same pre-existing broken-state limitation tracked by the TODO in
 		// `emitChangedLocked`, not something specific to transactions.
@@ -1394,9 +1425,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.pushLabelFrame(params?.label);
 		this.transaction.start({
 			postProcessor: extractTransactionChangeProcessor(params?.postProcessor),
-			// Like the validation described above, rejecting malformed metadata breaks the checkout rather
-			// than being recoverable. Tracked by https://github.com/microsoft/FluidFramework/issues/28085.
-			customMetadata: this.#snapshotCustomMetadata(params),
+			customMetadata,
 		});
 
 		addConstraintsToTransaction(this, false, params?.preconditions);
@@ -1834,6 +1863,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		});
 	}
 
+	@throwIfBroken
 	public revertTo(revisionString: string, options?: RevertToOptionsAlpha): void {
 		const customMetadata = this.#snapshotCustomMetadata(options);
 		this.#revertToCommit(revisionString, undefined, customMetadata);
@@ -1870,16 +1900,18 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		if (!hasSome(commitsToUndo)) {
 			return; // The target commit is already the head of the branch, so there is nothing to revert.
 		}
-		const revisionForInvert = this.#mintRevisionTag();
-		const toUndo = this.#changeFamily.rebaser.compose(commitsToUndo);
-		const inverse = this.#changeFamily.rebaser.ensureCompatibility(
-			this.#changeFamily.rebaser.invert(makeAnonChange(toUndo), false, revisionForInvert),
-		);
-		this.#transaction.branch.apply(
-			tagChange(inverse, revisionForInvert),
-			CommitKind.Default,
-			toMetadataTree(customMetadata),
-		);
+		this.breaker.run(() => {
+			const revisionForInvert = this.#mintRevisionTag();
+			const toUndo = this.#changeFamily.rebaser.compose(commitsToUndo);
+			const inverse = this.#changeFamily.rebaser.ensureCompatibility(
+				this.#changeFamily.rebaser.invert(makeAnonChange(toUndo), false, revisionForInvert),
+			);
+			this.#transaction.branch.apply(
+				tagChange(inverse, revisionForInvert),
+				CommitKind.Default,
+				toMetadataTree(customMetadata),
+			);
+		});
 	}
 
 	/**

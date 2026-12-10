@@ -547,6 +547,16 @@ describe("custom commit metadata", () => {
 					),
 				validateUsageError(/must be JSON-serializable/),
 			);
+			assert.deepEqual([...view.root], []);
+
+			view.runTransaction(
+				() => {
+					view.root.insertAtEnd("b");
+				},
+				{ customMetadata: { tag: "recovered" } },
+			);
+			assert.deepEqual([...view.root], ["b"]);
+			assert.deepEqual(headMetadata(view.branchHistory), { tag: "recovered" });
 		});
 
 		it("throws a UsageError for metadata that is not a JSON object", () => {
@@ -564,6 +574,121 @@ describe("custom commit metadata", () => {
 					),
 				validateUsageError(/must be a JSON object/),
 			);
+			assert.deepEqual([...view.root], []);
+
+			view.root.insertAtEnd("b");
+			assert.deepEqual([...view.root], ["b"]);
+		});
+
+		it("does not leak label frames when runTransaction rejects invalid metadata", () => {
+			const view = createView();
+			const labels: unknown[][] = [];
+			const unsubscribe = view.events.on("changed", (metadata) => {
+				if (metadata.isLocal) {
+					labels.push([...metadata.labels]);
+				}
+			});
+			const cyclic: Record<string, unknown> = {};
+			cyclic.self = cyclic;
+
+			assert.throws(
+				() =>
+					view.runTransaction(
+						() => {
+							view.root.insertAtEnd("a");
+						},
+						{
+							label: "rejected",
+							customMetadata: cyclic as JsonCompatibleReadOnlyObject,
+						},
+					),
+				validateUsageError(/must be JSON-serializable/),
+			);
+
+			view.root.insertAtEnd("b");
+			unsubscribe();
+
+			assert.deepEqual([...view.root], ["b"]);
+			assert.deepEqual(labels, [[]]);
+		});
+
+		it("recovers when runTransactionAsync rejects invalid metadata", async () => {
+			const view = createView();
+			const cyclic: Record<string, unknown> = {};
+			cyclic.self = cyclic;
+
+			await assert.rejects(
+				async () =>
+					view.runTransactionAsync(
+						async () => {
+							view.root.insertAtEnd("a");
+						},
+						{ customMetadata: cyclic as JsonCompatibleReadOnlyObject },
+					),
+				validateUsageError(/must be JSON-serializable/),
+			);
+			assert.deepEqual([...view.root], []);
+
+			await view.runTransactionAsync(
+				async () => {
+					view.root.insertAtEnd("b");
+				},
+				{ customMetadata: { tag: "recovered" } },
+			);
+			assert.deepEqual([...view.root], ["b"]);
+			assert.deepEqual(headMetadata(view.branchHistory), { tag: "recovered" });
+		});
+
+		it("recovers when a nested transaction rejects invalid metadata and is caught", () => {
+			const view = createView();
+			const cyclic: Record<string, unknown> = {};
+			cyclic.self = cyclic;
+
+			view.runTransaction(
+				() => {
+					view.root.insertAtEnd("outer");
+					assert.throws(
+						() =>
+							view.runTransaction(
+								() => {
+									view.root.insertAtEnd("inner");
+								},
+								{ customMetadata: cyclic as JsonCompatibleReadOnlyObject },
+							),
+						validateUsageError(/must be JSON-serializable/),
+					);
+				},
+				{ customMetadata: { tag: "outer" } },
+			);
+
+			assert.deepEqual([...view.root], ["outer"]);
+			assert.deepEqual(headMetadata(view.branchHistory), { tag: "outer" });
+			view.root.insertAtEnd("after");
+			assert.deepEqual([...view.root], ["outer", "after"]);
+		});
+
+		it("still breaks the checkout when a transaction callback throws", async () => {
+			const syncView = createView();
+			assert.throws(
+				() =>
+					syncView.runTransaction(() => {
+						syncView.root.insertAtEnd("a");
+						throw new Error("boom");
+					}),
+				/boom/,
+			);
+			assert.equal(syncView.breaker.isBroken, true);
+
+			const asyncView = createView();
+			await assert.rejects(
+				async () =>
+					asyncView.runTransactionAsync(async () => {
+						asyncView.root.insertAtEnd("a");
+						throw new Error("async boom");
+					}),
+				/async boom/,
+			);
+			assert.equal(asyncView.breaker.isBroken, true);
 		});
 	});
 
@@ -678,7 +803,52 @@ describe("custom commit metadata", () => {
 				assert.deepEqual([...view.root], []);
 				assert.deepEqual(headMetadata(view.branchHistory), { tag: "the-revert" });
 			});
+
+			it(`recovers when invalid metadata is passed through the ${api} API`, () => {
+				const view = createView();
+				const commit = view.branchHistory.getHead();
+				assert(commit !== undefined);
+
+				view.root.insertAtEnd("a");
+				const cyclic: Record<string, unknown> = {};
+				cyclic.self = cyclic;
+				const options = { customMetadata: cyclic as JsonCompatibleReadOnlyObject };
+
+				assert.throws(
+					() => {
+						if (api === "revision") {
+							view.revertTo(commit.revision, options);
+						} else {
+							assert(commit.revertTo !== undefined);
+							commit.revertTo(options);
+						}
+					},
+					validateUsageError(/must be JSON-serializable/),
+				);
+
+				assert.deepEqual([...view.root], ["a"]);
+				assert.equal(view.breaker.isBroken, false);
+
+				view.revertTo(commit.revision, { customMetadata: { tag: "recovered" } });
+				assert.deepEqual([...view.root], []);
+				assert.deepEqual(headMetadata(view.branchHistory), { tag: "recovered" });
+			});
 		}
+
+		it("breaks the checkout if a change listener throws during revertTo", () => {
+			const view = createView();
+			const commit = view.branchHistory.getHead();
+			assert(commit !== undefined);
+
+			view.root.insertAtEnd("a");
+			const unsubscribe = view.events.on("changed", () => {
+				throw new Error("listener boom");
+			});
+
+			assert.throws(() => view.revertTo(commit.revision), /listener boom/);
+			assert.equal(view.breaker.isBroken, true);
+			unsubscribe();
+		});
 
 		for (const getter of ["options", "metadata"] as const) {
 			it(`prevents edits from the ${getter} getter when reverting to an ancestor`, () => {
