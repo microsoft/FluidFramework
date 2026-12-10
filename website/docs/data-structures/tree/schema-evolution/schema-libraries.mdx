@@ -12,13 +12,11 @@ This guide explains how library authors and application authors coordinate relea
 It assumes the [stored/view schema distinction](./index.mdx#stored-vs-view-schema).
 
 As a running example, consider a text-item library used by a document editor.
-Each item exposes text-editing operations and `getCssColor()`, which returns a CSS color for display.
-In this example, the library initially stores colors as optional strings, using black when no color is stored.
-Suppose a new release needs to support an `RgbColor` child as another representation.
-
-Keeping both representations behind `getCssColor()` lets existing consumers keep using that operation.
-But older deployed clients still cannot understand the new stored schema.
-The library must provide support before the application enables the change in documents.
+Each item exposes text-editing operations and `getCssColor()` for display. It stores an optional string color and displays black when the color is absent.
+Suppose the library adds an `RgbColor` child as another representation.
+The library can make `getCssColor()` handle either representation, so the editor need not change how it displays text.
+That does not help a client still running the string-only release: once a document's schema permits RGB, that client can no longer open it.
+This is why the library ships support first and lets the application decide when its documents can change.
 
 The [encapsulation walkthrough](../schema-patterns/encapsulation-and-exports.mdx) shows how to implement the text item's public boundary; understanding that implementation is not required here.
 
@@ -60,15 +58,7 @@ export interface RgbTextItemMembers extends TextItemMembers {
 
 `TextItemMembers` is the existing public contract; callers do not need the stored RGB schema.
 The example uses `RgbTextItem` to distinguish releases within one test file, not to require a library to rename its existing `TextItem` export.
-Once the document permits RGB values, a consumer can set red through the public operation:
-
-```typescript
-view.root.item.setRgbColor(255, 0, 0);
-```
-
-The arguments are the red, green, and blue channels.
-The walkthrough tests this call through the application view for both newly initialized and upgraded documents.
-The policy below enables the schema change; it does not replace the requirement to initialize or upgrade the document before writing RGB values.
+Adding a method gives callers a way to request an RGB edit. It does not give a string-only document permission to store one.
 
 #### Expose upgrade control without exposing storage
 
@@ -140,7 +130,13 @@ For a new document, initialization uses that policy to include RGB in the stored
 For an existing document, the application applies the permitted upgrade with <ApiLink package="fluid-framework" api="TreeView.upgradeSchema" />.
 See [feature-controlled upgrades](./feature-flag-schema-upgrades.mdx) for the mechanism.
 
-Only after the stored schema permits RGB can the application write RGB values.
+Only after the stored schema permits RGB can the application use the new operation. For example, to set red, pass the red, green, and blue channels:
+
+```typescript
+view.root.item.setRgbColor(255, 0, 0);
+```
+
+The walkthrough tests this call through the application view for both newly initialized and upgraded documents.
 The schema upgrade alone excludes string-only clients, even if every color in the document is still a string.
 No further library release is needed to make this application-controlled transition.
 
