@@ -35,7 +35,7 @@ import {
 	CompareAndSwapSchemaChangeset,
 	type SchemaChangeset,
 } from "../../feature-libraries/index.js";
-import type { ITreeCheckout, TreeCheckout } from "../../shared-tree/index.js";
+import type { TreeCheckout } from "../../shared-tree/index.js";
 import {
 	ConstraintStatus,
 	getConstraintStatus,
@@ -581,16 +581,6 @@ describe("SharedTreeChangeFamily", () => {
 	});
 
 	describe("rebasing data or schema changes", () => {
-		/** The expected result of a rebase test */
-		interface ExpectedOutcome {
-			/** The expected final content of the tree after rebasing */
-			readonly tree: JsonCompatible[];
-			/** The expected schema of the tree after rebasing */
-			readonly schema: TreeStoredSchema;
-			/** The expected constraint status after rebasing */
-			readonly status: ConstraintStatus;
-		}
-
 		/**
 		 * Test cases for rebasing data and schema changes.
 		 * Each case describes its "true compatibility": whether the change could _possibly_ be applied successfully after rebasing over one or more changes.
@@ -683,6 +673,7 @@ describe("SharedTreeChangeFamily", () => {
 			},
 		} as const;
 		type Cases = typeof cases;
+		// This checks that the property values match the property names
 		cases satisfies { [Group in keyof Cases]: { [Name in keyof Cases[Group]]: Name } };
 
 		/**
@@ -692,54 +683,36 @@ describe("SharedTreeChangeFamily", () => {
 		 */
 		type ExpectedOutcomes = {
 			readonly [Group in keyof Cases]: {
-				readonly [Name in keyof Cases[Group]]: ExpectedOutcome;
+				readonly [Name in keyof Cases[Group]]: "preserved" | "dropped";
 			};
 		};
 
-		const { ImplicitViolation, Satisfied } = ConstraintStatus;
-
 		describe("current policy", () => {
+			// How these tests work:
+			// Each test case sets up the minimal scenario - some combination of rebasing data changes and schema changes with particular properties.
+			// At runtime, the expected outcome ("preserved" or "dropped") is injected and the test uses that to determine what rebase outcome it is looking for.
+			// This design allows future changes to the rebase policy to be tested by simply updating (or providing a new set of) the expected outcomes without modifying the test logic itself.
 			testRebases({
 				dataOverSchema: {
-					compatible: outcome([], numberOrStringSchema, ImplicitViolation),
-					incompatible: outcome([], nullSchema, ImplicitViolation),
-					schemaConflictedThenCompatible: outcome([], numberOrStringSchema, ImplicitViolation),
-					schemaConflictedThenIncompatible: outcome([], nullSchema, ImplicitViolation),
+					compatible: "dropped",
+					incompatible: "dropped",
+					schemaConflictedThenCompatible: "dropped",
+					schemaConflictedThenIncompatible: "dropped",
 				},
 				schemaOverData: {
-					compatible: outcome([42], numberSchema, ImplicitViolation),
-					incompatible: outcome([42], numberSchema, ImplicitViolation),
-					dataConflictedThenIncompatible: outcome([43], numberSchema, ImplicitViolation),
+					compatible: "dropped",
+					incompatible: "dropped",
+					dataConflictedThenIncompatible: "dropped",
 				},
 				schemaOverSchema: {
-					compatible: outcome([], numberSchema, ImplicitViolation),
-					incompatible: outcome([], nullSchema, ImplicitViolation),
-					schemaConflictedThenCompatible: outcome([], numberSchema, ImplicitViolation),
-					schemaConflictedThenIncompatible: outcome(
-						[],
-						numberOrStringSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenCompatibleCanResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenCompatibleCannotResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenIncompatibleCannotResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenIncompatibleCanResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
+					compatible: "dropped",
+					incompatible: "dropped",
+					schemaConflictedThenCompatible: "dropped",
+					schemaConflictedThenIncompatible: "dropped",
+					dataConflictedThenCompatibleCanResolve: "dropped",
+					dataConflictedThenCompatibleCannotResolve: "dropped",
+					dataConflictedThenIncompatibleCannotResolve: "dropped",
+					dataConflictedThenIncompatibleCanResolve: "dropped",
 				},
 			});
 		});
@@ -748,41 +721,25 @@ describe("SharedTreeChangeFamily", () => {
 		describe.skip("future policy", () => {
 			testRebases({
 				dataOverSchema: {
-					compatible: outcome([42], numberOrStringSchema, Satisfied),
-					incompatible: outcome([], nullSchema, ImplicitViolation),
-					schemaConflictedThenCompatible: outcome([42], numberOrStringSchema, Satisfied),
-					schemaConflictedThenIncompatible: outcome([], nullSchema, ImplicitViolation),
+					compatible: "preserved",
+					incompatible: "dropped",
+					schemaConflictedThenCompatible: "preserved",
+					schemaConflictedThenIncompatible: "dropped",
 				},
 				schemaOverData: {
-					compatible: outcome([42], numberOrStringSchema, Satisfied),
-					incompatible: outcome([42], numberSchema, ImplicitViolation),
-					dataConflictedThenIncompatible: outcome([43], numberSchema, ImplicitViolation),
+					compatible: "preserved",
+					incompatible: "dropped",
+					dataConflictedThenIncompatible: "dropped",
 				},
 				schemaOverSchema: {
-					compatible: outcome([], numberOrStringSchema, Satisfied),
-					incompatible: outcome([], nullSchema, ImplicitViolation),
-					schemaConflictedThenCompatible: outcome([], numberOrStringSchema, Satisfied),
-					schemaConflictedThenIncompatible: outcome(
-						[],
-						numberOrStringSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenCompatibleCanResolve: outcome([42], numberSchema, Satisfied),
-					dataConflictedThenCompatibleCannotResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenIncompatibleCannotResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
-					dataConflictedThenIncompatibleCanResolve: outcome(
-						[42],
-						numberSchema,
-						ImplicitViolation,
-					),
+					compatible: "preserved",
+					incompatible: "dropped",
+					schemaConflictedThenCompatible: "preserved",
+					schemaConflictedThenIncompatible: "dropped",
+					dataConflictedThenCompatibleCanResolve: "preserved",
+					dataConflictedThenCompatibleCannotResolve: "dropped",
+					dataConflictedThenIncompatibleCannotResolve: "dropped",
+					dataConflictedThenIncompatibleCanResolve: "dropped",
 				},
 			});
 		});
@@ -810,7 +767,10 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
 					apply(checkout, tag(rebased, setRootChange.revision));
 
-					expectOutcome(checkout, rebased, expectations.dataOverSchema.compatible);
+					const expected = expectations.dataOverSchema.compatible;
+					expectJsonTree(checkout, expected === "preserved" ? [42] : []);
+					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+					expectRebaseStatus(rebased, expected);
 				});
 
 				it(cases.dataOverSchema.incompatible, () => {
@@ -832,7 +792,10 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, nullSchema);
 					apply(checkout, tag(rebased, setRootChange.revision));
 
-					expectOutcome(checkout, rebased, expectations.dataOverSchema.incompatible);
+					const expected = expectations.dataOverSchema.incompatible;
+					expectJsonTree(checkout, expected === "preserved" ? [42] : []);
+					expectSchemaEqual(checkout.storedSchema, nullSchema);
+					expectRebaseStatus(rebased, expected);
 				});
 
 				it(cases.dataOverSchema.schemaConflictedThenCompatible, () => {
@@ -868,11 +831,10 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
 					apply(checkout, tag(rebasedOverNumberOrString, setRootChange.revision));
 
-					expectOutcome(
-						checkout,
-						rebasedOverNumberOrString,
-						expectations.dataOverSchema.schemaConflictedThenCompatible,
-					);
+					const expected = expectations.dataOverSchema.schemaConflictedThenCompatible;
+					expectJsonTree(checkout, expected === "preserved" ? [42] : []);
+					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
+					expectRebaseStatus(rebasedOverNumberOrString, expected);
 				});
 
 				it(cases.dataOverSchema.schemaConflictedThenIncompatible, () => {
@@ -907,11 +869,10 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, nullSchema);
 					apply(checkout, tag(rebasedOverNull, setRootChange.revision));
 
-					expectOutcome(
-						checkout,
-						rebasedOverNull,
-						expectations.dataOverSchema.schemaConflictedThenIncompatible,
-					);
+					const expected = expectations.dataOverSchema.schemaConflictedThenIncompatible;
+					expectJsonTree(checkout, expected === "preserved" ? [42] : []);
+					expectSchemaEqual(checkout.storedSchema, nullSchema);
+					expectRebaseStatus(rebasedOverNull, expected);
 				});
 			});
 
@@ -936,7 +897,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectJsonTree(checkout, [42]);
 					apply(checkout, tag(rebased, allowNumberOrString.revision));
 
-					expectOutcome(checkout, rebased, expectations.schemaOverData.compatible);
+					const expected = expectations.schemaOverData.compatible;
+					expectJsonTree(checkout, [42]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? numberOrStringSchema : numberSchema,
+					);
+					expectRebaseStatus(rebased, expected);
 				});
 
 				it(cases.schemaOverData.incompatible, () => {
@@ -957,7 +924,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectJsonTree(checkout, [42]);
 					apply(checkout, tag(rebased, nullSchemaChange.revision));
 
-					expectOutcome(checkout, rebased, expectations.schemaOverData.incompatible);
+					const expected = expectations.schemaOverData.incompatible;
+					expectJsonTree(checkout, [42]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? nullSchema : numberSchema,
+					);
+					expectRebaseStatus(rebased, expected);
 				});
 
 				it(cases.schemaOverData.dataConflictedThenIncompatible, () => {
@@ -988,11 +961,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectJsonTree(checkout, [43]);
 					apply(checkout, tag(rebasedOver43, nullSchemaChange.revision));
 
-					expectOutcome(
-						checkout,
-						rebasedOver43,
-						expectations.schemaOverData.dataConflictedThenIncompatible,
+					const expected = expectations.schemaOverData.dataConflictedThenIncompatible;
+					expectJsonTree(checkout, [43]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? nullSchema : numberSchema,
 					);
+					expectRebaseStatus(rebasedOver43, expected);
 				});
 			});
 
@@ -1017,7 +992,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberSchema);
 					apply(checkout, tag(rebased));
 
-					expectOutcome(checkout, rebased, expectations.schemaOverSchema.compatible);
+					const expected = expectations.schemaOverSchema.compatible;
+					expectJsonTree(checkout, []);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? numberOrStringSchema : numberSchema,
+					);
+					expectRebaseStatus(rebased, expected);
 				});
 
 				it(cases.schemaOverSchema.incompatible, () => {
@@ -1040,7 +1021,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, nullSchema);
 					apply(checkout, tag(rebased));
 
-					expectOutcome(checkout, rebased, expectations.schemaOverSchema.incompatible);
+					const expected = expectations.schemaOverSchema.incompatible;
+					expectJsonTree(checkout, []);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? numberOrStringSchema : nullSchema,
+					);
+					expectRebaseStatus(rebased, expected);
 				});
 
 				it(cases.schemaOverSchema.schemaConflictedThenCompatible, () => {
@@ -1083,11 +1070,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberSchema);
 					apply(checkout, tag(rebasedOverNumber));
 
-					expectOutcome(
-						checkout,
-						rebasedOverNumber,
-						expectations.schemaOverSchema.schemaConflictedThenCompatible,
+					const expected = expectations.schemaOverSchema.schemaConflictedThenCompatible;
+					expectJsonTree(checkout, []);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? numberOrStringSchema : numberSchema,
 					);
+					expectRebaseStatus(rebasedOverNumber, expected);
 				});
 
 				it(cases.schemaOverSchema.schemaConflictedThenIncompatible, () => {
@@ -1123,11 +1112,13 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberOrStringSchema);
 					apply(checkout, tag(rebasedOverNumberOrString));
 
-					expectOutcome(
-						checkout,
-						rebasedOverNumberOrString,
-						expectations.schemaOverSchema.schemaConflictedThenIncompatible,
+					const expected = expectations.schemaOverSchema.schemaConflictedThenIncompatible;
+					expectJsonTree(checkout, []);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? nullSchema : numberOrStringSchema,
 					);
+					expectRebaseStatus(rebasedOverNumberOrString, expected);
 				});
 
 				it(cases.schemaOverSchema.dataConflictedThenCompatibleCanResolve, () => {
@@ -1163,8 +1154,10 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberSchema);
 					apply(checkout, tag(rebasedOverNumber, narrowToNumber.revision));
 
-					expectOutcome(
-						checkout,
+					// The base already installed the proposed schema, so only the constraint status distinguishes the outcomes.
+					expectJsonTree(checkout, [42]);
+					expectSchemaEqual(checkout.storedSchema, numberSchema);
+					expectRebaseStatus(
 						rebasedOverNumber,
 						expectations.schemaOverSchema.dataConflictedThenCompatibleCanResolve,
 					);
@@ -1203,11 +1196,14 @@ describe("SharedTreeChangeFamily", () => {
 					expectSchemaEqual(checkout.storedSchema, numberSchema);
 					apply(checkout, tag(rebasedOverNumber, requireEmptyRoot.revision));
 
-					expectOutcome(
-						checkout,
-						rebasedOverNumber,
-						expectations.schemaOverSchema.dataConflictedThenCompatibleCannotResolve,
+					const expected =
+						expectations.schemaOverSchema.dataConflictedThenCompatibleCannotResolve;
+					expectJsonTree(checkout, [42]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? emptySchema : numberSchema,
 					);
+					expectRebaseStatus(rebasedOverNumber, expected);
 				});
 
 				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve, () => {
@@ -1232,7 +1228,7 @@ describe("SharedTreeChangeFamily", () => {
 
 		function checkDataConflictedProposalOverNumber(
 			proposed: TreeStoredSchema,
-			expected: ExpectedOutcome,
+			expected: "preserved" | "dropped",
 		): void {
 			const proposal = tag(makeCompareAndSwapChange(numberOrNullSchema, proposed));
 			const set42 = makeSetRootChange(42);
@@ -1260,25 +1256,24 @@ describe("SharedTreeChangeFamily", () => {
 			apply(checkout, installNumber);
 			expectSchemaEqual(checkout.storedSchema, numberSchema);
 			apply(checkout, tag(rebasedOverNumber, proposal.revision));
-			expectOutcome(checkout, rebasedOverNumber, expected);
+			expectJsonTree(checkout, [42]);
+			expectSchemaEqual(
+				checkout.storedSchema,
+				expected === "preserved" ? proposed : numberSchema,
+			);
+			expectRebaseStatus(rebasedOverNumber, expected);
 		}
 
-		function outcome(
-			tree: JsonCompatible[],
-			schema: TreeStoredSchema,
-			status: ConstraintStatus,
-		): ExpectedOutcome {
-			return { tree, schema, status };
-		}
-
-		function expectOutcome(
-			checkout: ITreeCheckout,
+		function expectRebaseStatus(
 			rebased: SharedTreeChange,
-			expected: ExpectedOutcome,
+			expected: "preserved" | "dropped",
 		): void {
-			expectJsonTree(checkout, expected.tree);
-			expectSchemaEqual(checkout.storedSchema, expected.schema);
-			assert.equal(getConstraintStatus(rebased), expected.status);
+			assert.equal(
+				getConstraintStatus(rebased),
+				expected === "preserved"
+					? ConstraintStatus.Satisfied
+					: ConstraintStatus.ImplicitViolation,
+			);
 		}
 
 		function makeSchemaChange(innerChange: SchemaChangeset): SharedTreeChange {
