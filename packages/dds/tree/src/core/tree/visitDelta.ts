@@ -700,6 +700,43 @@ function detachPass(
 }
 
 /**
+ * Attaching the currently visited detached root beneath itself would close a cycle.
+ * {@link fixedPointVisitOfRoots} isolates that root before visiting nested edits,
+ * so a source span containing it has just one node.
+ */
+function wouldCreateAttachCycle(
+	firstSourceId: Delta.DetachedNodeId,
+	currentRoot: Delta.DetachedNodeId | undefined,
+): boolean {
+	return currentRoot !== undefined && areDetachedNodeIdsEqual(firstSourceId, currentRoot);
+}
+
+/**
+ * Checks the entire incoming range before any part of the replacement is applied.
+ */
+function areReplacementSourcesReady(
+	firstId: Delta.DetachedNodeId,
+	count: number,
+	config: PassConfig,
+): boolean {
+	for (let offset = 0; offset < count; ) {
+		const id = offsetDetachId(firstId, offset);
+		const source = config.detachedFieldIndex.getFirst(id, count - offset);
+		if (source.value === undefined || wouldCreateAttachCycle(id, config.currentRoot)) {
+			return false;
+		}
+		if (
+			firstRootChangeOffset(config.detachPassRoots, id, source.length) < source.length ||
+			firstRootChangeOffset(config.attachPassRoots, id, source.length) < source.length
+		) {
+			return false;
+		}
+		offset += source.length;
+	}
+	return true;
+}
+
+/**
  * Applies a replacement when its roots are ready and neither side needs further nested edits.
  * Returns false without changing the visitor or detached-field index when separate passes are needed.
  */
@@ -717,21 +754,8 @@ function tryReplace(
 	) {
 		return false;
 	}
-	for (let offset = 0; offset < mark.count; ) {
-		const id = offsetDetachId(mark.attach, offset);
-		const source = config.detachedFieldIndex.getFirst(id, mark.count - offset);
-		if (
-			source.value === undefined ||
-			(config.currentRoot !== undefined &&
-				config.currentRoot.major === id.major &&
-				config.currentRoot.minor >= id.minor &&
-				config.currentRoot.minor < id.minor + source.length) ||
-			firstRootChangeOffset(config.detachPassRoots, id, source.length) < source.length ||
-			firstRootChangeOffset(config.attachPassRoots, id, source.length) < source.length
-		) {
-			return false;
-		}
-		offset += source.length;
+	if (!areReplacementSourcesReady(mark.attach, mark.count, config)) {
+		return false;
 	}
 	for (let offset = 0; offset < mark.count; ) {
 		const attachId = offsetDetachId(mark.attach, offset);
@@ -881,10 +905,7 @@ function attachPass(
 				const sourceField = config.detachedFieldIndex.toFieldKey(root);
 				const offsetIndex = index + offset - omittedAttaches;
 				const range = { start: sourceIndex, end: sourceIndex + count };
-				if (
-					config.currentRoot !== undefined &&
-					areDetachedNodeIdsEqual(offsetAttachId, config.currentRoot)
-				) {
+				if (wouldCreateAttachCycle(offsetAttachId, config.currentRoot)) {
 					assert(
 						count === 1 &&
 							sourceIndex === 0 &&
