@@ -18,6 +18,7 @@ describeStress("SharedTree axiom tests", ({ stressMode }) => {
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
 		generateOperations: withRevertToOperations(moveAndRemoveEditGenerator, 1),
+		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
 		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 		config: {},
 	});

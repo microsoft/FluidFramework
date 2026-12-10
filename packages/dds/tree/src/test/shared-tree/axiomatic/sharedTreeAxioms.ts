@@ -190,6 +190,12 @@ export interface SharedTreeAxiomTestConfig<TConfig> {
 	/** Configuration passed to the operation generator. */
 	readonly config: TConfig;
 	/**
+	 * Number of commits in each history used to test composition application.
+	 * Must be an integer of at least 2.
+	 * @defaultValue 3
+	 */
+	readonly numberOfEditsToVerifyCompositionApplication?: number;
+	/**
 	 * Number of commits in each history used to test composition associativity.
 	 * Must be an integer of at least 3. Left-leaning and right-leaning compositions are compared.
 	 * @defaultValue 3
@@ -211,10 +217,18 @@ export function testSharedTreeAxioms<TConfig>(
 	options: SharedTreeAxiomTestConfig<TConfig>,
 ): void {
 	const { title, createCheckout, generateOperations, config } = options;
-	const compositionAssociativityLength =
+	const numberOfEditsToVerifyCompositionApplication =
+		options.numberOfEditsToVerifyCompositionApplication ?? 3;
+	assert(
+		Number.isInteger(numberOfEditsToVerifyCompositionApplication) &&
+			numberOfEditsToVerifyCompositionApplication >= 2,
+		"Composition application length must be an integer of at least 2",
+	);
+	const numberOfEditsToVerifyCompositionAssociativity =
 		options.numberOfEditsToVerifyCompositionAssociativity ?? 3;
 	assert(
-		Number.isInteger(compositionAssociativityLength) && compositionAssociativityLength >= 3,
+		Number.isInteger(numberOfEditsToVerifyCompositionAssociativity) &&
+			numberOfEditsToVerifyCompositionAssociativity >= 3,
 		"Composition associativity length must be an integer of at least 3",
 	);
 	let parent: TreeCheckout;
@@ -246,7 +260,9 @@ export function testSharedTreeAxioms<TConfig>(
 		});
 	}
 
-	describe(title, () => {
+	describe(title, function () {
+		this.timeout(10 * 60_000);
+
 		testAxiom("rebase identity", () => {
 			let scenarioNumber = 0;
 			const empty = adapter.empty();
@@ -345,10 +361,9 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		testAxiom("composition application", function () {
-			this.timeout(10_000);
+		testAxiom("composition application", () => {
 			let scenarioNumber = 0;
-			for (const edits of historiesOfDepth(2)) {
+			for (const edits of historiesOfDepth(numberOfEditsToVerifyCompositionApplication)) {
 				const composed = adapter.compose(edits);
 
 				// Act & verify: S $ (A ○ B) <=> S $ A $ B
@@ -357,12 +372,11 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		testAxiom("composition associativity", function () {
-			this.timeout(600_000);
+		testAxiom("composition associativity", () => {
 			let scenarioNumber = 0;
 			const tag = mintRevisionTag();
 
-			for (const history of historiesOfDepth(compositionAssociativityLength)) {
+			for (const history of historiesOfDepth(numberOfEditsToVerifyCompositionAssociativity)) {
 				let left: TaggedChange<SharedTreeChange> = history[0];
 				const leftCompositions: TaggedChange<SharedTreeChange>[] = [];
 				for (let index = 1; index < history.length; index++) {
@@ -383,8 +397,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		testAxiom("rebase left-distributivity", function () {
-			this.timeout(10_000);
+		testAxiom("rebase left-distributivity", () => {
 			const trunkHistories = [...historiesOfDepth(2)];
 			const branchHistories = [...historiesOfDepth(1)];
 			let scenarioNumber = 1;
@@ -407,8 +420,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		testAxiom("rebase right-distributivity", function () {
-			this.timeout(10_000);
+		testAxiom("rebase right-distributivity", () => {
 			const trunkHistories = [...historiesOfDepth(1)];
 			const branchHistories = [...historiesOfDepth(2)];
 			let scenarioNumber = 1;
