@@ -1147,6 +1147,10 @@ export interface EncodingTestData<TDecoded, TEncoded, TContext = void> {
 		? [name: string, data: TDecoded][]
 		: [name: string, data: TDecoded, context: TContext][];
 	/**
+	 * Names of round-trip cases to skip without removing them from the suite.
+	 */
+	skippedNames?: readonly string[];
+	/**
 	 * Contains malformed encoded data which a particular version's codec should fail to decode.
 	 */
 	failures?: {
@@ -1252,7 +1256,9 @@ export function makeEncodingTestSuite<
 						includeStringification ? "with stringification" : "without stringification",
 						() => {
 							for (const [name, data, context] of successes) {
-								it(name, () => {
+								const itFn =
+									encodingTestData.skippedNames?.includes(name) === true ? it.skip : it;
+								itFn(name, () => {
 									let encoded = jsonCodec.encode(data, context);
 									if (includeStringification) {
 										encoded = JSON.parse(JSON.stringify(encoded));

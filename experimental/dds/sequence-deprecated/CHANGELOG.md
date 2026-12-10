@@ -1,5 +1,9 @@
 # @fluid-experimental/sequence-deprecated
 
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -294,6 +298,7 @@ Dependency updates only.
 
 The `PropertyManager` class, along with the `propertyManager` properties and `addProperties` functions on segments and intervals, are not intended for external use.
 These elements will be removed in a future release for the following reasons:
+
 - There are no scenarios where they need to be used directly.
 - Using them directly will cause eventual consistency problems.
 - Upcoming features will require modifications to these mechanisms.
@@ -334,6 +339,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
