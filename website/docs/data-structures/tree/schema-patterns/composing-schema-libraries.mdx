@@ -53,10 +53,9 @@ For example, `import { rowComponent } from "./row.js"` refers to the module cont
 
 ### Define the consumer contract
 
-Every item exposes its logical children through `getItems()`.
-Groups also expose their orientation and an insertion operation.
-The consumer can traverse these public children without knowing which stored collection or fields implement them.
-Encapsulation hides representation, not necessarily logical structure.
+Start with what a consumer needs to do, not with the fields each library stores.
+In this editor, finding nested text requires a way to visit an item's children. Each item therefore exposes `getItems()`; text returns no children, while a group returns the items it contains.
+Groups also expose their orientation and a way to add an item. Callers need those logical operations, not the underlying collection.
 
 Place these contracts in a module that does not import any item implementation:
 
@@ -168,8 +167,8 @@ It is a standalone schema example, not a migration or replacement of that guide'
 
 ### Contribute a row
 
-A row needs the final item set, which is not yet available when its component factory runs.
-Capture that dependency in a memoized schema getter:
+The text schema can be defined up front because it does not depend on other contributions. A row needs the final list of allowed child types, but the composition is not complete when the row's component factory runs.
+The factory returns a memoized getter. On its first call after composition, it builds the row schema using the list of contributed schema getters, without evaluating every child schema at that point:
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":117,"end":147} */}
 
@@ -275,9 +274,8 @@ export const columnComponent = ((lazyComposition) => {
 
 {/* markdown-magic:end */}
 
-The distinct scopes apply to both the group and its named child collection.
-Each library can accept the other's nodes because both obtain allowed types from the final composition.
-The small implementation repetition keeps this standalone example independent of configurable factories.
+The two libraries use distinct scopes for both their groups and their named child collections, so the classes can coexist in one view.
+What they share is the source of their allowed types: when the application selects both libraries, each group's collection permits nodes contributed by the other. Neither library has to import the other or use a configurable group factory.
 
 ### Types at composition boundaries
 
