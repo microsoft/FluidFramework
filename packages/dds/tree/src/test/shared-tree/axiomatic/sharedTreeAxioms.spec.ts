@@ -9,6 +9,7 @@ import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
 import { numberEditGenerator } from "./numberFieldWorkload.js";
 import { withRevertToOperations } from "./revertToGeneration.js";
+import { atMost } from "./historyGeneration.js";
 import { schemaEditGenerator } from "./schemaWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 
@@ -17,9 +18,9 @@ describeStress("SharedTree axiom tests", ({ stressMode }) => {
 	testSharedTreeAxioms({
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
-		generateOperations: withRevertToOperations(moveAndRemoveEditGenerator, 1),
-		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
-		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
+		generateOperations: withRevertToOperations(atMost(4, moveAndRemoveEditGenerator), 1),
+		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 6 : 6,
+		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 6 : 6,
 		config: {},
 	});
 	testSharedTreeAxioms({

@@ -23,6 +23,31 @@ export type SharedTreeOperationGenerator<TConfig> = (
 ) => Iterable<SharedTreeTestOperation>;
 
 /**
+ * Limit each invocation of an operation generator to its first `max` operations.
+ * @param operations - The generator to limit. Its arguments and operation order are preserved.
+ * @param max - Maximum number of operations to yield. Must be a positive integer.
+ * @remarks
+ * Operations are generated lazily. The source iterator is closed when the limit is reached
+ * or when the returned iterator is closed early.
+ */
+export function atMost<TConfig>(
+	max: number,
+	operations: SharedTreeOperationGenerator<TConfig>,
+): SharedTreeOperationGenerator<TConfig> {
+	assert(Number.isInteger(max) && max > 0, "Operation limit must be a positive integer");
+	return function* (state, depth, config) {
+		let count = 0;
+		for (const operation of operations(state, depth, config)) {
+			yield operation;
+			count++;
+			if (count === max) {
+				return;
+			}
+		}
+	};
+}
+
+/**
  * A complete committed change and the description of the operation that authored it.
  */
 export interface NamedSharedTreeChange extends TaggedChange<SharedTreeChange> {
