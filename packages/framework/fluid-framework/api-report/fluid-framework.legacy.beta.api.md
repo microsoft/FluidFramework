@@ -120,7 +120,10 @@ export interface ArrayNodeTreeChangedRetainOp extends ArrayNodeRetainOp {
 }
 
 // @beta
-export function asBeta<TSchema extends ImplicitFieldSchema>(view: TreeView<TSchema>): TreeViewBeta<TSchema>;
+export function asBeta<TSchema extends ImplicitFieldSchema, TInput extends object = TreeView<TSchema>>(value: TInput & (TreeView<TSchema> | SchemaFactory<string | undefined, never>)): TInput extends {
+    readonly scope: infer TScope extends string | undefined;
+    object: (...args: infer TParameters) => unknown;
+} ? SchemaFactoryBeta<TScope, TParameters[0] & (number | string)> : TreeViewBeta<TSchema>;
 
 // @public
 export enum AttachState {
@@ -1381,6 +1384,7 @@ export interface SchemaCompatibilityStatus {
 // @beta @sealed
 export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus {
     readonly discrepancies: readonly SchemaDiscrepancy[] | undefined;
+    readonly toleratedDiscrepancies: readonly SchemaViewToleratedDiscrepancy[];
     readonly upgrade: CompatibilityResult<SchemaUpgradeIncompatibility>;
     readonly view: CompatibilityResult<SchemaViewIncompatibility>;
 }
@@ -1529,7 +1533,7 @@ export type SchemaUpgradeFieldKindIncompatibility = {
 };
 
 // @beta @sealed
-export type SchemaUpgradeIncompatibility = SchemaUpgradeAllowedTypesIncompatibility | SchemaUpgradeFieldKindIncompatibility | SchemaUpgradeValueSchemaIncompatibility | SchemaUpgradeNodeKindIncompatibility | SchemaUpgradeMissingNodeSchemaIncompatibility | SchemaUpgradeUnsatisfiedNodeSchemaIncompatibility | SchemaUpgradeViewIncompatibility;
+export type SchemaUpgradeIncompatibility = SchemaUpgradeAllowedTypesIncompatibility | SchemaUpgradeFieldKindIncompatibility | SchemaUpgradeValueSchemaIncompatibility | SchemaUpgradeNodeKindIncompatibility | SchemaUpgradeMissingNodeSchemaIncompatibility | SchemaUpgradeUnsatisfiedNodeSchemaIncompatibility | SchemaUpgradeVersionIncompatibility | SchemaUpgradeViewIncompatibility;
 
 // @beta @sealed
 export type SchemaUpgradeMissingNodeSchemaIncompatibility = {
@@ -1564,6 +1568,14 @@ export type SchemaUpgradeValueSchemaIncompatibility = {
 };
 
 // @beta @sealed
+export type SchemaUpgradeVersionIncompatibility = {
+    readonly mismatch: "schemaVersion";
+    readonly reason: SchemaIncompatibilityReason;
+    readonly proposed: Readonly<Record<string, number>> | undefined;
+    readonly stored: Readonly<Record<string, number>> | undefined;
+};
+
+// @beta @sealed
 export type SchemaUpgradeViewIncompatibility = {
     readonly mismatch: "viewIncompatibleAfterUpgrade";
     readonly reason: SchemaIncompatibilityReason;
@@ -1580,6 +1592,11 @@ export type SchemaValueSchemaDiscrepancy = {
 
 // @beta @sealed
 export type SchemaViewIncompatibility = SchemaDiscrepancy & {
+    readonly reason: SchemaIncompatibilityReason;
+};
+
+// @beta @sealed
+export type SchemaViewToleratedDiscrepancy = SchemaDiscrepancy & {
     readonly reason: SchemaIncompatibilityReason;
 };
 

@@ -14,6 +14,7 @@ import {
 	type TreeFieldStoredSchema,
 	type TreeNodeSchemaIdentifier,
 	type TreeStoredSchema,
+	type SchemaVersions,
 } from "../core/index.js";
 import { defaultSchemaPolicy, FieldKinds } from "../feature-libraries/index.js";
 import { getOrCreate, oneFromIterable } from "../util/index.js";
@@ -35,7 +36,11 @@ import {
 	type ImplicitFieldSchema,
 	normalizeFieldSchema,
 } from "./fieldSchema.js";
-import { isObjectNodeSchema, type ObjectNodeSchemaPrivate } from "./node-kinds/index.js";
+import {
+	isObjectNodeSchema,
+	type ObjectNodeSchemaPrivate,
+	// eslint-disable-next-line import-x/no-internal-modules -- Importing the node-kinds barrel makes a dependency cycle.
+} from "./node-kinds/object/objectNodeTypes.js";
 import type {
 	SchemaType,
 	SimpleFieldSchema,
@@ -412,8 +417,13 @@ export function getRootSchemaDerivedData(
 export function toUpgradeSchema(
 	root: ImplicitFieldSchema,
 	stagedSchemaUpgrades?: Iterable<SchemaUpgrade> | StagedSchemaUpgradePolicy,
+	schemaVersion?: SchemaVersions,
 ): TreeStoredSchema {
-	return toStoredSchema(root, resolveStoredSchemaGenerationOptions(stagedSchemaUpgrades));
+	const stored = toStoredSchema(
+		root,
+		resolveStoredSchemaGenerationOptions(stagedSchemaUpgrades),
+	);
+	return schemaVersion === undefined ? stored : { ...stored, schemaVersion };
 }
 
 /**
@@ -524,8 +534,45 @@ export function getSchemaUpgradeCandidate(
 			}
 		}
 
-		return { rootFieldSchema, nodeSchema };
+		return {
+			rootFieldSchema,
+			nodeSchema,
+			schemaVersion: composeSchemaVersions(
+				storedSchema.schemaVersion,
+				viewSchema.schemaVersion,
+			),
+		};
 	});
+}
+
+/**
+ * Combines stored and configured schema versions, keeping the highest value for each identifier and retaining omitted stored identifiers.
+ *
+ * @remarks
+ * Neither input is modified.
+ * The result preserves version history but does not authorize an upgrade:
+ * {@link isSchemaUpgradeAllowed} must also check the original configured versions before permitting changes that require a version increase.
+ *
+ * @param stored - Versions already stored in the document, or `undefined` if it is unversioned.
+ * @param requested - Versions configured by the view, which may omit or decrease stored versions during rollback.
+ * @returns The combined versions, or `undefined` if neither input has a version map.
+ * An empty map remains distinct from `undefined`.
+ */
+function composeSchemaVersions(
+	stored: SchemaVersions | undefined,
+	requested: SchemaVersions | undefined,
+): SchemaVersions | undefined {
+	if (stored === undefined) {
+		return requested;
+	}
+	if (requested === undefined) {
+		return stored;
+	}
+	const composed = new Map(stored);
+	for (const [identifier, version] of requested) {
+		composed.set(identifier, Math.max(composed.get(identifier) ?? version, version));
+	}
+	return composed;
 }
 
 /**
@@ -663,8 +710,13 @@ function composeFieldSchema(
 export function toInitialSchema(
 	root: ImplicitFieldSchema,
 	stagedSchemaUpgrades?: Iterable<SchemaUpgrade> | StagedSchemaUpgradePolicy,
+	schemaVersion?: SchemaVersions,
 ): TreeStoredSchema {
-	return toStoredSchema(root, resolveStoredSchemaGenerationOptions(stagedSchemaUpgrades));
+	const stored = toStoredSchema(
+		root,
+		resolveStoredSchemaGenerationOptions(stagedSchemaUpgrades),
+	);
+	return schemaVersion === undefined ? stored : { ...stored, schemaVersion };
 }
 
 /**
@@ -838,6 +890,11 @@ function addDefinition(
  * @sealed @alpha
  */
 export interface TreeSchema extends SimpleTreeSchema<SchemaType.View> {
+	/**
+	 * Contains the application-defined versions for this schema.
+	 */
+	readonly schemaVersion?: SchemaVersions;
+
 	readonly root: FieldSchemaAlpha;
 
 	readonly definitions: ReadonlyMap<

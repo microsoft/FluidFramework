@@ -11,6 +11,10 @@ Read and follow the linked guides relevant to the task, including the language-s
 These requirements apply to source-code comments and API documentation as well as standalone documentation.
 Follow the [Fluid Terminology guidelines](../docs/content/Guidelines/Documentation-Guidelines/Fluid-Terminology.md) for project-specific terminology.
 
+When answering questions about Fluid, consult the relevant section of the [repository glossary](../glossary.md).
+Avoid making up names for cases or concepts that aren't in the glossary. Instead, describe the case or concept, even if being clear takes a few more words.
+If you find a useful term already used in the code or docs but missing from the glossary, you can suggest adding it.
+
 ## Changesets
 
 Add a changeset for user-facing changes only if the affected release group uses changesets.

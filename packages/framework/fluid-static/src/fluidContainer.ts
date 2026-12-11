@@ -319,12 +319,12 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 	extends TypedEventEmitter<IFluidContainerEvents>
 	implements IFluidContainer<TContainerSchema>, IFluidContainerInternal
 {
-	private readonly connectedHandler = (): boolean => this.emit("connected");
-	private readonly disconnectedHandler = (): boolean => this.emit("disconnected");
-	private readonly disposedHandler = (error?: ICriticalContainerError): boolean =>
+	readonly #connectedHandler = (): boolean => this.emit("connected");
+	readonly #disconnectedHandler = (): boolean => this.emit("disconnected");
+	readonly #disposedHandler = (error?: ICriticalContainerError): boolean =>
 		this.emit("disposed", error);
-	private readonly savedHandler = (): boolean => this.emit("saved");
-	private readonly dirtyHandler = (): boolean => this.emit("dirty");
+	readonly #savedHandler = (): boolean => this.emit("saved");
+	readonly #dirtyHandler = (): boolean => this.emit("dirty");
 	public readonly acquireExtension: ContainerExtensionStore["acquireExtension"];
 
 	public constructor(
@@ -334,11 +334,11 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 	) {
 		super();
 		this.acquireExtension = extensionStore.acquireExtension.bind(extensionStore);
-		container.on("connected", this.connectedHandler);
-		container.on("closed", this.disposedHandler);
-		container.on("disconnected", this.disconnectedHandler);
-		container.on("saved", this.savedHandler);
-		container.on("dirty", this.dirtyHandler);
+		container.on("connected", this.#connectedHandler);
+		container.on("closed", this.#disposedHandler);
+		container.on("disconnected", this.#disconnectedHandler);
+		container.on("saved", this.#savedHandler);
+		container.on("dirty", this.#dirtyHandler);
 	}
 
 	public get isDirty(): boolean {
@@ -396,11 +396,11 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 
 	public dispose(): void {
 		this.container.close();
-		this.container.off("connected", this.connectedHandler);
-		this.container.off("closed", this.disposedHandler);
-		this.container.off("disconnected", this.disconnectedHandler);
-		this.container.off("saved", this.savedHandler);
-		this.container.off("dirty", this.dirtyHandler);
+		this.container.off("connected", this.#connectedHandler);
+		this.container.off("closed", this.#disposedHandler);
+		this.container.off("disconnected", this.#disconnectedHandler);
+		this.container.off("saved", this.#savedHandler);
+		this.container.off("dirty", this.#dirtyHandler);
 	}
 
 	public async uploadBlob(blob: ArrayBufferLike): Promise<IFluidHandle<ArrayBufferLike>> {

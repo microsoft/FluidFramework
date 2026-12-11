@@ -90,31 +90,50 @@ describe("example startup views", () => {
 				return loaded;
 			});
 			const result = await createOrLoadExampleContainer(client, kind, () =>
-				assert.fail("Loading must not initialize the tree again"),
+				assert.fail("Loading must not initialize the root again"),
 			);
 			assert.equal(result, loaded);
 		});
 
-		it("closes a failed initialization without attaching or publishing its ID", async () => {
+		it("attaches without an initializer", async () => {
 			const client = getExampleServiceClient();
-			const error = new Error("Initialization failed");
-			let closed = false;
+			const attached = { id: "created", data: { initialized: false } };
 			mock.method(client, "createContainer", async () => ({
-				data: { initialized: false },
-				close: () => {
-					closed = true;
-				},
-				attach: async () => assert.fail("Failed initialization must not attach"),
+				data: attached.data,
+				close: () => assert.fail("Successful attachment should not close the container"),
+				attach: async () => attached,
 			}));
-			await assert.rejects(
-				createOrLoadExampleContainer(client, kind, async () => {
-					throw error;
-				}),
-				(failure) => failure === error,
-			);
-			assert(closed);
-			assert.equal(location.hash, "");
+			assert.equal(await createOrLoadExampleContainer(client, kind), attached);
+			assert.equal(location.hash, "#created");
 		});
+
+		for (const phase of ["initialize", "attach"] as const) {
+			it(`closes after ${phase} fails without publishing the document ID`, async () => {
+				const client = getExampleServiceClient();
+				const error = new Error(`${phase} failed`);
+				let closed = false;
+				mock.method(client, "createContainer", async () => ({
+					data: { initialized: false },
+					close: () => {
+						closed = true;
+					},
+					attach: async () => {
+						assert.equal(phase, "attach", "Failed initialization must not attach");
+						throw error;
+					},
+				}));
+				await assert.rejects(
+					createOrLoadExampleContainer(client, kind, async () => {
+						if (phase === "initialize") {
+							throw error;
+						}
+					}),
+					(failure) => failure === error,
+				);
+				assert(closed);
+				assert.equal(location.hash, "");
+			});
+		}
 	});
 
 	afterEach(() => {

@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
+
 import {
 	EmptyKey,
 	CursorLocationType,
@@ -154,6 +156,7 @@ describe("chunkCursor", () => {
 			const replacement = numericBasicChunk(2);
 			const chunks: TreeChunk[] = [original];
 			const calls: string[] = [];
+			let adapter: ReturnType<BasicChunk["getEditCursor"]> | undefined;
 			const cursor = new ChunkCursor(new ChunkSequenceCursor(chunks), {
 				prepareChunk: (owned, index) => {
 					assert.equal(owned, chunks);
@@ -167,17 +170,25 @@ describe("chunkCursor", () => {
 					assert.equal(chunk, replacement);
 					assert.equal(original.isUnreferenced(), true);
 					calls.push("adapter");
-					return replacement.getEditCursor();
+					adapter = replacement.getEditCursor();
+					return adapter;
+				},
+				releaseChunk: () => {
+					adapter?.release();
+					adapter = undefined;
 				},
 			});
 			assert(cursor.firstNode());
 			assert.equal(cursor.value, 2);
 			assert.deepEqual(calls, ["prepare", "adapter"]);
-			assert.throws(() => cursor.fork(), /Editing navigation must not be forked/);
+			assert.throws(
+				() => cursor.fork(),
+				validateAssertionError("Editing navigation must not be forked"),
+			);
 			assert.equal(cursor.restoreOwningField(), 0);
 			assert.equal(cursor.getFieldLength(), 1);
 			cursor.releaseNavigation();
-			assert.throws(() => cursor.value, /Cursor has been freed/);
+			assert.throws(() => cursor.value, validateAssertionError("Cursor has been freed"));
 			assert.equal(replacement.isUnreferenced(), false);
 			replacement.referenceRemoved();
 		});
@@ -208,6 +219,7 @@ describe("chunkCursor", () => {
 			assert.equal(chunk.firstNodeCalls, 1);
 			const editor = chunk.getEditCursor();
 			assert.equal(editor.getFieldChunks, undefined);
+			editor.release();
 			chunk.referenceRemoved();
 		});
 
@@ -229,12 +241,15 @@ describe("chunkCursor", () => {
 			assert.equal(cursor.value, 1);
 			const basicFork = cursor.fork();
 			cursor.select(uniform);
-			assert.throws(() => cursor.value, /Expected an inline-node adapter/);
+			assert.throws(
+				() => cursor.value,
+				validateAssertionError("Expected an inline-node adapter"),
+			);
 			assert(cursor.firstNode());
 			assert.equal(cursor.value, 2);
 			const uniformFork = cursor.fork();
 			cursor.clear();
-			assert.throws(() => cursor.value, /Cursor has been freed/);
+			assert.throws(() => cursor.value, validateAssertionError("Cursor has been freed"));
 			assert.equal(basicFork.value, 1);
 			assert.equal(uniformFork.value, 2);
 			cursor.select(basic);
@@ -329,17 +344,14 @@ describe("chunkCursor", () => {
 		describe("sequence boundaries", () => {
 			it("reuses the owning field array while scanning siblings in both directions", () => {
 				let fieldLookups = 0;
-				class CountedFields extends Map<FieldKey, TreeChunk[]> {
-					public override get(key: FieldKey): TreeChunk[] | undefined {
+				class CountedChunk extends BasicChunk {
+					public override get fields(): ReadonlyMap<FieldKey, readonly TreeChunk[]> {
 						fieldLookups++;
-						return super.get(key);
+						return super.fields;
 					}
 				}
 				const children = Array.from({ length: 100 }, (_, index) => numericBasicChunk(index));
-				const root = new BasicChunk(
-					brand("parent"),
-					new CountedFields([[EmptyKey, children]]),
-				);
+				const root = new CountedChunk(brand("parent"), new Map([[EmptyKey, children]]));
 				const cursor = root.cursor();
 				cursor.enterNode(0);
 				cursor.enterField(EmptyKey);
@@ -354,6 +366,40 @@ describe("chunkCursor", () => {
 					assert.equal(cursor.seekNodes(-1), index > 0);
 				}
 				assert(fieldLookups < 10, `Expected bounded field lookups, observed ${fieldLookups}`);
+				root.referenceRemoved();
+			});
+
+			it("jumps to nodes without scanning through the chunk list", () => {
+				let lengthReads = 0;
+				class CountedChunk extends UniformChunk {
+					public override get topLevelLength(): number {
+						lengthReads++;
+						return super.topLevelLength;
+					}
+				}
+				const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+				const chunks = Array.from(
+					{ length: 4096 },
+					(_, index) =>
+						new CountedChunk(shape.withTopLevelLength(2), [index * 2, index * 2 + 1]),
+				);
+				const root = new SequenceChunk(chunks);
+				const cursor = root.cursor();
+				lengthReads = 0;
+				// The stride is arbitrary but odd, so positions do not repeat before all 8192 are visited.
+				const stride = 7919;
+				for (let i = 0; i < 100; i++) {
+					const index = (i * stride) % 8192;
+					assert.equal(cursor.getFieldLength(), 8192);
+					cursor.enterNode(index);
+					assert.equal(cursor.value, index);
+					const destination = 8191 - index;
+					assert(cursor.seekNodes(destination - index));
+					assert.equal(cursor.value, destination);
+					assert.equal(cursor.fieldIndex, destination);
+					cursor.exitNode();
+				}
+				assert(lengthReads < 1000, `Unexpected sibling scans: ${lengthReads} length reads`);
 				root.referenceRemoved();
 			});
 

@@ -67,7 +67,7 @@ export class SharedTreeChangeFamily
 		ChangeEncodingContext,
 		ChangeDecodingContext
 	>;
-	private readonly modularChangeFamily: ModularChangeFamily;
+	readonly #modularChangeFamily: ModularChangeFamily;
 
 	public readonly validator = debugOnlySharedTreeChangeValidator;
 
@@ -85,13 +85,13 @@ export class SharedTreeChangeFamily
 			codecOptions,
 			chunkCompressionStrategy,
 		);
-		this.modularChangeFamily = new ModularChangeFamily(
+		this.#modularChangeFamily = new ModularChangeFamily(
 			fieldKinds,
 			modularChangeCodec,
 			codecOptions,
 		);
 		this.codecs = makeSharedTreeChangeCodecFamily(
-			this.modularChangeFamily.codecs,
+			this.#modularChangeFamily.codecs,
 			codecOptions,
 		);
 	}
@@ -101,7 +101,7 @@ export class SharedTreeChangeFamily
 		changeReceiver: (change: TaggedChange<SharedTreeChange>) => void,
 	): SharedTreeEditBuilder {
 		return new SharedTreeEditBuilder(
-			this.modularChangeFamily,
+			this.#modularChangeFamily,
 			mintRevisionTag,
 			changeReceiver,
 		);
@@ -116,7 +116,7 @@ export class SharedTreeChangeFamily
 	): (change: SharedTreeChange) => SharedTreeChange {
 		return (change: SharedTreeChange) =>
 			processFn(change, {
-				modularChangeFamily: this.modularChangeFamily,
+				modularChangeFamily: this.#modularChangeFamily,
 			});
 	}
 
@@ -128,7 +128,7 @@ export class SharedTreeChangeFamily
 			if (dataChangeRun.length > 0) {
 				newChanges.push({
 					type: "data",
-					innerChange: this.modularChangeFamily.compose(dataChangeRun),
+					innerChange: this.#modularChangeFamily.compose(dataChangeRun),
 				});
 				dataChangeRun.length = 0;
 			}
@@ -161,7 +161,7 @@ export class SharedTreeChangeFamily
 				case "data": {
 					return {
 						type: "data",
-						innerChange: this.modularChangeFamily.invert(
+						innerChange: this.#modularChangeFamily.invert(
 							mapTaggedChange(change, innerChange.innerChange),
 							isRollback,
 							revision,
@@ -170,7 +170,7 @@ export class SharedTreeChangeFamily
 				}
 				case "schema": {
 					// Reverting schema changes may be supported in the future
-					assert(isRollback, "Reverting schema changes is not supported");
+					assert(isRollback, 0xde1 /* Reverting schema changes is not supported */);
 					return {
 						type: "schema",
 						innerChange: innerChange.innerChange.rollback(),
@@ -223,7 +223,7 @@ export class SharedTreeChangeFamily
 			changes: [
 				{
 					type: "data",
-					innerChange: this.modularChangeFamily.rebase(
+					innerChange: this.#modularChangeFamily.rebase(
 						mapTaggedChange(change, dataChangeIntention.innerChange),
 						mapTaggedChange(over, dataChangeOver.innerChange),
 						revisionMetadata,
@@ -238,7 +238,7 @@ export class SharedTreeChangeFamily
 		const aggregated: Set<RevisionTag | undefined> = new Set();
 		for (const innerChange of change.changes) {
 			if (innerChange.type === "data") {
-				const innerRevisions = this.modularChangeFamily.rebaser.getRevisions(
+				const innerRevisions = this.#modularChangeFamily.rebaser.getRevisions(
 					innerChange.innerChange,
 				);
 				for (const tag of innerRevisions) {
@@ -254,13 +254,13 @@ export class SharedTreeChangeFamily
 		replacer: RevisionReplacer,
 	): SharedTreeChange {
 		return mapDataChanges(change, (inner) =>
-			this.modularChangeFamily.rebaser.changeRevision(inner, replacer),
+			this.#modularChangeFamily.rebaser.changeRevision(inner, replacer),
 		);
 	}
 
 	public ensureCompatibility(change: SharedTreeChange): SharedTreeChange {
 		return mapDataChanges(change, (inner) =>
-			this.modularChangeFamily.rebaser.ensureCompatibility(inner),
+			this.#modularChangeFamily.rebaser.ensureCompatibility(inner),
 		);
 	}
 
