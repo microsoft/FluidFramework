@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 
 import type { FormatValidator } from "../../../codec/index.js";
 import { ValueSchema } from "../../../core/index.js";
+import { exportSimpleSchema } from "../../../shared-tree/index.js";
 import {
 	createSchemaUpgrade,
 	getTreeNodeSchemaPrivateData,
@@ -30,6 +31,7 @@ import {
 	type SimpleFieldSchema,
 	createTreeSchema,
 	type SchemaType,
+	toInitialSchema,
 } from "../../../simple-tree/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { transformSimpleSchema } from "../../../simple-tree/toStoredSchema.js";
@@ -149,6 +151,35 @@ describe("getSimpleSchema", () => {
 			expectedOrder,
 		);
 		assert.equal(JSON.stringify(forward), JSON.stringify(reverse));
+	});
+
+	it("round trips stored fields renamed to __proto__ through JSON", () => {
+		const sf = new SchemaFactory("prototypeFields");
+		class Renamed extends sf.object("Renamed", {
+			value: sf.required(sf.number, { key: "__proto__" }),
+		}) {}
+		const simpleTree = exportSimpleSchema(toInitialSchema(Renamed));
+		const actual = decodeSchemaCompatibilitySnapshot(
+			JSON.parse(JSON.stringify(encodeSchemaCompatibilitySnapshot(simpleTree))),
+			formatValidator,
+		);
+		const node = actual.definitions.get(Renamed.identifier);
+		assert(node?.kind === NodeKind.Object);
+		assert(node.fields.has("__proto__"));
+		assert.deepEqual(actual, copySimpleTreeSchemaWithoutMetadata(simpleTree));
+	});
+
+	it("round trips __proto__ schema identifiers and allowed types through JSON", () => {
+		const sf = new SchemaFactoryAlpha(undefined);
+		class Prototype extends sf.object("__proto__", { value: sf.number }) {}
+		const simpleTree = getSimpleSchema(Prototype);
+		const actual = decodeSchemaCompatibilitySnapshot(
+			JSON.parse(JSON.stringify(encodeSchemaCompatibilitySnapshot(simpleTree))),
+			formatValidator,
+		);
+		assert(actual.definitions.has(Prototype.identifier));
+		assert(actual.root.simpleAllowedTypes.has(Prototype.identifier));
+		assert.deepEqual(actual, copySimpleTreeSchemaWithoutMetadata(simpleTree));
 	});
 
 	describe("Field Schema", () => {
