@@ -167,11 +167,7 @@ function getNodeAtPath(forest: IEditableForest, path: UpPath): TreeNode | undefi
 	const anchor = cursor.buildAnchor();
 	const anchorNode = forest.anchors.locate(anchor);
 	cursor.free();
-	if (anchorNode !== undefined) {
-		const node = treeNodeFromAnchor(anchorNode);
-		if (node instanceof TreeNode) {
-			return node;
-		}
-	}
-	return undefined;
+	const node = anchorNode === undefined ? undefined : treeNodeFromAnchor(anchorNode);
+	forest.forgetAnchor(anchor);
+	return node instanceof TreeNode ? node : undefined;
 }
