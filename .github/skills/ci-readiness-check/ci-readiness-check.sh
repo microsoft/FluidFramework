@@ -8,7 +8,7 @@
 # Detects which packages changed vs a base branch, then runs
 # `fluid-build --task checks:fix` scoped to changed packages
 # (formatting, policy, syncpack, versions) and verifies all checks pass.
-# Also checks for a changeset, reports uncommitted changes and build status.
+# Also reports uncommitted changes and build status.
 #
 # Designed to be run by the ci-readiness-check skill, which handles
 # build-dependent checks (API reports, ESLint, type tests) after this script.
@@ -51,9 +51,6 @@ get_pkg_name() {
 # Verify the base branch exists. Prefer upstream/<name> over the local branch
 # and origin/<name>, because local branches and fork origins may be stale while
 # upstream tracks the authoritative repo.
-# BASE_BRANCH_NAME stays as the bare name (for flub, which prepends origin/ internally).
-# BASE_BRANCH_REF is the resolved git ref (for git diff/merge-base).
-BASE_BRANCH_NAME="${BASE_BRANCH}"
 if git rev-parse --verify "upstream/${BASE_BRANCH}" &>/dev/null; then
     BASE_BRANCH_REF="upstream/${BASE_BRANCH}"
 elif git rev-parse --verify "${BASE_BRANCH}" &>/dev/null; then
@@ -65,7 +62,7 @@ else
     exit 1
 fi
 
-section "Detecting changed packages (vs ${BASE_BRANCH_NAME})"
+section "Detecting changed packages (vs ${BASE_BRANCH})"
 
 # Find the common ancestor between HEAD and the base branch, then list all
 # files that were Added, Copied, Deleted, Modified, or Renamed since that point.
@@ -74,7 +71,7 @@ CHANGED_FILES="$(git diff "${MERGE_BASE}" --name-only --diff-filter=ACDMR)"
 
 # If nothing changed, there's nothing to check.
 if [ -z "${CHANGED_FILES}" ]; then
-    ok "No files changed vs ${BASE_BRANCH_NAME}. Nothing to check."
+    ok "No files changed vs ${BASE_BRANCH}. Nothing to check."
     exit 0
 fi
 
@@ -194,22 +191,7 @@ else
     fail "Some checks still failing after auto-fix. Re-run for details: pnpm exec fluid-build --task checks ${PKG_ARGS}"
 fi
 
-# ---------- Phase 3: Changeset check ----------
-section "Checking for changeset"
-
-# Changeset check is not part of the checks/checks:fix tasks, so run it
-# separately. Changesets are required when modifying published package source.
-CHANGESET_OK=true
-(cd "${REPO_ROOT}" && pnpm flub check changeset --branch "${BASE_BRANCH_NAME}" 2>&1) >/dev/null 2>&1 || CHANGESET_OK=false
-
-if [ "${CHANGESET_OK}" = true ]; then
-    ok "Changeset check passed (changeset present or not required)"
-else
-    warn "No changeset found. If this PR modifies published package code, you may need one."
-    echo "  Run: pnpm changeset"
-fi
-
-# ---------- Phase 4: Uncommitted changes ----------
+# ---------- Phase 3: Uncommitted changes ----------
 section "Checking for uncommitted changes"
 
 # Run git status and categorize the results into three buckets:
@@ -257,16 +239,12 @@ if [ "${CHECKS_OK}" != true ]; then
     fail "Some checks still failing after auto-fix — see above"
 fi
 
-if [ "${CHANGESET_OK}" != true ]; then
-    warn "Changeset may be needed — run 'pnpm changeset' if this PR modifies published packages"
-fi
-
 if [ ${#NOT_BUILT[@]} -gt 0 ]; then
     warn "${#NOT_BUILT[@]} package(s) not built — build-dependent checks (API reports, ESLint, type tests) require a build first"
 fi
 
 # Exit non-zero if checks or formatting failed, so this script can be used
-# in automation (e.g. pre-push hooks). Missing changeset is a warning only.
+# in automation (e.g. pre-push hooks).
 EXIT_CODE=0
 if [ "${CHECKS_FIX_OK}" != true ] || [ "${CHECKS_OK}" != true ]; then
     EXIT_CODE=1

@@ -202,6 +202,9 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 		// if the summarizer container fails to connect.
 		let coordinatorTimedOut = false;
 		const coordinatorTimeoutMs = 2 * 60 * 1000; // 2 minutes
+		// The race timeouts are cleared once settled; a pending timeout would otherwise retain this
+		// summarizer (and its runtime) until it fires.
+		let coordinatorTimeout: ReturnType<typeof setTimeout> | undefined;
 		const coordinatorResult = await Promise.race([
 			this.runCoordinatorCreateFn(this.runtime).then((coordinator) => {
 				if (coordinatorTimedOut) {
@@ -209,13 +212,13 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 				}
 				return coordinator;
 			}),
-			new Promise<undefined>((resolve) =>
-				setTimeout(() => {
+			new Promise<undefined>((resolve) => {
+				coordinatorTimeout = setTimeout(() => {
 					coordinatorTimedOut = true;
 					resolve(undefined);
-				}, coordinatorTimeoutMs),
-			),
-		]);
+				}, coordinatorTimeoutMs);
+			}),
+		]).finally(() => clearTimeout(coordinatorTimeout));
 
 		// If we timed out before coordinator was created, exit early
 		if (coordinatorTimedOut) {
@@ -285,10 +288,13 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 			!runCoordinator.cancelled && Summarizer.stopReasonCanRunLastSummary(stopReason),
 		);
 		const summarizerStopTimeoutMs = 2 * 60 * 1000; // 2 minutes
-		const timeoutPromise = new Promise<"timeout">((resolve) =>
-			setTimeout(() => resolve("timeout"), summarizerStopTimeoutMs),
+		let summarizerStopTimeout: ReturnType<typeof setTimeout> | undefined;
+		const timeoutPromise = new Promise<"timeout">((resolve) => {
+			summarizerStopTimeout = setTimeout(() => resolve("timeout"), summarizerStopTimeoutMs);
+		});
+		const waitStopResult = await Promise.race([waitStopPromise, timeoutPromise]).finally(() =>
+			clearTimeout(summarizerStopTimeout),
 		);
-		const waitStopResult = await Promise.race([waitStopPromise, timeoutPromise]);
 		if (waitStopResult === "timeout") {
 			this.logger.sendTelemetryEvent({
 				eventName: "SummarizerStopTimeout",
