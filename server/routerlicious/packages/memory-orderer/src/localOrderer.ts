@@ -275,12 +275,14 @@ export class LocalOrderer implements IOrderer {
 			closeP = (async () => {
 				await attempt(async () => this.rawDeltasKafka.close());
 				await attempt(() => {
-					this.deliLambda?.close();
+					// Detached first, so that a deli whose close throws is not closed again below.
+					const deli = this.deliLambda;
 					this.deliLambda = undefined;
+					deli?.close();
 				});
 				await attempt(async () => persistence?.drain());
-				await attempt(async () => this.closeKafkas());
-				await attempt(() => this.closeLambdas());
+				await attempt(async () => this.closeKafkas(errors));
+				await attempt(() => this.closeLambdas(errors));
 				await attempt(() => {
 					const unpersisted = persistence?.close();
 					if (unpersisted !== undefined) {
@@ -576,34 +578,41 @@ export class LocalOrderer implements IOrderer {
 		}
 	}
 
-	private async closeKafkas() {
-		await Promise.all([this.rawDeltasKafka.close(), this.deltasKafka.close()]);
+	private async closeKafkas(errors: unknown[]): Promise<void> {
+		// Closes both queues, adding any failures to errors.
+		const results = await Promise.allSettled([
+			this.rawDeltasKafka.close(),
+			this.deltasKafka.close(),
+		]);
+		for (const result of results) {
+			if (result.status === "rejected") {
+				errors.push(result.reason);
+			}
+		}
 	}
 
-	private closeLambdas() {
-		if (this.deliLambda) {
-			this.deliLambda.close();
-			this.deliLambda = undefined;
-		}
+	private closeLambdas(errors: unknown[]): void {
+		// Closes every lambda, adding any failures to errors. Each lambda is detached before it is
+		// closed, so a lambda whose close throws neither stops the others from closing nor is closed again.
+		const lambdas = [
+			this.deliLambda,
+			this.scriptoriumLambda,
+			this.scribeLambda,
+			this.broadcasterLambda,
+			this.moiraLambda,
+		];
+		this.deliLambda = undefined;
+		this.scriptoriumLambda = undefined;
+		this.scribeLambda = undefined;
+		this.broadcasterLambda = undefined;
+		this.moiraLambda = undefined;
 
-		if (this.scriptoriumLambda) {
-			this.scriptoriumLambda.close();
-			this.scriptoriumLambda = undefined;
-		}
-
-		if (this.scribeLambda) {
-			this.scribeLambda.close();
-			this.scribeLambda = undefined;
-		}
-
-		if (this.broadcasterLambda) {
-			this.broadcasterLambda.close();
-			this.broadcasterLambda = undefined;
-		}
-
-		if (this.moiraLambda) {
-			this.moiraLambda.close();
-			this.moiraLambda = undefined;
+		for (const lambda of lambdas) {
+			try {
+				lambda?.close();
+			} catch (error) {
+				errors.push(error);
+			}
 		}
 	}
 

@@ -250,6 +250,76 @@ describe("LocalDeltaConnectionServer delta persistence", () => {
 		Sinon.restore();
 	});
 
+	type LambdaController = NonNullable<LocalOrderer["deliLambda"]>;
+
+	/**
+	 * The orderer's lambda controllers whose lambdas have started, by name.
+	 */
+	function startedLambdas(orderer: LocalOrderer): Map<string, LambdaController> {
+		const controllers = new Map<string, LambdaController | undefined>([
+			["deli", orderer.deliLambda],
+			["scriptorium", orderer.scriptoriumLambda],
+			["scribe", orderer.scribeLambda],
+			["broadcaster", orderer.broadcasterLambda],
+			["moira", orderer.moiraLambda],
+		]);
+		const started = new Map<string, LambdaController>();
+		for (const [name, controller] of controllers) {
+			if (controller?.lambda !== undefined) {
+				started.set(name, controller);
+			}
+		}
+		for (const name of ["deli", "scriptorium", "scribe", "broadcaster"]) {
+			assert(started.has(name), `the ${name} lambda has started`);
+		}
+		return started;
+	}
+
+	/**
+	 * Makes a lambda's close throw after closing it, and spies on the other lambdas' closes.
+	 */
+	function failLambdaClose(
+		lambdas: Map<string, LambdaController>,
+		failing: string,
+		error: Error,
+	): Map<string, Sinon.SinonSpy> {
+		const closes = new Map<string, Sinon.SinonSpy>();
+		for (const [name, controller] of lambdas) {
+			const lambda = controller.lambda;
+			assert(lambda !== undefined);
+			if (name === failing) {
+				const close = lambda.close.bind(lambda);
+				closes.set(
+					name,
+					Sinon.stub(lambda, "close").callsFake((closeType) => {
+						close(closeType);
+						throw error;
+					}),
+				);
+			} else {
+				closes.set(name, Sinon.spy(lambda, "close"));
+			}
+		}
+		return closes;
+	}
+
+	function assertLambdasClosedOnce(
+		lambdas: Map<string, LambdaController>,
+		closes: Map<string, Sinon.SinonSpy>,
+	): void {
+		for (const [name, controller] of lambdas) {
+			assert.equal(controller.state, "closed", `the ${name} lambda controller is closed`);
+			assert.equal(closes.get(name)?.callCount, 1, `the ${name} lambda is closed once`);
+		}
+	}
+
+	async function closeOrdererWithFailure(orderer: LocalOrderer): Promise<Error> {
+		return orderer.close().then(
+			() => assert.fail("Closing the orderer should fail"),
+			(closeError: Error) => closeError,
+		);
+	}
+
 	function useFakeTimers(): Sinon.SinonFakeTimers {
 		// Timers created before this point are native; closing must still clear them.
 		clock = Sinon.useFakeTimers({
@@ -516,4 +586,66 @@ describe("LocalDeltaConnectionServer delta persistence", () => {
 		assert.equal(await server.hasPendingWork(), false);
 		await server.close();
 	}).timeout(10_000);
+
+	it("closes the other lambdas and cancels write retries when closing a lambda throws", async () => {
+		const fakeClock = useFakeTimers();
+		const orderer = await getOrderer();
+		const insertsBeforeFault = dbFactory.deltas.insertCalls;
+		dbFactory.deltas.hook = () => {
+			throw new NetworkError(503, "Injected transient deltas failure", true, false);
+		};
+		const [unpersisted] = await submitOps(1);
+		await waitUntil(
+			() => dbFactory.deltas.insertCalls > insertsBeforeFault,
+			"first failed write",
+		);
+		assert.equal(orderer.hasPendingWork(), true, "the write is waiting to be retried");
+
+		const lambdas = startedLambdas(orderer);
+		const scriptoriumError = new Error("Injected scriptorium close failure");
+		const closes = failLambdaClose(lambdas, "scriptorium", scriptoriumError);
+
+		const error = await closeOrdererWithFailure(orderer);
+		const { errors } = error as Error & { errors?: unknown[] };
+		assert(errors !== undefined, error.message);
+		assert.equal(errors.length, 2, error.message);
+		assert.strictEqual(errors[0], scriptoriumError);
+		assert(errors[1] instanceof Error);
+		// The failed write may have committed, so its outcome is unknown rather than not persisted.
+		assert(
+			sequenceNumbersIn(errors[1].message, "Outcome unknown").includes(unpersisted),
+			errors[1].message,
+		);
+		assertLambdasClosedOnce(lambdas, closes);
+
+		const callsAtClose = dbFactory.deltas.insertCalls + dbFactory.deltas.findCalls;
+		await fakeClock.tickAsync(10 * 60_000);
+		assert.equal(
+			dbFactory.deltas.insertCalls + dbFactory.deltas.findCalls,
+			callsAtClose,
+			"the write is not retried after close",
+		);
+		assert.equal(orderer.hasPendingWork(), false);
+
+		assert.strictEqual(await closeOrdererWithFailure(orderer), error);
+		assertLambdasClosedOnce(lambdas, closes);
+	});
+
+	it("closes deli once, and the other lambdas, when closing deli throws", async () => {
+		const orderer = await getOrderer();
+		assert.equal(orderer.hasPendingWork(), false);
+		const lambdas = startedLambdas(orderer);
+		const deliError = new Error("Injected deli close failure");
+		const closes = failLambdaClose(lambdas, "deli", deliError);
+
+		assert.strictEqual(
+			await closeOrdererWithFailure(orderer),
+			deliError,
+			"a single failure is surfaced as is",
+		);
+		assertLambdasClosedOnce(lambdas, closes);
+
+		assert.strictEqual(await closeOrdererWithFailure(orderer), deliError);
+		assertLambdasClosedOnce(lambdas, closes);
+	});
 });

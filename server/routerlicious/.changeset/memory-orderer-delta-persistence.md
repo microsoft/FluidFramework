@@ -22,6 +22,8 @@ The in-memory orderer now handles failed writes as follows:
 - `close` waits up to 2 seconds for sequenced messages to be persisted.
   It then rejects if any were not persisted, listing which were not persisted and which have an unknown outcome because their write was still in progress.
   A write that is still in progress is not cancelled; its eventual result is only logged.
+- `close` still closes the remaining lambdas and queues if closing one of them throws.
+  It then rejects with that error, or, if several steps failed, with an error that lists them all in its `errors` property.
 
 After persistence stops for a document, the orderer still sequences and broadcasts its messages, as before.
 Those messages are not persisted, so clients that load the document from storage cannot catch up past them.
