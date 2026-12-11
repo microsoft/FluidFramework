@@ -8,6 +8,7 @@ import { TypedEventEmitter } from "@fluidframework/common-utils";
 import { ICollaborationSessionEvents } from "@fluidframework/server-lambdas";
 import { IDocumentStorage, MongoManager } from "@fluidframework/server-services-core";
 import { RestLessServer } from "@fluidframework/server-services-shared";
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import { json, urlencoded } from "body-parser";
 import compression from "compression";
 import cookieParser from "cookie-parser";
@@ -90,6 +91,7 @@ export function create(
 
 	// Error handlers
 	app.use((err, req, res, next) => {
+		Lumberjack.error("Tinylicious request failed", { method: req.method, path: req.path }, err);
 		res.status(err.status || 500);
 		res.json({ error: safeStringify(err), message: err.message });
 	});
