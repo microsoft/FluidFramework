@@ -1,0 +1,449 @@
+---
+title: Composing Schema Libraries
+sidebar_position: 4
+---
+
+import { ApiLink } from "@site/src/components/shortLinks";
+
+Independently authored schema libraries may need to contain types selected by the application, including types that refer back to them.
+Application-level composition lets these libraries share public contracts without importing each other's implementations.
+This guide shows how to assemble such a model and use existing nested content without exposing its stored fields.
+
+## When to use this pattern
+
+Separate three decisions:
+
+-   **A known recursive model:** use [recursive schema definitions](../schema-definition/index.mdx#recursive-schema) when you already know the complete type set. Recursion alone does not require component utilities.
+-   **Independent contributions:** use composition when libraries need references to the final set of types selected by the application.
+-   **A public boundary:** expose concrete schemas when their fields are the intended contract, or encapsulate them behind operations. That choice is independent of recursion.
+
+The walkthrough chooses independent contributions and encapsulated contracts.
+It assumes basic schema definition and node access, but does not require the configuration guide or a generic group factory.
+The necessary encapsulation is explained here.
+
+## Mutually recursive, encapsulated components
+
+For this example, consider a document editor containing text, horizontal rows, and vertical columns.
+A row can contain a column, and a column can contain a row.
+Each group must accept the application's selected items without depending on the other group's implementation.
+An ordinary consumer also needs to find existing nested text and edit it through public operations.
+
+```mermaid
+flowchart LR
+    App[Application] --> Row[Row library]
+    App --> Column[Column library]
+    App --> Text[Text library]
+    Row --> Contracts[Shared contracts]
+    Column --> Contracts
+    Text --> Contracts
+```
+
+These are import dependencies, not stored ownership.
+The resulting row and column schemas can reference each other, but stored nodes still form a tree: a row containing a column does not mean that column contains the same row instance.
+
+The [executable walkthrough](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/components.integration.ts) contains all imports, implementations, and tests.
+`Component`, `eraseSchemaDetails`, `ErasedNode`, and `ErasedSchema` are alpha APIs imported from `@fluidframework/tree/alpha`.
+`createIndependentTreeView` comes from `@fluidframework/tree/beta`; the other APIs come from `@fluidframework/tree`.
+
+The walkthrough keeps the modules in one file for testing.
+In separate libraries, put `Item`, `ItemSchema`, `ItemComponent`, and `GroupMembers` in the shared-contract module.
+Each library imports those contracts and exports its component factory and public node/schema types; its implementation class stays private.
+The application imports `textComponent`, `rowComponent`, and `columnComponent` from those libraries.
+For example, `import { rowComponent } from "./row.js"` refers to the module containing the row code below, not a SharedTree package export.
+
+### Define the consumer contract
+
+Start with what a consumer needs to do, not with the fields each library stores.
+In this editor, finding nested text requires a way to visit an item's children. Each item therefore exposes `getItems()`; text returns no children, while a group returns the items it contains.
+Groups also expose their orientation and a way to add an item. Callers need those logical operations, not the underlying collection.
+
+Place these contracts in a module that does not import any item implementation:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":44,"end":69} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+/**
+ * Logical children, independent of how each item stores them.
+ */
+export interface ItemMembers {
+	getItems(): readonly Item[];
+}
+
+export type Item = TreeNode & ItemMembers;
+
+/**
+ * Runtime schema and domain construction available without a concrete component's exports.
+ */
+export type ItemSchema = ErasedSchema<Item> & { create(): Item };
+
+/**
+ * The outer function lists contributions; each inner getter resolves a schema after composition.
+ */
+export interface ItemComponent {
+	readonly items: Component.LazyArray<ItemSchema>;
+}
+
+export interface GroupMembers extends ItemMembers {
+	readonly orientation: "horizontal" | "vertical";
+	add(item: Item): void;
+}
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+`ItemSchema` is a runtime schema with a public `create()` factory.
+`ErasedSchema` omits construction from stored object shapes; callers construct nodes through the domain factory instead.
+`Component.LazyArray<ItemSchema>` is a function returning an array of schema getters.
+Those getters defer schema creation until the application has selected all contributions.
+
+### Contribute a text item
+
+The text library adds a readable `text` property and `replaceText()`.
+It has no logical children and no dependency on the final item set, so its schema can be defined once:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":74,"end":112} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+export interface TextItemMembers extends ItemMembers {
+	readonly text: string;
+	replaceText(text: string): void;
+}
+
+export type TextItem = ErasedNode<TextItemMembers, "com.example.editor.text.TextItem">;
+export type TextItemSchema = ErasedSchema<TextItem> & { create(): TextItem };
+
+const textFactory = new SchemaFactory("com.example.editor.text");
+class TextImplementation extends textFactory.object("TextItem", {
+	content: textFactory.string,
+}) {
+	public get text(): string {
+		return this.content;
+	}
+
+	public replaceText(text: string): void {
+		this.content = text;
+	}
+
+	public getItems(): readonly Item[] {
+		return [];
+	}
+
+	public static create(): TextImplementation {
+		return new TextImplementation({ content: "New text" });
+	}
+}
+
+const textSchema: TextItemSchema = eraseSchemaDetails<TextItem, { create(): TextItem }>()(
+	TextImplementation,
+);
+
+// This fixed schema has no composition-dependent child types, so it can be shared across compositions.
+export const textComponent = (() => ({
+	items: () => [() => textSchema],
+	textSchema: () => textSchema,
+})) satisfies Component.Factory<ItemComponent>;
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+The explicit `TextItemSchema` annotation hides `content` while retaining the public factory and runtime identity.
+`eraseSchemaDetails` returns the same runtime schema, not a wrapper or an access-control mechanism.
+The text component contributes a getter for that schema.
+
+This is the text-item role used in the encapsulation guide, reduced to the operations needed here.
+It is a standalone schema example, not a migration or replacement of that guide's persisted type; color is irrelevant to composition.
+
+### Contribute a row
+
+The text schema can be defined up front because it does not depend on other contributions. A row needs the final list of allowed child types, but the composition is not complete when the row's component factory runs.
+The factory returns a memoized getter. On its first call after composition, it builds the row schema using the list of contributed schema getters, without evaluating every child schema at that point:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":117,"end":147} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+export type Row = ErasedNode<GroupMembers, "com.example.editor.row.Row">;
+export type RowSchema = ErasedSchema<Row> & { create(): Row };
+
+export const rowComponent = ((lazyComposition) => {
+	// Defer schema creation until the final item set is available. Cache within this composition:
+	// the contribution and rowSchema export must resolve to the same class.
+	const rowSchema = Component.memoize((): RowSchema => {
+		const factory = new SchemaFactory("com.example.editor.row");
+		class Children extends factory.array("Children", lazyComposition().getComposed("items")) {}
+		class RowImplementation extends factory.object("Row", { children: Children }) {
+			public readonly orientation = "horizontal";
+
+			public getItems(): readonly Item[] {
+				return [...this.children];
+			}
+
+			public add(item: Item): void {
+				// The shared contract cannot express every contributed schema's insertion type.
+				// Runtime schema checks still reject items outside this composition.
+				this.children.insertAtEnd(item as never);
+			}
+
+			public static create(): RowImplementation {
+				return new RowImplementation({ children: [] });
+			}
+		}
+		return eraseSchemaDetails<Row, { create(): Row }>()(RowImplementation);
+	});
+	return { items: () => [rowSchema], rowSchema };
+}) satisfies Component.Factory<ItemComponent>;
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+`RowSchema` exposes `getItems()`, `add()`, orientation, and construction, but not the backing `children` field.
+`getItems()` returns a readonly snapshot of child references; call it again after changes rather than retaining it as a live collection.
+
+There are three different lazy values:
+
+| Expression          | Result when called                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `lazyComposition()` | The completed application composition. It must not be evaluated during the component factory call. |
+| `items()`           | This component's list of schema getters, here `[rowSchema]`.                                       |
+| `rowSchema()`       | The same runtime row schema on every call within this composition.                                 |
+
+The memoized getter is created inside the component factory.
+That keeps its cache local to the composition; a process-wide cache could retain another application's allowed types.
+Both `items` and the component-specific `rowSchema` export refer to that getter, so they cannot produce duplicate classes with the same identifier.
+
+### Contribute a column
+
+The independently authored column library uses the same public operations with a vertical orientation and its own fixed identifiers.
+It depends on the shared contracts, not on the row implementation:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":152,"end":180} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+export type Column = ErasedNode<GroupMembers, "com.example.editor.column.Column">;
+export type ColumnSchema = ErasedSchema<Column> & { create(): Column };
+
+export const columnComponent = ((lazyComposition) => {
+	// Use the row library's lifecycle, but independent schema identities and no implementation import.
+	const columnSchema = Component.memoize((): ColumnSchema => {
+		const factory = new SchemaFactory("com.example.editor.column");
+		class Children extends factory.array("Children", lazyComposition().getComposed("items")) {}
+		class ColumnImplementation extends factory.object("Column", { children: Children }) {
+			public readonly orientation = "vertical";
+
+			public getItems(): readonly Item[] {
+				return [...this.children];
+			}
+
+			public add(item: Item): void {
+				// As in the row library, membership is checked by the runtime schema.
+				this.children.insertAtEnd(item as never);
+			}
+
+			public static create(): ColumnImplementation {
+				return new ColumnImplementation({ children: [] });
+			}
+		}
+		return eraseSchemaDetails<Column, { create(): Column }>()(ColumnImplementation);
+	});
+	return { items: () => [columnSchema], columnSchema };
+}) satisfies Component.Factory<ItemComponent>;
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+The two libraries use distinct scopes for both their groups and their named child collections, so the classes can coexist in one view.
+What they share is the source of their allowed types: when the application selects both libraries, each group's collection permits nodes contributed by the other. Neither library has to import the other or use a configurable group factory.
+
+### Types at composition boundaries
+
+The shared, named `Item` contract breaks TypeScript's inference dependency between the implementations.
+That is why these classes can use ordinary `object` and `array` methods.
+If instead you preserve precise recursive schema types in their definitions, use the [recursive-schema APIs](../schema-definition/index.mdx#recursive-schema) where required.
+Runtime laziness does not resolve TypeScript's circular inference.
+
+`satisfies Component.Factory<ItemComponent>` checks the contribution contract while retaining each factory's specific exports.
+It does not replace explicit annotations required by `isolatedDeclarations`.
+For that build requirement, see the [declaration strategies](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md).
+
+The open `Item` contract also cannot express the exact insertable type of every independently contributed schema.
+The casts in `add()` are limited to that model-owned boundary; runtime schema checks still reject items not registered in the composition.
+Implementing `Item` does not itself make a type allowed.
+The walkthrough tests rejection at both group insertion boundaries.
+For more on this typing limitation, see the [insertable-content FAQ](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/README.md#why-is-my-insertable-content-getting-typed-as-never).
+
+### Component composition lifecycle
+
+The application selects the libraries and calls <ApiLink package="fluid-framework" api="Component.(compose:1)" />.
+Only after composition does it obtain the public schemas and define the root and view configuration.
+Application code can then export `EditorText`, `EditorRow`, and `EditorColumn` for consumers that need those runtime schema values:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":185,"end":205} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+// Root configuration and node construction can force evaluation, so they follow composition.
+const editorComposition = Component.compose([textComponent, rowComponent, columnComponent]);
+const EditorText = editorComposition.getComponent(textComponent).textSchema();
+const EditorRow = editorComposition.getComponent(rowComponent).rowSchema();
+const EditorColumn = editorComposition.getComponent(columnComponent).columnSchema();
+const appFactory = new SchemaFactory("com.example.editor.app");
+class Document extends appFactory.object("Document", { layout: EditorColumn }) {}
+const configuration = new TreeViewConfiguration({ schema: Document });
+
+function createEditorView() {
+	const view = createIndependentTreeView(configuration);
+	const column = EditorColumn.create();
+	const row = EditorRow.create();
+	const nestedColumn = EditorColumn.create();
+	nestedColumn.add(EditorText.create());
+	row.add(nestedColumn);
+	column.add(row);
+	view.initialize({ layout: column });
+	return view;
+}
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+The resulting document contains a column, a row inside that column, and another column holding text inside the row.
+This exercises both nesting directions without either library importing the other.
+Reuse the composed schemas and configuration across views; each view still has independent document state.
+The independent view here is for exercising the model without a Fluid service; use the [initialization flow](../recommended-init-flow.mdx) in an application.
+
+Do not construct views or nodes inside component factories.
+Those operations can force evaluation of recursive references before composition is complete.
+For other cached, configuration-dependent results, see <ApiLink package="fluid-framework" api="Component.Configurable" /> and <ApiLink package="fluid-framework" api="Component.Composed.getConfigured" />.
+
+## Find, edit, and observe existing text
+
+Consumers need only public item contracts and the public text schema.
+Use `Tree.is` to narrow an item to text; otherwise traverse its logical children:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":210,"end":222} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+function findText(item: Item, schema: TextItemSchema): TextItem | undefined {
+	if (Tree.is(item, schema)) {
+		return item;
+	}
+	for (const child of item.getItems()) {
+		const text = findText(child, schema);
+		if (text !== undefined) {
+			return text;
+		}
+	}
+	return undefined;
+}
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+The following consumer gets its starting item from an existing view, reports missing text explicitly, displays the current value, subscribes, and edits:
+
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/components.integration.ts","language":"typescript","start":227,"end":244} */}
+
+{/* prettier-ignore-start */}
+
+{/* NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. */}
+
+```typescript
+function editExistingText(
+	view: ReturnType<typeof createEditorView>,
+	display: (text: string) => void,
+): void {
+	const text = findText(view.root.layout, EditorText);
+	if (text === undefined) {
+		throw new Error("The document has no text item to edit.");
+	}
+	const refresh = () => display(text.text);
+	refresh();
+	const unsubscribe = Tree.on(text, "treeChanged", refresh);
+	try {
+		text.replaceText("Updated text");
+	} finally {
+		unsubscribe();
+	}
+}
+```
+
+{/* prettier-ignore-end */}
+
+{/* markdown-magic:end */}
+
+`display` is an application callback, not a SharedTree API.
+This short example ends the subscription after its synchronous edit.
+An interactive UI should keep it while displaying that item and unsubscribe at teardown.
+`treeChanged` includes descendant changes; the callback reads public state and must not edit the tree.
+See [Events](../events.mdx) for the event contract.
+
+The subscription belongs to the selected node, not to the path used to find it.
+If the application replaces that item or changes views, it must unsubscribe and bind its consumer to the new item.
+To refresh navigation when group contents change, observe the appropriate group's subtree and call `getItems()` again.
+Handle schema compatibility invalidation using the [shared initialization guidance](../recommended-init-flow.mdx#shared-configuration-and-schema-change-handling).
+
+The tests exercise this public consumer path, hidden-field type rejection, missing text, unregistered types, schema reuse, and independent document state.
+They do not require consumers to inspect stored fields or import implementation classes.
+
+## Boundaries and next decisions
+
+### Consumers that do not know individual item types
+
+The text-editing consumer knows the text library's public schema, but not every consumer needs component-specific exports.
+Code that only needs to construct contributed items can enumerate `editorComposition.getComposed("items")`, call a selected schema getter, and use that schema's shared `create()` contract.
+The walkthrough's final test exercises this with component types widened to `Component.Factory<ItemComponent>`.
+
+A creation menu can extend `ItemSchema` with a label and let the user select a contributed schema without importing each implementation.
+For an example of that metadata contract, see `ItemStatic` and the creation examples in the [open-polymorphism tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/openPolymorphism.integration.ts).
+Menu presentation and selection are optional application behavior, not requirements of recursive composition.
+
+### Integrating with other application architectures
+
+An existing application component system can perform the same selection and lazy assembly; the `Component` utilities are one implementation, not a required framework.
+Preserve the evaluation-order and schema-identity guarantees when integrating with another system.
+If consumers intentionally need concrete fields or constructors, export those schema types rather than applying the erased boundary used here.
+The contribution lifecycle still applies.
+
+The selected allowed-type set is fixed once composed.
+Installing another plugin does not permit mutating an existing allowed-types array; changes affecting existing documents need a [schema rollout](../schema-evolution/index.mdx).
+Test both each library's public operations and the application's final composition, including schema compatibility and cross-client behavior.
+
+If several components need the same private implementation, they can use a configurable schema library internally while retaining their public contracts.
+That reuse is optional, not a prerequisite for mutual recursion.
+Keep configured identities distinct and schema creation lazy.
+The standalone walkthrough intentionally does not introduce that additional factory.
+
+For other approaches and edge cases, see the [open-polymorphism tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/openPolymorphism.integration.ts); their skipped mutable-registry examples are unsupported.
