@@ -73,10 +73,12 @@ function createVersionManager(
 		getStorageToken,
 		propagateClaimsChallenges,
 	);
-	let cache = sealedVersionCaches?.get(odspResolvedUrl.hashedDocumentId);
+	// Key by the file that the version requests address.
+	const cacheKey = JSON.stringify([urlParts.siteUrl, urlParts.driveId, urlParts.itemId]);
+	let cache = sealedVersionCaches?.get(cacheKey);
 	if (cache === undefined) {
 		cache = new SealedVersionCache();
-		sealedVersionCaches?.set(odspResolvedUrl.hashedDocumentId, cache);
+		sealedVersionCaches?.set(cacheKey, cache);
 	}
 	return createOdspVersionManager(
 		{

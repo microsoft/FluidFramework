@@ -213,8 +213,9 @@ export function createOdspFileVersionFetcher(
 				scenarioName,
 			);
 			const headers = getHeadersWithAuth(token);
-			if (props.isClpCompliantApp === true) {
-				headers[ClpCompliantAppHeader.isClpCompliantApp] = "true";
+			// Match the epoch tracker, which sends any truthy value the host supplied.
+			if (props.isClpCompliantApp) {
+				headers[ClpCompliantAppHeader.isClpCompliantApp] = props.isClpCompliantApp.toString();
 			}
 			const response = await fetchArray(url, {
 				method,
