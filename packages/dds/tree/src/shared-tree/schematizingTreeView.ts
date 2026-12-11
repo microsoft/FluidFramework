@@ -491,6 +491,7 @@ export class SchematizingSimpleTreeView<
 		transaction: () => VoidTransactionCallbackStatusAlpha | void,
 		params?: RunTransactionParamsAlpha,
 	): TransactionVoidResult;
+	@throwIfBroken
 	public runTransaction<TSuccessValue, TFailureValue>(
 		transaction: () =>
 			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
@@ -510,6 +511,7 @@ export class SchematizingSimpleTreeView<
 		transaction: () => Promise<VoidTransactionCallbackStatusAlpha | void>,
 		params?: RunTransactionParamsAlpha,
 	): Promise<TransactionVoidResult>;
+	@throwIfBroken
 	public async runTransactionAsync<TSuccessValue, TFailureValue>(
 		transaction: () => Promise<
 			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
@@ -767,6 +769,7 @@ export class SchematizingSimpleTreeView<
 		this.checkout.rewindTo(revision);
 	}
 
+	@throwIfBroken
 	public revertTo(revision: string, options?: RevertToOptionsAlpha): void {
 		this.checkout.revertTo(revision, options);
 	}
