@@ -93,7 +93,7 @@ describe("EncodeValidationMemo", () => {
 
 	it("compares plain-object Fluid handles by identity", () => {
 		const target = new MockHandle(0);
-		const get = (): Promise<number> => target.get();
+		const get = async (): Promise<number> => target.get();
 		const makeHandle = () => ({
 			get IFluidHandle(): IFluidHandle<number> {
 				return this;
@@ -104,9 +104,9 @@ describe("EncodeValidationMemo", () => {
 		});
 		const change = empty();
 		const memo = new EncodeValidationMemo();
-		const handle = makeHandle();
-		assert.equal(countValidations(memo, [[change, [handle], context]]), 1);
-		assert.equal(countValidations(memo, [[change, [handle], context]]), 0);
+		const plainHandle = makeHandle();
+		assert.equal(countValidations(memo, [[change, [plainHandle], context]]), 1);
+		assert.equal(countValidations(memo, [[change, [plainHandle], context]]), 0);
 		assert.equal(countValidations(memo, [[change, [makeHandle()], context]]), 1);
 	});
 
