@@ -45,8 +45,20 @@ describe("dirty indexes", () => {
 		view.initialize(start);
 		const dirty = new WeakMap<TreeNode, DirtyTreeStatus>();
 		trackDirtyNodes(view, dirty);
-		return { root: view.root, index: dirty };
+		return { view, root: view.root, index: dirty };
 	}
+
+	it("tracks nodes removed from or added to the document root", () => {
+		const original = new Child({ value: 1 });
+		const { view, index } = init(sf.optional(Child), original);
+		view.root = undefined;
+		assert.equal(index.get(original), "moved");
+
+		const next = new Child({ value: 2 });
+		view.root = next;
+		assert.equal(index.get(next), "new");
+		view.dispose();
+	});
 
 	it("don't contain unchanged nodes", () => {
 		const { root, index } = init(
