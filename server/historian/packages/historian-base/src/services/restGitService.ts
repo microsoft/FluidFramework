@@ -442,11 +442,14 @@ export class RestGitService {
 		if (!this.writeToExternalStorage) {
 			params.config = { ...params.config, enabled: false };
 		}
-		return this.patch(`/repos/${this.getRepoPath()}/git/refs/${ref}`, params);
+		return this.patch(
+			`/repos/${this.getRepoPath()}/git/refs/${encodeURIComponent(ref)}`,
+			params,
+		);
 	}
 
 	public async deleteRef(ref: string): Promise<void> {
-		return this.delete(`/repos/${this.getRepoPath()}/git/refs/${ref}`);
+		return this.delete(`/repos/${this.getRepoPath()}/git/refs/${encodeURIComponent(ref)}`);
 	}
 
 	public async createTag(tag: git.ICreateTagParams): Promise<git.ITag> {
@@ -454,7 +457,8 @@ export class RestGitService {
 	}
 
 	public async getTag(tag: string): Promise<git.ITag> {
-		return this.get(`/repos/${this.getRepoPath()}/git/tags/${tag}`);
+		validateGitSha(tag);
+		return this.get(`/repos/${this.getRepoPath()}/git/tags/${encodeURIComponent(tag)}`);
 	}
 
 	public async createTree(treeParams: git.ICreateTreeParams): Promise<git.ITree> {

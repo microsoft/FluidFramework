@@ -10,6 +10,8 @@ import { ITenantManager, type ITenantConfig } from "@fluidframework/server-servi
 import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import type { RequestHandler, Response } from "express";
 
+const maxPercentDecodePasses = 3;
+
 /**
  * Check a given path string for path traversal (e.g. "..", "../", "/", "\\").
  *
@@ -20,18 +22,45 @@ import type { RequestHandler, Response } from "express";
  * Note: the previous implementation relied on `parse(x).dir`, but Node returns an empty
  * `dir` for a bare ".." (and "foo" for "foo/.."), so those traversal values slipped
  * through. This segment-based check closes that gap.
+ *
+ * The check is also applied to percent-decoded forms of the value, since values may be decoded
+ * again before reaching a file system or downstream URL. Values that are still percent-encoded
+ * after a few decode passes are treated as invalid.
  * @internal
  */
 export function containsPathTraversal(path: string): boolean {
 	if (!path) {
 		return false;
 	}
+	let current = path;
+	for (let pass = 0; pass <= maxPercentDecodePasses; pass++) {
+		if (containsLiteralPathTraversal(current)) {
+			return true;
+		}
+		const decoded = decodePercentEscapes(current);
+		if (decoded === current) {
+			return false;
+		}
+		current = decoded;
+	}
+	return true;
+}
+
+function containsLiteralPathTraversal(path: string): boolean {
 	// Absolute paths (POSIX "/..." or Windows "C:\\..." / "\\...") are not allowed.
 	if (posix.isAbsolute(path) || win32.isAbsolute(path)) {
 		return true;
 	}
 	// Reject any "." or ".." segment (using either separator).
 	return path.split(/[/\\]/).some((segment) => segment === "." || segment === "..");
+}
+
+// Decodes each "%XX" escape independently so one malformed escape cannot hide the others.
+// Bytes are decoded as Latin-1; only ASCII results matter for the traversal check.
+function decodePercentEscapes(value: string): string {
+	return value.replace(/%([\dA-Fa-f]{2})/g, (_match, hex: string) =>
+		String.fromCharCode(Number.parseInt(hex, 16)),
+	);
 }
 
 /**
