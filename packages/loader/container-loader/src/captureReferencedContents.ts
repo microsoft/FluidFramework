@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { bufferToString } from "@fluid-internal/client-utils";
+import { bufferToString, stringToBuffer } from "@fluid-internal/client-utils";
 import type {
 	IDocumentStorageService,
 	ISequencedDocumentMessage,
@@ -11,6 +11,7 @@ import type {
 	ISnapshotTree,
 } from "@fluidframework/driver-definitions/internal";
 import { readAndParse } from "@fluidframework/driver-utils/internal";
+import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
 import type {
 	IBase64BlobContents,
@@ -153,10 +154,14 @@ export async function parseGcSnapshotData(
  * The root-level `.blobs` subtree is special-cased: only its `.redirectTable`
  * blob is read, because attachment blob contents are captured separately via
  * {@link captureAttachmentBlobs}.
+ * @param snapshot - Snapshot whose structural contents should be captured.
+ * @param storage - Storage for contents not included in the snapshot.
+ * @param requireLosslessUtf8 - Reject contents that the legacy string encoding cannot preserve.
  */
 export async function readStructuralSnapshotBlobs(
 	snapshot: ISnapshot | ISnapshotTree,
 	storage: Pick<IDocumentStorageService, "readBlob">,
+	requireLosslessUtf8 = false,
 ): Promise<ISerializableBlobContents> {
 	const { tree, read } = toTreeAndReader(snapshot, storage);
 	const ids = new Set<string>();
@@ -164,7 +169,21 @@ export async function readStructuralSnapshotBlobs(
 	const blobs: ISerializableBlobContents = {};
 	await mapWithConcurrency([...ids], maxReadConcurrency, async (id) => {
 		const data = await read(id);
-		blobs[id] = bufferToString(data, "utf8");
+		const contents = bufferToString(data, "utf8");
+		if (requireLosslessUtf8) {
+			// Compare bytes to detect both invalid UTF-8 replacement and browser BOM stripping.
+			const original = new Uint8Array(data);
+			const restored = new Uint8Array(stringToBuffer(contents, "utf8"));
+			if (
+				original.length !== restored.length ||
+				!original.every((byte, index) => byte === restored[index])
+			) {
+				throw new UsageError(
+					"Reference capture requires structural blobs that round-trip through UTF-8 without changing their bytes. Use a loader with lossless binary capture support for this document.",
+				);
+			}
+		}
+		blobs[id] = contents;
 	});
 	return blobs;
 }

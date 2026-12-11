@@ -332,11 +332,12 @@ export async function loadExistingContainer(
  * **Offline form precondition.** With no driver wiring there is no live
  * storage to read blobs from, so every structural and attachment blob the
  * runtime dereferences during load must already be inlined into
- * `pendingLocalState`. The pending state must therefore be produced by
- * {@link captureFullContainerState} with its default `"inline"` blob capture
- * mode rather than its `"reference"` mode or
- * `IContainer.getPendingLocalState` / `getRequiredPendingLocalState`. Missing
- * blob payloads fail the load with `UsageError`.
+ * `pendingLocalState`.
+ * Use {@link captureFullContainerState} with `"inline"` for offline access to captured attachments.
+ * Its `"reference"` mode supports offline structural loading, but reading an omitted attachment fails without live storage.
+ * Legacy reference-only captures omit structural contents too and still require online driver wiring.
+ * State from `IContainer.getPendingLocalState` / `getRequiredPendingLocalState` can also omit required payloads.
+ * Missing blob payloads throw a storage `UsageError` when read; handle resolution may wrap it.
  *
  * **URL shape requirement.** In the offline form the captured
  * `pendingLocalState.url` is the only URL available; it is parsed in place of
@@ -521,15 +522,16 @@ export interface ICaptureFullContainerStateProps {
 	 */
 	readonly logger?: ITelemetryBaseLogger | undefined;
 	/**
-	 * Controls whether blob payloads are included in the captured state.
+	 * Controls whether attachment blob payloads are included in the captured state.
 	 *
 	 * `"inline"` (the default) includes blob contents, producing self-contained
 	 * state that supports fully offline loading with {@link loadFrozenContainerFromPendingState}.
 	 *
-	 * `"reference"` preserves blob IDs in the snapshot tree but omits their
-	 * payloads. This reduces the captured state size, but loading requires live
-	 * storage through {@link loadExistingContainer} or the online form of
-	 * {@link loadFrozenContainerFromPendingState}.
+	 * `"reference"` includes structural snapshot contents but omits attachment payloads.
+	 * Structural state can load offline; reading an omitted attachment requires live storage.
+	 * Reference capture throws `UsageError` if structural bytes cannot round-trip through the legacy UTF-8 string encoding.
+	 * This prevents corruption but does not add binary capture support.
+	 * Reference captures are larger and may require more storage reads than legacy reference-only captures.
 	 */
 	readonly blobCaptureMode?: "inline" | "reference" | undefined;
 }
@@ -549,17 +551,23 @@ export interface ICaptureFullContainerStateProps {
  * combines delta-storage and delta-stream ops, so recently sequenced ops do
  * not need to have reached durable delta storage before capture.
  *
- * When `blobCaptureMode` is `"reference"`, the snapshot tree retains the blob
- * IDs needed to load the container, but structural and attachment payloads are
- * omitted. Reference-only state requires live storage during load and cannot be
- * used with the fully offline form of {@link loadFrozenContainerFromPendingState}.
+ * When `blobCaptureMode` is `"reference"`, structural snapshot contents and saved ops are included, but attachment payloads are omitted.
+ * Offline structural loading requires a resolved URL accepted by {@link tryParseCompatibleResolvedUrl}.
+ * Reference capture leaves URL validation to the loader, preserving capture with custom URL formats for online use.
+ * Reading an omitted attachment requires live storage and depends on the payload remaining available.
+ * This does not change garbage collection or retention.
  *
- * In `"inline"` mode, structural contents include unreferenced data stores and
+ * Both modes retain the legacy UTF-8 string encoding.
+ * Reference capture throws `UsageError` if that encoding changes any structural blob's bytes, including byte-order marks stripped by the browser decoder.
+ * Use a loader with lossless binary capture support for such documents.
+ * Inline capture retains its existing encoding behavior and limitations.
+ *
+ * In both modes, structural contents include unreferenced data stores and
  * their DDSs that are still present in the snapshot. Saved or future ops can
  * reference these stores again, so their contents must be retained just as they
  * are in a live session.
  * The snapshot's `unreferenced` flags remain metadata, not capture filters.
- * Unreferenced attachment blobs are also retained, since referencing their
+ * In `"inline"` mode, unreferenced attachment blobs are also retained, since referencing their
  * owning data store again does not produce a new BlobAttach op.
  * Tombstoned or deleted attachment blobs are generally excluded, but their
  * contents may still be captured when the same blob remains reachable another
@@ -611,7 +619,7 @@ export async function captureFullContainerState({
 
 	// Inline state supports the offline form of `loadFrozenContainerFromPendingState`,
 	// which requires `tryParseCompatibleResolvedUrl` to succeed on `pendingLocalState.url`.
-	// Reference-only state always uses the caller's live resolver, so it has no such constraint.
+	// Reference capture preserves custom URL formats for callers using online driver wiring.
 	if (
 		blobCaptureMode === "inline" &&
 		tryParseCompatibleResolvedUrl(resolvedUrl.url) === undefined
@@ -708,6 +716,8 @@ export async function captureFullContainerState({
 				readStructuralSnapshotBlobs(snapshot, storage), // utf8 encoded
 				captureAttachmentBlobs(baseSnapshot, storage, gcData), // base64 encoded
 			]);
+		} else {
+			snapshotBlobs = await readStructuralSnapshotBlobs(snapshot, storage, true);
 		}
 
 		const savedOps: ISequencedDocumentMessage[] = [];
@@ -750,7 +760,7 @@ export async function captureFullContainerState({
 			attached: true,
 			baseSnapshot,
 			snapshotBlobs,
-			blobContentsMode: blobCaptureMode === "reference" ? "reference" : undefined,
+			blobContentsMode: blobCaptureMode === "reference" ? "attachmentsOmitted" : undefined,
 			attachmentBlobContents:
 				Object.keys(attachmentBlobContents).length === 0 ? undefined : attachmentBlobContents,
 			loadedGroupIdSnapshots: undefined,
