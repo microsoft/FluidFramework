@@ -19,6 +19,13 @@
 			"development": "./lib/skipInProduction.dev.js",
 			"node": "./lib/skipInProduction.dev.js",
 			"default": "./lib/skipInProduction.prod.js"
+		},
+		"#diagnosticCodeLookup": {
+			"types": "./lib/noDiagnosticCodeLookup.d.ts",
+			"production": "./lib/noDiagnosticCodeLookup.js",
+			"development": "./lib/diagnosticCodeLookup.js",
+			"node": "./lib/diagnosticCodeLookup.js",
+			"default": "./lib/noDiagnosticCodeLookup.js"
 		}
 	},
 	"exports": {
@@ -41,7 +48,8 @@
 		"./internal": {
 			"types": "./lib/index.d.ts",
 			"default": "./lib/index.js"
-		}
+		},
+		"./internal/diagnosticCodeLookup": "./lib/diagnosticCodeLookup.js"
 	},
 	"scripts": {
 		"bench": "cross-env FLUID_TEST_PERF_MODE=1 mocha --parentProcess",
@@ -50,6 +58,7 @@
 		"build:api-reports": "concurrently \"npm:build:api-reports:*\"",
 		"build:api-reports:current": "api-extractor run --local --config api-extractor/api-extractor-report.current.json",
 		"build:api-reports:legacy": "api-extractor run --local --config api-extractor/api-extractor-report.legacy.json",
+		"build:catalog": "copyfiles -f ../../runtime/test-runtime-utils/src/assertionShortCodesMap.ts src/generated",
 		"build:compile": "fluid-build . --task compile",
 		"build:docs": "api-extractor run --local --config api-extractor/api-extractor-model.json",
 		"build:entrypoints": "fluid-build . --task build:entrypoints",
@@ -71,7 +80,7 @@
 		"ci:build:api-reports:current": "api-extractor run --config api-extractor/api-extractor-report.current.json",
 		"ci:build:api-reports:legacy": "api-extractor run --config api-extractor/api-extractor-report.legacy.json",
 		"ci:build:docs": "api-extractor run --config api-extractor/api-extractor-model.json",
-		"clean": "rimraf --glob dist lib {alpha,beta,legacy}.d.ts \"**/*.tsbuildinfo\" \"**/*.build.log\" _api-extractor-temp nyc",
+		"clean": "rimraf --glob dist lib src/generated {alpha,beta,legacy}.d.ts \"**/*.tsbuildinfo\" \"**/*.build.log\" _api-extractor-temp nyc",
 		"eslint": "eslint --quiet --format stylish src",
 		"eslint:fix": "eslint --quiet --format stylish src --fix --fix-type problem,suggestion,layout",
 		"format": "npm run format:biome",
@@ -121,6 +130,7 @@
 		"@types/sinon": "^17.0.3",
 		"c8": "^10.1.3",
 		"concurrently": "^10.0.3",
+		"copyfiles": "^2.4.1",
 		"cross-env": "^10.1.0",
 		"eslint": "catalog:eslint",
 		"eslint-config-prettier": "catalog:eslint",
@@ -130,6 +140,15 @@
 		"rimraf": "^6.1.3",
 		"sinon": "^18.0.1",
 		"typescript": "catalog:TypeScript"
+	},
+	"fluidBuild": {
+		"tasks": {
+			"build:catalog": [],
+			"build:esm": [
+				"...",
+				"build:catalog"
+			]
+		}
 	},
 	"typeValidation": {
 		"broken": {},
