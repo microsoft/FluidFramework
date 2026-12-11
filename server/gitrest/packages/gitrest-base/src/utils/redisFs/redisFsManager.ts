@@ -46,6 +46,14 @@ export interface RedisFsConfig {
 	enableOptimizedStat: boolean;
 }
 
+function trimTrailingSeparators(filepath: string): string {
+	return filepath.replace(/\/+$/, "");
+}
+
+function isPathOrDescendant(candidate: string, directoryPath: string): boolean {
+	return candidate === directoryPath || candidate.startsWith(`${directoryPath}/`);
+}
+
 export class RedisFsManager implements IFileSystemManager {
 	// isomorphic-git assumes promise-style APIs from the file system implementation
 	// For example, if the file system implementation given to isomorphic-git
@@ -229,12 +237,16 @@ export class RedisFs extends FsPromisesBase {
 	): ReturnType<typeof fsPromises.readdir> {
 		const [folderpath] = args;
 		const folderpathString = folderpath.toString();
+		const directoryPath = trimTrailingSeparators(folderpathString);
 
 		// Cast through unknown because keysByPrefix returns string[], which doesn't
 		// overlap with Dirent<Buffer>[] (a return type variant added in @types/node@22).
 		// This is safe because isomorphic-git always expects string[] results from readdir.
 		return executeRedisFsApiWithMetric(
-			async () => this.redisFsClient.keysByPrefix(folderpathString),
+			async () =>
+				(await this.redisFsClient.keysByPrefix(directoryPath)).filter((key) =>
+					isPathOrDescendant(key, directoryPath),
+				),
 			RedisFsApis.Readdir,
 			this.redisFsConfig.enableRedisFsMetrics,
 			this.redisFsConfig.redisApiMetricsSamplingPeriod,
@@ -309,13 +321,19 @@ export class RedisFs extends FsPromisesBase {
 	 */
 	public async rmdirCore(folderpath: PathLike, options?: RmDirOptions): Promise<void> {
 		const folderpathString = folderpath.toString();
+		const directoryPath = trimTrailingSeparators(folderpathString);
 
 		// Technically this should only be done for `options.recursive === true`, but
 		// this method is used by `rm(..., {recursive: true}).
 		// If implementing this as an actual FS, this should fail if directory is not empty, and
 		// `delAll` usage should be moved to `rm` instead.
 		await executeRedisFsApiWithMetric(
-			async () => this.redisFsClient.delAll(folderpathString),
+			async () => {
+				// Delete descendants by "<dir>/" so entries that merely share a name prefix are kept.
+				const removedDescendants = await this.redisFsClient.delAll(`${directoryPath}/`);
+				const removedDirectory = await this.redisFsClient.del(directoryPath);
+				return removedDescendants || removedDirectory;
+			},
 			RedisFsApis.Rmdir,
 			this.redisFsConfig.enableRedisFsMetrics,
 			this.redisFsConfig.redisApiMetricsSamplingPeriod,
