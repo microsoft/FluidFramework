@@ -1383,6 +1383,8 @@ export function tryCoalesceUniformChunks(
 	return merged;
 }
 
+const uppercaseHexDigit = /[A-F]/;
+
 /**
  * Extracts values from the current cursor position according to the provided tree shape.
  *
@@ -1409,15 +1411,18 @@ export function insertValues(
 
 	// Slow path: walk shape and cursor together, inserting values.
 	if (shape.hasValue) {
+		const value = cursor.value;
 		if (
 			shape.mayContainCompressedIds &&
-			typeof cursor.value === "string" &&
+			typeof value === "string" &&
 			idCompressor !== undefined &&
-			isStableNodeIdentifier(cursor.value)
+			isStableNodeIdentifier(value) &&
+			// Decompression returns lowercase hex, so keep any other spelling as text.
+			!uppercaseHexDigit.test(value)
 		) {
-			values.push(idCompressor.tryRecompress(cursor.value) ?? cursor.value);
+			values.push(idCompressor.tryRecompress(value) ?? value);
 		} else {
-			values.push(cursor.value);
+			values.push(value);
 		}
 	}
 	for (const [key, childShape, length] of shape.fieldsArray) {

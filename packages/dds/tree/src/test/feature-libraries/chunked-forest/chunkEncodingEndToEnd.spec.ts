@@ -12,7 +12,10 @@ import {
 	createIdCompressor,
 	SerializationVersion,
 } from "@fluidframework/id-compressor/internal";
-import { MockFluidDataStoreRuntime } from "@fluidframework/test-runtime-utils/internal";
+import {
+	MockFluidDataStoreRuntime,
+	MockSharedObjectServices,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import { FluidClientVersion, type CodecWriteOptions } from "../../../codec/index.js";
 import {
@@ -278,6 +281,38 @@ describe("End to end chunked encoding", () => {
 			return JSON.stringify(content);
 		}
 		forestSummarizer.summarize({ stringify });
+	});
+
+	it("preserves a mixed-case spelling of a known ID in a string field across summary reload", async () => {
+		const compressor = createIdCompressor(sessionId, SerializationVersion.V3);
+		const id = compressor.decompress(compressor.generateCompressedId());
+		const mixedCase = id.replace("beef", "Beef");
+		assert.notEqual(mixedCase, id);
+
+		class RecordWithText extends schemaFactory.object("RecordWithText", {
+			text: SchemaFactory.string,
+		}) {}
+		const config = new TreeViewConfiguration({ schema: RecordWithText });
+		const factory = configuredSharedTree({ forest: ForestTypeOptimized }).getFactory();
+		const tree = factory.create(
+			new MockFluidDataStoreRuntime({ idCompressor: compressor }),
+			"tree",
+		);
+		const view = tree.viewWith(config);
+		view.initialize({ text: mixedCase });
+		const immediate = view.root.text;
+
+		const { summary } = await tree.summarize();
+		const loaded = await factory.load(
+			new MockFluidDataStoreRuntime({ idCompressor: compressor }),
+			"loaded",
+			MockSharedObjectServices.createFromSummary(summary),
+			factory.attributes,
+		);
+		assert.deepEqual(
+			{ immediate, afterReload: loaded.viewWith(config).root.text },
+			{ immediate: mixedCase, afterReload: mixedCase },
+		);
 	});
 
 	describe("identifier field encoding", () => {
