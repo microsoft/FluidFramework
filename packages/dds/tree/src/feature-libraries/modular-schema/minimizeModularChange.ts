@@ -163,11 +163,9 @@ class ModularChangeMinimizer {
 					countProcessed,
 				);
 				countProcessed = residualDetachLocationEntry.length;
-				residualRoots.detachLocations.set(
-					rootId,
-					countProcessed,
-					residualDetachLocationEntry.value,
-				);
+				// Remove locations copied from the input, including those for roots whose IDs change.
+				// assignRootChange records the location under the surviving root ID when needed.
+				residualRoots.detachLocations.delete(rootId, countProcessed);
 
 				// Even if there was a node changeset for this root, it may have been pruned away.
 				// We check that it still exists before updating its location in the residual change.

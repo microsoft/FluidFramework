@@ -13,28 +13,38 @@ import { RebaseValidation } from "../../core/index.js";
 describe("RebaseValidation", () => {
 	describe("setLevel", () => {
 		it("changes the current validation level", () => {
-			RebaseValidation.setLevel(RebaseValidation.Level.None);
-			assert.equal(RebaseValidation.currentLevel, RebaseValidation.Level.None);
-			RebaseValidation.setLevel(RebaseValidation.Level.Cheap);
-			assert.equal(RebaseValidation.currentLevel, RebaseValidation.Level.Cheap);
-			RebaseValidation.setLevel(RebaseValidation.Level.Strict);
-			assert.equal(RebaseValidation.currentLevel, RebaseValidation.Level.Strict);
+			const original = RebaseValidation.currentLevel;
+			try {
+				RebaseValidation.setLevel(RebaseValidation.Level.None);
+				assert.equal(RebaseValidation.currentLevel, RebaseValidation.Level.None);
+				RebaseValidation.setLevel(RebaseValidation.Level.Cheap);
+				assert.equal(RebaseValidation.currentLevel, RebaseValidation.Level.Cheap);
+				RebaseValidation.setLevel(RebaseValidation.Level.Strict);
+				assert.equal(RebaseValidation.currentLevel, RebaseValidation.Level.Strict);
+			} finally {
+				RebaseValidation.setLevel(original);
+			}
 		});
 
 		it("returns the previous validation level", () => {
-			RebaseValidation.setLevel(RebaseValidation.Level.None);
-			assert.equal(
-				RebaseValidation.setLevel(RebaseValidation.Level.Cheap),
-				RebaseValidation.Level.None,
-			);
-			assert.equal(
-				RebaseValidation.setLevel(RebaseValidation.Level.Strict),
-				RebaseValidation.Level.Cheap,
-			);
-			assert.equal(
-				RebaseValidation.setLevel(RebaseValidation.Level.None),
-				RebaseValidation.Level.Strict,
-			);
+			const original = RebaseValidation.currentLevel;
+			try {
+				RebaseValidation.setLevel(RebaseValidation.Level.None);
+				assert.equal(
+					RebaseValidation.setLevel(RebaseValidation.Level.Cheap),
+					RebaseValidation.Level.None,
+				);
+				assert.equal(
+					RebaseValidation.setLevel(RebaseValidation.Level.Strict),
+					RebaseValidation.Level.Cheap,
+				);
+				assert.equal(
+					RebaseValidation.setLevel(RebaseValidation.Level.None),
+					RebaseValidation.Level.Strict,
+				);
+			} finally {
+				RebaseValidation.setLevel(original);
+			}
 		});
 
 		it("rejects enabling validation in production mode", () => {
