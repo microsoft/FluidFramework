@@ -6,7 +6,6 @@
 import { assert, fail } from "@fluidframework/core-utils/internal";
 
 import {
-	type Anchor,
 	type AnchorNode,
 	type FieldKey,
 	type TreeNodeSchemaIdentifier,
@@ -17,9 +16,7 @@ import {
 	type IForestSubscription,
 	type AnnouncedVisitor,
 	CursorLocationType,
-	rootField,
 	type UpPath,
-	keyAsDetachedField,
 	compareUpPaths,
 	TreeNavigationResult,
 	type ITreeCursorSynchronous,
@@ -83,13 +80,9 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 	 */
 	readonly #keyToNodes = new Map<TKey, AnchorNode[]>();
 	/**
-	 * Maintained for efficient removal of anchor nodes from the index when updating their keys
+	 * Keeps track of anchors for disposal and their current keys for efficient removal from the index.
 	 */
-	readonly #nodeToKey = new Map<AnchorNode, TKey>();
-	/**
-	 * Keeps track of anchors for disposal.
-	 */
-	readonly #anchors = new Map<AnchorNode, Anchor[]>();
+	readonly #anchors = new Map<AnchorNode, { key: TKey; release: () => void }>();
 	/**
 	 * The key finder that is registered on the forest to keep this index updated, maintained
 	 * here for deregistration on disposal
@@ -163,16 +156,16 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 				}),
 			afterAttach: () =>
 				run(() => {
-					assert(parent !== undefined, 0xa99 /* must have a parent */);
+					assert(parentField !== undefined, "must be in a field to attach");
 					this.#reIndexSpine(parent);
 				}),
 			afterDetach: (_source, _count_, _destination, isReplaced) =>
 				run(() => {
+					assert(parentField !== undefined, "must be in a field to detach");
 					if (isReplaced) {
 						// If the node will be replaced, we defer re-indexing until the corresponding attach event.
 						// This has performance benefits but is also required to avoid experiencing the error case where the field that is used as the indexing key is empty.
 					} else {
-						assert(parent !== undefined, 0xa9a /* must have a parent */);
 						this.#reIndexSpine(parent);
 					}
 				}),
@@ -323,10 +316,8 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 	 */
 	public [disposeSymbol](): void {
 		this.#checkValid("index is already disposed");
-		for (const anchors of this.#anchors.values()) {
-			for (const anchor of anchors) {
-				this.forest.forgetAnchor(anchor);
-			}
+		for (const tracked of this.#anchors.values()) {
+			tracked.release();
 		}
 		this.#keyToNodes.clear();
 		this.#anchors.clear();
@@ -337,7 +328,11 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 	/**
 	 * Checks if the spine needs to be re-indexed and if so, re-indexes it starting from the given path.
 	 */
-	#reIndexSpine(path: UpPath): void {
+	#reIndexSpine(path: UpPath | undefined): void {
+		if (path === undefined) {
+			// A top-level field has no ancestor whose key could change.
+			return;
+		}
 		if (this.keyFinderDependencyScope === KeyFinderDependencyScope.Immutable) {
 			// Existing keys cannot change, so edits cannot require re-indexing them.
 			return;
@@ -352,7 +347,7 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 		// TODO ADO:36390 avoid re-indexing the whole field when not necessary
 		this.#indexField(cursor);
 		if (this.keyFinderDependencyScope === KeyFinderDependencyScope.Subtree) {
-			this.#indexSpine(cursor);
+			this.#indexSpine(cursor, path);
 		}
 		cursor.clear();
 	}
@@ -393,26 +388,29 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 				this.forest.anchors.locate(anchor) ?? fail(0xb16 /* expected anchor node */);
 
 			// check if this anchor node already exists in the index
-			const existingKey = this.#nodeToKey.get(anchorNode);
-			if (existingKey !== undefined) {
+			const tracked = this.#anchors.get(anchorNode);
+			if (tracked === undefined) {
+				const unsubscribe = anchorNode.events.on("afterDestroy", this.#afterDestroy);
+				this.#anchors.set(anchorNode, {
+					key,
+					release: () => {
+						unsubscribe();
+						this.forest.forgetAnchor(anchor);
+					},
+				});
+			} else {
+				this.forest.forgetAnchor(anchor);
 				// if the node already exists but has the same key, we return early
-				if (existingKey === key) {
-					this.forest.forgetAnchor(anchor);
+				if (tracked.key === key) {
 					return;
 				} else {
 					// if the node has a different key, we remove the existing one first because it means the key had been detached
-					this.#removeAnchor(anchorNode, existingKey);
+					this.#removeAnchor(anchorNode, tracked.key);
+					tracked.key = key;
 				}
 			}
 
 			getOrCreate(this.#keyToNodes, key, () => []).push(anchorNode);
-			this.#nodeToKey.set(anchorNode, key);
-
-			getOrCreate(this.#anchors, anchorNode, () => []).push(anchor);
-			// when the anchor node is destroyed, delete it from the index
-			anchorNode.events.on("afterDestroy", () => {
-				this.#removeAnchor(anchorNode, key);
-			});
 		}
 	}
 
@@ -430,27 +428,13 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 	}
 
 	/**
-	 * Given a cursor in field mode, indexes all nodes under the field and then indexes all nodes up the spine.
+	 * Given a cursor in the field containing `path`, indexes the ancestors of `path`.
 	 */
-	#indexSpine(cursor: ITreeSubscriptionCursor): void {
-		if (keyAsDetachedField(cursor.getFieldKey()) === rootField) {
-			// return early if we're already at the root field
-			return;
-		} else {
+	#indexSpine(cursor: ITreeSubscriptionCursor, path: UpPath): void {
+		// Walk up the spine of the edited tree, whether or not it is in the document.
+		for (let ancestor = path.parent; ancestor !== undefined; ancestor = ancestor.parent) {
 			cursor.exitField();
-			cursor.exitNode();
-		}
-
-		// walk up the spine and index nodes until we reach the root
-		while (
-			cursor.mode === CursorLocationType.Fields &&
-			keyAsDetachedField(cursor.getFieldKey()) !== rootField
-		) {
-			forEachNode(cursor, (nodeCursor) => {
-				this.#indexNode(nodeCursor);
-			});
-
-			cursor.exitField();
+			this.#indexNode(cursor);
 			cursor.exitNode();
 		}
 	}
@@ -471,12 +455,16 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 			);
 			this.#keyToNodes.set(key, newNodes);
 		}
-		this.#nodeToKey.delete(anchorNode);
-		assert(
-			this.#anchors.delete(anchorNode),
-			0xa92 /* destroyed anchor should be tracked by index */,
-		);
 	}
+
+	// when the anchor node is destroyed, delete it from the index
+	readonly #afterDestroy = (anchorNode: AnchorNode): void => {
+		const tracked = this.#anchors.get(anchorNode);
+		assert(tracked !== undefined, 0xa92 /* destroyed anchor should be tracked by index */);
+		this.#removeAnchor(anchorNode, tracked.key);
+		tracked.release();
+		this.#anchors.delete(anchorNode);
+	};
 
 	/**
 	 * Filters out any anchor nodes that are detached and returns the value for the remaining nodes.
