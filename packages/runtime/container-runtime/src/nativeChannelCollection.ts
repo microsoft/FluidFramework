@@ -185,9 +185,12 @@ export class NativeChannelCollection
 			throw new UsageError("Nested data stores require oldestSupportedClient >= 3.12.0");
 		}
 		const childId = id ?? this.createDataStoreId("_");
+		// Handles use the ID verbatim as a URL path segment.
 		if (
 			childId.length === 0 ||
 			childId.includes("/") ||
+			childId.includes("?") ||
+			childId.includes("%") ||
 			childId === aliasesBlob ||
 			id?.startsWith("_") === true ||
 			this.contexts.has(childId) ||

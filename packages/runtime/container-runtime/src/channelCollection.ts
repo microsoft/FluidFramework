@@ -614,13 +614,14 @@ export class ChannelCollection
 				});
 			}
 
-			const resolve = localOpMetadata as PendingAliasResolve;
 			const aliasResult = this.processAliasMessageCore(
 				aliasMessage.internalId,
 				aliasMessage.alias,
 				envelope.timestamp,
 			);
-			if (local) {
+			// A restored pending alias has no caller waiting for its acknowledgement.
+			if (local && localOpMetadata !== undefined) {
+				const resolve = localOpMetadata as PendingAliasResolve;
 				resolve(aliasResult);
 			}
 		}

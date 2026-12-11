@@ -509,7 +509,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const collection = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 		const root = await getRoot(collection);
 		root.set("value", 42);
-		for (const id of ["", "a/b", "root"]) {
+		for (const id of ["", "a/b", "task?draft", "50%", "task%20draft", "root"]) {
 			await assert.rejects(
 				collection.createDataStore(leafFactory, id),
 				/Invalid or duplicate child channel ID/,
@@ -645,6 +645,34 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		);
 		assert.equal(reloadedRoot.get("value"), 42);
 		await provider.ensureSynchronized();
+	});
+
+	it("restores a pending nested alias without its original acknowledgement callback", async () => {
+		const container = await provider.createContainer(runtimeFactory);
+		const collection = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		const child = await collection.createDataStore(leafFactory, "child");
+		collection.bind(child.entryPoint);
+		await provider.ensureSynchronized();
+
+		await provider.opProcessingController.pauseProcessing(container);
+		void child.trySetAlias("named");
+		const pending = await getRequiredPendingLocalState(container);
+		container.close();
+		provider.opProcessingController.resumeProcessing();
+
+		const restored = await provider.loadContainer(
+			runtimeFactory,
+			undefined,
+			undefined,
+			pending,
+		);
+		const parent = (await restored.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		await provider.ensureSynchronized();
+		assert.equal(restored.closed, false);
+		assert.equal(
+			await parent.getDataStoreEntryPoint("named"),
+			await parent.getDataStoreEntryPoint("child"),
+		);
 	});
 
 	it("routes signals to a nested data store without changing its application payload", async () => {
