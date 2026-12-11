@@ -933,6 +933,11 @@ export class ConnectionManager implements IConnectionManager {
 			connection.checkpointSequenceNumber,
 		);
 
+		// Initial-message validation can synchronously close or disconnect this connection.
+		if (this._disposed || this.connection !== connection) {
+			return;
+		}
+
 		this.#_connectionDetails = ConnectionManager.detailsFromConnection(connection, reason);
 		this.#_connectionDetails.checkpointSequenceNumber = checkpointSequenceNumber;
 		this.props.connectHandler(this.#_connectionDetails);

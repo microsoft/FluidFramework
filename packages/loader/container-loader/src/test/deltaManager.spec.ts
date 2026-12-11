@@ -245,6 +245,34 @@ describe("Loader", () => {
 			});
 
 			describe("Self-join sequence validation", () => {
+				it("does not reconnect or queue initial signals after a stale initial self-join closes the manager", async () => {
+					const events: string[] = [];
+					await startDeltaManager(true, logger, undefined, {
+						lastProcessedSequenceNumber: 13,
+						initialMessages: [generateClientJoin("test", 6)],
+						beforeConnectionReturns: async () => {
+							deltaManager.on("closed", () => events.push("closed"));
+							deltaManager.on("connect", () => events.push("connect"));
+							await deltaManager.inboundSignal.pause();
+						},
+					});
+					// Closure resolves startup before the rest of stream setup has unwound.
+					await yieldEventLoop();
+
+					assert(isFluidError(expectedError));
+					assert.strictEqual(
+						expectedError.errorType,
+						DriverErrorTypes.fileOverwrittenInStorage,
+					);
+					assert.deepEqual(
+						events,
+						["closed"],
+						"Stream setup must stop when validation closes it",
+					);
+					assert.strictEqual(deltaConnection.disposed, true);
+					assert.strictEqual(deltaManager.inboundSignal.length, 0);
+				});
+
 				for (const data of ['{"clientId":42}', "42", '"test"']) {
 					it(`does not match non-string or absent client IDs in overlapping join data '${data}'`, async () => {
 						await startDeltaManager(true, logger, undefined, {
