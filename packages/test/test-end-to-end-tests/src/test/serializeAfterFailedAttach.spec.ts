@@ -19,6 +19,7 @@ import {
 import {
 	ITestFluidObject,
 	ITestObjectProvider,
+	LoaderContainerTracker,
 	LocalCodeLoader,
 	TestFluidObject,
 	TestFluidObjectFactory,
@@ -40,6 +41,13 @@ describeCompat(
 		};
 		const sharedStringId = "ss1Key";
 		const sharedMapId = "sm1Key";
+		// These containers are not created through the test object provider, so dispose them here.
+		const loaderContainerTracker = new LoaderContainerTracker();
+
+		afterEach(() => {
+			loaderContainerTracker.reset();
+		});
+
 		async function createAttachingContainerAndGetEntryPoint(
 			provider: ITestObjectProvider,
 		): Promise<{ container: IContainer; defaultDataStore: TestFluidObject }> {
@@ -91,6 +99,7 @@ describeCompat(
 						name === "Fluid.Container.DisableCloseOnAttachFailure" ? true : undefined,
 				},
 			});
+			loaderContainerTracker.add(testLoader);
 			return testLoader;
 		}
 
