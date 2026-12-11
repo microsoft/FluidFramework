@@ -77,7 +77,18 @@ class SocketIoServer extends EventEmitter implements IWebSocketServer {
 	}
 
 	public close(): Promise<void> {
-		return this.io.close();
+		return new Promise<void>((resolve, reject) => {
+			// Socket.IO resolves even when HTTP close fails; retain that error via its callback.
+			this.io
+				.close((error?: NodeJS.ErrnoException) => {
+					if (error !== undefined && error.code !== "ERR_SERVER_NOT_RUNNING") {
+						reject(error);
+					} else {
+						resolve();
+					}
+				})
+				.catch(reject);
+		});
 	}
 }
 
