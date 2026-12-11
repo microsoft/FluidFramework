@@ -15,3 +15,4 @@ The following issues have been fixed:
 - Stopping Tinylicious now also closes its documents' orderers and its database, and waits a bounded amount of time for open connections to close.
 - Tinylicious now exits with an error code after an uncaught exception, instead of reporting a clean exit.
 - Failed requests now log the underlying error on the server without changing HTTP response status codes or bodies.
+- Fetching one file from a summary no longer traverses unrelated subtrees.

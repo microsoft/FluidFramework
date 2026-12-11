@@ -87,6 +87,49 @@ describe("Tinylicious", () => {
 		const objectPath = (sha: string): string =>
 			path.join(directory, "tinylicious", ".git", "objects", sha.slice(0, 2), sha.slice(2));
 
+		const createContentSummary = async () => {
+			const blob = (await (
+				await post("blobs", { content: "contents", encoding: "utf-8" })
+			).json()) as { sha: string };
+			const protocol = (await (
+				await post("trees", {
+					tree: [{ path: "attributes", mode: "100644", type: "blob", sha: blob.sha }],
+				})
+			).json()) as { sha: string };
+			const unrelated = (await (
+				await post("trees", {
+					tree: [{ path: "other", mode: "100644", type: "blob", sha: blob.sha }],
+				})
+			).json()) as { sha: string };
+			const root = (await (
+				await post("trees", {
+					tree: [
+						{ path: ".protocol", mode: "040000", type: "tree", sha: protocol.sha },
+						{ path: ".other", mode: "040000", type: "tree", sha: unrelated.sha },
+					],
+				})
+			).json()) as { sha: string };
+			const commit = (await (
+				await post("commits", {
+					tree: root.sha,
+					parents: [],
+					message: "summary",
+					author: {
+						name: "test",
+						email: "test@example.com",
+						date: "2020-01-01T00:00:00.000Z",
+					},
+				})
+			).json()) as { sha: string };
+			const ref = await post("refs", {
+				ref: "refs/heads/content-doc",
+				sha: commit.sha,
+			});
+			assert.equal(ref.status, 201);
+			await ref.json();
+			return { blob, root, commit, unrelated };
+		};
+
 		beforeEach(async () => {
 			directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tinylicious-git-"));
 			const app = express();
@@ -314,6 +357,62 @@ describe("Tinylicious", () => {
 				(failure) => failure === error,
 			);
 			assert.equal((await fs.promises.readFile(filename)).toString(), "object");
+		});
+
+		it("resolves contents without reading unrelated trees for tree, commit, and branch refs", async () => {
+			const { blob, root, commit, unrelated } = await createContentSummary();
+			const readFile = mock.method(gitFs.promises, "readFile");
+			const contentsUrl = `${url.slice(0, -4)}/contents/.protocol/attributes`;
+
+			for (const ref of [root.sha, commit.sha, "content-doc"]) {
+				const response = await fetch(`${contentsUrl}?ref=${ref}`);
+				assert.equal(response.status, 200);
+				assert.deepEqual(await response.json(), {
+					url: "",
+					sha: blob.sha,
+					size: 8,
+					content: Buffer.from("contents").toString("base64"),
+					encoding: "base64",
+				});
+			}
+			assert(
+				readFile.mock.calls.every(
+					(call) =>
+						typeof call.arguments[0] !== "string" ||
+						path.normalize(call.arguments[0]) !== objectPath(unrelated.sha),
+				),
+				"contents lookup must not read an unrelated subtree",
+			);
+		});
+
+		it("preserves empty-200 missing contents and invalid-object errors", async () => {
+			const { commit } = await createContentSummary();
+			const contentsUrl = `${url.slice(0, -4)}/contents`;
+			for (const missing of [
+				"",
+				"missing",
+				".protocol/missing",
+				".protocol/attributes/child",
+				".protocol//attributes",
+				".protocol/attributes/",
+			]) {
+				const response = await fetch(`${contentsUrl}/${missing}?ref=${commit.sha}`);
+				assert.equal(response.status, 200);
+				assert.equal(await response.text(), "");
+			}
+			for (const ref of ["missing-ref", ""]) {
+				const missingRef = await fetch(`${contentsUrl}/.protocol/attributes?ref=${ref}`);
+				assert.equal(missingRef.status, 200);
+				assert.equal(await missingRef.text(), "");
+			}
+			for (const [filepath, ref, code] of [
+				[".protocol", commit.sha, "ObjectTypeError"],
+				[".protocol/attributes", "0".repeat(40), "NotFoundError"],
+			]) {
+				const response = await fetch(`${contentsUrl}/${filepath}?ref=${ref}`);
+				assert.equal(response.status, 400);
+				assert.equal(((await response.json()) as { code: string }).code, code);
+			}
 		});
 	});
 });
