@@ -9,6 +9,17 @@ import * as path from "node:path";
 
 import { Lumberjack } from "@fluidframework/server-services-telemetry";
 
+const linkUnsupportedCodes = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"]);
+
+function errorCode(error: unknown): string | undefined {
+	return typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		typeof error.code === "string"
+		? error.code
+		: undefined;
+}
+
 async function writeFile(...args: Parameters<typeof fs.promises.writeFile>): Promise<void> {
 	const [filename, data, options] = args;
 	if (
@@ -24,6 +35,7 @@ async function writeFile(...args: Parameters<typeof fs.promises.writeFile>): Pro
 	const handle = await fs.promises.open(temporaryPath, "wx", mode);
 	let failed = false;
 	let failure: unknown;
+	let temporaryMoved = false;
 	try {
 		try {
 			await fs.promises.writeFile(handle, data, options);
@@ -34,27 +46,46 @@ async function writeFile(...args: Parameters<typeof fs.promises.writeFile>): Pro
 			// A hard link publishes without replacing another writer's completed object.
 			await fs.promises.link(temporaryPath, filename);
 		} catch (error) {
-			if (
-				typeof error !== "object" ||
-				error === null ||
-				!("code" in error) ||
-				error.code !== "EEXIST"
-			) {
-				throw error;
+			const code = errorCode(error);
+			if (code !== "EEXIST") {
+				if (code === undefined || !linkUnsupportedCodes.has(code)) {
+					throw error;
+				}
+				try {
+					// Complete objects with the same name have the same content, so replacement is safe.
+					await fs.promises.rename(temporaryPath, filename);
+					temporaryMoved = true;
+				} catch (renameError) {
+					if (["EIO", "ENOSPC"].includes(errorCode(renameError) ?? "")) {
+						throw renameError;
+					}
+					// A competing writer may have published while rename was blocked by a reader.
+					let existing: fs.Stats;
+					try {
+						existing = await fs.promises.stat(filename);
+					} catch (statError) {
+						throw errorCode(statError) === "ENOENT" ? renameError : statError;
+					}
+					if (!existing.isFile()) {
+						throw renameError;
+					}
+				}
 			}
 		}
 	} catch (error) {
 		failed = true;
 		failure = error;
 	}
-	try {
-		await fs.promises.unlink(temporaryPath);
-	} catch (error) {
-		if (failed) {
-			Lumberjack.error("Failed to remove temporary Git object", { temporaryPath }, error);
-		} else {
-			failed = true;
-			failure = error;
+	if (!temporaryMoved) {
+		try {
+			await fs.promises.unlink(temporaryPath);
+		} catch (error) {
+			if (failed) {
+				Lumberjack.error("Failed to remove temporary Git object", { temporaryPath }, error);
+			} else {
+				failed = true;
+				failure = error;
+			}
 		}
 	}
 	if (failed) {
