@@ -107,6 +107,7 @@ import {
 	type UnknownIncomingTypedMessage,
 } from "../containerRuntime.js";
 import { FluidDataStoreRegistry } from "../dataStoreRegistry.js";
+import { GarbageCollector } from "../gc/index.js";
 import {
 	ContainerMessageType,
 	type InboundSequencedContainerRuntimeMessage,
@@ -118,7 +119,7 @@ import type {
 	InboundMessageResult,
 	LocalBatchMessage,
 } from "../opLifecycle/index.js";
-import type { IPendingMessage, PendingStateManager } from "../pendingStateManager.js";
+import { type IPendingMessage, PendingStateManager } from "../pendingStateManager.js";
 import { disableStrictLoaderLayerCompatibilityCheckKey } from "../runtimeLayerCompatState.js";
 import {
 	type ISummaryCancellationToken,
@@ -366,6 +367,66 @@ describe("Runtime", () => {
 	});
 
 	describe("Container Runtime", () => {
+		describe("Initialization resource ownership", () => {
+			afterEach(() => {
+				sandbox.restore();
+			});
+
+			for (const phase of ["base state", "stashed ops"] as const) {
+				it(`disposes the runtime and clears timers when ${phase} initialization rejects`, async () => {
+					const error = new Error("Initialization failed");
+					const dispose = sandbox.spy(ContainerRuntime.prototype, "dispose");
+					const rejectInitialization = async (): Promise<never> => {
+						assert(clock.countTimers() > 0, "The runtime should own an active timer");
+						throw error;
+					};
+					if (phase === "base state") {
+						sandbox
+							.stub(GarbageCollector.prototype, "initializeBaseState")
+							.callsFake(rejectInitialization);
+					} else {
+						sandbox
+							.stub(PendingStateManager.prototype, "applyStashedOpsAt")
+							.callsFake(rejectInitialization);
+					}
+
+					await assert.rejects(
+						ContainerRuntime.loadRuntime2({
+							context: getMockContext() as IContainerContext,
+							registry: new FluidDataStoreRegistry([]),
+							existing: false,
+							runtimeOptions: {
+								summaryOptions: { summaryConfigOverrides: { state: "disabled" } },
+							},
+							provideEntryPoint: mockProvideEntryPoint,
+						}),
+						(thrown: unknown) => thrown === error,
+					);
+					assert.equal(dispose.callCount, 1, "The failed runtime must be disposed once");
+					assert.equal(clock.countTimers(), 0, "Initialization must not leave timers running");
+				});
+			}
+
+			it("transfers ownership to the caller after successful initialization", async () => {
+				const { runtime } = await ContainerRuntime.loadRuntime2({
+					context: getMockContext() as IContainerContext,
+					registry: new FluidDataStoreRegistry([]),
+					existing: false,
+					runtimeOptions: {
+						summaryOptions: { summaryConfigOverrides: { state: "disabled" } },
+					},
+					provideEntryPoint: mockProvideEntryPoint,
+				});
+				try {
+					assert.equal(runtime.disposed, false, "The returned runtime must remain usable");
+					assert(clock.countTimers() > 0, "The returned runtime should retain its timer");
+				} finally {
+					runtime.dispose();
+				}
+				assert.equal(clock.countTimers(), 0, "Caller disposal must clear the timer");
+			});
+		});
+
 		describe("Summarizer creation telemetry", () => {
 			const requestEvent =
 				"ContainerRuntime:SummarizerCreationRequestedWithSummarizerInQuorum";
