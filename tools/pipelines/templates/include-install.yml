@@ -34,6 +34,18 @@ parameters:
   type: string
   default: ''
 
+- name: labServerVersion
+  type: string
+  default: ''
+
+- name: labDependencyBuildId
+  type: string
+  default: '0'
+
+- name: labOutputDirectory
+  type: string
+  default: $(Agent.TempDirectory)/ci-lab-output
+
 steps:
   - ${{ if parameters.installPnpm }}:
     - template: /tools/pipelines/templates/include-install-pnpm.yml@self
@@ -43,7 +55,12 @@ steps:
         userNpmrcPath: ${{ parameters.userNpmrcPath }}
         ${{ if ne(parameters.additionalLockFilePaths, '') }}:
           additionalOptionalCacheKey: '$(Pipeline.Workspace)/${{ replace(parameters.additionalLockFilePaths, '' | '', '' | $(Pipeline.Workspace)/'') }}'
-          requiredCacheKey: '"${{ replace(parameters.additionalLockFilePaths, '' | '', ''" | "'') }}"'
+          ${{ if ne(parameters.labServerVersion, '') }}:
+            requiredCacheKey: '"${{ replace(parameters.additionalLockFilePaths, '' | '', ''" | "'') }}" | "lab-${{ parameters.labServerVersion }}"'
+          ${{ else }}:
+            requiredCacheKey: '"${{ replace(parameters.additionalLockFilePaths, '' | '', ''" | "'') }}"'
+        ${{ elseif ne(parameters.labServerVersion, '') }}:
+          requiredCacheKey: '"lab-${{ parameters.labServerVersion }}"'
 
   - ${{ if parameters.installAllPlatforms }}:
     - task: Bash@3
@@ -68,12 +85,20 @@ steps:
             node "$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/scripts/check-pnpm-fetch.cjs"
           echo "Dependencies fetched for all supported platforms."
 
-  - task: Bash@3
-    displayName: ${{ parameters.installDependenciesDescription }}
-    retryCountOnTaskFailure: 4
-    inputs:
-      targetType: 'inline'
-      workingDirectory: '$(Pipeline.Workspace)/${{ parameters.buildDirectory }}'
-      script: |
-        set -eu -o pipefail
-        pnpm i --frozen-lockfile
+  - ${{ if ne(parameters.labServerVersion, '') }}:
+    - template: /tools/pipelines/templates/include-ci-lab-dependencies.yml@self
+      parameters:
+        buildDirectory: ${{ parameters.buildDirectory }}
+        serverTestVersion: ${{ parameters.labServerVersion }}
+        dependencyBuildId: ${{ parameters.labDependencyBuildId }}
+        outputDirectory: ${{ parameters.labOutputDirectory }}
+  - ${{ else }}:
+    - task: Bash@3
+      displayName: ${{ parameters.installDependenciesDescription }}
+      retryCountOnTaskFailure: 4
+      inputs:
+        targetType: 'inline'
+        workingDirectory: '$(Pipeline.Workspace)/${{ parameters.buildDirectory }}'
+        script: |
+          set -eu -o pipefail
+          pnpm i --frozen-lockfile

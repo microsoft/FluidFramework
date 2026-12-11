@@ -6,6 +6,14 @@
 name: $(Build.BuildId)
 
 parameters:
+- name: serverTestVersion
+  displayName: Lab server version (0.0.0-BUILDID-test)
+  type: string
+  default: REQUIRED
+- name: labDependencyBuildId
+  displayName: Lab dependency preparation build ID (0 prepares dependencies)
+  type: string
+  default: '0'
 - name: releaseBuildOverride
   displayName: Release Build (default = not released)
   type: string
@@ -197,6 +205,9 @@ variables:
 extends:
   template: /tools/pipelines/templates/build-npm-client-package.yml@self
   parameters:
+    labServerVersion: ${{ parameters.serverTestVersion }}
+    labDependencyBuildId: ${{ parameters.labDependencyBuildId }}
+    primaryRegistry: https://pkgs.dev.azure.com/fluidframework/internal/_packaging/internal_AllPackages/npm/registry/
     publish: ${{ variables.publish }}
     # Publishing is owned by the dedicated publish pipeline, which consumes
     # the packed tarballs and publish-metadata.json produced by this build.

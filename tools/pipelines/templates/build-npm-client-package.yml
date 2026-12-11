@@ -21,6 +21,18 @@ parameters:
 - name: buildDirectory
   type: string
 
+- name: primaryRegistry
+  type: string
+  default: https://pkgs.dev.azure.com/fluidframework/public/_packaging/publicPackages/npm/registry/
+
+- name: labServerVersion
+  type: string
+  default: ''
+
+- name: labDependencyBuildId
+  type: string
+  default: '0'
+
 - name: taskBuild
   type: string
   default: ci:build
@@ -208,6 +220,7 @@ extends:
             parameters:
               buildDirectory: '${{ parameters.buildDirectory }}'
               checks: '${{ parameters.checks }}'
+              primaryRegistry: ${{ parameters.primaryRegistry }}
               # Install all dependencies, not just the root ones
               dependencyInstallCommand: pnpm install --frozen-lockfile
 
@@ -350,6 +363,10 @@ extends:
                 parameters:
                   buildDirectory: '${{ parameters.buildDirectory }}'
                   installAllPlatforms: ${{ parameters.installAllPlatforms }}
+                  primaryRegistry: ${{ parameters.primaryRegistry }}
+                  labServerVersion: ${{ parameters.labServerVersion }}
+                  labDependencyBuildId: ${{ parameters.labDependencyBuildId }}
+                  labOutputDirectory: $(Build.ArtifactStagingDirectory)/lab-dependencies
                   # The compat-workspaces lockfile is committed to the FluidFramework repo and changes
                   # whenever legacy package versions are added or removed. Including it in the pnpm store
                   # cache key ensures a cache miss whenever the set of compat packages changes.
@@ -489,12 +506,17 @@ extends:
               # at the beginning of the CI job.
               - task: Bash@3
                 displayName: Reset lockfile
+                env:
+                  CI_LAB_SERVER_VERSION: ${{ parameters.labServerVersion }}
                 inputs:
                   targetType: inline
                   workingDirectory: '$(Pipeline.Workspace)/${{ parameters.buildDirectory }}'
                   script: |
                     set -eu -o pipefail
                     git checkout HEAD -- pnpm-lock.yaml
+                    if [ -n "$CI_LAB_SERVER_VERSION" ]; then
+                      git restore --source=HEAD -- pnpm-workspace.yaml
+                    fi
 
               # Prune the pnpm store before it's cached. This removes any deps that are not used by the current build.
               - task: Bash@3
@@ -523,6 +545,14 @@ extends:
             templateContext:
               outputParentDirectory: $(Build.ArtifactStagingDirectory)
               outputs:
+                - ${{ if ne(parameters.labServerVersion, '') }}:
+                    - output: pipelineArtifact
+                      displayName: Publish lab dependency inputs
+                      targetPath: $(Build.ArtifactStagingDirectory)/lab-dependencies
+                      artifactName: lab-dependencies
+                      sbomEnabled: false
+                      publishLocation: pipeline
+
                 - output: pipelineArtifact
                   displayName: Publish Artifact - build_output_archive
                   targetPath: $(Build.ArtifactStagingDirectory)/build_output_archive
@@ -615,6 +645,9 @@ extends:
               - template: /tools/pipelines/templates/include-install.yml@self
                 parameters:
                   buildDirectory: '${{ parameters.buildDirectory }}'
+                  primaryRegistry: ${{ parameters.primaryRegistry }}
+                  labServerVersion: ${{ parameters.labServerVersion }}
+                  labDependencyBuildId: $(Build.BuildId)
                   # The compat-workspaces lockfile is committed to the FluidFramework repo and changes
                   # whenever legacy package versions are added or removed. Including it in the pnpm store
                   # cache key ensures a cache miss whenever the set of compat packages changes.
@@ -655,6 +688,7 @@ extends:
                     taskTestStep: '${{ test.name }}'
                     buildDirectory: '${{ parameters.buildDirectory }}'
                     testCoverage: '${{ parameters.testCoverage }}'
+                    labServerVersion: ${{ parameters.labServerVersion }}
 
               - task: Npm@1
                 displayName: 'npm run test:copyresults'
@@ -786,6 +820,9 @@ extends:
                 - template: /tools/pipelines/templates/include-install.yml@self
                   parameters:
                     buildDirectory: '${{ parameters.buildDirectory }}'
+                    primaryRegistry: ${{ parameters.primaryRegistry }}
+                    labServerVersion: ${{ parameters.labServerVersion }}
+                    labDependencyBuildId: $(Build.BuildId)
                     # The compat-workspaces lockfile is committed to the FluidFramework repo and changes
                     # whenever legacy package versions are added or removed. Including it in the pnpm store
                     # cache key ensures a cache miss whenever the set of compat packages changes.
@@ -814,6 +851,7 @@ extends:
                     taskTestStep: '${{ test.name }}'
                     buildDirectory: '${{ parameters.buildDirectory }}'
                     testCoverage: 'false'
+                    labServerVersion: ${{ parameters.labServerVersion }}
 
                 - task: Npm@1
                   displayName: 'npm run test:copyresults'

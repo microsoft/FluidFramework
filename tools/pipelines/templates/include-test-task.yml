@@ -4,6 +4,10 @@
 # include-task-test template to run a single task test with/without coverage
 
 parameters:
+- name: labServerVersion
+  type: string
+  default: ''
+
 - name: taskTestStep
   type: string
 
@@ -15,6 +19,14 @@ parameters:
   default: false
 
 steps:
+- ${{ if ne(parameters.labServerVersion, '') }}:
+  - template: /tools/pipelines/templates/include-ci-lab-reports.yml@self
+    parameters:
+      buildDirectory: ${{ parameters.buildDirectory }}
+      testLabel: ${{ parameters.taskTestStep }}
+      phase: before
+      condition: and(succeededOrFailed(), eq(variables['startTest'], 'true'))
+
 # Test - With coverage
 - ${{ if and(parameters.testCoverage, startsWith(parameters.taskTestStep, 'ci:test')) }}:
   - task: Bash@3
@@ -50,3 +62,11 @@ steps:
         # Disable colorization for tinylicious logs (not useful when printing to a file)
         logger__colorize: "false" # Need to pass it as string so ADO doesn't convert it into False (capital F) which doesn't work
         logger__morganFormat: tiny
+
+- ${{ if ne(parameters.labServerVersion, '') }}:
+  - template: /tools/pipelines/templates/include-ci-lab-reports.yml@self
+    parameters:
+      buildDirectory: ${{ parameters.buildDirectory }}
+      testLabel: ${{ parameters.taskTestStep }}
+      phase: after
+      condition: and(succeededOrFailed(), eq(variables['startTest'], 'true'))

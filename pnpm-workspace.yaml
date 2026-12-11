@@ -312,7 +312,7 @@ publicHoistPattern:
 # Keep this registry aligned with the root `.npmrc`, which npm uses to bootstrap pnpm.
 # pnpm-workspace.yaml takes precedence over a project-level `.npmrc`.
 # See docs/content/Contributing/Dependencies.md for authentication and contributor guidance.
-registry: https://pkgs.dev.azure.com/fluidframework/public/_packaging/publicPackages/npm/registry/
+registry: https://pkgs.dev.azure.com/fluidframework/internal/_packaging/internal_AllPackages/npm/registry/
 
 resolutionMode: highest
 

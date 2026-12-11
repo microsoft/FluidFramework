@@ -1,0 +1,45 @@
+# Copyright (c) Microsoft Corporation and contributors. All rights reserved.
+# Licensed under the MIT License.
+
+parameters:
+- name: buildDirectory
+  type: string
+- name: serverTestVersion
+  type: string
+- name: dependencyBuildId
+  type: string
+  default: '0'
+- name: outputDirectory
+  type: string
+  default: $(Agent.TempDirectory)/ci-lab-output
+
+steps:
+- ${{ if ne(parameters.dependencyBuildId, '0') }}:
+  - task: DownloadPipelineArtifact@2
+    displayName: Download pinned lab dependencies
+    inputs:
+      source: specific
+      project: internal
+      pipeline: 12
+      buildVersionToDownload: specific
+      buildId: ${{ parameters.dependencyBuildId }}
+      allowPartiallySucceededBuilds: true
+      allowFailedBuilds: true
+      artifact: lab-dependencies
+      path: $(Agent.TempDirectory)/ci-lab-input
+
+- task: Bash@3
+  displayName: Install and verify selected lab server dependencies
+  retryCountOnTaskFailure: 4
+  inputs:
+    targetType: inline
+    workingDirectory: $(Pipeline.Workspace)/${{ parameters.buildDirectory }}
+    script: |
+      set -eu -o pipefail
+      node scripts/ci-lab-dependencies.cjs
+  env:
+    CI_LAB_SERVER_VERSION: ${{ parameters.serverTestVersion }}
+    CI_LAB_DEPENDENCY_BUILD_ID: ${{ parameters.dependencyBuildId }}
+    CI_LAB_INPUT: $(Agent.TempDirectory)/ci-lab-input
+    CI_LAB_OUTPUT: ${{ parameters.outputDirectory }}
+    SYSTEM_ACCESSTOKEN: $(System.AccessToken)

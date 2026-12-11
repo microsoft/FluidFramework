@@ -1,0 +1,31 @@
+# Copyright (c) Microsoft Corporation and contributors. All rights reserved.
+# Licensed under the MIT License.
+
+parameters:
+- name: buildDirectory
+  type: string
+- name: testLabel
+  type: string
+- name: phase
+  type: string
+  values:
+  - before
+  - after
+- name: condition
+  type: string
+  default: succeededOrFailed()
+
+steps:
+- task: Bash@3
+  displayName: Capture lab reports (${{ parameters.phase }} ${{ parameters.testLabel }})
+  condition: ${{ parameters.condition }}
+  inputs:
+    targetType: inline
+    workingDirectory: $(Pipeline.Workspace)/${{ parameters.buildDirectory }}
+    script: |
+      set -eu -o pipefail
+      node scripts/ci-lab-dependencies.cjs "reports-$CI_LAB_REPORT_PHASE"
+  env:
+    CI_LAB_REPORT_PHASE: ${{ parameters.phase }}
+    CI_LAB_TEST_LABEL: ${{ parameters.testLabel }}
+    CI_LAB_REPORT_DIRECTORY: $(Agent.TempDirectory)/ci-lab-reports

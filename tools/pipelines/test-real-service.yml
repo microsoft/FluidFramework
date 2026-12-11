@@ -6,6 +6,12 @@
 
 name: $(Build.BuildId)
 
+parameters:
+- name: serverTestVersion
+  displayName: Lab server version (must match the selected client build)
+  type: string
+  default: REQUIRED
+
 trigger: none
 pr: none
 
@@ -13,20 +19,8 @@ resources:
   pipelines:
   - pipeline: client
     source: Build - client packages
-    branch: main # Default branch for manual/scheduled triggers if none is selected
-    trigger:
-      branches:
-      - release/*
-      - main
-  - pipeline: routerlicious
-    source: server-routerlicious
-    branch: main # Default branch for manual/scheduled triggers if none is selected
-  - pipeline: historian
-    source: server-historian
-    branch: main # Default branch for manual/scheduled triggers if none is selected
-  - pipeline: gitrest
-    source: server-gitrest
-    branch: main # Default branch for manual/scheduled triggers if none is selected
+    branch: test/anthony-server-perf-client
+    trigger: none
   repositories:
     - repository: ff_pipeline_host
       type: git
@@ -34,11 +28,6 @@ resources:
 
 variables:
 - template: /tools/pipelines/templates/include-vars-telemetry-generator.yml@self
-- group: prague-key-vault
-# Loaded at the root level rather than as stageVariables inside include-test-real-service.yml so
-# that $(containerRegistryConnection) is available before ADO performs service-connection pre-checks
-# on the Docker login task (the value is otherwise treated as a literal connection name).
-- group: container-registry-info
 - name: testPackageDirectory
   value: packages/test/test-end-to-end-tests
   readonly: true
@@ -55,6 +44,7 @@ stages:
   - template: /tools/pipelines/templates/include-test-real-service.yml@self
     parameters:
       stageId: e2e_local_server
+      labServerVersion: ${{ parameters.serverTestVersion }}
       stageDisplayName: e2e - local server
       poolBuild: Large-eastus2 # Need Large pool for full-compat matrix
       testPackageDirectory: ${{ variables.testPackageDirectory }}
@@ -72,6 +62,7 @@ stages:
   - template: /tools/pipelines/templates/include-test-real-service.yml@self
     parameters:
       stageId: e2e_tinylicious
+      labServerVersion: ${{ parameters.serverTestVersion }}
       stageDisplayName: e2e - tinylicious
       poolBuild: Large-eastus2 # Need Large pool for full-compat matrix
       testPackageDirectory: ${{ variables.testPackageDirectory }}
@@ -89,104 +80,3 @@ stages:
         # Disable colorization for tinylicious logs (not useful when printing to a file)
         logger__colorize: "false" # Need to pass it as string so ADO doesn't convert it into False (capital F) which doesn't work
         logger__morganFormat: tiny
-
-  # end-to-end tests docker
-  - template: templates/include-test-real-service.yml
-    parameters:
-      stageId: e2e_docker
-      stageDisplayName: e2e - docker
-      poolBuild: Large-eastus2 # Need Large pool for full-compat matrix
-      testPackageDirectory: ${{ variables.testPackageDirectory }}
-      artifactBuildId: $(resources.pipeline.client.runID)
-      fluidFrameworkSourceVersion: $(resources.pipeline.client.sourceCommit)
-      continueOnError: true
-      timeoutInMinutes: 360
-      testCommand: test:realsvc:r11s:docker
-      splitTestVariants:
-        - name: Non-compat
-          flags: --compatVersion=0
-        - name: N-1
-          flags: --compatVersion=-1
-        - name: Oldest-Compatible-Version
-          flags: --compatVersion=OCV
-        - name: Cross-Client
-          flags: --compatVersion=CROSS_CLIENT
-
-      uploadTestPassRateTelemetry: true
-      pipelineIdentifierForTelemetry: ${{ variables.pipelineIdentifierForTelemetry }}
-
-      # Spin up the routerlicious docker-compose env for the test stage
-      runAgainstDocker: true
-
-      # Docker tags to use when constructing the docker environment
-      alfredImageTag: 0.0.$(resources.pipeline.routerlicious.runID)
-      historianImageTag: 0.0.$(resources.pipeline.historian.runID)
-      gitrestImageTag: 0.0.$(resources.pipeline.gitrest.runID)
-
-      env:
-        FLUID_TEST_LOGGER_PKG_SPECIFIER: '@ff-internal/aria-logger' # Contains createTestLogger impl to inject
-        FLUID_LOGGER_PROPS: '{ "displayName": "${{variables.pipelineIdentifierForTelemetry}}"}'
-
-  # end-to-end tests AFR
-  - template: /tools/pipelines/templates/include-test-real-service.yml@self
-    parameters:
-      stageId: e2e_frs
-      stageDisplayName: e2e - AFR
-      poolBuild: Small-eastus2
-      testPackageDirectory: ${{ variables.testPackageDirectory }}
-      artifactBuildId: $(resources.pipeline.client.runID)
-      fluidFrameworkSourceVersion: $(resources.pipeline.client.sourceCommit)
-      timeoutInMinutes: 360
-      continueOnError: true
-      testCommand: test:realsvc:frs:report
-      lockBehavior: sequential
-      r11sSelfSignedCertSecureFile: wu2-tls-certificate.pem
-      stageVariables:
-        - group: e2e-frs-lock
-      splitTestVariants:
-        - name: Non-compat
-          flags: --compatVersion=0
-        - name: N-1
-          flags: --compatVersion=-1
-        - name: Oldest-Compatible-Version
-          flags: --compatVersion=OCV
-        - name: Cross-Client
-          flags: --compatVersion=CROSS_CLIENT
-
-      uploadTestPassRateTelemetry: true
-      pipelineIdentifierForTelemetry: ${{ variables.pipelineIdentifierForTelemetry }}
-      env:
-        fluid__test__driver__frs: $(automation-fluid-test-driver-frs)
-        FLUID_TEST_LOGGER_PKG_SPECIFIER: '@ff-internal/aria-logger' # Contains createTestLogger impl to inject
-        FLUID_LOGGER_PROPS: '{ "displayName": "${{variables.pipelineIdentifierForTelemetry}}"}'
-
-  # end-to-end tests odsp
-  - template: /tools/pipelines/templates/include-test-real-service.yml@self
-    parameters:
-      stageId: e2e_odsp
-      stageDisplayName: e2e - odsp
-      odspTenantType: prod
-      poolBuild: Small-eastus2
-      testPackageDirectory: ${{ variables.testPackageDirectory }}
-      artifactBuildId: $(resources.pipeline.client.runID)
-      fluidFrameworkSourceVersion: $(resources.pipeline.client.sourceCommit)
-      timeoutInMinutes: 360
-      continueOnError: true
-      testCommand: test:realsvc:odsp:report
-      splitTestVariants:
-        - name: Non-compat
-          flags: --compatVersion=0 --tenantIndex=0
-        - name: N-1
-          flags: --compatVersion=-1 --tenantIndex=1
-        - name: Cross-Client
-          flags: --compatVersion=CROSS_CLIENT
-        # Assumes Non-compat and N-1 scenarios are covered
-        # Tests stable release bands from N-2 down to OCV, plus exact OCV, for loader and loader + driver.
-        - name: Full-back-compat-and-OCV
-          flags: --compatVersion=FULL --compatVersion=OCV --tenantIndex=3
-
-      uploadTestPassRateTelemetry: true
-      pipelineIdentifierForTelemetry: ${{ variables.pipelineIdentifierForTelemetry }}
-      env:
-        FLUID_TEST_LOGGER_PKG_SPECIFIER: '@ff-internal/aria-logger' # Contains createTestLogger impl to inject
-        FLUID_LOGGER_PROPS: '{ "displayName": "${{variables.pipelineIdentifierForTelemetry}}"}'

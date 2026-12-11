@@ -16,6 +16,10 @@ parameters:
   type: string
   default: "pnpm install --workspace-root --frozen-lockfile"
 
+- name: primaryRegistry
+  type: string
+  default: https://pkgs.dev.azure.com/fluidframework/public/_packaging/publicPackages/npm/registry/
+
 # A list of scripts that execute checks of the repo, e.g. policy-check, layer-check, etc. These will be run serially in
 # a pipeline stage separate from the build stage.
 - name: checks
@@ -42,6 +46,7 @@ stages:
     - template: /tools/pipelines/templates/include-install-pnpm.yml@self
       parameters:
         buildDirectory: ${{ parameters.buildDirectory }}
+        primaryRegistry: ${{ parameters.primaryRegistry }}
 
     - task: Bash@3
       displayName: Install dependencies

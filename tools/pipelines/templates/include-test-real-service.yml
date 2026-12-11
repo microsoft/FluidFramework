@@ -4,6 +4,10 @@
 # include-test-real-service
 
 parameters:
+- name: labServerVersion
+  type: string
+  default: ''
+
 # Id for the stage that runs tests
 - name: stageId
   type: string
@@ -254,7 +258,12 @@ stages:
             # The ff_pipeline_host lockfile is included so the cache key also invalidates when the
             # internal tooling dependencies change.
             additionalOptionalCacheKey: '$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml | $(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml'
-            requiredCacheKey: '"$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml" | "$(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml"'
+            ${{ if ne(parameters.labServerVersion, '') }}:
+              primaryRegistry: https://pkgs.dev.azure.com/fluidframework/internal/_packaging/internal_AllPackages/npm/registry/
+              userNpmrcPath: $(Agent.TempDirectory)/ci-lab-npmrc
+              requiredCacheKey: '"$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml" | "$(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml" | "lab-${{ parameters.labServerVersion }}"'
+            ${{ else }}:
+              requiredCacheKey: '"$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml" | "$(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml"'
 
         - template: /tools/pipelines/templates/include-setup-npmrc-for-download.yml@self
 
@@ -300,16 +309,26 @@ stages:
               set -eu -o pipefail
               pnpm i --frozen-lockfile
 
-        # Install FluidFramework dependencies from the committed lockfile.
-        - task: Bash@3
-          displayName: Install FluidFramework dependencies
-          retryCountOnTaskFailure: 4
-          inputs:
-            targetType: 'inline'
-            workingDirectory: $(Pipeline.Workspace)/$(FluidFrameworkDirectory)
-            script: |
-              set -eu -o pipefail
-              pnpm i --frozen-lockfile
+        - ${{ if ne(parameters.labServerVersion, '') }}:
+          - bash: |
+              echo "##vso[task.setvariable variable=NPM_CONFIG_USERCONFIG]$(Agent.TempDirectory)/ci-lab-npmrc"
+            displayName: Restore authenticated lab registry configuration
+          - template: /tools/pipelines/templates/include-ci-lab-dependencies.yml@self
+            parameters:
+              buildDirectory: $(FluidFrameworkDirectory)
+              serverTestVersion: ${{ parameters.labServerVersion }}
+              dependencyBuildId: ${{ parameters.artifactBuildId }}
+        - ${{ else }}:
+          # Install FluidFramework dependencies from the committed lockfile.
+          - task: Bash@3
+            displayName: Install FluidFramework dependencies
+            retryCountOnTaskFailure: 4
+            inputs:
+              targetType: 'inline'
+              workingDirectory: $(Pipeline.Workspace)/$(FluidFrameworkDirectory)
+              script: |
+                set -eu -o pipefail
+                pnpm i --frozen-lockfile
 
         # Make @ff-internal/aria-logger available to the test via the FluidFramework workspace's
         # node_modules, so Node's standard ESM/CJS resolution finds it from the test working
@@ -337,6 +356,9 @@ stages:
             buildId: ${{ parameters.artifactBuildId }}
             artifact: build_output_archive
             path: $(Build.StagingDirectory)
+            ${{ if ne(parameters.labServerVersion, '') }}:
+              allowPartiallySucceededBuilds: true
+              allowFailedBuilds: true
             # allowPartiallySucceededBuilds: true # No effect as long as we have buildVersionToDownload: specific
             # branchName: $(Build.SourceBranch)   # No effect as long as we have buildVersionToDownload: specific
             # It seems there's a bug and preferTriggeringPipeline is not respected.
@@ -381,11 +403,25 @@ stages:
                 pnpm exec tenant-setup --waitTime=3600 --accessToken=$SYSTEM_ACCESSTOKEN --odspEndpoint=${{ parameters.odspTenantType }}
                 echo "##vso[task.setvariable variable=tenantSetupSuccess;]true"
 
+        - ${{ if ne(parameters.labServerVersion, '') }}:
+          - template: /tools/pipelines/templates/include-ci-lab-reports.yml@self
+            parameters:
+              buildDirectory: $(FluidFrameworkDirectory)
+              testLabel: ${{ parameters.testCommand }}
+              phase: before
+              condition: succeeded()
+
         # run the test
-        - task: Npm@1
+        - ${{ if ne(parameters.labServerVersion, '') }}:
+            task: Bash@3
+          ${{ else }}:
+            task: Npm@1
           displayName: '[test] ${{ parameters.testCommand }} ${{ variant.flags }}'
           continueOnError: ${{ parameters.continueOnError }}
           env:
+            ${{ if ne(parameters.labServerVersion, '') }}:
+              CI_LAB_TEST_COMMAND: ${{ parameters.testCommand }}
+              CI_LAB_TEST_FLAGS: ${{ variant.flags }}
             # Callers that want to use @ff-internal/aria-logger set FLUID_TEST_LOGGER_PKG_SPECIFIER
             # to '@ff-internal/aria-logger' in their env. The package is linked into FluidFramework's
             # node_modules above (regardless of whether this stage uses it), so the bare specifier
@@ -401,9 +437,23 @@ stages:
               SYSTEM_ACCESSTOKEN: $(System.AccessToken)
               login__microsoft__clientId: $(login-microsoft-clientId)
           inputs:
-            command: 'custom'
-            workingDir: ${{ variables.testWorkingDirectory }}
-            customCommand: 'run ${{ parameters.testCommand }} -- ${{ variant.flags }}'
+            ${{ if ne(parameters.labServerVersion, '') }}:
+              targetType: inline
+              workingDirectory: ${{ variables.testWorkingDirectory }}
+              script: |
+                set -eu -o pipefail
+                npm run "$CI_LAB_TEST_COMMAND" -- $CI_LAB_TEST_FLAGS
+            ${{ else }}:
+              command: 'custom'
+              workingDir: ${{ variables.testWorkingDirectory }}
+              customCommand: 'run ${{ parameters.testCommand }} -- ${{ variant.flags }}'
+
+        - ${{ if ne(parameters.labServerVersion, '') }}:
+          - template: /tools/pipelines/templates/include-ci-lab-reports.yml@self
+            parameters:
+              buildDirectory: $(FluidFrameworkDirectory)
+              testLabel: ${{ parameters.testCommand }}
+              phase: after
 
         - ${{ if eq(parameters.skipTestResultPublishing, false) }}:
           # filter report
