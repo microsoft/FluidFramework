@@ -5,7 +5,11 @@
 
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
 
-import type { ChangeEncodingContext } from "../../core/index.js";
+import {
+	type ChangeEncodingContext,
+	RebaseValidation,
+	type RebaseValidationLevel,
+} from "../../core/index.js";
 
 import type { ModularChangeset } from "./modularChangeTypes.js";
 
@@ -16,6 +20,7 @@ import type { ModularChangeset } from "./modularChangeTypes.js";
  * `schema` is omitted because it only affects encoding, and the encoded output is compared directly.
  */
 interface ValidatedEncoding {
+	level: RebaseValidationLevel;
 	readonly originatorId: ChangeEncodingContext["originatorId"];
 	readonly revision: ChangeEncodingContext["revision"];
 	readonly idCompressor: ChangeEncodingContext["idCompressor"];
@@ -30,7 +35,7 @@ interface ValidatedEncoding {
  * For example, every commit in the collaboration window is encoded once to compute garbage collection data and again for the summary itself,
  * and both happen for every summary for as long as the commit stays in the collaboration window.
  * Changesets are immutable and decoding is deterministic,
- * so re-validating an encoding identical to one which already passed validation (in an equivalent context) provides no additional coverage.
+ * so repeating validation at the same or a lower level for an identical encoding in an equivalent context provides no additional coverage.
  *
  * This should only be used from within rebase validation predicates
  * so that it is tree-shaken out of production builds along with the validation itself.
@@ -39,7 +44,7 @@ export class EncodeValidationMemo {
 	private readonly validated = new WeakMap<ModularChangeset, ValidatedEncoding[]>();
 
 	/**
-	 * Runs `validate` unless an identical encoding of `change` in an equivalent context has already passed validation.
+	 * Runs `validate` unless an identical encoding of `change` in an equivalent context has already passed at the current level or higher.
 	 * @param change - The change which was encoded.
 	 * @param encoded - The result of encoding `change` with `context`.
 	 * @param context - The context `change` was encoded with.
@@ -52,13 +57,21 @@ export class EncodeValidationMemo {
 		context: ChangeEncodingContext,
 		validate: () => true | string,
 	): true | string {
+		const level = RebaseValidation.currentLevel;
 		const entries = this.validated.get(change);
-		if (entries?.some((entry) => matches(entry, encoded, context)) === true) {
+		const match = entries?.find((entry) => matches(entry, encoded, context));
+		if (match !== undefined && match.level >= level) {
 			return true;
 		}
 		const result = validate();
-		if (result === true) {
+		if (result !== true) {
+			return result;
+		}
+		if (match !== undefined) {
+			match.level = level;
+		} else {
 			const entry: ValidatedEncoding = {
+				level,
 				originatorId: context.originatorId,
 				revision: context.revision,
 				idCompressor: context.idCompressor,
@@ -72,7 +85,7 @@ export class EncodeValidationMemo {
 				entries.push(entry);
 			}
 		}
-		return result;
+		return true;
 	}
 }
 

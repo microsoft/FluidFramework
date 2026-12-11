@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import { fluidHandleSymbol, type IFluidHandle } from "@fluidframework/core-interfaces";
 import { MockHandle } from "@fluidframework/test-runtime-utils/internal";
 
-import type { ChangeEncodingContext } from "../../../core/index.js";
+import { type ChangeEncodingContext, RebaseValidation } from "../../../core/index.js";
 import type { ModularChangeset } from "../../../feature-libraries/index.js";
 // eslint-disable-next-line import-x/no-internal-modules -- Testing an internal helper directly.
 import { EncodeValidationMemo } from "../../../feature-libraries/modular-schema/encodeValidationMemo.js";
@@ -65,6 +65,21 @@ describe("EncodeValidationMemo", () => {
 			[change, makeEncoded(), { ...context, schema: undefined }],
 		]);
 		assert.equal(validations, 1);
+	});
+
+	it("revalidates when raising the validation level until the stricter check passes", () => {
+		const memo = new EncodeValidationMemo();
+		const call: ValidateCall = [empty(), makeEncoded(), context];
+		RebaseValidation.runWithLevel(RebaseValidation.Level.Cheap, () => {
+			assert.equal(countValidations(memo, [call]), 1);
+		});
+		RebaseValidation.runWithLevel(RebaseValidation.Level.Strict, () => {
+			assert.equal(memo.validate(...call, () => "strict failure"), "strict failure");
+			assert.equal(countValidations(memo, [call, call]), 1);
+		});
+		RebaseValidation.runWithLevel(RebaseValidation.Level.Cheap, () => {
+			assert.equal(countValidations(memo, [call]), 0);
+		});
 	});
 
 	it("revalidates when the change, encoding or decoding context differs", () => {
