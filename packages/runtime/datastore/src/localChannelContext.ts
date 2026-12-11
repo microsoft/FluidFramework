@@ -42,7 +42,7 @@ import type { ISharedObjectRegistry } from "./dataStoreRuntime.js";
  * Channel context for a locally created channel
  */
 export abstract class LocalChannelContextBase implements IChannelContext {
-	private globallyVisible = false;
+	#globallyVisible = false;
 	/**
 	 * Tracks the messages for this channel that are sent while it's not loaded
 	 */
@@ -50,34 +50,39 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 		messageCollections: [],
 		pendingCount: 0,
 	};
+	readonly #channelP: Promise<IChannel>;
+	#channel: IChannel | undefined;
+
 	constructor(
 		protected readonly id: string,
 		protected readonly runtime: IFluidDataStoreRuntime,
 		protected readonly services: Lazy<ChannelServiceEndpoints>,
-		private readonly channelP: Promise<IChannel>,
-		private _channel?: IChannel,
+		channelP: Promise<IChannel>,
+		_channel?: IChannel,
 	) {
+		this.#channelP = channelP;
+		this.#channel = _channel;
 		assert(!this.id.includes("/"), 0x30f /* Channel context ID cannot contain slashes */);
 	}
 
 	protected get isGloballyVisible(): boolean {
-		return this.globallyVisible;
+		return this.#globallyVisible;
 	}
 
 	public async getChannel(): Promise<IChannel> {
-		if (this._channel === undefined) {
-			return this.channelP.then((c) => (this._channel = c));
+		if (this.#channel === undefined) {
+			return this.#channelP.then((c) => (this.#channel = c));
 		}
-		return this.channelP;
+		return this.#channelP;
 	}
 
 	public get isLoaded(): boolean {
-		return this._channel !== undefined;
+		return this.#channel !== undefined;
 	}
 
 	public setConnectionState(connected: boolean, clientId?: string): void {
 		// Connection events are ignored if the data store is not yet globallyVisible or loaded
-		if (this.globallyVisible && this.isLoaded) {
+		if (this.#globallyVisible && this.isLoaded) {
 			this.services.value.deltaConnection.setConnectionState(connected);
 		}
 	}
@@ -88,7 +93,7 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 	 */
 	processMessages(messageCollection: IRuntimeMessageCollection): void {
 		assert(
-			this.globallyVisible,
+			this.#globallyVisible,
 			0x2d3 /* "Local channel must be globally visible when processing op" */,
 		);
 
@@ -113,7 +118,7 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 	public reSubmit(content: unknown, localOpMetadata: unknown, squash: boolean): void {
 		assert(this.isLoaded, 0x18a /* "Channel should be loaded to resubmit ops" */);
 		assert(
-			this.globallyVisible,
+			this.#globallyVisible,
 			0x2d4 /* "Local channel must be globally visible when resubmitting op" */,
 		);
 		this.services.value.deltaConnection.reSubmit(content, localOpMetadata, squash);
@@ -121,7 +126,7 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 	public rollback(content: unknown, localOpMetadata: unknown): void {
 		assert(this.isLoaded, 0x2ee /* "Channel should be loaded to rollback ops" */);
 		assert(
-			this.globallyVisible,
+			this.#globallyVisible,
 			0x2ef /* "Local channel must be globally visible when rolling back op" */,
 		);
 		this.services.value.deltaConnection.rollback(content, localOpMetadata);
@@ -151,11 +156,11 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 	 */
 	public getAttachSummary(telemetryContext?: ITelemetryContext): ISummarizeResult {
 		assert(
-			this._channel !== undefined,
+			this.#channel !== undefined,
 			0x18d /* "Channel should be loaded to take snapshot" */,
 		);
 		return summarizeChannel(
-			this._channel,
+			this.#channel,
 			true /* fullTree */,
 			false /* trackState */,
 			telemetryContext,
@@ -170,24 +175,24 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 	 */
 	public getAttachGCData(telemetryContext?: ITelemetryContext): IGarbageCollectionData {
 		assert(
-			this._channel !== undefined,
+			this.#channel !== undefined,
 			0x8fd /* Local Channel should be loaded before being attached */,
 		);
 
 		// We need the GC Data to detect references added in this attach op
-		return this._channel.getGCData(/* fullGC: */ true);
+		return this.#channel.getGCData(/* fullGC: */ true);
 	}
 
 	public makeVisible(): void {
-		if (this.globallyVisible) {
+		if (this.#globallyVisible) {
 			throw new Error("Channel is already globally visible");
 		}
 
 		if (this.isLoaded) {
-			assert(!!this._channel, 0x192 /* "Channel should be there if loaded!!" */);
-			this._channel.connect(this.services.value);
+			assert(!!this.#channel, 0x192 /* "Channel should be there if loaded!!" */);
+			this.#channel.connect(this.services.value);
 		}
-		this.globallyVisible = true;
+		this.#globallyVisible = true;
 	}
 
 	/**
@@ -211,7 +216,8 @@ export abstract class LocalChannelContextBase implements IChannelContext {
 }
 
 export class RehydratedLocalChannelContext extends LocalChannelContextBase {
-	private readonly dirtyFn: () => void;
+	readonly #dirtyFn: () => void;
+
 	constructor(
 		id: string,
 		registry: ISharedObjectRegistry,
@@ -221,7 +227,7 @@ export class RehydratedLocalChannelContext extends LocalChannelContextBase {
 		logger: TelemetryLoggerExt,
 		submitFn: (content: unknown, localOpMetadata: unknown) => void,
 		dirtyFn: (address: string) => void,
-		private readonly snapshotTree: ISnapshotTree,
+		snapshotTree: ISnapshotTree,
 		extraBlob?: Map<string, ArrayBufferLike>,
 	) {
 		// `channelType` is not known until the LazyPromise body runs `loadChannelFactoryAndAttributes`.
@@ -244,17 +250,17 @@ export class RehydratedLocalChannelContext extends LocalChannelContextBase {
 				const blobMap: Map<string, ArrayBufferLike> = new Map<string, ArrayBufferLike>(
 					extraBlob,
 				);
-				const clonedSnapshotTree = cloneSnapshotTree(this.snapshotTree);
+				const clonedSnapshotTree = cloneSnapshotTree(snapshotTree);
 				// 0.47 back-compat Need to sanitize if snapshotTree.blobs still contains blob contents too.
 				// This is for older snapshot which is generated by loader <=0.47 version which still contains
 				// the contents within blobs. After a couple of revisions we can remove it.
-				if (this.isSnapshotInOldFormatAndCollectBlobs(clonedSnapshotTree, blobMap)) {
-					this.sanitizeSnapshot(clonedSnapshotTree);
+				if (this.#isSnapshotInOldFormatAndCollectBlobs(clonedSnapshotTree, blobMap)) {
+					this.#sanitizeSnapshot(clonedSnapshotTree);
 				}
 				return createChannelServiceEndpoints(
 					dataStoreContext.connected,
 					submitFn,
-					this.dirtyFn,
+					this.#dirtyFn,
 					() => this.isGloballyVisible,
 					storageService,
 					subLogger,
@@ -301,7 +307,7 @@ export class RehydratedLocalChannelContext extends LocalChannelContextBase {
 			}),
 		);
 
-		this.dirtyFn = () => {
+		this.#dirtyFn = () => {
 			dirtyFn(id);
 		};
 	}
@@ -310,7 +316,7 @@ export class RehydratedLocalChannelContext extends LocalChannelContextBase {
 		return this.services.value.deltaConnection.applyStashedOp(content);
 	}
 
-	private isSnapshotInOldFormatAndCollectBlobs(
+	#isSnapshotInOldFormatAndCollectBlobs(
 		snapshotTree: ISnapshotTreeWithBlobContents,
 		blobMap: Map<string, ArrayBufferLike>,
 	): boolean {
@@ -325,12 +331,12 @@ export class RehydratedLocalChannelContext extends LocalChannelContextBase {
 			}
 		}
 		for (const value of Object.values(snapshotTree.trees)) {
-			sanitize = sanitize || this.isSnapshotInOldFormatAndCollectBlobs(value, blobMap);
+			sanitize = sanitize || this.#isSnapshotInOldFormatAndCollectBlobs(value, blobMap);
 		}
 		return sanitize;
 	}
 
-	private sanitizeSnapshot(snapshotTree: ISnapshotTree): void {
+	#sanitizeSnapshot(snapshotTree: ISnapshotTree): void {
 		const blobMapInitial = new Map(Object.entries(snapshotTree.blobs));
 		for (const [blobName, blobId] of blobMapInitial.entries()) {
 			const blobValue = blobMapInitial.get(blobId);
@@ -340,13 +346,13 @@ export class RehydratedLocalChannelContext extends LocalChannelContextBase {
 			}
 		}
 		for (const value of Object.values(snapshotTree.trees)) {
-			this.sanitizeSnapshot(value);
+			this.#sanitizeSnapshot(value);
 		}
 	}
 }
 
 export class LocalChannelContext extends LocalChannelContextBase {
-	private readonly dirtyFn: () => void;
+	readonly #dirtyFn: () => void;
 	constructor(
 		public readonly channel: IChannel,
 		runtime: IFluidDataStoreRuntime,
@@ -363,7 +369,7 @@ export class LocalChannelContext extends LocalChannelContextBase {
 				return createChannelServiceEndpoints(
 					dataStoreContext.connected,
 					submitFn,
-					this.dirtyFn,
+					this.#dirtyFn,
 					() => this.isGloballyVisible,
 					storageService,
 					logger,
@@ -374,7 +380,7 @@ export class LocalChannelContext extends LocalChannelContextBase {
 		);
 		this.channel = channel;
 
-		this.dirtyFn = () => {
+		this.#dirtyFn = () => {
 			dirtyFn(channel.id);
 		};
 	}

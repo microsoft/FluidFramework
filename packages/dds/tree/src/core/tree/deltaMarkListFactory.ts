@@ -14,7 +14,7 @@ import type { DetachedNodeId, Mark } from "./delta.js";
  * Marks with nested field changes are never merged because they must affect exactly one node.
  */
 export class DeltaMarkListFactory {
-	private offset = 0;
+	#offset = 0;
 
 	/**
 	 * The accumulated marks, excluding pending trailing retains.
@@ -26,17 +26,17 @@ export class DeltaMarkListFactory {
 	 * @param mark - A valid delta mark, or a zero-count mark to omit.
 	 */
 	public push(mark: Mark): void {
-		assert(mark.count >= 0, "Mark count must be greater or equal to zero");
+		assert(mark.count >= 0, 0xda8 /* Mark count must be greater or equal to zero */);
 		if (mark.count === 0) {
 			return;
 		}
 		if (mark.attach === undefined && mark.detach === undefined && mark.fields === undefined) {
-			this.offset += mark.count;
+			this.#offset += mark.count;
 			return;
 		}
-		if (this.offset > 0) {
-			this.list.push({ count: this.offset });
-			this.offset = 0;
+		if (this.#offset > 0) {
+			this.list.push({ count: this.#offset });
+			this.#offset = 0;
 		}
 		const prev = this.list.at(-1);
 		if (

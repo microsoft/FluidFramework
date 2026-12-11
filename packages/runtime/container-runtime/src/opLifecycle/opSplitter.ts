@@ -53,54 +53,60 @@ function isChunkedContents(contents: unknown): contents is IChunkedContents {
 	return (contents as Partial<IChunkedContents>)?.type === ContainerMessageType.ChunkedOp;
 }
 
+type SubmitBatch = (batch: IBatchMessage[], referenceSequenceNumber?: number) => number;
+
 /**
  * Responsible for creating and reconstructing chunked messages.
  */
 export class OpSplitter {
 	// Local copy of incomplete received chunks.
-	private readonly chunkMap: Map<string, string[]>;
+	readonly #chunkMap: Map<string, string[]>;
 	// No entry = unseen; 1 = aligned; >1 = the next initial partial chunk to discard.
-	private readonly nextInitialChunkIdByClient = new Map<string, number>();
-	private readonly logger: TelemetryLoggerExt;
+	readonly #nextInitialChunkIdByClient = new Map<string, number>();
+	readonly #logger: TelemetryLoggerExt;
+	readonly #maxBatchSizeInBytes: number;
+	readonly #options: OpSplitterOptions;
+	readonly #submitBatchFn: SubmitBatch | undefined;
 
 	constructor(
 		chunks: [string, string[]][],
 		// Callers that only reconstruct received or stored chunked messages do not need a submit callback.
 		// The callback is required only when splitting and sending an outgoing message.
-		private readonly submitBatchFn:
-			| ((batch: IBatchMessage[], referenceSequenceNumber?: number) => number)
-			| undefined,
+		submitBatchFn: SubmitBatch | undefined,
 		public readonly chunkSizeInBytes: number,
-		private readonly maxBatchSizeInBytes: number,
+		maxBatchSizeInBytes: number,
 		logger: ITelemetryBaseLogger,
-		private readonly options: OpSplitterOptions = {},
+		options: OpSplitterOptions = {},
 	) {
-		this.chunkMap = new Map<string, string[]>(chunks);
-		if (this.options.allowInitialPartialChunkStream === true) {
-			for (const clientId of this.chunkMap.keys()) {
-				this.nextInitialChunkIdByClient.set(clientId, 1);
+		this.#submitBatchFn = submitBatchFn;
+		this.#maxBatchSizeInBytes = maxBatchSizeInBytes;
+		this.#options = options;
+		this.#chunkMap = new Map<string, string[]>(chunks);
+		if (this.#options.allowInitialPartialChunkStream === true) {
+			for (const clientId of this.#chunkMap.keys()) {
+				this.#nextInitialChunkIdByClient.set(clientId, 1);
 			}
 		}
-		this.logger = createChildLogger({ logger, namespace: "OpSplitter" });
+		this.#logger = createChildLogger({ logger, namespace: "OpSplitter" });
 	}
 
 	public get isBatchChunkingEnabled(): boolean {
 		return (
-			this.chunkSizeInBytes < Number.POSITIVE_INFINITY && this.submitBatchFn !== undefined
+			this.chunkSizeInBytes < Number.POSITIVE_INFINITY && this.#submitBatchFn !== undefined
 		);
 	}
 
 	public get chunks(): ReadonlyMap<string, string[]> {
-		return this.chunkMap;
+		return this.#chunkMap;
 	}
 
 	public clearPartialChunks(clientId: string): void {
-		if (this.chunkMap.has(clientId)) {
-			this.chunkMap.delete(clientId);
+		if (this.#chunkMap.has(clientId)) {
+			this.#chunkMap.delete(clientId);
 		}
 	}
 
-	private throwChunkIdMismatch(
+	#throwChunkIdMismatch(
 		originalMessage: ISequencedDocumentMessage,
 		chunkedContent: IChunkedOp,
 		expectedChunkId: number,
@@ -113,22 +119,22 @@ export class OpSplitter {
 		});
 	}
 
-	private addChunk(
+	#addChunk(
 		clientId: string,
 		chunkedContent: IChunkedOp,
 		originalMessage: ISequencedDocumentMessage,
 	): void {
-		let map = this.chunkMap.get(clientId);
+		let map = this.#chunkMap.get(clientId);
 		if (map === undefined) {
 			map = [];
-			this.chunkMap.set(clientId, map);
+			this.#chunkMap.set(clientId, map);
 		}
 
 		if (chunkedContent.chunkId !== map.length + 1) {
 			// We are expecting the chunks to be processed sequentially, in the same order as they are sent.
 			// Therefore, the chunkId of the incoming op needs to match the length of the array (1-based indexing)
 			// holding the existing chunks for that particular clientId.
-			this.throwChunkIdMismatch(originalMessage, chunkedContent, map.length + 1);
+			this.#throwChunkIdMismatch(originalMessage, chunkedContent, map.length + 1);
 		}
 
 		map.push(chunkedContent.contents);
@@ -172,7 +178,7 @@ export class OpSplitter {
 		);
 		assert(this.chunkSizeInBytes !== 0, 0x515 /* Chunk size needs to be non-zero */);
 		assert(
-			this.chunkSizeInBytes < this.maxBatchSizeInBytes,
+			this.chunkSizeInBytes < this.#maxBatchSizeInBytes,
 			0x516 /* Chunk size needs to be smaller than the max batch size */,
 		);
 
@@ -191,16 +197,16 @@ export class OpSplitter {
 			// If we estimate that the socket batch size will exceed the batch limit
 			// we will inject an empty op to minimize the risk of the payload failing due to
 			// the overhead from the trailing empty ops in the batch.
-			socketSize >= this.maxBatchSizeInBytes,
+			socketSize >= this.#maxBatchSizeInBytes,
 		);
 
 		assert(
-			this.submitBatchFn !== undefined,
+			this.#submitBatchFn !== undefined,
 			0x519 /* Chunk submission requires a submit callback */,
 		);
 		// Send the first N-1 chunks immediately
 		for (const chunk of chunks.slice(0, -1)) {
-			this.submitBatchFn(
+			this.#submitBatchFn(
 				[chunkToBatchMessage(chunk, batch.referenceSequenceNumber)],
 				batch.referenceSequenceNumber,
 			);
@@ -224,7 +230,7 @@ export class OpSplitter {
 			},
 		);
 
-		this.logger.sendPerformanceEvent({
+		this.#logger.sendPerformanceEvent({
 			// Used to be "Chunked compressed batch"
 			eventName: "CompressedChunkedBatch",
 			length: batch.messages.length,
@@ -249,23 +255,23 @@ export class OpSplitter {
 
 		const clientId = message.clientId as string;
 		const chunkedContent = contents.contents;
-		if (this.options.allowInitialPartialChunkStream === true) {
-			const nextInitialChunkId = this.nextInitialChunkIdByClient.get(clientId);
+		if (this.#options.allowInitialPartialChunkStream === true) {
+			const nextInitialChunkId = this.#nextInitialChunkIdByClient.get(clientId);
 			if (nextInitialChunkId !== 1) {
 				if (
 					nextInitialChunkId !== undefined &&
 					chunkedContent.chunkId !== nextInitialChunkId
 				) {
-					this.throwChunkIdMismatch(message, chunkedContent, nextInitialChunkId);
+					this.#throwChunkIdMismatch(message, chunkedContent, nextInitialChunkId);
 				}
 
 				if (
 					nextInitialChunkId === undefined &&
 					(chunkedContent.chunkId <= 1 || chunkedContent.chunkId > chunkedContent.totalChunks)
 				) {
-					this.nextInitialChunkIdByClient.set(clientId, 1);
+					this.#nextInitialChunkIdByClient.set(clientId, 1);
 				} else {
-					this.nextInitialChunkIdByClient.set(
+					this.#nextInitialChunkIdByClient.set(
 						clientId,
 						chunkedContent.chunkId < chunkedContent.totalChunks
 							? chunkedContent.chunkId + 1
@@ -276,7 +282,7 @@ export class OpSplitter {
 			}
 		}
 
-		this.addChunk(clientId, chunkedContent, message);
+		this.#addChunk(clientId, chunkedContent, message);
 
 		if (chunkedContent.chunkId < chunkedContent.totalChunks) {
 			// We are processing the op in chunks but haven't reached
@@ -287,7 +293,7 @@ export class OpSplitter {
 		}
 
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-		const serializedContent = this.chunkMap.get(clientId)!.join("");
+		const serializedContent = this.#chunkMap.get(clientId)!.join("");
 		this.clearPartialChunks(clientId);
 
 		// The final/complete message will contain the data from all the chunks.

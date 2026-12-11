@@ -54,6 +54,7 @@ export {
 	nestedSetContains,
 	populatedNestedSet,
 } from "./nestedSet.js";
+export { MapOfSets } from "./mapOfSets.js";
 export { type OffsetList, OffsetListFactory } from "./offsetList.js";
 export type {
 	areSafelyAssignable,
@@ -148,6 +149,12 @@ export {
 	newIntegerRangeMap,
 	areAdjacentIntegerRanges,
 } from "./rangeMap.js";
+
+export {
+	type HasCount,
+	type CoalescableRanges,
+	createCoalescableRanges,
+} from "./coalescableRanges.js";
 
 export {
 	type IdAllocator,
