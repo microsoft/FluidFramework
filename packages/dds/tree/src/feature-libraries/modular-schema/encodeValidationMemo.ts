@@ -67,9 +67,7 @@ export class EncodeValidationMemo {
 		if (result !== true) {
 			return result;
 		}
-		if (match !== undefined) {
-			match.level = level;
-		} else {
+		if (match === undefined) {
 			const entry: ValidatedEncoding = {
 				level,
 				originatorId: context.originatorId,
@@ -84,6 +82,8 @@ export class EncodeValidationMemo {
 			} else {
 				entries.push(entry);
 			}
+		} else {
+			match.level = level;
 		}
 		return true;
 	}
