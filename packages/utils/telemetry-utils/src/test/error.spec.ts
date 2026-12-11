@@ -7,8 +7,6 @@ import { strict as assert } from "node:assert";
 
 import { FluidErrorTypes } from "@fluidframework/core-interfaces/internal";
 import { emulateProductionBuild } from "@fluidframework/core-utils/internal";
-// eslint-disable-next-line import-x/no-internal-modules -- Check the lookup selected by the current package conditions.
-import { lookupUsageError as runtimeLookup } from "@fluidframework/telemetry-utils/internal/usageErrorLookup";
 
 import { DataCorruptionError, DataProcessingError, UsageError } from "../error.js";
 import { LoggingError, isILoggingError, normalizeError } from "../errorLogging.js";
@@ -46,7 +44,7 @@ describe("Errors", () => {
 		assert.equal(lookupUsageError("0xe22"), explanation);
 		assert.equal(lookupUsageError("constructor"), undefined);
 		const error = makeError(0xe22);
-		assert.equal(error.message, runtimeLookup === undefined ? "0xe22" : explanation);
+		assert.equal(error.message, explanation);
 		assert.equal(error.diagnosticCode, "0xe22");
 		assert.equal(makeError(0xffffffff).message, "0xffffffff");
 		emulateProductionBuild(true);

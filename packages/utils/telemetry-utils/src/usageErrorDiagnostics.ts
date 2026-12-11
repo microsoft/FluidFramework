@@ -3,8 +3,8 @@
  * Licensed under the MIT License.
  */
 
-// eslint-disable-next-line import-x/no-internal-modules -- Keep the generated catalog behind the lookup function.
-import { shortCodeMap } from "./generated/assertionShortCodesMap.js";
+// eslint-disable-next-line import-x/no-internal-modules -- Explicit decoding needs the catalog even in production.
+import { lookupDiagnosticCode } from "@fluidframework/core-utils/internal/diagnosticCodeLookup";
 
 /**
  * Looks up the static explanation for a Fluid diagnostic code in this release's catalog.
@@ -13,6 +13,5 @@ import { shortCodeMap } from "./generated/assertionShortCodesMap.js";
  * @beta
  */
 export function lookupUsageError(code: string): string | undefined {
-	const catalog: Readonly<Record<string, string>> = shortCodeMap;
-	return Object.hasOwn(catalog, code) ? catalog[code] : undefined;
+	return lookupDiagnosticCode(code);
 }

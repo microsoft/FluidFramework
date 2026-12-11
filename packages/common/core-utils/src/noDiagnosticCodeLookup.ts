@@ -3,5 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import type { lookupDiagnosticCode as lookup } from "./diagnosticCodeLookup.js";
+
 /** The default runtime does not depend on the catalog, even without tree shaking. @internal */
-export const lookupUsageError: ((code: string) => string | undefined) | undefined = undefined;
+export const lookupDiagnosticCode: typeof lookup | undefined = undefined;

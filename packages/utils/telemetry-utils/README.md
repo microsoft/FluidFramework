@@ -48,8 +48,8 @@ const { lookupUsageError } = await import("@fluidframework/telemetry-utils/beta/
 const explanation = lookupUsageError(code) ?? code;
 ```
 
-Bundlers that select the `development` package condition (including webpack in development mode) show the static explanation automatically.
-In Node.js, use `--conditions=development` to opt in. Other builds use codes and do not load the catalog.
+Development bundles and plain Node.js show the static explanation automatically.
+Production bundles and Node.js with `--conditions=production` use codes and do not load the catalog unless you explicitly import the decoder.
 An unknown code is shown unchanged.
 The diagnostic code remains available as `diagnosticCode` on tagged errors; do not rely on exact error message text.
 Site-specific details may contain application data and must not be sent to telemetry.
