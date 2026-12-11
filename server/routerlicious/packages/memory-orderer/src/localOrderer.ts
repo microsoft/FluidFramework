@@ -41,6 +41,7 @@ import {
 import { getLumberBaseProperties, Lumberjack } from "@fluidframework/server-services-telemetry";
 import { merge } from "lodash";
 
+import { DeltaPersistence } from "./deltaPersistence";
 import type { ILocalOrdererSetup } from "./interfaces";
 import { LocalContext } from "./localContext";
 import { LocalKafka } from "./localKafka";
@@ -48,6 +49,10 @@ import { LocalLambdaController } from "./localLambdaController";
 import { LocalOrdererConnection } from "./localOrdererConnection";
 import { LocalOrdererSetup } from "./localOrdererSetup";
 import { type IPubSub, type ISubscriber, PubSub, WebSocketSubscriber } from "./pubsub";
+
+// Per-orderer state kept outside the class, so that its declaration is unchanged.
+const deltaPersistenceByOrderer = new WeakMap<LocalOrderer, DeltaPersistence>();
+const closeByOrderer = new WeakMap<LocalOrderer, Promise<void>>();
 
 // Matches the default Deli state, which sequences the first op at 1, and the scribe lambda factory's default.
 const DefaultScribe: IScribe = {
@@ -252,11 +257,59 @@ export class LocalOrderer implements IOrderer {
 	}
 
 	public async close() {
-		await this.closeKafkas();
-		this.closeLambdas();
+		// Sequencing stops first. Ops already sequenced then get a bounded time to be persisted before
+		// the remaining resources are released. Every step runs even if an earlier one fails.
+		// Rejects if any step fails, or if ops sequenced by this orderer were not confirmed as persisted.
+		// Later calls return the result of the first.
+		let closeP = closeByOrderer.get(this);
+		if (closeP === undefined) {
+			const persistence = deltaPersistenceByOrderer.get(this);
+			const errors: unknown[] = [];
+			const attempt = async (step: () => Promise<void> | void): Promise<void> => {
+				try {
+					await step();
+				} catch (error) {
+					errors.push(error);
+				}
+			};
+			closeP = (async () => {
+				await attempt(async () => this.rawDeltasKafka.close());
+				await attempt(() => {
+					this.deliLambda?.close();
+					this.deliLambda = undefined;
+				});
+				await attempt(async () => persistence?.drain());
+				await attempt(async () => this.closeKafkas());
+				await attempt(() => this.closeLambdas());
+				await attempt(() => {
+					const unpersisted = persistence?.close();
+					if (unpersisted !== undefined) {
+						throw unpersisted;
+					}
+				});
+				if (errors.length === 1) {
+					throw errors[0];
+				}
+				if (errors.length > 1) {
+					const details = errors
+						.map((error) => (error instanceof Error ? error.message : String(error)))
+						.join("; ");
+					throw Object.assign(
+						new Error(`Errors occurred while closing the local orderer: ${details}`),
+						{ errors },
+					);
+				}
+			})();
+			closeByOrderer.set(this, closeP);
+		}
+		return closeP;
 	}
 
 	public hasPendingWork(): boolean {
+		if (deltaPersistenceByOrderer.get(this)?.hasPendingWork() === true) {
+			return true;
+		}
+
 		if (this.broadcasterLambda?.lambda) {
 			return (this.broadcasterLambda.lambda as BroadcasterLambda).hasPendingWork();
 		}
@@ -271,14 +324,24 @@ export class LocalOrderer implements IOrderer {
 	}
 
 	private setupLambdas() {
+		const persistence = new DeltaPersistence(
+			this.tenantId,
+			this.documentId,
+			this.scriptoriumContext.log,
+		);
+		deltaPersistenceByOrderer.set(this, persistence);
+
 		this.scriptoriumLambda = new LocalLambdaController(
 			this.deltasKafka,
 			this.setup,
 			this.scriptoriumContext,
 			async (lambdaSetup, context) => {
 				const deltasCollection = await lambdaSetup.deltaCollectionP();
-				return new ScriptoriumLambda(deltasCollection, context, undefined, async () =>
-					Promise.resolve(),
+				return new ScriptoriumLambda(
+					persistence.wrapCollection(deltasCollection),
+					context,
+					undefined,
+					async () => Promise.resolve(),
 				);
 			},
 		);
@@ -335,7 +398,7 @@ export class LocalOrderer implements IOrderer {
 					lastCheckpoint,
 					trackingCheckpointManager,
 					undefined,
-					this.deltasKafka,
+					persistence.trackProducer(this.deltasKafka),
 					undefined,
 					this.rawDeltasKafka,
 					this.serviceConfiguration,
