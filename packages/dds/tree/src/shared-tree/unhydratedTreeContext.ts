@@ -76,7 +76,7 @@ export class UnhydratedTreeContext implements TreeContextAlpha {
 	): Promise<TransactionValueResult<unknown, unknown> | TransactionVoidResult> {
 		if (this.transactionCount > 0) {
 			throw usageError(
-				"An asynchronous transaction cannot be started while another transaction is already in progress.",
+				0xf11 /* An asynchronous transaction cannot be started while another transaction is already in progress. */,
 			);
 		}
 		for (const constraint of params?.preconditions ?? []) {

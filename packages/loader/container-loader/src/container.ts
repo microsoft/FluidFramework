@@ -238,7 +238,7 @@ export interface IContainerCreateProps extends ILoaderServices {
 export async function waitContainerToCatchUp(container: IContainer): Promise<boolean> {
 	// Make sure we stop waiting if container is closed.
 	if (container.closed) {
-		throw usageError("waitContainerToCatchUp: Container closed");
+		throw usageError(0xfbc /* waitContainerToCatchUp: Container closed */);
 	}
 
 	return new Promise<boolean>((resolve, reject) => {
@@ -711,7 +711,7 @@ export class Container
 	 */
 	public async getEntryPoint(): Promise<FluidObject> {
 		if (this._disposed) {
-			throw usageError("The context is already disposed");
+			throw usageError(0xfbd /* The context is already disposed */);
 		}
 		if (this._runtime !== undefined) {
 			return this._runtime.getEntryPoint();
@@ -1183,7 +1183,7 @@ export class Container
 	public async getPendingLocalState(): Promise<string> {
 		if (this.closed || this._disposed) {
 			throw usageError(
-				"Pending state cannot be retried if the container is closed or disposed",
+				0xfbe /* Pending state cannot be retried if the container is closed or disposed */,
 			);
 		}
 		assert(
@@ -1212,7 +1212,7 @@ export class Container
 
 		if (this.closed || this._disposed || this.attachState !== AttachState.Attached) {
 			throw usageError(
-				"Container must be attached, open, and not disposed to use serializeAttached.",
+				0xfbf /* Container must be attached, open, and not disposed to use serializeAttached. */,
 			);
 		}
 		assert(
@@ -1239,7 +1239,7 @@ export class Container
 	 */
 	public serialize(): string {
 		if (this.attachmentData.state === AttachState.Attached || this.closed) {
-			throw usageError("Container must not be attached or closed.");
+			throw usageError(0xfc0 /* Container must not be attached or closed. */);
 		}
 
 		const attachingData =
@@ -1283,7 +1283,7 @@ export class Container
 					) {
 						// pre-0.58 error message: containerNotValidForAttach
 						throw usageError(
-							"The Container is not in a valid state for attach [{…}] and [{…}]",
+							0xfc1 /* The Container is not in a valid state for attach [{…}] and [{…}] */,
 							() =>
 								`The Container is not in a valid state for attach [${this.#_lifecycleState}] and [${this.attachState}]`,
 						);
@@ -1408,9 +1408,9 @@ export class Container
 
 	public connect(): void {
 		if (this.closed) {
-			throw usageError("The Container is closed and cannot be connected");
+			throw usageError(0xfc2 /* The Container is closed and cannot be connected */);
 		} else if (this.attachState !== AttachState.Attached) {
-			throw usageError("The Container is not attached and cannot be connected");
+			throw usageError(0xfc3 /* The Container is not attached and cannot be connected */);
 		} else if (!this.connected) {
 			// Note: no need to fetch ops as we do it preemptively as part of DeltaManager.attachOpHandler().
 			// If there is gap, we will learn about it once connected, but the gap should be small (if any),
@@ -1439,7 +1439,7 @@ export class Container
 
 	public disconnect(): void {
 		if (this.closed) {
-			throw usageError("The Container is closed and cannot be disconnected");
+			throw usageError(0xfc4 /* The Container is closed and cannot be disconnected */);
 		} else {
 			this.#disconnectInternal({ text: "DocumentDisconnect" });
 		}

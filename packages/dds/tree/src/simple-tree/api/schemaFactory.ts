@@ -683,7 +683,7 @@ export class SchemaFactory<
 		const same = compareSets({ a: inputTypes, b: outputTypes });
 		if (!same) {
 			throw usageError(
-				'Structurally named schema collision: two schemas named "{…}" were defined with different input schemas.',
+				0xf63 /* Structurally named schema collision: two schemas named "{…}" were defined with different input schemas. */,
 				() =>
 					`Structurally named schema collision: two schemas named "${fullName}" were defined with different input schemas.`,
 			);

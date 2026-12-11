@@ -598,7 +598,7 @@ export function objectSchema<
 							Reflect.getOwnPropertyDescriptor(prototype, key) !== undefined
 						) {
 							throw usageError(
-								'Schema {…} defines an inherited property "{…}" which shadows a field. Since fields are exposed as own properties, this shadowing will not work, and is an error.',
+								0xf90 /* Schema {…} defines an inherited property "{…}" which shadows a field. Since fields are exposed as own properties, this shadowing will not work, and is an error. */,
 								() =>
 									`Schema ${identifier} defines an inherited property "${key.toString()}" which shadows a field. Since fields are exposed as own properties, this shadowing will not work, and is an error.`,
 							);
@@ -674,7 +674,7 @@ function assertUniqueKeys<
 		}
 		if (explicitStoredKeys.has(storedKey)) {
 			throw usageError(
-				'Duplicate stored key "{…}" in schema "{…}". Stored keys must be unique within an object schema.',
+				0xf91 /* Duplicate stored key "{…}" in schema "{…}". Stored keys must be unique within an object schema. */,
 				() =>
 					`Duplicate stored key "${storedKey}" in schema "${schemaName}". Stored keys must be unique within an object schema.`,
 			);
@@ -689,7 +689,7 @@ function assertUniqueKeys<
 		const storedKey = getStoredKey(propertyKey, schema);
 		if (derivedStoredKeys.has(storedKey)) {
 			throw usageError(
-				'Stored key "{…}" in schema "{…}" conflicts with a property key of the same name, which is not overridden by a stored key. The final set of stored keys in an object schema must be unique.',
+				0xf92 /* Stored key "{…}" in schema "{…}" conflicts with a property key of the same name, which is not overridden by a stored key. The final set of stored keys in an object schema must be unique. */,
 				() =>
 					`Stored key "${storedKey}" in schema "${schemaName}" conflicts with a property key of the same name, which is not overridden by a stored key. The final set of stored keys in an object schema must be unique.`,
 			);
@@ -715,7 +715,7 @@ function objectToFlexContent(
 		isFluidHandle(data)
 	) {
 		throw usageError(
-			"Input data is incompatible with Object schema: {…}",
+			0xf93 /* Input data is incompatible with Object schema: {…} */,
 			// eslint-disable-next-line @typescript-eslint/no-base-to-string
 			() => `Input data is incompatible with Object schema: ${data}`,
 		);

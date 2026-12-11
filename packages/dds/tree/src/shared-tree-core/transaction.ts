@@ -198,7 +198,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	public commit(): void {
 		this.#ensureNotDisposed();
 		if (this.size === 0) {
-			throw usageError("No transaction to commit");
+			throw usageError(0xf15 /* No transaction to commit */);
 		}
 		this.#events.emit("committing");
 		this.#stack.pop()?.callbacks.onPop?.(TransactionResult.Commit);
@@ -207,7 +207,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	public abort(): void {
 		this.#ensureNotDisposed();
 		if (this.size === 0) {
-			throw usageError("No transaction to abort");
+			throw usageError(0xf16 /* No transaction to abort */);
 		}
 		this.#events.emit("aborting");
 		this.#stack.pop()?.callbacks.onPop?.(TransactionResult.Abort);
@@ -224,7 +224,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 
 	#ensureNotDisposed(): void {
 		if (this.disposed) {
-			throw usageError("Transactor is disposed");
+			throw usageError(0xf17 /* Transactor is disposed */);
 		}
 	}
 }

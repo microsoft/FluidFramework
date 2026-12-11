@@ -270,7 +270,7 @@ export class TreeViewConfiguration<
 
 		if (ambiguityErrors.length > 0) {
 			throw usageError(
-				"Ambiguous schema found: {…}",
+				0xf5a /* Ambiguous schema found: {…} */,
 				// Duplicate errors are common since when two types conflict, both orders error.
 				() => `Ambiguous schema found:\n${[...new Set(ambiguityErrors)].join("\n")}`,
 			);
@@ -375,7 +375,7 @@ export function checkUnion(
 	for (const schema of union) {
 		if (checked.has(schema)) {
 			throw usageError(
-				"Duplicate schema in allowed types: {…}",
+				0xf5b /* Duplicate schema in allowed types: {…} */,
 				() => `Duplicate schema in allowed types: ${schema.identifier}`,
 			);
 		}

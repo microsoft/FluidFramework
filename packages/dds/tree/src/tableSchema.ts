@@ -1222,20 +1222,20 @@ export namespace System_TableSchema {
 			): never {
 				if (typeof columnOrIdOrIndex === "number") {
 					throw usageError(
-						"No column exists at index {…}.",
+						0xeb7 /* No column exists at index {…}. */,
 						() => `No column exists at index ${columnOrIdOrIndex}.`,
 					);
 				}
 
 				if (typeof columnOrIdOrIndex === "string") {
 					throw usageError(
-						'No column with ID "{…}" exists in the table.',
+						0xeb8 /* No column with ID "{…}" exists in the table. */,
 						() => `No column with ID "${columnOrIdOrIndex}" exists in the table.`,
 					);
 				}
 
 				throw usageError(
-					'The specified column node with ID "{…}" does not exist in the table.',
+					0xeb9 /* The specified column node with ID "{…}" does not exist in the table. */,
 					() =>
 						`The specified column node with ID "${columnOrIdOrIndex.id}" does not exist in the table.`,
 				);
@@ -1347,14 +1347,14 @@ export namespace System_TableSchema {
 					const newColumnId = (newColumn as ColumnValueType).id;
 					if (existingColumnIds.has(newColumnId)) {
 						throw usageError(
-							'Attempted to insert a column with ID "{…}", but a column with that ID already exists in the table.',
+							0xeba /* Attempted to insert a column with ID "{…}", but a column with that ID already exists in the table. */,
 							() =>
 								`Attempted to insert a column with ID "${newColumnId}", but a column with that ID already exists in the table.`,
 						);
 					}
 					if (newColumnIds.has(newColumnId)) {
 						throw usageError(
-							'Attempted to insert multiple columns with ID "{…}". Column IDs must be unique.',
+							0xebb /* Attempted to insert multiple columns with ID "{…}". Column IDs must be unique. */,
 							() =>
 								`Attempted to insert multiple columns with ID "${newColumnId}". Column IDs must be unique.`,
 						);
@@ -1381,14 +1381,14 @@ export namespace System_TableSchema {
 					const newRowId = (newRow as RowValueType).id;
 					if (existingRowIds.has(newRowId)) {
 						throw usageError(
-							'Attempted to insert a row with ID "{…}", but a row with that ID already exists in the table.',
+							0xebc /* Attempted to insert a row with ID "{…}", but a row with that ID already exists in the table. */,
 							() =>
 								`Attempted to insert a row with ID "${newRowId}", but a row with that ID already exists in the table.`,
 						);
 					}
 					if (newRowIds.has(newRowId)) {
 						throw usageError(
-							'Attempted to insert multiple rows with ID "{…}". Row IDs must be unique.',
+							0xebd /* Attempted to insert multiple rows with ID "{…}". Row IDs must be unique. */,
 							() =>
 								`Attempted to insert multiple rows with ID "${newRowId}". Row IDs must be unique.`,
 						);
@@ -1406,7 +1406,7 @@ export namespace System_TableSchema {
 						for (const key of Object.keys(cells)) {
 							if (!columnIds.has(key)) {
 								throw usageError(
-									'Attempted to insert a row containing a cell under column ID "{…}", but the table does not contain a column with that ID.',
+									0xebe /* Attempted to insert a row containing a cell under column ID "{…}", but the table does not contain a column with that ID. */,
 									() =>
 										`Attempted to insert a row containing a cell under column ID "${key}", but the table does not contain a column with that ID.`,
 								);
@@ -1426,20 +1426,20 @@ export namespace System_TableSchema {
 			): never {
 				if (typeof rowOrIdOrIndex === "number") {
 					throw usageError(
-						"No row exists at index {…}.",
+						0xebf /* No row exists at index {…}. */,
 						() => `No row exists at index ${rowOrIdOrIndex}.`,
 					);
 				}
 
 				if (typeof rowOrIdOrIndex === "string") {
 					throw usageError(
-						'No row with ID "{…}" exists in the table.',
+						0xec0 /* No row with ID "{…}" exists in the table. */,
 						() => `No row with ID "${rowOrIdOrIndex}" exists in the table.`,
 					);
 				}
 
 				throw usageError(
-					'The specified row node with ID "{…}" does not exist in the table.',
+					0xec1 /* The specified row node with ID "{…}" does not exist in the table. */,
 					() =>
 						`The specified row node with ID "${rowOrIdOrIndex.id}" does not exist in the table.`,
 				);

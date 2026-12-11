@@ -41,7 +41,9 @@ class GuestHandle extends FluidHandleBase<ArrayBuffer> {
 	}
 
 	public attachGraph(): never {
-		throw usageError("Guest handles cannot attach. Return them to the Host instead.");
+		throw usageError(
+			0xecd /* Guest handles cannot attach. Return them to the Host instead. */,
+		);
 	}
 }
 
@@ -95,14 +97,14 @@ export class GuestTransportCodec extends TransportCodec {
 	protected encodeHandle(handle: IFluidHandle): HandleToken {
 		const token = this.#tokens.get(handle);
 		if (this.#disposed || token === undefined) {
-			throw usageError("Cannot send a foreign or disposed handle to the Host.");
+			throw usageError(0xece /* Cannot send a foreign or disposed handle to the Host. */);
 		}
 		return token;
 	}
 
 	protected decodeHandle(token: HandleToken): IFluidHandle {
 		if (this.#disposed) {
-			throw usageError("The Guest handle session is disposed.");
+			throw usageError(0xecf /* The Guest handle session is disposed. */);
 		}
 		let handle = this.#handles.get(token);
 		if (handle === undefined) {
@@ -121,11 +123,11 @@ export class GuestTransportCodec extends TransportCodec {
 	 */
 	async #requestBlob(token: HandleToken): Promise<ArrayBuffer> {
 		if (this.#disposed) {
-			throw usageError("The Guest handle session is disposed.");
+			throw usageError(0xed0 /* The Guest handle session is disposed. */);
 		}
 		if (this.#nextRequestId > Number.MAX_SAFE_INTEGER) {
 			throw usageError(
-				"Sandbox blob request identifiers are exhausted. Recreate the Host and Guest.",
+				0xed1 /* Sandbox blob request identifiers are exhausted. Recreate the Host and Guest. */,
 			);
 		}
 		const requestId = brand<BlobRequestId>(this.#nextRequestId++);

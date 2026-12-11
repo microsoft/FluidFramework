@@ -229,7 +229,7 @@ let isInitializingSchema = false;
 function runSchemaInitialization<T>(initialize: () => T): T {
 	if (isInitializingSchema) {
 		throw usageError(
-			"Schema initialization must not be reentrant. Do not start another schema initialization from a lazy schema reference, metadata getter, or schema upgrade policy.",
+			0xf24 /* Schema initialization must not be reentrant. Do not start another schema initialization from a lazy schema reference, metadata getter, or schema upgrade policy. */,
 		);
 	}
 	isInitializingSchema = true;
@@ -876,7 +876,7 @@ function addDefinition(
 ): void {
 	if (definitions.has(schema.identifier)) {
 		throw usageError(
-			"Multiple schema encountered with the identifier {…}. Remove or rename them to avoid the collision.",
+			0xf25 /* Multiple schema encountered with the identifier {…}. Remove or rename them to avoid the collision. */,
 			() =>
 				`Multiple schema encountered with the identifier ${JSON.stringify(schema.identifier)}. Remove or rename them to avoid the collision.`,
 		);

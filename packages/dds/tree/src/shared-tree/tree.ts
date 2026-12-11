@@ -447,7 +447,7 @@ export function runTransaction<
 		const context = getInnerNode(node).context;
 		if (context.isHydrated() === false) {
 			throw usageError(
-				"Transactions cannot be run on Unhydrated nodes. Transactions apply to a TreeView and Unhydrated nodes are not part of a TreeView.",
+				0xeed /* Transactions cannot be run on Unhydrated nodes. Transactions apply to a TreeView and Unhydrated nodes are not part of a TreeView. */,
 			);
 		}
 		assert(context instanceof Context, 0xbe3 /* Expected context to be a Context instance. */);

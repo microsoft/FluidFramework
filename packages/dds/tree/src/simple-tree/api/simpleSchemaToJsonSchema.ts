@@ -154,7 +154,7 @@ function convertLeafNodeSchema(schema: SimpleLeafNodeSchema): JsonLeafNodeSchema
 			break;
 		}
 		case ValueSchema.FluidHandle: {
-			throw usageError("Fluid handles are not supported via JSON Schema.");
+			throw usageError(0xf6b /* Fluid handles are not supported via JSON Schema. */);
 		}
 		default: {
 			unreachableCase(schema.leafKind);

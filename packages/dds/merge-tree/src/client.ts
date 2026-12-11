@@ -207,7 +207,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			const policy = this._mergeTree?.attributionPolicy;
 			if (policy === undefined) {
 				throw usageError(
-					"Attribution policy must be provided when attribution tracking is requested.",
+					0xe9a /* Attribution policy must be provided when attribution tracking is requested. */,
 				);
 			}
 			policy.attach(this);
@@ -289,7 +289,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		for (const [key, value] of Object.entries(adjust)) {
 			if (value.min !== undefined && value.max !== undefined && value.min > value.max) {
 				throw usageError(
-					"min is greater than max for {…}",
+					0xe9b /* min is greater than max for {…} */,
 					() => `min is greater than max for ${key}`,
 				);
 			}
@@ -369,7 +369,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 
 		if (pos === DetachedReferencePosition) {
-			throw usageError("Cannot insert at detached local reference.");
+			throw usageError(0xe9c /* Cannot insert at detached local reference. */);
 		}
 		return this.insertSegmentLocal(pos, segment);
 	}
@@ -501,7 +501,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		canSlideToEndpoint?: boolean,
 	): LocalReferencePosition {
 		if (!isSegmentLeaf(segment) && typeof segment !== "string") {
-			throw usageError("The provided segment is not bound to this DDS.");
+			throw usageError(0xe9d /* The provided segment is not bound to this DDS. */);
 		}
 		return this._mergeTree.createLocalReferencePosition(
 			segment,
@@ -865,7 +865,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 		const { currentSeq, clientId } = this.getCollabWindow();
 		if (!isSegmentLeaf(segment)) {
-			throw usageError("The provided segment is not bound to this DDS.");
+			throw usageError(0xe9e /* The provided segment is not bound to this DDS. */);
 		}
 		const perspective = new LocalReconnectingPerspective(currentSeq, clientId, localSeq);
 		return this._mergeTree.getPosition(segment, perspective);

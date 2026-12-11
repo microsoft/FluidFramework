@@ -301,7 +301,7 @@ export class AnnotatedAllowedTypesInternal<
 	): AnnotatedAllowedTypesInternal<T> & AllowedTypesFull<T> {
 		const proxy = new Proxy(result, {
 			set: () => {
-				throw usageError("AnnotatedAllowedTypes is immutable");
+				throw usageError(0xf7a /* AnnotatedAllowedTypes is immutable */);
 			},
 
 			get: (target, property, receiver) => {
@@ -601,7 +601,7 @@ export function checkForUninitializedSchema(
 ): void {
 	if (schema === undefined) {
 		throw usageError(
-			'Encountered an undefined schema. This could indicate that some referenced schema has not yet been instantiated. Consider using a lazy schema reference (like "() => schema") or delaying the evaluation of the lazy reference if one is already being used.',
+			0xf7b /* Encountered an undefined schema. This could indicate that some referenced schema has not yet been instantiated. Consider using a lazy schema reference (like "() => schema") or delaying the evaluation of the lazy reference if one is already being used. */,
 		);
 	}
 }

@@ -383,7 +383,7 @@ export function getDetachedContainerStateFromSerializedContainer(
 		};
 		return detachedContainerState;
 	} else {
-		throw usageError("Cannot rehydrate detached container. Incorrect format");
+		throw usageError(0xfd2 /* Cannot rehydrate detached container. Incorrect format */);
 	}
 }
 
@@ -425,7 +425,9 @@ export const runSingle = <A extends any[], R>(
 	return (...args: A): Promise<R> => {
 		if (running !== undefined) {
 			if (!compareArrays(running.args, args)) {
-				return Promise.reject(usageError("Subsequent calls cannot use different arguments."));
+				return Promise.reject(
+					usageError(0xfd3 /* Subsequent calls cannot use different arguments. */),
+				);
 			}
 			return running.result;
 		}

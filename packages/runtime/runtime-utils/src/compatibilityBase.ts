@@ -279,7 +279,7 @@ export function validateMinimumVersionForCollab(
 
 	if (!isValidOldestSupportedClientVersion) {
 		throw usageError(
-			"Invalid minimum collaboration version.",
+			0xffd /* Invalid minimum collaboration version. */,
 			() =>
 				`Version ${minVersionForCollab} is not a valid OldestSupportedClientVersion. ` +
 				`It must be in a valid semver format, at least ${lowestMinVersionForCollab}, ` +
@@ -322,7 +322,7 @@ export function validateConfigMapOverrides<T extends Record<string, unknown>>(
 		const requiredVersion = validationMap[passedRuntimeOption](passedRuntimeOptionValue);
 		if (requiredVersion !== undefined && gt(requiredVersion, minVersionForCollab)) {
 			throw usageError(
-				"The runtime option requires a newer minimum collaboration version.",
+				0xffe /* The runtime option requires a newer minimum collaboration version. */,
 				() =>
 					`Runtime option ${passedRuntimeOption}:${JSON.stringify(passedRuntimeOptionValue)} requires ` +
 					`runtime version ${requiredVersion}. Please update minVersionForCollab ` +

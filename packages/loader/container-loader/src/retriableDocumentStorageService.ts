@@ -72,7 +72,7 @@ export class RetriableDocumentStorageService implements IDocumentStorageService,
 						return s.getSnapshot(snapshotFetchOptions);
 					}
 					throw usageError(
-						"getSnapshot api should exist on internal storage in RetriableDocStorageService class",
+						0xfd0 /* getSnapshot api should exist on internal storage in RetriableDocStorageService class */,
 					);
 				}),
 			"storage_getSnapshot",

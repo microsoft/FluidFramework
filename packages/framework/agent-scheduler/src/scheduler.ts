@@ -153,7 +153,7 @@ export class AgentScheduler
 		for (const taskUrl of taskUrls) {
 			if (this.registeredTasks.has(taskUrl)) {
 				throw usageError(
-					"Task is already registered",
+					0xfa0 /* Task is already registered */,
 					undefined,
 					tagCodeArtifacts({ taskUrl }),
 				);
@@ -173,7 +173,11 @@ export class AgentScheduler
 
 	public async pick(taskUrl: string, worker: () => Promise<void>): Promise<void> {
 		if (this.locallyRunnableTasks.has(taskUrl)) {
-			throw usageError("Task is already attempted", undefined, tagCodeArtifacts({ taskUrl }));
+			throw usageError(
+				0xfa1 /* Task is already attempted */,
+				undefined,
+				tagCodeArtifacts({ taskUrl }),
+			);
 		}
 		this.locallyRunnableTasks.set(taskUrl, worker);
 
@@ -199,7 +203,7 @@ export class AgentScheduler
 		for (const taskUrl of taskUrls) {
 			if (!this.locallyRunnableTasks.has(taskUrl)) {
 				throw usageError(
-					"Task was never registered",
+					0xfa2 /* Task was never registered */,
 					undefined,
 					tagCodeArtifacts({ taskUrl }),
 				);
@@ -212,7 +216,7 @@ export class AgentScheduler
 				// This UsageError is to enforce that the caller should check AgentScheduler.pickedTasks before trying
 				// to release a task.
 				throw usageError(
-					"Task is not currently picked",
+					0xfa3 /* Task is not currently picked */,
 					undefined,
 					tagCodeArtifacts({ taskUrl }),
 				);
@@ -222,7 +226,11 @@ export class AgentScheduler
 			// else might hold it by the time we reconnect)
 			assert(active, 0x119 /* "This agent became inactive while releasing" */);
 			if (this.getTaskClientId(taskUrl) !== this.clientId) {
-				throw usageError("Task was never picked", undefined, tagCodeArtifacts({ taskUrl }));
+				throw usageError(
+					0xfa4 /* Task was never picked */,
+					undefined,
+					tagCodeArtifacts({ taskUrl }),
+				);
 			}
 		}
 		return this.releaseCore([...taskUrls]);

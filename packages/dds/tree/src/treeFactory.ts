@@ -58,7 +58,7 @@ function treeKernelFactory(
 ): SharedKernelFactory<SharedTreeKernelView> {
 	function treeFromKernelArgs(args: KernelArgs): SharedTreeKernel {
 		if (args.idCompressor === undefined) {
-			throw usageError("IdCompressor must be enabled to use SharedTree");
+			throw usageError(0xec2 /* IdCompressor must be enabled to use SharedTree */);
 		}
 
 		const { minVersionForCollab, ...otherOptions } = options;
@@ -230,7 +230,9 @@ export function resolveOptions(options: SharedTreeOptions): SharedTreeOptionsInt
 
 function resolveFormatOptions(options: SharedTreeOptions): SharedTreeOptionsInternal {
 	if (options.enableSharedBranches === true && options.enableDetachedRootEditing === true) {
-		throw usageError("enableDetachRootEditing cannot be used with enableSharedBranches.");
+		throw usageError(
+			0xec3 /* enableDetachRootEditing cannot be used with enableSharedBranches. */,
+		);
 	}
 	if (options.enableSharedBranches === true) {
 		return sharedBranchesOptions;

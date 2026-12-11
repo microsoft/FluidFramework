@@ -320,7 +320,7 @@ export class SnapshotLoader {
 			const { attributionPolicy } = this.mergeTree;
 			if (attributionPolicy === undefined) {
 				throw usageError(
-					"Attribution policy must be provided when loading a document with attribution information.",
+					0xea4 /* Attribution policy must be provided when loading a document with attribution information. */,
 				);
 			}
 

@@ -146,7 +146,7 @@ export class SchemaIdentityInternal
 			expectedHash !== undefined &&
 			(typeof expectedHash !== "string" || expectedHash.length === 0)
 		) {
-			throw usageError("expectedHash must be a non-empty string.");
+			throw usageError(0xf65 /* expectedHash must be a non-empty string. */);
 		}
 		this.schemaVersion = validateSchemaVersion(schemaVersion);
 		Object.freeze(this);
@@ -155,7 +155,7 @@ export class SchemaIdentityInternal
 	public static extract(identity: SchemaIdentity): SchemaIdentityInternal {
 		if (!(identity instanceof SchemaIdentityInternal)) {
 			throw usageError(
-				"schemaIdentity must be created with identifySchema or identifySchemaWithHash.",
+				0xf66 /* schemaIdentity must be created with identifySchema or identifySchemaWithHash. */,
 			);
 		}
 		return identity;
@@ -179,7 +179,7 @@ function validateSchemaVersion(
 	for (const [libraryId, version] of entries) {
 		if (!Number.isSafeInteger(version) || version < 0) {
 			throw usageError(
-				"Schema version for library {…} must be a non-negative safe integer.",
+				0xf67 /* Schema version for library {…} must be a non-negative safe integer. */,
 				() =>
 					`Schema version for library ${JSON.stringify(libraryId)} must be a non-negative safe integer.`,
 			);

@@ -25,7 +25,7 @@ export const typeFactory = {
 	instanceOf<T extends TreeNodeSchemaClass>(schema: T): TypeFactoryInstanceOf {
 		if (!(schema instanceof ObjectNodeSchema)) {
 			throw usageError(
-				"typeFactory.instanceOf requires an object node schema class.",
+				0xfb6 /* typeFactory.instanceOf requires an object node schema class. */,
 				() =>
 					`typeFactory.instanceOf only supports ObjectNodeSchema-based schema classes (created via SchemaFactory.object). ` +
 					`Pass a schema class that extends from an object schema (e.g., sf.object(...)), not primitive, array, or map schemas.`,

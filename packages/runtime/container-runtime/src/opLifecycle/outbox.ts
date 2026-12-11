@@ -497,7 +497,7 @@ export class Outbox {
 					length: rawBatch.messages.length,
 					referenceSequenceNumber: rawBatch.referenceSequenceNumber,
 				},
-				usageError("BatchRebase"),
+				usageError(0xff0 /* BatchRebase */),
 			);
 			this.#batchRebasesToReport--;
 		}

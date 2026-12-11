@@ -158,24 +158,30 @@ export function createOdspCreateContainerRequestFromOptions(
 	} = options;
 	if (specialFolder !== undefined) {
 		if (parentFolderId !== undefined) {
-			throw usageError("parentFolderId cannot be combined with filePath or specialFolder");
+			throw usageError(
+				0xf9a /* parentFolderId cannot be combined with filePath or specialFolder */,
+			);
 		}
 		if (specialFolder === "") {
-			throw usageError("specialFolder must not be empty");
+			throw usageError(0xf9b /* specialFolder must not be empty */);
 		}
 		return buildCreateNewRequest(options, "specialFolder", specialFolder, filePath);
 	}
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
-			throw usageError("Either filePath, parentFolderId or specialFolder must be provided");
+			throw usageError(
+				0xf9c /* Either filePath, parentFolderId or specialFolder must be provided */,
+			);
 		}
 		return buildCreateNewRequest(options, "path", filePath);
 	}
 	if (filePath !== undefined) {
-		throw usageError("parentFolderId cannot be combined with filePath or specialFolder");
+		throw usageError(
+			0xf9d /* parentFolderId cannot be combined with filePath or specialFolder */,
+		);
 	}
 	if (parentFolderId === "") {
-		throw usageError("parentFolderId must not be empty");
+		throw usageError(0xf9e /* parentFolderId must not be empty */);
 	}
 	return buildCreateNewRequest(options, "parentFolderId", parentFolderId);
 }

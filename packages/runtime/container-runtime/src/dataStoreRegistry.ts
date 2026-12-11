@@ -28,7 +28,7 @@ export class FluidDataStoreRegistry implements IFluidDataStoreRegistry {
 		this.map = new Map();
 		for (const entry of namedEntries) {
 			if (this.map.has(entry[0])) {
-				throw usageError("Duplicate entry names exist");
+				throw usageError(0xfee /* Duplicate entry names exist */);
 			}
 			this.map.set(entry[0], entry[1]);
 		}

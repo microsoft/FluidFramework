@@ -51,7 +51,7 @@ export function isDataObjectKind(
 	) {
 		// TODO: Currently nothing in the types or docs requires an actual DataObjectClass to not have a member called "getFactory" so there is a risk of this being a false positive.
 		// Refactoring the use of LoadableObjectClass such that explicit down casting is not required (for example by having a single factory API shared by both cases) could avoid problems like this.
-		throw usageError("Invalid LoadableObjectClass");
+		throw usageError(0xfaa /* Invalid LoadableObjectClass */);
 	}
 
 	return isDataObject;

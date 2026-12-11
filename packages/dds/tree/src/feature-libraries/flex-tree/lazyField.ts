@@ -278,7 +278,9 @@ export abstract class LazyField extends LazyEntity<FieldAnchor> implements FlexT
 			}
 		}
 
-		throw usageError("Editing only allowed on fields with TreeStatus.InDocument status");
+		throw usageError(
+			0xf52 /* Editing only allowed on fields with TreeStatus.InDocument status */,
+		);
 	}
 
 	protected getEditor(): IDefaultEditBuilder<ITreeCursorSynchronous> {

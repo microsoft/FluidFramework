@@ -276,7 +276,7 @@ export const treeNodeApi: TreeNodeApi = {
 			}
 			default: {
 				throw usageError(
-					"No event named {…}.",
+					0xf76 /* No event named {…}. */,
 					() => `No event named ${JSON.stringify(eventName)}.`,
 				);
 			}
@@ -496,7 +496,7 @@ export function getIdentifierFromNode(
 		}
 		default: {
 			throw usageError(
-				"The node has more than one identifier. Retrieve identifiers individually via their fields instead.",
+				0xf77 /* The node has more than one identifier. Retrieve identifiers individually via their fields instead. */,
 			);
 		}
 	}

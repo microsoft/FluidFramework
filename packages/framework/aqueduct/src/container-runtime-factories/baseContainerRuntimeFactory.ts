@@ -131,7 +131,7 @@ export class BaseContainerRuntimeFactory
 			deprecatedMinVersionForCollab !== undefined
 		) {
 			throw usageError(
-				"Specify only one of oldestSupportedClient or minVersionForCollab (deprecated), not both.",
+				0xfa5 /* Specify only one of oldestSupportedClient or minVersionForCollab (deprecated), not both. */,
 			);
 		}
 		this.oldestSupportedClient = props.oldestSupportedClient ?? deprecatedMinVersionForCollab;

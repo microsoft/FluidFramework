@@ -234,14 +234,14 @@ class TreeAgentImpl<TSchema extends ImplicitFieldSchema> implements TreeAgent {
 	) {
 		if (model.invoke === undefined) {
 			throw usageError(
-				"The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain.",
+				0xfac /* The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain. */,
 			);
 		}
 
 		const editToolName = model.editToolName;
 		if (editToolName === undefined) {
 			throw usageError(
-				"The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set.",
+				0xfad /* The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set. */,
 			);
 		}
 
@@ -359,14 +359,14 @@ export async function executeSemanticEditing<TSchema extends ImplicitFieldSchema
 ): Promise<string> {
 	if (model.invoke === undefined) {
 		throw usageError(
-			"The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain.",
+			0xfae /* The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain. */,
 		);
 	}
 
 	const editToolName = model.editToolName;
 	if (editToolName === undefined) {
 		throw usageError(
-			"The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set.",
+			0xfaf /* The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set. */,
 		);
 	}
 

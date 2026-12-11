@@ -74,7 +74,7 @@ export function utf16LengthForCodePoints(value: string, start: number, count: nu
 	validateIndex(start, value, "utf16LengthForCodePoints", true);
 	if (count < 0) {
 		throw usageError(
-			"count ({…}) must be non-negative.",
+			0xf2c /* count ({…}) must be non-negative. */,
 			() => `count (${count}) must be non-negative.`,
 		);
 	}
@@ -83,7 +83,7 @@ export function utf16LengthForCodePoints(value: string, start: number, count: nu
 	while (counted < count) {
 		if (start + utf16 >= value.length) {
 			throw usageError(
-				"count ({…}) exceeds the {…} code point(s) available from start ({…}) in a value of length {…}.",
+				0xf2d /* count ({…}) exceeds the {…} code point(s) available from start ({…}) in a value of length {…}. */,
 				() =>
 					`count (${count}) exceeds the ${counted} code point(s) available from start (${start}) in a value of length ${value.length}.`,
 			);

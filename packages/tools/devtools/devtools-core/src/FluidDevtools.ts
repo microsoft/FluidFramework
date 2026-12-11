@@ -294,7 +294,7 @@ export class FluidDevtools implements IFluidDevtools {
 	 */
 	public static getOrThrow(): FluidDevtools {
 		if (FluidDevtools.#I === undefined) {
-			throw usageError("Devtools have not yet been initialized.");
+			throw usageError(0x1008 /* Devtools have not yet been initialized. */);
 		}
 		return FluidDevtools.#I;
 	}
@@ -311,14 +311,14 @@ export class FluidDevtools implements IFluidDevtools {
 	): void {
 		if (this.disposed) {
 			throw usageError(
-				"The devtools instance has been disposed. Further operations are invalid.",
+				0x1009 /* The devtools instance has been disposed. Further operations are invalid. */,
 			);
 		}
 
 		const { containerKey } = props;
 
 		if (this.#containers.has(containerKey)) {
-			throw usageError("The container is already registered.", () =>
+			throw usageError(0x100a /* The container is already registered. */, () =>
 				getContainerAlreadyRegisteredErrorText(containerKey),
 			);
 		}
@@ -349,7 +349,7 @@ export class FluidDevtools implements IFluidDevtools {
 
 		// Check if the container runtime is already registered.
 		if (this.#containers.has(containerRuntimeKey)) {
-			throw usageError("The container is already registered.", () =>
+			throw usageError(0x100b /* The container is already registered. */, () =>
 				getContainerAlreadyRegisteredErrorText(containerRuntimeKey),
 			);
 		}
@@ -402,7 +402,7 @@ export class FluidDevtools implements IFluidDevtools {
 	public closeContainerDevtools(containerKey: ContainerKey): void {
 		if (this.disposed) {
 			throw usageError(
-				"The devtools instance has been disposed. Further operations are invalid.",
+				0x100c /* The devtools instance has been disposed. Further operations are invalid. */,
 			);
 		}
 
@@ -422,7 +422,7 @@ export class FluidDevtools implements IFluidDevtools {
 	public getContainerDevtools(containerKey: ContainerKey): IContainerDevtools | undefined {
 		if (this.disposed) {
 			throw usageError(
-				"The devtools instance has been disposed. Further operations are invalid.",
+				0x100d /* The devtools instance has been disposed. Further operations are invalid. */,
 			);
 		}
 
@@ -435,7 +435,7 @@ export class FluidDevtools implements IFluidDevtools {
 	public getAllContainers(): readonly BaseDevtools<DecomposedContainer>[] {
 		if (this.disposed) {
 			throw usageError(
-				"The devtools instance has been disposed. Further operations are invalid.",
+				0x100e /* The devtools instance has been disposed. Further operations are invalid. */,
 			);
 		}
 
@@ -449,7 +449,7 @@ export class FluidDevtools implements IFluidDevtools {
 	public dispose(): void {
 		if (this.disposed) {
 			throw usageError(
-				"The devtools instance has been disposed. Further operations are invalid.",
+				0x100f /* The devtools instance has been disposed. Further operations are invalid. */,
 			);
 		}
 
@@ -493,7 +493,7 @@ export class FluidDevtools implements IFluidDevtools {
 	#removeContainer(containerKey: ContainerKey): void {
 		if (this.disposed) {
 			throw usageError(
-				"The devtools instance has been disposed. Further operations are invalid.",
+				0x1010 /* The devtools instance has been disposed. Further operations are invalid. */,
 			);
 		}
 

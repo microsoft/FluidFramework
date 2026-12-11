@@ -53,7 +53,7 @@ function _validateReferenceType(refType: ReferenceType): void {
 	}
 	if (exclusiveCount > 1) {
 		throw usageError(
-			"Reference types can only be one of Transient, SlideOnRemove, and StayOnRemove",
+			0xe9f /* Reference types can only be one of Transient, SlideOnRemove, and StayOnRemove */,
 		);
 	}
 }
@@ -579,7 +579,7 @@ export class LocalReferenceCollection {
 	): boolean {
 		if (start !== undefined) {
 			if (!this.has(start)) {
-				throw usageError("start must be in collection");
+				throw usageError(0xea0 /* start must be in collection */);
 			}
 			assertLocalReferences(start);
 		}

@@ -57,7 +57,7 @@ export class Breakable {
 	): void {
 		const originalError = this.brokenBy;
 		if (originalError !== undefined) {
-			const error = usageError("Cannot use the tree after an earlier failure.", () =>
+			const error = usageError(0xf39 /* Cannot use the tree after an earlier failure. */, () =>
 				message(originalError),
 			);
 

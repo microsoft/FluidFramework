@@ -656,13 +656,13 @@ export class FluidDataStoreRuntime
 	protected validateChannelId(id: string): void {
 		if (id.includes("/")) {
 			throw usageError(
-				"Id cannot contain slashes: {…}",
+				0xffb /* Id cannot contain slashes: {…} */,
 				() => `Id cannot contain slashes: ${id}`,
 			);
 		}
 		if (id.startsWith("_")) {
 			throw usageError(
-				"Id cannot start with underscore: {…}",
+				0xffc /* Id cannot start with underscore: {…} */,
 				() => `Id cannot start with underscore: ${id}`,
 			);
 		}

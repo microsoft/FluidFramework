@@ -59,7 +59,7 @@ export class MockNodeIdentifierManager implements NodeIdentifierManager {
 				`a110ca7e-add1-4000-8000-${Math.round(offset).toString(16).padStart(12, "0")}`,
 			);
 		} else {
-			throw usageError("Local ID offset out of bounds");
+			throw usageError(0xf57 /* Local ID offset out of bounds */);
 		}
 	}
 }

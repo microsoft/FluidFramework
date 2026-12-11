@@ -2580,7 +2580,7 @@ export class MergeTree {
 			_segment.endpointType === undefined
 		) {
 			throw usageError(
-				"Can only create SlideOnRemove or Transient local reference position on a removed or obliterated segment",
+				0xea1 /* Can only create SlideOnRemove or Transient local reference position on a removed or obliterated segment */,
 			);
 		}
 		let segment: ISegmentLeaf;

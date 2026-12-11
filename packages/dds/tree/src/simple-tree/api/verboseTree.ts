@@ -160,7 +160,7 @@ export function applySchemaToParserOptions(
 								const info = simpleNodeSchema.flexKeyMap.get(inputKey);
 								if (info === undefined) {
 									throw usageError(
-										"Failed to parse VerboseTree due to unexpected key {…} on type {…}.",
+										0xf79 /* Failed to parse VerboseTree due to unexpected key {…} on type {…}. */,
 										() =>
 											`Failed to parse VerboseTree due to unexpected key ${JSON.stringify(inputKey)} on type ${JSON.stringify(type)}.`,
 									);

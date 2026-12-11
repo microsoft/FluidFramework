@@ -49,7 +49,7 @@ export class HostTransportCodec extends TransportCodec {
 	/** Throws if this codec has been disposed. */
 	#checkActive(): void {
 		if (this.#disposed) {
-			throw usageError("The Host handle session is disposed.");
+			throw usageError(0xed2 /* The Host handle session is disposed. */);
 		}
 	}
 
@@ -79,7 +79,7 @@ export class HostTransportCodec extends TransportCodec {
 				if (!(result instanceof ArrayBuffer)) {
 					// If needed, a customizable Host policy could support Guest get() calls for Fluid-object handles.
 					throw usageError(
-						"Cannot resolve this handle in the Guest: only blob handles resolving to an ArrayBuffer are supported. Handles to Fluid objects are not supported.",
+						0xed3 /* Cannot resolve this handle in the Guest: only blob handles resolving to an ArrayBuffer are supported. Handles to Fluid objects are not supported. */,
 					);
 				}
 				return result;

@@ -457,7 +457,7 @@ export const typeFactory = {
 	tuple(items: readonly TypeFactoryType[], rest?: TypeFactoryType): TypeFactoryTuple {
 		if (items.length === 0 && rest === undefined) {
 			throw usageError(
-				"typeFactory.tuple requires at least one item or a rest type. Empty tuples are not supported.",
+				0xfb8 /* typeFactory.tuple requires at least one item or a rest type. Empty tuples are not supported. */,
 			);
 		}
 		return rest === undefined ? { _kind: "tuple", items } : { _kind: "tuple", items, rest };
@@ -470,7 +470,7 @@ export const typeFactory = {
 	union(options: readonly TypeFactoryType[]): TypeFactoryUnion {
 		if (options.length === 0) {
 			throw usageError(
-				"typeFactory.union requires at least one option. Empty unions are not valid TypeScript types.",
+				0xfb9 /* typeFactory.union requires at least one option. Empty unions are not valid TypeScript types. */,
 			);
 		}
 		return { _kind: "union", options };
@@ -483,7 +483,7 @@ export const typeFactory = {
 	intersection(types: readonly TypeFactoryType[]): TypeFactoryIntersection {
 		if (types.length === 0) {
 			throw usageError(
-				"typeFactory.intersection requires at least one type. Empty intersections are not valid TypeScript types.",
+				0xfba /* typeFactory.intersection requires at least one type. Empty intersections are not valid TypeScript types. */,
 			);
 		}
 		return { _kind: "intersection", types };

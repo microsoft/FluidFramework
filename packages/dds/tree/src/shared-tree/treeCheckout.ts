@@ -167,17 +167,17 @@ function snapshotCustomMetadata(
 		serialized = JSON.stringify(customMetadata);
 	} catch (error: unknown) {
 		throw usageError(
-			'"customMetadata" must be JSON-serializable: {…}',
+			0xef5 /* "customMetadata" must be JSON-serializable: {…} */,
 			() =>
 				`"customMetadata" must be JSON-serializable: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
 	if (serialized === undefined) {
-		throw usageError('"customMetadata" must be JSON-serializable.');
+		throw usageError(0xef6 /* "customMetadata" must be JSON-serializable. */);
 	}
 	const snapshot: unknown = JSON.parse(serialized);
 	if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot)) {
-		throw usageError('"customMetadata" must be a JSON object.');
+		throw usageError(0xef7 /* "customMetadata" must be a JSON object. */);
 	}
 	return snapshot as JsonCompatibleReadOnlyObject;
 }
@@ -539,7 +539,7 @@ export function assertValidConstraint(
 			const nodeStatus = getKernel(constraint.node).getStatus();
 			if (nodeStatus !== TreeStatus.InDocument) {
 				throw usageError(
-					'Attempted to add a "nodeInDocument" constraint, but the node is not currently in the document.',
+					0xef8 /* Attempted to add a "nodeInDocument" constraint, but the node is not currently in the document. */,
 					() =>
 						`Attempted to add a "nodeInDocument" constraint${onRevert ? " on revert" : ""}, but the node is not currently in the document. Node status: ${nodeStatus}`,
 				);
@@ -862,7 +862,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 					return (options) => {
 						if (wasUsed) {
 							throw usageError(
-								"The same `revertTo` method cannot be called more than once. Access it on the commit metadata before each call.",
+								0xef9 /* The same `revertTo` method cannot be called more than once. Access it on the commit metadata before each call. */,
 							);
 						}
 						wasUsed = true;
@@ -873,7 +873,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 							path.some((commit) => commit.wasTrimmed)
 						) {
 							throw usageError(
-								"The target branch has changed since `revertTo` was requested. Avoid retaining references directly to the `revertTo` property.",
+								0xefa /* The target branch has changed since `revertTo` was requested. Avoid retaining references directly to the `revertTo` property. */,
 							);
 						}
 						this.#revertToCommit(revisionString, path, customMetadata);
@@ -1170,12 +1170,12 @@ export abstract class CheckoutBase implements ITreeCheckout {
 					: (onRevertibleDisposed?: (revertible: RevertibleAlpha) => void) => {
 							if (!withinEventContext) {
 								throw usageError(
-									"Cannot get a revertible outside of the context of a changed event.",
+									0xefb /* Cannot get a revertible outside of the context of a changed event. */,
 								);
 							}
 							if (this.#revertibleCommitBranches.get(revision) !== undefined) {
 								throw usageError(
-									"Cannot generate the same revertible more than once. Note that this can happen when multiple changed event listeners are registered.",
+									0xefc /* Cannot generate the same revertible more than once. Note that this can happen when multiple changed event listeners are registered. */,
 								);
 							}
 							const revertible = this.#createRevertible(
@@ -1409,7 +1409,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#editLock.checkUnlocked("Running a transaction");
 		if (isAsync && this.transaction.size > 0) {
 			throw usageError(
-				"An asynchronous transaction cannot be started while another transaction is already in progress.",
+				0xefd /* An asynchronous transaction cannot be started while another transaction is already in progress. */,
 			);
 		}
 		this.pushLabelFrame(params?.label);
@@ -1596,7 +1596,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			},
 			revert: (releaseOrOptions: boolean | RevertOptionsAlpha = true) => {
 				if (revertible.status === RevertibleStatus.Disposed) {
-					throw usageError("Unable to revert a revertible that has been disposed.");
+					throw usageError(0xefe /* Unable to revert a revertible that has been disposed. */);
 				}
 
 				const options =
@@ -1624,7 +1624,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 				const revertibleBranch = this.#revertibleCommitBranches.get(revision);
 				if (revertibleBranch === undefined) {
-					throw usageError("Unable to clone a revertible that has been disposed.");
+					throw usageError(0xeff /* Unable to clone a revertible that has been disposed. */);
 				}
 
 				const commitToRevert = revertibleBranch.getHead();
@@ -1632,7 +1632,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 				if (isAncestor(commitToRevert, branchHead, true) === false) {
 					throw usageError(
-						"Cannot clone revertible for a commit that is not present on the given branch.",
+						0xf00 /* Cannot clone revertible for a commit that is not present on the given branch. */,
 					);
 				}
 
@@ -1648,7 +1648,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			},
 			dispose: () => {
 				if (revertible.status === RevertibleStatus.Disposed) {
-					throw usageError("Unable to dispose a revertible that has already been disposed.");
+					throw usageError(
+						0xf01 /* Unable to dispose a revertible that has already been disposed. */,
+					);
 				}
 				checkout.#disposeRevertible(revision);
 				onRevertibleDisposed?.(revertible);
@@ -1756,7 +1758,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		);
 		// Branching after an unfinished transaction would expose the application to a state where its invariants may be violated.
 		if (this.transaction.size > 0) {
-			throw usageError("A view cannot be forked while it has a pending transaction.");
+			throw usageError(
+				0xf02 /* A view cannot be forked while it has a pending transaction. */,
+			);
 		}
 
 		const branch = this.#transaction.branch.fork();
@@ -1788,7 +1792,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		);
 		if (this.isSharedBranch) {
 			throw usageError(
-				"Cannot switch a view away from a shared branch. Consider forking first.",
+				0xf03 /* Cannot switch a view away from a shared branch. Consider forking first. */,
 			);
 		}
 	}
@@ -1829,7 +1833,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	): void {
 		this.#checkNotDisposed("The branch has already been disposed and cannot be rewound.");
 		if (this.#transaction.size > 0) {
-			throw usageError("Rewinding is not supported during transactions.");
+			throw usageError(0xf04 /* Rewinding is not supported during transactions. */);
 		}
 		const revision = this.idCompressor.tryRecompress(revisionString as StableId);
 		if (revision === undefined) {
@@ -1844,7 +1848,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		);
 		if (targetCommit === undefined) {
 			throw usageError(
-				"No commit found with revision: {…}",
+				0xf05 /* No commit found with revision: {…} */,
 				() => `No commit found with revision: ${revisionString}`,
 			);
 		}
@@ -1871,12 +1875,14 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		);
 		this.#editLock.checkUnlocked("Reverting to a revision");
 		if (this.#transaction.size > 0) {
-			throw usageError("Reverting to a revision is not supported during transactions.");
+			throw usageError(
+				0xf06 /* Reverting to a revision is not supported during transactions. */,
+			);
 		}
 		const revision = this.idCompressor.tryRecompress(revisionString as StableId);
 		if (revision === undefined) {
 			throw usageError(
-				"Unrecognized revision id: {…}",
+				0xf07 /* Unrecognized revision id: {…} */,
 				() => `Unrecognized revision id: ${revisionString}`,
 			);
 		}
@@ -1885,13 +1891,13 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			const pathResult = this.#tryGetRevertPath(revision);
 			if (pathResult.type === "schemaChange") {
 				throw usageError(
-					"Cannot revert to revision {…} because the schema changed at intermediate commit {…}.",
+					0xf08 /* Cannot revert to revision {…} because the schema changed at intermediate commit {…}. */,
 					() =>
 						`Cannot revert to revision ${revisionString} because the schema changed at intermediate commit ${pathResult.revision}.`,
 				);
 			} else if (pathResult.type === "targetNotFound") {
 				throw usageError(
-					"No commit found with revision: {…}",
+					0xf09 /* No commit found with revision: {…} */,
 					() => `No commit found with revision: ${revisionString}`,
 				);
 			}
@@ -1959,10 +1965,14 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#editLock.checkUnlocked("Rebasing");
 
 		if (this.transaction.size > 0) {
-			throw usageError("Views cannot be rebased onto a view that has a pending transaction.");
+			throw usageError(
+				0xf0a /* Views cannot be rebased onto a view that has a pending transaction. */,
+			);
 		}
 		if (checkout.transaction.size > 0) {
-			throw usageError("A view cannot be rebased while it has a pending transaction.");
+			throw usageError(
+				0xf0b /* A view cannot be rebased while it has a pending transaction. */,
+			);
 		}
 
 		assert(
@@ -1985,7 +1995,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			targetPath,
 		]);
 		if (ancestor === undefined) {
-			throw usageError("Branches do not share a common ancestor.");
+			throw usageError(0xf0c /* Branches do not share a common ancestor. */);
 		}
 		return targetPath.length > 0;
 	}
@@ -2026,11 +2036,13 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#editLock.checkUnlocked("Merging");
 		if (this.transaction.size > 0) {
 			throw usageError(
-				"Views cannot be merged into a view while it has a pending transaction.",
+				0xf0d /* Views cannot be merged into a view while it has a pending transaction. */,
 			);
 		}
 		if (checkout.transaction.size > 0) {
-			throw usageError("Views with an open transaction cannot be merged into another view.");
+			throw usageError(
+				0xf0e /* Views with an open transaction cannot be merged into another view. */,
+			);
 		}
 		this.#transaction.branch.merge(checkout.#transaction.branch);
 		if (disposeMerged && !checkout.isSharedBranch) {
@@ -2126,7 +2138,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	): RevertMetrics {
 		this.#editLock.checkUnlocked("Reverting a commit");
 		if (this.transaction.size > 0) {
-			throw usageError("Undo is not yet supported during transactions.");
+			throw usageError(0xf0f /* Undo is not yet supported during transactions. */);
 		}
 
 		const revertibleBranch = this.#revertibleCommitBranches.get(revision);
@@ -2554,7 +2566,7 @@ class EditLock {
 		if (this.#status.isLocked) {
 			const { reason } = this.#status;
 			throw usageError(
-				"This operation is forbidden while tree edits are locked.",
+				0xf10 /* This operation is forbidden while tree edits are locked. */,
 				() => `${action} is forbidden during ${reason}`,
 			);
 		}

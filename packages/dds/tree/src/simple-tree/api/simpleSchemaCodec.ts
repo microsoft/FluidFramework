@@ -113,7 +113,7 @@ export function decodeSchemaCompatibilitySnapshot(
 	);
 	if (!compiledValidator.check(encodedSchema)) {
 		throw usageError(
-			"The provided simple schema is not valid according to the schema format.",
+			0xf68 /* The provided simple schema is not valid according to the schema format. */,
 		);
 	}
 
@@ -142,11 +142,11 @@ function decodeSchemaVersion(
 	let previous: string | undefined;
 	for (const [libraryId, version] of encoded) {
 		if (!Number.isSafeInteger(version) || version < 0) {
-			throw usageError("Schema versions must be non-negative safe integers.");
+			throw usageError(0xf69 /* Schema versions must be non-negative safe integers. */);
 		}
 		if (previous !== undefined && previous >= libraryId) {
 			throw usageError(
-				"Schema versions must be sorted by library identifier and contain no duplicates.",
+				0xf6a /* Schema versions must be sorted by library identifier and contain no duplicates. */,
 			);
 		}
 		entries.push([libraryId, version]);

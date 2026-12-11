@@ -166,7 +166,9 @@ class FrozenDocumentService
 }
 
 const frozenDocumentStorageServiceHandler = (): never => {
-	throw usageError("Operations are not supported on the FrozenDocumentStorageService.");
+	throw usageError(
+		0xfcd /* Operations are not supported on the FrozenDocumentStorageService. */,
+	);
 };
 
 /**
@@ -178,7 +180,7 @@ const frozenDocumentStorageServiceHandler = (): never => {
  */
 const frozenReadBlobOfflineHandler = async (): Promise<never> => {
 	throw usageError(
-		"Offline blob reads require a frozen container with a full snapshot.",
+		0xfce /* Offline blob reads require a frozen container with a full snapshot. */,
 		() =>
 			"Attempted to read a blob from a frozen-loaded container without a live storage service. " +
 			"Fully-offline frozen loads must use pending state produced by `captureFullContainerState` with the default inline blob capture mode.",

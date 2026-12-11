@@ -331,7 +331,7 @@ export class DefaultEditBuilder implements ChangeFamilyEditor, IDefaultEditBuild
 			return;
 		} else if (count < 0 || !Number.isSafeInteger(count)) {
 			throw usageError(
-				"Expected non-negative integer count, got {…}.",
+				0xf50 /* Expected non-negative integer count, got {…}. */,
 				() => `Expected non-negative integer count, got ${count}.`,
 			);
 		}
@@ -412,7 +412,7 @@ export class DefaultEditBuilder implements ChangeFamilyEditor, IDefaultEditBuild
 						adjustedAttachField = { parent, field: destinationField.field };
 					} else {
 						throw usageError(
-							"Invalid move operation: the destination is located under one of the moved elements. Consider using the Tree.contains API to detect this.",
+							0xf51 /* Invalid move operation: the destination is located under one of the moved elements. Consider using the Tree.contains API to detect this. */,
 						);
 					}
 				}

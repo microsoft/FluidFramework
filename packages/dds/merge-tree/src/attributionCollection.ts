@@ -225,13 +225,13 @@ export class AttributionCollection implements IAttributionCollection<Attribution
 		channel?: string,
 	): { offset: number; key: AttributionKey }[] | undefined {
 		if (startOffset < 0 || startOffset >= this._length) {
-			throw usageError("startOffset should be valid and in range");
+			throw usageError(0xe98 /* startOffset should be valid and in range */);
 		}
 		if (
 			endOffset !== undefined &&
 			(endOffset < 0 || endOffset >= this._length || startOffset > endOffset)
 		) {
-			throw usageError("endOffset should be valid and in range");
+			throw usageError(0xe99 /* endOffset should be valid and in range */);
 		}
 
 		if (channel !== undefined) {

@@ -111,12 +111,14 @@ export abstract class VersionedSummarizer<TVersion extends number> implements Su
 			version = metadata.version as TVersion;
 			if (!this.supportedVersions.has(version)) {
 				throw usageError(
-					"Cannot read version {…} of shared tree summary.",
+					0xf18 /* Cannot read version {…} of shared tree summary. */,
 					() => `Cannot read version ${version} of shared tree summary.`,
 				);
 			}
 		} else if (!this.supportPreVersioningFormat) {
-			throw usageError("Cannot read summary without versioning for shared tree summary.");
+			throw usageError(
+				0xf19 /* Cannot read summary without versioning for shared tree summary. */,
+			);
 		}
 		await this.loadInternal(services, parse, version);
 	}

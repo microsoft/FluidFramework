@@ -189,7 +189,7 @@ class StackCursor<TNode> extends SynchronousCursor implements CursorWithNode<TNo
 		const siblings = this.getField();
 		if (!(index in siblings)) {
 			throw usageError(
-				"A child does not exist at index '{…}' in field containing {…} nodes.",
+				0xecc /* A child does not exist at index '{…}' in field containing {…} nodes. */,
 				() =>
 					`A child does not exist at index '${index}' in field containing ${siblings.length} nodes.`,
 			);

@@ -43,7 +43,7 @@ function minimizeSharedTreeChange(
 	).length;
 	if (countOfDataChanges > 1) {
 		throw usageError(
-			"At most one edit group can be minimized, but {…} were found. To workaround this limitation, pair at most one content edit with any schema changes.",
+			0xeec /* At most one edit group can be minimized, but {…} were found. To workaround this limitation, pair at most one content edit with any schema changes. */,
 			() =>
 				`At most one edit group can be minimized, but ${countOfDataChanges} were found. To workaround this limitation, pair at most one content edit with any schema changes.`,
 		);

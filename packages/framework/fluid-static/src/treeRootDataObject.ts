@@ -286,7 +286,7 @@ export function createTreeContainerRuntimeFactory(props: {
 	).length;
 	if (specifiedVersionOptions !== 1) {
 		throw usageError(
-			"Specify exactly one of oldestSupportedClient or minVersionForCollaboration (deprecated).",
+			0xfa9 /* Specify exactly one of oldestSupportedClient or minVersionForCollaboration (deprecated). */,
 		);
 	}
 

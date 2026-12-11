@@ -88,7 +88,7 @@ export function incrementalEncodingPolicyForAllowedTypes(
 		if (isObjectNodeSchema(targetNode)) {
 			if (targetFieldKey === undefined) {
 				throw usageError(
-					"Field key must be provided for object or array node '{…}'",
+					0xf5f /* Field key must be provided for object or array node '{…}' */,
 					() =>
 						`Field key must be provided for object or array node '${targetNodeIdentifier}'`,
 				);
@@ -111,7 +111,7 @@ export function incrementalEncodingPolicyForAllowedTypes(
 
 		if (targetFieldKey !== undefined && !isArrayNodeSchema(targetNode)) {
 			throw usageError(
-				"Field key must not be provided for leaf, map or record node '{…}'",
+				0xf60 /* Field key must not be provided for leaf, map or record node '{…}' */,
 				() =>
 					`Field key must not be provided for leaf, map or record node '${targetNodeIdentifier}'`,
 			);
