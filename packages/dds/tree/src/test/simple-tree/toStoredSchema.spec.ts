@@ -50,7 +50,6 @@ import {
 	type SchemaType,
 	type SimpleAllowedTypeAttributes,
 	type SimpleNodeSchema,
-	type SimpleObjectFieldSchema,
 	type SimpleObjectNodeSchema,
 	type SimpleTreeSchema,
 } from "../../simple-tree/index.js";
@@ -837,15 +836,18 @@ describe("toStoredSchema", () => {
 		it("copies root-unreachable object fields with unresolved allowed-type references", () => {
 			const missing = "storedCopy.AbsentType";
 			const optional = exportSimpleSchema(toInitialSchema(sf.optional(sf.number))).root;
+			const metadata = { custom: undefined, description: undefined };
 			const node: SimpleObjectNodeSchema<SchemaType.Stored> = {
 				...object,
+				metadata,
 				persistedMetadata: { description: "root-unreachable object" },
 				fields: new Map([
-					["value", { ...numeric.root, storedKey: "stored-value" }],
+					["value", { ...numeric.root, metadata, storedKey: "stored-value" }],
 					[
 						"optional",
 						{
 							...optional,
+							metadata,
 							storedKey: "stored-optional",
 							persistedMetadata: { description: "optional field" },
 							simpleAllowedTypes: new Map([
@@ -865,17 +867,9 @@ describe("toStoredSchema", () => {
 			assert(copiedObject?.kind === NodeKind.Object);
 			assert.deepEqual([...copied.definitions.keys()], [...schema.definitions.keys()]);
 			assert.equal(copied.definitions.has(missing), false);
-			assert.deepEqual(copiedObject.persistedMetadata, node.persistedMetadata);
+			assert.deepEqual(copiedObject, node);
 			assert.deepEqual([...copiedObject.fields.keys()], ["value", "optional"]);
 			assert.notStrictEqual(copiedObject.fields, node.fields);
-			for (const [key, field] of node.fields) {
-				const copiedField: SimpleObjectFieldSchema<SchemaType.Stored> =
-					copiedObject.fields.get(key) ?? assert.fail();
-				assert.equal(copiedField.kind, field.kind);
-				assert.equal(copiedField.storedKey, field.storedKey);
-				assert.deepEqual(copiedField.simpleAllowedTypes, field.simpleAllowedTypes);
-				assert.deepEqual(copiedField.persistedMetadata, field.persistedMetadata);
-			}
 			assert.deepEqual(
 				simpleStoredSchemaToStoredSchema(copied),
 				simpleStoredSchemaToStoredSchema(schema),
