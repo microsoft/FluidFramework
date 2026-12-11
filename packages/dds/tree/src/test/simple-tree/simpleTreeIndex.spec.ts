@@ -6,6 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageErrorMessageForTest } from "@fluidframework/test-runtime-utils/internal";
 
 import { rootFieldKey, type FieldKey, type UpPath } from "../../core/index.js";
 import { flexTreeSlot, type TreeIndexNodes } from "../../feature-libraries/index.js";
@@ -269,8 +270,10 @@ describe("simple tree indexes", () => {
 				),
 			(error: Error) =>
 				error instanceof UsageError &&
-				error.message.includes('The property key "name" selected for schema') &&
-				error.message.endsWith("does not exist."),
+				usageErrorMessageForTest(error).includes(
+					'The property key "name" selected for schema',
+				) &&
+				usageErrorMessageForTest(error).endsWith("does not exist."),
 		);
 	});
 
@@ -360,7 +363,7 @@ describe("simple tree indexes", () => {
 					),
 				(error: Error) =>
 					error instanceof UsageError &&
-					error.message ===
+					usageErrorMessageForTest(error) ===
 						'The property key "name" selected for schema "all-nodes-by-name.StringMap" cannot be used because the schema is not an object node schema.',
 			);
 		});
@@ -382,8 +385,10 @@ describe("simple tree indexes", () => {
 					),
 				(error: Error) =>
 					error instanceof UsageError &&
-					error.message.includes('The property key "name" selected for schema') &&
-					error.message.endsWith(
+					usageErrorMessageForTest(error).includes(
+						'The property key "name" selected for schema',
+					) &&
+					usageErrorMessageForTest(error).endsWith(
 						"must refer to a field whose kind guarantees exactly one value, such as a required or identifier field.",
 					),
 			);
@@ -409,7 +414,7 @@ describe("simple tree indexes", () => {
 					),
 				(error: Error) =>
 					error instanceof UsageError &&
-					error.message.endsWith(
+					usageErrorMessageForTest(error).endsWith(
 						"must refer to a field whose kind guarantees exactly one value, such as a required or identifier field.",
 					),
 			);
@@ -435,8 +440,12 @@ describe("simple tree indexes", () => {
 					),
 				(error: Error) =>
 					error instanceof UsageError &&
-					error.message.includes('The property key "name" selected for schema') &&
-					error.message.endsWith("must refer to a field that only allows leaf values."),
+					usageErrorMessageForTest(error).includes(
+						'The property key "name" selected for schema',
+					) &&
+					usageErrorMessageForTest(error).endsWith(
+						"must refer to a field that only allows leaf values.",
+					),
 			);
 		});
 
@@ -459,8 +468,10 @@ describe("simple tree indexes", () => {
 					),
 				(error: Error) =>
 					error instanceof UsageError &&
-					error.message.includes('The value in key field "displayName" selected for schema') &&
-					error.message.endsWith("was rejected by isKeyValid."),
+					usageErrorMessageForTest(error).includes(
+						'The value in key field "displayName" selected for schema',
+					) &&
+					usageErrorMessageForTest(error).endsWith("was rejected by isKeyValid."),
 			);
 		});
 
@@ -487,7 +498,7 @@ describe("simple tree indexes", () => {
 					updateError = error;
 					return (
 						error instanceof UsageError &&
-						error.message.endsWith("was rejected by isKeyValid.")
+						usageErrorMessageForTest(error).endsWith("was rejected by isKeyValid.")
 					);
 				},
 			);

@@ -13,7 +13,11 @@ import {
 	DoublyLinkedList,
 	type ListNode,
 } from "@fluidframework/core-utils/internal";
-import { DataProcessingError, UsageError } from "@fluidframework/telemetry-utils/internal";
+import {
+	DataProcessingError,
+	UsageError,
+	usageError,
+} from "@fluidframework/telemetry-utils/internal";
 
 import type { IAttributionCollectionSerializer } from "./attributionCollection.js";
 import type { Client } from "./client.js";
@@ -2575,7 +2579,7 @@ export class MergeTree {
 			) &&
 			_segment.endpointType === undefined
 		) {
-			throw new UsageError(
+			throw usageError(
 				"Can only create SlideOnRemove or Transient local reference position on a removed or obliterated segment",
 			);
 		}

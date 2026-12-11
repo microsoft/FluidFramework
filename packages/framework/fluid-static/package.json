@@ -123,6 +123,7 @@
 		"@fluidframework/fluid-static-previous": "npm:@fluidframework/fluid-static@3.15.0",
 		"@fluidframework/map": "workspace:~",
 		"@fluidframework/sequence": "workspace:~",
+		"@fluidframework/test-runtime-utils": "workspace:~",
 		"@microsoft/api-extractor": "7.60.1",
 		"@types/mocha": "^10.0.10",
 		"@types/node": "catalog:types",

@@ -6,7 +6,7 @@
 import { createEmitter } from "@fluid-internal/client-utils";
 import type { IDisposable, Listenable } from "@fluidframework/core-interfaces";
 import { assert, unreachableCase } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	diffHistories,
@@ -198,7 +198,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	public commit(): void {
 		this.#ensureNotDisposed();
 		if (this.size === 0) {
-			throw new UsageError("No transaction to commit");
+			throw usageError("No transaction to commit");
 		}
 		this.#events.emit("committing");
 		this.#stack.pop()?.callbacks.onPop?.(TransactionResult.Commit);
@@ -207,7 +207,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	public abort(): void {
 		this.#ensureNotDisposed();
 		if (this.size === 0) {
-			throw new UsageError("No transaction to abort");
+			throw usageError("No transaction to abort");
 		}
 		this.#events.emit("aborting");
 		this.#stack.pop()?.callbacks.onPop?.(TransactionResult.Abort);
@@ -224,7 +224,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 
 	#ensureNotDisposed(): void {
 		if (this.disposed) {
-			throw new UsageError("Transactor is disposed");
+			throw usageError("Transactor is disposed");
 		}
 	}
 }

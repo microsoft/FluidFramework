@@ -8,7 +8,7 @@ import {
 	unreachableCase,
 	DoublyLinkedList,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { EndOfTreeSegment } from "./endOfTreeSegment.js";
 import { LocalReferenceCollection, type LocalReferencePosition } from "./localReference.js";
@@ -231,7 +231,7 @@ export function appendToMergeTreeDeltaRevertibles(
 		}
 
 		default: {
-			throw new UsageError("Unsupported event delta type", {
+			throw usageError("Unsupported event delta type", undefined, {
 				operation: deltaArgs.operation,
 			});
 		}
@@ -300,7 +300,7 @@ function revertLocalRemove(
 		// random references, likely not created in the revertible flow,
 		// that are tying to be reverted for some reason.
 		if (realPos === DetachedReferencePosition || !isSegmentLeaf(refSeg)) {
-			throw new UsageError("Cannot insert at detached references position");
+			throw usageError("Cannot insert at detached references position");
 		}
 
 		if (toRemovalInfo(refSeg) === undefined && refSeg.localRefs?.isAfterTombstone(tracked)) {

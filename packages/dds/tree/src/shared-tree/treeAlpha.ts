@@ -16,7 +16,7 @@ import {
 	SerializationVersion,
 } from "@fluidframework/id-compressor/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	FluidClientVersion,
@@ -756,14 +756,14 @@ class NodeSubscription {
 
 				if (!onlyOnce) {
 					// TODO: better APIS should be provided which make handling this case practical.
-					throw new UsageError("Observation tracking for parents is currently not supported.");
+					throw usageError("Observation tracking for parents is currently not supported.");
 				}
 
 				const parent = withObservation(undefined, () => node.parentField.parent);
 
 				if (parent.parent === undefined) {
 					// TODO: better APIS should be provided which make handling this case practical.
-					throw new UsageError(
+					throw usageError(
 						"Observation tracking for parents is currently not supported when parent is undefined.",
 					);
 				}
@@ -777,7 +777,7 @@ class NodeSubscription {
 			observer,
 			unsubscribe: () => {
 				if (!subscribed) {
-					throw new UsageError("Already unsubscribed");
+					throw usageError("Already unsubscribed");
 				}
 				subscribed = false;
 				for (const subscription of subscriptions.values()) {
@@ -800,7 +800,7 @@ function trackObservations<TResult>(
 
 	const invalidate = (): void => {
 		if (observing) {
-			throw new UsageError("Cannot invalidate while tracking observations");
+			throw usageError("Cannot invalidate while tracking observations");
 		}
 		onInvalidation();
 	};
@@ -919,7 +919,7 @@ export const TreeAlpha: TreeAlpha = {
 		if (data === undefined) {
 			const field = normalizeFieldSchema(schema);
 			if (field.kind !== FieldKind.Optional) {
-				throw new UsageError("undefined provided for non-optional field.");
+				throw usageError("undefined provided for non-optional field.");
 			}
 			return undefined as Unhydrated<TreeFieldFromImplicitField<TSchema>>;
 		}
@@ -932,7 +932,7 @@ export const TreeAlpha: TreeAlpha = {
 				0xe22 /* Unexpected view implementation */,
 			);
 			if (!view.compatibility.canView) {
-				throw new UsageError(
+				throw usageError(
 					"Cannot import with a view that cannot view its document. See `TreeView.compatibility`.",
 				);
 			}
@@ -941,8 +941,10 @@ export const TreeAlpha: TreeAlpha = {
 			const viewDefinitions = getUnhydratedContext(view.schema).schema;
 			for (const [schemaIdentifier, definition] of context.schema) {
 				if (viewDefinitions.get(schemaIdentifier) !== definition) {
-					throw new UsageError(
-						`The schema ${JSON.stringify(schemaIdentifier)} is not the same object as the schema with this identifier in the view. Use the same schema objects as the view.`,
+					throw usageError(
+						"The import schema and view schema use different objects for the same identifier. Use the same schema objects as the view.",
+						() =>
+							`The schema ${JSON.stringify(schemaIdentifier)} is not the same object as the schema with this identifier in the view. Use the same schema objects as the view.`,
 					);
 				}
 			}

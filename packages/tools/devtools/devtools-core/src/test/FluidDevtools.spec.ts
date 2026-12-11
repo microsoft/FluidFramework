@@ -9,6 +9,7 @@ import type { IContainer } from "@fluidframework/container-definitions/internal"
 import type { IRequest } from "@fluidframework/core-interfaces";
 import type { FluidContainer } from "@fluidframework/driver-definitions/internal";
 import { ServiceContainerBase } from "@fluidframework/runtime-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { expect } from "chai";
 
 import {
@@ -97,11 +98,13 @@ describe("FluidDevtools unit tests", () => {
 		};
 
 		// Validate that subsequent actions on disposed devtools instance fail
-		expect(() => devtools.registerContainerDevtools(containerProps)).to.throw(
-			useAfterDisposeErrorText,
+		assert.throws(
+			() => devtools.registerContainerDevtools(containerProps),
+			validateUsageError(useAfterDisposeErrorText),
 		);
-		expect(() => devtools.closeContainerDevtools(containerKey)).to.throw(
-			useAfterDisposeErrorText,
+		assert.throws(
+			() => devtools.closeContainerDevtools(containerKey),
+			validateUsageError(useAfterDisposeErrorText),
 		);
 	});
 
@@ -166,15 +169,19 @@ describe("FluidDevtools unit tests", () => {
 			containerDevtools?.getContainerConnectionLog().map((entry) => entry.newState),
 		).to.deep.equal(["connected", "closed"]);
 		expect(containerDevtools?.getAudienceHistory()[0]?.clientId).to.equal(clientId);
-		expect(() => devtools.registerContainerDevtools(props)).to.throw(
-			getContainerAlreadyRegisteredErrorText(props.containerKey),
+		assert.throws(
+			() => devtools.registerContainerDevtools(props),
+			validateUsageError(getContainerAlreadyRegisteredErrorText(props.containerKey)),
 		);
 		devtools.closeContainerDevtools(props.containerKey);
 		expect(containerDevtools?.disposed).to.be.true;
 		expect(FluidDevtools.getOrThrow().getAllContainers().length).to.equal(0);
 		devtools.registerContainerDevtools(props);
 		devtools.dispose();
-		expect(() => devtools.registerContainerDevtools(props)).to.throw(useAfterDisposeErrorText);
+		assert.throws(
+			() => devtools.registerContainerDevtools(props),
+			validateUsageError(useAfterDisposeErrorText),
+		);
 	});
 
 	it("Registers a service container without visualization data", () => {
@@ -208,8 +215,9 @@ describe("FluidDevtools unit tests", () => {
 			container: container2,
 		};
 
-		expect(() => devtools.registerContainerDevtools(container2Props)).to.throw(
-			getContainerAlreadyRegisteredErrorText(containerKey),
+		assert.throws(
+			() => devtools.registerContainerDevtools(container2Props),
+			validateUsageError(getContainerAlreadyRegisteredErrorText(containerKey)),
 		);
 	});
 
@@ -226,7 +234,10 @@ describe("FluidDevtools unit tests", () => {
 	});
 
 	it("getOrThrow", () => {
-		expect(() => FluidDevtools.getOrThrow()).to.throw(accessBeforeInitializeErrorText);
+		assert.throws(
+			() => FluidDevtools.getOrThrow(),
+			validateUsageError(accessBeforeInitializeErrorText),
+		);
 
 		const devtools = initializeDevtools({});
 
@@ -234,6 +245,9 @@ describe("FluidDevtools unit tests", () => {
 
 		devtools.dispose();
 
-		expect(() => FluidDevtools.getOrThrow()).to.throw(accessBeforeInitializeErrorText);
+		assert.throws(
+			() => FluidDevtools.getOrThrow(),
+			validateUsageError(accessBeforeInitializeErrorText),
+		);
 	});
 });

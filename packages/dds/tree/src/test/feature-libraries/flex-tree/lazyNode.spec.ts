@@ -7,6 +7,8 @@
 
 import { strict as assert, fail } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+
 import {
 	type Anchor,
 	type AnchorNode,
@@ -226,7 +228,7 @@ describe("LazyNode", () => {
 		assert.equal(node.getBoxed(brand("x")), field);
 		assert(node instanceof LazyTreeNode);
 		node.prepareForEdit();
-		assert.throws(() => node.getBoxed(brand("x")), /invalid state/);
+		assert.throws(() => node.getBoxed(brand("x")), validateUsageError(/invalid state/));
 		breaker.clearError();
 		cursor.free();
 		context[disposeSymbol]();

@@ -52,7 +52,7 @@ import {
 	type ICustomData,
 	type IFluidErrorBase,
 	LoggingError,
-	UsageError,
+	usageError,
 	extractTelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
 // eslint-disable-next-line import-x/no-internal-modules -- Needed to avoid specialized /internal ITelemetryLoggerExt
@@ -1050,10 +1050,14 @@ export function createSharedObjectKindAlpha<TSharedObject>(
 				return resultFinal;
 			}
 			if (value.type === result.type) {
-				throw new UsageError(`Conflicting SharedObjectKinds with same type: ${result.type}`);
+				throw usageError(
+					"Conflicting SharedObjectKinds with same type: {…}",
+					() => `Conflicting SharedObjectKinds with same type: ${result.type}`,
+				);
 			}
-			throw new UsageError(
-				`Mismatched SharedObjectKind type. Expected: ${result.type}, got: ${value.type}`,
+			throw usageError(
+				"Mismatched SharedObjectKind type. Expected: {…}, got: {…}",
+				() => `Mismatched SharedObjectKind type. Expected: ${result.type}, got: ${value.type}`,
 			);
 		},
 	};

@@ -5,7 +5,7 @@
 
 import type { FluidReadonlyMap } from "@fluidframework/core-interfaces";
 import { assert, isPromiseLike } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { TreeAlpha } from "../shared-tree/index.js";
 import {
@@ -115,7 +115,7 @@ export class ExtrinsicRangeTracker<
 	 */
 	public transactOnContent(edit: (content: TContent) => void): void {
 		if (this.#anchors !== undefined) {
-			throw new UsageError("Cannot nest transactOnContent calls on the same array.");
+			throw usageError("Cannot nest transactOnContent calls on the same array.");
 		}
 		const context = TreeAlpha.context(this.content);
 		const apply = (): void => {
@@ -170,7 +170,7 @@ export class ExtrinsicRangeTracker<
 				}
 				const result: unknown = edit(this.content);
 				if (isPromiseLike(result)) {
-					throw new UsageError("transactOnContent requires a synchronous callback.");
+					throw usageError("transactOnContent requires a synchronous callback.");
 				}
 				completed = true;
 			} finally {
@@ -225,7 +225,7 @@ export class ExtrinsicRangeTracker<
 			node.data = data;
 		};
 		const dispose = (): never => {
-			throw new UsageError(
+			throw usageError(
 				"Range endpoint anchors are owned by the tracked range. Use removeTrackedRange to remove it.",
 			);
 		};
@@ -253,7 +253,7 @@ export class ExtrinsicRangeTracker<
 
 	#requireTrackedRange(key: string, node: TRange): void {
 		if (this.getRanges()?.get(key) !== node) {
-			throw new UsageError("The extrinsic range is no longer tracked.");
+			throw usageError("The extrinsic range is no longer tracked.");
 		}
 	}
 
@@ -280,7 +280,7 @@ export class ExtrinsicRangeTracker<
 	): ExtrinsicLocations.TrackedRange<TRange["data"], TRangeData> {
 		this.#checkNotEditingContent();
 		if (this.getRanges()?.has(key) === true) {
-			throw new UsageError("An extrinsic range is already tracked at this key.");
+			throw usageError("An extrinsic range is already tracked at this key.");
 		}
 		validateIndexRange(start, end, this.content, "ExtrinsicRangeTracker.trackRange");
 		const range = this.createRange(start, end, data);
@@ -327,7 +327,7 @@ export class ExtrinsicRangeTracker<
 	#findRange(key: string): TRange {
 		const node = this.getRanges()?.get(key);
 		if (node === undefined) {
-			throw new UsageError("The extrinsic range key is not tracked.");
+			throw usageError("The extrinsic range key is not tracked.");
 		}
 		return node;
 	}
@@ -356,7 +356,7 @@ export class ExtrinsicRangeTracker<
 
 	#checkNotEditingContent(): void {
 		if (this.#anchors !== undefined) {
-			throw new UsageError(
+			throw usageError(
 				"Cannot add or remove ranges or change their bounds while editing content.",
 			);
 		}

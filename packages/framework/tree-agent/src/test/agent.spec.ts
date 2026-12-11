@@ -10,6 +10,7 @@ import { strict as assert } from "node:assert";
  * validating runtime behaviors and messages of the EditResult objects returned by the agent.
  */
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	independentView,
 	SchemaFactory,
@@ -271,7 +272,7 @@ describe("createTreeAgent", () => {
 			editToolName,
 			invoke: undefined as never,
 		};
-		assert.throws(() => createTreeAgent(model, view), /invoke/);
+		assert.throws(() => createTreeAgent(model, view), validateUsageError(/invoke/));
 	});
 
 	it("rejects models without editToolName", () => {
@@ -282,7 +283,7 @@ describe("createTreeAgent", () => {
 				return { role: "assistant", content: "nope" };
 			},
 		};
-		assert.throws(() => createTreeAgent(model, view), /editToolName/);
+		assert.throws(() => createTreeAgent(model, view), validateUsageError(/editToolName/));
 	});
 
 	it("runs custom editors", async () => {
@@ -548,7 +549,10 @@ describe("executeSemanticEditing", () => {
 			editToolName,
 			invoke: undefined as never,
 		};
-		await assert.rejects(async () => executeSemanticEditing(model, view, "Edit"), /invoke/);
+		await assert.rejects(
+			async () => executeSemanticEditing(model, view, "Edit"),
+			validateUsageError(/invoke/),
+		);
 	});
 
 	it("rejects models without editToolName", async () => {
@@ -561,7 +565,7 @@ describe("executeSemanticEditing", () => {
 		};
 		await assert.rejects(
 			async () => executeSemanticEditing(model, view, "Edit"),
-			/editToolName/,
+			validateUsageError(/editToolName/),
 		);
 	});
 

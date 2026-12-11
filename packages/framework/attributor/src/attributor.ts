@@ -12,7 +12,7 @@ import {
 	type ISequencedDocumentMessage,
 } from "@fluidframework/driver-definitions/internal";
 import type { AttributionInfo } from "@fluidframework/runtime-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * Provides lookup between attribution keys and their associated attribution information.
@@ -60,7 +60,10 @@ export class Attributor implements IAttributor {
 	public getAttributionInfo(key: number): AttributionInfo {
 		const result = this.tryGetAttributionInfo(key);
 		if (!result) {
-			throw new UsageError(`Requested attribution information for unstored key: ${key}.`);
+			throw usageError(
+				"Requested attribution information for unstored key: {…}.",
+				() => `Requested attribution information for unstored key: ${key}.`,
+			);
 		}
 		return result;
 	}

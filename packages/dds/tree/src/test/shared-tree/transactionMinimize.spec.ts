@@ -8,6 +8,7 @@ import { strict as assert, fail } from "node:assert";
 import type { JsonString } from "@fluidframework/core-interfaces/internal";
 import { JsonStringify } from "@fluidframework/core-interfaces/internal";
 import { unreachableCase } from "@fluidframework/core-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { SchemaFactory, TreeViewConfiguration } from "@fluidframework/tree";
 import type {
 	ImplicitFieldSchema,
@@ -1862,44 +1863,54 @@ describe("transaction minimize post-processor", () => {
 		// them correctly.
 		describe("existing content re-inserted raises exception", () => {
 			it("nesting original box under new parent in array", () => {
-				assert.throws(() => {
-					const { view, stringifiedChange } = runScenario({
-						schema: BoxArray,
-						initialContent: [new Box({ value: "A⌚" })],
-						apply: (root) => {
-							const originalBox = root[0];
-							// detach the original box
-							root.removeAt(0);
-							const parent = new Box({ value: "B❤️", nested: originalBox }); // currently throws here
-							root.insertAtEnd(parent);
-						},
-						expectSurvivingMarker: true,
-					} as const satisfies BoxArrayScenario);
-					assert.equal(view.root.length, 1);
-					assert.equal(view.root[0].value, "B❤️");
-					assert.equal(view.root[0].nested?.value, "A⌚");
-					assert.doesNotMatch(stringifiedChange, transientMarkerRegex);
-				}, /A node with schema .+ was inserted into the tree more than once. This is not supported./);
+				assert.throws(
+					() => {
+						const { view, stringifiedChange } = runScenario({
+							schema: BoxArray,
+							initialContent: [new Box({ value: "A⌚" })],
+							apply: (root) => {
+								const originalBox = root[0];
+								// detach the original box
+								root.removeAt(0);
+								const parent = new Box({ value: "B❤️", nested: originalBox }); // currently throws here
+								root.insertAtEnd(parent);
+							},
+							expectSurvivingMarker: true,
+						} as const satisfies BoxArrayScenario);
+						assert.equal(view.root.length, 1);
+						assert.equal(view.root[0].value, "B❤️");
+						assert.equal(view.root[0].nested?.value, "A⌚");
+						assert.doesNotMatch(stringifiedChange, transientMarkerRegex);
+					},
+					validateUsageError(
+						/A node with schema .+ was inserted into the tree more than once. This is not supported./,
+					),
+				);
 			});
 
 			it("nesting original box under new root parent", () => {
-				assert.throws(() => {
-					const { view: viewResult, stringifiedChange } = runScenario({
-						schema: OptionalBox,
-						initialContent: new Box({ value: "A⌚" }),
-						apply: (_root, _tree, view_) => {
-							const originalBox = view_.root;
-							// detach the original box
-							view_.root = undefined;
-							const parent = new Box({ value: "B❤️", nested: originalBox }); // currently throws here
-							view_.root = parent;
-						},
-						expectSurvivingMarker: true,
-					} as const satisfies BoxScenario);
-					assert.equal(viewResult.root?.value, "B❤️");
-					assert.equal(viewResult.root?.nested?.value, "A⌚");
-					assert.doesNotMatch(stringifiedChange, transientMarkerRegex);
-				}, /A node with schema .+ was inserted into the tree more than once. This is not supported./);
+				assert.throws(
+					() => {
+						const { view: viewResult, stringifiedChange } = runScenario({
+							schema: OptionalBox,
+							initialContent: new Box({ value: "A⌚" }),
+							apply: (_root, _tree, view_) => {
+								const originalBox = view_.root;
+								// detach the original box
+								view_.root = undefined;
+								const parent = new Box({ value: "B❤️", nested: originalBox }); // currently throws here
+								view_.root = parent;
+							},
+							expectSurvivingMarker: true,
+						} as const satisfies BoxScenario);
+						assert.equal(viewResult.root?.value, "B❤️");
+						assert.equal(viewResult.root?.nested?.value, "A⌚");
+						assert.doesNotMatch(stringifiedChange, transientMarkerRegex);
+					},
+					validateUsageError(
+						/A node with schema .+ was inserted into the tree more than once. This is not supported./,
+					),
+				);
 			});
 		});
 	});
@@ -2129,7 +2140,7 @@ describe("transaction minimize post-processor", () => {
 				// before and after a schema change, which is not allowed by
 				// the current minimization implementation.
 				runScenario(schemaUpgradeScenarios.edit_before_and_after_schema_change),
-			/At most one edit group can be minimized, but 2 were found/,
+			validateUsageError(/At most one edit group can be minimized, but 2 were found/),
 		);
 	});
 

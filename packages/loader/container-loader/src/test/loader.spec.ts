@@ -31,6 +31,7 @@ import {
 	createChildLogger,
 	toITelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { v4 as uuid } from "uuid";
 
 import { asLegacyAlpha, Container } from "../container.js";
@@ -103,7 +104,7 @@ describe("loader unit test", () => {
 		for (const includePendingLocalState of [true, false]) {
 			await assert.rejects(
 				detached.serializeAttached({ includePendingLocalState }),
-				/Container must be attached, open, and not disposed/,
+				validateUsageError(/Container must be attached, open, and not disposed/),
 			);
 		}
 		await assert.rejects(detached.attach({ url: "none" }));
@@ -112,7 +113,7 @@ describe("loader unit test", () => {
 		for (const includePendingLocalState of [true, false]) {
 			await assert.rejects(
 				detached.serializeAttached({ includePendingLocalState }),
-				/Container must be attached, open, and not disposed/,
+				validateUsageError(/Container must be attached, open, and not disposed/),
 			);
 		}
 	});

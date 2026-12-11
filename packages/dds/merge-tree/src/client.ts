@@ -27,7 +27,7 @@ import type { IFluidSerializer } from "@fluidframework/shared-object-base/intern
 import {
 	LoggingError,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import { MergeTreeTextHelper, type IMergeTreeTextHelper } from "./MergeTreeTextHelper.js";
@@ -156,8 +156,6 @@ export interface IClientEvents {
 	): void;
 }
 
-const UNBOUND_SEGMENT_ERROR = "The provided segment is not bound to this DDS.";
-
 /**
  * This class encapsulates a merge-tree, and provides a local client specific view over it and
  * the capability to modify it as the local client. Additionally it provides
@@ -208,7 +206,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		if (options?.attribution?.track) {
 			const policy = this._mergeTree?.attributionPolicy;
 			if (policy === undefined) {
-				throw new UsageError(
+				throw usageError(
 					"Attribution policy must be provided when attribution tracking is requested.",
 				);
 			}
@@ -290,7 +288,10 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 
 		for (const [key, value] of Object.entries(adjust)) {
 			if (value.min !== undefined && value.max !== undefined && value.min > value.max) {
-				throw new UsageError(`min is greater than max for ${key}`);
+				throw usageError(
+					"min is greater than max for {…}",
+					() => `min is greater than max for ${key}`,
+				);
 			}
 		}
 
@@ -368,7 +369,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 
 		if (pos === DetachedReferencePosition) {
-			throw new UsageError("Cannot insert at detached local reference.");
+			throw usageError("Cannot insert at detached local reference.");
 		}
 		return this.insertSegmentLocal(pos, segment);
 	}
@@ -500,7 +501,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		canSlideToEndpoint?: boolean,
 	): LocalReferencePosition {
 		if (!isSegmentLeaf(segment) && typeof segment !== "string") {
-			throw new UsageError(UNBOUND_SEGMENT_ERROR);
+			throw usageError("The provided segment is not bound to this DDS.");
 		}
 		return this._mergeTree.createLocalReferencePosition(
 			segment,
@@ -864,7 +865,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 		const { currentSeq, clientId } = this.getCollabWindow();
 		if (!isSegmentLeaf(segment)) {
-			throw new UsageError(UNBOUND_SEGMENT_ERROR);
+			throw usageError("The provided segment is not bound to this DDS.");
 		}
 		const perspective = new LocalReconnectingPerspective(currentSeq, clientId, localSeq);
 		return this._mergeTree.getPosition(segment, perspective);

@@ -3,16 +3,12 @@
  * Licensed under the MIT License.
  */
 
-import {
-	appendDebugMessage,
-	unreachableCase,
-	fail,
-} from "@fluidframework/core-utils/internal";
+import { unreachableCase, fail } from "@fluidframework/core-utils/internal";
 import type {
 	ITelemetryBaseProperties,
 	TelemetryBaseEventPropertyType,
 } from "@fluidframework/core-interfaces";
-import { tagSchemaArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { tagSchemaArtifacts, usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	type TreeFieldStoredSchema,
@@ -54,9 +50,10 @@ export interface SchemaValidationErrorDetails {
  * Throws a UsageError indicating a tree is out of schema.
  */
 export function throwOutOfSchema(details: SchemaValidationErrorDetails): never {
-	const message = `Tree does not conform to schema. ${getSchemaValidationErrorMessage(details.error)}`;
-	throw new UsageError(
-		appendDebugMessage(message, () => getSchemaValidationDebugMessage(details)),
+	throw usageError(
+		"Tree content does not conform to schema.",
+		() =>
+			`Tree does not conform to schema. ${getSchemaValidationErrorMessage(details.error)} ${getSchemaValidationDebugMessage(details)}`,
 		{
 			...tagSchemaArtifacts({
 				schemaValidationError: SchemaValidationError[details.error],

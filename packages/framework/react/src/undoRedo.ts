@@ -4,7 +4,7 @@
  */
 
 import { oob } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import {
 	CommitKind,
 	type RevertibleAlpha,
@@ -213,7 +213,7 @@ class UndoRedoManager implements UndoRedo {
 	 */
 	public constructor(branch: UntypedTreeViewAlpha) {
 		if (attachedBranches.has(branch)) {
-			throw new UsageError("An UndoRedoManager is already attached to this branch.");
+			throw usageError("An UndoRedoManager is already attached to this branch.");
 		}
 		attachedBranches.add(branch);
 		this.#branch = branch;

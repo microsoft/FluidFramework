@@ -9,7 +9,7 @@ import {
 	type IContainerPackageInfo,
 } from "@fluidframework/driver-definitions/internal";
 import type { ISharingLinkKind } from "@fluidframework/odsp-driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { buildOdspShareLinkReqParams, getContainerPackageName } from "./odspUtils.js";
 
@@ -158,26 +158,24 @@ export function createOdspCreateContainerRequestFromOptions(
 	} = options;
 	if (specialFolder !== undefined) {
 		if (parentFolderId !== undefined) {
-			throw new UsageError("parentFolderId cannot be combined with filePath or specialFolder");
+			throw usageError("parentFolderId cannot be combined with filePath or specialFolder");
 		}
 		if (specialFolder === "") {
-			throw new UsageError("specialFolder must not be empty");
+			throw usageError("specialFolder must not be empty");
 		}
 		return buildCreateNewRequest(options, "specialFolder", specialFolder, filePath);
 	}
 	if (parentFolderId === undefined) {
 		if (filePath === undefined) {
-			throw new UsageError(
-				"Either filePath, parentFolderId or specialFolder must be provided",
-			);
+			throw usageError("Either filePath, parentFolderId or specialFolder must be provided");
 		}
 		return buildCreateNewRequest(options, "path", filePath);
 	}
 	if (filePath !== undefined) {
-		throw new UsageError("parentFolderId cannot be combined with filePath or specialFolder");
+		throw usageError("parentFolderId cannot be combined with filePath or specialFolder");
 	}
 	if (parentFolderId === "") {
-		throw new UsageError("parentFolderId must not be empty");
+		throw usageError("parentFolderId must not be empty");
 	}
 	return buildCreateNewRequest(options, "parentFolderId", parentFolderId);
 }

@@ -519,7 +519,7 @@ describe("toStoredSchema", () => {
 
 			assert.throws(
 				() => toStoredSchema([A, B], StagedSchemaUpgradePolicy.restrictive),
-				/identifier "com.example.A"/,
+				validateUsageError(/identifier "com.example.A"/),
 			);
 		});
 		it("builtins are the same", () => {

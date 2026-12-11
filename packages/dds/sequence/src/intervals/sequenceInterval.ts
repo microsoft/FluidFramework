@@ -32,7 +32,7 @@ import {
 	UnassignedSequenceNumber,
 	UniversalSequenceNumber,
 } from "@fluidframework/merge-tree/internal";
-import { LoggingError, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { LoggingError, usageError } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
 import type { ISharedSegmentSequence } from "../sequence.js";
@@ -655,7 +655,7 @@ export function createPositionReferenceFromSegoff({
 		!refTypeIncludesFlag(refType, ReferenceType.Transient) &&
 		!rollback
 	) {
-		throw new UsageError("Non-transient references need segment");
+		throw usageError("Non-transient references need segment");
 	}
 
 	return createDetachedLocalReferencePosition(slidingPreference, refType);

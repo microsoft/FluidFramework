@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	CursorLocationType,
@@ -95,9 +95,10 @@ export function unhydratedFlexTreeFromCursor(
 				// This case is detected here to improve error quality.
 				// Also note that if using the view schema from above to suppress this error for unknownOptionalFields, that would not provide a way to handle unknown types in those fields:
 				// they would still error, but with that more confusing message about unknown types.
-				throw new UsageError(
-					// Using JSON.stringify to handle quoting and escaping since both key and identifier can technically contain quotes themselves.
-					`Field ${JSON.stringify(cursor.getFieldKey())} is not defined in the schema ${JSON.stringify(identifier)}.`,
+				throw usageError(
+					"Field {…} is not defined in the schema {…}.",
+					() =>
+						`Field ${JSON.stringify(cursor.getFieldKey())} is not defined in the schema ${JSON.stringify(identifier)}.`,
 				);
 			}
 			return [

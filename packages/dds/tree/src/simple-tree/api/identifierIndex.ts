@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	KeyFinderDependencyScope,
@@ -74,7 +74,7 @@ export function createIdentifierIndex<TSchema extends ImplicitFieldSchema>(
 		(schema) => identifierFields.get(schema.identifier),
 		(nodes: TreeIndexNodes<TreeNode>) => {
 			if (nodes.length > 1) {
-				throw new UsageError(
+				throw usageError(
 					"cannot retrieve node from index: there are multiple nodes with the same identifier",
 				);
 			}

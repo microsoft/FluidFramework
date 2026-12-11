@@ -8,7 +8,7 @@ import {
 	nonProductionConditionalsIncluded,
 	prefixPredicate,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 /**
  * The levels of rebase validation that can be {@link (RebaseValidation:interface).setLevel | set}.
@@ -89,7 +89,7 @@ let rebaseValidationLevel: RebaseValidationLevel = RebaseValidationLevel.Cheap;
  */
 function setLevel(level: RebaseValidationLevel): RebaseValidationLevel {
 	if (level !== RebaseValidationLevel.None && !nonProductionConditionalsIncluded()) {
-		throw new UsageError(
+		throw usageError(
 			"Rebase validation cannot be enabled because debug asserts have been optimized out",
 		);
 	}

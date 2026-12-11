@@ -10,7 +10,7 @@ import type {
 	Listenable,
 } from "@fluidframework/core-interfaces/internal";
 import { assert } from "@fluidframework/core-utils/internal";
-import { tagSchemaArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { tagSchemaArtifacts, usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	anchorSlot,
@@ -151,13 +151,16 @@ function throwIfSchemaIsIncompatible(compatibility: SchemaCompatibilityStatusBet
 		return;
 	}
 
-	const resolution = compatibility.canInitialize
-		? "The document is uninitialized; call TreeView.initialize() before reading or writing TreeView.root."
-		: compatibility.upgrade.isCompatible
-			? "The stored schema can be upgraded; call TreeView.upgradeSchema() before reading or writing TreeView.root."
-			: "The schemas cannot be upgraded automatically. Use a compatible view schema or explicitly migrate the document schema and data.";
-	throw new UsageError(
-		`TreeView.root is unavailable because the view schema is incompatible with the stored schema. ${resolution}`,
+	throw usageError(
+		"TreeView.root is unavailable because the view schema is incompatible with the stored schema.",
+		() => {
+			const resolution = compatibility.canInitialize
+				? "The document is uninitialized; call TreeView.initialize() before reading or writing TreeView.root."
+				: compatibility.upgrade.isCompatible
+					? "The stored schema can be upgraded; call TreeView.upgradeSchema() before reading or writing TreeView.root."
+					: "The schemas cannot be upgraded automatically. Use a compatible view schema or explicitly migrate the document schema and data.";
+			return `TreeView.root is unavailable because the view schema is incompatible with the stored schema. ${resolution}`;
+		},
 		tagSchemaArtifacts({
 			schemaViewIncompatibilityDetails: JSON.stringify(compatibility.view.incompatibilities),
 			schemaUpgradeIncompatibilityDetails: compatibility.upgrade.isCompatible
@@ -263,7 +266,7 @@ export class SchematizingSimpleTreeView<
 	) {
 		this.breaker = checkout.breaker;
 		if (checkout.forest.anchors.slots.has(ViewSlot)) {
-			throw new UsageError("Cannot create a second tree view from the same checkout");
+			throw usageError("Cannot create a second tree view from the same checkout");
 		}
 		this.#rootFieldSchema = normalizeFieldSchema(config.schema);
 
@@ -282,13 +285,13 @@ export class SchematizingSimpleTreeView<
 				toInitialSchema(configAlpha.schema, this.#stagedUpgradePolicy),
 			);
 			if (actualHash !== expectedHash) {
-				const versionSuggestion =
-					identity.schemaVersion !== undefined && identity.schemaVersion.size > 0
-						? " For an intentional schema change, consider increasing the relevant application-defined schema version."
-						: "";
-				throw new UsageError(
-					`Expected schema hash does not match the configured schema. Expected ${JSON.stringify(expectedHash)}, got ${JSON.stringify(actualHash)}.${versionSuggestion}`,
-				);
+				throw usageError("Expected schema hash does not match the configured schema.", () => {
+					const versionSuggestion =
+						identity.schemaVersion !== undefined && identity.schemaVersion.size > 0
+							? " For an intentional schema change, consider increasing the relevant application-defined schema version."
+							: "";
+					return `Expected schema hash does not match the configured schema. Expected ${JSON.stringify(expectedHash)}, got ${JSON.stringify(actualHash)}.${versionSuggestion}`;
+				});
 			}
 		}
 		checkout.forest.anchors.slots.set(ViewSlot, this);
@@ -342,7 +345,7 @@ export class SchematizingSimpleTreeView<
 
 		const compatibility = this.compatibility;
 		if (!compatibility.canInitialize) {
-			throw new UsageError("Tree cannot be initialized more than once.");
+			throw usageError("Tree cannot be initialized more than once.");
 		}
 
 		const schema = toInitialSchema(
@@ -384,7 +387,7 @@ export class SchematizingSimpleTreeView<
 		// Reading initial content can run application getters. Recheck before entering the
 		// breaking edit scope in case the checkout observed an initialization during preparation.
 		if (!canInitialize(this.checkout)) {
-			throw new UsageError("Tree cannot be initialized more than once.");
+			throw usageError("Tree cannot be initialized more than once.");
 		}
 
 		this.runSchemaEdit(() => {
@@ -426,8 +429,9 @@ export class SchematizingSimpleTreeView<
 			newSchema,
 		);
 		if (!isSchemaUpgradeAllowed(this.#viewSchema, storedSchema, newSchema)) {
-			throw new UsageError(
+			throw usageError(
 				"Existing stored schema cannot be upgraded to the requested schema (see TreeView.compatibility.canUpgrade).",
+				undefined,
 				tagSchemaArtifacts({
 					schemaUpgradeIncompatibilityDetails: JSON.stringify(
 						this.compatibility.upgrade.isCompatible
@@ -527,7 +531,7 @@ export class SchematizingSimpleTreeView<
 			// broken state and throw synchronously, propagating out of the outer runTransaction
 			// to its caller.
 			this.breaker.break(
-				new UsageError(
+				usageError(
 					"An asynchronous transaction cannot be started while another transaction is already in progress.",
 				),
 			);
@@ -542,7 +546,7 @@ export class SchematizingSimpleTreeView<
 	}
 
 	private failDisposed(): never {
-		throw new UsageError("Accessed a disposed TreeView.");
+		throw usageError("Accessed a disposed TreeView.");
 	}
 
 	/**
@@ -760,7 +764,7 @@ export class SchematizingSimpleTreeView<
 	@throwIfBroken
 	public rewindTo(revision: string): void {
 		if (!(this.checkout instanceof TreeCheckout)) {
-			throw new UsageError(
+			throw usageError(
 				"Rewinding is not supported on a branch created by `tree.forkBranch()` or `branch.fork()`, or on its views. Consider `revertTo` instead.",
 			);
 		}

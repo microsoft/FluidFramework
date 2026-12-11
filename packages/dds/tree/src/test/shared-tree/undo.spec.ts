@@ -6,6 +6,7 @@
 import { strict as assert, fail } from "node:assert";
 
 import {
+	validateUsageError,
 	MockContainerRuntimeFactory,
 	MockFluidDataStoreRuntime,
 	MockStorage,
@@ -670,7 +671,9 @@ describe("Undo and redo", () => {
 
 		assert.throws(
 			() => undoOriginalPropertyOne?.clone(viewB),
-			/Cannot clone revertible for a commit that is not present on the given branch./,
+			validateUsageError(
+				/Cannot clone revertible for a commit that is not present on the given branch./,
+			),
 		);
 	});
 
@@ -693,7 +696,7 @@ describe("Undo and redo", () => {
 
 		assert.throws(
 			() => clonedUndoOriginalPropertyOne?.revert(),
-			"Error: Unable to revert a revertible that has been disposed.",
+			validateUsageError("Unable to revert a revertible that has been disposed."),
 		);
 	});
 

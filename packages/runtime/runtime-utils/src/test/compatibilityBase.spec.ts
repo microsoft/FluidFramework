@@ -6,7 +6,10 @@
 import { strict as assert } from "node:assert";
 
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
-import { isFluidError } from "@fluidframework/telemetry-utils/internal";
+import {
+	getUsageErrorDebugDetail,
+	UsageError,
+} from "@fluidframework/telemetry-utils/internal";
 import { compare } from "semver-ts";
 
 import {
@@ -393,10 +396,9 @@ describe("compatibilityBase", () => {
 							testConfigValidationMap,
 						);
 					},
-					(error: Error) => {
-						assert(isFluidError(error));
-						return error.message === test.expectedErrorMessage;
-					},
+					(error: Error) =>
+						error instanceof UsageError &&
+						getUsageErrorDebugDetail(error) === test.expectedErrorMessage,
 				);
 			});
 		}
@@ -411,9 +413,11 @@ describe("compatibilityBase", () => {
 			assert.throws(
 				() => validateMinimumVersionForCollab(version),
 				(error: Error) => {
-					assert(isFluidError(error));
-					return error.message.startsWith(
-						`Version ${version} is not a valid OldestSupportedClientVersion`,
+					assert(error instanceof UsageError);
+					return (
+						getUsageErrorDebugDetail(error)?.startsWith(
+							`Version ${version} is not a valid OldestSupportedClientVersion`,
+						) === true
 					);
 				},
 			);
@@ -425,9 +429,11 @@ describe("compatibilityBase", () => {
 				assert.throws(
 					() => validateMinimumVersionForCollab(version),
 					(error: Error) => {
-						assert(isFluidError(error));
-						return error.message.startsWith(
-							`Version ${version} is not a valid OldestSupportedClientVersion`,
+						assert(error instanceof UsageError);
+						return (
+							getUsageErrorDebugDetail(error)?.startsWith(
+								`Version ${version} is not a valid OldestSupportedClientVersion`,
+							) === true
 						);
 					},
 				);

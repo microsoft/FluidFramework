@@ -4,7 +4,7 @@
  */
 
 import { assert, fail } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	type AnchorNode,
@@ -278,7 +278,7 @@ export abstract class LazyField extends LazyEntity<FieldAnchor> implements FlexT
 			}
 		}
 
-		throw new UsageError("Editing only allowed on fields with TreeStatus.InDocument status");
+		throw usageError("Editing only allowed on fields with TreeStatus.InDocument status");
 	}
 
 	protected getEditor(): IDefaultEditBuilder<ITreeCursorSynchronous> {

@@ -6,7 +6,7 @@
 import type { IFluidHandle } from "@fluidframework/core-interfaces";
 import { oob } from "@fluidframework/core-utils/internal";
 import { toFluidHandleInternal } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { brand } from "../util/index.js";
 
@@ -49,7 +49,7 @@ export class HostTransportCodec extends TransportCodec {
 	/** Throws if this codec has been disposed. */
 	#checkActive(): void {
 		if (this.#disposed) {
-			throw new UsageError("The Host handle session is disposed.");
+			throw usageError("The Host handle session is disposed.");
 		}
 	}
 
@@ -78,7 +78,7 @@ export class HostTransportCodec extends TransportCodec {
 			.then((result) => {
 				if (!(result instanceof ArrayBuffer)) {
 					// If needed, a customizable Host policy could support Guest get() calls for Fluid-object handles.
-					throw new UsageError(
+					throw usageError(
 						"Cannot resolve this handle in the Guest: only blob handles resolving to an ArrayBuffer are supported. Handles to Fluid objects are not supported.",
 					);
 				}

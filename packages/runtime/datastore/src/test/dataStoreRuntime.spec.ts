@@ -29,6 +29,7 @@ import {
 import {
 	MockFluidDataStoreContext,
 	validateAssertionError,
+	validateUsageError,
 } from "@fluidframework/test-runtime-utils/internal";
 import sinon from "sinon";
 
@@ -155,12 +156,7 @@ describe("FluidDataStoreRuntime Tests", () => {
 		const dataStoreRuntime = createRuntime(dataStoreContext, sharedObjectRegistry);
 		const invalidId = "beforeSlash/afterSlash";
 		const codeBlock = (): IChannel => dataStoreRuntime.createChannel(invalidId, "SomeType");
-		assert.throws(
-			codeBlock,
-			(e: IErrorBase) =>
-				e.errorType === ContainerErrorTypes.usageError &&
-				e.message === `Id cannot contain slashes: ${invalidId}`,
-		);
+		assert.throws(codeBlock, validateUsageError(`Id cannot contain slashes: ${invalidId}`));
 	});
 
 	it("createChannel with default guid", async () => {
@@ -196,12 +192,7 @@ describe("FluidDataStoreRuntime Tests", () => {
 			clientDetails: {},
 		} as unknown as IChannel;
 		const codeBlock = (): void => dataStoreRuntime.addChannel(channel);
-		assert.throws(
-			codeBlock,
-			(e: IErrorBase) =>
-				e.errorType === ContainerErrorTypes.usageError &&
-				e.message === `Id cannot contain slashes: ${invalidId}`,
-		);
+		assert.throws(codeBlock, validateUsageError(`Id cannot contain slashes: ${invalidId}`));
 	});
 
 	it("getChannel - Channel Not Found case is distinguishable from other errors", async () => {

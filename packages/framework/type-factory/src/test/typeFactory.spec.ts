@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+
 import { typeFactory as tf, isTypeFactoryType } from "../treeAgentTypes.js";
 
 describe("type factories", () => {
@@ -144,13 +146,16 @@ describe("type factories", () => {
 		});
 
 		it("throws error for empty union", () => {
-			assert.throws(() => tf.union([]), /typeFactory\.union requires at least one option/);
+			assert.throws(
+				() => tf.union([]),
+				validateUsageError(/typeFactory\.union requires at least one option/),
+			);
 		});
 
 		it("throws error for empty tuple without rest", () => {
 			assert.throws(
 				() => tf.tuple([]),
-				/typeFactory\.tuple requires at least one item or a rest type/,
+				validateUsageError(/typeFactory\.tuple requires at least one item or a rest type/),
 			);
 		});
 
