@@ -45,6 +45,75 @@ describe("RestGitService Git object SHA validation", () => {
 
 	afterEach(() => sandbox.restore());
 
+	describe("ref name validation", () => {
+		for (const ref of [
+			"",
+			"heads/main",
+			"refs/",
+			"/refs/heads/main",
+			"refs/heads/./main",
+			"refs/heads/../main",
+			"refs/heads/..",
+			"refs/heads\\main",
+		]) {
+			it(`rejects create with invalid ref ${JSON.stringify(
+				ref,
+			)} before forwarding`, async () => {
+				const downstream = sandbox.stub(BasicRestWrapper.prototype, "post").resolves();
+
+				await assert.rejects(
+					service.createRef({ ref, sha: canonicalSha }),
+					(error: unknown) =>
+						error instanceof NetworkError &&
+						error.code === 400 &&
+						error.message === "Invalid Git ref.",
+				);
+
+				sinon.assert.notCalled(downstream);
+			});
+		}
+
+		for (const ref of [
+			"",
+			"/heads/main",
+			"heads/./main",
+			"heads/../main",
+			"heads/..",
+			"heads\\main",
+		]) {
+			for (const testCase of [
+				{
+					name: "update",
+					method: "patch",
+					write: async () => service.updateRef(ref, { sha: canonicalSha, force: true }),
+				},
+				{
+					name: "delete",
+					method: "delete",
+					write: async () => service.deleteRef(ref),
+				},
+			] as const) {
+				it(`rejects ${testCase.name} with invalid ref ${JSON.stringify(
+					ref,
+				)} before forwarding`, async () => {
+					const downstream = sandbox
+						.stub(BasicRestWrapper.prototype, testCase.method)
+						.resolves();
+
+					await assert.rejects(
+						testCase.write(),
+						(error: unknown) =>
+							error instanceof NetworkError &&
+							error.code === 400 &&
+							error.message === "Invalid Git ref.",
+					);
+
+					sinon.assert.notCalled(downstream);
+				});
+			}
+		}
+	});
+
 	describe("ref SHA validation", () => {
 		for (const testCase of [
 			{
