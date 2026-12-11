@@ -8,6 +8,7 @@ import {
 	convertFirstSummaryWholeSummaryTreeToSummaryTree,
 } from "@fluidframework/server-services-client";
 import type { IDocumentStorage } from "@fluidframework/server-services-core";
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import { Router } from "express";
 import { v4 as uuid } from "uuid";
 import winston from "winston";
@@ -24,6 +25,11 @@ export function create(storage: IDocumentStorage): Router {
 				response.status(200).json(document);
 			},
 			(error) => {
+				Lumberjack.error(
+					"Tinylicious document read failed",
+					{ tenantId, documentId },
+					error,
+				);
 				response.status(400).json(error);
 			},
 		);
@@ -66,6 +72,11 @@ export function create(storage: IDocumentStorage): Router {
 				response.status(201).json(id);
 			},
 			(error) => {
+				Lumberjack.error(
+					"Tinylicious document creation failed",
+					{ tenantId, documentId: id },
+					error,
+				);
 				response.status(400).json(error);
 			},
 		);

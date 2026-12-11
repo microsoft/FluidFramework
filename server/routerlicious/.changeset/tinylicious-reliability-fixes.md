@@ -14,3 +14,4 @@ The following issues have been fixed:
 - When storing data on disk, Tinylicious now waits for writes and deletes to finish and reports failures, instead of continuing before they complete.
 - Stopping Tinylicious now also closes its documents' orderers and its database, and waits a bounded amount of time for open connections to close.
 - Tinylicious now exits with an error code after an uncaught exception, instead of reporting a clean exit.
+- Failed requests now log the underlying error on the server without changing HTTP response status codes or bodies.

@@ -5,6 +5,7 @@
 
 import type { ISequencedDocumentMessage } from "@fluidframework/protocol-definitions";
 import type { MongoManager } from "@fluidframework/server-services-core";
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import { Router } from "express";
 import type { Provider } from "nconf";
 
@@ -71,6 +72,11 @@ export function create(config: Provider, mongoManager: MongoManager): Router {
 				response.status(200).json(deltas);
 			},
 			(error) => {
+				Lumberjack.error(
+					"Tinylicious delta request failed",
+					{ tenantId, documentId },
+					error,
+				);
 				response.status(500).json(error);
 			},
 		);
