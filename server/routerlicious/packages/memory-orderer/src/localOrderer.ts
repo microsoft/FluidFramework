@@ -48,10 +48,11 @@ import { LocalOrdererConnection } from "./localOrdererConnection";
 import { LocalOrdererSetup } from "./localOrdererSetup";
 import { IPubSub, ISubscriber, PubSub, WebSocketSubscriber } from "./pubsub";
 
+// Matches the default Deli state, which sequences the first op at 1, and the scribe lambda factory's default.
 const DefaultScribe: IScribe = {
 	lastClientSummaryHead: undefined,
 	logOffset: -1,
-	minimumSequenceNumber: -1,
+	minimumSequenceNumber: 0,
 	protocolState: {
 		members: [],
 		minimumSequenceNumber: 0,
@@ -59,7 +60,7 @@ const DefaultScribe: IScribe = {
 		sequenceNumber: 0,
 		values: [],
 	},
-	sequenceNumber: -1,
+	sequenceNumber: 0,
 	lastSummarySequenceNumber: 0,
 	validParentSummaries: undefined,
 	isCorrupt: false,
