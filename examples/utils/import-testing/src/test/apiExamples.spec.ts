@@ -31,7 +31,7 @@ describe("examples", () => {
 	it("reserves the root before asynchronous creation completes", async () => {
 		const SharedTree = configuredSharedTree({});
 		const service = startEphemeralService();
-		const client = service.newClient({ oldestSupportedClient: "3.12.0" });
+		const client = service.newClient({ oldestSupportedClient: "3.17.0" });
 		const kind = defineDataStore<ITree, ITree>({
 			type: "single-root",
 			registry: dataStoreRegistryFromIterable([SharedTree]),
@@ -51,7 +51,7 @@ describe("examples", () => {
 		it(`rejects initialization returning a ${scenario}`, async () => {
 			const SharedTree = configuredSharedTree({});
 			const service = startEphemeralService();
-			const client = service.newClient({ oldestSupportedClient: "3.12.0" });
+			const client = service.newClient({ oldestSupportedClient: "3.17.0" });
 			const kind = defineDataStore<unknown, unknown>({
 				type: scenario,
 				registry: dataStoreRegistryFromIterable([SharedTree]),
@@ -81,7 +81,7 @@ describe("examples", () => {
 	it("uses unified alpha kinds at container and nested scopes", async () => {
 		const SharedTree = configuredSharedTree({});
 		const service = startEphemeralService();
-		const client = service.newClient({ oldestSupportedClient: "3.12.0" });
+		const client = service.newClient({ oldestSupportedClient: "3.17.0" });
 		const config = new TreeViewConfiguration({
 			schema: [SchemaFactory.number, SchemaFactory.handle],
 		});

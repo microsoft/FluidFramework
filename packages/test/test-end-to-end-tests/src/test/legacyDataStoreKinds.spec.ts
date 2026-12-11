@@ -328,7 +328,7 @@ describeCompat("Legacy data-store kind bridge", "NoCompat", (getTestObjectProvid
 		legacy.set("reserved", reserved.handle);
 		await provider.ensureSynchronized();
 
-		const runtimeFactory = await alphaFactory(async () => modernKind, undefined, "3.12.0");
+		const runtimeFactory = await alphaFactory(async () => modernKind, undefined, "3.17.0");
 		const modern = await provider.loadContainer(runtimeFactory);
 		await provider.ensureSynchronized();
 		const root = (await modern.getEntryPoint()) as ISharedMap;
@@ -341,7 +341,7 @@ describeCompat("Legacy data-store kind bridge", "NoCompat", (getTestObjectProvid
 		const loader = provider.createLoader([
 			[
 				provider.defaultCodeDetails,
-				await alphaFactory(async () => modernKind, undefined, "3.12.0", true),
+				await alphaFactory(async () => modernKind, undefined, "3.17.0", true),
 			],
 		]);
 		const { summarizer } = await createSummarizerCore(modern, loader);
@@ -457,7 +457,7 @@ describeCompat("Legacy data-store kind bridge", "NoCompat", (getTestObjectProvid
 		const rootPath = toFluidHandleInternal(oldRoot.handle).absolutePath;
 		await provider.ensureSynchronized();
 		oldContainer.close();
-		const runtimeFactory = await alphaFactory(async () => modernKind, undefined, "3.12.0");
+		const runtimeFactory = await alphaFactory(async () => modernKind, undefined, "3.17.0");
 		const container = await provider.loadContainer(runtimeFactory);
 		const root = (await container.getEntryPoint()) as ISharedMap;
 		assert.equal(toFluidHandleInternal(root.handle).absolutePath, rootPath);
@@ -471,7 +471,7 @@ describeCompat("Legacy data-store kind bridge", "NoCompat", (getTestObjectProvid
 		const loader = provider.createLoader([
 			[
 				provider.defaultCodeDetails,
-				await alphaFactory(async () => modernKind, undefined, "3.12.0", true),
+				await alphaFactory(async () => modernKind, undefined, "3.17.0", true),
 			],
 		]);
 		const { summarizer } = await createSummarizerCore(container, loader);
@@ -675,7 +675,7 @@ describeCompat("Legacy data-store kind bridge", "NoCompat", (getTestObjectProvid
 		const runtimeFactory = await alphaFactory(
 			async (type) => (type === nested.type ? nested : parentKind),
 			nested,
-			"3.12.0",
+			"3.17.0",
 		);
 		const container = await provider.createContainer(runtimeFactory);
 		const root = (await container.getEntryPoint()) as ISharedMap;

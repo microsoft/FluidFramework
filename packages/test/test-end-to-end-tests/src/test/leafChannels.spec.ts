@@ -53,7 +53,7 @@ describeCompat("Native leaf channels", "NoCompat", (getTestObjectProvider, apis)
 		new ContainerRuntimeFactoryWithDefaultDataStore({
 			defaultFactory: factory,
 			registryEntries: [[factory.type, factory]],
-			oldestSupportedClient: "3.12.0",
+			oldestSupportedClient: "3.17.0",
 			runtimeOptions: {
 				summaryOptions: {
 					summaryConfigOverrides: {
@@ -280,7 +280,7 @@ describeCompat("Native leaf channels", "NoCompat", (getTestObjectProvider, apis)
 		const treeRuntimeFactory = new ContainerRuntimeFactoryWithDefaultDataStore({
 			defaultFactory: storeFactory,
 			registryEntries: [[storeFactory.type, storeFactory]],
-			oldestSupportedClient: "3.12.0",
+			oldestSupportedClient: "3.17.0",
 			runtimeOptions: {
 				enableRuntimeIdCompressor: "on",
 				summaryOptions: { summaryConfigOverrides: { state: "disabled" } },

@@ -98,7 +98,7 @@ describeCompat("Native incremental summaries", "NoCompat", (getProvider, apis) =
 				new ContainerRuntimeFactoryWithDefaultDataStore({
 					defaultFactory: factory,
 					registryEntries: [[factory.type, factory]],
-					oldestSupportedClient: "3.12.0",
+					oldestSupportedClient: "3.17.0",
 					runtimeOptions: {
 						enableRuntimeIdCompressor: "on",
 						summaryOptions: {

@@ -28,7 +28,7 @@ describe("treeDataStore", () => {
 
 	it("uses a shared object directly as the container root and as an additional item", async () => {
 		const service = startEphemeralService();
-		const client = service.newClient({ oldestSupportedClient: "3.12.0" });
+		const client = service.newClient({ oldestSupportedClient: "3.17.0" });
 		const config = new TreeViewConfiguration({
 			schema: [SchemaFactoryAlpha.number, SchemaFactory.handle],
 		});
@@ -53,7 +53,7 @@ describe("treeDataStore", () => {
 
 	it("uses composite kinds as roots and additional contents", async () => {
 		const service = startEphemeralService();
-		const client = service.newClient({ oldestSupportedClient: "3.12.0" });
+		const client = service.newClient({ oldestSupportedClient: "3.17.0" });
 		const childKind = defineDataStore<ITree, ITree>({
 			type: "child",
 			registry: dataStoreRegistryFromIterable([SharedTreeAlpha]),
@@ -98,7 +98,7 @@ describe("treeDataStore", () => {
 
 	it("tracks root identity independently of an undefined application value", async () => {
 		const service = startEphemeralService();
-		const client = service.newClient({ oldestSupportedClient: "3.12.0" });
+		const client = service.newClient({ oldestSupportedClient: "3.17.0" });
 		const child = defineDataStore<undefined, ITree>({
 			type: "undefined-view",
 			registry: dataStoreRegistryFromIterable([SharedTreeAlpha]),

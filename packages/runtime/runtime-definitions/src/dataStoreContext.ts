@@ -894,7 +894,7 @@ export interface FluidDataStoreContextInternal
 	readonly isSharedObjectChannel?: boolean;
 	/**
 	 * Creates a collection whose children share this data store's garbage-collection lifetime.
-	 * Composite children require an oldest supported client version of at least 3.12.0.
+	 * Composite children require an oldest supported client version of at least 3.17.0.
 	 */
 	createChannelCollection?(
 		provideEntryPoint: (collection: IFluidDataStoreChannelCollection) => Promise<FluidObject>,

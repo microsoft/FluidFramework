@@ -179,7 +179,7 @@ async function initializeFluid(): Promise<{
 	const devtoolsLogger = createDevtoolsLogger();
 	const client = getExampleServiceClient({
 		...defaultServiceOptions,
-		oldestSupportedClient: "3.12.0",
+		oldestSupportedClient: "3.17.0",
 		logger: devtoolsLogger,
 	});
 	const connectUser: ConnectUser = async (documentId) => {

@@ -162,7 +162,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		new ContainerRuntimeFactoryWithDefaultDataStore({
 			defaultFactory: factory,
 			registryEntries: [[factory.type, factory]],
-			oldestSupportedClient: "3.12.0",
+			oldestSupportedClient: "3.17.0",
 			runtimeOptions: {
 				summaryOptions: {
 					summaryConfigOverrides: {
@@ -260,7 +260,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const initializingRuntimeFactory = new ContainerRuntimeFactoryWithDefaultDataStore({
 			defaultFactory: initializingFactory,
 			registryEntries: [[initializingFactory.type, initializingFactory]],
-			oldestSupportedClient: "3.12.0",
+			oldestSupportedClient: "3.17.0",
 			runtimeOptions: { summaryOptions: { summaryConfigOverrides: { state: "disabled" } } },
 		});
 		const container = await provider.createDetachedContainer(initializingRuntimeFactory);
@@ -471,14 +471,14 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const incompatibleFactory = new ContainerRuntimeFactoryWithDefaultDataStore({
 			defaultFactory: factory,
 			registryEntries: [[factory.type, factory]],
-			oldestSupportedClient: "3.11.0",
+			oldestSupportedClient: "3.16.0",
 			runtimeOptions: { summaryOptions: { summaryConfigOverrides: { state: "disabled" } } },
 		});
 		const container = await provider.createContainer(incompatibleFactory);
 		const parent = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 		await assert.rejects(
 			parent.createDataStore(factory, "rejected"),
-			/Nested data stores require oldestSupportedClient >= 3.12.0/,
+			/Nested data stores require oldestSupportedClient >= 3.17.0/,
 		);
 		const leaf = await parent.createDataStore(leafFactory, "accepted");
 		await assert.rejects(leaf.trySetAlias("unsupported"), /Nested channel aliases require/);
@@ -572,7 +572,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const outerFactory = new ContainerRuntimeFactoryWithDefaultDataStore({
 			defaultFactory: rootFactory,
 			registryEntries: [[rootFactory.type, rootFactory]],
-			oldestSupportedClient: "3.12.0",
+			oldestSupportedClient: "3.17.0",
 			runtimeOptions: { summaryOptions: { summaryConfigOverrides: { state: "disabled" } } },
 		});
 		const container = await provider.createContainer(outerFactory);
@@ -787,7 +787,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 							[factory.type, factory],
 							[leafFactory.type, leafFactory],
 						],
-						oldestSupportedClient: "3.12.0",
+						oldestSupportedClient: "3.17.0",
 						runtimeOptions: {
 							gcOptions: { enableGCSweep: true, inactiveTimeoutMs: 0, sweepGracePeriodMs },
 							summaryOptions: {

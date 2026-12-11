@@ -20,7 +20,7 @@ describe("NativeChannelCollection metadata", () => {
 			const context = createLocalDataStoreContext({
 				parentContext: {
 					...createParentContext(),
-					oldestSupportedClient: "3.12.0",
+					oldestSupportedClient: "3.17.0",
 				},
 			});
 			const snapshot: ISnapshotTree = { blobs: { ".aliases": "aliases" }, trees: {} };

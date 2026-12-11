@@ -158,11 +158,11 @@ export class LeafChannelRuntime
 			(context as FluidDataStoreContextInternal).isSharedObjectChannel !== true &&
 			!getConfigForMinVersionForCollab(context.oldestSupportedClient, {
 				"2.0.0": false,
-				"3.12.0": true,
+				"3.17.0": true,
 			})
 		) {
 			throw new UsageError(
-				"Direct shared-object hosting requires oldestSupportedClient >= 3.12.0",
+				"Direct shared-object hosting requires oldestSupportedClient >= 3.17.0",
 			);
 		}
 		const runtime = new LeafChannelRuntime(context, existing);

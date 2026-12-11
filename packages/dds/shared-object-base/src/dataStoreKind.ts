@@ -138,7 +138,7 @@ export interface DataStoreOptions<in out TRoot, out TOutput> {
 /**
  * Defines a data store whose root and additional contents can be leaf or composite kinds.
  * @remarks
- * Nested data stores require an oldest supported client version of at least 3.12.0.
+ * Nested data stores require an oldest supported client version of at least 3.17.0.
  * Older targets support shared-object children using the existing DDS representation.
  * Loading an existing DDS-based data store preserves its DDS children and operation format.
  * The framework-version target does not check application readiness; applications must coordinate use of new capabilities.
@@ -264,7 +264,7 @@ async function createLegacyLayoutDataStore<T, TRoot>(
 		const factory = kind.channelFactory;
 		if (factory === undefined) {
 			throw new UsageError(
-				"Nested data stores require a native collection and oldestSupportedClient >= 3.12.0",
+				"Nested data stores require a native collection and oldestSupportedClient >= 3.17.0",
 			);
 		}
 		factories.set(kind.type, factory);

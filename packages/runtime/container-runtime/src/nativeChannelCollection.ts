@@ -135,10 +135,10 @@ export class NativeChannelCollection
 		);
 		if (
 			(hasCompositeChildren || context.baseSnapshot?.blobs[aliasesBlob] !== undefined) &&
-			!gte(context.oldestSupportedClient, "3.12.0")
+			!gte(context.oldestSupportedClient, "3.17.0")
 		) {
 			throw new UsageError(
-				"This collection contains features requiring oldestSupportedClient >= 3.12.0",
+				"This collection contains features requiring oldestSupportedClient >= 3.17.0",
 			);
 		}
 		const aliases = new Map<string, string>();
@@ -180,9 +180,9 @@ export class NativeChannelCollection
 		const nativeFactory: IFluidDataStoreFactoryInternal = factory;
 		if (
 			nativeFactory.isLeafChannel !== true &&
-			!gte(this.context.oldestSupportedClient, "3.12.0")
+			!gte(this.context.oldestSupportedClient, "3.17.0")
 		) {
-			throw new UsageError("Nested data stores require oldestSupportedClient >= 3.12.0");
+			throw new UsageError("Nested data stores require oldestSupportedClient >= 3.17.0");
 		}
 		const childId = id ?? this.createDataStoreId("_");
 		// Handles use the ID verbatim as a URL path segment.
@@ -222,9 +222,9 @@ export class NativeChannelCollection
 				if (this.contexts.has(aliasesBlob)) {
 					throw new UsageError("Cannot add alias metadata over an existing .aliases child");
 				}
-				if (!gte(this.context.oldestSupportedClient, "3.12.0")) {
+				if (!gte(this.context.oldestSupportedClient, "3.17.0")) {
 					throw new UsageError(
-						"Nested channel aliases require oldestSupportedClient >= 3.12.0",
+						"Nested channel aliases require oldestSupportedClient >= 3.17.0",
 					);
 				}
 				return store.trySetAlias(alias);
