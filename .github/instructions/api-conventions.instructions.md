@@ -1,8 +1,12 @@
-# Fluid Framework API Conventions — Review Criteria
+---
+applyTo: "**/*.ts,**/*.tsx,**/*.mts,**/*.cts,**/*.api.md"
+---
 
-> Source: [Coding Guidelines](../../../docs/content/Guidelines/Coding-Guidelines.md)
+# Fluid Framework API Conventions
+
+> Source: [Coding Guidelines](../../docs/content/Guidelines/Coding-Guidelines.md)
 >
-> This is a distilled, review-focused version of the source document. If this file feels outdated, re-check the source.
+> This is a distilled version of the source document, used when writing and reviewing public APIs. If this file feels outdated, re-check the source.
 
 ## Design Philosophy
 
