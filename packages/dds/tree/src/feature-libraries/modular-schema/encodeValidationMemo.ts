@@ -3,6 +3,8 @@
  * Licensed under the MIT License.
  */
 
+import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
+
 import type { ChangeEncodingContext } from "../../core/index.js";
 
 import type { ModularChangeset } from "./modularChangeTypes.js";
@@ -90,7 +92,7 @@ function matches(
 
 function isPlainObject(value: object): boolean {
 	const prototype: unknown = Object.getPrototypeOf(value);
-	return prototype === Object.prototype || prototype === null;
+	return (prototype === Object.prototype || prototype === null) && !isFluidHandle(value);
 }
 
 /**

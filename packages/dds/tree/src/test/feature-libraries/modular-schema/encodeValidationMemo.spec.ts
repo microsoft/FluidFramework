@@ -5,6 +5,9 @@
 
 import { strict as assert } from "node:assert";
 
+import { fluidHandleSymbol, type IFluidHandle } from "@fluidframework/core-interfaces";
+import { MockHandle } from "@fluidframework/test-runtime-utils/internal";
+
 import type { ChangeEncodingContext } from "../../../core/index.js";
 import type { ModularChangeset } from "../../../feature-libraries/index.js";
 // eslint-disable-next-line import-x/no-internal-modules -- Testing an internal helper directly.
@@ -86,6 +89,25 @@ describe("EncodeValidationMemo", () => {
 			...differentContexts.map((other): ValidateCall => [change, makeEncoded(), other]),
 		]);
 		assert.equal(validations, 2 + differentEncodings.length + differentContexts.length);
+	});
+
+	it("compares plain-object Fluid handles by identity", () => {
+		const target = new MockHandle(0);
+		const get = (): Promise<number> => target.get();
+		const makeHandle = () => ({
+			get IFluidHandle(): IFluidHandle<number> {
+				return this;
+			},
+			[fluidHandleSymbol]: target[fluidHandleSymbol],
+			isAttached: target.isAttached,
+			get,
+		});
+		const change = empty();
+		const memo = new EncodeValidationMemo();
+		const handle = makeHandle();
+		assert.equal(countValidations(memo, [[change, [handle], context]]), 1);
+		assert.equal(countValidations(memo, [[change, [handle], context]]), 0);
+		assert.equal(countValidations(memo, [[change, [makeHandle()], context]]), 1);
 	});
 
 	it("is not affected by mutations of a validated encoding", () => {
