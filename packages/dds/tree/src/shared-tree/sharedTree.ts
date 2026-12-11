@@ -100,11 +100,7 @@ import {
 
 import type { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
 import { buildConfiguredForest, type ForestType } from "./forestType.js";
-import type {
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by TSDoc links.
-	ForestTypeOptimized,
-} from "./forestTypeOptimized.js";
-import { ForestTypeReference } from "./forestTypeReference.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import {
 	getCodecTreeForChangeFormat,
 	SharedTreeChangeFormatVersion,
@@ -721,7 +717,7 @@ export interface SharedTreeOptions
 	 *
 	 * @remarks
 	 * This validation is more expensive than {@link SharedTreeOptions.validateRebasedCommitsBeforeResubmission} because it is likely to be performed more often.
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
 	 */
 	readonly validateCommitsOnFirstSubmission?: boolean;
 
@@ -735,7 +731,7 @@ export interface SharedTreeOptions
 	 * @defaultValue `false`
 	 *
 	 * @remarks
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
 	 */
 	readonly validateRebasedCommitsBeforeResubmission?: boolean;
 }
@@ -751,6 +747,7 @@ export interface SharedTreeOptionsInternal
 export interface ForestOptions {
 	/**
 	 * The {@link ForestType} indicating which forest type should be created for the SharedTree.
+	 * @defaultValue {@link ForestTypeOptimized}
 	 */
 	readonly forest?: ForestType;
 }
@@ -770,7 +767,7 @@ export interface SharedTreeFormatOptions {
 export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	jsonValidator: FormatValidatorNoOp,
 	minVersionForCollab: FluidClientVersion.v2_0,
-	forest: ForestTypeReference,
+	forest: ForestTypeOptimized,
 	treeEncodeType: TreeCompressionStrategy.Compressed,
 	shouldEncodeIncrementally: defaultIncrementalEncodingPolicy,
 	enableSharedBranches: false,
