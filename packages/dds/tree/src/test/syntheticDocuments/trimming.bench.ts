@@ -5,7 +5,12 @@
 
 import { strict as assert } from "node:assert";
 
-import { benchmarkIt, ValueType } from "@fluid-tools/benchmark";
+import {
+	BenchmarkMode,
+	benchmarkIt,
+	currentBenchmarkMode,
+	ValueType,
+} from "@fluid-tools/benchmark";
 
 import { configureBenchmarkHooks } from "../utils.js";
 
@@ -16,50 +21,58 @@ import {
 	type HistorySnapshot,
 } from "./fixture.js";
 
-const editCount = 5000;
+const performanceMode = currentBenchmarkMode === BenchmarkMode.Performance;
+const editCount = performanceMode ? 5000 : 50;
+const retainedCommitLimit = performanceMode ? 50 : 10;
 const seed = 42;
 
-// Current measurements are the midpoints of the size ranges.
-// Review workload/format changes before updating them.
+// Exact serialized-summary and EditManager blob sizes apply only to the 5,000-edit performance workload.
 const cases = [
 	{
 		name: "no optional history",
 		retainHistory: false,
 		commits: 2,
-		wholeSummaryBytes: 709406,
+		wholeSummaryBytes: 805322,
 		retainedCostBytes: 1081,
+		runInCorrectnessMode: true,
 	},
 	{
-		name: "50 retained commits",
-		retainHistory: 50,
-		commits: 50,
-		wholeSummaryBytes: 772397,
+		name: `${retainedCommitLimit} retained commits`,
+		retainHistory: retainedCommitLimit,
+		commits: retainedCommitLimit,
+		wholeSummaryBytes: 876721,
 		retainedCostBytes: 64072,
+		runInCorrectnessMode: true,
 	},
 	{
 		name: "500 retained commits",
 		retainHistory: 500,
 		commits: 500,
-		wholeSummaryBytes: 1381522,
+		wholeSummaryBytes: 1567206,
 		retainedCostBytes: 673197,
+		runInCorrectnessMode: false,
 	},
 	{
 		name: "full history",
 		retainHistory: true,
 		commits: editCount + 5,
-		wholeSummaryBytes: 7504859,
-		retainedCostBytes: 6796534,
+		wholeSummaryBytes: 8509987,
+		retainedCostBytes: 6797836,
+		runInCorrectnessMode: true,
 	},
 ] as const;
+const filteredCases = cases.filter(
+	// The retention-disabled baseline is checked in setup, not included in the geometric mean.
+	(scenario) =>
+		scenario.retainHistory !== false && (performanceMode || scenario.runInCorrectnessMode),
+);
 
-/** Keeps the existing 20% allowance on either side of each recorded measurement. */
-function assertSize(actual: number, center: number, label: string): void {
-	const allowance = Math.ceil(center * 0.2);
-	const minimum = center - allowance;
-	const maximum = center + allowance;
-	assert(
-		actual >= minimum && actual <= maximum,
-		`${label}: ${actual} bytes, expected ${minimum}-${maximum} (center ${center})`,
+/** Reports exact size changes and the replacement baseline for intentional changes. */
+function assertSize(actual: number, expected: number, label: string): void {
+	assert.equal(
+		actual,
+		expected,
+		`${label} changed. Expected ${expected} bytes, but got ${actual}, a difference of ${actual - expected} bytes. If this is intentional, update expected to ${actual}.`,
 	);
 }
 
@@ -67,6 +80,18 @@ describe("Synthetic history trimming sizes", function () {
 	configureBenchmarkHooks();
 	this.timeout(60_000);
 	let snapshot: HistorySnapshot;
+	/**
+	 * Size of the same document with optional history retention disabled.
+	 *
+	 * @remarks
+	 * Document content, encoding, and collaboration state stay the same.
+	 * History needed for correctness is still stored.
+	 * Optional-history overhead is the retained summary size minus this baseline size.
+	 * The baseline's own overhead is zero, so setup checks it without including it in the geometric mean.
+	 *
+	 * @example
+	 * An 800-byte baseline and a 1,000-byte retained summary give 200 bytes of optional-history overhead.
+	 */
 	let baseline: Awaited<ReturnType<typeof measureHistory>>;
 
 	before(async () => {
@@ -86,12 +111,28 @@ describe("Synthetic history trimming sizes", function () {
 		try {
 			baseline = await measureHistory(fixture);
 			assert.equal(baseline.retainedCommits, cases[0].commits);
+			if (performanceMode) {
+				assertSize(
+					baseline.wholeSummaryBytes,
+					cases[0].wholeSummaryBytes,
+					"Baseline whole summary bytes",
+				);
+				assertSize(
+					baseline.retainedCostBytes,
+					cases[0].retainedCostBytes,
+					"Baseline EditManager blob bytes",
+				);
+			}
+			const saved = await fixture.capture();
+			assert.deepEqual(saved.content, snapshot.content);
+			const reloaded = await loadHistoryFixture(saved);
+			reloaded.dispose();
 		} finally {
 			fixture.dispose();
 		}
 	});
 
-	for (const scenario of cases) {
+	for (const scenario of filteredCases) {
 		benchmarkIt({
 			title: `retained cost and whole summary with ${scenario.name}`,
 			run: async () => {
@@ -104,21 +145,23 @@ describe("Synthetic history trimming sizes", function () {
 					const result = await measureHistory(fixture);
 					const overhead = result.wholeSummaryBytes - baseline.wholeSummaryBytes;
 					assert.equal(result.retainedCommits, scenario.commits);
-					assertSize(
-						result.wholeSummaryBytes,
-						scenario.wholeSummaryBytes,
-						"Whole summary bytes",
-					);
-					assertSize(
-						result.retainedCostBytes,
-						scenario.retainedCostBytes,
-						"Retained cost bytes",
-					);
-					assertSize(
-						overhead,
-						scenario.wholeSummaryBytes - cases[0].wholeSummaryBytes,
-						"Optional retained-history overhead",
-					);
+					if (performanceMode) {
+						assertSize(
+							result.wholeSummaryBytes,
+							scenario.wholeSummaryBytes,
+							"Whole summary bytes",
+						);
+						assertSize(
+							result.retainedCostBytes,
+							scenario.retainedCostBytes,
+							"Retained cost bytes",
+						);
+						assertSize(
+							overhead,
+							scenario.wholeSummaryBytes - cases[0].wholeSummaryBytes,
+							"Optional retained-history overhead",
+						);
+					}
 
 					const saved = await fixture.capture();
 					assert.deepEqual(saved.content, snapshot.content);

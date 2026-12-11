@@ -17,4 +17,11 @@ export {
 	generateDocument,
 	type DocumentShape,
 } from "./generate.js";
-export { configuration, Document, Group } from "./schema.js";
+export {
+	ChildGroups,
+	configuration,
+	Document,
+	DocumentWrapper,
+	getDocument,
+	Group,
+} from "./schema.js";

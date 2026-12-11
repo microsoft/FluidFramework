@@ -30,7 +30,7 @@ import {
 } from "../../shared-tree/index.js";
 import type { TreeView } from "../../simple-tree/index.js";
 import { configuredSharedTree, type ISharedTree } from "../../treeFactory.js";
-import { TestTreeProviderLite } from "../utils.js";
+import { serializedSummarySize, TestTreeProviderLite } from "../utils.js";
 
 import {
 	defaultShape,
@@ -38,24 +38,39 @@ import {
 	generateDocument,
 	type DocumentShape,
 } from "./generate.js";
-import { configuration, type Document } from "./schema.js";
+import { configuration, getDocument } from "./schema.js";
 
 /** Generation and sequencing inputs, independent of any test runner. */
 export interface HistoryFixtureOptions {
+	/** Number of clients to create. Must be a positive safe integer. Defaults to 2. */
+	readonly clientCount?: number;
 	readonly seed?: number;
 	readonly shape?: Partial<DocumentShape>;
 	readonly editCount?: number;
 	readonly treeOptions?: SharedTreeOptions;
 }
 
-/** Raw SharedTree summary plus the runtime state needed to load its retained history. */
+/**
+ * A saved summary and the information needed to reload this test fixture.
+ *
+ * @remarks
+ * Capture/reload does not support active local forks or revertibles.
+ * They can keep commits in memory that the summary does not save.
+ */
 export interface HistorySnapshot {
 	readonly summary: ISummaryTree;
 	readonly compressor: SerializedIdCompressorWithNoSession;
 	readonly sequenceNumber: number;
 	readonly minimumSequenceNumber: number;
 	readonly content: unknown;
+	/**
+	 * Number of commits in the first client's live history after summarizing.
+	 * This is not a count of the commits saved in the summary.
+	 */
 	readonly retainedCommits: number;
+	/**
+	 * Commit IDs from the first client's live history after summarizing, newest first.
+	 */
 	readonly revisions: readonly string[];
 	readonly treeOptions: SharedTreeOptions;
 }
@@ -63,11 +78,17 @@ export interface HistorySnapshot {
 /** Live clients for correctness tests or untimed benchmark setup. */
 export interface HistoryFixture {
 	readonly trees: readonly ISharedTree[];
-	readonly views: readonly TreeView<typeof Document>[];
+	readonly views: readonly TreeView<typeof configuration.schema>[];
 	synchronize(): void;
-	/** Publishes acknowledgment edits from both clients; adds commits and changes revision counters. */
+	/** Publishes two acknowledgment edits per client; adds commits and changes revision counters. */
 	advanceCollaboration(): void;
-	/** Sequences messages and captures history outside transactions. Local handles and forks are not serialized. */
+	/**
+	 * Synchronizes all clients and saves a summary.
+	 *
+	 * @remarks
+	 * Dispose local forks and release revertibles first if you need to reload the result.
+	 * Otherwise, reload checks can fail because some commits exist only in memory.
+	 */
 	capture(): Promise<HistorySnapshot>;
 	/** Registers cleanup for test-owned forks, revertibles, or subscriptions. Runs before views close. */
 	defer(cleanup: () => void): void;
@@ -81,7 +102,7 @@ interface FixtureRuntime {
 	boundary(): { sequenceNumber: number; minimumSequenceNumber: number };
 }
 
-function revisions(view: TreeView<typeof Document>): string[] {
+function revisions(view: TreeView<typeof configuration.schema>): string[] {
 	const result: string[] = [];
 	for (
 		let commit = asAlpha(view).branchHistory.getHead();
@@ -106,7 +127,7 @@ function openFixture(runtime: FixtureRuntime, treeOptions: SharedTreeOptions): H
 			// The second round delivers each client's updated reference sequence number.
 			for (let round = 0; round < 2; round++) {
 				for (const view of views) {
-					view.root.revision++;
+					getDocument(view.root).revision++;
 					runtime.synchronize();
 				}
 			}
@@ -155,8 +176,16 @@ function openFixture(runtime: FixtureRuntime, treeOptions: SharedTreeOptions): H
 	};
 }
 
-/** Builds and sequences two clients, retaining history before initialization and edits. */
+function getClientCount(clientCount = 2): number {
+	if (!Number.isSafeInteger(clientCount) || clientCount < 1) {
+		throw new RangeError("clientCount must be a positive safe integer");
+	}
+	return clientCount;
+}
+
+/** Builds and sequences clients, retaining history by default before initialization and edits. */
 export function createHistoryFixture(options: HistoryFixtureOptions = {}): HistoryFixture {
+	const clientCount = getClientCount(options.clientCount);
 	const seed = options.seed ?? 42;
 	if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xff_ff_ff_ff) {
 		throw new RangeError("seed must be an unsigned 32-bit integer");
@@ -172,7 +201,10 @@ export function createHistoryFixture(options: HistoryFixtureOptions = {}): Histo
 		retainHistory: true,
 		...options.treeOptions,
 	};
-	const provider = new TestTreeProviderLite(2, configuredSharedTree(treeOptions).getFactory());
+	const provider = new TestTreeProviderLite(
+		clientCount,
+		configuredSharedTree(treeOptions).getFactory(),
+	);
 	const view = provider.trees[0].viewWith(configuration);
 	try {
 		view.initialize(root);
@@ -196,16 +228,29 @@ export function createHistoryFixture(options: HistoryFixtureOptions = {}): Histo
 }
 
 /**
- * Loads independent live clients with fresh compressor sessions.
- * Loading preserves captured history until applyBoundary or new messages supply an MSN.
+ * Reloads a saved fixture into new clients with fresh ID-compressor sessions.
+ *
+ * @remarks
+ * Use snapshots captured without active local forks or revertibles.
+ * Otherwise, the saved live-history count and IDs can include commits missing from the summary, so loading can fail.
+ * Loading alone does not trim history.
+ * Setting `applyBoundary: true` or processing new messages allows trimming.
  */
 export async function loadHistoryFixture(
 	snapshot: HistorySnapshot,
 	options: {
+		/** Number of clients to create. Must be a positive safe integer. Defaults to 2. */
+		readonly clientCount?: number;
 		readonly retainHistory?: boolean | number;
+		/**
+		 * Delivers the captured minimum sequence number in an empty test message.
+		 * This lets normal message processing trim eligible history.
+		 * Defaults to false.
+		 */
 		readonly applyBoundary?: boolean;
 	} = {},
 ): Promise<HistoryFixture> {
+	const clientCount = getClientCount(options.clientCount);
 	const treeOptions = {
 		...snapshot.treeOptions,
 		retainHistory: options.retainHistory ?? snapshot.treeOptions.retainHistory,
@@ -213,7 +258,7 @@ export async function loadHistoryFixture(
 	const factory = configuredSharedTree(treeOptions).getFactory();
 	const network = new MockContainerRuntimeFactory();
 	network.sequenceNumber = snapshot.sequenceNumber;
-	const compressors = [0, 1].map(() =>
+	const compressors = Array.from({ length: clientCount }, () =>
 		deserializeIdCompressor(snapshot.compressor, createSessionId(), SerializationVersion.V3),
 	);
 	const trees: ISharedTree[] = [];
@@ -289,7 +334,11 @@ export async function loadHistoryFixture(
 }
 
 /**
- * Measures whole-summary and retained-cost blob payload bytes.
+ * Measures summary JSON bytes, EditManager blob bytes, and live commit counts.
+ *
+ * @remarks
+ * The EditManager size includes data needed for correctness, not just optional history.
+ * Counts are read after summarizing, which can trim history.
  */
 export async function measureHistory(
 	fixture: HistoryFixture,
@@ -302,7 +351,7 @@ export async function measureHistory(
 	const history = indexes.tree.EditManager;
 	assert(history !== undefined, "The summary must contain retained-history data");
 	return {
-		wholeSummaryBytes: stats.totalBlobSize,
+		wholeSummaryBytes: serializedSummarySize(summary),
 		retainedCostBytes: calculateStats(history).totalBlobSize,
 		retainedCommits: asAlpha(fixture.views[0]).branchHistory.length,
 		eligibleCommits: eligibleCount?.(fixture.trees[0]),

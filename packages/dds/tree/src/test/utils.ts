@@ -5,6 +5,7 @@
 
 import { strict as assert } from "node:assert";
 
+import { IsoBuffer } from "@fluid-internal/client-utils";
 import { makeRandom } from "@fluid-private/stochastic-test-utils";
 import type { Client } from "@fluid-private/test-dds-utils";
 import { LocalServerTestDriver } from "@fluid-private/test-drivers";
@@ -25,7 +26,10 @@ import type {
 	IChannelServices,
 	IChannelFactory,
 } from "@fluidframework/datastore-definitions/internal";
-import type { ISequencedDocumentMessage } from "@fluidframework/driver-definitions/internal";
+import type {
+	ISequencedDocumentMessage,
+	ISummaryTree,
+} from "@fluidframework/driver-definitions/internal";
 import type { IIdCompressor, SessionId } from "@fluidframework/id-compressor";
 import {
 	assertIsStableId,
@@ -1733,6 +1737,18 @@ export function moveWithin(
 	destIndex: number,
 ): void {
 	editor.move(field, sourceIndex, count, field, destIndex);
+}
+
+/**
+ * Returns the byte size of `JSON.stringify(summary)` encoded as UTF-8.
+ *
+ * @remarks
+ * Counts the whole JSON output, including keys and escaped text.
+ * Binary blobs are measured as JSON too; handles are not followed.
+ * This is not a measure of heap memory or actual service storage.
+ */
+export function serializedSummarySize(summary: ISummaryTree): number {
+	return IsoBuffer.from(JSON.stringify(summary)).byteLength;
 }
 
 /**
