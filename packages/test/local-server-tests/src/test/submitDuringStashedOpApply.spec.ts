@@ -16,11 +16,12 @@ import type {
 	IFluidDataStoreContext,
 	IFluidDataStoreFactory,
 } from "@fluidframework/runtime-definitions/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
 import { TestFluidObjectFactory } from "@fluidframework/test-utils/internal";
 import type { ITestFluidObject } from "@fluidframework/test-utils/internal";
 
-import { createLoader } from "./utils.js";
+import { createLoader, LocalServerTestResources } from "./utils.js";
+
+const resources = new LocalServerTestResources();
 
 /**
  * NOTE — anti-pattern under test, do not copy.
@@ -87,8 +88,12 @@ class ReactingMapFactory implements IFluidDataStoreFactory {
 }
 
 describe("Submit during stashed-op apply (end-to-end)", () => {
+	afterEach(async () => {
+		await resources.dispose();
+	});
+
 	it("rejects load when a valueChanged listener does a cross-map edit during apply", async () => {
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+		const deltaConnectionServer = resources.createServer();
 
 		// 1. Create the container with two named SharedMaps, attach, write,
 		//    disconnect, write offline, capture pending local state.
@@ -111,6 +116,7 @@ describe("Submit during stashed-op apply (end-to-end)", () => {
 		const container = asLegacyAlpha(
 			await createDetachedContainer({ codeDetails, ...goodLoaderProps }),
 		);
+		resources.addContainer(container);
 
 		const initialObject = (await container.getEntryPoint()) as ITestFluidObject;
 		const primary = await initialObject.getSharedObject<ISharedMap>("primary");

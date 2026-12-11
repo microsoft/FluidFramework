@@ -67,6 +67,7 @@ import {
 } from "@fluidframework/telemetry-utils/internal";
 import {
 	LocalCodeLoader,
+	LoaderContainerTracker,
 	getRequiredPendingLocalState,
 	timeoutAwait,
 	timeoutPromise,
@@ -92,6 +93,8 @@ export interface Client {
  */
 export interface LocalServerStressState extends BaseFuzzTestState {
 	localDeltaConnectionServer: ILocalDeltaConnectionServer;
+	/** Owns clients and their summarizer clones until the test finishes. */
+	containerTracker: LoaderContainerTracker;
 	pendingLocalStateStore: PendingLocalStateStore<`client-${number}` | undefined>;
 	codeLoader: ICodeDetailsLoader;
 	validationClient: Client;
@@ -475,6 +478,7 @@ function mixinAddRemoveClient<TOperation extends BaseOperation>(
 				options,
 				pendingLocalStateStore.get(op.fromClientTag),
 			);
+			state.containerTracker.addContainer(newClient.container);
 			pendingLocalStateStore.delete(op.fromClientTag);
 			clients.push(newClient);
 			return state;
@@ -508,6 +512,7 @@ function mixinAddRemoveClient<TOperation extends BaseOperation>(
 				urlResolver: new LocalResolver(),
 				documentServiceFactory: new LocalDocumentServiceFactory(localDeltaConnectionServer),
 			});
+			state.containerTracker.addContainer(frozenContainer);
 
 			const { DefaultStressDataObject }: FluidObject<DefaultStressDataObject> | undefined =
 				(await frozenContainer.getEntryPoint()) ?? {};
@@ -597,6 +602,7 @@ function mixinAttach<TOperation extends BaseOperation>(
 				state.seed,
 				options,
 			);
+			state.containerTracker.addContainer(validationClient.container);
 
 			return {
 				...state,
@@ -1021,6 +1027,7 @@ async function runTestForSeed<TOperation extends BaseOperation>(
 	const random = makeRandom(seed);
 
 	const server = LocalDeltaConnectionServer.create();
+	const containerTracker = new LoaderContainerTracker();
 	const codeDetails: IFluidCodeDetails = {
 		package: "local-server-stress-tests",
 	};
@@ -1040,10 +1047,12 @@ async function runTestForSeed<TOperation extends BaseOperation>(
 		seed,
 		options,
 	);
+	containerTracker.addContainer(detachedClient.container);
 
 	const initialState: LocalServerStressState = {
 		clients: [detachedClient],
 		localDeltaConnectionServer: server,
+		containerTracker,
 		pendingLocalStateStore: new PendingLocalStateStore(),
 		codeLoader,
 		random,
@@ -1106,14 +1115,12 @@ async function runTestForSeed<TOperation extends BaseOperation>(
 		);
 	} finally {
 		if (finalState !== undefined) {
-			for (const client of finalState.clients) {
-				client.container.dispose();
+			try {
+				containerTracker.reset();
+				await maybeSaveFluidOpsTofile(finalState, saveInfo);
+			} finally {
+				await finalState.localDeltaConnectionServer.close();
 			}
-
-			await maybeSaveFluidOpsTofile(finalState, saveInfo);
-
-			finalState.validationClient.container.dispose();
-			await finalState.localDeltaConnectionServer.close();
 		}
 	}
 

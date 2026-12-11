@@ -143,7 +143,7 @@ describe("SharedTree transaction constraints", () => {
 			);
 		} finally {
 			tracker.reset();
-			await deltaConnectionServer.webSocketServer.close();
+			await deltaConnectionServer.close();
 		}
 	});
 });
