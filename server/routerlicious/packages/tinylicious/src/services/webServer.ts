@@ -13,6 +13,14 @@ export class WebServer implements IWebServer {
 	) {}
 
 	public async close(): Promise<void> {
-		await Promise.all([this.httpServer.close(), this.webSocketServer.close()]);
+		// Socket.IO also closes the HTTP server it is attached to, but without waiting for the server's connections to
+		// end, so the HTTP server is closed explicitly (and first) to wait for that.
+		const httpServerClosedP = this.httpServer.close().catch((error) => {
+			// The server isn't listening, e.g. because it failed to bind its port, so it is already closed.
+			if (error?.code !== "ERR_SERVER_NOT_RUNNING") {
+				throw error;
+			}
+		});
+		await Promise.all([httpServerClosedP, this.webSocketServer.close()]);
 	}
 }

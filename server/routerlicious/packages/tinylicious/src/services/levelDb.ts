@@ -9,7 +9,7 @@ import { ICollection, IDb, IDbFactory } from "@fluidframework/server-services-co
 import { Level } from "level";
 import sublevel from "level-sublevel";
 
-import { Collection, ICollectionProperty } from "./levelDbCollection";
+import { Collection, callbackToPromise, ICollectionProperty } from "./levelDbCollection";
 
 const MaxFetchSize = 2000;
 
@@ -27,7 +27,7 @@ export class LevelDb extends EventEmitter implements IDb {
 
 	public async close(): Promise<void> {
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-return
-		return this.db.close();
+		return callbackToPromise((callback) => this.db.close(callback));
 	}
 
 	public collection<T>(name: string): ICollection<T> {
@@ -65,6 +65,10 @@ export class LevelDb extends EventEmitter implements IDb {
 				return {
 					indexes: ["tenantId", "documentId", "sequenceNumber"],
 					limit: MaxFetchSize,
+				};
+			case "checkpoints":
+				return {
+					indexes: ["_id"],
 				};
 			default:
 				throw new Error(`Collection ${name} not implemented.`);

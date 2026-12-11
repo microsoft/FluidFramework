@@ -1,0 +1,119 @@
+/*!
+ * Copyright (c) Microsoft Corporation and contributors. All rights reserved.
+ * Licensed under the MIT License.
+ */
+
+import { strict as assert } from "node:assert";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import type {
+	IDocumentStorage,
+	IOrdererManager,
+	ITenantManager,
+	MongoManager,
+} from "@fluidframework/server-services-core";
+import { Provider } from "nconf";
+import { Server } from "socket.io";
+import { v4 as uuid } from "uuid";
+
+import { TinyliciousRunner } from "../runner";
+import { WebServerFactory } from "../services";
+
+/**
+ * Returns a named pipe (or, outside of Windows, a Unix domain socket) for the server to listen on, so tests don't
+ * depend on free TCP ports.
+ */
+function getPipePath(): string {
+	const name = `tinylicious-test-${uuid()}`;
+	return process.platform === "win32"
+		? `\\\\.\\pipe\\${name}`
+		: path.join(os.tmpdir(), `${name}.sock`);
+}
+
+async function canConnect(pipePath: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		const socket = net.connect(pipePath);
+		socket.once("connect", () => {
+			socket.destroy();
+			resolve(true);
+		});
+		socket.once("error", () => resolve(false));
+	});
+}
+
+async function waitUntilListening(pipePath: string): Promise<void> {
+	while (!(await canConnect(pipePath))) {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+}
+
+function createRunner(pipePath: string): TinyliciousRunner {
+	const config = new Provider().defaults({
+		alfred: { restJsonSize: "1mb" },
+		logger: { morganFormat: "tiny" },
+		mongo: { collectionNames: { deltas: "deltas" } },
+	});
+	// These are only used to handle requests, which these tests don't make.
+	const unused = {};
+	return new TinyliciousRunner(
+		new WebServerFactory(new Server()),
+		config,
+		pipePath,
+		unused as IOrdererManager,
+		unused as ITenantManager,
+		unused as IDocumentStorage,
+		unused as MongoManager,
+	);
+}
+
+describe("Tinylicious", () => {
+	describe("TinyliciousRunner", () => {
+		let pipePath: string;
+
+		beforeEach(() => {
+			pipePath = getPipePath();
+		});
+
+		it("stop - closes the server and completes start, once", async () => {
+			const runner = createRunner(pipePath);
+			const runningP = runner.start();
+			await waitUntilListening(pipePath);
+
+			const stopP = runner.stop("sigint");
+			assert.strictEqual(runner.stop("sigint"), stopP);
+			await stopP;
+			await runningP;
+			assert.strictEqual(await canConnect(pipePath), false);
+		});
+
+		it("stop - fails start when stopping because of an uncaught exception", async () => {
+			const runner = createRunner(pipePath);
+			const runningP = runner.start();
+			await waitUntilListening(pipePath);
+			const uncaughtException = new Error("uncaught");
+
+			await runner.stop("uncaughtException", uncaughtException);
+
+			await assert.rejects(runningP, uncaughtException);
+		});
+
+		it("start - fails with an error when the server cannot listen", async () => {
+			const occupyingServer = net.createServer();
+			await new Promise<void>((resolve) => occupyingServer.listen(pipePath, resolve));
+			try {
+				const runner = createRunner(pipePath);
+
+				await assert.rejects(runner.start(), (error: Error) => {
+					assert(error instanceof Error);
+					assert.match(error.message, /already in use/);
+					return true;
+				});
+				await runner.stop();
+			} finally {
+				await new Promise((resolve) => occupyingServer.close(resolve));
+			}
+		});
+	});
+});
