@@ -5,24 +5,20 @@
 "fluid-framework": minor
 "__section": feature
 ---
-Use one kind and creator model for shared objects and data stores
+Use shared objects as container roots and nest data stores
 
-The experimental ServiceClient APIs now use `DataStoreKind`, `DataStoreKey`, `DataStoreRegistry`, and `DataStoreCreator` for both framework-provided shared objects and application-defined data stores.
-Use `createDataStore` in initialization callbacks instead of `createSharedObject`, and use `dataStoreRegistryFromIterable` instead of `sharedObjectRegistryFromIterable`.
-Registries now resolve individual kinds asynchronously.
+The alpha ServiceClient API accepts a shared object such as SharedTree directly as a container root or another container-level item.
+You can also create a data store inside another data store; it shares the garbage-collection lifetime of its container-level ancestor.
+Both capabilities require `oldestSupportedClient` of at least `3.12.0`; existing stores containing only distributed data structures still work at older targets.
 
-`SharedTreeAlpha` and `configuredSharedTreeAlpha` produce data-store kinds.
-They can be container roots or additional container-level items.
-Composite data stores can also be roots and additional contents of other data stores.
-Direct container-level shared objects and native nested data stores require `oldestSupportedClient` of at least `3.12.0`.
-DDS-only stores remain available at older targets using their existing representation.
-Existing DDS children retain their identities, summary layout, and operation format when loaded by the generalized collection.
-Composite children can be added alongside them after framework-version and application rollout requirements are satisfied.
+In alpha initialization callbacks, use the data store creator for both kinds of content:
 
-Application-facing data-store values do not need to expose handles.
-Nested data stores share the garbage-collection lifetime of their container-level ancestor.
-Native hosting preserves incremental SharedTree summaries and propagates summary-only changes through containing stores.
-Leaf and composite hosting are loaded by the runtime when needed, rather than bundled eagerly by stable DDS factory entrypoints.
+```typescript
+// Before
+const tree = await rootCreator.createSharedObject(SharedTreeAlpha);
+// After
+const tree = await rootCreator.createDataStore(SharedTreeAlpha);
+```
 
-This changes experimental alpha signatures and removes the separate alpha shared-object creator, registry, and key abstractions.
-The stable shared-object APIs remain unchanged.
+Replace `sharedObjectRegistryFromIterable` with `dataStoreRegistryFromIterable`; custom registries now resolve each kind asynchronously instead of resolving the whole registry at once.
+Stable shared object APIs are unchanged.
