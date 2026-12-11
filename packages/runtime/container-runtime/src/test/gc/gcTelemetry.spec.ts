@@ -49,6 +49,7 @@ describe("GC Telemetry Tracker", () => {
 	let sweepGracePeriodMs = 1000; // Default case for these tests
 	let unreferencedNodesState: Map<string, UnreferencedStateTracker> = new Map();
 	let telemetryTracker: GCTelemetryTracker;
+	let nodeTypeQueries = 0;
 
 	function createTelemetryTracker(
 		enableSweep: boolean,
@@ -60,6 +61,7 @@ describe("GC Telemetry Tracker", () => {
 		// Path with two parts such as "/id1/id2" - sub data stores.
 		// Everything else - other.
 		const getNodeType = (nodePath: string) => {
+			nodeTypeQueries++;
 			if (nodePath.split("/")[1] === blobManagerBasePath) {
 				return GCNodeType.Blob;
 			}
@@ -174,6 +176,7 @@ describe("GC Telemetry Tracker", () => {
 			createChildLogger({ logger: mockLogger, namespace: "GarbageCollector" }),
 		);
 		unreferencedNodesState = new Map();
+		nodeTypeQueries = 0;
 	});
 
 	afterEach(() => {
@@ -217,6 +220,17 @@ describe("GC Telemetry Tracker", () => {
 			);
 			mockLogger.assertMatchNone(unexpectedEvents, message, true /* inlineDetailsProp */);
 		}
+
+		it("skips node type lookup for untracked and active non-tombstoned nodes", async () => {
+			telemetryTracker = createTelemetryTracker(true, isSummarizerClient);
+			mockNodeChanges(nodes);
+			markNodesUnreferenced(nodes);
+			mockNodeChanges(nodes);
+			await simulateGCToTriggerEvents(isSummarizerClient);
+
+			assert.equal(nodeTypeQueries, 0);
+			assert.equal(mockLogger.events.length, 0);
+		});
 
 		it("generates inactive, tombstone ready, and sweep ready events when nodes are used after time out", async () => {
 			telemetryTracker = createTelemetryTracker(true /* enable Sweep */, isSummarizerClient);

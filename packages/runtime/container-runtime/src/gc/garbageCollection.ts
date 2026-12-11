@@ -1050,13 +1050,18 @@ export class GarbageCollector implements IGarbageCollector {
 			additionalProps,
 		});
 
+		// Everything below only applies to tombstoned nodes.
+		if (!isTombstoned) {
+			return;
+		}
+
 		// Any time we log a Tombstone Loaded error (via Telemetry Tracker),
 		// we want to also trigger autorecovery to avoid the object being deleted
 		// i.e. this will be preceded by one of these telemetry events;
 		// GC_Tombstone_DataStore_Requested, GC_Tombstone_SubDataStore_Requested, GC_Tombstone_Blob_Requested
 		// Note: We don't need to trigger on "Changed" because any change will cause the object
 		// to be loaded by the Summarizer, and auto-recovery will be triggered then.
-		if (isTombstoned && reason === "Loaded") {
+		if (reason === "Loaded") {
 			// Note that when a DataStore and its DDS are all loaded, each will trigger AutoRecovery for itself.
 			this.triggerAutoRecovery(fullPath);
 		}
@@ -1072,11 +1077,7 @@ export class GarbageCollector implements IGarbageCollector {
 		}
 
 		const errorRequest: IRequest = request ?? { url: fullPath };
-		if (
-			isTombstoned &&
-			this.configs.throwOnTombstoneLoad &&
-			headerData?.allowTombstone !== true
-		) {
+		if (this.configs.throwOnTombstoneLoad && headerData?.allowTombstone !== true) {
 			// The requested data store is removed by gc. Create a 404 gc response exception.
 			throw responseToException(
 				createResponseError(404, `${nodeType} was tombstoned`, errorRequest, {
