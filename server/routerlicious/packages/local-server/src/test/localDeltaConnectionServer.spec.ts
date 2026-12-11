@@ -19,6 +19,7 @@ import {
 	ScopeType,
 } from "@fluidframework/protocol-definitions";
 import type { IWebSocket } from "@fluidframework/server-services-core";
+import { LocalOrderer } from "@fluidframework/server-memory-orderer";
 import { TestNotImplementedDocumentRepository } from "@fluidframework/server-test-utils";
 import { KJUR as jsrsasign } from "jsrsasign";
 import Sinon from "sinon";
@@ -27,6 +28,15 @@ import {
 	type ILocalDeltaConnectionServer,
 	LocalDeltaConnectionServer,
 } from "../localDeltaConnectionServer";
+import type { LocalWebSocket, LocalWebSocketServer } from "../localWebSocketServer";
+
+import {
+	assertCreatedOrderersClosed,
+	flushMacrotasks,
+	trackPromise,
+	waitFor,
+	withTimeout,
+} from "./testUtils";
 
 describe("LocalDeltaConnectionServer", () => {
 	let deltaConnectionServer: ILocalDeltaConnectionServer;
@@ -114,18 +124,19 @@ describe("LocalDeltaConnectionServer", () => {
 		return messageP.promise;
 	}
 
-	beforeEach(() => {
+	function createServer(): ILocalDeltaConnectionServer {
 		const testDocumentRepository = new TestNotImplementedDocumentRepository();
 		Sinon.replace(testDocumentRepository, "updateOne", Sinon.fake.resolves(undefined));
-		deltaConnectionServer = LocalDeltaConnectionServer.create(
-			undefined,
-			undefined,
-			testDocumentRepository,
-		);
+		return LocalDeltaConnectionServer.create(undefined, undefined, testDocumentRepository);
+	}
+
+	beforeEach(() => {
+		deltaConnectionServer = createServer();
 	});
 
 	afterEach(async () => {
 		await deltaConnectionServer.close();
+		Sinon.restore();
 	});
 
 	it("can connect to web socket and join client", async () => {
@@ -393,5 +404,167 @@ describe("LocalDeltaConnectionServer", () => {
 		} catch (error) {
 			assert.equal(error, "socket was disconnected");
 		}
+	});
+
+	describe("lifecycle", () => {
+		const documentRoomId = "tenant/document";
+
+		function spyOnOrderers(): {
+			loadSpy: Sinon.SinonSpy<Parameters<typeof LocalOrderer.load>, Promise<LocalOrderer>>;
+			closeSpy: Sinon.SinonSpy;
+		} {
+			return {
+				loadSpy: Sinon.spy(LocalOrderer, "load"),
+				closeSpy: Sinon.spy(LocalOrderer.prototype, "close"),
+			};
+		}
+
+		function publishToDocumentRoom(): void {
+			(deltaConnectionServer.webSocketServer as LocalWebSocketServer).pubsub.publish(
+				documentRoomId,
+				"op",
+				"document",
+				[],
+			);
+		}
+
+		it("disconnect is idempotent and safe to call from a disconnect listener", async () => {
+			const [socket, connectedP] = connectNewClient("write", "userId1");
+			await connectedP;
+
+			let disconnectEvents = 0;
+			let laterListenerRan = false;
+			socket.on("disconnect", () => {
+				disconnectEvents++;
+				// Mirrors driver-base, which disconnects the socket from its own "disconnect" listener.
+				socket.disconnect();
+			});
+			socket.on("disconnect", () => {
+				laterListenerRan = true;
+			});
+
+			socket.disconnect();
+			socket.disconnect();
+
+			assert.equal(disconnectEvents, 1, "disconnect should be emitted exactly once");
+			assert(laterListenerRan, "later disconnect listeners should still run");
+			assert.equal((socket as LocalWebSocket).connected, false);
+
+			let opsAfterDisconnect = 0;
+			socket.on("op", () => opsAfterDisconnect++);
+			publishToDocumentRoom();
+			assert.equal(opsAfterDisconnect, 0, "a disconnected socket should not receive ops");
+
+			await assert.rejects(
+				socket.join(documentRoomId),
+				"a disconnected socket should not be able to join rooms",
+			);
+		});
+
+		it("close disconnects connected clients and closes their orderers", async () => {
+			const { loadSpy, closeSpy } = spyOnOrderers();
+			const [socket1, connected1P] = connectNewClient("write", "userId1");
+			const [socket2, connected2P] = connectNewClient("read", "userId2");
+			await Promise.all([connected1P, connected2P]);
+
+			let disconnects = 0;
+			socket1.on("disconnect", () => disconnects++);
+			socket2.on("disconnect", () => disconnects++);
+
+			await deltaConnectionServer.close();
+
+			assert.equal(disconnects, 2, "every connected client should observe a disconnect");
+			assert.equal((socket1 as LocalWebSocket).connected, false);
+			assert.equal((socket2 as LocalWebSocket).connected, false);
+
+			let opsAfterClose = 0;
+			socket1.on("op", () => opsAfterClose++);
+			socket2.on("op", () => opsAfterClose++);
+			publishToDocumentRoom();
+			assert.equal(opsAfterClose, 0, "closed server should not deliver ops");
+
+			assert(loadSpy.called, "the write client should have created an orderer");
+			await assertCreatedOrderersClosed(loadSpy, closeSpy);
+
+			// Closing again is a no-op.
+			await deltaConnectionServer.close();
+		});
+
+		it("fails connections attempted after close promptly", async () => {
+			await deltaConnectionServer.close();
+
+			const [, connectedP] = connectNewClient("write", "userId1");
+			await withTimeout(
+				assert.rejects(connectedP),
+				"connectWebSocket after close should reject",
+			);
+
+			// The local driver creates sockets directly and waits for the connect_document handshake.
+			const socket = (
+				deltaConnectionServer.webSocketServer as LocalWebSocketServer
+			).createConnection();
+			const disconnectedP = new Promise<void>((resolve) =>
+				socket.on("disconnect", () => resolve()),
+			);
+			socket.emit("connect_document", {});
+			await withTimeout(disconnectedP, "handshake after close should observe a disconnect");
+			assert.equal(socket.connected, false);
+		});
+
+		it("close during a pending connection rejects it and releases its resources", async () => {
+			const { loadSpy, closeSpy } = spyOnOrderers();
+			const [socket, connectedP] = connectNewClient("write", "userId1");
+			const connected = trackPromise(connectedP);
+
+			// Close before the connect_document handshake has completed.
+			await deltaConnectionServer.close();
+
+			await waitFor(
+				() => connected.state !== "pending",
+				"pending connection should settle after close",
+			);
+			assert.equal(connected.state, "rejected");
+
+			// Let the in-flight connect_document handling finish.
+			await flushMacrotasks();
+
+			let opsAfterClose = 0;
+			socket.on("op", () => opsAfterClose++);
+			publishToDocumentRoom();
+			assert.equal(opsAfterClose, 0, "the pending socket should not remain in the room");
+			await assertCreatedOrderersClosed(loadSpy, closeSpy);
+		});
+
+		it("close completes cleanup and reports failures when a disconnect listener throws", async () => {
+			const { loadSpy, closeSpy } = spyOnOrderers();
+			const [socket1, connected1P] = connectNewClient("write", "userId1");
+			const [socket2, connected2P] = connectNewClient("write", "userId2");
+			await Promise.all([connected1P, connected2P]);
+
+			const failure = new Error("disconnect listener failure");
+			socket1.on("disconnect", () => {
+				throw failure;
+			});
+			let socket2Disconnected = false;
+			socket2.on("disconnect", () => {
+				socket2Disconnected = true;
+			});
+
+			await assert.rejects(deltaConnectionServer.close(), (error) => error === failure);
+
+			assert.equal((socket1 as LocalWebSocket).connected, false);
+			assert.equal((socket2 as LocalWebSocket).connected, false);
+			assert(socket2Disconnected, "other clients should still be disconnected");
+			await assertCreatedOrderersClosed(loadSpy, closeSpy);
+
+			// Closing again reports the same result without repeating the cleanup.
+			const closeCount = closeSpy.callCount;
+			await assert.rejects(deltaConnectionServer.close(), (error) => error === failure);
+			assert.equal(closeSpy.callCount, closeCount);
+
+			// Let afterEach close a server that closes cleanly.
+			// eslint-disable-next-line require-atomic-updates -- Tests in this suite run sequentially.
+			deltaConnectionServer = createServer();
+		});
 	});
 });

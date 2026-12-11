@@ -12,6 +12,8 @@ import type { IWebSocket, IWebSocketServer } from "@fluidframework/server-servic
 import events_pkg from "events_pkg";
 import { v4 as uuid } from "uuid";
 
+import { throwIfErrors } from "./errors";
+
 const { EventEmitter } = events_pkg;
 
 /**
@@ -43,6 +45,9 @@ export class LocalWebSocket implements IWebSocket {
 	}
 
 	public async join(roomId: string): Promise<void> {
+		if (!this._connected) {
+			throw new Error(`Cannot join room ${roomId} on a disconnected socket`);
+		}
 		this.server.pubsub.subscribe(roomId, this.subscriber);
 		this.rooms.add(roomId);
 		return;
@@ -73,11 +78,31 @@ export class LocalWebSocket implements IWebSocket {
 	}
 
 	public disconnect(close?: boolean) {
-		for (const roomId of this.rooms) {
-			this.server.pubsub.unsubscribe(roomId, this.subscriber);
+		// Disconnecting is idempotent. The "disconnect" listeners commonly call back into disconnect
+		// (e.g. the driver closes its socket when it observes the disconnect).
+		if (!this._connected) {
+			return;
 		}
 		this._connected = false;
-		this.emit("disconnect");
+
+		const rooms = [...this.rooms];
+		this.rooms.clear();
+		const errors: unknown[] = [];
+		for (const roomId of rooms) {
+			try {
+				this.server.pubsub.unsubscribe(roomId, this.subscriber);
+			} catch (error) {
+				errors.push(error);
+			}
+		}
+
+		try {
+			this.emit("disconnect");
+		} catch (error) {
+			errors.push(error);
+		}
+
+		throwIfErrors(errors, "Errors occurred while disconnecting the local web socket");
 	}
 }
 
@@ -86,6 +111,14 @@ export class LocalWebSocket implements IWebSocket {
  */
 export class LocalWebSocketServer implements IWebSocketServer {
 	private readonly events = new EventEmitter();
+
+	/**
+	 * Sockets created by this server that have not yet disconnected.
+	 */
+	private readonly sockets = new Set<LocalWebSocket>();
+
+	private closed = false;
+	private closeP: Promise<void> | undefined;
 
 	constructor(public readonly pubsub: IPubSub) {}
 
@@ -97,12 +130,63 @@ export class LocalWebSocketServer implements IWebSocketServer {
 		this.events.on(event, listener);
 	}
 
+	// Stops accepting connections and disconnects every connected socket.
+	// Closing is idempotent: later calls return the result of the first.
+	// Every socket is disconnected even if disconnecting another one fails; failures are then rethrown.
 	public async close(): Promise<void> {
-		this.events.removeAllListeners();
+		if (this.closeP === undefined) {
+			let resolveClose: () => void = () => {};
+			let rejectClose: (error: unknown) => void = () => {};
+			// Assign closeP before disconnecting sockets, so that a close() call made from a "disconnect" listener
+			// returns the same result.
+			this.closeP = new Promise<void>((resolve, reject) => {
+				resolveClose = resolve;
+				rejectClose = reject;
+			});
+			this.closed = true;
+			this.events.removeAllListeners();
+
+			const errors: unknown[] = [];
+			for (const socket of [...this.sockets]) {
+				try {
+					socket.disconnect();
+				} catch (error) {
+					errors.push(error);
+				}
+			}
+			this.sockets.clear();
+
+			try {
+				throwIfErrors(errors, "Errors occurred while closing the local web socket server");
+				resolveClose();
+			} catch (error) {
+				rejectClose(error);
+			}
+		}
+		return this.closeP;
 	}
 
 	public createConnection(): LocalWebSocket {
 		const socket = new LocalWebSocket(uuid(), this);
+
+		if (this.closed) {
+			// A closed server accepts no connections. Fail the connection handshake the same way a
+			// dropped connection does, so clients fail promptly instead of waiting for their handshake
+			// timeout.
+			socket.disconnect();
+			socket.on("connect_document", () => {
+				queueMicrotask(() => socket.emit("disconnect"));
+			});
+			return socket;
+		}
+
+		this.sockets.add(socket);
+		socket.on("disconnect", () => {
+			if (!socket.connected) {
+				this.sockets.delete(socket);
+			}
+		});
+
 		const mockRequest = { url: "TestWebSocket" };
 		this.events.emit("connection", socket, mockRequest);
 		return socket;
