@@ -12,7 +12,7 @@ import type {
 	InstrumentedStorageTokenFetcher,
 } from "@fluidframework/odsp-driver-definitions/internal";
 import { createChildLogger } from "@fluidframework/telemetry-utils/internal";
-import { stub } from "sinon";
+import { spy, stub } from "sinon";
 
 import { convertToCompactSnapshot } from "../compactSnapshotWriter.js";
 import type { IOdspSnapshot } from "../contracts.js";
@@ -347,6 +347,25 @@ describe("OdspFileVersionFetcher (integration, stubbed fetch)", () => {
 			!urls[0]?.includes("/versions/"),
 			"the live epoch must not be read from a versioned URL",
 		);
+	});
+
+	it("getLiveDocumentEpoch leaves an already pinned tracker unchanged", async () => {
+		await epochTracker.validateEpoch("epoch-old", "treesLatest");
+		const validateSpy = spy(epochTracker, "validateEpoch");
+		const removeSpy = spy(epochTracker, "removeEntries");
+		try {
+			const { result } = await withFetch(
+				[await createResponse(epochHeaders("epoch-live"), new Uint8Array(0), 200)],
+				async () => fetcher.getLiveDocumentEpoch(),
+			);
+			assert.equal(result, "epoch-live", "the live epoch must still be returned");
+			assert.equal(epochTracker.fluidEpoch, "epoch-old");
+			assert.equal(validateSpy.callCount, 0, "the pinned tracker must not be revalidated");
+			assert.equal(removeSpy.callCount, 0, "persisted entries must not be cleared");
+		} finally {
+			validateSpy.restore();
+			removeSpy.restore();
+		}
 	});
 
 	it("getLiveDocumentEpoch sends host request headers without overriding authorization", async () => {
