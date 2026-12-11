@@ -40,6 +40,7 @@ This example deliberately hides the box's stored field:
 The explicit `BoxSchema` adds the public construction method.
 Erasure changes the TypeScript surface, not the runtime schema or stored data.
 Use that boundary when consumers should not depend on stored fields; otherwise expose concrete schema classes.
+See [Choose what to expose](./encapsulation-and-exports.mdx#choose-what-to-expose) for the trade-offs.
 
 {/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/configurableSchemaLibrary.integration.ts","language":"typescript","start":42,"end":66} */}
 
@@ -210,7 +211,7 @@ Give separate enums distinct scopes when their values overlap.
 <ApiLink package="fluid-framework" api="SchemaFactoryBeta.scopedFactory" /> can help assign distinct
 scopes. Keep the naming rule stable: distinct scopes prevent collisions, not incompatibility, and
 matching identifiers do not prove configurations are interchangeable. Handle changes through [schema
-evolution](../schema-evolution/index.mdx), not automatic package-version suffixes.
+evolution](../schema-evolution/schema-libraries.mdx), not automatic package-version suffixes.
 
 <span id="minimal-configuration-boundaries" />
 
@@ -230,7 +231,8 @@ Use their public contracts and release tags, not internal helpers, as extension 
 ## Versioning configurable libraries
 
 An unchanged factory signature does not guarantee an unchanged persisted schema.
-Test concrete child types and scopes against the library's compatibility policy, using [schema compatibility tests](../schema-evolution/testing-schema-upgrades.mdx#checking-schema-compatibility-in-tests) alongside domain-operation tests.
+Test concrete child types and scopes against the [library's compatibility policy](../schema-evolution/schema-libraries.mdx#responsibilities-of-library-authors), using [schema compatibility tests](../schema-evolution/testing-schema-upgrades.mdx#checking-schema-compatibility-in-tests) alongside domain-operation tests.
+See [Supported configurations](./testing-schema-libraries.mdx#supported-configurations) for cases to cover.
 Prefer one shared, tested configuration for each application's model.
 
 If a library must support different rollout stages, explicitly documented model variants or a compatibility threshold can select supported features.
