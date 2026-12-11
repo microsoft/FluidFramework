@@ -59,10 +59,8 @@ Our general strategy for this is as follows:
     implementations fork at the entrypoint and from that point on explicitly import browser or node
     specific files.)
 
-One thing it is important to be aware of is that our CJS support relies on copying a stub package.json
-file to dist/package.json to set the module type to commonjs. When resolving internal imports for CJS
-packages, module resolution will walk up from the \*.js file and discover this stub package.json. Because
-the stub package.json lacks an export map, internal imports will not be remapped.
+In Node.js, `require("@fluid-internal/client-utils")` loads the same ESM entrypoint as `import`.
+The package does not build a separate CommonJS copy.
 
 ## Export Reports and Linting
 
