@@ -12,15 +12,23 @@ import { withRevertToOperations } from "./revertToGeneration.js";
 import { atMost } from "./historyGeneration.js";
 import { schemaEditGenerator } from "./schemaWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
+import { rebaseOperations } from "./rebaseGeneration.js";
 
 describeStress("SharedTree axiom tests", ({ stressMode }) => {
 	// This suite exercises the logic that maintains backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
 	testSharedTreeAxioms({
 		title: "move and remove in sequence fields",
 		createCheckout: createNodCheckout,
-		generateOperations: withRevertToOperations(atMost(4, moveAndRemoveEditGenerator), 1),
-		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 6 : 6,
-		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 6 : 6,
+		prelude: {
+			length: 1,
+			generateOperations: atMost(4, moveAndRemoveEditGenerator),
+		},
+		generateOperations: rebaseOperations(
+			withRevertToOperations(atMost(4, moveAndRemoveEditGenerator), 1),
+			1,
+		),
+		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 4 : 6,
+		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 4 : 6,
 		config: {},
 	});
 	testSharedTreeAxioms({

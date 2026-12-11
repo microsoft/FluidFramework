@@ -154,8 +154,7 @@ export type SharedTreeAxiomName =
 	| "composition associativity"
 	| "rebase left-distributivity"
 	| "rebase right-distributivity"
-	| "codec roundtrip depth-1"
-	| "codec roundtrip rebased depth-1";
+	| "codec roundtrip";
 
 const testFullName: Record<SharedTreeAxiomName, string> = {
 	"rebase identity": "rebase identity: ε ↷ A <=> ε",
@@ -170,8 +169,7 @@ const testFullName: Record<SharedTreeAxiomName, string> = {
 		"rebase left-distributivity: B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2",
 	"rebase right-distributivity":
 		"rebase right-distributivity (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))",
-	"codec roundtrip depth-1": "roundtrips depth-1 changes through codec",
-	"codec roundtrip rebased depth-1": "roundtrips rebased depth-1 changes through codec",
+	"codec roundtrip": "roundtrips changes through codec",
 };
 
 /**
@@ -187,8 +185,24 @@ export interface SharedTreeAxiomTestConfig<TConfig> {
 	readonly createCheckout: () => TreeCheckout;
 	/** Generate operations compatible with the supplied checkout's schema. */
 	readonly generateOperations: SharedTreeOperationGenerator<TConfig>;
-	/** Configuration passed to the operation generator. */
+	/** Configuration passed to both operation generators. */
 	readonly config: TConfig;
+	/**
+	 * Histories to generate before testing each axiom.
+	 * Each axiom test runs from every generated prelude history.
+	 * Prelude histories start from the checkout returned by {@link SharedTreeAxiomTestConfig.createCheckout}.
+	 * Generator depth starts at zero for the prelude and restarts at zero for each axiom history.
+	 * When omitted, each axiom runs once without prelude commits.
+	 */
+	readonly prelude?: {
+		/** Number of prelude commits. Must be a nonnegative integer. Zero adds no commits. */
+		readonly length: number;
+		/**
+		 * Generate prelude operations compatible with the supplied checkout's schema.
+		 * Defaults to {@link SharedTreeAxiomTestConfig.generateOperations}.
+		 */
+		readonly generateOperations?: SharedTreeOperationGenerator<TConfig>;
+	};
 	/**
 	 * Number of commits in each history used to test composition application.
 	 * Must be an integer of at least 2.
@@ -217,6 +231,12 @@ export function testSharedTreeAxioms<TConfig>(
 	options: SharedTreeAxiomTestConfig<TConfig>,
 ): void {
 	const { title, createCheckout, generateOperations, config } = options;
+	const preludeLength = options.prelude?.length ?? 0;
+	const generatePreludeOperations = options.prelude?.generateOperations ?? generateOperations;
+	assert(
+		Number.isInteger(preludeLength) && preludeLength >= 0,
+		"Prelude length must be a nonnegative integer",
+	);
 	const numberOfEditsToVerifyCompositionApplication =
 		options.numberOfEditsToVerifyCompositionApplication ?? 3;
 	assert(
@@ -248,11 +268,38 @@ export function testSharedTreeAxioms<TConfig>(
 	function testAxiom(name: SharedTreeAxiomName, run: (this: Mocha.Context) => void): void {
 		it(testFullName[name], function () {
 			const reason = options.knownFailures?.[name];
-			if (reason === undefined) {
-				run.call(this);
-			} else {
-				assert.throws(
-					() => run.call(this),
+			const initial = parent;
+			let expectedFailureObserved = false;
+			for (const prelude of generateSharedTreeHistories(
+				initial,
+				generatePreludeOperations,
+				preludeLength,
+				config,
+			)) {
+				const seeded = initial.fork();
+				try {
+					for (const change of prelude) {
+						seeded.mainBranch.apply(change, CommitKind.Default, undefined);
+					}
+					parent = seeded;
+					try {
+						run.call(this);
+					} catch (error) {
+						if (reason === undefined) {
+							throw error;
+						}
+						// A known failure needs only one failing scenario across all preludes.
+						expectedFailureObserved = true;
+						break;
+					}
+				} finally {
+					parent = initial;
+					seeded.dispose();
+				}
+			}
+			if (reason !== undefined) {
+				assert(
+					expectedFailureObserved,
 					`Known failure unexpectedly passed: ${name}. Expected failure reason: ${reason}`,
 				);
 				this.skip();
@@ -447,7 +494,7 @@ export function testSharedTreeAxioms<TConfig>(
 			}
 		});
 
-		testAxiom("codec roundtrip depth-1", () => {
+		testAxiom("codec roundtrip", () => {
 			const formats = [...adapter.family.codecs.getSupportedFormats()].filter(
 				(format) => format !== ModularChangeFormatVersion.vDetachedRoots,
 			);
@@ -470,41 +517,6 @@ export function testSharedTreeAxioms<TConfig>(
 					// Verify: the decoded change is equivalent to the original change
 					assertSharedTreeReplayEqual(parent, [decoded], [original]);
 					scenarioNumber++;
-				}
-			}
-		});
-
-		testAxiom("codec roundtrip rebased depth-1", () => {
-			const formats = [...adapter.family.codecs.getSupportedFormats()].filter(
-				(format) => format !== ModularChangeFormatVersion.vDetachedRoots,
-			);
-			const codecs = formats.map((format) => adapter.family.codecs.resolve(format));
-			const sessionId = "session1" as SessionId;
-			const baseHistories = [...historiesOfDepth(1)];
-			let scenarioNumber = 0;
-			for (const [original] of historiesOfDepth(1)) {
-				for (const [baseChange] of baseHistories) {
-					const metadata = defaultRevisionMetadataFromChanges([baseChange, original]);
-					const rebased = adapter.rebase(original, baseChange, metadata);
-					const fork = parent.fork();
-					fork.mainBranch.apply(baseChange, CommitKind.Default, undefined);
-					for (const codec of codecs) {
-						const context: ChangeEncodingContext = {
-							originatorId: sessionId,
-							isSummary: false,
-							revision: original.revision,
-							idCompressor: testIdCompressor,
-						};
-
-						// Act: encode and then decode the original change through the codec
-						const encoded = codec.encode(rebased.change, context);
-						const decoded = tagChange(codec.decode(encoded, context), rebased.revision);
-
-						// Verify: the decoded rebased change is equivalent to the original rebased change
-						assertSharedTreeReplayEqual(fork, [decoded], [rebased]);
-						scenarioNumber++;
-					}
-					fork.dispose();
 				}
 			}
 		});
