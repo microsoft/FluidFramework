@@ -39,6 +39,9 @@ import {
 
 import { createLoader } from "./utils.js";
 
+const containers = new Set<IContainer>();
+const servers = new Set<ILocalDeltaConnectionServer>();
+
 const toComparableArray = (dir: ISharedMap): [string, unknown][] =>
 	[...dir.entries()].map(([key, value]) => [
 		key,
@@ -58,6 +61,7 @@ const initialize = async (options?: {
 	loaderProps: ILoaderProps;
 }> => {
 	const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	servers.add(deltaConnectionServer);
 
 	// Only pass a custom runtimeFactory when we need non-default runtime options; otherwise
 	// fall through to createLoader's default so we don't perturb the existing tests above.
@@ -98,6 +102,7 @@ const initialize = async (options?: {
 		codeDetails,
 		...loaderProps,
 	});
+	containers.add(container);
 	const { ITestFluidObject }: FluidObject<TestFluidObject> =
 		(await container.getEntryPoint()) ?? {};
 	assert(
@@ -116,6 +121,17 @@ const initialize = async (options?: {
 };
 
 describe("loadFrozenContainerFromPendingState", () => {
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		for (const server of servers) {
+			await server.close();
+		}
+		servers.clear();
+	});
+
 	it("loadFrozenContainerFromPendingState", async () => {
 		const { container, ITestFluidObject, urlResolver, codeLoader, documentServiceFactory } =
 			await initialize();
@@ -150,6 +166,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 			},
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 
 		assert(
 			frozenContainer.readOnlyInfo.readonly === true,
@@ -219,6 +236,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 			},
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -263,6 +281,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 			},
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -302,6 +321,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 			},
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -342,6 +362,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 			},
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -378,6 +399,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 
 			assert.strictEqual(
 				frozenContainer.readOnlyInfo.readonly,
@@ -413,6 +435,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -465,6 +488,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -505,6 +529,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -546,6 +571,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: initialPending,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -576,6 +602,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: layeredPending,
 				readOnly: false,
 			});
+			containers.add(secondFrozen);
 			const secondEntryPoint: FluidObject<TestFluidObject> =
 				await secondFrozen.getEntryPoint();
 			assert(
@@ -617,6 +644,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 
 			assert.strictEqual(
 				frozenContainer.readOnlyInfo.readonly,
@@ -650,6 +678,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				readOnly: false,
 				allowReconnect: false,
 			});
+			containers.add(frozenContainer);
 
 			assert.strictEqual(
 				frozenContainer.readOnlyInfo.readonly,
@@ -706,6 +735,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: layeredPending,
 				readOnly: false,
 			});
+			containers.add(replay);
 			const replayEntry: FluidObject<TestFluidObject> = await replay.getEntryPoint();
 			assert(replayEntry.ITestFluidObject !== undefined);
 			for (let i = 0; i < 6; i++) {
@@ -743,6 +773,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 					capabilities: { interactive: false },
 				},
 			});
+			containers.add(frozenContainer);
 
 			assert.strictEqual(
 				frozenContainer.readOnlyInfo.readonly,
@@ -793,6 +824,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -833,6 +865,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -874,6 +907,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: initialPending,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -916,6 +950,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: layeredPending,
 				readOnly: false,
 			});
+			containers.add(secondFrozen);
 			const secondEntryPoint: FluidObject<TestFluidObject> =
 				await secondFrozen.getEntryPoint();
 			assert(
@@ -962,6 +997,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			// Initial readonly state is covered by the dedicated `surfaces as not readonly`
 			// test; this one focuses on the post-forceReadonly transition.
 
@@ -1029,6 +1065,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 					request: { url },
 					pendingLocalState,
 				});
+				containers.add(frozenContainer);
 				assert.strictEqual(
 					frozenContainer.readOnlyInfo.readonly,
 					true,
@@ -1077,6 +1114,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 					pendingLocalState,
 					readOnly: false,
 				});
+				containers.add(frozenContainer);
 				assert.strictEqual(
 					frozenContainer.readOnlyInfo.readonly,
 					false,
@@ -1122,6 +1160,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 					pendingLocalState,
 					readOnly: false,
 				});
+				containers.add(frozenContainer);
 				const frozenEntryPoint: FluidObject<TestFluidObject> =
 					await frozenContainer.getEntryPoint();
 				assert(frozenEntryPoint.ITestFluidObject !== undefined);
@@ -1184,6 +1223,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 					request: { url },
 					pendingLocalState: layeredPending,
 				});
+				containers.add(liveContainer);
 				const liveEntryPoint: FluidObject<TestFluidObject> =
 					await liveContainer.getEntryPoint();
 				assert(liveEntryPoint.ITestFluidObject !== undefined);
@@ -1230,6 +1270,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				codeLoader,
 				pendingLocalState,
 			});
+			containers.add(frozenContainer);
 
 			assert.strictEqual(
 				frozenContainer.readOnlyInfo.readonly,
@@ -1283,6 +1324,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				codeLoader,
 				pendingLocalState,
 			});
+			containers.add(frozenContainer);
 
 			await assert.rejects(
 				async () => frozenContainer.getAbsoluteUrl(""),
@@ -1399,6 +1441,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				codeLoader,
 				pendingLocalState,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<TestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(
@@ -1442,6 +1485,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: initialPending,
 				readOnly: false,
 			});
+			containers.add(frozenContainer);
 			assert.strictEqual(
 				frozenContainer.readOnlyInfo.readonly,
 				false,
@@ -1476,6 +1520,7 @@ describe("loadFrozenContainerFromPendingState", () => {
 				pendingLocalState: layeredPending,
 				readOnly: false,
 			});
+			containers.add(secondFrozen);
 			const secondEntryPoint: FluidObject<TestFluidObject> =
 				await secondFrozen.getEntryPoint();
 			assert(

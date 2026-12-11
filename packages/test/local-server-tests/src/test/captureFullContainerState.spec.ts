@@ -38,7 +38,10 @@ import {
 	gcTreeKey,
 } from "@fluidframework/runtime-definitions/internal";
 import { isFluidHandle, toFluidHandleInternal } from "@fluidframework/runtime-utils/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 import {
 	createTestConfigProvider,
 	timeoutPromise,
@@ -48,6 +51,9 @@ import {
 } from "@fluidframework/test-utils/internal";
 
 import { createLoader } from "./utils.js";
+
+const containers = new Set<IContainer>();
+const servers = new Set<ILocalDeltaConnectionServer>();
 
 const toComparableArray = (map: ISharedMap): [string, unknown][] =>
 	[...map.entries()].map(([key, value]) => [
@@ -217,10 +223,12 @@ const initialize = async (): Promise<{
 	deltaConnectionServer: ReturnType<typeof LocalDeltaConnectionServer.create>;
 }> => {
 	const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	servers.add(deltaConnectionServer);
 	const { urlResolver, codeDetails, codeLoader, loaderProps, documentServiceFactory } =
 		createLoader({ deltaConnectionServer });
 
 	const container = await createDetachedContainer({ codeDetails, ...loaderProps });
+	containers.add(container);
 	const entryPoint: FluidObject<TestFluidObject> = (await container.getEntryPoint()) ?? {};
 	assert(
 		entryPoint.ITestFluidObject !== undefined,
@@ -237,15 +245,20 @@ const initialize = async (): Promise<{
 };
 
 describe("captureFullContainerState", () => {
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		for (const server of servers) {
+			await server.close();
+		}
+		servers.clear();
+	});
+
 	it("revives an unreferenced data store through saved ops without live storage reads", async () => {
-		const {
-			container,
-			testFluidObject,
-			urlResolver,
-			codeLoader,
-			documentServiceFactory,
-			deltaConnectionServer,
-		} = await initialize();
+		const { container, testFluidObject, urlResolver, codeLoader, documentServiceFactory } =
+			await initialize();
 		let frozenContainer: IContainer | undefined;
 		let documentService: IDocumentService | undefined;
 		try {
@@ -367,6 +380,7 @@ describe("captureFullContainerState", () => {
 				request: { url },
 				pendingLocalState,
 			});
+			containers.add(frozenContainer);
 			const frozenEntryPoint: FluidObject<ITestFluidObject> =
 				await frozenContainer.getEntryPoint();
 			assert(frozenEntryPoint.ITestFluidObject !== undefined, "Expected a test root");
@@ -385,10 +399,8 @@ describe("captureFullContainerState", () => {
 			assert(revivedAttachment !== undefined, "Expected the original attachment handle");
 			assert.deepStrictEqual(await revivedAttachment.get(), attachmentBytes);
 		} finally {
-			frozenContainer?.close();
+			frozenContainer?.dispose();
 			documentService?.dispose();
-			container.close();
-			await deltaConnectionServer.close();
 		}
 	});
 
@@ -453,6 +465,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -513,6 +526,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -565,6 +579,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -607,6 +622,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -672,6 +688,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -745,6 +762,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -833,6 +851,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
+		containers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -935,6 +954,7 @@ describe("captureFullContainerState", () => {
 				request: { url },
 				pendingLocalState: referenceState,
 			});
+			containers.add(loadedContainer);
 			await waitContainerToCatchUp(loadedContainer);
 			const entryPoint: FluidObject<TestFluidObject> = await loadedContainer.getEntryPoint();
 			assert(
@@ -970,6 +990,7 @@ describe("captureFullContainerState", () => {
 			urlResolver,
 			request: { url },
 		});
+		containers.add(finalContainer);
 		await waitContainerToCatchUp(finalContainer);
 		const finalEntryPoint: FluidObject<TestFluidObject> = await finalContainer.getEntryPoint();
 		assert(finalEntryPoint.ITestFluidObject !== undefined);

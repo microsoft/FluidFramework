@@ -118,8 +118,9 @@ describe("LocalTestServer", () => {
 		sharedString2 = await dataObject2.getSharedObject<SharedString>(stringId);
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		loaderContainerTracker.reset();
+		await deltaConnectionServer.close();
 	});
 
 	describe("Attach Op Handlers on Both Clients", () => {
@@ -180,9 +181,5 @@ describe("LocalTestServer", () => {
 			assert.equal(user1ReceivedMsgCount, 1, "User1 received message count is incorrect");
 			assert.equal(user2ReceivedMsgCount, 2, "User2 received message count is incorrect");
 		});
-	});
-
-	afterEach(async () => {
-		await deltaConnectionServer.webSocketServer.close();
 	});
 });

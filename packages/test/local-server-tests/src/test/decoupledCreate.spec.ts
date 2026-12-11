@@ -5,6 +5,7 @@
 
 import { strict as assert } from "assert";
 
+import type { IContainer } from "@fluidframework/container-definitions/internal";
 import {
 	createDetachedContainer,
 	loadExistingContainer,
@@ -79,9 +80,22 @@ async function createContainerOutOfBand(
 }
 
 describe("Scenario Test", () => {
-	it("Create container via a decoupled out of band function and validate both attaching container and freshly loaded container both work.", async () => {
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	let deltaConnectionServer: ILocalDeltaConnectionServer;
+	const containers = new Set<IContainer>();
 
+	beforeEach(() => {
+		deltaConnectionServer = LocalDeltaConnectionServer.create();
+	});
+
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		await deltaConnectionServer.close();
+	});
+
+	it("Create container via a decoupled out of band function and validate both attaching container and freshly loaded container both work.", async () => {
 		/*
 		 * Setup a document service factory that uses a user specifiable createContainerCallback.
 		 * This callback could make a different server call, and just needs to return the url
@@ -105,6 +119,7 @@ describe("Scenario Test", () => {
 		});
 
 		const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+		containers.add(container);
 
 		{
 			// put a bit of data in the detached container so we can validate later
@@ -123,6 +138,7 @@ describe("Scenario Test", () => {
 			// ensure and use the url we got from out of band create to load the container
 			assert(request !== undefined);
 			const container2 = await loadExistingContainer({ ...loaderProps2, request });
+			containers.add(container2);
 
 			// ensure the newly loaded container has the data we expect.
 			const entryPoint: FluidObject<ITestFluidObject> = await container2.getEntryPoint();
