@@ -73,7 +73,7 @@ export class FlubCheckPolicyTask extends LeafWithDoneFileTask {
 		const gitRepo = new GitRepo(this.node.pkg.directory);
 
 		// Cover all the changes (including adding and removing of files, regardless of their staged state) relative to HEAD.
-		const diff = await gitRepo.exec("diff HEAD", "diff HEAD");
+		const diff = await gitRepo.exec(["diff", "HEAD"], "diff HEAD");
 		const modificationHash = sha256(Buffer.from(diff));
 
 		return JSON.stringify({

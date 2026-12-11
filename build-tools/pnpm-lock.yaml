@@ -564,9 +564,6 @@ importers:
       async:
         specifier: ^3.2.6
         version: 3.2.6
-      date-fns:
-        specifier: ^3.6.0
-        version: 3.6.0
       debug:
         specifier: ^4.4.3
         version: 4.4.3(supports-color@8.1.1)
