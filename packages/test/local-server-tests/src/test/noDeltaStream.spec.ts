@@ -46,6 +46,7 @@ describe("Frozen Delta Stream", () => {
 
 	let deltaConnectionServer: ILocalDeltaConnectionServer;
 	let loaderContainerTracker: LoaderContainerTracker;
+	const storageOnlyContainers = new Set<IContainer>();
 
 	async function createContainer(): Promise<IContainer> {
 		const createDetachedContainerProps = createLoaderProps(
@@ -78,6 +79,8 @@ describe("Frozen Delta Stream", () => {
 		});
 		if (!storageOnly) {
 			loaderContainerTracker.addContainer(container);
+		} else {
+			storageOnlyContainers.add(container);
 		}
 		await loaderContainerTracker.ensureSynchronized();
 		return container;
@@ -92,6 +95,7 @@ describe("Frozen Delta Stream", () => {
 			new LocalResolver(),
 		);
 		const container = await loader.resolve({ url: documentLoadUrl });
+		storageOnlyContainers.add(container);
 		await loaderContainerTracker.ensureSynchronized();
 		return container;
 	}
@@ -114,8 +118,13 @@ describe("Frozen Delta Stream", () => {
 		await loaderContainerTracker.ensureSynchronized();
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		loaderContainerTracker.reset();
+		for (const container of storageOnlyContainers) {
+			container.dispose();
+		}
+		storageOnlyContainers.clear();
+		await deltaConnectionServer.close();
 	});
 
 	it("Validate Properties on Loaded Container With Frozen Delta Stream", async () => {
@@ -218,9 +227,5 @@ describe("Frozen Delta Stream", () => {
 		assert.strictEqual(dataObject.root.get("test"), "key", "mapKey");
 
 		container.close();
-	});
-
-	afterEach(async () => {
-		await deltaConnectionServer.webSocketServer.close();
 	});
 });

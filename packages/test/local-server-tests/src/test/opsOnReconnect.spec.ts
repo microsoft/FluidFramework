@@ -176,8 +176,10 @@ describe("Ops on Reconnect", () => {
 		await loaderContainerTracker.ensureSynchronized();
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		loaderContainerTracker.reset();
+		await deltaConnectionServer.close();
+		receivedValues = [];
 	});
 
 	describe("Ops on Container reconnect", () => {
@@ -768,10 +770,5 @@ describe("Ops on Reconnect", () => {
 				"Did not receive the ops that were re-sent",
 			);
 		});
-	});
-
-	afterEach(async () => {
-		await deltaConnectionServer.webSocketServer.close();
-		receivedValues = [];
 	});
 });
