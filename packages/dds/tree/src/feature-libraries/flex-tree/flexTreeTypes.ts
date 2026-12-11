@@ -219,6 +219,12 @@ export interface HydratedFlexTreeNode extends FlexTreeNode {
 	readonly context: FlexTreeHydratedContext;
 
 	/**
+	 * Reads a required, optional, or identifier field without allocating a field wrapper.
+	 * Returns undefined for an empty field and records a field observation.
+	 */
+	getFieldValue(key: FieldKey): FlexTreeUnknownUnboxed | undefined;
+
+	/**
 	 * The anchor node associated with this node
 	 *
 	 * @remarks

@@ -643,6 +643,28 @@ class Cursor extends SynchronousCursor implements ITreeSubscriptionCursor {
 		return new Cursor(this.forest, source ?? `fork: ${this.source}`, this.innerCursor.fork());
 	}
 
+	/** {@inheritDoc ITreeSubscriptionCursor.copyFrom} */
+	public copyFrom(source: ITreeSubscriptionCursor): void {
+		assert(
+			source instanceof Cursor && source.forest === this.forest,
+			"Cursors must share a forest",
+		);
+		assert(
+			source.state === ITreeSubscriptionCursorState.Current,
+			"Source cursor must be current",
+		);
+		assert(source.innerCursor !== undefined, "Source cursor must be current");
+		assert(
+			this.state !== ITreeSubscriptionCursorState.Freed,
+			"Target cursor must not be freed",
+		);
+		if (source !== this) {
+			this.innerCursor = source.innerCursor.fork();
+			this.state = ITreeSubscriptionCursorState.Current;
+			this.forest.currentCursors.add(this);
+		}
+	}
+
 	public free(): void {
 		assert(
 			this.state !== ITreeSubscriptionCursorState.Freed,

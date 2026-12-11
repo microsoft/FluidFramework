@@ -38,6 +38,7 @@ import {
 	type TreeNode,
 	type UnhydratedFlexTreeNode,
 	getInnerNode,
+	getOrCreateNodeFromInnerUnboxedNode,
 	type NodeSchemaMetadata,
 	type ImplicitAllowedTypes,
 	TreeNodeValid,
@@ -322,6 +323,10 @@ function createProxyHandler(
 			if (fieldInfo !== undefined) {
 				const flexNode = getInnerNode(proxy);
 				debugAssert(() => !flexNode.context.isDisposed() || "FlexTreeNode is disposed");
+				if (flexNode.isHydrated()) {
+					const value = flexNode.getFieldValue(fieldInfo.storedKey);
+					return value === undefined ? undefined : getOrCreateNodeFromInnerUnboxedNode(value);
+				}
 				const field = flexNode.tryGetField(fieldInfo.storedKey);
 				if (field !== undefined) {
 					return tryGetTreeNodeForField(field);

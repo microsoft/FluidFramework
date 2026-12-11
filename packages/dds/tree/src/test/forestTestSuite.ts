@@ -262,6 +262,58 @@ export function testForest(config: ForestTestConfiguration): void {
 		reader2.free();
 	});
 
+	for (const nodeMode of [false, true]) {
+		it(`copies cursor positions independently in ${nodeMode ? "node" : "field"} mode`, () => {
+			const forest = factory(new TreeStoredSchemaRepository(optionalArraySchema));
+			initializeForest(forest, fieldJsonCursor([[1, 2]]));
+			const source = forest.allocateCursor();
+			const target = forest.allocateCursor();
+			moveToDetachedField(forest, source);
+			source.enterNode(0);
+			source.enterField(EmptyKey);
+			if (nodeMode) source.enterNode(1);
+			for (let i = 0; i < 3; i++) {
+				target.copyFrom(source);
+				assert.equal(target.state, ITreeSubscriptionCursorState.Current);
+				if (nodeMode) {
+					assert.deepEqual(target.getPath(), source.getPath());
+					assert.equal(target.value, 2);
+					target.exitNode();
+				} else {
+					assert.deepEqual(target.getFieldPath(), source.getFieldPath());
+					target.enterNode(0);
+					assert.equal(target.value, 1);
+				}
+			}
+			target.copyFrom(source);
+			source.clear();
+			assert.throws(() => target.copyFrom(source));
+			target.copyFrom(target);
+			assert.equal(
+				target.mode,
+				nodeMode ? CursorLocationType.Nodes : CursorLocationType.Fields,
+			);
+			source.free();
+			assert.throws(() => target.copyFrom(source));
+			target.free();
+		});
+	}
+
+	it("rejects cursor copying across forests or into freed cursors", () => {
+		const forest = factory(new TreeStoredSchemaRepository(optionalArraySchema));
+		const other = factory(new TreeStoredSchemaRepository(optionalArraySchema));
+		const source = forest.allocateCursor();
+		const target = forest.allocateCursor();
+		const foreign = other.allocateCursor();
+		moveToDetachedField(forest, source);
+		moveToDetachedField(other, foreign);
+		assert.throws(() => target.copyFrom(foreign));
+		target.free();
+		assert.throws(() => target.copyFrom(source));
+		source.free();
+		foreign.free();
+	});
+
 	it("isEmpty: rootFieldKey", () => {
 		const forest = factory(new TreeStoredSchemaRepository(optionalArraySchema));
 		assert(forest.isEmpty);
