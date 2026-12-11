@@ -33,6 +33,47 @@ import {
 describe("Runtime", () => {
 	describe("Summarization", () => {
 		describe("Summarizer", () => {
+			it("clears the coordinator and stop timeouts as each wait finishes", async () => {
+				const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				try {
+					const deltaManager = new MockDeltaManager();
+					const logger = new MockLogger();
+					const runtime = Object.assign(new TypedEventEmitter<IContainerRuntimeEvents>(), {
+						deltaManager,
+						baseLogger: logger,
+						clientId: "summarizer",
+						disposeFn: () => {},
+					});
+					const stopped = new Deferred<SummarizerStopReason>();
+					const summarizer = new Summarizer(
+						runtime as unknown as ISummarizerRuntime,
+						() => ({
+							state: "disableHeuristics",
+							initialSummarizerDelayMs: 0,
+							maxAckWaitTime: 1000,
+							maxOpsSinceLastSummary: 100,
+						}),
+						{ submitSummary: sinon.stub(), refreshLatestSummaryAck: async () => {} },
+						{} as unknown as IFluidHandleContext,
+						new SummaryCollection(deltaManager, logger),
+						async () => ({
+							cancelled: false,
+							waitCancelled: stopped.promise,
+							stop: (reason) => stopped.resolve(reason),
+						}),
+					);
+					const run = summarizer.run("parent");
+					await clock.tickAsync(0);
+					assert.equal(clock.countTimers(), 0, "Coordinator creation left a timer pending");
+
+					summarizer.stop("summarizerClientDisconnected");
+					assert.equal(await run, "summarizerClientDisconnected");
+					assert.equal(clock.countTimers(), 0, "Stopping left a timer pending");
+				} finally {
+					clock.restore();
+				}
+			});
+
 			for (const retryOnFailure of [false, true]) {
 				it(`starts on demand without competing heuristics (retryOnFailure: ${retryOnFailure})`, async () => {
 					const clock = sinon.useFakeTimers();

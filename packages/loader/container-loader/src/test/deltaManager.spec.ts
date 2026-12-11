@@ -338,6 +338,31 @@ describe("Loader", () => {
 					assert.equal(counter, 1, "One noop should be requested");
 				});
 
+				it("Disconnect clears the pending time interval noop timer", async () => {
+					let counter = 0;
+					const noopHeuristic = new NoopHeuristic(100, Number.POSITIVE_INFINITY);
+					noopHeuristic.on("wantsNoop", () => {
+						counter++;
+						noopHeuristic.notifyMessageSent();
+					});
+					const timerCount = clock.countTimers();
+					noopHeuristic.notifyMessageProcessed(generateOp());
+					assert.equal(
+						clock.countTimers(),
+						timerCount + 1,
+						"Processing an op starts the timer",
+					);
+
+					noopHeuristic.notifyDisconnect();
+					assert.equal(clock.countTimers(), timerCount, "Disconnect clears the timer");
+					await tickClock(100);
+					assert.equal(counter, 0, "No noop requested after disconnect");
+
+					noopHeuristic.notifyMessageProcessed(generateOp());
+					await tickClock(100);
+					assert.equal(counter, 1, "Next processed op restarts the timer");
+				});
+
 				it("1k op frequency will generate noop at op intervals", async () => {
 					let counter = 0;
 					const noopHeuristic = new NoopHeuristic(Number.POSITIVE_INFINITY, 1000);

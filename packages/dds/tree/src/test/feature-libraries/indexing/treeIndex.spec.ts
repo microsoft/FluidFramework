@@ -25,14 +25,16 @@ import { getOrCreateHydratedFlexTreeNode } from "../../../feature-libraries/inde
 import type { SchematizingSimpleTreeView } from "../../../shared-tree/index.js";
 import { Tree } from "../../../shared-tree/index.js";
 import {
+	type DirtyTreeStatus,
 	getInnerNode,
 	SchemaFactory,
+	trackDirtyNodes,
 	TreeViewConfiguration,
 	type TreeNode,
 } from "../../../simple-tree/index.js";
 import { getOrCreateNodeFromInnerNode } from "../../../simple-tree/index.js";
 import { brand, disposeSymbol, getOrCreate } from "../../../util/index.js";
-import { getView, TestTreeProviderLite } from "../../utils.js";
+import { createTestUndoRedoStacks, getView, TestTreeProviderLite } from "../../utils.js";
 
 function readStringField(cursor: ITreeSubscriptionCursor, fieldKey: FieldKey): string {
 	cursor.enterField(fieldKey);
@@ -385,6 +387,39 @@ describe("tree indexes", () => {
 			nest.bird.eggs.removeAt(0);
 			assertContents(["red", nest]);
 		});
+
+		it("tracks a nested edit to a removed tree before it is restored", () => {
+			const view = getView(new TreeViewConfiguration({ schema: Root }));
+			const nest = new Nest({ bird: { eggs: [{ color: "blue" }] } });
+			view.initialize({ nests: [nest] });
+			const egg = nest.bird.eggs[0];
+			const fork = view.fork();
+			fork.root.nests[0].bird.eggs[0].color = "green";
+
+			const { undoStack, unsubscribe } = createTestUndoRedoStacks(view.checkout.events);
+			view.root.nests.removeAt(0);
+			const undo = undoStack.pop() ?? assert.fail("Expected deletion undo");
+
+			// Start tracking after removal to observe only the merged edit.
+			const dirty = new Map<TreeNode, DirtyTreeStatus>();
+			const stopTracking = trackDirtyNodes(view, dirty);
+			const { index, assertContents } = createNestIndex(view);
+			view.merge(fork);
+			assert.equal(dirty.get(nest), undefined);
+			assert.equal(dirty.get(egg), "changed");
+			assertContents();
+			assert.deepEqual(
+				new Set([...index.allEntries()].map(([key]) => key)),
+				new Set(["green"]),
+			);
+
+			undo.revert();
+			assertContents(["green", nest]);
+			stopTracking();
+			index.dispose();
+			unsubscribe();
+			view.dispose();
+		});
 	});
 
 	it("does not include nodes that are detached when the index is created", () => {
@@ -541,7 +576,7 @@ describe("tree indexes", () => {
 		assert.throws(() => index2.dispose());
 	});
 
-	it("completely removes nodes when they are garbage collected", () => {
+	it("completely removes rekeyed nodes when they are garbage collected", () => {
 		const provider = new TestTreeProviderLite(1);
 		const tree = provider.trees[0];
 		const view = tree.kernel.viewWith(
@@ -555,9 +590,13 @@ describe("tree indexes", () => {
 		);
 		provider.synchronizeMessages();
 		const { index } = createIndex(view);
+		const { index: indexToDispose } = createIndex(view);
 		const parent = view.root;
 		const child = parent.child;
 		assert(child !== undefined);
+		child.childKey = "updated";
+		assert.equal(index.has(childId), false);
+		indexToDispose.dispose();
 		parent.child = undefined;
 		provider.synchronizeMessages();
 		// check that the detached child still exists on the index
@@ -565,7 +604,7 @@ describe("tree indexes", () => {
 			[...index.allEntries()],
 			[
 				[parentId, [0]],
-				[childId, [1]],
+				["updated", [1]],
 			],
 		);
 		// send an edit so that the detached node is garbage collected
