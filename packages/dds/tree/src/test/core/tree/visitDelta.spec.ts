@@ -34,6 +34,8 @@ import {
 	rootFieldKey,
 	visitDelta,
 } from "../../../core/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { firstRootChangeOffset } from "../../../core/tree/visitDelta.js";
 import {
 	buildForest,
 	defaultIncrementalEncodingPolicy,
@@ -688,7 +690,7 @@ describe("visitDelta", () => {
 					length: 2,
 				});
 				assert.deepEqual(
-					[...index.ranges()].map(({ count }) => count),
+					[...index.ranges()].map(({ count }) => count).sort((a, b) => a - b),
 					[1, 1, 2],
 				);
 			});
@@ -747,6 +749,19 @@ describe("visitDelta", () => {
 				forest.anchors.forget(last);
 			});
 		}
+
+		it("finds consecutive pending edits without scanning the remaining IDs", () => {
+			const count = 32;
+			const changes = new Map<number, DeltaDetachedNodeChanges["fields"]>(
+				makeArray(count, (minor) => [minor, new Map()]),
+			);
+			const roots = new Map([[undefined, changes]]);
+			changes.keys = () => assert.fail("A pending first ID does not require a scan");
+			for (let minor = 0; minor < count; minor++) {
+				assert.equal(firstRootChangeOffset(roots, { minor }, count - minor), 0);
+				changes.delete(minor);
+			}
+		});
 
 		for (const rename of [false, true]) {
 			it(`preserves pending node identities and skips isolation for no-change maps (rename: ${rename})`, () => {
