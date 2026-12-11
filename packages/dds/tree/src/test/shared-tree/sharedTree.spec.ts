@@ -15,10 +15,15 @@ import type {
 import { SummaryType } from "@fluidframework/driver-definitions";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
 import { startEphemeralService } from "@fluidframework/local-driver/internal";
+import { TelemetryContext } from "@fluidframework/runtime-utils/internal";
 import type {
 	ISharedObjectKind,
 	SharedObjectKindAlpha,
 } from "@fluidframework/shared-object-base/internal";
+import {
+	type IMockLoggerExt,
+	TelemetryDataTag,
+} from "@fluidframework/telemetry-utils/internal";
 import {
 	MockContainerRuntimeFactory,
 	MockFluidDataStoreRuntime,
@@ -59,6 +64,7 @@ import { UniformChunk } from "../../feature-libraries/chunked-forest/uniformChun
 import {
 	ComparisonForest,
 	flexTreeSlot,
+	getChunkCounts,
 	MockNodeIdentifierManager,
 	TreeCompressionStrategy,
 	TreeStatus,
@@ -606,6 +612,84 @@ describe("SharedTree", () => {
 		assert(schemaReadCompleted);
 		assert(forestRead);
 		assert.deepEqual([...loadedTree.viewWith(configuration).root], ["loaded"]);
+	});
+
+	describe("chunk count telemetry", () => {
+		const factory = configuredSharedTree({ forest: ForestTypeOptimized }).getFactory();
+		const configuration = new TreeViewConfiguration({ schema: StringArray });
+
+		function chunkCountEvents(logger: IMockLoggerExt): Record<string, unknown>[] {
+			return logger.events().filter((event) => event.eventName.endsWith("ChunkCounts"));
+		}
+
+		it("sends chunk counts only for a summary with a telemetry context", async () => {
+			const provider = new TestTreeProviderLite(1, factory);
+			const tree = provider.trees[0];
+			tree.viewWith(configuration).initialize(["a", "b", "c"]);
+			provider.synchronizeMessages();
+
+			// Garbage collection and summaries without a telemetry context send no event.
+			tree.getGCData();
+			await tree.summarize();
+			assert.equal(chunkCountEvents(provider.logger).length, 0);
+
+			await tree.summarize(false, false, new TelemetryContext());
+			const events = chunkCountEvents(provider.logger);
+			assert.equal(events.length, 1);
+			assert.equal(events[0]?.trigger, "summarize");
+			assert.equal(events[0]?.nodeCount, 4);
+			assert.deepEqual(
+				{
+					totalChunkCount: events[0]?.totalChunkCount,
+					uniformChunkCount: events[0]?.uniformChunkCount,
+					basicChunkCount: events[0]?.basicChunkCount,
+					sequenceChunkCount: events[0]?.sequenceChunkCount,
+					nodeCount: events[0]?.nodeCount,
+				},
+				getChunkCounts(tree.kernel.checkout.forest),
+			);
+			assert.deepEqual(events[0]?.channelId, {
+				value: tree.id,
+				tag: TelemetryDataTag.CodeArtifact,
+			});
+			assert.equal(typeof events[0]?.timeSinceForestLoadMs, "number");
+		});
+
+		it("does not count removed content", async () => {
+			const provider = new TestTreeProviderLite(1, factory);
+			const tree = provider.trees[0];
+			const view = tree.viewWith(configuration);
+			view.initialize(["a", "b", "c"]);
+			view.root.removeAt(0);
+			provider.synchronizeMessages();
+
+			await tree.summarize(false, false, new TelemetryContext());
+			const events = chunkCountEvents(provider.logger);
+			assert.equal(events.length, 1);
+			assert.equal(events[0]?.nodeCount, 3);
+		});
+
+		it("sends chunk counts when a loaded tree receives an edit and summarizes again", async () => {
+			const provider = await TestTreeProvider.create(1, SummarizeType.onDemand, factory);
+			const view = provider.trees[0].viewWith(configuration);
+			view.initialize(["a", "b", "c"]);
+			await provider.ensureSynchronized();
+			await provider.summarize();
+
+			const eventName = "fluid:telemetry:FluidDataStoreRuntime:ChunkCounts";
+			provider.tracker.registerExpectedEvent(
+				// The new client loads the forest from the summary.
+				{ eventName, trigger: "load", nodeCount: 4 },
+				// The summarizer sends the counts after the edit.
+				{ eventName, trigger: "summarize", nodeCount: 3 },
+			);
+			const loadedTree = await provider.createTree();
+			loadedTree.viewWith(configuration).root.removeAt(0);
+			await provider.ensureSynchronized();
+			await provider.summarize();
+
+			assert.deepEqual(provider.tracker.reportAndClearTrackedEvents().expectedNotFound, []);
+		});
 	});
 
 	it("can summarize and load", async () => {

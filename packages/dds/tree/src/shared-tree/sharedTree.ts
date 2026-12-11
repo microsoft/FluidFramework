@@ -3,17 +3,23 @@
  * Licensed under the MIT License.
  */
 
+import { performanceNow } from "@fluid-internal/client-utils";
 import type { IFluidLoadable } from "@fluidframework/core-interfaces/internal";
 import { assert, fail } from "@fluidframework/core-utils/internal";
 import type { IChannelStorageService } from "@fluidframework/datastore-definitions/internal";
 import type { IIdCompressor, StableId } from "@fluidframework/id-compressor";
-import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
+import type {
+	IExperimentalIncrementalSummaryContext,
+	ISummaryTreeWithStats,
+	ITelemetryContext,
+	OldestSupportedClientVersion,
+} from "@fluidframework/runtime-definitions/internal";
 import type {
 	IChannelView,
 	IFluidSerializer,
 	SharedKernel,
 } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { tagCodeArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
 import { lt } from "semver-ts";
 
 import {
@@ -53,6 +59,7 @@ import {
 	defaultSchemaPolicy,
 	fieldBatchCodecBuilder,
 	forestCodecBuilder,
+	getChunkCounts,
 	jsonableTreeFromFieldCursor,
 	makeMitigatedChangeFamily,
 	type FieldBatchEncodingContext,
@@ -188,6 +195,12 @@ export class SharedTreeKernel
 	implements SharedKernel
 {
 	public readonly checkout: TreeCheckout;
+
+	/**
+	 * The time at which the forest was created or loaded, from {@link @fluid-internal/client-utils#performanceNow}.
+	 */
+	private forestLoadTime: number = performanceNow();
+
 	public get storedSchema(): TreeStoredSchemaRepository {
 		return this.checkout.storedSchema;
 	}
@@ -441,6 +454,62 @@ export class SharedTreeKernel
 	public override async loadCore(services: IChannelStorageService): Promise<void> {
 		await super.loadCore(services);
 		this.checkout.load();
+		this.forestLoadTime = performanceNow();
+		this.sendChunkCounts({ trigger: "load" });
+	}
+
+	public override summarizeCore(
+		serializer: IFluidSerializer,
+		telemetryContext?: ITelemetryContext,
+		incrementalSummaryContext?: IExperimentalIncrementalSummaryContext,
+		fullTree?: boolean,
+	): ISummaryTreeWithStats {
+		const summary = super.summarizeCore(
+			serializer,
+			telemetryContext,
+			incrementalSummaryContext,
+			fullTree,
+		);
+		// Only a summary from the summarizer has a telemetryContext, so only that summary sends an event.
+		if (telemetryContext !== undefined) {
+			this.sendChunkCounts({
+				trigger: "summarize",
+				timeSinceForestLoadMs: performanceNow() - this.forestLoadTime,
+			});
+		}
+		return summary;
+	}
+
+	/**
+	 * Sends the chunk counts of the forest as a telemetry event.
+	 * @remarks
+	 * Sends nothing if there is no logger or if the forest is not a chunked forest.
+	 * If the count fails, sends an error event and does not throw, so that a telemetry failure cannot cause a load or a summary to fail.
+	 * @param properties - The operation that sends the event, and for a summary, the time since the forest was created or loaded.
+	 */
+	private sendChunkCounts(
+		properties:
+			| { readonly trigger: "load" }
+			| { readonly trigger: "summarize"; readonly timeSinceForestLoadMs: number },
+	): void {
+		const logger = this.breaker.logger;
+		if (logger === undefined) {
+			return;
+		}
+		try {
+			const chunkCounts = getChunkCounts(this.checkout.forest);
+			if (chunkCounts === undefined) {
+				return;
+			}
+			logger.sendTelemetryEvent({
+				eventName: "ChunkCounts",
+				...properties,
+				...chunkCounts,
+				...tagCodeArtifacts({ channelId: this.sharedObject.id }),
+			});
+		} catch (error) {
+			logger.sendErrorEvent({ eventName: "ChunkCountsFailed", ...properties }, error);
+		}
 	}
 
 	public override didAttach(): void {

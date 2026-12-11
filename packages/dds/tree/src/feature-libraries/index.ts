@@ -130,6 +130,8 @@ export {
 	defaultIncrementalEncodingPolicy,
 	type IncrementalDecoder,
 	type IncrementalEncoder,
+	type ChunkCounts,
+	getChunkCounts,
 } from "./chunked-forest/index.js";
 
 export {
