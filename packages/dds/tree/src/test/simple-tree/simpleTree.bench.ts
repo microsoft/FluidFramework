@@ -17,12 +17,18 @@ import {
 import {
 	SchemaFactory,
 	SchemaFactoryAlpha,
+	getInnerNode,
 	TreeViewConfiguration,
 	type ImplicitFieldSchema,
 	type TreeNode,
 	type TreeNodeSchema,
 } from "../../simple-tree/index.js";
 import { TestTreeProviderLite, configureBenchmarkHooks } from "../utils.js";
+import {
+	createIndependentTreeAlpha,
+	ForestTypeOptimized,
+	ForestTypeReference,
+} from "../../shared-tree/index.js";
 
 import {
 	generateDeepSimpleTree,
@@ -58,6 +64,61 @@ const nodesCountDeep = [
 describe("SimpleTree benchmarks", () => {
 	configureBenchmarkHooks();
 	describe("Read SimpleTree", () => {
+		describe("Object-property traversal after edits", () => {
+			const sf = new SchemaFactory("property-traversal-benchmark");
+			class Value extends sf.object("Value", { value: sf.number }) {}
+			class Item extends sf.object("Item", { child: Value }) {}
+			class Items extends sf.array("Items", Item) {}
+			class Root extends sf.object("Root", { items: Items, revision: sf.number }) {}
+
+			for (const [name, forest] of [
+				["optimized", ForestTypeOptimized],
+				["reference", ForestTypeReference],
+			] as const) {
+				for (const count of [32, 512]) {
+					benchmarkIt({
+						title: `Object-property traversal after edits: ${count} items (${name})`,
+						...benchmarkDurationBatchless({
+							benchmarkFn: (state) => {
+								const tree = createIndependentTreeAlpha({ forest });
+								const view = tree.viewWith(new TreeViewConfiguration({ schema: Root }));
+								view.initialize({
+									items: Array.from({ length: count }, () => ({ child: { value: 1 } })),
+									revision: 0,
+								});
+								const root = view.root;
+								const walk = (): number => {
+									let sum = 0;
+									for (let pass = 0; pass < 3; pass++) {
+										// eslint-disable-next-line @typescript-eslint/prefer-for-of -- Measure ordinary array-index access, not iteration.
+										for (let index = 0; index < root.items.length; index++) {
+											sum += root.items[index].child.value;
+										}
+									}
+									return sum;
+								};
+								assert.equal(walk(), count * 3);
+								let running: boolean;
+								do {
+									root.revision++;
+									let sum = 0;
+									running = state.time(() => {
+										sum = walk();
+									});
+									assert.equal(sum, count * 3);
+								} while (running);
+								const inner = getInnerNode(root);
+								assert(inner.isHydrated());
+								const checkout = inner.context.checkout;
+								view.dispose();
+								checkout.dispose();
+							},
+						}),
+					});
+				}
+			}
+		});
+
 		const leafValue = 1;
 		for (const [numberOfNodes, benchmarkType] of nodesCountDeep) {
 			benchmarkIt({

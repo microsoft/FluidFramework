@@ -52,7 +52,7 @@ import {
 	flexTreeSlot,
 } from "./flexTreeTypes.js";
 import { LazyEntity } from "./lazyEntity.js";
-import { type LazyTreeNode, getOrCreateHydratedFlexTreeNode } from "./lazyNode.js";
+import { LazyTreeNode, getOrCreateHydratedFlexTreeNode } from "./lazyNode.js";
 import { indexForAt, treeStatusFromAnchorCache } from "./utilities.js";
 
 /**
@@ -79,13 +79,13 @@ import { indexForAt, treeStatusFromAnchorCache } from "./utilities.js";
  * `makeField` builds a field anchor even on cache hits; `getCachedField` avoids that work when the parent wrapper is already available.
  * Reuse also reduces repeated field-access costs by avoiding wrapper allocation, cursor creation, and listener registration.
  */
-const fieldCache: WeakMap<LazyTreeNode, Map<FieldKey, FlexTreeField>> = new WeakMap();
+const fieldCache: WeakMap<LazyTreeNode, Map<FieldKey, LazyField>> = new WeakMap();
 
 /**
  * Looks up a field without navigating a cursor.
  * The caller must validate the owning node's lifetime before using the result.
  */
-export function getCachedField(node: LazyTreeNode, key: FieldKey): FlexTreeField | undefined {
+export function getCachedField(node: LazyTreeNode, key: FieldKey): LazyField | undefined {
 	return fieldCache.get(node)?.get(key);
 }
 
@@ -97,7 +97,7 @@ export function makeField(
 	const fieldAnchor = cursor.buildFieldAnchor();
 	let usedAnchor = false;
 
-	const makeFlexTreeField = (): FlexTreeField => {
+	const makeFlexTreeField = (): LazyField => {
 		usedAnchor = true;
 		const field = new (
 			kindToClass.get(schema) ?? fail(0xb0f /* missing field implementation */)
@@ -122,16 +122,13 @@ export function makeField(
 		return makeFlexTreeField();
 	}
 
-	const innerCache = getOrCreate(
-		fieldCache,
-		cacheKey,
-		() => new Map<FieldKey, FlexTreeField>(),
-	);
+	const innerCache = getOrCreate(fieldCache, cacheKey, () => new Map<FieldKey, LazyField>());
 	const result = getOrCreate(innerCache, fieldAnchor.fieldKey, makeFlexTreeField);
 	if (!usedAnchor) {
 		// The anchor must be disposed to avoid leaking. In the case of a cache hit,
 		// we are not transferring ownership to a new FlexTreeField, so it must be disposed of here to avoid the leak.
 		context.checkout.forest.anchors.forget(fieldAnchor.parent);
+		result.restoreCursor(cursor);
 	}
 	return result;
 }
@@ -488,6 +485,9 @@ export function unboxedFlexNode(
 	if (child !== undefined) {
 		const cached = child.slots.get(flexTreeSlot);
 		if (cached !== undefined) {
+			assert(cached.context === context, "Contexts must match");
+			assert(cached instanceof LazyTreeNode, "Expected LazyTreeNode");
+			cached.restoreCursor(cursor);
 			return cached;
 		}
 	}
