@@ -4,7 +4,7 @@
  */
 
 import { fail } from "@fluidframework/core-utils/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 import { VersionDispatchingCodecBuilder, FluidClientVersion } from "../../codec/index.js";
 import {
@@ -191,7 +191,7 @@ function decodeV3(f: FormatV3): TreeStoredSchema {
  */
 export const schemaCodecBuilder = VersionDispatchingCodecBuilder.build("Schema", [
 	{
-		minVersionForCollab: lowestMinVersionForCollab,
+		minVersionForCollab: oldestSupportedClientVersionFloor,
 		formatVersion: SchemaFormatVersion.v1,
 		codec: {
 			encode: (data: TreeStoredSchema) => encodeRepoV1(data),
