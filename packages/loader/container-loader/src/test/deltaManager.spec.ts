@@ -22,6 +22,7 @@ import {
 	type IStream,
 	type IStreamResult,
 } from "@fluidframework/driver-definitions/internal";
+import { streamFromMessages } from "@fluidframework/driver-utils/internal";
 import {
 	createChildLogger,
 	isFluidError,
@@ -646,15 +647,19 @@ describe("Loader", () => {
 				}
 			});
 
-			describe("Sequence number initialization", () => {
+			describe("Read connection checkpoints", () => {
 				async function connectBeforeSnapshot(
 					checkpointSequenceNumber: number | undefined,
+					storage?: IDocumentDeltaStorageService,
 				): Promise<void> {
 					deltaConnection = Object.assign(new MockDocumentDeltaConnection("test"), {
 						checkpointSequenceNumber,
 					});
 					deltaConnection.mode = "read";
-					const service = new MockDocumentService(undefined, () => deltaConnection);
+					const service = new MockDocumentService(
+						storage === undefined ? undefined : () => storage,
+						() => deltaConnection,
+					);
 					const client: IClient = {
 						mode: "read",
 						details: { capabilities: { interactive: true } },
@@ -689,6 +694,119 @@ describe("Loader", () => {
 
 				afterEach(() => {
 					deltaManager.dispose();
+				});
+
+				async function startStalledReader(): Promise<{
+					calls: { from: number; to: number | undefined; at: number }[];
+					signals: AbortSignal[];
+					ops: ISequencedDocumentMessage[];
+					showThrough: (last: number) => void;
+				}> {
+					const ops = Array.from({ length: 9 }, () => generateOp());
+					const calls: { from: number; to: number | undefined; at: number }[] = [];
+					const signals: AbortSignal[] = [];
+					let visible = 1;
+					let timerRan = false;
+					setTimeout(() => {
+						timerRan = true;
+					}, 0);
+					await connectBeforeSnapshot(6, {
+						fetchMessages(from, to, signal) {
+							calls.push({ from, to, at: clock.now });
+							assert(signal !== undefined);
+							signals.push(signal);
+							// Fail promptly rather than letting a microtask loop starve the test runner.
+							assert(calls.length <= 2 || timerRan, "A timer must run before retrying");
+							assert(calls.length < 100, "Unexpected number of storage reads");
+							return streamFromMessages(
+								Promise.resolve(
+									ops.slice(from - 1, to === undefined ? visible : Math.min(visible, to - 1)),
+								),
+							);
+						},
+					});
+					await deltaManager.attachOpHandler(
+						0,
+						0,
+						{ process() {}, processSignal() {} },
+						"all",
+					);
+					await yieldEventLoop();
+					assert.deepEqual(
+						calls.map(({ from, to }) => [from, to]),
+						[
+							[1, undefined],
+							[1, undefined],
+						],
+						"The first checkpoint recovery read is immediate and open-ended",
+					);
+					return {
+						calls,
+						signals,
+						ops,
+						showThrough: (last) => {
+							visible = last;
+						},
+					};
+				}
+
+				it("yields, backs off on overlap-only reads, and recovers a quiet tail after prolonged lag", async () => {
+					const mockLogger = new MockLogger();
+					logger = createChildLogger({ logger: mockLogger });
+					const { calls, showThrough } = await startStalledReader();
+					await clock.tickAsync(0);
+					assert.equal(calls.length, 3);
+					assert.equal(calls[2].at, calls[1].at);
+					await clock.tickAsync(120_000);
+					assert.equal(deltaManager.disposed, false);
+					assert.equal(deltaManager.lastSequenceNumber, 1);
+					const atCap = calls.filter(({ at }) => at > 40_000);
+					assert.equal(atCap.length, 10);
+					assert(atCap.slice(1).every(({ at }, i) => at - atCap[i].at === 8000));
+					const lagEvents = mockLogger.events.filter((e) =>
+						e.eventName.endsWith("CheckpointStorageLag"),
+					);
+					assert.equal(lagEvents.length, 1);
+					assert.equal(lagEvents[0].category, "performance");
+					showThrough(3);
+					await clock.tickAsync(48_000);
+					assert.equal(deltaManager.lastSequenceNumber, 3);
+					assert.deepEqual(
+						mockLogger.events
+							.filter((e) => e.eventName.endsWith("CheckpointStorageLag"))
+							.map((e) => e.lastQueuedSequenceNumber),
+						[1, 3],
+						"Only contiguous progress starts a new lag diagnostic episode",
+					);
+					showThrough(9);
+					await clock.tickAsync(8000);
+					assert.equal(deltaManager.lastSequenceNumber, 9);
+					assert(calls.every(({ to }) => to === undefined));
+				});
+
+				it("prioritizes a newly held live op over a checkpoint retry", async () => {
+					const { calls, ops, showThrough } = await startStalledReader();
+					await clock.tickAsync(40_000);
+					const count = calls.length;
+					showThrough(7);
+					deltaConnection.emitOp(docId, [ops[7]]);
+					await yieldEventLoop();
+					assert.equal(deltaManager.lastSequenceNumber, 8);
+					assert.deepEqual(calls.slice(count), [{ from: 1, to: 8, at: clock.now }]);
+				});
+
+				it("stops polling when disposed during checkpoint backoff", async () => {
+					const { calls, signals } = await startStalledReader();
+					await clock.tickAsync(40_000);
+					const before = calls.length;
+					deltaManager.dispose();
+					await clock.tickAsync(120_000);
+					assert.equal(calls.length, before);
+					assert.equal(clock.countTimers(), 0);
+					assert(
+						signals.every((signal) => !signal.aborted),
+						"Completed reads must detach their abort listener",
+					);
 				});
 
 				for (const snapshotSequenceNumber of [0, 10]) {

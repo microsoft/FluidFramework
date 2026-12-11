@@ -3,6 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import { performanceNow } from "@fluid-internal/client-utils";
 import type { ICriticalContainerError } from "@fluidframework/container-definitions";
 import type {
 	IDeltaManagerEvents,
@@ -19,7 +20,7 @@ import type {
 import { LogLevel } from "@fluidframework/core-interfaces";
 import { JsonParse } from "@fluidframework/core-interfaces/internal";
 import type { IThrottlingWarning, JsonString } from "@fluidframework/core-interfaces/internal";
-import { assert } from "@fluidframework/core-utils/internal";
+import { assert, PromiseTimer } from "@fluidframework/core-utils/internal";
 import type { ConnectionMode } from "@fluidframework/driver-definitions";
 import {
 	type IDocumentDeltaStorageService,
@@ -33,7 +34,11 @@ import {
 	type IClientConfiguration,
 	type ISequencedDocumentSystemMessage,
 } from "@fluidframework/driver-definitions/internal";
-import { NonRetryableError, isRuntimeMessage } from "@fluidframework/driver-utils/internal";
+import {
+	calculateMaxWaitTime,
+	NonRetryableError,
+	isRuntimeMessage,
+} from "@fluidframework/driver-utils/internal";
 import {
 	DataCorruptionError,
 	DataProcessingError,
@@ -172,6 +177,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
+	#checkpointRetryTimer: PromiseTimer | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
 	#currentlyProcessingOps: boolean = false;
@@ -699,6 +705,10 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		if (this.deltaStorage === undefined) {
 			this.deltaStorage = await docService.connectToDeltaStorage();
 		}
+		const closeSignal = this.closeAbortController.signal;
+		if (closeSignal.aborted) {
+			return;
+		}
 
 		let cancelFetch: (op: ISequencedDocumentMessage) => boolean;
 
@@ -749,12 +759,10 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			}
 		};
 
+		const onClose = (): void => controller.abort(closeSignal.reason);
 		try {
 			this._inbound.on("push", opListener);
-			assert(this.closeAbortController.signal.onabort === null, 0x1e8 /* "reentrancy" */);
-			this.closeAbortController.signal.addEventListener("abort", () =>
-				controller.abort(this.closeAbortController.signal.reason),
-			);
+			closeSignal.addEventListener("abort", onClose);
 
 			const stream = this.deltaStorage.fetchMessages(
 				from, // inclusive
@@ -785,8 +793,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 					reason: controller.signal.reason,
 				});
 			}
-			// eslint-disable-next-line unicorn/no-null, unicorn/prefer-add-event-listener
-			this.closeAbortController.signal.onabort = null;
+			closeSignal.removeEventListener("abort", onClose);
 			this._inbound.off("push", opListener);
 			assert(!opsFromFetch, 0x289 /* "logic error" */);
 		}
@@ -840,6 +847,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	#clearQueues(): void {
+		this.#checkpointRetryTimer?.clear();
 		this.closeAbortController.abort("DeltaManager is closed");
 
 		this._inbound.clear();
@@ -1095,6 +1103,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				this._inbound.push(message);
 			} else {
 				this.pending.push(message);
+				this.#checkpointRetryTimer?.clear();
 				this.#fetchMissingDeltas(reason, message.sequenceNumber);
 			}
 		}
@@ -1271,8 +1280,8 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	/**
 	 * Retrieves the missing deltas between the given sequence numbers
 	 */
-	#fetchMissingDeltas(reasonArg: string, to?: number): void {
-		this.#fetchMissingDeltasCore(reasonArg, false /* cacheOnly */, to).catch((error) => {
+	#fetchMissingDeltas(reasonArg: string, target?: number | "checkpoint"): void {
+		this.#fetchMissingDeltasCore(reasonArg, false /* cacheOnly */, target).catch((error) => {
 			this.logger.sendErrorEvent({ eventName: "fetchMissingDeltasException" }, error);
 		});
 	}
@@ -1283,7 +1292,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	async #fetchMissingDeltasCore(
 		reason: string,
 		cacheOnly: boolean,
-		to?: number,
+		target?: number | "checkpoint",
 	): Promise<void> {
 		// Exit out early if we're already fetching deltas
 		if (this.fetchReason !== undefined) {
@@ -1322,16 +1331,18 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			const fetchReason = `${reason}_fetch`;
 			this.fetchReason = fetchReason;
 
-			await this.getDeltas(
-				from,
-				to,
-				fetchReason,
-				(messages) => {
-					this.refreshDelayInfo(this.#deltaStorageDelayId);
-					this.enqueueMessages(messages, fetchReason);
-				},
-				cacheOnly,
-			);
+			const read = async (): Promise<void> =>
+				this.getDeltas(
+					from,
+					typeof target === "number" ? target : undefined,
+					fetchReason,
+					(messages) => {
+						this.refreshDelayInfo(this.#deltaStorageDelayId);
+						this.enqueueMessages(messages, fetchReason);
+					},
+					cacheOnly,
+				);
+			await (target === "checkpoint" ? this.#fetchForCheckpoint(read) : read());
 		} catch (error) {
 			this.logger.sendErrorEvent({ eventName: "GetDeltas_Exception" }, error);
 			this.close(normalizeError(error));
@@ -1339,6 +1350,53 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			this.refreshDelayInfo(this.#deltaStorageDelayId);
 			this.fetchReason = undefined;
 			this.processPendingOps(reason);
+		}
+	}
+
+	/** Retry an open-ended read without excluding ops already persisted beyond the checkpoint. */
+	async #fetchForCheckpoint(read: () => Promise<void>): Promise<void> {
+		const queued = this.lastQueuedSequenceNumber;
+		const stalled = (): boolean =>
+			!this.#_closed &&
+			this.pending.length === 0 &&
+			this.lastQueuedSequenceNumber === queued &&
+			queued < this.#lastObservedSeqNumber;
+
+		await read();
+		if (!stalled()) {
+			return;
+		}
+
+		const start = performanceNow();
+		let reported = false;
+		let delayMs: number | undefined;
+		// Yield one timer turn before applying the driver's exponential backoff.
+		const timer = new PromiseTimer(0, () => {});
+		this.#checkpointRetryTimer = timer;
+		const wake = (): void => timer.clear();
+		this._inbound.on("push", wake);
+		try {
+			do {
+				const duration = performanceNow() - start;
+				if (!reported && duration >= 30_000) {
+					this.logger.sendPerformanceEvent({
+						eventName: "CheckpointStorageLag",
+						duration,
+						lastQueuedSequenceNumber: queued,
+						lastObservedSequenceNumber: this.#lastObservedSeqNumber,
+					});
+					reported = true;
+				}
+				const { timerResult } = await timer.start(delayMs);
+				if (timerResult === "cancel" || !stalled()) {
+					return;
+				}
+				await read();
+				delayMs = calculateMaxWaitTime(delayMs ?? 50, undefined);
+			} while (stalled());
+		} finally {
+			this._inbound.off("push", wake);
+			this.#checkpointRetryTimer = undefined;
 		}
 	}
 
@@ -1373,7 +1431,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// recovery.
 			// eslint-disable-next-line unicorn/no-lonely-if -- Docs make more sense like this
 			if (this.lastQueuedSequenceNumber < this.#lastObservedSeqNumber) {
-				this.#fetchMissingDeltas("OpsBehind");
+				this.#fetchMissingDeltas("OpsBehind", "checkpoint");
 			}
 		}
 	}
