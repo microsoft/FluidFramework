@@ -122,5 +122,47 @@ describe("Test for TestUtils", () => {
 			const expectedAll = [item2];
 			assert.deepStrictEqual(foundAll, expectedAll);
 		});
+
+		describe("range queries", () => {
+			const key = "operation.sequenceNumber";
+			const allSequenceNumbers = [0, 1, 2, 3, 4, 5];
+			const createCollection = () =>
+				new TestCollection(
+					allSequenceNumbers.map((sequenceNumber) => ({
+						_id: `op${sequenceNumber}`,
+						operation: { sequenceNumber },
+					})),
+				);
+			const sequenceNumbersOf = (values: any[]): number[] =>
+				values.map((value) => value.operation.sequenceNumber as number);
+			const cases: [string, Record<string, number>, number[]][] = [
+				["$gt with a zero bound", { $gt: 0 }, [1, 2, 3, 4, 5]],
+				["$gt with a negative bound", { $gt: -1 }, [0, 1, 2, 3, 4, 5]],
+				["$gt with a zero bound and $lt", { $gt: 0, $lt: 3 }, [1, 2]],
+				["$gt and $lt", { $gt: 1, $lt: 4 }, [2, 3]],
+				["$gte", { $gte: 2 }, [2, 3, 4, 5]],
+				["$gte and $lt", { $gte: 1, $lt: 3 }, [1, 2]],
+				["$gte and $lte", { $gte: 2, $lte: 4 }, [2, 3, 4]],
+				["$lte", { $lte: 2 }, [0, 1, 2]],
+				["$lte with a zero bound", { $lte: 0 }, [0]],
+			];
+			for (const [name, condition, expected] of cases) {
+				it(`finds and deletes elements matching ${name}`, async () => {
+					const found = await createCollection().find({ [key]: condition }, { [key]: 1 });
+					assert.deepStrictEqual(sequenceNumbersOf(found), expected);
+
+					const testCollection = createCollection();
+					const deleted = await testCollection.deleteMany({ [key]: condition });
+					assert.deepStrictEqual(sequenceNumbersOf(deleted), expected);
+					const remaining = await testCollection.findAll();
+					assert.deepStrictEqual(
+						sequenceNumbersOf(remaining),
+						allSequenceNumbers.filter(
+							(sequenceNumber) => !expected.includes(sequenceNumber),
+						),
+					);
+				});
+			}
+		});
 	});
 });
