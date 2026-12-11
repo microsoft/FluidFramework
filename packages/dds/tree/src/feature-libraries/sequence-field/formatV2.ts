@@ -12,7 +12,7 @@ import {
 	EncodedChangeAtomId,
 	RevisionTagSchema,
 } from "../../core/index.js";
-import { typeboxInterface } from "../../util/index.js";
+import { memoizeSchemaFactory, typeboxInterface } from "../../util/index.js";
 
 const noAdditionalProps: TObjectOptions = { additionalProperties: false };
 
@@ -114,10 +114,9 @@ export const CellMark = <TMark extends TSchema, TNodeChange extends TSchema>(
 const Mark = <Schema extends TSchema>(tNodeChange: Schema) =>
 	CellMark(MarkEffect, tNodeChange);
 
-// Return type is intentionally derived.
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export const Changeset = <Schema extends TSchema>(tNodeChange: Schema) =>
-	Type.Array(Mark(tNodeChange));
+export const Changeset = memoizeSchemaFactory(<Schema extends TSchema>(tNodeChange: Schema) =>
+	Type.Array(Mark(tNodeChange)),
+);
 
 /**
  * @privateRemarks Many of these names are currently used in the sequence-field types. Putting them in a namespace makes codec code more readable.

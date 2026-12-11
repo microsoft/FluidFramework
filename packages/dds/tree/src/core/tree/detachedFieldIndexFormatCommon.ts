@@ -6,7 +6,12 @@
 import * as Type from "typebox/type";
 import type { Static, TSchema } from "typebox";
 
-import { brandedIntegerType, strictEnum, type Values } from "../../util/index.js";
+import {
+	brandedIntegerType,
+	memoizeSchemaFactory,
+	strictEnum,
+	type Values,
+} from "../../util/index.js";
 
 import type { ForestRootId } from "./detachedFieldIndexTypes.js";
 
@@ -70,23 +75,20 @@ export type EncodedRootsForRevision<Schema extends TSchema> = Static<
 	ReturnType<typeof EncodedRootsForRevision<Schema>>
 >;
 
-export const Format = <
-	TVersion extends DetachedFieldIndexFormatVersion,
-	TRevisionTagSchema extends TSchema,
->(
-	tVersion: TVersion,
-	tRevisionTag: TRevisionTagSchema,
-	// Return type is intentionally derived.
-	// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-) =>
-	Type.Object(
-		{
-			version: Type.Literal(tVersion),
-			data: Type.Array(EncodedRootsForRevision(tRevisionTag)),
-			maxId: ForestRootIdSchema,
-		},
-		{ additionalProperties: false },
-	);
+export const Format = memoizeSchemaFactory(
+	<TVersion extends DetachedFieldIndexFormatVersion, TRevisionTagSchema extends TSchema>(
+		tVersion: TVersion,
+		tRevisionTag: TRevisionTagSchema,
+	) =>
+		Type.Object(
+			{
+				version: Type.Literal(tVersion),
+				data: Type.Array(EncodedRootsForRevision(tRevisionTag)),
+				maxId: ForestRootIdSchema,
+			},
+			{ additionalProperties: false },
+		),
+);
 
 export type Format<
 	TVersion extends DetachedFieldIndexFormatVersion,

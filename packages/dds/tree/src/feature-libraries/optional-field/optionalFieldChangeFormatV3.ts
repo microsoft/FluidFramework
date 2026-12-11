@@ -7,31 +7,32 @@ import * as Type from "typebox/type";
 import type { TObjectOptions } from "typebox";
 
 import { EncodedChangeAtomId } from "../../core/index.js";
+import { memoizeSchemaFactory } from "../../util/index.js";
 
 const noAdditionalProps: TObjectOptions = { additionalProperties: false };
 
-// Type is intentionally derived.
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export const EncodedOptionalChangeset = <Schema extends Type.TSchema>(tNodeChange: Schema) =>
-	Type.Object(
-		{
-			/**
-			 * Nested changes
-			 */
-			c: Type.Optional(tNodeChange),
+export const EncodedOptionalChangeset = memoizeSchemaFactory(
+	<Schema extends Type.TSchema>(tNodeChange: Schema) =>
+		Type.Object(
+			{
+				/**
+				 * Nested changes
+				 */
+				c: Type.Optional(tNodeChange),
 
-			/**
-			 * How to replace the current value of the field.
-			 */
-			r: Type.Optional(EncodedReplace),
+				/**
+				 * How to replace the current value of the field.
+				 */
+				r: Type.Optional(EncodedReplace),
 
-			/**
-			 * The ID of the node-targeting detach, if any.
-			 */
-			d: Type.Optional(EncodedChangeAtomId),
-		},
-		noAdditionalProps,
-	);
+				/**
+				 * The ID of the node-targeting detach, if any.
+				 */
+				d: Type.Optional(EncodedChangeAtomId),
+			},
+			noAdditionalProps,
+		),
+);
 
 export type EncodedOptionalChangeset<Schema extends Type.TSchema> = Type.Static<
 	ReturnType<typeof EncodedOptionalChangeset<Schema>>
