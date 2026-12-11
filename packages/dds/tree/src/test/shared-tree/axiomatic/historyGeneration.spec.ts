@@ -8,6 +8,7 @@ import { strict as assert } from "node:assert";
 import type { TreeCheckout } from "../../../shared-tree/index.js";
 
 import {
+	atMost,
 	generateSharedTreeHistories,
 	type SharedTreeOperationGenerator,
 } from "./historyGeneration.js";
@@ -56,6 +57,34 @@ describe("SharedTree axiom infrastructure: history generation", () => {
 		const descriptors1 = [...moveAndRemoveEditsFromCheckout(parent, 0)];
 		const descriptors2 = [...moveAndRemoveEditsFromCheckout(parent, 0)];
 		assert.deepEqual(JSON.stringify(descriptors1), JSON.stringify(descriptors2));
+	});
+
+	it("yields one empty history for length zero", () => {
+		assert.deepEqual([...generateSharedTreeHistories(parent, () => [], 0, {})], [[]]);
+	});
+
+	it("asserts when no operations are available", () => {
+		assert.throws(
+			() => [...generateSharedTreeHistories(parent, () => [], 1, {})],
+			/No histories generated with the requested length of 1/,
+		);
+	});
+
+	it("asserts and disposes forks when no history reaches the requested length", () => {
+		const events: string[] = [];
+		const source = observeForks(atMost(1, moveAndRemoveEditGenerator), events);
+		assert.throws(
+			() => [...generateSharedTreeHistories(parent, source, 4, {})],
+			/No histories generated with the requested length of 4/,
+		);
+		assert.deepEqual(events, [
+			"create 0",
+			"create 1",
+			"create 2",
+			"dispose 2",
+			"dispose 1",
+			"dispose 0",
+		]);
 	});
 
 	it("disposes all exploration forks on completion", () => {

@@ -68,6 +68,7 @@ export type SharedTreeHistory = readonly NamedSharedTreeChange[];
  * @param config - Configuration passed to the operation generator at each depth.
  * @remarks
  * Candidates must submit exactly one commit; invalid candidates fail enumeration.
+ * Full enumeration asserts that at least one history of the requested length is generated.
  * Each descendant is explored before advancing the owning change iterator, so its ancestor forks remain alive.
  * Completion, failure, and iterator closure release all exploration forks.
  * Captured changes are borrowed data; do not mutate them or release their chunk references.
@@ -82,12 +83,14 @@ export function* generateSharedTreeHistories<TConfig>(
 		Number.isInteger(length) && length >= 0,
 		"History length must be a nonnegative integer",
 	);
+	let generatedHistory = false;
 
 	function* visit(
 		state: TreeCheckout,
 		history: SharedTreeHistory,
 	): IterableIterator<SharedTreeHistory> {
 		if (history.length === length) {
+			generatedHistory = true;
 			yield history;
 			return;
 		}
@@ -103,4 +106,5 @@ export function* generateSharedTreeHistories<TConfig>(
 	}
 
 	yield* visit(parent, []);
+	assert(generatedHistory, `No histories generated with the requested length of ${length}`);
 }

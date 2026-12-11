@@ -15,7 +15,7 @@ import type { SharedTreeOperationGenerator } from "./historyGeneration.js";
 /**
  * Generate edits at an ancestor and rebase them over existing history to the current checkout.
  * @param operations - Generates edits at the ancestor checkout with the supplied depth and configuration.
- * @param overCount - Number of existing commits to rebase over. Must be a positive integer.
+ * @param overCount - Number of existing commits to rebase over. Must be a positive integer. Defaults to 1.
  * @remarks
  * Generates no candidates if fewer than `overCount` commits are retained.
  * Seed the checkout with edits, or combine this generator with ordinary edits, to provide history.
@@ -27,7 +27,7 @@ import type { SharedTreeOperationGenerator } from "./historyGeneration.js";
  */
 export function rebaseOperations<TConfig>(
 	operations: SharedTreeOperationGenerator<TConfig>,
-	overCount: number,
+	overCount: number = 1,
 ): SharedTreeOperationGenerator<TConfig> {
 	assert(
 		Number.isInteger(overCount) && overCount > 0,

@@ -8,27 +8,24 @@ import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils
 import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
 import { numberEditGenerator } from "./numberFieldWorkload.js";
-import { withRevertToOperations } from "./revertToGeneration.js";
 import { atMost } from "./historyGeneration.js";
 import { schemaEditGenerator } from "./schemaWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 import { rebaseOperations } from "./rebaseGeneration.js";
 
 describeStress("SharedTree axiom tests", ({ stressMode }) => {
-	// This suite exercises the logic that maintains backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
+	// This suite exercises the logic that maintains additional information needed for backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
+	// Specifically, it tests edits that change the associated cell and field of a (possibly detached) root.
 	testSharedTreeAxioms({
-		title: "move and remove in sequence fields",
+		title: "move and remove over move and remove",
 		createCheckout: createNodCheckout,
 		prelude: {
-			length: 1,
-			generateOperations: atMost(4, moveAndRemoveEditGenerator),
+			length: 3,
+			generateOperations: atMost(1, moveAndRemoveEditGenerator),
 		},
-		generateOperations: rebaseOperations(
-			withRevertToOperations(atMost(4, moveAndRemoveEditGenerator), 1),
-			1,
-		),
-		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 4 : 6,
-		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 4 : 6,
+		generateOperations: rebaseOperations(moveAndRemoveEditGenerator, 3),
+		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
+		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 		config: {},
 	});
 	testSharedTreeAxioms({
