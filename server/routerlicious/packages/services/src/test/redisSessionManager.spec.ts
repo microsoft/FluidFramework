@@ -4,6 +4,7 @@
  */
 
 import { strict as assert } from "assert";
+import sinon from "sinon";
 import { TestEngine1, Lumberjack } from "@fluidframework/server-services-telemetry";
 import { TestRedisClientConnectionManager } from "@fluidframework/server-test-utils";
 import { RedisCollaborationSessionManager } from "../redisSessionManager";
@@ -260,5 +261,110 @@ describe("RedisCollaborationSessionManager", () => {
 			iteratedSessions.push(session);
 		}, limit);
 		assert.strictEqual(iteratedSessions.length, limit);
+	});
+
+	describe("paced scans", () => {
+		let clock: sinon.SinonFakeTimers;
+		let hscan: sinon.SinonStub;
+		let manager: RedisCollaborationSessionManager;
+
+		function entry(documentId: string): string[] {
+			return [
+				`tenant:${documentId}`,
+				JSON.stringify({ fjt: 0, ljt: 0, llt: 1, tp: { hwc: true, tlj: 1, mcc: 1 } }),
+			];
+		}
+
+		beforeEach(() => {
+			clock = sinon.useFakeTimers();
+			const client = testRedisClientConnectionManager.getRedisClient();
+			sinon.stub(testRedisClientConnectionManager, "getRedisClient").returns(client);
+			hscan = sinon.stub(client, "hscan");
+			manager = new RedisCollaborationSessionManager(
+				testRedisClientConnectionManager,
+				undefined,
+				{ scanBatchDelayMs: 25 },
+			);
+		});
+
+		afterEach(() => sinon.restore());
+
+		it("waits for page callbacks and the delay before issuing the next scan", async () => {
+			hscan.onFirstCall().resolves(["7", [...entry("a"), ...entry("b")]]);
+			hscan.onSecondCall().resolves(["0", entry("c")]);
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const scan = manager.iterateAllSessions(async (session) => {
+				await gate;
+				return session.documentId;
+			});
+			await clock.tickAsync(100);
+			assert.equal(hscan.callCount, 1);
+			release();
+			await clock.tickAsync(24);
+			assert.equal(hscan.callCount, 1);
+			await clock.tickAsync(1);
+			assert.deepEqual(await scan, ["a", "b", "c"]);
+			assert.deepEqual(hscan.args, [
+				["collaboration-session", "0", "COUNT", 800],
+				["collaboration-session", "7", "COUNT", 800],
+			]);
+		});
+
+		it("continues after an empty page with a nonzero cursor", async () => {
+			hscan.onFirstCall().resolves(["9", []]);
+			hscan.onSecondCall().resolves(["0", entry("a")]);
+			const scan = manager.getAllSessions();
+			await clock.tickAsync(25);
+			assert.deepEqual(
+				(await scan).map((session) => session.documentId),
+				["a"],
+			);
+		});
+
+		it("stops at the processing limit without issuing another scan", async () => {
+			hscan.resolves(["9", [...entry("a"), ...entry("b")]]);
+			const sessions = await manager.getAllSessions(1);
+			assert.equal(sessions.length, 1);
+			assert.equal(sessions[0].documentId, "a");
+			assert.equal(hscan.callCount, 1);
+			assert.equal(clock.countTimers(), 0);
+		});
+
+		it("propagates scan and callback failures without reading another page", async () => {
+			hscan.rejects(new Error("Redis unavailable"));
+			await assert.rejects(manager.getAllSessions(), /Redis unavailable/);
+			hscan.resetHistory();
+			hscan.resolves(["9", entry("a")]);
+			await assert.rejects(
+				manager.iterateAllSessions(async () => {
+					throw new Error("Callback failed");
+				}),
+				/Callback failed/,
+			);
+			assert.equal(hscan.callCount, 1);
+		});
+
+		it("rejects malformed scan pages", async () => {
+			hscan.resolves(["9", ["tenant:a"]]);
+			await assert.rejects(manager.getAllSessions(), /Invalid scan result/);
+			assert.equal(hscan.callCount, 1);
+		});
+
+		it("rejects negative and non-finite pacing delays", () => {
+			for (const scanBatchDelayMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+				assert.throws(
+					() =>
+						new RedisCollaborationSessionManager(
+							testRedisClientConnectionManager,
+							undefined,
+							{ scanBatchDelayMs },
+						),
+					RangeError,
+				);
+			}
+		});
 	});
 });

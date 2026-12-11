@@ -107,6 +107,9 @@
 	},
 	"typeValidation": {
 		"broken": {
+			"Class_ClientManager": {
+				"forwardCompat": false
+			},
 			"Class_NodeAllowList": {
 				"forwardCompat": false,
 				"backCompat": false
