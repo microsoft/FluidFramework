@@ -400,8 +400,8 @@ export interface DataStoreKind<out T = unknown> extends DataStoreKey<T>, ErasedB
 }
 
 // @alpha @input
-export interface DataStoreOptions<in out TRoot, out TOutput> {
-    instantiateFirstTime(rootCreator: DataStoreCreator<TRoot>, context: DataStoreContext): Promise<TRoot>;
+export interface DataStoreOptions<in out TRoot, out TOutput, TCreatedRoot extends TRoot = TRoot> {
+    instantiateFirstTime(rootCreator: DataStoreCreator<TCreatedRoot>, context: DataStoreContext): Promise<TRoot>;
     readonly registry: DataStoreRegistry;
     readonly type: string;
     view(root: TRoot, context: DataStoreContext): Promise<TOutput>;
@@ -424,7 +424,7 @@ interface DefaultProvider extends ErasedType<"@fluidframework/tree.FieldProvider
 }
 
 // @alpha
-export function defineDataStore<T, TRoot>(options: DataStoreOptions<TRoot, T>): DataStoreKind<T>;
+export function defineDataStore<T, TRoot, TCreatedRoot extends TRoot = TRoot>(options: DataStoreOptions<TRoot, T, TCreatedRoot>): DataStoreKind<T>;
 
 // @alpha
 export function defineTreeDataStore<const TSchema extends ImplicitFieldSchema>(options: TreeDataStoreOptions<TSchema>): DataStoreKind<TreeView<TSchema>>;

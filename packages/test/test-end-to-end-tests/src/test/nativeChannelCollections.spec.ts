@@ -305,7 +305,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 	});
 
 	it("rejects reserved and generated explicit IDs before creating children", async () => {
-		const container = await provider.createContainer(runtimeFactory);
+		const container = await provider.createDetachedContainer(runtimeFactory);
 		const parent = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 		for (const id of [".aliases", "_0", "_4"]) {
 			await assert.rejects(
@@ -317,6 +317,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const map = (await child.entryPoint.get()) as ISharedMap;
 		map.set("value", 42);
 		assert.equal(await child.trySetAlias("named"), "Success");
+		await provider.attachDetachedContainer(container);
 		await provider.ensureSynchronized();
 		const loader = provider.createLoader([
 			[provider.defaultCodeDetails, makeRuntimeFactory(true)],
@@ -474,7 +475,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 			oldestSupportedClient: "3.16.0",
 			runtimeOptions: { summaryOptions: { summaryConfigOverrides: { state: "disabled" } } },
 		});
-		const container = await provider.createContainer(incompatibleFactory);
+		const container = await provider.createDetachedContainer(incompatibleFactory);
 		const parent = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 		await assert.rejects(
 			parent.createDataStore(factory, "rejected"),
@@ -487,6 +488,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		parent.bind(reused.entryPoint);
 		parent.bind(leaf.entryPoint);
 		(await getRoot(parent)).set("still-usable", true);
+		await provider.attachDetachedContainer(container);
 		await provider.ensureSynchronized();
 		const summary = await parent.summarize(true, false);
 		assert.equal(summary.summary.tree[".aliases"], undefined);
@@ -505,7 +507,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 	});
 
 	it("rejects invalid and duplicate child IDs without replacing existing contents", async () => {
-		const container = await provider.createContainer(runtimeFactory);
+		const container = await provider.createDetachedContainer(runtimeFactory);
 		const collection = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 		const root = await getRoot(collection);
 		root.set("value", 42);
@@ -525,11 +527,40 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		);
 	});
 
+	it("resolves competing child names by alias after attachment", async () => {
+		const first = await provider.createContainer(runtimeFactory);
+		const second = await provider.loadContainer(runtimeFactory);
+		const firstParent = (await first.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		const secondParent = (await second.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		for (const parent of [firstParent, secondParent]) {
+			await assert.rejects(
+				parent.createDataStore(leafFactory, "tasks"),
+				/detached collection/,
+			);
+		}
+
+		const firstChild = await firstParent.createDataStore(leafFactory);
+		const secondChild = await secondParent.createDataStore(leafFactory);
+		const results = await Promise.all([
+			firstChild.trySetAlias("tasks"),
+			secondChild.trySetAlias("tasks"),
+		]);
+		assert.deepEqual([...results].sort(), ["Conflict", "Success"]);
+		await provider.ensureSynchronized();
+		const winner = results[0] === "Success" ? firstChild : secondChild;
+		for (const parent of [firstParent, secondParent]) {
+			assert.equal(
+				toFluidHandleInternal(await parent.getDataStoreEntryPoint("tasks")).absolutePath,
+				toFluidHandleInternal(winner.entryPoint).absolutePath,
+			);
+		}
+	});
+
 	itExpects(
 		"allows retrying a named child after factory initialization fails",
 		[{ eventName: "fluid:telemetry:FluidDataStoreContext:AttachRuntimeError" }],
 		async () => {
-			const container = await provider.createContainer(runtimeFactory);
+			const container = await provider.createDetachedContainer(runtimeFactory);
 			const collection = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 			const failure = stub(leafFactory, "instantiateDataStore").rejects(
 				new Error("factory failed"),
@@ -648,10 +679,11 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 	});
 
 	it("restores a pending nested alias without its original acknowledgement callback", async () => {
-		const container = await provider.createContainer(runtimeFactory);
+		const container = await provider.createDetachedContainer(runtimeFactory);
 		const collection = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
 		const child = await collection.createDataStore(leafFactory, "child");
 		collection.bind(child.entryPoint);
+		await provider.attachDetachedContainer(container);
 		await provider.ensureSynchronized();
 
 		await provider.opProcessingController.pauseProcessing(container);

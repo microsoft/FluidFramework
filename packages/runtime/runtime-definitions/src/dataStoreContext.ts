@@ -907,6 +907,11 @@ export interface FluidDataStoreContextInternal
  * @internal
  */
 export interface IFluidDataStoreChannelCollection extends IFluidDataStoreChannel {
+	/**
+	 * Creates a child with a generated ID unless an explicit ID is supplied.
+	 * Explicit IDs are allowed only while the containing data store is detached.
+	 * Once attachment starts, use {@link IDataStore.trySetAlias} to claim a name across clients.
+	 */
 	createDataStore(factory: IFluidDataStoreFactory, id?: string): Promise<IDataStore>;
 	getDataStoreEntryPoint(id: string): Promise<IFluidHandleInternal<FluidObject>>;
 	bind(handle: IFluidHandle): void;

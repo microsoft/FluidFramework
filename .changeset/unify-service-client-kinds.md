@@ -21,4 +21,5 @@ const tree = await rootCreator.createDataStore(SharedTreeAlpha);
 ```
 
 Replace `sharedObjectRegistryFromIterable` with `dataStoreRegistryFromIterable`; custom registries now resolve each kind asynchronously instead of resolving the whole registry at once.
+Place `instantiateFirstTime` before `view` in the `defineDataStore` options to infer the view’s root parameter from the created root without explicit type arguments.
 Stable shared object APIs are unchanged.

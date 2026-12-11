@@ -100,10 +100,15 @@ export function dataStoreRegistryFromIterable<T = unknown>(
  * Defines a data store's initialization and application-facing view.
  * @typeParam TRoot - The value exposed by the root kind.
  * @typeParam TOutput - The value exposed by this data store.
+ * @typeParam TCreatedRoot - The root creator's constraint. Defaults to the root type after it is inferred from initialization.
  * @input
  * @alpha
  */
-export interface DataStoreOptions<in out TRoot, out TOutput> {
+export interface DataStoreOptions<
+	in out TRoot,
+	out TOutput,
+	TCreatedRoot extends TRoot = TRoot,
+> {
 	/**
 	 * Persisted identifier for this kind.
 	 */
@@ -121,7 +126,7 @@ export interface DataStoreOptions<in out TRoot, out TOutput> {
 	 * @returns The value created by `rootCreator`.
 	 */
 	instantiateFirstTime(
-		rootCreator: DataStoreCreator<TRoot>,
+		rootCreator: DataStoreCreator<TCreatedRoot>,
 		context: DataStoreContext,
 	): Promise<TRoot>;
 
@@ -138,6 +143,8 @@ export interface DataStoreOptions<in out TRoot, out TOutput> {
 /**
  * Defines a data store whose root and additional contents can be leaf or composite kinds.
  * @remarks
+ * Place `instantiateFirstTime` before `view` to infer the view's root parameter from the initializer's return type.
+ *
  * Nested data stores require an oldest supported client version of at least 3.17.0.
  * Older targets support shared-object children using the existing DDS representation.
  * Loading an existing DDS-based data store preserves its DDS children and operation format.
@@ -149,8 +156,8 @@ export interface DataStoreOptions<in out TRoot, out TOutput> {
  * @returns The data store kind.
  * @alpha
  */
-export function defineDataStore<T, TRoot>(
-	options: DataStoreOptions<TRoot, T>,
+export function defineDataStore<T, TRoot, TCreatedRoot extends TRoot = TRoot>(
+	options: DataStoreOptions<TRoot, T, TCreatedRoot>,
 ): DataStoreKind<T> {
 	return new DataStoreKindImplementation<T>({
 		type: options.type,

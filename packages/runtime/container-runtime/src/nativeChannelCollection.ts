@@ -184,6 +184,11 @@ export class NativeChannelCollection
 		) {
 			throw new UsageError("Nested data stores require oldestSupportedClient >= 3.17.0");
 		}
+		if (id !== undefined && this.context.attachState !== AttachState.Detached) {
+			throw new UsageError(
+				"Explicit child IDs require a detached collection. Omit the ID and use trySetAlias to name the child after attachment.",
+			);
+		}
 		const childId = id ?? this.createDataStoreId("_");
 		// Handles use the ID verbatim as a URL path segment.
 		if (

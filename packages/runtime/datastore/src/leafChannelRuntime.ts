@@ -70,7 +70,7 @@ export class LeafChannelRuntime
 	implements IFluidDataStoreRuntime, IFluidDataStoreChannel
 {
 	private channel: IChannel | undefined;
-	private readonly services: ChannelServiceEndpoints;
+	private channelServices: ChannelServiceEndpoints | undefined;
 	private readonly attached = new Deferred<void>();
 	private visible: boolean;
 	private _disposed = false;
@@ -112,7 +112,14 @@ export class LeafChannelRuntime
 			attachGraph: () => this.makeVisibleAndAttachGraph(),
 			resolveHandle: async (request) => parent.resolveHandle(request),
 		};
-		this.services = createChannelServiceEndpoints(
+		if (context.attachState === AttachState.Attached) {
+			this.attached.resolve();
+		}
+	}
+
+	private get services(): ChannelServiceEndpoints {
+		const { context } = this;
+		return (this.channelServices ??= createChannelServiceEndpoints(
 			context.connected,
 			(contents, metadata) => {
 				this.verifyOpen();
@@ -125,10 +132,7 @@ export class LeafChannelRuntime
 			context.storage,
 			this.telemetryLogger,
 			context.baseSnapshot,
-		);
-		if (context.attachState === AttachState.Attached) {
-			this.attached.resolve();
-		}
+		));
 	}
 
 	/**
@@ -194,7 +198,6 @@ export class LeafChannelRuntime
 			}
 		} else {
 			runtime.channel = factory.create(runtime, context.id);
-			runtime.channel.connect(runtime.services);
 		}
 		return runtime;
 	}
@@ -293,8 +296,13 @@ export class LeafChannelRuntime
 		if (this.visible) {
 			return;
 		}
+		if (this.inStagingMode) {
+			throw new UsageError("Cannot explicitly attach a channel while in staging mode");
+		}
 		// Attaching the shared object's handle re-enters this runtime through its routing context.
 		this.visible = true;
+		// Connecting a new DDS marks it bound. Wait for visibility so bindToContext can initiate attachment.
+		this.loadedChannel.connect(this.services);
 		toFluidHandleInternal(this.loadedChannel.handle).attachGraph();
 		this.context.makeLocallyVisible();
 	}
@@ -362,7 +370,8 @@ export class LeafChannelRuntime
 	}
 
 	public setConnectionState(connected: boolean, clientId?: string): void {
-		this.services.deltaConnection.setConnectionState(connected);
+		// An unbound leaf has no delta handler yet. It receives the current connection state when bound.
+		this.channelServices?.deltaConnection.setConnectionState(connected);
 		raiseConnectedEvent(this.telemetryLogger, this, connected, clientId);
 	}
 

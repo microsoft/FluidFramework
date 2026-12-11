@@ -122,6 +122,36 @@ describeCompat("Native leaf channels", "NoCompat", (getTestObjectProvider, apis)
 		assert.equal(root.get("value"), 2);
 	});
 
+	it("attaches an explicitly bound leaf without publishing its handle", async () => {
+		const container = await provider.createContainer(runtimeFactory);
+		const context = contexts.get(await getMap(container));
+		assert(context !== undefined);
+		const store = await context.containerRuntime.createDataStore(factory.type);
+		const child = (await store.entryPoint.get()) as ISharedMap;
+		assert(SharedMap.is(child));
+		child.set("beforeBind", 1);
+		await waitForContainerConnection(container);
+		container.disconnect();
+		assert.equal(child.handle.isAttached, false);
+		child.bindToContext();
+		assert.equal(child.handle.isAttached, true);
+		child.set("afterBind", 2);
+		container.connect();
+		await waitForContainerConnection(container);
+		await provider.ensureSynchronized();
+
+		const remote = await provider.loadContainer(runtimeFactory);
+		const remoteContext = contexts.get(await getMap(remote));
+		assert(remoteContext !== undefined);
+		const response = await remoteContext.IFluidHandleContext.resolveHandle({
+			url: toFluidHandleInternal(child.handle).absolutePath,
+		});
+		assert.equal(response.status, 200);
+		assert(SharedMap.is(response.value));
+		assert.equal(response.value.get("beforeBind"), 1);
+		assert.equal(response.value.get("afterBind"), 2);
+	});
+
 	it("attaches an additional leaf through its handle", async () => {
 		const container = await provider.createContainer(runtimeFactory);
 		const root = await getMap(container);
@@ -262,6 +292,23 @@ describeCompat("Native leaf channels", "NoCompat", (getTestObjectProvider, apis)
 		const handle = (await getMap(remote)).get<IFluidHandle<ISharedMap>>("child");
 		assert(handle !== undefined);
 		assert.equal((await handle.get()).get("value"), 42);
+	});
+
+	it("can retry an explicit bind rejected during staging", async () => {
+		const container = await provider.createContainer(runtimeFactory);
+		const context = contexts.get(await getMap(container));
+		assert(context !== undefined);
+		const store = await context.containerRuntime.createDataStore(factory.type);
+		const child = (await store.entryPoint.get()) as ISharedMap;
+		await provider.ensureSynchronized();
+
+		const stage = context.containerRuntime.enterStagingMode();
+		assert.throws(() => child.bindToContext(), /staging mode/);
+		stage.discardChanges();
+		assert.equal(child.handle.isAttached, false);
+		child.bindToContext();
+		assert.equal(child.handle.isAttached, true);
+		await provider.ensureSynchronized();
 	});
 
 	it("hosts SharedTree with the container's ID compressor", async () => {

@@ -135,6 +135,7 @@ export abstract class SharedObjectCore<
 	 * True if the dds is bound to its parent.
 	 */
 	private _isBoundToContext: boolean = false;
+	private bindingToContext = false;
 
 	/**
 	 * Tracks error that closed this object.
@@ -327,14 +328,18 @@ export abstract class SharedObjectCore<
 	}
 
 	public bindToContext(): void {
-		// ensure the method only runs once by removing the implementation
-		// without this the method suffers from re-entrancy issues
-		this.bindToContext = () => {};
-		if (!this._isBoundToContext) {
+		if (this._isBoundToContext || this.bindingToContext) {
+			return;
+		}
+		// Binding the handle graph can re-enter this method. A rejected bind must remain retryable.
+		this.bindingToContext = true;
+		try {
 			this.runtime.bindChannel(this);
 			// must set after bind channel so isAttached doesn't report true
 			// before binding is complete
 			this.setBoundAndHandleAttach();
+		} finally {
+			this.bindingToContext = false;
 		}
 	}
 
