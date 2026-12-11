@@ -866,7 +866,9 @@ type Builder = new (
 
 /**
  * Constructors for fields that own navigation resources, not all field implementations.
- * Use {@link makeField} to build fields; for fields within nodes, it delegates implementation selection and caching to the parent node.
+ * @remarks
+ * Use {@link makeField} to get a field rather than using this map directly.
+ * For fields within a node, the parent node decides which implementation to use and whether to reuse an existing field.
  */
 const kindToClass: ReadonlyMap<FieldKindIdentifier, Builder> = new Map<
 	FieldKindIdentifier,
