@@ -25,6 +25,7 @@ import {
 } from "@fluidframework/driver-definitions/internal";
 import { getSnapshotTree } from "@fluidframework/driver-utils/internal";
 import { MockLogger, mixinMonitoringContext } from "@fluidframework/telemetry-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { useFakeTimers, type SinonFakeTimers } from "sinon";
 
 import {
@@ -166,12 +167,6 @@ const resolvedUrl: IResolvedUrl = {
 	endpoints: {},
 };
 
-const errorFn = (error: Error, expected: string): boolean => {
-	assert.notStrictEqual(error.message, undefined, "error is undefined");
-	assert.strictEqual(error.message, expected, `Unexpected error: ${error.message}`);
-	return true;
-};
-
 const getAttributesFromPendingState = (
 	pendingState: IPendingContainerState,
 ): IDocumentAttributes => {
@@ -230,7 +225,7 @@ describe("serializedStateManager", () => {
 				manager.serialize("clientId", runtime, resolvedUrl, {
 					includePendingLocalState: false,
 				}),
-				/Can't get pending local state unless offline load is enabled/,
+				validateUsageError(/Can't get pending local state unless offline load is enabled/),
 			);
 			manager.dispose();
 		});
@@ -355,8 +350,7 @@ describe("serializedStateManager", () => {
 						new MockRuntime(),
 						resolvedUrl,
 					),
-				(error: Error) =>
-					errorFn(error, "Can't get pending local state unless offline load is enabled"),
+				validateUsageError("Can't get pending local state unless offline load is enabled"),
 				"container can get local state with offline load disabled",
 			);
 		});

@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { Context } from "../feature-libraries/index.js";
 import {
@@ -446,8 +446,8 @@ export function runTransaction<
 		const t = transaction as (node: TNode) => TResult | typeof rollback;
 		const context = getInnerNode(node).context;
 		if (context.isHydrated() === false) {
-			throw new UsageError(
-				"Transactions cannot be run on Unhydrated nodes. Transactions apply to a TreeView and Unhydrated nodes are not part of a TreeView.",
+			throw usageError(
+				0xeed /* Transactions cannot be run on Unhydrated nodes. Transactions apply to a TreeView and Unhydrated nodes are not part of a TreeView. */,
 			);
 		}
 		assert(context instanceof Context, 0xbe3 /* Expected context to be a Context instance. */);

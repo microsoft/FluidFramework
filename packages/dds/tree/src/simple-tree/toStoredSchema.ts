@@ -9,7 +9,7 @@ import {
 	transformMapValues,
 	assert,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	EmptyKey,
@@ -409,8 +409,8 @@ function filterFieldAllowedTypes(
 	options: SimpleSchemaTransformationOptions,
 ): SimpleFieldSchema {
 	if (options === ExpectStored && f.isStagedOptional !== undefined) {
-		throw new UsageError(
-			"Expected stored schema, but a field contains view-only staged optionality.",
+		throw usageError(
+			0xf20 /* Expected stored schema, but a field contains view-only staged optionality. */,
 		);
 	}
 	const isStagedOptional =
@@ -469,16 +469,16 @@ function allowedTypeFilter(
 ): boolean {
 	if (options === ExpectStored) {
 		if (data.isStaged !== undefined) {
-			throw new UsageError(
-				"Failed to covert view schema to stored schema. The simple schema provided was indicated to be a stored schema by the use of `ExpectStored`, but view schema specific content was encountered which requires a `StagedSchemaUpgradePolicy` to process.",
+			throw usageError(
+				0xf21 /* Failed to covert view schema to stored schema. The simple schema provided was indicated to be a stored schema by the use of `ExpectStored`, but view schema specific content was encountered which requires a `StagedSchemaUpgradePolicy` to process. */,
 			);
 		}
 		return true;
 	}
 
 	if (data.isStaged === undefined) {
-		throw new UsageError(
-			"Failed to covert view schema to stored schema. The simple schema provided as the view schema was actually a stored schema. If this was intended, use `ExpectStored` for the `StoredSchemaGenerationOptions` to indicate the input is already a stored schema and only a format conversion is required.",
+		throw usageError(
+			0xf22 /* Failed to covert view schema to stored schema. The simple schema provided as the view schema was actually a stored schema. If this was intended, use `ExpectStored` for the `StoredSchemaGenerationOptions` to indicate the input is already a stored schema and only a format conversion is required. */,
 		);
 	}
 
@@ -501,8 +501,8 @@ function filterViewData<T>(
 	data: T,
 ): T | undefined {
 	if (options === ExpectStored && data !== undefined) {
-		throw new UsageError(
-			"Expected stored schema, but a node contains view-only schema information.",
+		throw usageError(
+			0xf23 /* Expected stored schema, but a node contains view-only schema information. */,
 		);
 	}
 	return preservesViewData(options) ? data : undefined;

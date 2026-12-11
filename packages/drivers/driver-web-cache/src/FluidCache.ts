@@ -15,7 +15,7 @@ import {
 	maximumCacheDurationMs,
 } from "@fluidframework/driver-utils/internal";
 import type { TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
-import { UsageError, createChildLogger } from "@fluidframework/telemetry-utils/internal";
+import { usageError, createChildLogger } from "@fluidframework/telemetry-utils/internal";
 import type { IDBPDatabase } from "idb";
 
 import type { FluidCacheDBSchema } from "./FluidCacheIndexedDb.js";
@@ -90,8 +90,10 @@ export class FluidCache implements IPersistedCache {
 		this.logger = createChildLogger({ logger });
 		this.partitionKey = partitionKey;
 		if (maxCacheItemAge > maximumCacheDurationMs) {
-			const error = new UsageError(
-				`maxCacheItemAge(${maxCacheItemAge}) cannot be greater than ${maximumCacheDurationMs}`,
+			const error = usageError(
+				0xf97 /* maxCacheItemAge({…}) cannot be greater than {…} */,
+				() =>
+					`maxCacheItemAge(${maxCacheItemAge}) cannot be greater than ${maximumCacheDurationMs}`,
 				{
 					maxCacheItemAge,
 					maximumCacheDurationMs,
@@ -457,7 +459,7 @@ export class FluidCache implements IPersistedCache {
 			let updaterReturned = false;
 			const set = (value: unknown): void => {
 				if (updaterReturned) {
-					throw new UsageError("FluidCache.update: set called after updater returned");
+					throw usageError(0xf98 /* FluidCache.update: set called after updater returned */);
 				}
 				valueToWrite = value;
 				setCalled = true;
@@ -480,8 +482,8 @@ export class FluidCache implements IPersistedCache {
 				// Detect a thenable return and treat it as misuse symmetric with the
 				// late-`set` guard.
 				if (isPromiseLike(updaterResult)) {
-					throw new UsageError(
-						"FluidCache.update: updater must be synchronous (returned a thenable)",
+					throw usageError(
+						0xf99 /* FluidCache.update: updater must be synchronous (returned a thenable) */,
 					);
 				}
 			} catch (updaterError: any) {

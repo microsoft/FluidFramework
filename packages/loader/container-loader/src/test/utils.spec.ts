@@ -12,6 +12,7 @@ import type {
 	IDocumentAttributes,
 	ISnapshotTree,
 } from "@fluidframework/driver-definitions/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import type { ISerializableBlobContents } from "../containerStorageAdapter.js";
 import type { SerializedSnapshotInfo } from "../serializedStateManager.js";
@@ -47,14 +48,10 @@ describe("container-loader utils", () => {
 
 			assert.notStrictEqual(p2, p1);
 			assert.strictEqual(await p1, 5);
-			await p2
-				.then(() => assert.fail("should fail"))
-				.catch((error: Error) =>
-					assert.strictEqual(
-						error.message,
-						"Subsequent calls cannot use different arguments.",
-					),
-				);
+			await assert.rejects(
+				p2,
+				validateUsageError("Subsequent calls cannot use different arguments."),
+			);
 		});
 	});
 

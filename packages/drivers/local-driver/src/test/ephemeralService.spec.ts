@@ -16,6 +16,7 @@ import {
 	sharedObjectRegistryFromIterable,
 	type SharedKernel,
 } from "@fluidframework/shared-object-base/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	cleanupEphemeralService,
@@ -193,10 +194,12 @@ describe("EphemeralService", () => {
 			const client = newService().newClient(options);
 			const container = await client.createAttachedContainer(stubFactory);
 			const otherKind = makeStubDataStoreKind("other-stub");
-			await assert.rejects(client.loadContainer(container.id, otherKind), {
-				errorType: "usageError",
-				message: `Mismatched data store type. Expected: ${otherKind.type}, got: ${stubFactory.type}`,
-			});
+			await assert.rejects(
+				client.loadContainer(container.id, otherKind),
+				validateUsageError(
+					`Mismatched data store type. Expected: ${otherKind.type}, got: ${stubFactory.type}`,
+				),
+			);
 		});
 
 		it("attach throws UsageError when container is already attached", async () => {
@@ -206,7 +209,7 @@ describe("EphemeralService", () => {
 			// detached is the same object as attached; its id is now set, so attach() should throw.
 			await assert.rejects(
 				async () => detached.attach(),
-				(err: Error) => err.message === "Container already attached",
+				validateUsageError("Container already attached"),
 			);
 		});
 

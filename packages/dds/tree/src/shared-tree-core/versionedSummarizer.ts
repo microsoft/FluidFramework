@@ -12,7 +12,7 @@ import type {
 } from "@fluidframework/runtime-definitions/internal";
 // eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { readAndParseSnapshotBlob } from "../util/index.js";
 
@@ -110,10 +110,15 @@ export abstract class VersionedSummarizer<TVersion extends number> implements Su
 			)) as SharedTreeSummarizableMetadata;
 			version = metadata.version as TVersion;
 			if (!this.supportedVersions.has(version)) {
-				throw new UsageError(`Cannot read version ${version} of shared tree summary.`);
+				throw usageError(
+					0xf18 /* Cannot read version {…} of shared tree summary. */,
+					() => `Cannot read version ${version} of shared tree summary.`,
+				);
 			}
 		} else if (!this.supportPreVersioningFormat) {
-			throw new UsageError(`Cannot read summary without versioning for shared tree summary.`);
+			throw usageError(
+				0xf19 /* Cannot read summary without versioning for shared tree summary. */,
+			);
 		}
 		await this.loadInternal(services, parse, version);
 	}

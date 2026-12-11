@@ -20,7 +20,7 @@ import type {
 	IFluidDataStoreChannel,
 } from "@fluidframework/runtime-definitions/internal";
 import { DataStoreKindImplementation } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type {
 	ISharedObjectKind,
@@ -58,7 +58,10 @@ export function dataStoreRegistryFromIterable<T = unknown>(
 	const map = new Map<string, () => Promise<DataStoreKind<T>>>();
 	for (const entry of entries) {
 		if (map.has(entry.type)) {
-			throw new UsageError(`Duplicate data store type: ${entry.type}`);
+			throw usageError(
+				0xeaa /* Duplicate data store type: {…} */,
+				() => `Duplicate data store type: ${entry.type}`,
+			);
 		}
 
 		let mapEntry: () => Promise<DataStoreKind<T>>;
@@ -77,11 +80,17 @@ export function dataStoreRegistryFromIterable<T = unknown>(
 	return async (type) => {
 		const load = map.get(type);
 		if (load === undefined) {
-			throw new UsageError(`Unknown data store type: ${type}`);
+			throw usageError(
+				0xeab /* Unknown data store type: {…} */,
+				() => `Unknown data store type: ${type}`,
+			);
 		}
 		const kind = await load();
 		if (kind.type !== type) {
-			throw new UsageError(`Mismatched data store type. Expected: ${type}, got: ${kind.type}`);
+			throw usageError(
+				0xeac /* Mismatched data store type. Expected: {…}, got: {…} */,
+				() => `Mismatched data store type. Expected: ${type}, got: ${kind.type}`,
+			);
 		}
 		return kind;
 	};
@@ -140,7 +149,10 @@ export function sharedObjectRegistryFromIterable(
 		return (type: string) => {
 			const entry = map.get(type);
 			if (entry === undefined) {
-				throw new UsageError(`Unknown shared object type: ${type}`);
+				throw usageError(
+					0xead /* Unknown shared object type: {…} */,
+					() => `Unknown shared object type: ${type}`,
+				);
 			}
 			return entry;
 		};
@@ -225,8 +237,8 @@ function asSharedObjectKind<T extends IFluidLoadable>(
 	const candidate = kind as unknown as Partial<ISharedObjectKind<T>>;
 	// Sanity check to help catch misuse since SharedObjectKindAlpha is typed structurally and seems implementable.
 	if (typeof candidate.getFactory !== "function" || typeof candidate.create !== "function") {
-		throw new UsageError(
-			"Invalid SharedObjectKindAlpha: this type is sealed and may not have custom implementations.",
+		throw usageError(
+			0xeae /* Invalid SharedObjectKindAlpha: this type is sealed and may not have custom implementations. */,
 		);
 	}
 	return candidate as ISharedObjectKind<T>;
@@ -292,7 +304,7 @@ async function createDataStore<T, TRoot extends IFluidLoadable>(
 					// Create named channel under the root id.
 					// Error if called twice.
 					if (createdRoot !== undefined) {
-						throw new UsageError("Root shared object already created");
+						throw usageError(0xeaf /* Root shared object already created */);
 					}
 					const kind = lookupInRegistry(sharedObjectRegistry, key);
 					const result = asSharedObjectKind(kind).create(runtimeInner, rootSharedObjectId);
@@ -314,8 +326,8 @@ async function createDataStore<T, TRoot extends IFluidLoadable>(
 			} else {
 				root = await options.instantiateFirstTime(rootCreator, innerContext);
 				if (root !== createdRoot) {
-					throw new UsageError(
-						"instantiateFirstTime did not return root created with rootCreator",
+					throw usageError(
+						0xeb0 /* instantiateFirstTime did not return root created with rootCreator */,
 					);
 				}
 			}

@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 
 import type { IUser } from "@fluidframework/driver-definitions";
 import type { AttributionInfo } from "@fluidframework/runtime-definitions/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { Attributor } from "../attributor.js";
 
@@ -32,7 +33,7 @@ describe("Attributor", () => {
 		const attributor = new Attributor();
 		assert.throws(
 			() => attributor.getAttributionInfo(42),
-			/Requested attribution information for unstored key/,
+			validateUsageError("Requested attribution information for unstored key: 42."),
 			"invalid key should throw",
 		);
 	});

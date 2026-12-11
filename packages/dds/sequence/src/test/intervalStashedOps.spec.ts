@@ -14,6 +14,7 @@ import {
 	MockContainerRuntimeFactory,
 	MockFluidDataStoreRuntime,
 	MockStorage,
+	validateUsageError,
 } from "@fluidframework/test-runtime-utils/internal";
 
 import type { ISequenceIntervalCollection } from "../intervalCollection.js";
@@ -332,7 +333,7 @@ describe("Interval Stashed Ops on client ", () => {
 							type: "act",
 							value: { opName: IntervalOpType.ADD, value: sticky.serialize() },
 						} satisfies IMapOperation),
-					/intervalStickinessEnabled/,
+					validateUsageError(/intervalStickinessEnabled/),
 				);
 			});
 		});

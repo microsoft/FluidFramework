@@ -4,7 +4,7 @@
  */
 
 import { assert, oob } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { CodecWriteOptions, ICodecFamily } from "../../codec/index.js";
 import {
@@ -330,7 +330,10 @@ export class DefaultEditBuilder implements ChangeFamilyEditor, IDefaultEditBuild
 		if (count === 0) {
 			return;
 		} else if (count < 0 || !Number.isSafeInteger(count)) {
-			throw new UsageError(`Expected non-negative integer count, got ${count}.`);
+			throw usageError(
+				0xf50 /* Expected non-negative integer count, got {…}. */,
+				() => `Expected non-negative integer count, got ${count}.`,
+			);
 		}
 		const revision = this.mintRevisionTag();
 		const detachCellId = this.modularBuilder.generateId(count);
@@ -408,8 +411,8 @@ export class DefaultEditBuilder implements ChangeFamilyEditor, IDefaultEditBuild
 						}
 						adjustedAttachField = { parent, field: destinationField.field };
 					} else {
-						throw new UsageError(
-							"Invalid move operation: the destination is located under one of the moved elements. Consider using the Tree.contains API to detect this.",
+						throw usageError(
+							0xf51 /* Invalid move operation: the destination is located under one of the moved elements. Consider using the Tree.contains API to detect this. */,
 						);
 					}
 				}

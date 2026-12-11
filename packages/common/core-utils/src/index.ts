@@ -15,6 +15,7 @@ export {
 	skipInProduction,
 } from "./assert.js";
 export { debugAssert } from "#debugAssertions";
+export { lookupDiagnosticCode as lookupDevelopmentDiagnosticCode } from "#diagnosticCodeLookup";
 export { compareArrays } from "./compare.js";
 export { delay } from "./delay.js";
 export type { IComparer, IHeapNode } from "./heap.js";

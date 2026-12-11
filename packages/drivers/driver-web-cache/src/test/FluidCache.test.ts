@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 
 import type { ICacheEntry } from "@fluidframework/driver-definitions/internal";
 import { getKeyForCacheEntry } from "@fluidframework/driver-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 // eslint-disable-next-line import-x/no-internal-modules -- fake-indexeddb has no clean API surface
 import FDBFactoryModule from "fake-indexeddb/build/FDBFactory.js";
 import { openDB } from "idb";
@@ -576,7 +577,10 @@ for (const immediateClose of [true, false]) {
 
 				assert.strictEqual(wrote, false);
 				assert.ok(capturedSet !== undefined);
-				assert.throws(() => capturedSet?.({ rev: 1 }), /set called after updater returned/);
+				assert.throws(
+					() => capturedSet?.({ rev: 1 }),
+					validateUsageError(/set called after updater returned/),
+				);
 				// And the cache is still untouched.
 				assert.strictEqual(await fluidCache.get(cacheEntry), undefined);
 			});

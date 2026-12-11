@@ -4,7 +4,7 @@
  */
 
 import { assert, oob, debugAssert, fail } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	CursorLocationType,
@@ -188,8 +188,10 @@ class StackCursor<TNode> extends SynchronousCursor implements CursorWithNode<TNo
 		debugAssert(() => this.mode === CursorLocationType.Fields || "must be in fields mode");
 		const siblings = this.getField();
 		if (!(index in siblings)) {
-			throw new UsageError(
-				`A child does not exist at index '${index}' in field containing ${siblings.length} nodes.`,
+			throw usageError(
+				0xecc /* A child does not exist at index '{…}' in field containing {…} nodes. */,
+				() =>
+					`A child does not exist at index '${index}' in field containing ${siblings.length} nodes.`,
 			);
 		}
 		this.siblingStack.push(this.siblings);

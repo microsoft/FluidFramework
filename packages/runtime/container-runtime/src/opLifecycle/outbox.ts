@@ -14,7 +14,7 @@ import {
 	DataProcessingError,
 	type IFluidErrorBase,
 	type TelemetryLoggerExt,
-	UsageError,
+	usageError,
 } from "@fluidframework/telemetry-utils/internal";
 
 import type { ICompressionRuntimeOptions } from "../compressionDefinitions.js";
@@ -497,7 +497,7 @@ export class Outbox {
 					length: rawBatch.messages.length,
 					referenceSequenceNumber: rawBatch.referenceSequenceNumber,
 				},
-				new UsageError("BatchRebase"),
+				usageError(0xff0 /* BatchRebase */),
 			);
 			this.#batchRebasesToReport--;
 		}

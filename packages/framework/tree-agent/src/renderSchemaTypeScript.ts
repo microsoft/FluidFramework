@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import type { FieldSchema, TreeNodeSchema } from "@fluidframework/tree";
 import {
 	ArrayNodeSchema,
@@ -296,13 +296,16 @@ export function renderSchemaTypeScript(
 
 		if (getDefault !== undefined) {
 			if (typeof getDefault !== "function") {
-				throw new UsageError(
-					`Expected value of ${llmDefault.description} property to be a function, but got ${typeof getDefault}`,
+				throw usageError(
+					0xfb0 /* Expected value of {…} property to be a function, but got {…} */,
+					() =>
+						`Expected value of ${llmDefault.description} property to be a function, but got ${typeof getDefault}`,
 				);
 			}
 			if (field.kind !== FieldKind.Optional) {
-				throw new UsageError(
-					`The ${llmDefault.description} property is only permitted on optional fields.`,
+				throw usageError(
+					0xfb1 /* The {…} property is only permitted on optional fields. */,
+					() => `The ${llmDefault.description} property is only permitted on optional fields.`,
 				);
 			}
 			return {
@@ -669,15 +672,17 @@ function ensureNoMemberConflicts(
 ): void {
 	for (const name of Object.keys(methods)) {
 		if (fieldNames.has(name)) {
-			throw new UsageError(
-				`Method ${name} conflicts with field of the same name in schema ${definition}`,
+			throw usageError(
+				0xfb2 /* Method {…} conflicts with field of the same name in schema {…} */,
+				() => `Method ${name} conflicts with field of the same name in schema ${definition}`,
 			);
 		}
 	}
 	for (const name of Object.keys(properties)) {
 		if (fieldNames.has(name)) {
-			throw new UsageError(
-				`Property ${name} conflicts with field of the same name in schema ${definition}`,
+			throw usageError(
+				0xfb3 /* Property {…} conflicts with field of the same name in schema {…} */,
+				() => `Property ${name} conflicts with field of the same name in schema ${definition}`,
 			);
 		}
 	}

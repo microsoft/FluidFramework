@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import type { TreeNodeSchemaClass } from "@fluidframework/tree/alpha";
 import { ObjectNodeSchema } from "@fluidframework/tree/alpha";
 import { typeFactory as baseTypeFactory } from "@fluidframework/type-factory/internal";
@@ -24,8 +24,10 @@ export const typeFactory = {
 	 */
 	instanceOf<T extends TreeNodeSchemaClass>(schema: T): TypeFactoryInstanceOf {
 		if (!(schema instanceof ObjectNodeSchema)) {
-			throw new UsageError(
-				`typeFactory.instanceOf only supports ObjectNodeSchema-based schema classes (created via SchemaFactory.object). ` +
+			throw usageError(
+				0xfb6 /* typeFactory.instanceOf requires an object node schema class. */,
+				() =>
+					`typeFactory.instanceOf only supports ObjectNodeSchema-based schema classes (created via SchemaFactory.object). ` +
 					`Pass a schema class that extends from an object schema (e.g., sf.object(...)), not primitive, array, or map schemas.`,
 			);
 		}

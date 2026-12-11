@@ -9,7 +9,7 @@ import type {
 	DetachedAttributionKey,
 	OpAttributionKey,
 } from "@fluidframework/runtime-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { ISegment } from "./mergeTreeNodes.js";
 
@@ -225,13 +225,13 @@ export class AttributionCollection implements IAttributionCollection<Attribution
 		channel?: string,
 	): { offset: number; key: AttributionKey }[] | undefined {
 		if (startOffset < 0 || startOffset >= this._length) {
-			throw new UsageError("startOffset should be valid and in range");
+			throw usageError(0xe98 /* startOffset should be valid and in range */);
 		}
 		if (
 			endOffset !== undefined &&
 			(endOffset < 0 || endOffset >= this._length || startOffset > endOffset)
 		) {
-			throw new UsageError("endOffset should be valid and in range");
+			throw usageError(0xe99 /* endOffset should be valid and in range */);
 		}
 
 		if (channel !== undefined) {

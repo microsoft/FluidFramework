@@ -5,7 +5,7 @@
 
 import { assert, fail, transformMapValues } from "@fluidframework/core-utils/internal";
 import { selectVersionRoundedDown } from "@fluidframework/runtime-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import * as semver from "semver-ts";
 
 import type { JsonCompatibleReadOnly } from "../../util/index.js";
@@ -604,25 +604,32 @@ export function snapshotSchemaCompatibility(
 	const versionComparer = options.versionComparer ?? semver.compare;
 
 	if (validateVersion(currentVersion) === null) {
-		throw new UsageError(
-			`Invalid version: ${JSON.stringify(currentVersion)}. Must be a valid semver version.`,
+		throw usageError(
+			0xf71 /* Invalid version: {…}. Must be a valid semver version. */,
+			() =>
+				`Invalid version: ${JSON.stringify(currentVersion)}. Must be a valid semver version.`,
 		);
 	}
 	if (validateVersion(minVersionForCollaboration) === null) {
-		throw new UsageError(
-			`Invalid minVersionForCollaboration: ${JSON.stringify(minVersionForCollaboration)}. Must be a valid semver version.`,
+		throw usageError(
+			0xf72 /* Invalid minVersionForCollaboration: {…}. Must be a valid semver version. */,
+			() =>
+				`Invalid minVersionForCollaboration: ${JSON.stringify(minVersionForCollaboration)}. Must be a valid semver version.`,
 		);
 	}
 
 	if (versionComparer(minVersionForCollaboration, currentVersion) > 0) {
-		throw new UsageError(
-			`Invalid minVersionForCollaboration: ${JSON.stringify(minVersionForCollaboration)}. Must be less than or equal to current version ${JSON.stringify(currentVersion)}.`,
+		throw usageError(
+			0xf73 /* Invalid minVersionForCollaboration: {…}. Must be less than or equal to current version {…}. */,
+			() =>
+				`Invalid minVersionForCollaboration: ${JSON.stringify(minVersionForCollaboration)}. Must be less than or equal to current version ${JSON.stringify(currentVersion)}.`,
 		);
 	}
 
 	if (mode !== "assert" && mode !== "update") {
-		throw new UsageError(
-			`Invalid mode: ${JSON.stringify(mode)}. Must be either "assert" or "update".`,
+		throw usageError(
+			0xf74 /* Invalid mode: {…}. Must be either "assert" or "update". */,
+			() => `Invalid mode: ${JSON.stringify(mode)}. Must be either "assert" or "update".`,
 		);
 	}
 
@@ -907,8 +914,10 @@ export class SnapshotCompatibilityChecker {
 			["suffix", suffix],
 		] as const) {
 			if (invalidFileNameCharacters.test(value)) {
-				throw new UsageError(
-					`Invalid snapshotFileNameFormat.${property}: ${JSON.stringify(value)}. Must not contain ASCII control characters or any of <>:"/\\|?*.`,
+				throw usageError(
+					0xf75 /* Invalid snapshotFileNameFormat.{…}: {…}. Must not contain ASCII control characters or any of <>:"/\|?*. */,
+					() =>
+						`Invalid snapshotFileNameFormat.${property}: ${JSON.stringify(value)}. Must not contain ASCII control characters or any of <>:"/\\|?*.`,
 				);
 			}
 		}

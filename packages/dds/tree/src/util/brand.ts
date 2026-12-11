@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { Covariant } from "./typeCheck.js";
 
@@ -72,8 +72,8 @@ export abstract class BrandedType<out ValueType, Name> {
 	 * and in TypeScript 5.3 and newer will produce a compile time error if used.
 	 */
 	public static [Symbol.hasInstance](value: never): value is never {
-		throw new UsageError(
-			"BrandedType is a compile time type brand not a real class that can be used with `instanceof` at runtime.",
+		throw usageError(
+			0xf38 /* BrandedType is a compile time type brand not a real class that can be used with `instanceof` at runtime. */,
 		);
 	}
 }

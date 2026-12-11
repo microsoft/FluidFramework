@@ -14,6 +14,7 @@ import type {
 	INack,
 	IResolvedUrl,
 } from "@fluidframework/driver-definitions/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	FrozenDeltaStream,
@@ -285,19 +286,10 @@ describe("FrozenDocumentStorageService readBlob (no inner factory)", () => {
 		const service = await factory.createDocumentService(fakeUrl);
 		const storage = await service.connectToStorage();
 
-		await assert.rejects(storage.readBlob("non-existent-id"), (error: Error) => {
-			assert.strictEqual(
-				error.constructor.name,
-				"UsageError",
-				"Expected a UsageError, not a generic Error — frozen storage misuse must surface uniformly",
-			);
-			assert.match(
-				error.message,
-				/captureFullContainerState/,
-				"Expected the error message to name the missing precondition (captureFullContainerState inlines attachment blobs)",
-			);
-			return true;
-		});
+		await assert.rejects(
+			storage.readBlob("non-existent-id"),
+			validateUsageError(/captureFullContainerState/),
+		);
 	});
 
 	it("readBlob delegates to the inner storage when one is provided", async () => {

@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
+
 import { dataStoreRegistryFromIterable } from "../dataStoreKind.js";
 import { makeStubDataStoreKind } from "../stubSharedObject.js";
 
@@ -98,7 +100,7 @@ describe("dataStoreRegistryFromIterable", () => {
 		]) {
 			assert.throws(
 				() => dataStoreRegistryFromIterable(entries),
-				/Duplicate data store type: duplicate/,
+				validateUsageError("Duplicate data store type: duplicate"),
 			);
 		}
 	});
@@ -112,17 +114,20 @@ describe("dataStoreRegistryFromIterable", () => {
 				},
 			},
 		]);
-		await assert.rejects(registry("unknown"), /Unknown data store type: unknown/);
+		await assert.rejects(
+			registry("unknown"),
+			validateUsageError("Unknown data store type: unknown"),
+		);
 		await assert.rejects(
 			dataStoreRegistryFromIterable([])("unknown"),
-			/Unknown data store type: unknown/,
+			validateUsageError("Unknown data store type: unknown"),
 		);
 	});
 
 	it("requires an exact type identifier instead of resolving aliases", async () => {
 		const kind = makeStubDataStoreKind("https://graph.microsoft.com/types/map");
 		const registry = dataStoreRegistryFromIterable([kind]);
-		await assert.rejects(registry("map"), /Unknown data store type: map/);
+		await assert.rejects(registry("map"), validateUsageError("Unknown data store type: map"));
 		assert.equal(await registry(kind.type), kind);
 	});
 
@@ -141,7 +146,7 @@ describe("dataStoreRegistryFromIterable", () => {
 		for (let i = 0; i < 2; i++) {
 			await assert.rejects(
 				registry("expected"),
-				/Mismatched data store type. Expected: expected, got: actual/,
+				validateUsageError("Mismatched data store type. Expected: expected, got: actual"),
 			);
 		}
 		assert.equal(calls, 1);

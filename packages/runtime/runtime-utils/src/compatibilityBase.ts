@@ -5,7 +5,7 @@
 
 import { assert, fail } from "@fluidframework/core-utils/internal";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { featureVersion } from "@fluidframework/driver-definitions/internal";
 import { compare, gt, gte, lte, parse } from "semver-ts";
 
@@ -278,8 +278,10 @@ export function validateMinimumVersionForCollab(
 	} = checkValidMinVersionForCollabVerbose(minVersionForCollab);
 
 	if (!isValidOldestSupportedClientVersion) {
-		throw new UsageError(
-			`Version ${minVersionForCollab} is not a valid OldestSupportedClientVersion. ` +
+		throw usageError(
+			0xffd /* Invalid minimum collaboration version. */,
+			() =>
+				`Version ${minVersionForCollab} is not a valid OldestSupportedClientVersion. ` +
 				`It must be in a valid semver format, at least ${lowestMinVersionForCollab}, ` +
 				`less than or equal to the current package version ${cleanedPackageVersion}, ` +
 				`have no prerelease component, and use patch version 0 for major version 3 and later. ` +
@@ -319,8 +321,10 @@ export function validateConfigMapOverrides<T extends Record<string, unknown>>(
 
 		const requiredVersion = validationMap[passedRuntimeOption](passedRuntimeOptionValue);
 		if (requiredVersion !== undefined && gt(requiredVersion, minVersionForCollab)) {
-			throw new UsageError(
-				`Runtime option ${passedRuntimeOption}:${JSON.stringify(passedRuntimeOptionValue)} requires ` +
+			throw usageError(
+				0xffe /* The runtime option requires a newer minimum collaboration version. */,
+				() =>
+					`Runtime option ${passedRuntimeOption}:${JSON.stringify(passedRuntimeOptionValue)} requires ` +
 					`runtime version ${requiredVersion}. Please update minVersionForCollab ` +
 					`(currently ${minVersionForCollab}) to ${requiredVersion} or later to proceed.`,
 			);

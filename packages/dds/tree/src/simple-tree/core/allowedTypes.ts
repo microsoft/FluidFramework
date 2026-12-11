@@ -8,7 +8,7 @@ import {
 	ErasedTypeImplementation,
 } from "@fluidframework/core-interfaces/internal";
 import { Lazy } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	getOrCreate,
@@ -301,7 +301,7 @@ export class AnnotatedAllowedTypesInternal<
 	): AnnotatedAllowedTypesInternal<T> & AllowedTypesFull<T> {
 		const proxy = new Proxy(result, {
 			set: () => {
-				throw new UsageError("AnnotatedAllowedTypes is immutable");
+				throw usageError(0xf7a /* AnnotatedAllowedTypes is immutable */);
 			},
 
 			get: (target, property, receiver) => {
@@ -600,8 +600,8 @@ export function checkForUninitializedSchema(
 	schema: ImplicitAllowedTypes | LazyItem<TreeNodeSchema> | AnnotatedAllowedType,
 ): void {
 	if (schema === undefined) {
-		throw new UsageError(
-			`Encountered an undefined schema. This could indicate that some referenced schema has not yet been instantiated. Consider using a lazy schema reference (like "() => schema") or delaying the evaluation of the lazy reference if one is already being used.`,
+		throw usageError(
+			0xf7b /* Encountered an undefined schema. This could indicate that some referenced schema has not yet been instantiated. Consider using a lazy schema reference (like "() => schema") or delaying the evaluation of the lazy reference if one is already being used. */,
 		);
 	}
 }

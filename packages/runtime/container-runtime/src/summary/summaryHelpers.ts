@@ -6,7 +6,7 @@
 import { type ILoader, LoaderHeader } from "@fluidframework/container-definitions/internal";
 import type { FluidObject, IRequest } from "@fluidframework/core-interfaces";
 import { DriverHeader } from "@fluidframework/driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	summarizerClientType,
@@ -84,7 +84,7 @@ export function formCreateSummarizerFn(loader: ILoader): () => Promise<ISummariz
 				await resolvedContainer.getEntryPoint();
 			const summarizer = entryPoint?.ISummarizer;
 			if (summarizer === undefined) {
-				throw new UsageError("Fluid object does not implement ISummarizer");
+				throw usageError(0xff1 /* Fluid object does not implement ISummarizer */);
 			}
 			return summarizer;
 		} catch (error) {
@@ -105,14 +105,17 @@ export function validateSummaryHeuristicConfiguration(
 	// eslint-disable-next-line no-restricted-syntax
 	for (const prop in configuration) {
 		if (typeof configuration[prop] === "number" && configuration[prop] < 0) {
-			throw new UsageError(
-				`Summary heuristic configuration property "${prop}" cannot be less than 0`,
+			throw usageError(
+				0xff2 /* Summary heuristic configuration property "{…}" cannot be less than 0 */,
+				() => `Summary heuristic configuration property "${prop}" cannot be less than 0`,
 			);
 		}
 	}
 	if (configuration.minIdleTime > configuration.maxIdleTime) {
-		throw new UsageError(
-			`"minIdleTime" [${configuration.minIdleTime}] cannot be greater than "maxIdleTime" [${configuration.maxIdleTime}]`,
+		throw usageError(
+			0xff3 /* "minIdleTime" [{…}] cannot be greater than "maxIdleTime" [{…}] */,
+			() =>
+				`"minIdleTime" [${configuration.minIdleTime}] cannot be greater than "maxIdleTime" [${configuration.maxIdleTime}]`,
 		);
 	}
 }

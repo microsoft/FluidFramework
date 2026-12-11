@@ -4,7 +4,7 @@
  */
 
 import type { ISharedObject } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { SharedTree, type ITree } from "@fluidframework/tree/internal";
 
 import { PureDataObject } from "./pureDataObject.js";
@@ -15,9 +15,6 @@ import type { DataObjectTypes } from "./types.js";
  * @privateRemarks This key is persisted and should not be changed without a migration strategy.
  */
 const treeChannelId = "root-tree";
-
-const uninitializedErrorString =
-	"The tree has not yet been initialized. The data object must be initialized before accessing.";
 
 /**
  * A {@link PureDataObject | data object} backed by a {@link @fluidframework/tree#ITree}.
@@ -74,7 +71,9 @@ export abstract class TreeDataObject<
 	 */
 	protected get tree(): ITree {
 		if (this.#tree === undefined) {
-			throw new UsageError(uninitializedErrorString);
+			throw usageError(
+				0xfa6 /* The tree has not yet been initialized. The data object must be initialized before accessing. */,
+			);
 		}
 		return this.#tree;
 	}

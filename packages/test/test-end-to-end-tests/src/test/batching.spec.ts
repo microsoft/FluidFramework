@@ -17,6 +17,7 @@ import { ConfigTypes, IConfigProviderBase } from "@fluidframework/core-interface
 import { ISequencedDocumentMessage } from "@fluidframework/driver-definitions/internal";
 import type { ISharedMap } from "@fluidframework/map/internal";
 import { FlushMode } from "@fluidframework/runtime-definitions/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	ChannelFactoryRegistry,
 	DataObjectFactoryType,
@@ -163,13 +164,13 @@ describeCompat("Flushing ops", "NoCompat", (getTestObjectProvider, apis) => {
 		[
 			{
 				eventName: "fluid:telemetry:Container:ContainerClose",
-				error: "Offline mode is only supported in turn-based mode",
+				errorType: "usageError",
 			},
 		],
 		async () => {
 			await assert.rejects(
 				setupContainers({ flushMode: FlushMode.Immediate }),
-				"Offline load is not supported with Immediate mode",
+				validateUsageError("Offline mode is only supported in turn-based mode"),
 			);
 		},
 	);

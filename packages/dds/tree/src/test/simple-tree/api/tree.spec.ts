@@ -232,7 +232,9 @@ describe("simple-tree tree", () => {
 		// allows an optional field, explicit initialization must occur.
 		assert.throws(
 			() => view.root,
-			/TreeView\.root is unavailable because the view schema is incompatible with the stored schema\. The document is uninitialized; call TreeView\.initialize\(\)/,
+			validateUsageError(
+				/TreeView\.root is unavailable because the view schema is incompatible with the stored schema\. The document is uninitialized; call TreeView\.initialize\(\)/,
+			),
 		);
 		view.initialize(undefined);
 		assert.equal(view.root, undefined);
@@ -347,9 +349,10 @@ describe("simple-tree tree", () => {
 			viewA.root = 4;
 
 			const c = change ?? assert.fail("change not captured");
-			assert.throws(() => {
-				viewB.applyChange(c);
-			}, /cannot apply change.*same sharedtree/i);
+			assert.throws(
+				() => viewB.applyChange(c),
+				validateUsageError(/cannot apply change.*same sharedtree/i),
+			);
 		});
 
 		it("error if malformed", () => {
@@ -565,7 +568,7 @@ describe("simple-tree tree", () => {
 
 			assert.throws(
 				() => view.rewindTo(revision1),
-				/Cannot switch a view away from a shared branch/,
+				validateUsageError(/Cannot switch a view away from a shared branch/),
 			);
 		});
 

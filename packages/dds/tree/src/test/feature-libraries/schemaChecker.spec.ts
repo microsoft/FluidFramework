@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 
 import { emulateProductionBuild } from "@fluidframework/core-utils/internal";
 import { TelemetryDataTag, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageErrorMessageForTest } from "@fluidframework/test-runtime-utils/internal";
 
 // Reaching into internal module just to test it
 import {
@@ -608,8 +609,13 @@ describe("schema validation", () => {
 			() => throwOutOfSchema(details),
 			(error: unknown) => {
 				assert(error instanceof UsageError);
+				// The message contains either the static explanation or its code, never the detailed path below.
+				assert.ok(
+					error.message === "Tree content does not conform to schema." ||
+						error.message === error.diagnosticCode,
+				);
 				assert.equal(
-					error.message,
+					usageErrorMessageForTest(error),
 					'Tree does not conform to schema. A leaf node value does not match its schema. Leaf node "number" requires a value matching "Number", but found "string" at path ["child",0].',
 				);
 				const telemetryProperties = error.getTelemetryProperties();
@@ -642,7 +648,11 @@ describe("schema validation", () => {
 					assert(error instanceof UsageError);
 					assert.equal(
 						error.message,
-						"Tree does not conform to schema. A leaf node value does not match its schema.",
+						error.diagnosticCode ?? "Tree content does not conform to schema.",
+					);
+					assert.equal(
+						usageErrorMessageForTest(error),
+						"Tree content does not conform to schema.",
 					);
 					return true;
 				},

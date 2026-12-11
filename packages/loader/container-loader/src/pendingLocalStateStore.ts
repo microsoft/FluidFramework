@@ -5,7 +5,7 @@
 
 import type { FluidIterableIterator } from "@fluidframework/core-interfaces";
 import type { ISequencedDocumentMessage } from "@fluidframework/driver-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type {
 	IPendingContainerState,
@@ -102,7 +102,9 @@ export class PendingLocalStateStore<TKey> {
 		const normalizedFirstUrl = this.#firstUrl?.replace(/\/$/, "");
 		this.#firstUrl ??= url;
 		if (normalizedFirstUrl !== undefined && normalizedFirstUrl !== normalizedUrl) {
-			throw new UsageError("PendingLocalStateStore can only be used with a single container.");
+			throw usageError(
+				0xfcf /* PendingLocalStateStore can only be used with a single container. */,
+			);
 		}
 
 		for (let i = 0; i < savedOps.length; i++) {

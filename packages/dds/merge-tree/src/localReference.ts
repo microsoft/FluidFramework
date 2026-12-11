@@ -9,7 +9,7 @@ import {
 	type ListNode,
 	walkList,
 } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { ISegmentInternal } from "./mergeTreeNodes.js";
 import { type TrackingGroup, TrackingGroupCollection } from "./mergeTreeTracking.js";
@@ -52,8 +52,8 @@ function _validateReferenceType(refType: ReferenceType): void {
 		++exclusiveCount;
 	}
 	if (exclusiveCount > 1) {
-		throw new UsageError(
-			"Reference types can only be one of Transient, SlideOnRemove, and StayOnRemove",
+		throw usageError(
+			0xe9f /* Reference types can only be one of Transient, SlideOnRemove, and StayOnRemove */,
 		);
 	}
 }
@@ -579,7 +579,7 @@ export class LocalReferenceCollection {
 	): boolean {
 		if (start !== undefined) {
 			if (!this.has(start)) {
-				throw new UsageError("start must be in collection");
+				throw usageError(0xea0 /* start must be in collection */);
 			}
 			assertLocalReferences(start);
 		}

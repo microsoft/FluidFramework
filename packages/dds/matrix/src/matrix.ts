@@ -44,7 +44,7 @@ import {
 	SharedObject,
 } from "@fluidframework/shared-object-base/internal";
 import {
-	UsageError,
+	usageError,
 	extractTelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
 import type {
@@ -397,7 +397,7 @@ export class SharedMatrix<T = any>
 
 	public setCell(row: number, col: number, value: MatrixItem<T>): void {
 		if (row < 0 || row >= this.rowCount || col < 0 || col >= this.colCount) {
-			throw new UsageError("Trying to set out-of-bounds cell.");
+			throw usageError(0xe92 /* Trying to set out-of-bounds cell. */);
 		}
 
 		this.#setCellCore(row, col, value);
@@ -534,7 +534,7 @@ export class SharedMatrix<T = any>
 	#protectAgainstReentrancy(callback: () => void): void {
 		if (this.#reentrantCount !== 0) {
 			// Validate that applications don't submit edits in response to matrix change notifications. This is unsupported.
-			throw new UsageError("Reentrancy detected in SharedMatrix.");
+			throw usageError(0xe93 /* Reentrancy detected in SharedMatrix. */);
 		}
 		this.#reentrantCount++;
 		try {
@@ -593,7 +593,7 @@ export class SharedMatrix<T = any>
 			return;
 		}
 		if (colStart > this.colCount) {
-			throw new UsageError("insertCols: out of bounds");
+			throw usageError(0xe94 /* insertCols: out of bounds */);
 		}
 		this.#protectAgainstReentrancy(() => {
 			const message = this.cols.insert(colStart, count);
@@ -607,7 +607,7 @@ export class SharedMatrix<T = any>
 			return;
 		}
 		if (colStart > this.colCount) {
-			throw new UsageError("removeCols: out of bounds");
+			throw usageError(0xe95 /* removeCols: out of bounds */);
 		}
 		this.#protectAgainstReentrancy(() =>
 			this.#submitColMessage(this.cols.remove(colStart, count)),
@@ -623,7 +623,7 @@ export class SharedMatrix<T = any>
 			return;
 		}
 		if (rowStart > this.rowCount) {
-			throw new UsageError("insertRows: out of bounds");
+			throw usageError(0xe96 /* insertRows: out of bounds */);
 		}
 		this.#protectAgainstReentrancy(() => {
 			const message = this.rows.insert(rowStart, count);
@@ -637,7 +637,7 @@ export class SharedMatrix<T = any>
 			return;
 		}
 		if (rowStart > this.rowCount) {
-			throw new UsageError("removeRows: out of bounds");
+			throw usageError(0xe97 /* removeRows: out of bounds */);
 		}
 		this.#protectAgainstReentrancy(() =>
 			this.#submitRowMessage(this.rows.remove(rowStart, count)),

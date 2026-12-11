@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { BTree } from "@tylerbu/sorted-btree-es6";
 import { lt } from "semver-ts";
 
@@ -749,8 +749,10 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 
 	public addNoChangeConstraint(revision: RevisionTag): void {
 		if (lt(this.codecOptions.minVersionForCollab, FluidClientVersion.v2_80)) {
-			throw new UsageError(
-				`No change constraints require min client version of at least ${FluidClientVersion.v2_80}`,
+			throw usageError(
+				0xf55 /* No change constraints require min client version of at least {…} */,
+				() =>
+					`No change constraints require min client version of at least ${FluidClientVersion.v2_80}`,
 			);
 		}
 
@@ -765,8 +767,10 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 
 	public addNoChangeConstraintOnRevert(revision: RevisionTag): void {
 		if (lt(this.codecOptions.minVersionForCollab, FluidClientVersion.v2_80)) {
-			throw new UsageError(
-				`No change constraints require min client version of at least ${FluidClientVersion.v2_80}`,
+			throw usageError(
+				0xf56 /* No change constraints require min client version of at least {…} */,
+				() =>
+					`No change constraints require min client version of at least ${FluidClientVersion.v2_80}`,
 			);
 		}
 

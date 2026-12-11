@@ -191,6 +191,7 @@ export class GenericError extends LoggingError implements IGenericError, IFluidE
  */
 export class UsageError extends LoggingError implements IUsageError, IFluidErrorBase {
 	public readonly errorType = FluidErrorTypes.usageError;
+	public declare readonly diagnosticCode?: string;
 
 	public constructor(message: string, props?: ITelemetryBaseProperties) {
 		super(message, { ...props, usageError: true });

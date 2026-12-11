@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { getOrCreate } from "./util/index.js";
 
@@ -166,8 +166,8 @@ export namespace Component {
 			let config: TConfig | undefined = undefined;
 			const lazyConfigInner = (): TConfig => {
 				if (config === undefined) {
-					throw new UsageError(
-						"Configuration not yet available: components must not evaluate the lazy configuration during composition.",
+					throw usageError(
+						0xeb3 /* Configuration not yet available: components must not evaluate the lazy configuration during composition. */,
 					);
 				}
 				return config;
@@ -183,7 +183,7 @@ export namespace Component {
 		): ReturnType<TFactory> {
 			const found = this.componentsMap.get(factory);
 			if (found === undefined) {
-				throw new UsageError("Requested component not included in this configuration");
+				throw usageError(0xeb4 /* Requested component not included in this configuration */);
 			}
 			return found as ReturnType<TFactory>;
 		}
@@ -194,7 +194,7 @@ export namespace Component {
 			const configured: unknown = getOrCreate(this.evaluatedMap, configurable, (c) => {
 				const result = c.configure(this.config, this);
 				if (result === undefined) {
-					throw new UsageError("Configurable must not return undefined");
+					throw usageError(0xeb5 /* Configurable must not return undefined */);
 				}
 				return result;
 			});

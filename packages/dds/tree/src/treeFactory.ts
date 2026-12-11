@@ -15,7 +15,7 @@ import {
 	type FactoryOut,
 	type SharedObjectKindAlpha,
 } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { FluidClientVersion, type FormatVersion } from "./codec/index.js";
 import {
@@ -58,7 +58,7 @@ function treeKernelFactory(
 ): SharedKernelFactory<SharedTreeKernelView> {
 	function treeFromKernelArgs(args: KernelArgs): SharedTreeKernel {
 		if (args.idCompressor === undefined) {
-			throw new UsageError("IdCompressor must be enabled to use SharedTree");
+			throw usageError(0xec2 /* IdCompressor must be enabled to use SharedTree */);
 		}
 
 		const { minVersionForCollab, ...otherOptions } = options;
@@ -230,7 +230,9 @@ export function resolveOptions(options: SharedTreeOptions): SharedTreeOptionsInt
 
 function resolveFormatOptions(options: SharedTreeOptions): SharedTreeOptionsInternal {
 	if (options.enableSharedBranches === true && options.enableDetachedRootEditing === true) {
-		throw new UsageError("enableDetachRootEditing cannot be used with enableSharedBranches.");
+		throw usageError(
+			0xec3 /* enableDetachRootEditing cannot be used with enableSharedBranches. */,
+		);
 	}
 	if (options.enableSharedBranches === true) {
 		return sharedBranchesOptions;

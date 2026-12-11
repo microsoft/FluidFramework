@@ -11,6 +11,7 @@ import {
 	SharingLinkRole,
 	SharingLinkScope,
 } from "@fluidframework/odsp-driver-definitions/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	type OdspCreateContainerRequestOptions,
@@ -700,7 +701,7 @@ describe("Odsp Driver Resolver", () => {
 							// Callers that aren't type-checked can pass options that the type rejects.
 							options as OdspCreateContainerRequestOptions,
 						),
-					{ errorType: "usageError", message },
+					validateUsageError(message),
 				);
 			});
 		}

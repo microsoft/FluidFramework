@@ -5,7 +5,7 @@
 
 import type { IFluidHandle } from "@fluidframework/core-interfaces";
 import { assert, debugAssert, fail } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { filterIterable, hasSingle, oneFromIterable } from "../util/index.js";
 
@@ -58,8 +58,10 @@ export function unhydratedFlexTreeFromInsertable<TIn extends InsertableContent |
 	if (data === undefined) {
 		// TODO: this code-path should support defaults
 		if (normalizedFieldSchema.kind !== FieldKind.Optional) {
-			throw new UsageError(
-				`Got undefined for non-optional field expecting one of ${quotedAllowedTypesWithNames(normalizedFieldSchema.allowedTypeSet)}`,
+			throw usageError(
+				0xf26 /* Got undefined for non-optional field expecting one of {…} */,
+				() =>
+					`Got undefined for non-optional field expecting one of ${quotedAllowedTypesWithNames(normalizedFieldSchema.allowedTypeSet)}`,
 			);
 		}
 		return undefined as TIn extends undefined ? undefined : UnhydratedFlexTreeNode;
@@ -88,13 +90,15 @@ function allowedTypesInsertableSchemaError(
 	const map = new Map([...allowedTypes].map((s) => [s.identifier, s]));
 	const expected = map.get(schema.identifier);
 	if (expected !== undefined) {
-		throw new UsageError(
-			`A node with schema ${quotedSchemaIdentifierWithName(schema)} was provided where a node with that identifier is allowed, but the actual schema required (${quotedSchemaIdentifierWithName(expected)}) is not the same schema object.
+		throw usageError(
+			0xf27 /* A node with schema {…} was provided where a node with that identifier is allowed, but the actual schema required ({…}) is not the same schema object. TreeNodeSchema have significant object identity and thus the exact same object must be used as the schema when defining what nodes are allowed and when constructing the node to use. */,
+			() => `A node with schema ${quotedSchemaIdentifierWithName(schema)} was provided where a node with that identifier is allowed, but the actual schema required (${quotedSchemaIdentifierWithName(expected)}) is not the same schema object.
 TreeNodeSchema have significant object identity and thus the exact same object must be used as the schema when defining what nodes are allowed and when constructing the node to use.`,
 		);
 	}
-	throw new UsageError(
-		`Expected insertable for one of ${quotedAllowedTypesWithNames(allowedTypes)}. Got node with schema ${quotedSchemaIdentifierWithName(schema)}.
+	throw usageError(
+		0xf28 /* Expected insertable for one of {…}. Got node with schema {…}. Nodes are valid insertable objects, but only if their schema are in the allowed list. */,
+		() => `Expected insertable for one of ${quotedAllowedTypesWithNames(allowedTypes)}. Got node with schema ${quotedSchemaIdentifierWithName(schema)}.
 Nodes are valid insertable objects, but only if their schema are in the allowed list.`,
 	);
 }
@@ -126,8 +130,10 @@ export function unhydratedFlexTreeFromInsertableNode(
 		const inner = kernel.getInnerNodeIfUnhydrated();
 		if (inner === undefined) {
 			// The node is already hydrated, meaning that it already got inserted into the tree previously
-			throw new UsageError(
-				`A node with schema ${quotedSchemaIdentifierWithName(kernel.schema)} was inserted into the tree more than once. This is not supported.`,
+			throw usageError(
+				0xf29 /* A node with schema {…} was inserted into the tree more than once. This is not supported. */,
+				() =>
+					`A node with schema ${quotedSchemaIdentifierWithName(kernel.schema)} was inserted into the tree more than once. This is not supported.`,
 			);
 		} else {
 			if (!allowedTypes.has(kernel.schema)) {
@@ -156,13 +162,16 @@ function getType(
 ): TreeNodeSchema {
 	const possibleTypes = getPossibleTypes(allowedTypes, data);
 	if (possibleTypes.length === 0) {
-		throw new UsageError(
-			`The provided data is incompatible with all of the types allowed by the schema. The set of allowed types is: ${quotedAllowedTypesWithNames(allowedTypes)}.`,
+		throw usageError(
+			0xf2a /* The provided data is incompatible with all of the types allowed by the schema. The set of allowed types is: {…}. */,
+			() =>
+				`The provided data is incompatible with all of the types allowed by the schema. The set of allowed types is: ${quotedAllowedTypesWithNames(allowedTypes)}.`,
 		);
 	}
 	if (!hasSingle(possibleTypes)) {
-		throw new UsageError(
-			`The provided data is compatible with more than one type allowed by the schema.
+		throw usageError(
+			0xf2b /* The provided data is compatible with more than one type allowed by the schema. The set of possible types is {…}. Explicitly construct an unhydrated node of the desired type to disambiguate. For class-based schema, this can be done by replacing an expression like "{foo: 1}" with "new MySchema({foo: 1})". */,
+			() => `The provided data is compatible with more than one type allowed by the schema.
 The set of possible types is ${quotedAllowedTypesWithNames(possibleTypes)}.
 Explicitly construct an unhydrated node of the desired type to disambiguate.
 For class-based schema, this can be done by replacing an expression like "{foo: 1}" with "new MySchema({foo: 1})".`,

@@ -5,7 +5,7 @@
 
 import type { Listenable } from "@fluidframework/core-interfaces";
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { SchemaUpgrade } from "../core/index.js";
 import type {
@@ -220,7 +220,9 @@ export namespace TreeViewAlpha {
 		try {
 			const status = view.compatibility;
 			if (status.canInitialize) {
-				throw new UsageError("Cannot view an existing tree before it has been initialized.");
+				throw usageError(
+					0xf78 /* Cannot view an existing tree before it has been initialized. */,
+				);
 			}
 
 			// Upgrade the schema if it is required for the view to be compatible.

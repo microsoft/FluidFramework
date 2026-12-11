@@ -7,7 +7,7 @@ import {
 	type ErasedBaseType,
 	ErasedTypeImplementation,
 } from "@fluidframework/core-interfaces/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { SchemaVersionMap, SchemaVersions, TreeStoredSchema } from "../../core/index.js";
 
@@ -146,7 +146,7 @@ export class SchemaIdentityInternal
 			expectedHash !== undefined &&
 			(typeof expectedHash !== "string" || expectedHash.length === 0)
 		) {
-			throw new UsageError("expectedHash must be a non-empty string.");
+			throw usageError(0xf65 /* expectedHash must be a non-empty string. */);
 		}
 		this.schemaVersion = validateSchemaVersion(schemaVersion);
 		Object.freeze(this);
@@ -154,8 +154,8 @@ export class SchemaIdentityInternal
 
 	public static extract(identity: SchemaIdentity): SchemaIdentityInternal {
 		if (!(identity instanceof SchemaIdentityInternal)) {
-			throw new UsageError(
-				"schemaIdentity must be created with identifySchema or identifySchemaWithHash.",
+			throw usageError(
+				0xf66 /* schemaIdentity must be created with identifySchema or identifySchemaWithHash. */,
 			);
 		}
 		return identity;
@@ -178,8 +178,10 @@ function validateSchemaVersion(
 	const versions = new Map<string, number>();
 	for (const [libraryId, version] of entries) {
 		if (!Number.isSafeInteger(version) || version < 0) {
-			throw new UsageError(
-				`Schema version for library ${JSON.stringify(libraryId)} must be a non-negative safe integer.`,
+			throw usageError(
+				0xf67 /* Schema version for library {…} must be a non-negative safe integer. */,
+				() =>
+					`Schema version for library ${JSON.stringify(libraryId)} must be a non-negative safe integer.`,
 			);
 		}
 		versions.set(libraryId, version);

@@ -5,6 +5,7 @@
 
 import { strict as assert } from "node:assert";
 
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import { SchemaFactory } from "@fluidframework/tree/internal";
 import { isTypeFactoryType } from "@fluidframework/type-factory/alpha";
 
@@ -26,7 +27,9 @@ describe("type factories", () => {
 			class ArraySchema extends sf.array("ArraySchema", sf.string) {}
 			assert.throws(
 				() => tf.instanceOf(ArraySchema),
-				/typeFactory\.instanceOf only supports ObjectNodeSchema-based schema classes/,
+				validateUsageError(
+					/typeFactory\.instanceOf only supports ObjectNodeSchema-based schema classes/,
+				),
 			);
 		});
 	});

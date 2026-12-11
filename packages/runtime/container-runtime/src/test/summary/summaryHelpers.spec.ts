@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import type { IContainer, ILoader } from "@fluidframework/container-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import sinon from "sinon";
 
 import { formCreateSummarizerFn, type ISummarizer } from "../../summary/index.js";
@@ -48,9 +48,7 @@ describe("formCreateSummarizerFn", () => {
 
 		await assert.rejects(
 			createSummarizer,
-			(error: unknown) =>
-				error instanceof UsageError &&
-				error.message === "Fluid object does not implement ISummarizer",
+			validateUsageError("Fluid object does not implement ISummarizer"),
 		);
 		sinon.assert.calledOnce(close);
 	});
@@ -61,9 +59,7 @@ describe("formCreateSummarizerFn", () => {
 
 		await assert.rejects(
 			createSummarizer,
-			(error: unknown) =>
-				error instanceof UsageError &&
-				error.message === "Fluid object does not implement ISummarizer",
+			validateUsageError("Fluid object does not implement ISummarizer"),
 		);
 		sinon.assert.calledOnce(close);
 	});

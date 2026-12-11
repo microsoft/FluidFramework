@@ -14,6 +14,7 @@ import {
 	serializeIdCompressor,
 	toIdCompressorWithCore,
 } from "@fluidframework/id-compressor/internal";
+import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { FluidClientVersion } from "../../codec/index.js";
 import {
@@ -403,9 +404,12 @@ describe("independentView", () => {
 			{
 				const view = tree.viewWith(stagedConfig);
 				assert.equal(view.root, 1);
-				assert.throws(() => {
-					view.root = "x";
-				}, /does not conform to schema/);
+				assert.throws(
+					() => {
+						view.root = "x";
+					},
+					validateUsageError(/does not conform to schema/),
+				);
 				view.dispose();
 
 				const filledSchema = tree.exportSimpleSchema();

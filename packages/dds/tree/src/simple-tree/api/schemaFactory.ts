@@ -4,7 +4,7 @@
  */
 
 import { debugAssert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { type RestrictiveStringRecord, compareSets, getOrCreate } from "../../util/index.js";
 import { normalizeAllowedTypes } from "../core/index.js";
@@ -682,8 +682,10 @@ export class SchemaFactory<
 		// If our cached value had a different set of types then were requested, the user must have caused a collision.
 		const same = compareSets({ a: inputTypes, b: outputTypes });
 		if (!same) {
-			throw new UsageError(
-				`Structurally named schema collision: two schemas named "${fullName}" were defined with different input schemas.`,
+			throw usageError(
+				0xf63 /* Structurally named schema collision: two schemas named "{…}" were defined with different input schemas. */,
+				() =>
+					`Structurally named schema collision: two schemas named "${fullName}" were defined with different input schemas.`,
 			);
 		}
 		return structural;

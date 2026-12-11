@@ -38,6 +38,22 @@ Read the **@fluidframework/telemetry-utils** API documentation at <https://fluid
 <!-- prettier-ignore-end -->
 <!-- markdown-magic:end -->
 
+## Decoding tagged usage errors
+
+Some Fluid usage errors report a short code such as `0x…` instead of embedding the explanation in every application bundle.
+For support or offline analysis, use the version of `@fluidframework/telemetry-utils` matching the Fluid release that produced the error:
+
+```ts
+const { lookupUsageError } = await import("@fluidframework/telemetry-utils/beta/usageErrorDiagnostics");
+const explanation = lookupUsageError(code) ?? code;
+```
+
+Development bundles and plain Node.js show the static explanation automatically.
+Production bundles and Node.js with `--conditions=production` use codes and do not load the catalog unless you explicitly import the decoder.
+An unknown code is shown unchanged.
+The diagnostic code remains available as `diagnosticCode` on tagged errors; do not rely on exact error message text.
+Site-specific details may contain application data and must not be sent to telemetry.
+
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->

@@ -4,7 +4,7 @@
  */
 
 import { unreachableCase, transformMapValues } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import * as Type from "typebox/type";
 
 import {
@@ -112,8 +112,8 @@ export function decodeSchemaCompatibilitySnapshot(
 		Type.Union([Format.SimpleTreeSchemaFormat, FormatV2.SimpleTreeSchemaFormat]),
 	);
 	if (!compiledValidator.check(encodedSchema)) {
-		throw new UsageError(
-			"The provided simple schema is not valid according to the schema format.",
+		throw usageError(
+			0xf68 /* The provided simple schema is not valid according to the schema format. */,
 		);
 	}
 
@@ -142,11 +142,11 @@ function decodeSchemaVersion(
 	let previous: string | undefined;
 	for (const [libraryId, version] of encoded) {
 		if (!Number.isSafeInteger(version) || version < 0) {
-			throw new UsageError("Schema versions must be non-negative safe integers.");
+			throw usageError(0xf69 /* Schema versions must be non-negative safe integers. */);
 		}
 		if (previous !== undefined && previous >= libraryId) {
-			throw new UsageError(
-				"Schema versions must be sorted by library identifier and contain no duplicates.",
+			throw usageError(
+				0xf6a /* Schema versions must be sorted by library identifier and contain no duplicates. */,
 			);
 		}
 		entries.push([libraryId, version]);

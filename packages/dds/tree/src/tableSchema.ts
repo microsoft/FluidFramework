@@ -4,7 +4,7 @@
  */
 
 import { assert, fail, oob } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { EmptyKey } from "./core/index.js";
 import { Tree, TreeAlpha } from "./shared-tree/index.js";
@@ -1221,17 +1221,23 @@ export namespace System_TableSchema {
 				columnOrIdOrIndex: ColumnValueType | string | number,
 			): never {
 				if (typeof columnOrIdOrIndex === "number") {
-					throw new UsageError(`No column exists at index ${columnOrIdOrIndex}.`);
-				}
-
-				if (typeof columnOrIdOrIndex === "string") {
-					throw new UsageError(
-						`No column with ID "${columnOrIdOrIndex}" exists in the table.`,
+					throw usageError(
+						0xeb7 /* No column exists at index {…}. */,
+						() => `No column exists at index ${columnOrIdOrIndex}.`,
 					);
 				}
 
-				throw new UsageError(
-					`The specified column node with ID "${columnOrIdOrIndex.id}" does not exist in the table.`,
+				if (typeof columnOrIdOrIndex === "string") {
+					throw usageError(
+						0xeb8 /* No column with ID "{…}" exists in the table. */,
+						() => `No column with ID "${columnOrIdOrIndex}" exists in the table.`,
+					);
+				}
+
+				throw usageError(
+					0xeb9 /* The specified column node with ID "{…}" does not exist in the table. */,
+					() =>
+						`The specified column node with ID "${columnOrIdOrIndex.id}" does not exist in the table.`,
 				);
 			}
 
@@ -1340,13 +1346,17 @@ export namespace System_TableSchema {
 					// #region Ensure each column ID is unique
 					const newColumnId = (newColumn as ColumnValueType).id;
 					if (existingColumnIds.has(newColumnId)) {
-						throw new UsageError(
-							`Attempted to insert a column with ID "${newColumnId}", but a column with that ID already exists in the table.`,
+						throw usageError(
+							0xeba /* Attempted to insert a column with ID "{…}", but a column with that ID already exists in the table. */,
+							() =>
+								`Attempted to insert a column with ID "${newColumnId}", but a column with that ID already exists in the table.`,
 						);
 					}
 					if (newColumnIds.has(newColumnId)) {
-						throw new UsageError(
-							`Attempted to insert multiple columns with ID "${newColumnId}". Column IDs must be unique.`,
+						throw usageError(
+							0xebb /* Attempted to insert multiple columns with ID "{…}". Column IDs must be unique. */,
+							() =>
+								`Attempted to insert multiple columns with ID "${newColumnId}". Column IDs must be unique.`,
 						);
 					}
 					newColumnIds.add(newColumnId);
@@ -1370,13 +1380,17 @@ export namespace System_TableSchema {
 
 					const newRowId = (newRow as RowValueType).id;
 					if (existingRowIds.has(newRowId)) {
-						throw new UsageError(
-							`Attempted to insert a row with ID "${newRowId}", but a row with that ID already exists in the table.`,
+						throw usageError(
+							0xebc /* Attempted to insert a row with ID "{…}", but a row with that ID already exists in the table. */,
+							() =>
+								`Attempted to insert a row with ID "${newRowId}", but a row with that ID already exists in the table.`,
 						);
 					}
 					if (newRowIds.has(newRowId)) {
-						throw new UsageError(
-							`Attempted to insert multiple rows with ID "${newRowId}". Row IDs must be unique.`,
+						throw usageError(
+							0xebd /* Attempted to insert multiple rows with ID "{…}". Row IDs must be unique. */,
+							() =>
+								`Attempted to insert multiple rows with ID "${newRowId}". Row IDs must be unique.`,
 						);
 					}
 					newRowIds.add(newRowId);
@@ -1391,8 +1405,10 @@ export namespace System_TableSchema {
 					if (cells !== undefined) {
 						for (const key of Object.keys(cells)) {
 							if (!columnIds.has(key)) {
-								throw new UsageError(
-									`Attempted to insert a row containing a cell under column ID "${key}", but the table does not contain a column with that ID.`,
+								throw usageError(
+									0xebe /* Attempted to insert a row containing a cell under column ID "{…}", but the table does not contain a column with that ID. */,
+									() =>
+										`Attempted to insert a row containing a cell under column ID "${key}", but the table does not contain a column with that ID.`,
 								);
 							}
 						}
@@ -1409,15 +1425,23 @@ export namespace System_TableSchema {
 				rowOrIdOrIndex: RowValueType | string | number,
 			): never {
 				if (typeof rowOrIdOrIndex === "number") {
-					throw new UsageError(`No row exists at index ${rowOrIdOrIndex}.`);
+					throw usageError(
+						0xebf /* No row exists at index {…}. */,
+						() => `No row exists at index ${rowOrIdOrIndex}.`,
+					);
 				}
 
 				if (typeof rowOrIdOrIndex === "string") {
-					throw new UsageError(`No row with ID "${rowOrIdOrIndex}" exists in the table.`);
+					throw usageError(
+						0xec0 /* No row with ID "{…}" exists in the table. */,
+						() => `No row with ID "${rowOrIdOrIndex}" exists in the table.`,
+					);
 				}
 
-				throw new UsageError(
-					`The specified row node with ID "${rowOrIdOrIndex.id}" does not exist in the table.`,
+				throw usageError(
+					0xec1 /* The specified row node with ID "{…}" does not exist in the table. */,
+					() =>
+						`The specified row node with ID "${rowOrIdOrIndex.id}" does not exist in the table.`,
 				);
 			}
 		}

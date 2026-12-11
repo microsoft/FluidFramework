@@ -31,7 +31,7 @@ import type {
 	IFluidDataStoreRegistry,
 	OldestSupportedClientVersion,
 } from "@fluidframework/runtime-definitions/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { DataStoreKindImplementation } from "./serviceClientBase.js";
 
@@ -72,8 +72,9 @@ export function normalizeRegistry<T>(
 	if (DataStoreKindImplementation.guard(input)) {
 		return async (type) => {
 			if (type !== input.type) {
-				throw new UsageError(
-					`Mismatched data store type. Expected: ${input.type}, got: ${type}`,
+				throw usageError(
+					0x1007 /* Mismatched data store type. Expected: {…}, got: {…} */,
+					() => `Mismatched data store type. Expected: ${input.type}, got: ${type}`,
 				);
 			}
 			return input;

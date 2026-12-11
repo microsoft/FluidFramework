@@ -4,7 +4,7 @@
  */
 
 import { fail } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import { TreeNode, Tree, NodeKind } from "@fluidframework/tree";
 import type {
 	ImplicitFieldSchema,
@@ -28,7 +28,7 @@ import { getNodeOnBranch } from "./getNodeOnBranch.js";
 export class Subtree<TRoot extends ImplicitFieldSchema> {
 	public constructor(public readonly viewOrTree: ViewOrTree<TRoot>) {
 		if (viewOrTree instanceof TreeNode && !TreeAlpha.context(viewOrTree).isView()) {
-			throw new UsageError("The provided node must belong to a branch.");
+			throw usageError(0xfb5 /* The provided node must belong to a branch. */);
 		}
 	}
 

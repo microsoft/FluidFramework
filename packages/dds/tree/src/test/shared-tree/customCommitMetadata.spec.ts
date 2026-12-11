@@ -691,6 +691,7 @@ describe("custom commit metadata", () => {
 				assert(revertTo !== undefined);
 				const historyLength = view.branchHistory.length;
 
+				let getterError: unknown;
 				const options =
 					getter === "options"
 						? {
@@ -702,7 +703,12 @@ describe("custom commit metadata", () => {
 						: {
 								customMetadata: {
 									get tag() {
-										view.root.insertAtStart("X");
+										try {
+											view.root.insertAtStart("X");
+										} catch (error) {
+											getterError = error;
+											throw error;
+										}
 										return "the-revert";
 									},
 								},
@@ -711,9 +717,17 @@ describe("custom commit metadata", () => {
 				assert.throws(
 					() => revertTo(options),
 					validateUsageError(
-						/Editing the tree is forbidden during custom metadata evaluation/,
+						getter === "options"
+							? /Editing the tree is forbidden during custom metadata evaluation/
+							: /"customMetadata" must be JSON-serializable/,
 					),
 				);
+				if (getter !== "options") {
+					assert(getterError instanceof Error);
+					validateUsageError(
+						/Editing the tree is forbidden during custom metadata evaluation/,
+					)(getterError);
+				}
 				assert.deepEqual([...view.root], ["A", "B"]);
 				assert.equal(view.branchHistory.length, historyLength);
 				assert.throws(() => revertTo(), validateUsageError(/more than once/));

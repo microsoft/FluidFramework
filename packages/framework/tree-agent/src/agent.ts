@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 import type {
 	ImplicitFieldSchema,
 	TreeFieldFromImplicitField,
@@ -233,15 +233,15 @@ class TreeAgentImpl<TSchema extends ImplicitFieldSchema> implements TreeAgent {
 		options?: TreeAgentOptions<TSchema>,
 	) {
 		if (model.invoke === undefined) {
-			throw new UsageError(
-				"The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain.",
+			throw usageError(
+				0xfac /* The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain. */,
 			);
 		}
 
 		const editToolName = model.editToolName;
 		if (editToolName === undefined) {
-			throw new UsageError(
-				"The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set.",
+			throw usageError(
+				0xfad /* The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set. */,
 			);
 		}
 
@@ -358,15 +358,15 @@ export async function executeSemanticEditing<TSchema extends ImplicitFieldSchema
 	options?: ExecuteSemanticEditingOptions<TSchema>,
 ): Promise<string> {
 	if (model.invoke === undefined) {
-		throw new UsageError(
-			"The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain.",
+		throw usageError(
+			0xfae /* The provided SharedTreeChatModel does not implement invoke(). Provide a model that implements invoke(), such as the one returned by createLangchainChatModel from @fluidframework/tree-agent-langchain. */,
 		);
 	}
 
 	const editToolName = model.editToolName;
 	if (editToolName === undefined) {
-		throw new UsageError(
-			"The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set.",
+		throw usageError(
+			0xfaf /* The provided SharedTreeChatModel does not have an editToolName. Editing requires a model with editToolName set. */,
 		);
 	}
 

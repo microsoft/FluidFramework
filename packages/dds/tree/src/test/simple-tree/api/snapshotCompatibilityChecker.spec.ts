@@ -323,7 +323,7 @@ describe("snapshotCompatibilityChecker", () => {
 
 		assert.throws(
 			() => importCompatibilitySchemaSnapshot(snapshot),
-			/must be non-negative safe integers/,
+			validateUsageError(/must be non-negative safe integers/),
 		);
 	});
 
@@ -347,7 +347,7 @@ describe("snapshotCompatibilityChecker", () => {
 			for (const validator of [undefined, FormatValidatorBasic]) {
 				assert.throws(
 					() => decodeSchemaCompatibilitySnapshot(snapshot, validator),
-					/must be sorted.*no duplicates/,
+					validateUsageError(/must be sorted.*no duplicates/),
 				);
 			}
 		}
@@ -362,7 +362,7 @@ describe("snapshotCompatibilityChecker", () => {
 
 		assert.throws(
 			() => importCompatibilitySchemaSnapshot(snapshot),
-			/must be non-negative safe integers/,
+			validateUsageError(/must be non-negative safe integers/),
 		);
 	});
 
@@ -375,7 +375,7 @@ describe("snapshotCompatibilityChecker", () => {
 						schemaVersion: { ["test"]: -1 },
 					}),
 				}),
-			/must be a non-negative safe integer/,
+			validateUsageError(/must be a non-negative safe integer/),
 		);
 	});
 

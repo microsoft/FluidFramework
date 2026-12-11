@@ -24,7 +24,7 @@ import {
 	SharedObject,
 	createSingleBlobSummary,
 } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { ClaimConfirmation, ClaimResult, IClaims, IClaimsEvents } from "./interfaces.js";
 
@@ -139,7 +139,10 @@ export class Claims<T = unknown> extends SharedObject implements IClaims<T> {
 	private submitClaim(key: string, value: T, op: IClaimOperation<T>): ClaimResult {
 		// If there is already a pending local claim for this key, reject.
 		if (this.pendingClaims.has(key)) {
-			throw new UsageError(`Claims: a claim for key "${key}" is already pending locally`);
+			throw usageError(
+				0xe90 /* Claims: a claim for key "{…}" is already pending locally */,
+				() => `Claims: a claim for key "${key}" is already pending locally`,
+			);
 		}
 
 		const promise = new Promise<ClaimConfirmation>((resolve) => {

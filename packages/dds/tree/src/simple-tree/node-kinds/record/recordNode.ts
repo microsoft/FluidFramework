@@ -5,7 +5,7 @@
 
 import type { FluidIterableIterator } from "@fluidframework/core-interfaces";
 import { assert, Lazy } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import { MapNodeStoredSchema } from "../../../core/index.js";
 import {
@@ -175,7 +175,7 @@ function createRecordNodeProxy(
 			};
 		},
 		defineProperty(target, key, attributes) {
-			throw new UsageError("Shadowing properties of record nodes is not permitted.");
+			throw usageError(0xf94 /* Shadowing properties of record nodes is not permitted. */);
 		},
 		deleteProperty(target, key) {
 			if (typeof key === "symbol") {
@@ -332,8 +332,10 @@ export function recordSchema<
 							key !== "constructor" &&
 							Reflect.getOwnPropertyDescriptor(prototype, key) !== undefined
 						) {
-							throw new UsageError(
-								`Schema ${identifier} defines an inherited property "${key.toString()}" which could shadow a legal entry. Since child fields are exposed as own properties, shadowing properties of record nodes is not permitted.`,
+							throw usageError(
+								0xf95 /* Schema {…} defines an inherited property "{…}" which could shadow a legal entry. Since child fields are exposed as own properties, shadowing properties of record nodes is not permitted. */,
+								() =>
+									`Schema ${identifier} defines an inherited property "${key.toString()}" which could shadow a legal entry. Since child fields are exposed as own properties, shadowing properties of record nodes is not permitted.`,
 							);
 						}
 					}
@@ -457,7 +459,10 @@ function shallowCompatibilityTest(data: FactoryContent): CompatibilityLevel {
  */
 function recordToFlexContent(data: FactoryContent, schema: RecordNodeSchema): FlexContent {
 	if (!(typeof data === "object" && data !== null)) {
-		throw new UsageError(`Input data is incompatible with Record schema: ${data}`);
+		throw usageError(
+			0xf96 /* Input data is incompatible with Record schema: {…} */,
+			() => `Input data is incompatible with Record schema: ${data}`,
+		);
 	}
 
 	const fieldsIterator: Iterable<readonly [string, InsertableContent]> = Object.entries(data);

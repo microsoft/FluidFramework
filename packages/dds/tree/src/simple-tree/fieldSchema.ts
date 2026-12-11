@@ -5,7 +5,7 @@
 
 import type { ErasedType } from "@fluidframework/core-interfaces";
 import { Lazy } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { FieldKey } from "../core/index.js";
 import type { FlexTreeHydratedContextMinimal } from "../feature-libraries/index.js";
@@ -398,7 +398,7 @@ export class FieldSchema<
 		public readonly props?: FieldProps<TCustomMetadata>,
 	) {
 		if (!(this instanceof FieldSchemaAlpha)) {
-			throw new UsageError("FieldSchema is @sealed: sub-classing is not allowed.");
+			throw usageError(0xf1a /* FieldSchema is @sealed: sub-classing is not allowed. */);
 		}
 
 		this.lazyTypes = new Lazy(() => normalizeAllowedTypes(this.allowedTypes).evaluateSet());

@@ -25,7 +25,7 @@ import type {
 	IChannelView,
 	IFluidSerializer,
 } from "@fluidframework/shared-object-base/internal";
-import { createChildLogger, UsageError } from "@fluidframework/telemetry-utils/internal";
+import { createChildLogger, usageError } from "@fluidframework/telemetry-utils/internal";
 
 import type { CodecWriteOptions, DependentFormatVersion, IJsonCodec } from "../codec/index.js";
 import {
@@ -571,8 +571,9 @@ export class SharedTreeCore<
 	}
 	public createSharedBranch(branchName?: string): string {
 		if (branchName !== undefined && branchName.length > SharedTreeCore.maxBranchNameLength) {
-			throw new UsageError(
-				`Branch name is too long: ${branchName.length} > maxBranchNameLength`,
+			throw usageError(
+				0xf13 /* Branch name is too long: {…} > maxBranchNameLength */,
+				() => `Branch name is too long: ${branchName.length} > maxBranchNameLength`,
 			);
 		}
 		const branchId = this.idCompressor.generateCompressedId();
@@ -594,7 +595,10 @@ export class SharedTreeCore<
 	public getSharedBranchName(branchId: string): string | undefined {
 		const compressedId = this.idCompressor.tryRecompress(branchId as StableId);
 		if (compressedId === undefined) {
-			throw new UsageError(`No branch found with id: ${branchId}`);
+			throw usageError(
+				0xf14 /* No branch found with id: {…} */,
+				() => `No branch found with id: ${branchId}`,
+			);
 		}
 		return this.editManager.getSharedBranchName(compressedId);
 	}
