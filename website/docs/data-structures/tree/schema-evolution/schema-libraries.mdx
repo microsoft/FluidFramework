@@ -5,20 +5,21 @@ sidebar_position: 6
 
 import { ApiLink } from "@site/src/components/shortLinks";
 
+A schema library is a module or package that exports SharedTree schemas for other code to reuse.
+For example, the [encapsulation walkthrough](../schema-patterns/encapsulation-and-exports.mdx) shows how a document editor includes a library's text-item schema in its own schema and uses the library's operations to edit each item.
+
 Schema libraries have compatibility commitments to both the applications that use their public APIs and the documents that use their persisted schemas.
 A library release can add support for a new representation without deciding when deployed applications can enable it in documents.
 
 This guide explains how library authors and application authors coordinate releases, schema upgrades, and new-format writes.
 It assumes the [stored/view schema distinction](./index.mdx#stored-vs-view-schema).
 
-As a running example, consider a text-item library used by a document editor.
+Consider how that text-item library might evolve.
 Each item exposes text-editing operations and `getCssColor()` for display. It stores an optional string color and displays black when the color is absent.
 Suppose the library adds an `RgbColor` child as another representation.
 The library can make `getCssColor()` handle either representation, so the editor need not change how it displays text.
 That does not help a client still running the string-only release: once a document's schema permits RGB, that client can no longer open it.
 This is why the library ships support first and lets the application decide when its documents can change.
-
-The [encapsulation walkthrough](../schema-patterns/encapsulation-and-exports.mdx) shows how to implement the text item's public boundary; understanding that implementation is not required here.
 
 ## Prepare support before enabling the change
 
