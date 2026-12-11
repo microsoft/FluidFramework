@@ -3,13 +3,9 @@
  * Licensed under the MIT License.
  */
 
+import { stringToUint8Array, Uint8ArrayToString } from "#platform-buffer";
+
 import type { IsoBufferEncoding } from "./buffer.js";
-// This file is a Node.js-specific implementation of the base64 encoding functions.
-// Aside from the below import statement, this file should be identical to the
-// base64EncodingBrowser.ts.
-//
-// (See 'Isomorphic Code' section in the package README.md.)
-import { stringToUint8Array, Uint8ArrayToString } from "./bufferNode.js";
 
 /**
  * Converts the provided {@link https://en.wikipedia.org/wiki/Base64 | base64}-encoded string

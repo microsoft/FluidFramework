@@ -12,6 +12,12 @@
 	"author": "Microsoft and contributors",
 	"sideEffects": false,
 	"type": "module",
+	"imports": {
+		"#platform-buffer": {
+			"node": "./lib/bufferNode.js",
+			"default": "./lib/bufferBrowser.js"
+		}
+	},
 	"exports": {
 		".": {
 			"node": {
@@ -52,9 +58,10 @@
 		"build:esm": "tsc --project ./tsconfig.json",
 		"build:exports:browser": "flub generate entrypoints --outFileLegacyBeta legacy --outFilePrefix {@unscopedPackageName}.browser. --mainEntrypoint ./src/indexBrowser.ts --outDir ./lib",
 		"build:exports:node": "flub generate entrypoints --outFileLegacyBeta legacy --outFilePrefix {@unscopedPackageName}.node. --mainEntrypoint ./src/indexNode.ts --outDir ./lib",
-		"build:test": "concurrently npm:build:test:mocha:esm npm:build:test:playwright npm:build:test:types",
-		"build:test:mocha:esm": "tsc --project ./src/test/mocha/tsconfig.json",
-		"build:test:playwright": "tsc --project ./src/test/playwright/tsconfig.json && webpack --config webpack.playwright.cjs",
+		"build:test": "concurrently npm:build:test:playwright npm:build:test:types",
+		"build:test:compile": "tsc --project ./src/test/tsconfig.json",
+		"build:test:mocha:esm": "npm run build:test:compile",
+		"build:test:playwright": "npm run build:test:compile && webpack --config webpack.playwright.cjs",
 		"build:test:types": "tsc --project ./src/test/types/tsconfig.json",
 		"check:are-the-types-wrong": "attw --pack . --profile esm-only --exclude-entrypoints ./internal-api-report/current ./internal-api-report/legacy",
 		"check:biome": "biome check .",
@@ -177,13 +184,12 @@
 			],
 			"build:test:esm": {
 				"dependsOn": [
-					"build:test:mocha:esm",
 					"build:test:playwright",
 					"build:test:types"
 				],
 				"script": false
 			},
-			"build:test:mocha:esm": [
+			"build:test:compile": [
 				"build:esm"
 			],
 			"build:test:types": [
@@ -228,7 +234,7 @@
 				"^ci:build:api-reports"
 			],
 			"test:mocha:esm": [
-				"build:test:mocha:esm"
+				"build:test:compile"
 			]
 		}
 	},
