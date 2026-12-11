@@ -820,6 +820,7 @@ describe("SquashingTransactionStacks", () => {
 
 		return new SharedTreeBranch(initCommit, defaultChangeFamily, mintRevisionTag, {
 			trimmedCommitCount: 0,
+			compactedCommitCount: 0,
 		});
 	}
 

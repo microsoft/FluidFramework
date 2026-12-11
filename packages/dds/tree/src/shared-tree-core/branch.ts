@@ -124,7 +124,7 @@ export interface BranchTrimmingEvents {
 }
 
 /**
- * Count bookkeeping for branches whose ancestry is trimmed together.
+ * Count bookkeeping for branches whose ancestry is trimmed or compacted together.
  * @remarks
  * Branches share a reference to the same trim state, allowing implicit updating to all of their commit counts without O(branch count) updates.
  */
@@ -134,6 +134,10 @@ export interface BranchTrimState {
 	 * @remarks The owner must update this before emitting any notifications.
 	 */
 	readonly trimmedCommitCount: number;
+	/**
+	 * The cumulative number of commits absorbed by compaction in the shared ancestry.
+	 */
+	readonly compactedCommitCount: number;
 }
 
 /**
@@ -162,7 +166,7 @@ export class SharedTreeBranch<
 	public readonly editor: TEditor;
 	#disposed = false;
 	/**
-	 * The cached commit count before subtracting {@link BranchTrimState.trimmedCommitCount}.
+	 * The cached commit count before subtracting {@link BranchTrimState.trimmedCommitCount} and {@link BranchTrimState.compactedCommitCount}.
 	 * @remarks `undefined` until the count is first requested or inherited from a fork's parent.
 	 */
 	#logicalCommitCount?: number;
@@ -178,7 +182,7 @@ export class SharedTreeBranch<
 	 * @param head - the head of the branch
 	 * @param changeFamily - determines the set of changes that this branch can commit
 	 * @param mintRevisionTag - used to generate a `RevisionTag` for each change.
-	 * @param trimState - shared count of commits trimmed from this branch's ancestry.
+	 * @param trimState - shared counts of commits trimmed or compacted from this branch's ancestry.
 	 * @param telemetryEventBatcher - an optional telemetry event batcher for collecting rebase statistics.
 	 */
 	public constructor(
@@ -296,7 +300,8 @@ export class SharedTreeBranch<
 	 */
 	public getCommitCount(): number {
 		this.#assertNotDisposed();
-		const trimmedCommitCount = this.trimState.trimmedCommitCount;
+		const removedCommitCount =
+			this.trimState.trimmedCommitCount + this.trimState.compactedCommitCount;
 		if (this.#logicalCommitCount === undefined) {
 			let count = -1; // Exclude the sentinel commit at the root.
 			for (
@@ -306,9 +311,9 @@ export class SharedTreeBranch<
 			) {
 				count++;
 			}
-			this.#logicalCommitCount = count + trimmedCommitCount;
+			this.#logicalCommitCount = count + removedCommitCount;
 		}
-		return this.#logicalCommitCount - trimmedCommitCount;
+		return this.#logicalCommitCount - removedCommitCount;
 	}
 
 	/**
