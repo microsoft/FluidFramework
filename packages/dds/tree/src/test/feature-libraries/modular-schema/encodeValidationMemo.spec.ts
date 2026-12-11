@@ -74,7 +74,10 @@ describe("EncodeValidationMemo", () => {
 			assert.equal(countValidations(memo, [call]), 1);
 		});
 		RebaseValidation.runWithLevel(RebaseValidation.Level.Strict, () => {
-			assert.equal(memo.validate(...call, () => "strict failure"), "strict failure");
+			assert.equal(
+				memo.validate(...call, () => "strict failure"),
+				"strict failure",
+			);
 			assert.equal(countValidations(memo, [call, call]), 1);
 		});
 		RebaseValidation.runWithLevel(RebaseValidation.Level.Cheap, () => {
