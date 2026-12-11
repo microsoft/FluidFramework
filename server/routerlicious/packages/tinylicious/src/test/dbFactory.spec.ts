@@ -295,6 +295,77 @@ describe("Tinylicious", () => {
 							deltas.slice(0, 2),
 						);
 					});
+
+					it("find - with inclusive range query", async () => {
+						const deltas = [1, 2, 3, 4].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+
+						const query = {
+							"tenantId": testTenantId,
+							"documentId": testDocumentId,
+							"operation.sequenceNumber": { $gte: 2, $lte: 3 },
+						};
+
+						assert.deepStrictEqual(
+							await c.find(query, { "operation.sequenceNumber": 1 }),
+							deltas.slice(1, 3),
+						);
+					});
+
+					// Scribe removes the ops it no longer needs with inclusive range queries.
+					it("deleteMany - with range query", async () => {
+						const otherDocumentId = "other";
+						const deltas = [1, 2, 3, 4, 5].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						const otherDeltas = [1, 2, 3].map((sequenceNumber) =>
+							createTestDelta(testTenantId, otherDocumentId, sequenceNumber),
+						);
+						await c.insertMany([...deltas, ...otherDeltas], false);
+
+						await c.deleteMany({
+							"documentId": testDocumentId,
+							"operation.sequenceNumber": { $lte: 2 },
+							"tenantId": testTenantId,
+						});
+						await c.deleteMany({
+							"documentId": testDocumentId,
+							"operation.sequenceNumber": { $gte: 5 },
+							"tenantId": testTenantId,
+						});
+
+						const findDeltas = async (documentId: string) =>
+							c.find(
+								{
+									"tenantId": testTenantId,
+									documentId,
+									"operation.sequenceNumber": { $gt: 0 },
+								},
+								{ "operation.sequenceNumber": 1 },
+							);
+						assert.deepStrictEqual(
+							await findDeltas(testDocumentId),
+							deltas.slice(2, 4),
+						);
+						assert.deepStrictEqual(await findDeltas(otherDocumentId), otherDeltas);
+					});
+				});
+
+				// The local orderer opens this collection for every document, even when local checkpoints are disabled.
+				describe("checkpoints", () => {
+					it("findOne - missing", async () => {
+						const c = db.collection("checkpoints");
+						assert.strictEqual(
+							await c.findOne({
+								_id: `${testDocumentId}-deli`,
+								documentId: testDocumentId,
+								tenantId: testTenantId,
+							}),
+							null,
+						);
+					});
 				});
 			});
 		}

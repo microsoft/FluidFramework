@@ -3,8 +3,6 @@
  * Licensed under the MIT License.
  */
 
-/* eslint-disable @typescript-eslint/no-unsafe-return */
-
 import type { ICollection } from "@fluidframework/server-services-core";
 import * as charwise from "charwise";
 import * as _ from "lodash";
@@ -32,6 +30,18 @@ async function readStream<T>(stream): Promise<T[]> {
 		stream.on("error", (error) => {
 			reject(error);
 		});
+	});
+}
+
+/**
+ * Helper function to wait for a sublevel operation that only reports completion through a callback.
+ * @remarks Sublevel write operations return nothing, and report errors as "error" events when no callback is given.
+ */
+export async function callbackToPromise(
+	operation: (callback: (error?: unknown) => void) => void,
+): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		operation((error) => (error ? reject(error) : resolve()));
 	});
 }
 
@@ -114,16 +124,28 @@ export class Collection<T> implements ICollection<T> {
 				value,
 			});
 		}
-		return this.db.batch(batchValues);
+		return callbackToPromise((callback) => this.db.batch(batchValues, callback));
 	}
 
 	public async deleteOne(filter: any): Promise<any> {
-		return this.db.del(this.getKey(filter));
+		return callbackToPromise((callback) => this.db.del(this.getKey(filter), callback));
 	}
 
-	// We should probably implement this.
 	public async deleteMany(filter: any): Promise<any> {
-		throw new Error("Method not implemented.");
+		if (this.property.limit === undefined) {
+			// Without a range index, a filter identifies at most one value.
+			return this.deleteOne(filter);
+		}
+
+		const keys = await readStream<string>(
+			this.db.createKeyStream(this.getRangeKeys(filter, undefined)),
+		);
+		await callbackToPromise((callback) =>
+			this.db.batch(
+				keys.map((key) => ({ type: "del", key })),
+				callback,
+			),
+		);
 	}
 
 	public async createIndex(index: any, unique: boolean): Promise<void> {
@@ -174,39 +196,16 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	private async findInternal(query: any, sort?: any): Promise<T[]> {
-		const isRange = this.property.limit !== undefined;
-		const indexes = this.property.indexes;
-		const indexLen = isRange ? indexes.length - 1 : indexes.length;
-		const queryValues: any[] = [];
-		for (let i = 0; i < indexLen; ++i) {
-			const queryValue = query[indexes[i]];
-			if (queryValue !== undefined) {
-				queryValues.push(
-					isNaN(queryValue) ? queryValue : charwise.encode(Number(queryValue)),
-				);
-			}
-		}
-		const key = queryValues.join("!");
 		// Property limit check is redundant with `isRange` value, but it helps with type checking.
-		if (isRange && this.property.limit !== undefined) {
-			const rangeKey = indexes[indexes.length - 1];
-			const from =
-				query[rangeKey] && query[rangeKey].$gt > 0 ? Number(query[rangeKey].$gt) + 1 : 1;
-			const to =
-				query[rangeKey] && query[rangeKey].$lt > 0
-					? Number(query[rangeKey].$lt) - 1
-					: from + this.property.limit - 1;
-
-			const gte = `${key}!${charwise.encode(Number(from))}`;
-			const lte = `${key}!${charwise.encode(Number(to))}`;
+		if (this.property.limit !== undefined) {
 			const valueStream = this.db.createValueStream({
-				gte,
-				lte,
+				...this.getRangeKeys(query, this.property.limit),
 				limit: this.property.limit,
 			});
 
 			return readStream(valueStream);
 		} else {
+			const key = this.getQueryKey(query, this.property.indexes.length);
 			return new Promise<T[]>((resolve, reject) => {
 				this.db.get(key, (err, val) => {
 					if (err) {
@@ -221,5 +220,52 @@ export class Collection<T> implements ICollection<T> {
 				});
 			});
 		}
+	}
+
+	/**
+	 * Generates the key prefix for a query from the values it specifies for the first `indexCount` indexes.
+	 */
+	private getQueryKey(query: any, indexCount: number): string {
+		const indexes = this.property.indexes;
+		const queryValues: any[] = [];
+		for (let i = 0; i < indexCount; ++i) {
+			const queryValue = query[indexes[i]];
+			if (queryValue !== undefined) {
+				queryValues.push(
+					isNaN(queryValue) ? queryValue : charwise.encode(Number(queryValue)),
+				);
+			}
+		}
+		return queryValues.join("!");
+	}
+
+	/**
+	 * Generates the inclusive key range for a query on a collection whose last index is a number.
+	 * @param maxCount - The maximum number of values the range should cover when the query has no upper bound, or
+	 * `undefined` to cover every value.
+	 */
+	private getRangeKeys(query: any, maxCount: number | undefined): { gte: string; lte: string } {
+		const indexes = this.property.indexes;
+		const key = this.getQueryKey(query, indexes.length - 1);
+		const condition = query[indexes[indexes.length - 1]];
+		const from =
+			condition?.$gt > 0
+				? Number(condition.$gt) + 1
+				: typeof condition?.$gte === "number"
+				? condition.$gte
+				: 1;
+		const to =
+			condition?.$lt > 0
+				? Number(condition.$lt) - 1
+				: typeof condition?.$lte === "number"
+				? condition.$lte
+				: maxCount === undefined
+				? Number.MAX_SAFE_INTEGER
+				: from + maxCount - 1;
+
+		return {
+			gte: `${key}!${charwise.encode(Number(from))}`,
+			lte: `${key}!${charwise.encode(Number(to))}`,
+		};
 	}
 }

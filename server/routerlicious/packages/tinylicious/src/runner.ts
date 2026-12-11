@@ -25,12 +25,15 @@ import type { Provider } from "nconf";
 import * as winston from "winston";
 
 import * as app from "./app";
+import { getCloseTimeoutMs, withTimeout } from "./utils";
 
 export class TinyliciousRunner implements IRunner {
 	private server?: IWebServer;
 
 	// eslint-disable-next-line import-x/no-deprecated
 	private runningDeferred?: Deferred<void>;
+
+	private stopP?: Promise<void>;
 
 	constructor(
 		private readonly serverFactory: IWebServerFactory,
@@ -60,6 +63,11 @@ export class TinyliciousRunner implements IRunner {
 				return;
 			}
 			throw error;
+		}
+
+		if (this.stopP !== undefined) {
+			// Stopped while checking the port, so there is nothing to start.
+			return this.runningDeferred.promise;
 		}
 
 		const alfred = app.create(
@@ -111,22 +119,45 @@ export class TinyliciousRunner implements IRunner {
 		return this.runningDeferred.promise;
 	}
 
-	public stop(): Promise<void> {
-		if (this.server) {
-			// Close the underlying server and then resolve the runner once closed
-			this.server.close().then(
-				() => {
-					this.runningDeferred?.resolve();
-				},
-				(error) => {
-					this.runningDeferred?.reject(error);
-				},
+	/**
+	 * Stops the server, then settles the promise returned by {@link TinyliciousRunner.start}. That promise rejects
+	 * when stopping because of an uncaught exception, so the process exits with an error code.
+	 *
+	 * @remarks Calling this more than once returns the result of the first call.
+	 *
+	 * @param caller - What requested the stop, e.g. a signal name or `"uncaughtException"`.
+	 * @param uncaughtException - The uncaught exception, when `caller` is `"uncaughtException"`.
+	 * @returns A promise that resolves once the server has closed, and rejects if the server fails to close in time.
+	 */
+	public stop(caller?: string, uncaughtException?: unknown): Promise<void> {
+		this.stopP ??= this.stopCore(caller, uncaughtException);
+		return this.stopP;
+	}
+
+	private async stopCore(caller: string | undefined, uncaughtException: unknown): Promise<void> {
+		if (this.server !== undefined) {
+			try {
+				const timeoutMs = getCloseTimeoutMs(this.config);
+				await withTimeout(
+					this.server.close(),
+					timeoutMs,
+					`Tinylicious did not close within ${timeoutMs}ms`,
+				);
+			} catch (error) {
+				this.runningDeferred?.reject(error);
+				throw error;
+			}
+		}
+
+		if (caller === "uncaughtException") {
+			this.runningDeferred?.reject(
+				uncaughtException instanceof Error
+					? uncaughtException
+					: new Error(`Uncaught exception: ${String(uncaughtException)}`),
 			);
 		} else {
 			this.runningDeferred?.resolve();
 		}
-
-		return this.runningDeferred?.promise ?? Promise.resolve();
 	}
 
 	/**
@@ -159,11 +190,11 @@ export class TinyliciousRunner implements IRunner {
 		// Handle specific listen errors with friendly messages
 		switch (error.code) {
 			case "EACCES": {
-				this.runningDeferred?.reject(`${bind} requires elevated privileges`);
+				this.runningDeferred?.reject(new Error(`${bind} requires elevated privileges`));
 				break;
 			}
 			case "EADDRINUSE": {
-				this.runningDeferred?.reject(`${bind} is already in use`);
+				this.runningDeferred?.reject(new Error(`${bind} is already in use`));
 				break;
 			}
 			default: {
