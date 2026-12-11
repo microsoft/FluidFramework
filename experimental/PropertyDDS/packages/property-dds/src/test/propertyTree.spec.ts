@@ -65,6 +65,15 @@ interface withSummarizer extends Result {
 
 describe("PropertyDDS summarizer", () => {
 	let objProvider: ITestObjectProvider;
+	let driver: LocalServerTestDriver;
+	afterEach(async () => {
+		try {
+			objProvider.reset();
+		} finally {
+			await driver.server.close();
+		}
+	});
+
 	const propertyDdsId = "PropertyTree";
 	const USERS = "users";
 	const getClient = async (withSummarizer = false, load = false) => {
@@ -97,7 +106,7 @@ describe("PropertyDDS summarizer", () => {
 	};
 
 	beforeEach(async () => {
-		const driver = new LocalServerTestDriver();
+		driver = new LocalServerTestDriver();
 		const registry = [[propertyDdsId, new PropertyTreeFactory()]] as ChannelFactoryRegistry;
 
 		objProvider = new TestObjectProvider(
@@ -385,6 +394,11 @@ function executePerPropertyTreeType(
 	}
 
 	describe("Local state", () => {
+		afterEach(async () => {
+			opProcessingController.reset();
+			await deltaConnectionServer.close();
+		});
+
 		beforeEach(async () => {
 			opProcessingController = new LoaderContainerTracker();
 			deltaConnectionServer = LocalDeltaConnectionServer.create();
