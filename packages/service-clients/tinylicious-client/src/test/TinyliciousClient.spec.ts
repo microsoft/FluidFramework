@@ -54,6 +54,17 @@ const waitForDataCorruption = async (container: IFluidContainer): Promise<void> 
 for (const oldestSupportedClient of ["2.0.0"] as const) {
 	describe(`TinyliciousClient (oldestSupportedClient: ${oldestSupportedClient})`, function () {
 		let tinyliciousClient: TinyliciousClient;
+		const containers: IFluidContainer[] = [];
+
+		afterEach(() => {
+			for (const container of containers) {
+				if (!container.disposed) {
+					container.dispose();
+				}
+			}
+			containers.length = 0;
+		});
+
 		const schema = {
 			initialObjects: {
 				map1: SharedMap,
@@ -82,6 +93,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				() => true,
 				"container cannot be created without specifying port number",
 			);
+			const { container } = await containerAndServicesP;
+			containers.push(container);
 		});
 
 		/**
@@ -104,6 +117,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				() => true,
 				"container cannot be created with port number",
 			);
+			const { container } = await containerAndServicesP;
+			containers.push(container);
 		});
 
 		/**
@@ -152,6 +167,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				() => true,
 				"TinyliciousClient cannot create container and services successfully",
 			);
+			const { container } = await containerAndServicesP;
+			containers.push(container);
 		});
 
 		it("creates a container with detached state", async function () {
@@ -159,6 +176,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(container);
 			assert.strictEqual(
 				container.attachState,
 				AttachState.Detached,
@@ -171,6 +189,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(container);
 			const containerId = await container.attach();
 
 			assert.strictEqual(typeof containerId, "string", "Attach did not return a string ID");
@@ -198,6 +217,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(containerCreate);
 			const containerId = await containerCreate.attach();
 			await new Promise<void>((resolve, reject) => {
 				containerCreate.on("connected", () => {
@@ -210,6 +230,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+
+			containers.push(containerGet);
 			const map1Create = containerCreate.initialObjects.map1;
 			const map1Get = containerGet.initialObjects.map1;
 			assert.strictEqual(map1Get.id, map1Create.id, "Error getting a container");
@@ -226,6 +248,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(containerCreate);
 			const containerId = await containerCreate.attach();
 			await timeoutPromise((resolve, reject) => {
 				containerCreate.on("connected", () => {
@@ -252,6 +275,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+
+			containers.push(containerGet);
 			// Make sure the container get the changed state
 			await timeoutPromise((resolve, reject) => {
 				containerGet.on("connected", () => {
@@ -287,6 +312,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				dynamicSchema,
 				oldestSupportedClient,
 			);
+
+			containers.push(container);
 			await container.attach();
 			await new Promise<void>((resolve, reject) => {
 				container.on("connected", () => {
@@ -325,6 +352,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				dynamicSchema,
 				oldestSupportedClient,
 			);
+
+			containers.push(createFluidContainer);
 			await createFluidContainer.attach();
 			await new Promise<void>((resolve, reject) => {
 				createFluidContainer.on("connected", () => {
@@ -358,6 +387,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				dynamicSchema,
 				oldestSupportedClient,
 			);
+
+			containers.push(createFluidContainer);
 			await createFluidContainer.attach();
 			await new Promise<void>((resolve, reject) => {
 				createFluidContainer.on("connected", () => {
@@ -387,6 +418,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 			});
 
 			const { container } = await client.createContainer(schema, oldestSupportedClient);
+
+			containers.push(container);
 			const containerId = await container.attach();
 			await timeoutPromise((resolve) => container.once("connected", resolve), {
 				durationMs: 1000,
@@ -397,6 +430,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(containerGet);
 
 			assert.strictEqual(
 				connectionModeOf(container),
@@ -428,6 +462,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 			});
 
 			const { container } = await client.createContainer(schema, oldestSupportedClient);
+
+			containers.push(container);
 			const containerId = await container.attach();
 			await timeoutPromise((resolve) => container.once("connected", resolve), {
 				durationMs: 1000,
@@ -438,6 +474,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(containerGet);
 
 			assert.strictEqual(
 				connectionModeOf(container),
@@ -465,6 +502,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				},
 				oldestSupportedClient,
 			);
+			containers.push(container);
 
 			// Ensure that the 'map1' API is accessible without casting or suppressing lint rules:
 			assert.equal(container.initialObjects.map1.get("nonexistent"), undefined);

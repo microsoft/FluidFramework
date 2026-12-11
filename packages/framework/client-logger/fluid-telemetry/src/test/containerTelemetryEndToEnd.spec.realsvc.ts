@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import type { ContainerSchema } from "@fluidframework/fluid-static";
+import type { ContainerSchema, IFluidContainer } from "@fluidframework/fluid-static";
 import { timeoutPromise } from "@fluidframework/test-utils/internal";
 import { TinyliciousClient } from "@fluidframework/tinylicious-client/internal";
 import { SharedTree } from "@fluidframework/tree/internal";
@@ -30,6 +30,16 @@ describe("container telemetry E2E", () => {
 	let tinyliciousClient: TinyliciousClient;
 	let telemetryConsumerConsumeSpy: Sinon.SinonSpy;
 	let testTelemetryConsumer: ITelemetryConsumer;
+	const containers: IFluidContainer[] = [];
+
+	afterEach(() => {
+		for (const container of containers) {
+			if (!container.disposed) {
+				container.dispose();
+			}
+		}
+		containers.length = 0;
+	});
 
 	// Simple test class that will be used as the telemetry consumer.
 	class TestTelemetryConsumer implements ITelemetryConsumer {
@@ -58,6 +68,7 @@ describe("container telemetry E2E", () => {
 
 	it("IFluid container's 'connected' system event produces expected ContainerConnectedTelemetry using ITelemetryConsumer", async () => {
 		const { container } = await tinyliciousClient.createContainer(schema, "2.0.0");
+		containers.push(container);
 
 		const containerId = await container.attach();
 		startTelemetry({
@@ -103,6 +114,7 @@ describe("container telemetry E2E", () => {
 
 	it("IFluid container's 'disconnected' system event produces expected ContainerDisconnectedTelemetry using ITelemetryConsumer", async () => {
 		const { container } = await tinyliciousClient.createContainer(schema, "2.0.0");
+		containers.push(container);
 
 		const containerId = await container.attach();
 		startTelemetry({
@@ -157,6 +169,7 @@ describe("container telemetry E2E", () => {
 
 	it("IFluid container's 'disposed' system event produces expected ContainerDisposedTelemetry using ITelemetryConsumer", async () => {
 		const { container } = await tinyliciousClient.createContainer(schema, "2.0.0");
+		containers.push(container);
 
 		const containerId = await container.attach();
 		startTelemetry({

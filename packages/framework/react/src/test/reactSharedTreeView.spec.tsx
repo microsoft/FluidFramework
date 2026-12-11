@@ -43,10 +43,14 @@ describe("reactSharedTreeView", () => {
 		const tinyliciousClient = new TinyliciousClient();
 
 		const { container } = await tinyliciousClient.createContainer(containerSchema, "2.0.0");
-		const dataObject = container.initialObjects.tree;
-		assert.equal(dataObject.treeView.root.nuts, 5);
-		dataObject.treeView.root.nuts += 1;
-		assert.equal(dataObject.treeView.root.bolts, 6);
+		try {
+			const dataObject = container.initialObjects.tree;
+			assert.equal(dataObject.treeView.root.nuts, 5);
+			dataObject.treeView.root.nuts += 1;
+			assert.equal(dataObject.treeView.root.bolts, 6);
+		} finally {
+			container.dispose();
+		}
 	});
 
 	describe("dom tests", () => {

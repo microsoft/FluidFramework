@@ -7,7 +7,7 @@ import { strict as assert } from "node:assert";
 
 import { AttachState } from "@fluidframework/container-definitions";
 import type { IConfigProviderBase } from "@fluidframework/core-interfaces";
-import type { ContainerSchema } from "@fluidframework/fluid-static";
+import type { ContainerSchema, IFluidContainer } from "@fluidframework/fluid-static";
 import { SharedMap } from "@fluidframework/map/internal";
 
 import type { OdspConnectionConfig } from "../interfaces.js";
@@ -57,14 +57,20 @@ describe("OdspClient", () => {
 	// const connectTimeoutMs = 5000;
 	let client: OdspClient;
 	let schema: ContainerSchema;
+	let container: IFluidContainer | undefined;
 
 	beforeEach(() => {
+		container = undefined;
 		client = createOdspClient();
 		schema = {
 			initialObjects: {
 				map: SharedMap,
 			},
 		};
+	});
+
+	afterEach(() => {
+		container?.dispose();
 	});
 
 	/**
@@ -78,6 +84,7 @@ describe("OdspClient", () => {
 		const resourcesP = client.createContainer(schema, "2.0.0");
 
 		await assert.doesNotReject(resourcesP, () => true, "container cannot be created in ODSP");
+		({ container } = await resourcesP);
 	});
 
 	/**
@@ -88,7 +95,7 @@ describe("OdspClient", () => {
 	 * be returned.
 	 */
 	it("created container is detached", async () => {
-		const { container } = await client.createContainer(schema, "2.0.0");
+		({ container } = await client.createContainer(schema, "2.0.0"));
 		assert.strictEqual(
 			container.attachState,
 			AttachState.Detached,
@@ -97,14 +104,11 @@ describe("OdspClient", () => {
 	});
 
 	it("GC is disabled by default", async () => {
-		const { container: container_defaultConfig } = await client.createContainer(
-			schema,
-			"2.0.0",
-		);
+		({ container } = await client.createContainer(schema, "2.0.0"));
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 		const { sweepEnabled, throwOnTombstoneLoad } =
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-			(container_defaultConfig as any).container._runtime.garbageCollector.configs;
+			(container as any).container._runtime.garbageCollector.configs;
 
 		const expectedConfigs = {
 			sweepEnabled: false,
