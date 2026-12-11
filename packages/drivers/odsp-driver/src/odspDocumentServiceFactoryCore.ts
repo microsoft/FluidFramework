@@ -48,13 +48,18 @@ import {
 import {
 	type IExistingFileInfo,
 	type INewFileInfo,
+	type NewFileLocation,
 	createOdspLogger,
 	getJoinSessionCacheKey,
 	getOdspResolvedUrl,
 	isNewFileInfo,
 	toInstrumentedOdspStorageTokenFetcher,
 	toInstrumentedOdspTokenFetcher,
+	tryGetNewFileParentFolderId,
+	tryGetNewFilePath,
+	tryGetNewFileSpecialFolder,
 } from "./odspUtils.js";
+import { copyRequestHeaders } from "./requestHeaders.js";
 
 /**
  * An ODSP document service factory that supports point-in-time (sequence-number-based) loading.
@@ -104,6 +109,13 @@ export interface IOdspPointInTimeDocumentServiceImplementationProps {
 	readonly persistedCache: IPersistedCache;
 	/** Fetches storage access tokens for ODSP requests. */
 	readonly getStorageToken: TokenFetcher<OdspResourceTokenFetchOptions>;
+	/** Host-owned attribution metadata for ODSP requests. */
+	readonly requestHeaders?: Readonly<Record<string, string>>;
+	/**
+	 * When true, a claims challenge fails the request instead of a token refresh and retry.
+	 * See {@link @fluidframework/odsp-driver-definitions#HostStoragePolicy.propagateClaimsChallenges}.
+	 */
+	readonly propagateClaimsChallenges?: boolean;
 	/**
 	 * Creates an ODSP document service for a resolved URL.
 	 *
@@ -141,6 +153,13 @@ export class OdspDocumentServiceFactoryCore
 {
 	private readonly nonPersistentCache: INonPersistentCache = new NonPersistentCache();
 	private readonly socketReferenceKeyPrefix?: string;
+	private readonly hostPolicy: HostStoragePolicy;
+	public readonly requestHeaders?: Readonly<Record<string, string>>;
+	/**
+	 * The value of {@link @fluidframework/odsp-driver-definitions#HostStoragePolicy.propagateClaimsChallenges}
+	 * that was given to this factory.
+	 */
+	public readonly propagateClaimsChallenges?: boolean;
 
 	public get snapshotPrefetchResultCache(): PromiseCache<string, IPrefetchSnapshotContents> {
 		return this.nonPersistentCache.snapshotPrefetchResultCache;
@@ -192,16 +211,13 @@ export class OdspDocumentServiceFactoryCore
 		} else if (odspResolvedUrl.fileName) {
 			const [, queryString] = odspResolvedUrl.url.split("?");
 			const searchParams = new URLSearchParams(queryString);
-			const filePath = searchParams.get("path");
-			if (filePath === undefined || filePath === null) {
-				throw new Error("File path should be provided!!");
-			}
+			const location = getNewFileLocation(searchParams);
 			createShareLinkParam = getSharingLinkParams(this.hostPolicy, searchParams);
 			fileInfo = {
 				type: "New",
 				driveId: odspResolvedUrl.driveId,
 				siteUrl: odspResolvedUrl.siteUrl,
-				filePath,
+				...location,
 				filename: odspResolvedUrl.fileName,
 				createLinkType: createShareLinkParam,
 			};
@@ -231,6 +247,7 @@ export class OdspDocumentServiceFactoryCore
 			fileEntry,
 			odspLogger,
 			clientIsSummarizer,
+			this.requestHeaders,
 		);
 
 		return PerformanceEvent.timedExecAsync(
@@ -238,6 +255,8 @@ export class OdspDocumentServiceFactoryCore
 			{
 				eventName: "CreateNew",
 				isWithSummaryUpload: true,
+				isWithParentFolderId: fileInfo.type === "New" && fileInfo.parentFolderId !== undefined,
+				isWithSpecialFolder: fileInfo.type === "New" && fileInfo.specialFolder !== undefined,
 				createShareLinkParam: createShareLinkParam
 					? JSON.stringify(createShareLinkParam)
 					: undefined,
@@ -249,6 +268,7 @@ export class OdspDocumentServiceFactoryCore
 					odspLogger,
 					resolvedUrlData,
 					this.getStorageToken,
+					this.hostPolicy.propagateClaimsChallenges,
 				);
 				const _odspResolvedUrl = await useCreateNewModule(odspLogger, async (module) => {
 					return isNewFileInfo(fileInfo)
@@ -307,9 +327,15 @@ export class OdspDocumentServiceFactoryCore
 			| TokenFetcher<OdspResourceTokenFetchOptions>
 			| undefined,
 		protected persistedCache: IPersistedCache = new LocalPersistentCache(),
-		private readonly hostPolicy: HostStoragePolicy = {},
+		hostPolicy: HostStoragePolicy = {},
 	) {
-		if (this.hostPolicy.isolateSocketCache === true) {
+		this.requestHeaders = copyRequestHeaders(hostPolicy.hostProvidedRequestHeaders);
+		this.hostPolicy =
+			this.requestHeaders === undefined
+				? hostPolicy
+				: { ...hostPolicy, hostProvidedRequestHeaders: this.requestHeaders };
+		this.propagateClaimsChallenges = this.hostPolicy.propagateClaimsChallenges;
+		if (this.hostPolicy.isolateSocketCache === true || this.requestHeaders !== undefined) {
 			// create the key to separate the socket reuse cache
 			this.socketReferenceKeyPrefix = uuid();
 		}
@@ -396,12 +422,14 @@ export class OdspDocumentServiceFactoryCore
 				},
 				extLogger,
 				clientIsSummarizer,
+				this.requestHeaders,
 			);
 
 		const storageTokenFetcher = toInstrumentedOdspStorageTokenFetcher(
 			extLogger,
 			resolvedUrlData,
 			this.getStorageToken,
+			this.hostPolicy.propagateClaimsChallenges,
 		);
 
 		const webSocketTokenFetcher =
@@ -415,6 +443,7 @@ export class OdspDocumentServiceFactoryCore
 							this.getWebsocketToken!,
 							false /* throwOnNullToken */,
 							true /* returnPlainToken */,
+							this.hostPolicy.propagateClaimsChallenges,
 						)(options, "GetWebsocketToken");
 
 		return OdspDocumentService.create(
@@ -429,6 +458,45 @@ export class OdspDocumentServiceFactoryCore
 			clientIsSummarizer,
 		);
 	}
+}
+
+/**
+ * Gets the location of the folder in which to create a new file from the query parameters of a create-new request URL.
+ * @throws An `Error` if the parameters don't identify a destination, contain an empty item ID or special-folder alias,
+ * or combine a parent folder ID with a path or special folder.
+ */
+function getNewFileLocation(searchParams: URLSearchParams): NewFileLocation {
+	const filePath = tryGetNewFilePath(searchParams);
+	const parentFolderId = tryGetNewFileParentFolderId(searchParams);
+	const specialFolder = tryGetNewFileSpecialFolder(searchParams);
+	if (specialFolder !== undefined) {
+		if (parentFolderId !== undefined) {
+			throw new Error(
+				"A parent folder ID cannot be combined with a file path or special folder",
+			);
+		}
+		if (specialFolder === "") {
+			throw new Error("The special folder for a new file must not be empty");
+		}
+		return { specialFolder, filePath };
+	}
+	if (parentFolderId === undefined) {
+		if (filePath === undefined) {
+			throw new Error(
+				"Either a file path, a parent folder ID or a special folder must be provided to create a new file",
+			);
+		}
+		return { filePath };
+	}
+	if (filePath !== undefined) {
+		throw new Error(
+			"A parent folder ID cannot be combined with a file path or special folder",
+		);
+	}
+	if (parentFolderId === "") {
+		throw new Error("The parent folder ID for a new file must not be empty");
+	}
+	return { parentFolderId };
 }
 
 /**

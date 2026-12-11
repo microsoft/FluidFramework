@@ -19,7 +19,7 @@ export function getExecutableFromCommand(
 	multiCommandExecutables: string[],
 ): string {
 	let toReturn: string;
-	const commands = command.split(" ");
+	const commands = command.trim().split(/\s+/);
 	const multiExecutables: Set<string> = new Set([
 		...defaultMultiCommandExecutables,
 		...multiCommandExecutables,
@@ -31,7 +31,9 @@ export function getExecutableFromCommand(
 		// This assumes that subcommand names always precede flags and that non-command arguments
 		// match one of the patterns we look for below.
 		const nonCommandIndex = commands.findIndex((c) => c.startsWith("-") || c === ".");
-		toReturn = nonCommandIndex !== -1 ? commands.slice(0, nonCommandIndex).join(" ") : command;
+		toReturn = commands
+			.slice(0, nonCommandIndex !== -1 ? nonCommandIndex : undefined)
+			.join(" ");
 	} else {
 		toReturn = commands[0];
 	}

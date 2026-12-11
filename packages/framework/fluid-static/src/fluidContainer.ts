@@ -80,7 +80,7 @@ export interface IFluidContainerEvents extends IEvent {
 	(event: "disconnected", listener: () => void): void;
 
 	/**
-	 * Emitted when all local changes/edits have been acknowledged by the service.
+	 * Emitted when the container has no local work left outstanding.
 	 *
 	 * @remarks "dirty" event will be emitted when the next local change has been made.
 	 *
@@ -91,7 +91,7 @@ export interface IFluidContainerEvents extends IEvent {
 	/**
 	 * Emitted when the first local change has been made, following a "saved" event.
 	 *
-	 * @remarks "saved" event will be emitted once all local changes have been acknowledged by the service.
+	 * @remarks "saved" event will be emitted once the container has no local work left outstanding.
 	 *
 	 * @see {@link IFluidContainer.isDirty}
 	 */
@@ -127,13 +127,13 @@ export interface IFluidContainer<TContainerSchema extends ContainerSchema = Cont
 	readonly connectionState: ConnectionState;
 
 	/**
-	 * A container is considered **dirty** if it has local changes that have not yet been acknowledged by the service.
+	 * A container is considered **dirty** if it has local work that has not yet been saved to the service.
 	 *
 	 * @remarks
 	 *
 	 * You should always check the `isDirty` flag before closing the container or navigating away from the page.
-	 * Closing the container while `isDirty === true` may result in the loss of operations that have not yet been
-	 * acknowledged by the service.
+	 * Closing the container while `isDirty === true` may result in the loss of local work that has not yet been
+	 * saved to the service.
 	 *
 	 * A container is considered dirty in the following cases:
 	 *
@@ -145,6 +145,11 @@ export interface IFluidContainer<TContainerSchema extends ContainerSchema = Cont
 	 * This occurs as part of normal op flow where pending operation (changes) are awaiting acknowledgement from the
 	 * service. In some cases this can be due to lack of network connection. If the network connection is down,
 	 * it needs to be restored for the pending changes to be acknowledged.
+	 *
+	 * 3. An attachment blob is being uploaded or shared, even if no operations are pending.
+	 *
+	 * Failed or cancelled blobs stop contributing even if their handles remain unusable.
+	 * Observe the handle's `payloadShared` and `payloadShareFailed` events for per-blob outcomes.
 	 */
 	readonly isDirty: boolean;
 
@@ -314,12 +319,12 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 	extends TypedEventEmitter<IFluidContainerEvents>
 	implements IFluidContainer<TContainerSchema>, IFluidContainerInternal
 {
-	private readonly connectedHandler = (): boolean => this.emit("connected");
-	private readonly disconnectedHandler = (): boolean => this.emit("disconnected");
-	private readonly disposedHandler = (error?: ICriticalContainerError): boolean =>
+	readonly #connectedHandler = (): boolean => this.emit("connected");
+	readonly #disconnectedHandler = (): boolean => this.emit("disconnected");
+	readonly #disposedHandler = (error?: ICriticalContainerError): boolean =>
 		this.emit("disposed", error);
-	private readonly savedHandler = (): boolean => this.emit("saved");
-	private readonly dirtyHandler = (): boolean => this.emit("dirty");
+	readonly #savedHandler = (): boolean => this.emit("saved");
+	readonly #dirtyHandler = (): boolean => this.emit("dirty");
 	public readonly acquireExtension: ContainerExtensionStore["acquireExtension"];
 
 	public constructor(
@@ -329,11 +334,11 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 	) {
 		super();
 		this.acquireExtension = extensionStore.acquireExtension.bind(extensionStore);
-		container.on("connected", this.connectedHandler);
-		container.on("closed", this.disposedHandler);
-		container.on("disconnected", this.disconnectedHandler);
-		container.on("saved", this.savedHandler);
-		container.on("dirty", this.dirtyHandler);
+		container.on("connected", this.#connectedHandler);
+		container.on("closed", this.#disposedHandler);
+		container.on("disconnected", this.#disconnectedHandler);
+		container.on("saved", this.#savedHandler);
+		container.on("dirty", this.#dirtyHandler);
 	}
 
 	public get isDirty(): boolean {
@@ -377,12 +382,12 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 
 	// eslint-disable-next-line @typescript-eslint/no-misused-promises
 	public async connect(): Promise<void> {
-		this.container.connect?.();
+		this.container.connect();
 	}
 
 	// eslint-disable-next-line @typescript-eslint/no-misused-promises
 	public async disconnect(): Promise<void> {
-		this.container.disconnect?.();
+		this.container.disconnect();
 	}
 
 	public async create<T extends IFluidLoadable>(objectClass: SharedObjectKind<T>): Promise<T> {
@@ -391,11 +396,11 @@ class FluidContainer<TContainerSchema extends ContainerSchema = ContainerSchema>
 
 	public dispose(): void {
 		this.container.close();
-		this.container.off("connected", this.connectedHandler);
-		this.container.off("closed", this.disposedHandler);
-		this.container.off("disconnected", this.disconnectedHandler);
-		this.container.off("saved", this.savedHandler);
-		this.container.off("dirty", this.dirtyHandler);
+		this.container.off("connected", this.#connectedHandler);
+		this.container.off("closed", this.#disposedHandler);
+		this.container.off("disconnected", this.#disconnectedHandler);
+		this.container.off("saved", this.#savedHandler);
+		this.container.off("dirty", this.#dirtyHandler);
 	}
 
 	public async uploadBlob(blob: ArrayBufferLike): Promise<IFluidHandle<ArrayBufferLike>> {

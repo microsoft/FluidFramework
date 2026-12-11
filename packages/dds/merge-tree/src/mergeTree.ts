@@ -239,11 +239,15 @@ export interface IMergeTreeOptions {
 	 *
 	 * Both formats merge segments where possible (see {@link ISegment.canAppend})
 	 *
-	 * default: false
-	 *
 	 * @remarks
-	 * Despite the "legacy"/"V1" naming, both formats are actively used at the time of writing. SharedString
-	 * uses legacy and Matrix uses V1.
+	 * Despite the "legacy"/"V1" naming, both formats are actively used.
+	 * SharedString uses the `Fluid.Sequence.newMergeTreeSnapshotFormat` configuration flag first,
+	 * then its factory option, then this runtime option, otherwise the format of its loaded snapshot.
+	 * New SharedStrings default to SnapshotLegacy.
+	 * Configuration and options are expected to stay fixed for each DDS instance.
+	 * No separate DDS attribute is persisted for this setting.
+	 * Format overrides apply when the DDS is summarized; they do not force a new summary.
+	 * SharedMatrix always uses SnapshotV1.
 	 */
 	newMergeTreeSnapshotFormat?: boolean;
 
@@ -523,29 +527,29 @@ class Obliterates {
 	 * for additional context
 	 */
 
-	private readonly seqOrdered = new DoublyLinkedList<ObliterateInfo>();
+	readonly #seqOrdered = new DoublyLinkedList<ObliterateInfo>();
 
 	/**
 	 * This contains a sorted lists of all obliterate starts
 	 * and is used to accelerate finding overlapping obliterates
 	 * as well as determining if there are any obliterates at all.
 	 */
-	private readonly startOrdered = new SortedSegmentSet<LocalReferencePosition>();
+	readonly #startOrdered = new SortedSegmentSet<LocalReferencePosition>();
 
 	constructor(private readonly mergeTree: MergeTree) {}
 
 	public setMinSeq(minSeq: number): void {
 		// eslint-disable-next-line @typescript-eslint/no-non-null-asserted-optional-chain
-		while (!this.seqOrdered.empty && this.seqOrdered.first?.data.stamp.seq! <= minSeq) {
-			const ob = this.seqOrdered.shift()!;
-			this.startOrdered.remove(ob.data.start);
+		while (!this.#seqOrdered.empty && this.#seqOrdered.first?.data.stamp.seq! <= minSeq) {
+			const ob = this.#seqOrdered.shift()!;
+			this.#startOrdered.remove(ob.data.start);
 			this.mergeTree.removeLocalReferencePosition(ob.data.start);
 			this.mergeTree.removeLocalReferencePosition(ob.data.end);
 		}
 	}
 
 	public onNormalize(): void {
-		this.startOrdered.onSortOrderChange();
+		this.#startOrdered.onSortOrderChange();
 	}
 
 	public addOrUpdate(obliterateInfo: ObliterateInfo): void {
@@ -554,18 +558,18 @@ class Obliterates {
 			start,
 		} = obliterateInfo;
 		if (seq !== UnassignedSequenceNumber) {
-			this.seqOrdered.push(obliterateInfo);
+			this.#seqOrdered.push(obliterateInfo);
 		}
-		this.startOrdered.addOrUpdate(start);
+		this.#startOrdered.addOrUpdate(start);
 	}
 
 	public empty(): boolean {
-		return this.startOrdered.size === 0;
+		return this.#startOrdered.size === 0;
 	}
 
 	public findOverlapping(seg: ISegmentLeaf): Iterable<ObliterateInfo> {
 		const overlapping: ObliterateInfo[] = [];
-		for (const start of this.startOrdered.items) {
+		for (const start of this.#startOrdered.items) {
 			const startSeg = start.getSegment();
 			if (isMergeNodeInfo(startSeg) && startSeg.ordinal <= seg.ordinal) {
 				const ob = start.properties?.obliterate as ObliterateInfo;
@@ -592,7 +596,7 @@ class Obliterates {
 			obliterateInfo.stamp.seq === UnassignedSequenceNumber,
 			0xb6e /* Expected local obliterate */,
 		);
-		this.startOrdered.remove(obliterateInfo.start);
+		this.#startOrdered.remove(obliterateInfo.start);
 	}
 
 	/**
@@ -601,7 +605,7 @@ class Obliterates {
 	 */
 	public [Symbol.iterator](): IterableIterator<ObliterateInfo> {
 		let index = 0;
-		const { items: starts } = this.startOrdered;
+		const { items: starts } = this.#startOrdered;
 		const iterator: IterableIterator<ObliterateInfo> = {
 			next(): IteratorResult<ObliterateInfo> {
 				if (index < starts.length) {
@@ -672,13 +676,13 @@ export class MergeTree {
 	private localPartialsComputed = false;
 	// for now assume only markers have ids and so point directly at the Segment
 	// if we need to have pointers to non-markers, we can change to point at local refs
-	private readonly idToMarker = new Map<string, Marker>();
+	readonly #idToMarker = new Map<string, Marker>();
 	public mergeTreeDeltaCallback?: MergeTreeDeltaCallback;
 	public mergeTreeMaintenanceCallback?: MergeTreeMaintenanceCallback;
 
 	// TODO:AB#29553: This property doesn't seem to be adequately round-tripped through summarization.
 	// Specifically, it seems like we drop information about obliterates within the collab window for at least V1 summaries.
-	private readonly obliterates = new Obliterates(this);
+	readonly #obliterates = new Obliterates(this);
 
 	public constructor(public options?: IMergeTreeOptionsInternal) {
 		this._root = this.makeBlock(0);
@@ -690,9 +694,9 @@ export class MergeTree {
 		existing: ObliterateInfo,
 		newObliterate: ObliterateInfo | undefined,
 	): void {
-		this.obliterates.removeLocalObliterate(existing);
+		this.#obliterates.removeLocalObliterate(existing);
 		if (newObliterate !== undefined) {
-			this.obliterates.addOrUpdate(newObliterate);
+			this.#obliterates.addOrUpdate(newObliterate);
 		}
 	}
 
@@ -738,7 +742,7 @@ export class MergeTree {
 	public unlinkMarker(marker: Marker): void {
 		const id = marker.getId();
 		if (id) {
-			this.idToMarker.delete(id);
+			this.#idToMarker.delete(id);
 		}
 	}
 
@@ -809,7 +813,7 @@ export class MergeTree {
 		this.nodeUpdateLengthNewStructure(this.root, true);
 	}
 
-	private addToLRUSet(leaf: ISegmentLeaf, seq: number): void {
+	#addToLRUSet(leaf: ISegmentLeaf, seq: number): void {
 		// If the parent node has not yet been marked for scour (i.e., needsScour is not false or undefined),
 		// add the segment and mark the mark the node now.
 
@@ -878,7 +882,7 @@ export class MergeTree {
 			offset = start;
 			return false;
 		};
-		this.nodeMap(perspective, leaf, undefined, pos, pos + 1);
+		this.#nodeMap(perspective, leaf, undefined, pos, pos + 1);
 		if (segment === undefined || offset === undefined) {
 			return undefined;
 		}
@@ -905,7 +909,7 @@ export class MergeTree {
 	 *
 	 * @param segments - An array of (not necessarily contiguous) segments with increasing ordinals.
 	 */
-	private slideAckedRemovedSegmentReferences(segments: ISegmentLeaf[]): void {
+	#slideAckedRemovedSegmentReferences(segments: ISegmentLeaf[]): void {
 		// References are slid in groups to preserve their order.
 		let currentForwardSlideGroup: LocalReferenceCollection[] = [];
 		let currentBackwardSlideGroup: LocalReferenceCollection[] = [];
@@ -1158,7 +1162,7 @@ export class MergeTree {
 
 		if (minSeq > this.collabWindow.minSeq) {
 			this.collabWindow.minSeq = minSeq;
-			this.obliterates.setMinSeq(minSeq);
+			this.#obliterates.setMinSeq(minSeq);
 			if (MergeTree.options.zamboniSegments) {
 				zamboniSegments(this);
 			}
@@ -1219,7 +1223,7 @@ export class MergeTree {
 								firstRemove.localSeq,
 							);
 
-				const slidSegment = this.nextSegment(slidePerspective, seg, forward);
+				const slidSegment = this.#nextSegment(slidePerspective, seg, forward);
 				return (
 					this.getPosition(slidSegment, perspective) +
 					(forward ? 0 : slidSegment.cachedLength === 0 ? 0 : slidSegment.cachedLength - 1)
@@ -1239,7 +1243,7 @@ export class MergeTree {
 	 * @param forward - The direction to search.
 	 * @returns the next segment in the specified direction, or the start or end of the tree if there is no next segment.
 	 */
-	private nextSegment(
+	#nextSegment(
 		perspective: Perspective,
 		segment: ISegmentLeaf,
 		forward: boolean = true,
@@ -1310,7 +1314,7 @@ export class MergeTree {
 		return foundMarker;
 	}
 
-	private updateRoot(splitNode: MergeBlock): void {
+	#updateRoot(splitNode: MergeBlock): void {
 		const newRoot = this.makeBlock(2);
 		assignChild(newRoot, this.root, 0, false);
 		assignChild(newRoot, splitNode, 1, false);
@@ -1340,7 +1344,7 @@ export class MergeTree {
 			assert(hasObliterateInfo === isObliterate, 0xa40 /* must have obliterate info */);
 			if (hasObliterateInfo) {
 				obliterateInfo.stamp = { ...stamp, type: "sliceRemove" };
-				this.obliterates.addOrUpdate(obliterateInfo);
+				this.#obliterates.addOrUpdate(obliterateInfo);
 				assert(
 					obliterateInfo.tiebreakTrackingGroup !== undefined,
 					0xb70 /* obliterateInfo should have a tiebreak tracking group on ack */,
@@ -1370,7 +1374,7 @@ export class MergeTree {
 
 				overlappingRemoves.push(overlappingRemove);
 				if (MergeTree.options.zamboniSegments) {
-					this.addToLRUSet(pendingSegment, seq);
+					this.#addToLRUSet(pendingSegment, seq);
 				}
 				if (!nodesToUpdate.includes(pendingSegment.parent)) {
 					nodesToUpdate.push(pendingSegment.parent);
@@ -1387,7 +1391,7 @@ export class MergeTree {
 				opArgs.op.type === MergeTreeDeltaType.OBLITERATE ||
 				opArgs.op.type === MergeTreeDeltaType.OBLITERATE_SIDED
 			) {
-				this.slideAckedRemovedSegmentReferences(segments);
+				this.#slideAckedRemovedSegmentReferences(segments);
 			}
 
 			this.mergeTreeMaintenanceCallback?.(
@@ -1407,7 +1411,7 @@ export class MergeTree {
 		}
 	}
 
-	private addToPendingList(
+	#addToPendingList(
 		segment: ISegmentLeaf,
 
 		segmentGroup?: SegmentGroup,
@@ -1448,7 +1452,7 @@ export class MergeTree {
 
 	// TODO: error checking
 	public getMarkerFromId(id: string): Marker | undefined {
-		const marker = this.idToMarker.get(id);
+		const marker = this.#idToMarker.get(id);
 		return marker === undefined || isRemoved(marker) ? undefined : marker;
 	}
 
@@ -1491,7 +1495,7 @@ export class MergeTree {
 		const stamp: InsertOperationStamp = { ...stampArg, type: "insert" };
 		this.ensureIntervalBoundary(pos, perspective);
 
-		this.blockInsert(pos, perspective, stamp, segments);
+		this.#blockInsert(pos, perspective, stamp, segments);
 
 		// opArgs == undefined => loading snapshot or test code
 		if (opArgs !== undefined) {
@@ -1552,7 +1556,7 @@ export class MergeTree {
 		}
 	}
 
-	private blockInsert<T extends ISegmentPrivate>(
+	#blockInsert<T extends ISegmentPrivate>(
 		pos: number,
 		perspective: Perspective,
 		stamp: InsertOperationStamp,
@@ -1577,7 +1581,7 @@ export class MergeTree {
 					opstampUtils.isLocal(locSegment.insert) &&
 					stamp.clientId === this.collabWindow.clientId
 				) {
-					segmentGroup = this.addToPendingList(locSegment, segmentGroup, stamp.localSeq);
+					segmentGroup = this.#addToPendingList(locSegment, segmentGroup, stamp.localSeq);
 				}
 				// LocSegment.seq === 0 when coming from SharedSegmentSequence.loadBody()
 				// In all other cases this has to be true (checked by addToLRUSet):
@@ -1586,7 +1590,7 @@ export class MergeTree {
 					MergeTree.options.zamboniSegments &&
 					opstampUtils.greaterThan(locSegment.insert, getMinSeqStamp(this.collabWindow))
 				) {
-					this.addToLRUSet(locSegment, locSegment.insert.seq);
+					this.#addToLRUSet(locSegment, locSegment.insert.seq);
 				}
 			}
 		};
@@ -1616,7 +1620,7 @@ export class MergeTree {
 			if (Marker.is(newSegment)) {
 				const markerId = newSegment.getId();
 				if (markerId) {
-					this.idToMarker.set(markerId, newSegment);
+					this.#idToMarker.set(markerId, newSegment);
 				}
 			}
 
@@ -1639,7 +1643,7 @@ export class MergeTree {
 
 			insertPos += newSegment.cachedLength;
 
-			if (!this.options?.mergeTreeEnableObliterate || this.obliterates.empty()) {
+			if (!this.options?.mergeTreeEnableObliterate || this.#obliterates.empty()) {
 				saveIfLocal(newSegment);
 				continue;
 			}
@@ -1655,7 +1659,7 @@ export class MergeTree {
 			let newestAcked: ObliterateInfo | undefined;
 			let oldestUnacked: ObliterateInfo | undefined;
 
-			for (const ob of this.obliterates.findOverlapping(newSegment)) {
+			for (const ob of this.#obliterates.findOverlapping(newSegment)) {
 				if (opstampUtils.greaterThan(ob.stamp, refSeqStamp)) {
 					// Any obliterate from the same client that's inserting this segment cannot cause the segment to be marked as
 					// obliterated (since that client must have performed the obliterate before this insertion).
@@ -1732,7 +1736,7 @@ export class MergeTree {
 						0x86c /* expected segment group to exist */,
 					);
 
-					this.addToPendingList(newSegment, oldestUnacked.segmentGroup);
+					this.#addToPendingList(newSegment, oldestUnacked.segmentGroup);
 				}
 
 				if (newSegment.parent) {
@@ -1749,12 +1753,12 @@ export class MergeTree {
 		}
 	}
 
-	private computeObliteratePrecedingInsertion(
+	#computeObliteratePrecedingInsertion(
 		segment: ISegmentLeaf,
 		refSeqStamp: OperationStamp,
 	): ObliterateInfo | undefined {
 		let newest: ObliterateInfo | undefined;
-		for (const ob of this.obliterates.findOverlapping(segment)) {
+		for (const ob of this.#obliterates.findOverlapping(segment)) {
 			if (
 				opstampUtils.greaterThan(ob.stamp, refSeqStamp) &&
 				(newest === undefined || opstampUtils.greaterThan(ob.stamp, newest.stamp))
@@ -1765,7 +1769,7 @@ export class MergeTree {
 		return newest;
 	}
 
-	private readonly splitLeafSegment = (
+	readonly #splitLeafSegment = (
 		segment: ISegmentLeaf | undefined,
 		pos: number,
 	): ISegmentChanges => {
@@ -1803,12 +1807,12 @@ export class MergeTree {
 				seq: TreeMaintenanceSequenceNumber,
 				clientId: perspective.clientId,
 			},
-			{ leaf: this.splitLeafSegment },
+			{ leaf: this.#splitLeafSegment },
 		);
 	}
 
 	// Assume called only when pos == len
-	private breakTie(pos: number, node: IMergeNode, insertStamp: OperationStamp): boolean {
+	#breakTie(pos: number, node: IMergeNode, insertStamp: OperationStamp): boolean {
 		if (node.isLeaf()) {
 			if (pos !== 0) {
 				return false;
@@ -1839,7 +1843,7 @@ export class MergeTree {
 			true,
 		);
 		if (remainder !== undefined) {
-			this.updateRoot(remainder);
+			this.#updateRoot(remainder);
 		}
 	}
 
@@ -1876,7 +1880,7 @@ export class MergeTree {
 
 			assert(len >= 0, 0x4bc /* Length should not be negative */);
 
-			if (_pos < len || (_pos === len && this.breakTie(_pos, child, stamp))) {
+			if (_pos < len || (_pos === len && this.#breakTie(_pos, child, stamp))) {
 				// Found entry containing pos
 				if (child.isLeaf()) {
 					const segment = child;
@@ -1906,7 +1910,7 @@ export class MergeTree {
 					hadChanges ||= insertResult.hadChanges;
 					if (insertResult.remainder === undefined) {
 						if (insertResult.hadChanges) {
-							this.blockUpdateLength(block, stamp);
+							this.#blockUpdateLength(block, stamp);
 						}
 						return insertResult;
 					} else if (insertResult.remainder === MergeTree.theUnfinishedNode) {
@@ -1945,7 +1949,7 @@ export class MergeTree {
 				if (fromSplit) {
 					this.nodeUpdateOrdinals(fromSplit);
 				}
-				this.blockUpdateLength(block, stamp);
+				this.#blockUpdateLength(block, stamp);
 				return { remainder: undefined, hadChanges };
 			} else {
 				// Don't update ordinals because higher block will do it
@@ -2047,7 +2051,7 @@ export class MergeTree {
 			}
 			if (this.collabWindow.collaborating) {
 				if (opstampUtils.isLocal(stamp)) {
-					segmentGroup = this.addToPendingList(
+					segmentGroup = this.#addToPendingList(
 						segment,
 						segmentGroup,
 						stamp.localSeq,
@@ -2055,14 +2059,14 @@ export class MergeTree {
 					);
 				} else {
 					if (MergeTree.options.zamboniSegments) {
-						this.addToLRUSet(segment, stamp.seq);
+						this.#addToLRUSet(segment, stamp.seq);
 					}
 				}
 			}
 			return true;
 		};
 
-		this.nodeMap(perspective, annotateSegment, undefined, start, end);
+		this.#nodeMap(perspective, annotateSegment, undefined, start, end);
 
 		// OpArgs == undefined => test code
 		if (deltaSegments.length > 0) {
@@ -2080,7 +2084,7 @@ export class MergeTree {
 		}
 	}
 
-	private obliterateRangeSided(
+	#obliterateRangeSided(
 		start: InteriorSequencePlace,
 		end: InteriorSequencePlace,
 		perspective: Perspective,
@@ -2139,7 +2143,7 @@ export class MergeTree {
 			obliterate.tiebreakTrackingGroup = new UnorderedTrackingGroup();
 			this.pendingSegments.push(obliterate.segmentGroup);
 		}
-		this.obliterates.addOrUpdate(obliterate);
+		this.#obliterates.addOrUpdate(obliterate);
 
 		const markRemoved = (segment: ISegmentLeaf, pos: number): boolean => {
 			if (
@@ -2198,14 +2202,14 @@ export class MergeTree {
 					opstampUtils.isLocal(segment.removes[0]) &&
 					stamp.clientId === this.collabWindow.clientId
 				) {
-					obliterate.segmentGroup = this.addToPendingList(
+					obliterate.segmentGroup = this.#addToPendingList(
 						segment,
 						obliterate.segmentGroup,
 						stamp.localSeq,
 					);
 				} else {
 					if (MergeTree.options.zamboniSegments) {
-						this.addToLRUSet(segment, stamp.seq);
+						this.#addToLRUSet(segment, stamp.seq);
 					}
 				}
 			}
@@ -2216,12 +2220,12 @@ export class MergeTree {
 			if (_overwrite) {
 				this.nodeUpdateLengthNewStructure(node);
 			} else {
-				this.blockUpdateLength(node, stamp);
+				this.#blockUpdateLength(node, stamp);
 			}
 			return true;
 		};
 
-		this.nodeMap(
+		this.#nodeMap(
 			perspective,
 			markRemoved,
 			afterMarkRemoved,
@@ -2234,7 +2238,7 @@ export class MergeTree {
 				: new RemoteObliteratePerspective(stamp.clientId),
 		);
 
-		this.slideAckedRemovedSegmentReferences(localOverlapWithRefs);
+		this.#slideAckedRemovedSegmentReferences(localOverlapWithRefs);
 		// opArgs == undefined => test code
 		if (start.pos !== end.pos || start.side !== end.side) {
 			this.mergeTreeDeltaCallback?.(opArgs, {
@@ -2247,7 +2251,7 @@ export class MergeTree {
 		// so we slide after eventing in case the consumer wants to make reference
 		// changes at remove time, like add a ref to track undo redo.
 		if (!this.collabWindow.collaborating || stamp.clientId !== this.collabWindow.clientId) {
-			this.slideAckedRemovedSegmentReferences(removedSegments);
+			this.#slideAckedRemovedSegmentReferences(removedSegments);
 		}
 
 		if (
@@ -2273,13 +2277,13 @@ export class MergeTree {
 				typeof start === "object" && typeof end === "object",
 				0xa45 /* Start and end must be of type InteriorSequencePlace if mergeTreeEnableSidedObliterate is enabled. */,
 			);
-			this.obliterateRangeSided(start, end, perspective, stamp, opArgs);
+			this.#obliterateRangeSided(start, end, perspective, stamp, opArgs);
 		} else {
 			assert(
 				typeof start === "number" && typeof end === "number",
 				0xa46 /* Start and end must be numbers if mergeTreeEnableSidedObliterate is not enabled. */,
 			);
-			this.obliterateRangeSided(
+			this.#obliterateRangeSided(
 				{ pos: start, side: Side.Before },
 				{ pos: end - 1, side: Side.After },
 				perspective,
@@ -2338,10 +2342,10 @@ export class MergeTree {
 					opstampUtils.isLocal(segment.removes[0]) &&
 					stamp.clientId === this.collabWindow.clientId
 				) {
-					segmentGroup = this.addToPendingList(segment, segmentGroup, stamp.localSeq);
+					segmentGroup = this.#addToPendingList(segment, segmentGroup, stamp.localSeq);
 				} else {
 					if (MergeTree.options.zamboniSegments) {
-						this.addToLRUSet(segment, stamp.seq);
+						this.#addToLRUSet(segment, stamp.seq);
 					}
 				}
 			}
@@ -2351,14 +2355,14 @@ export class MergeTree {
 			if (_overwrite) {
 				this.nodeUpdateLengthNewStructure(node);
 			} else {
-				this.blockUpdateLength(node, stamp);
+				this.#blockUpdateLength(node, stamp);
 			}
 			return true;
 		};
-		this.nodeMap(perspective, markRemoved, afterMarkRemoved, start, end);
+		this.#nodeMap(perspective, markRemoved, afterMarkRemoved, start, end);
 		// these segments are already viewed as being removed locally and are not event-ed
 		// so can slide non-StayOnRemove refs immediately
-		this.slideAckedRemovedSegmentReferences(localOverlapWithRefs);
+		this.#slideAckedRemovedSegmentReferences(localOverlapWithRefs);
 		// opArgs == undefined => test code
 		if (removedSegments.length > 0) {
 			this.mergeTreeDeltaCallback?.(opArgs, {
@@ -2370,7 +2374,7 @@ export class MergeTree {
 		// so we slide after eventing in case the consumer wants to make reference
 		// changes at remove time, like add a ref to track undo redo.
 		if (!this.collabWindow.collaborating || stamp.clientId !== this.collabWindow.clientId) {
-			this.slideAckedRemovedSegmentReferences(removedSegments);
+			this.#slideAckedRemovedSegmentReferences(removedSegments);
 		}
 
 		if (
@@ -2427,7 +2431,7 @@ export class MergeTree {
 					// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Optional_chaining#short-circuiting
 					this.mergeTreeDeltaCallback?.(
 						{
-							op: createInsertSegmentOp(this.findRollbackPosition(segment), segment),
+							op: createInsertSegmentOp(this.#findRollbackPosition(segment), segment),
 							rollback: true,
 						},
 						{
@@ -2457,7 +2461,7 @@ export class MergeTree {
 					0x3ef /* Unexpected segmentGroup in segment */,
 				);
 
-				const start = this.findRollbackPosition(segment);
+				const start = this.#findRollbackPosition(segment);
 				if (op.type === MergeTreeDeltaType.INSERT) {
 					segment.insert = {
 						type: "insert",
@@ -2516,7 +2520,7 @@ export class MergeTree {
 	/**
 	 * Walk the segments up to the current segment and calculate its position
 	 */
-	private findRollbackPosition(segment: ISegmentLeaf): number {
+	#findRollbackPosition(segment: ISegmentLeaf): number {
 		let segmentPosition = 0;
 		walkAllChildSegments(this.root, (seg) => {
 			// If we've found the desired segment, terminate the walk and return 'segmentPosition'.
@@ -2610,7 +2614,7 @@ export class MergeTree {
 	 * TODO:AB#34898: It looks like this method has some bugs, search code for this tag for an example test that demonstrates
 	 * segment normalization yielding an order that remote clients wouldn't have seen.
 	 */
-	private normalizeAdjacentSegments(affectedSegments: DoublyLinkedList<ISegmentLeaf>): void {
+	#normalizeAdjacentSegments(affectedSegments: DoublyLinkedList<ISegmentLeaf>): void {
 		// Eagerly demand this since we're about to shift elements in the list around
 		const currentOrder = Array.from(affectedSegments, ({ data: seg }) => ({
 			parent: seg.parent,
@@ -2741,7 +2745,7 @@ export class MergeTree {
 				rangeContainsRemoteRemovedSegs &&
 				currentRangeToNormalize.length > 1
 			) {
-				this.normalizeAdjacentSegments(currentRangeToNormalize);
+				this.#normalizeAdjacentSegments(currentRangeToNormalize);
 			}
 		};
 		walkAllChildSegments(this.root, (seg) => {
@@ -2764,13 +2768,13 @@ export class MergeTree {
 		});
 
 		normalize();
-		this.obliterates.onNormalize();
+		this.#obliterates.onNormalize();
 		const segmentTiebreakChanges = new Set<{
 			segment: ISegmentLeaf;
 			old: ObliterateInfo;
 			new: ObliterateInfo | undefined;
 		}>();
-		for (const info of this.obliterates) {
+		for (const info of this.#obliterates) {
 			if (info.tiebreakTrackingGroup !== undefined) {
 				for (const segment of info.tiebreakTrackingGroup.tracked) {
 					// Recompute previous obliterate
@@ -2781,7 +2785,7 @@ export class MergeTree {
 						0xb74 /* Expected segment leaf inside obliterate with insertionRefSeqStamp */,
 					);
 					// This may have changed as a result of segments shuffling: outstanding local obliterates that previously surrounded a segment may no longer surround it.
-					const newObliteratePrecedingInsertion = this.computeObliteratePrecedingInsertion(
+					const newObliteratePrecedingInsertion = this.#computeObliteratePrecedingInsertion(
 						segment,
 						segment.insertionRefSeqStamp,
 					);
@@ -2836,7 +2840,7 @@ export class MergeTree {
 					// Also in insertMarker but need for reload segs case
 					// can add option for this only from reload segs
 					if (markerId) {
-						this.idToMarker.set(markerId, segment);
+						this.#idToMarker.set(markerId, segment);
 					}
 
 					if (refTypeIncludesFlag(segment, ReferenceType.Tile)) {
@@ -2872,13 +2876,13 @@ export class MergeTree {
 			if (newStructure) {
 				this.nodeUpdateLengthNewStructure(block);
 			} else {
-				this.blockUpdateLength(block, stamp);
+				this.#blockUpdateLength(block, stamp);
 			}
 			block = block.parent;
 		}
 	}
 
-	private blockUpdateLength(node: MergeBlock, stamp: OperationStamp): void {
+	#blockUpdateLength(node: MergeBlock, stamp: OperationStamp): void {
 		this.blockUpdate(node);
 		this.localPartialsComputed = false;
 		if (
@@ -2905,7 +2909,7 @@ export class MergeTree {
 	 *
 	 * A segment is visible if its length is greater than 0
 	 *
-	 * See `this.nodeMap` for additional documentation
+	 * See `this.#nodeMap` for additional documentation
 	 */
 	public mapRange<TClientData>(
 		handler: ISegmentAction<TClientData>,
@@ -2924,7 +2928,7 @@ export class MergeTree {
 				this.ensureIntervalBoundary(end, perspective);
 			}
 		}
-		this.nodeMap(
+		this.#nodeMap(
 			perspective,
 			(seg, pos, _start, _end) =>
 				handler(seg, pos, perspective.refSeq, perspective.clientId, _start, _end, accum),
@@ -2958,7 +2962,7 @@ export class MergeTree {
 	 * but it will not count as a segment within the range. That is, it will be
 	 * ignored for the purposes of tracking when traversal should end.
 	 */
-	private nodeMap(
+	#nodeMap(
 		perspective: Perspective,
 		leaf: (segment: ISegmentLeaf, pos: number, start: number, end: number) => boolean,
 		post?: (block: MergeBlock) => boolean,

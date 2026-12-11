@@ -124,7 +124,30 @@ export interface BranchTrimmingEvents {
 }
 
 /**
+ * Count bookkeeping for branches whose ancestry is trimmed together.
+ * @remarks
+ * Branches share a reference to the same trim state, allowing implicit updating to all of their commit counts without O(branch count) updates.
+ */
+export interface BranchTrimState {
+	/**
+	 * The cumulative number of commits trimmed from the shared ancestry.
+	 * @remarks The owner must update this before emitting any notifications.
+	 */
+	readonly trimmedCommitCount: number;
+}
+
+/**
  * A branch of changes that can be applied to a SharedTree.
+ * @remarks
+ * A `SharedTreeBranch` tracks a linear history of commits terminating at a {@link SharedTreeBranch.getHead | head} commit,
+ * and provides an {@link SharedTreeBranch.editor | editor} for {@link SharedTreeBranch.apply | applying} new changes onto that history.
+ *
+ * A branch may be {@link SharedTreeBranch.fork | forked} into a new, independent branch.
+ * Changes applied to one branch do not affect the other until the two are reconciled:
+ * {@link SharedTreeBranch.merge | merging} incorporates another branch's divergent commits into this branch,
+ * while {@link SharedTreeBranch.rebaseOnto | rebasing} replays this branch's divergent commits onto another branch's head.
+ *
+ * See {@link SharedTreeBranchEvents} for events emitted by SharedTreeBranch instances.
  */
 export class SharedTreeBranch<
 	TEditor extends ChangeFamilyEditor,
@@ -137,21 +160,32 @@ export class SharedTreeBranch<
 		SharedTreeBranchEvents<TEditor, TChange, TChangeProcessingContext>
 	> = this.#events;
 	public readonly editor: TEditor;
-	private disposed = false;
-	private readonly unsubscribeBranchTrimmer?: () => void;
+	#disposed = false;
+	/**
+	 * The cached commit count before subtracting {@link BranchTrimState.trimmedCommitCount}.
+	 * @remarks `undefined` until the count is first requested or inherited from a fork's parent.
+	 */
+	#logicalCommitCount?: number;
+	/**
+	 * The event source that notifies this branch when its ancestry is trimmed.
+	 * See {@link BranchTrimmingEvents} for details on trimming.
+	 * Set through {@link SharedTreeBranch.trimmer} and cleared when this branch is disposed.
+	 */
+	#branchTrimmer?: Listenable<BranchTrimmingEvents>;
+	#unsubscribeBranchTrimmer?: () => void;
 	/**
 	 * Construct a new branch.
 	 * @param head - the head of the branch
 	 * @param changeFamily - determines the set of changes that this branch can commit
 	 * @param mintRevisionTag - used to generate a `RevisionTag` for each change.
-	 * @param branchTrimmer - an optional event emitter that informs the branch it has been trimmed. If this is not supplied, then the branch must
-	 * never be trimmed. See {@link BranchTrimmingEvents} for details on trimming.
+	 * @param trimState - shared count of commits trimmed from this branch's ancestry.
+	 * @param telemetryEventBatcher - an optional telemetry event batcher for collecting rebase statistics.
 	 */
 	public constructor(
 		private head: GraphCommit<TChange>,
 		public readonly changeFamily: ChangeFamily<TEditor, TChange, TChangeProcessingContext>,
 		private readonly mintRevisionTag: () => RevisionTag,
-		private readonly branchTrimmer?: Listenable<BranchTrimmingEvents>,
+		private readonly trimState: BranchTrimState,
 		private readonly telemetryEventBatcher?: TelemetryEventBatcher<
 			keyof RebaseStatsWithDuration
 		>,
@@ -159,18 +193,46 @@ export class SharedTreeBranch<
 		this.editor = this.changeFamily.buildEditor(mintRevisionTag, (change) =>
 			this.apply(change, CommitKind.Default, undefined),
 		);
-		this.unsubscribeBranchTrimmer = branchTrimmer?.on("ancestryTrimmed", (commit) => {
+	}
+
+	/**
+	 * Sets the source of ancestry trimming notifications for this branch.
+	 *
+	 * @remarks
+	 * Replacing or clearing the trimmer removes the previous subscription.
+	 * Forks of this branch will be initialized with independent subscriptions to this branch's trimmer.
+	 * Disposing a branch clears the trimmer and setting the trimmer to any value other than `undefined` thereafter will throw an error.
+	 * Clearing only stops forwarding notifications; it does not prevent history trimming.
+	 *
+	 * @param branchTrimmer - The event source for ancestry trimming notifications, or `undefined` to clear it.
+	 */
+	public set trimmer(branchTrimmer: Listenable<BranchTrimmingEvents> | undefined) {
+		if (branchTrimmer !== undefined) {
+			this.#assertNotDisposed();
+		}
+
+		this.#unsubscribeBranchTrimmer?.();
+		this.#branchTrimmer = branchTrimmer;
+		this.#unsubscribeBranchTrimmer = branchTrimmer?.on("ancestryTrimmed", (commit) => {
 			this.#events.emit("ancestryTrimmed", commit);
 		});
 	}
 
 	/**
 	 * Sets the head of this branch.
+	 * @param head - the new head.
+	 * @param commitCountDelta - the difference in commit count between the new and old heads.
 	 * @remarks This is a "manual override" of sorts, for when the branch needs to be set to a certain state without going through the usual flow of edits.
 	 * This might be necessary as a performance optimization, or to prevent parts of the system updating incorrectly (this method emits no change events!).
 	 */
-	public setHead(head: GraphCommit<TChange>): void {
-		this.assertNotDisposed();
+	public setHead(head: GraphCommit<TChange>, commitCountDelta: number): void {
+		this.#assertNotDisposed();
+		if (head === this.head) {
+			return;
+		}
+		if (this.#logicalCommitCount !== undefined) {
+			this.#logicalCommitCount += commitCountDelta;
+		}
 		this.head = head;
 	}
 
@@ -187,7 +249,7 @@ export class SharedTreeBranch<
 		kind: CommitKind,
 		customMetadata: CustomMetadataTree | undefined,
 	): void {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 
 		const revisionTag = change.revision;
 		assert(revisionTag !== undefined, 0xa49 /* Revision tag must be provided */);
@@ -206,7 +268,7 @@ export class SharedTreeBranch<
 		} as const;
 
 		this.#events.emit("beforeChange", changeEvent);
-		this.head = newHead;
+		this.setHead(newHead, 1);
 		this.#events.emit("afterChange", changeEvent);
 	}
 
@@ -229,20 +291,24 @@ export class SharedTreeBranch<
 	 * Gets the number of commits in this branch.
 	 * This includes commits on ancestor branches but excludes the sentinel commit at the root of all branches.
 	 * @remarks
-	 * This method has linear complexity in the number of commits in the branch.
-	 * See {@link BranchCommitCounter} for a cached version.
+	 * The first call has linear complexity in the number of commits in the branch and subsequent calls are O(1)
+	 * Cannot be called after this branch is disposed.
 	 */
 	public getCommitCount(): number {
-		let count = 0;
-		for (
-			let commit: GraphCommit<TChange> | undefined = this.head;
-			commit !== undefined;
-			commit = commit.parent
-		) {
-			count++;
+		this.#assertNotDisposed();
+		const trimmedCommitCount = this.trimState.trimmedCommitCount;
+		if (this.#logicalCommitCount === undefined) {
+			let count = -1; // Exclude the sentinel commit at the root.
+			for (
+				let commit: GraphCommit<TChange> | undefined = this.head;
+				commit !== undefined;
+				commit = commit.parent
+			) {
+				count++;
+			}
+			this.#logicalCommitCount = count + trimmedCommitCount;
 		}
-		// Exclude the sentinel commit that serves as the base to all branches.
-		return count - 1;
+		return this.#logicalCommitCount - trimmedCommitCount;
 	}
 
 	/**
@@ -256,13 +322,17 @@ export class SharedTreeBranch<
 		commit: GraphCommit<TChange> = this.head,
 		mintRevisionTag: () => RevisionTag = this.mintRevisionTag,
 	): SharedTreeBranch<TEditor, TChange, TChangeProcessingContext> {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 		const fork = new SharedTreeBranch(
 			commit,
 			this.changeFamily,
 			mintRevisionTag,
-			this.branchTrimmer,
+			this.trimState,
 		);
+		if (commit === this.head) {
+			fork.#logicalCommitCount = this.#logicalCommitCount;
+		}
+		fork.trimmer = this.#branchTrimmer;
 		this.#events.emit("fork", fork);
 		return fork;
 	}
@@ -279,10 +349,10 @@ export class SharedTreeBranch<
 		branch: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 		upTo = branch.getHead(),
 	): void {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 
 		// Rebase this branch onto the given branch
-		const rebaseResult = this.rebaseBranch(this, branch, upTo);
+		const rebaseResult = this.#rebaseBranch(this, branch, upTo);
 		if (rebaseResult === undefined) {
 			return;
 		}
@@ -304,7 +374,7 @@ export class SharedTreeBranch<
 		} as const;
 
 		this.#events.emit("beforeChange", changeEvent);
-		this.head = newSourceHead;
+		this.setHead(newSourceHead, newCommits.length - deletedSourceCommits.length);
 		this.#events.emit("afterChange", changeEvent);
 	}
 
@@ -341,7 +411,7 @@ export class SharedTreeBranch<
 		} as const;
 
 		this.#events.emit("beforeChange", changeEvent);
-		this.head = commit;
+		this.setHead(commit, -removedCommits.length);
 		this.#events.emit("afterChange", changeEvent);
 	}
 
@@ -354,15 +424,15 @@ export class SharedTreeBranch<
 	public merge(
 		branch: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 	): { sourceCommits: GraphCommit<TChange>[] } | undefined {
-		this.assertNotDisposed();
-		branch.assertNotDisposed();
+		this.#assertNotDisposed();
+		branch.#assertNotDisposed();
 
 		if (branch === this) {
 			return undefined;
 		}
 
 		// Rebase the given branch onto this branch
-		const rebaseResult = this.rebaseBranch(branch, this);
+		const rebaseResult = this.#rebaseBranch(branch, this);
 		if (rebaseResult === undefined) {
 			return undefined;
 		}
@@ -382,13 +452,13 @@ export class SharedTreeBranch<
 		);
 
 		this.#events.emit("beforeChange", changeEvent);
-		this.head = rebaseResult.newSourceHead;
+		this.setHead(rebaseResult.newSourceHead, sourceCommits.length);
 		this.#events.emit("afterChange", changeEvent);
 		return { sourceCommits };
 	}
 
 	/** Rebase `branchHead` onto `onto`, but return undefined if nothing changed */
-	private rebaseBranch(
+	#rebaseBranch(
 		branch: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 		onto: SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>,
 		upTo = onto.getHead(),
@@ -399,13 +469,7 @@ export class SharedTreeBranch<
 		}
 
 		const { duration, output } = measure(() =>
-			rebaseBranch(
-				this.mintRevisionTag,
-				this.changeFamily.rebaser,
-				head,
-				upTo,
-				onto.getHead(),
-			),
+			rebaseBranch(this.mintRevisionTag, this.changeFamily, head, upTo, onto.getHead()),
 		);
 
 		this.telemetryEventBatcher?.accumulateAndLog({ duration, ...output.telemetryProperties });
@@ -418,26 +482,27 @@ export class SharedTreeBranch<
 	}
 
 	/**
-	 * Dispose this branch, freezing its state.
+	 * Dispose this branch, preventing further mutations and commit count reads.
 	 *
 	 * @remarks
 	 * Attempts to further mutate the branch will error.
+	 * Shared ancestry may still be trimmed after disposal.
 	 * Any transactions in progress will be aborted.
 	 * Calling dispose more than once has no effect.
 	 */
 	public dispose(): void {
-		if (this.disposed) {
+		if (this.#disposed) {
 			return;
 		}
 
-		this.unsubscribeBranchTrimmer?.();
+		this.trimmer = undefined;
 
-		this.disposed = true;
+		this.#disposed = true;
 		this.#events.emit("dispose");
 	}
 
-	private assertNotDisposed(): void {
-		assert(!this.disposed, 0x66e /* Branch is disposed */);
+	#assertNotDisposed(): void {
+		assert(!this.#disposed, 0x66e /* Branch is disposed */);
 	}
 }
 

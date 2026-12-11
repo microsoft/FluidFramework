@@ -30,6 +30,7 @@ import { type Mutable, brand, getOrCreate, mapIterable } from "../util/index.js"
 
 import {
 	SharedTreeBranch,
+	type BranchTrimState,
 	type BranchTrimmingEvents,
 	onForkTransitive,
 	type BranchId,
@@ -55,7 +56,7 @@ const minimumPossibleSequenceId: SequenceId = {
 };
 
 /**
- * A special revision tag for the initial {@link EditManager.trunkBase} commit.
+ * A special revision tag for the initial `EditManager.#trunkBase` commit.
  * @remarks This tag is used to supply the _initial_ trunk base with a known revision.
  * The trunk base may advance over time, after which point the trunk base will have a different revision.
  * When {@link EditManager.getSummaryData | serializing} and deserializing, peer branches that include the trunk base commit in their history will always use this tag.
@@ -77,9 +78,10 @@ export class EditManager<
 	TChangeset,
 	TChangeProcessingContext = never,
 > {
-	private readonly _events = createEmitter<BranchTrimmingEvents>();
+	readonly #trimmer = createEmitter<BranchTrimmingEvents>();
+	readonly #trimState = { trimmedCommitCount: 0 };
 
-	private readonly sharedBranches = new Map<
+	readonly #sharedBranches = new Map<
 		BranchId,
 		SharedBranch<TEditor, TChangeset, TChangeProcessingContext>
 	>();
@@ -92,7 +94,7 @@ export class EditManager<
 	 * @remarks
 	 * This does not include the local branch.
 	 */
-	private readonly trunkBranches = new BTree<
+	readonly #trunkBranches = new BTree<
 		SequenceId,
 		Set<SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>>
 	>(undefined, sequenceIdComparator);
@@ -103,7 +105,15 @@ export class EditManager<
 	 *
 	 * @remarks If there are more than one commit with the same sequence number we assume this refers to the last commit in the batch.
 	 */
-	private minimumSequenceNumber = minimumPossibleSequenceNumber;
+	#minimumSequenceNumber = minimumPossibleSequenceNumber;
+
+	/**
+	 * Local retention policy, always a boolean or a nonnegative safe integer.
+	 * `false` or zero disables extra retention; `true` retains all available history.
+	 * A positive safe integer retains the newest specified number of available sequenced main-branch commits.
+	 * Collaboration and registered branches can require retaining additional history.
+	 */
+	#historyRetention: boolean | number = false;
 
 	/**
 	 * A special commit that is a "base" (tail) of the trunk, though not part of the trunk itself.
@@ -111,9 +121,9 @@ export class EditManager<
 	 * which allows it to use branching APIs to interact with the other branches.
 	 * Each time trunk eviction occurs, the most recent evicted commit becomes the new `trunkBase`.
 	 */
-	private trunkBase: GraphCommit<TChangeset>;
+	#trunkBase: GraphCommit<TChangeset>;
 
-	private readonly telemetryEventBatcher:
+	readonly #telemetryEventBatcher:
 		| TelemetryEventBatcher<keyof RebaseStatsWithDuration>
 		| undefined;
 
@@ -122,7 +132,6 @@ export class EditManager<
 	 * @param localSessionId - the id of the local session that will be used for local commits
 	 * @param mintRevisionTag - a function which generates globally unique revision tags
 	 * @param onSharedBranchCreated - called when a new shared branch is created. This is not called for the main branch.
-	 * @param retainHistory - when `true`, trunk commits are never trimmed/evicted.
 	 */
 	public constructor(
 		public readonly changeFamily: ChangeFamily<TEditor, TChangeset, TChangeProcessingContext>,
@@ -130,9 +139,8 @@ export class EditManager<
 		private readonly mintRevisionTag: () => RevisionTag,
 		private readonly onSharedBranchCreated?: (branchId: BranchId) => void,
 		logger?: TelemetryLoggerExt,
-		private readonly retainHistory: boolean = false,
 	) {
-		this.trunkBase = {
+		this.#trunkBase = {
 			revision: rootRevision,
 			change: changeFamily.rebaser.compose([]),
 			customMetadata: undefined,
@@ -140,7 +148,7 @@ export class EditManager<
 		};
 
 		if (logger !== undefined) {
-			this.telemetryEventBatcher = new TelemetryEventBatcher(
+			this.#telemetryEventBatcher = new TelemetryEventBatcher(
 				{
 					eventName: "rebaseProcessing",
 					category: "performance",
@@ -151,30 +159,116 @@ export class EditManager<
 		}
 
 		const mainTrunk = new SharedTreeBranch(
-			this.trunkBase,
+			this.#trunkBase,
 			changeFamily,
 			mintRevisionTag,
-			this._events,
-			this.telemetryEventBatcher,
+			this.#trimState,
+			this.#telemetryEventBatcher,
 		);
+		mainTrunk.trimmer = this.#trimmer;
 
-		this.createAndAddSharedBranch("main", "main", undefined, undefined, mainTrunk);
+		this.#createAndAddSharedBranch("main", "main", undefined, undefined, mainTrunk);
+	}
+
+	/**
+	 * Gets this manager's current local history retention policy.
+	 * @returns The configured boolean or nonnegative safe integer, defaulting to `false`.
+	 */
+	public getHistoryRetention(): boolean | number {
+		return this.#historyRetention;
+	}
+
+	/**
+	 * Sets this manager's local retention policy for sequenced main-branch commits.
+	 *
+	 * @param value - `true` to retain all available history, `false` or zero to disable extra retention,
+	 * or a positive safe integer to retain the newest specified number of available commits.
+	 *
+	 * @remarks
+	 * If this method is never called, extra retention is disabled (`false`).
+	 * Each call replaces the current policy; there is no separate fallback policy.
+	 *
+	 * Collaboration and local branches can require retaining more commits than the policy specifies.
+	 * Commits that are sequenced in batches are individually counted toward the retention limit.
+	 * Unsequenced local commits do not count toward the retention limit.
+	 *
+	 * Calling this method immediately checks for history that can be trimmed.
+	 * Increasing retention preserves available history but does not recover trimmed commits.
+	 */
+	public setHistoryRetention(value: boolean | number): void {
+		assert(
+			typeof value === "boolean" || (Number.isSafeInteger(value) && value >= 0),
+			0xd79 /* historyRetention must be a boolean or a nonnegative safe integer */,
+		);
+		this.#historyRetention = value;
+		this.#trimHistory();
+	}
+
+	/**
+	 * Returns an inclusive upper bound for commits to be removed by trimming based on the retention policy,
+	 * @remarks
+	 * The bound need not identify an existing commit.
+	 */
+	#getUpperTrimmingBoundForHistory(): SequenceId {
+		if (this.#historyRetention === true) {
+			return minimumPossibleSequenceId;
+		}
+		const sequenceIdToCommit = this.#getSharedBranch("main").sequenceIdToCommit;
+		if (this.#historyRetention === false || this.#historyRetention === 0) {
+			return sequenceIdToCommit.maxKey() ?? minimumPossibleSequenceId;
+		}
+		// The map includes the trimmed base, which does not count toward retention.
+		if (this.#historyRetention < sequenceIdToCommit.size - 1) {
+			let remaining = this.#historyRetention;
+			for (const [sequenceId] of sequenceIdToCommit.entriesReversed()) {
+				remaining--;
+				if (remaining === 0) {
+					return getUpperBoundOfPreviousSequenceId(sequenceId);
+				}
+			}
+		}
+		return minimumPossibleSequenceId;
+	}
+
+	/**
+	 * Returns an inclusive upper bound for commits to be removed by trimming based on local forks (excluding peer branches maintained by EditManager),
+	 * @remarks
+	 * The bound need not identify an existing commit.
+	 */
+	#getUpperTrimmingBoundForLocalForks(): SequenceId {
+		const minimumBranchBaseSequenceId = this.#trunkBranches.minKey();
+		return minimumBranchBaseSequenceId === undefined
+			? (this.#getSharedBranch("main").sequenceIdToCommit.maxKey() ??
+					minimumPossibleSequenceId)
+			: getUpperBoundOfPreviousSequenceId(minimumBranchBaseSequenceId);
+	}
+
+	/**
+	 * Returns an inclusive upper bound for commits to be removed by trimming based on the minimum sequence number,
+	 * @remarks
+	 * The bound need not identify an existing commit.
+	 */
+	#getUpperTrimmingBoundForMinimumSequenceNumber(): SequenceId {
+		return {
+			sequenceNumber: this.#minimumSequenceNumber,
+			indexInBatch: Number.POSITIVE_INFINITY,
+		};
 	}
 
 	public getLocalBranch(
 		branchId: BranchId,
 	): SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext> {
-		return this.getSharedBranch(branchId).localBranch;
+		return this.#getSharedBranch(branchId).localBranch;
 	}
 
 	public getSharedBranchName(branchId: BranchId): string | undefined {
-		return this.getSharedBranch(branchId).branchName;
+		return this.#getSharedBranch(branchId).branchName;
 	}
 
-	private getSharedBranch(
+	#getSharedBranch(
 		branchId: BranchId,
 	): SharedBranch<TEditor, TChangeset, TChangeProcessingContext> {
-		const branch = this.sharedBranches.get(branchId);
+		const branch = this.#sharedBranches.get(branchId);
 		if (branch === undefined) {
 			throw new UsageError("No shared branch with such ID");
 		}
@@ -190,60 +284,56 @@ export class EditManager<
 	 * TODO#AB6925: Maintain the divergence point between each branch and the trunk so that we don't have to recompute
 	 * it so often.
 	 */
-	private registerBranch(
+	#registerBranch(
 		branch: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>,
 	): void {
-		this.trackBranch(branch);
+		this.#trackBranch(branch);
 		// Whenever the branch is rebased, update our record of its base trunk commit
 		const offBeforeRebase = branch.events.on("beforeChange", (args) => {
 			if (args.type === "rebase") {
-				this.untrackBranch(branch);
+				this.#untrackBranch(branch);
 			}
 		});
 		const offAfterRebase = branch.events.on("afterChange", (args) => {
 			if (args.type === "rebase") {
-				this.trackBranch(branch);
-				this.trimHistory();
+				this.#trackBranch(branch);
+				this.#trimHistory();
 			}
 		});
 		// When the branch is disposed, update our branch set and trim the trunk
 		const offDispose = branch.events.on("dispose", () => {
-			this.untrackBranch(branch);
-			this.trimHistory();
+			this.#untrackBranch(branch);
+			this.#trimHistory();
 			offBeforeRebase();
 			offAfterRebase();
 			offDispose();
 		});
 	}
 
-	private trackBranch(
-		b: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>,
-	): void {
-		const main = this.getSharedBranch("main");
+	#trackBranch(b: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>): void {
+		const main = this.#getSharedBranch("main");
 		const trunkCommit =
 			findCommonAncestor(main.trunk.getHead(), b.getHead()) ??
 			fail(0xad2 /* Expected branch to be related to main */);
 		const sequenceId = main.getCommitSequenceId(trunkCommit.revision);
-		const branches = getOrCreate(this.trunkBranches, sequenceId, () => new Set());
+		const branches = getOrCreate(this.#trunkBranches, sequenceId, () => new Set());
 
 		assert(!branches.has(b), 0x670 /* Branch was registered more than once */);
 		branches.add(b);
 	}
 
-	private untrackBranch(
-		b: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>,
-	): void {
-		const main = this.getSharedBranch("main");
+	#untrackBranch(b: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>): void {
+		const main = this.#getSharedBranch("main");
 		const trunkCommit =
 			findCommonAncestor(main.trunk.getHead(), b.getHead()) ??
 			fail(0xad3 /* Expected branch to be related to main */);
 		const sequenceId = main.getCommitSequenceId(trunkCommit.revision);
 		const branches =
-			this.trunkBranches.get(sequenceId) ?? fail(0xad4 /* Expected branch to be tracked */);
+			this.#trunkBranches.get(sequenceId) ?? fail(0xad4 /* Expected branch to be tracked */);
 
 		assert(branches.delete(b), 0x671 /* Expected branch to be tracked */);
 		if (branches.size === 0) {
-			this.trunkBranches.delete(sequenceId);
+			this.#trunkBranches.delete(sequenceId);
 		}
 	}
 
@@ -252,7 +342,7 @@ export class EditManager<
 	 */
 	public getLatestSequenceNumber(): SeqNumber | undefined {
 		let maxSequenceNumber: SeqNumber | undefined;
-		for (const branch of this.sharedBranches.values()) {
+		for (const branch of this.#sharedBranches.values()) {
 			const branchMax = branch.getCommitSequenceId(
 				branch.trunk.getHead().revision,
 			).sequenceNumber;
@@ -268,58 +358,42 @@ export class EditManager<
 	 * Advances the minimum sequence number, and removes all commits from the trunk which lie outside the collaboration window,
 	 * if they are not retained by revertibles or local branches.
 	 * @param minimumSequenceNumber - the sequence number of the newest commit that all peers (including this one) have received and applied to their trunks.
+	 * @param allowHistoryTrimming - Whether this call may trim history according to the retention policy.
 	 *
 	 * @remarks If there are more than one commit with the same sequence number we assume this refers to the last commit in the batch.
 	 */
 	public advanceMinimumSequenceNumber(
 		minimumSequenceNumber: SeqNumber,
-		trimHistory = true,
+		allowHistoryTrimming = true,
 	): void {
-		if (minimumSequenceNumber === this.minimumSequenceNumber) {
+		if (minimumSequenceNumber === this.#minimumSequenceNumber) {
 			return;
 		}
 
 		assert(
-			minimumSequenceNumber > this.minimumSequenceNumber,
+			minimumSequenceNumber > this.#minimumSequenceNumber,
 			0x476 /* number must be larger or equal to current minimumSequenceNumber. */,
 		);
 
-		this.minimumSequenceNumber = minimumSequenceNumber;
-		if (trimHistory) {
-			this.trimHistory();
+		this.#minimumSequenceNumber = minimumSequenceNumber;
+		if (allowHistoryTrimming) {
+			this.#trimHistory();
 		}
 	}
 
 	/**
-	 * Examines the latest known minimum sequence number and the trunk bases of any registered branches to determine
-	 * if any commits on the trunk are unreferenced and unneeded for future computation; those found are evicted from the trunk.
+	 * Uses the retention policy, latest known minimum sequence number, and registered branch bases
+	 * to evict trunk commits that are no longer needed.
 	 */
-	private trimHistory(): void {
-		if (this.retainHistory) {
-			// When history retention is enabled, trunk commits are never evicted.
-			return;
-		}
-
-		/** The sequence id of the most recent commit on the trunk that will be trimmed */
-		let trunkTailSequenceId: SequenceId = {
-			sequenceNumber: this.minimumSequenceNumber,
-			indexInBatch: Number.POSITIVE_INFINITY,
-		};
-		// If there are any outstanding registered branches, get the one that is the oldest (has the "most behind" trunk base)
-		const minimumBranchBaseSequenceId = this.trunkBranches.minKey();
-		if (minimumBranchBaseSequenceId !== undefined) {
-			// If that branch is behind the minimum sequence id, we only want to evict commits older than it,
-			// even if those commits are behind the minimum sequence id
-			const sequenceIdBeforeMinimumBranchBase = getUpperBoundOfPreviousSequenceId(
-				minimumBranchBaseSequenceId,
-			);
-			trunkTailSequenceId = minSequenceId(
-				trunkTailSequenceId,
-				sequenceIdBeforeMinimumBranchBase,
-			);
-		}
-
-		const mainBranch = this.getSharedBranch("main");
+	#trimHistory(): void {
+		const msnBound = this.#getUpperTrimmingBoundForMinimumSequenceNumber();
+		const forkBound = this.#getUpperTrimmingBoundForLocalForks();
+		const historyBound = this.#getUpperTrimmingBoundForHistory();
+		const trunkTailSequenceId = minSequenceId(
+			msnBound,
+			minSequenceId(forkBound, historyBound),
+		);
+		const mainBranch = this.#getSharedBranch("main");
 
 		const [sequenceId, latestEvicted] = mainBranch.getClosestTrunkCommit(
 			maxSequenceId(
@@ -329,7 +403,7 @@ export class EditManager<
 		);
 
 		// Don't do any work if the commit found by the search is already the tail of the trunk
-		if (latestEvicted === this.trunkBase) {
+		if (latestEvicted === this.#trunkBase) {
 			return;
 		}
 
@@ -344,7 +418,7 @@ export class EditManager<
 		const newTrunkBase = latestEvicted as Mutable<GraphCommit<TChangeset>>;
 
 		// collect the revisions that will be trimmed to send as part of the branch trimmed event
-		const trimmedCommits = getPathFromBase(newTrunkBase, this.trunkBase) as Mutable<
+		const trimmedCommits = getPathFromBase(newTrunkBase, this.#trunkBase) as Mutable<
 			GraphCommit<TChangeset>
 		>[];
 		const trimmedRevisions = trimmedCommits.map((c) => c.revision);
@@ -386,38 +460,41 @@ export class EditManager<
 		// Allowing the `parent` property to be read from the trunk base (despite it being a trimmed commit) spares readers from having to check `wasTrimmed` in order to safely find the root commit.
 		delete newTrunkBase.parent;
 		newTrunkBase.wasTrimmed = true;
-		this.trunkBase = newTrunkBase;
+		this.#trunkBase = newTrunkBase;
+		this.#trimState.trimmedCommitCount += trimmedRevisions.length;
 
-		this._events.emit("ancestryTrimmed", trimmedRevisions);
+		this.#trimmer.emit("ancestryTrimmed", trimmedRevisions);
 	}
 
 	public isEmpty(): boolean {
-		for (const branch of this.sharedBranches.values()) {
-			if (!branch.isEmpty(this.trunkBase)) {
+		for (const branch of this.#sharedBranches.values()) {
+			if (!branch.isEmpty(this.#trunkBase)) {
 				return false;
 			}
 		}
 
-		return this.minimumSequenceNumber === minimumPossibleSequenceNumber;
+		return this.#minimumSequenceNumber === minimumPossibleSequenceNumber;
 	}
 
 	public getSummaryData(): SummaryData<TChangeset> {
 		// Trimming the trunk before serializing ensures that the trunk data in the summary is as minimal as possible.
-		this.trimHistory();
+		this.#trimHistory();
 
-		const mainBranch = this.getSharedBranch("main");
+		const mainBranch = this.#getSharedBranch("main");
 		const minSeqNumberToSummarize: SequenceId = {
-			sequenceNumber: brand(this.minimumSequenceNumber + 1),
+			sequenceNumber: brand(this.#minimumSequenceNumber + 1),
 		};
-		let minBaseSeqId: SequenceId = this.retainHistory
-			? (mainBranch.sequenceIdToCommit.minKey() ?? minimumPossibleSequenceId)
-			: minSeqNumberToSummarize;
+		const historyBound = this.#getUpperTrimmingBoundForHistory();
+		let minBaseSeqId = minSequenceId(
+			minSeqNumberToSummarize,
+			mainBranch.sequenceIdToCommit.nextHigherKey(historyBound) ?? minSeqNumberToSummarize,
+		);
 		const branches = new Map<BranchId, SharedBranchSummaryData<TChangeset>>();
-		for (const [branchId, branch] of this.sharedBranches) {
+		for (const [branchId, branch] of this.#sharedBranches) {
 			if (branchId !== "main") {
 				const branchSummary = branch.getSummaryData(
 					minSeqNumberToSummarize,
-					this.trunkBase.revision,
+					this.#trunkBase.revision,
 				);
 				branches.set(branchId, branchSummary);
 				assert(branchSummary.base !== undefined, 0xc57 /* Branch summary must have a base */);
@@ -425,7 +502,7 @@ export class EditManager<
 				minBaseSeqId = minSequenceId(minBaseSeqId, baseSequenceId);
 			}
 		}
-		const mainSummary = mainBranch.getSummaryData(minBaseSeqId, this.trunkBase.revision);
+		const mainSummary = mainBranch.getSummaryData(minBaseSeqId, this.#trunkBase.revision);
 		return { main: mainSummary, branches, originator: this.localSessionId };
 	}
 
@@ -437,27 +514,34 @@ export class EditManager<
 		// Record the tags of each trunk commit as we generate the trunk so they can be looked up quickly
 		// when hydrating the peer branches below
 		const trunkRevisionCache = new Map<RevisionTag, GraphCommit<TChangeset>>();
-		trunkRevisionCache.set(this.trunkBase.revision, this.trunkBase);
+		trunkRevisionCache.set(this.#trunkBase.revision, this.#trunkBase);
 		const mainBranch =
-			this.sharedBranches.get("main") ?? fail(0xc58 /* Main branch must exist */);
+			this.#sharedBranches.get("main") ?? fail(0xc58 /* Main branch must exist */);
 		mainBranch.loadSummaryData(data.main, trunkRevisionCache);
 		if (data.branches !== undefined) {
 			for (const [branchId, branchData] of data.branches) {
-				const branch = this.createSharedBranch(
+				const baseCommit =
+					trunkRevisionCache.get(branchData.base ?? rootRevision) ??
+					fail(0xd87 /* Expected summary branch base to be in trunk cache */);
+				const branch = this.#createSharedBranch(
 					branchId,
 					branchData.name,
 					branchData.session,
 					mainBranch,
-					mainBranch.trunk.fork(),
+					mainBranch.trunk.fork(baseCommit),
 				);
 				branch.loadSummaryData(branchData, trunkRevisionCache);
-				this.addSharedBranch(branchId, branch);
+				this.#addSharedBranch(branchId, branch);
 			}
 		}
+		// Summaries do not currently include a minimum sequence number,so the loader must conservatively retain all revisions from the summary.
+		// This prevents the trimming of superfluous commits when the summarizer's history retention policy is more generous than the loader's policy.
+		// If this changes, uncomment the next line to trim superfluous commits.
+		// this.#trimHistory();
 	}
 
 	public getTrunkHead(branchId: BranchId): GraphCommit<TChangeset> {
-		return this.getSharedBranch(branchId).trunk.getHead();
+		return this.#getSharedBranch(branchId).trunk.getHead();
 	}
 
 	public getTrunkChanges(branchId: BranchId): TChangeset[] {
@@ -465,11 +549,11 @@ export class EditManager<
 	}
 
 	public getTrunkCommits(branchId: BranchId): GraphCommit<TChangeset>[] {
-		return getPathFromBase(this.getTrunkHead(branchId), this.trunkBase);
+		return getPathFromBase(this.getTrunkHead(branchId), this.#trunkBase);
 	}
 
 	public getLocalCommits(branchId: BranchId): readonly GraphCommit<TChangeset>[] {
-		const branch = this.getSharedBranch(branchId);
+		const branch = this.#getSharedBranch(branchId);
 		return branch.getLocalCommits();
 	}
 
@@ -483,7 +567,7 @@ export class EditManager<
 	 */
 	public getLongestBranchLength(): number {
 		let max = 0;
-		for (const branch of this.sharedBranches.values()) {
+		for (const branch of this.#sharedBranches.values()) {
 			max = Math.max(max, branch.getLongestBranchLength());
 		}
 		return max;
@@ -496,18 +580,18 @@ export class EditManager<
 		branchName?: string,
 	): void {
 		if (sessionId === this.localSessionId) {
-			assert(this.sharedBranches.has(branchId), 0xc59 /* Expected branch to already exist */);
+			assert(this.#sharedBranches.has(branchId), 0xc59 /* Expected branch to already exist */);
 			return;
 		}
 
-		const mainBranch = this.getSharedBranch("main");
+		const mainBranch = this.#getSharedBranch("main");
 		const branchTrunk = mainBranch.rebasePeer(sessionId, referenceSequenceNumber).fork();
-		this.createAndAddSharedBranch(branchId, branchName, sessionId, mainBranch, branchTrunk);
+		this.#createAndAddSharedBranch(branchId, branchName, sessionId, mainBranch, branchTrunk);
 	}
 
 	public addNewBranch(branchId: BranchId, branchName?: string): void {
-		const main = this.getSharedBranch("main") ?? fail(0xc5a /* Main branch must exist */);
-		this.createAndAddSharedBranch(
+		const main = this.#getSharedBranch("main") ?? fail(0xc5a /* Main branch must exist */);
+		this.#createAndAddSharedBranch(
 			branchId,
 			branchName,
 			this.localSessionId,
@@ -517,55 +601,55 @@ export class EditManager<
 	}
 
 	public getSharedBranchIds(): BranchId[] {
-		return [...this.sharedBranches.keys()];
+		return [...this.#sharedBranches.keys()];
 	}
 
 	public removeBranch(branchId: BranchId): void {
 		assert(branchId !== "main", 0xc5b /* Cannot remove main branch */);
-		const hadBranch = this.sharedBranches.delete(branchId);
+		const hadBranch = this.#sharedBranches.delete(branchId);
 		assert(hadBranch, 0xc5c /* Expected branch to exist */);
 	}
 
-	private createAndAddSharedBranch(
+	#createAndAddSharedBranch(
 		branchId: BranchId,
 		branchName: string | undefined,
 		sessionId: SessionId | undefined,
 		parent: SharedBranch<TEditor, TChangeset, TChangeProcessingContext> | undefined,
 		branch: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>,
 	): SharedBranch<TEditor, TChangeset, TChangeProcessingContext> {
-		const sharedBranch = this.createSharedBranch(
+		const sharedBranch = this.#createSharedBranch(
 			branchId,
 			branchName,
 			sessionId,
 			parent,
 			branch,
 		);
-		this.addSharedBranch(branchId, sharedBranch);
+		this.#addSharedBranch(branchId, sharedBranch);
 		return sharedBranch;
 	}
 
-	private addSharedBranch(
+	#addSharedBranch(
 		branchId: BranchId,
 		branch: SharedBranch<TEditor, TChangeset, TChangeProcessingContext>,
 	): void {
 		assert(
-			!this.sharedBranches.has(branchId),
+			!this.#sharedBranches.has(branchId),
 			0xc5d /* A branch with this ID already exists */,
 		);
-		this.sharedBranches.set(branchId, branch);
+		this.#sharedBranches.set(branchId, branch);
 
 		// Track all forks of the local branch for purposes of trunk eviction. Unlike the local branch, they have
 		// an unknown lifetime and rebase frequency, so we can not make any assumptions about which trunk commits
 		// they require and therefore we monitor them explicitly.
-		onForkTransitive(branch.localBranch, (fork) => this.registerBranch(fork));
+		onForkTransitive(branch.localBranch, (fork) => this.#registerBranch(fork));
 
 		if (branchId !== "main") {
-			this.registerBranch(branch.localBranch);
+			this.#registerBranch(branch.localBranch);
 			this.onSharedBranchCreated?.(branchId);
 		}
 	}
 
-	private createSharedBranch(
+	#createSharedBranch(
 		branchId: BranchId,
 		branchName: string | undefined,
 		sessionId: SessionId | undefined,
@@ -581,8 +665,9 @@ export class EditManager<
 			minimumPossibleSequenceId,
 			this.changeFamily,
 			this.mintRevisionTag,
-			this._events,
-			this.telemetryEventBatcher,
+			this.#trimmer,
+			this.#trimState,
+			this.#telemetryEventBatcher,
 		);
 
 		return sharedBranch;
@@ -597,6 +682,9 @@ export class EditManager<
 	 *   - They are all from the same client.
 	 *   - They are all based on the same reference sequence number.
 	 *   - They are not interleaved with messages from other clients.
+	 *
+	 * @param allowHistoryTrimming - Whether this call may trim history according to the retention policy after sequencing the entire bunch.
+	 * Set to false for detached edits to defer trimming.
 	 */
 	/* eslint-enable jsdoc/check-indentation */
 	public addSequencedChanges(
@@ -605,14 +693,15 @@ export class EditManager<
 		sequenceNumber: SeqNumber,
 		referenceSequenceNumber: SeqNumber,
 		branchId: BranchId,
+		allowHistoryTrimming = true,
 	): void {
 		assert(newCommits.length > 0, 0xad8 /* Expected at least one sequenced change */);
 		assert(
-			sequenceNumber > this.minimumSequenceNumber,
+			sequenceNumber > this.#minimumSequenceNumber,
 			0x713 /* Expected change sequence number to exceed the last known minimum sequence number */,
 		);
 
-		const branch = this.getSharedBranch(branchId);
+		const branch = this.#getSharedBranch(branchId);
 
 		const onSequenceLocalCommit = (
 			commit: GraphCommit<TChangeset>,
@@ -628,9 +717,9 @@ export class EditManager<
 			// 2. The local branch is always rebased to be branching off of the head of the trunk (not literally in this case, because of the optimization, but in effect).
 			// 3. Therefore, the entire local branch just advanced forward by some (sequence) amount, and any commits downstream of it which track the sequence numbers of their base commits on the trunk should also advance.
 			// This update is not necessarily required for all local branches, since some may have fallen behind the local branch and are based on older trunk commits (such branches do not need updating).
-			const currentBranches = this.trunkBranches.get(previousSequenceId);
+			const currentBranches = this.#trunkBranches.get(previousSequenceId);
 			if (currentBranches !== undefined) {
-				const newBranches = getOrCreate(this.trunkBranches, sequenceId, () => new Set());
+				const newBranches = getOrCreate(this.#trunkBranches, sequenceId, () => new Set());
 				for (const forkedBranch of currentBranches) {
 					// Check every branch associated with the old sequence ID and advance it if it is based on the local branch (specifically, on the local branch as it was before we pushed its first commit to the trunk).
 					// We validate this by checking if the branch's head is a descendant of the local commit that we just pushed.
@@ -642,10 +731,10 @@ export class EditManager<
 				}
 				// Clean up our trunk branches map by removing any empty sets.
 				if (currentBranches.size === 0) {
-					this.trunkBranches.delete(previousSequenceId);
+					this.#trunkBranches.delete(previousSequenceId);
 				}
 				if (newBranches.size === 0) {
-					this.trunkBranches.delete(sequenceId);
+					this.#trunkBranches.delete(sequenceId);
 				}
 			}
 		};
@@ -659,6 +748,9 @@ export class EditManager<
 			referenceSequenceNumber,
 			onSequenceLocalCommit,
 		);
+		if (allowHistoryTrimming) {
+			this.#trimHistory();
+		}
 	}
 
 	public findLocalCommit(
@@ -667,7 +759,7 @@ export class EditManager<
 	): [commit: GraphCommit<TChangeset>, commitsAfter: GraphCommit<TChangeset>[]] {
 		const commits: GraphCommit<TChangeset>[] = [];
 		const commit = findAncestor(
-			[this.getSharedBranch(branchId).localBranch.getHead(), commits],
+			[this.#getSharedBranch(branchId).localBranch.getHead(), commits],
 			(c) => c.revision === revision,
 		);
 		assert(commit !== undefined, 0x599 /* Expected local branch to contain revision */);
@@ -720,7 +812,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	 * at the time of submitting the latest known edit on the branch.
 	 * This means the head commit of each branch is always in its original (non-rebased) form.
 	 */
-	private readonly peerLocalBranches: Map<
+	readonly #peerLocalBranches: Map<
 		SessionId,
 		SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>
 	> = new Map();
@@ -738,13 +830,13 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	 * The list of commits (from oldest to most recent) that are on the local branch but not on the trunk.
 	 * When a local commit is sequenced, the first commit in this list shifted onto the tip of the trunk.
 	 */
-	private readonly localCommits: GraphCommit<TChangeset>[] = [];
+	readonly #localCommits: GraphCommit<TChangeset>[] = [];
 
 	/**
 	 * Records extra data associated with sequenced commits.
 	 * This does not include an entry for the {@link trunkBase}.
 	 */
-	private readonly commitMetadata = new Map<
+	readonly #commitMetadata = new Map<
 		RevisionTag,
 		{ sequenceId: SequenceId; sessionId: SessionId }
 	>();
@@ -761,27 +853,29 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		private readonly changeFamily: ChangeFamily<TEditor, TChangeset, TChangeProcessingContext>,
 		private readonly mintRevisionTag: () => RevisionTag,
 		branchTrimmer: Listenable<BranchTrimmingEvents>,
+		private readonly trimState: BranchTrimState,
 		telemetryEventBatcher: TelemetryEventBatcher<keyof RebaseStatsWithDuration> | undefined,
 	) {
 		this.localBranch = new SharedTreeBranch(
 			this.trunk.getHead(),
 			changeFamily,
 			mintRevisionTag,
-			branchTrimmer,
+			trimState,
 			telemetryEventBatcher,
 		);
+		this.localBranch.trimmer = branchTrimmer;
 
 		this.sequenceIdToCommit.set(baseCommitSequenceId, this.trunk.getHead());
 
 		this.localBranch.events.on("afterChange", (event) => {
 			if (event.type === "append") {
 				for (const commit of event.newCommits) {
-					this.localCommits.push(commit);
+					this.#localCommits.push(commit);
 				}
 			} else {
-				this.localCommits.length = 0;
+				this.#localCommits.length = 0;
 				findCommonAncestor(
-					[this.localBranch.getHead(), this.localCommits],
+					[this.localBranch.getHead(), this.#localCommits],
 					this.trunk.getHead(),
 				);
 			}
@@ -802,7 +896,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			0xa64 /* Attempted to sequence change with an outdated sequence number */,
 		);
 
-		const batchSize = this.getBatchSize(sequenceNumber);
+		const batchSize = this.#getBatchSize(sequenceNumber);
 		// The sequence id for the next commit to be processed in the bunch.
 		let nextSequenceId =
 			batchSize === 0
@@ -818,7 +912,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		// the trunk.
 		if (areLocalCommits) {
 			for (const { revision } of newCommits) {
-				this.sequenceLocalCommit(revision, nextSequenceId, sessionId, onSequenceLocalCommit);
+				this.#sequenceLocalCommit(revision, nextSequenceId, sessionId, onSequenceLocalCommit);
 				nextSequenceId = getNextSequenceId(nextSequenceId);
 			}
 			return;
@@ -836,10 +930,10 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			// If the peer local branch is fully caught up and empty (no changes relative to the trunk) after being
 			// rebased, then push changes to the trunk directly and update the peer branch to the trunk's head.
 			for (const newCommit of newCommits) {
-				this.pushCommitToTrunk(nextSequenceId, { ...newCommit, sessionId });
+				this.#pushCommitToTrunk(nextSequenceId, { ...newCommit, sessionId });
 				nextSequenceId = getNextSequenceId(nextSequenceId);
 			}
-			peerLocalBranch.setHead(this.trunk.getHead());
+			peerLocalBranch.setHead(this.trunk.getHead(), newCommits.length);
 		} else {
 			// Otherwise, push the changes to the peer local branch and merge the branch into the trunk.
 			for (const newCommit of newCommits) {
@@ -855,7 +949,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 				// with the rebased commits.
 				for (const sourceCommit of result.sourceCommits) {
 					this.sequenceIdToCommit.set(nextSequenceId, sourceCommit);
-					this.commitMetadata.set(sourceCommit.revision, {
+					this.#commitMetadata.set(sourceCommit.revision, {
 						sequenceId: nextSequenceId,
 						sessionId,
 					});
@@ -871,7 +965,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	public isEmpty(baseCommit: GraphCommit<TChangeset>): boolean {
 		return (
 			this.trunk.getHead() === baseCommit &&
-			this.peerLocalBranches.size === 0 &&
+			this.#peerLocalBranches.size === 0 &&
 			this.localBranch.getHead() === this.trunk.getHead()
 		);
 	}
@@ -882,9 +976,15 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	): SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext> {
 		const [, baseRevisionInTrunk] = this.getClosestTrunkCommit(referenceSequenceNumber);
 		const peerLocalBranch = getOrCreate(
-			this.peerLocalBranches,
+			this.#peerLocalBranches,
 			sessionId,
-			() => new SharedTreeBranch(baseRevisionInTrunk, this.changeFamily, this.mintRevisionTag),
+			() =>
+				new SharedTreeBranch(
+					baseRevisionInTrunk,
+					this.changeFamily,
+					this.mintRevisionTag,
+					this.trimState,
+				),
 		);
 		peerLocalBranch.rebaseOnto(this.trunk, baseRevisionInTrunk);
 		return peerLocalBranch;
@@ -893,7 +993,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	public getPeerBranchOrTrunk(
 		sessionId: SessionId,
 	): SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext> {
-		return this.peerLocalBranches.get(sessionId) ?? this.trunk;
+		return this.#peerLocalBranches.get(sessionId) ?? this.trunk;
 	}
 
 	/**
@@ -907,7 +1007,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	public getLongestBranchLength(): number {
 		let max = 0;
 		const trunkHead = this.trunk.getHead();
-		for (const branch of this.peerLocalBranches.values()) {
+		for (const branch of this.#peerLocalBranches.values()) {
 			const branchPath = getPathFromBase(branch.getHead(), trunkHead);
 			if (branchPath.length > max) {
 				max = branchPath.length;
@@ -918,7 +1018,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	}
 
 	public trimHistory(newBase: GraphCommit<TChangeset>, sequenceId: SequenceId): void {
-		this.rebasePeers(newBase);
+		this.#rebasePeers(newBase);
 
 		this.sequenceIdToCommit.editRange(
 			minimumPossibleSequenceId,
@@ -926,7 +1026,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			true,
 			(s, commit) => {
 				// Cleanup look-aside data for each evicted commit
-				this.commitMetadata.delete(commit.revision);
+				this.#commitMetadata.delete(commit.revision);
 				// Delete all evicted commits from `sequenceMap` except for the latest one, which is the new `trunkBase`
 				if (equalSequenceIds(s, sequenceId)) {
 					assert(
@@ -945,22 +1045,22 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			0x744 /* The size of the sequenceMap must have one element more than the trunk */,
 		);
 		assert(
-			this.commitMetadata.size === trunkSize,
+			this.#commitMetadata.size === trunkSize,
 			0x745 /* The size of the trunkMetadata must be the same as the trunk */,
 		);
 	}
 
-	private rebasePeers(commit: GraphCommit<TChangeset>): void {
-		for (const [, branch] of this.peerLocalBranches) {
+	#rebasePeers(commit: GraphCommit<TChangeset>): void {
+		for (const [, branch] of this.#peerLocalBranches) {
 			branch.rebaseOnto(this.trunk, commit);
 		}
 
 		// The metadata for new trunk base revision needs to be deleted before modifying it.
-		this.commitMetadata.delete(commit.revision);
+		this.#commitMetadata.delete(commit.revision);
 	}
 
 	public getLocalCommits(): readonly GraphCommit<TChangeset>[] {
-		return this.localCommits;
+		return this.#localCommits;
 	}
 
 	/**
@@ -972,13 +1072,13 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	 * Because the rebase is a no-op, we can skip it entirely and simply remove the commit from the local branch and append it to the trunk.
 	 * Avoiding the overhead of the rebase process, even when it's a no-op, has real measured performance benefits and is worth the added complexity here.
 	 */
-	private sequenceLocalCommit(
+	#sequenceLocalCommit(
 		revision: RevisionTag,
 		sequenceId: SequenceId,
 		sessionId: SessionId,
 		onSequenceLocalCommit: OnSequenceCommit<TChangeset>,
 	): void {
-		if (this.commitMetadata.has(revision)) {
+		if (this.#commitMetadata.has(revision)) {
 			// This can happen if the commit came from a shared branch and was concurrently merged by another client.
 			// In this case, the newly sequenced commit is redundant and should therefore be ignored.
 			return;
@@ -986,14 +1086,14 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 
 		// First, push the local commit to the trunk.
 		// We are mutating our `localCommits` cache here,but there is no need to actually change the `localBranch` itself because it will simply catch up later if/when it next rebases.
-		const firstLocalCommit = this.localCommits.shift();
+		const firstLocalCommit = this.#localCommits.shift();
 		assert(
 			firstLocalCommit !== undefined,
 			0x6b5 /* Received a sequenced change from the local session despite having no local changes */,
 		);
 
 		const prevSequenceId = this.getCommitSequenceId(this.trunk.getHead().revision);
-		this.pushGraphCommitToTrunk(sequenceId, firstLocalCommit, sessionId);
+		this.#pushGraphCommitToTrunk(sequenceId, firstLocalCommit, sessionId);
 		onSequenceLocalCommit(firstLocalCommit, sequenceId, prevSequenceId);
 	}
 
@@ -1024,31 +1124,31 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		return commit;
 	}
 
-	private pushGraphCommitToTrunk(
+	#pushGraphCommitToTrunk(
 		sequenceId: SequenceId,
 		graphCommit: GraphCommit<TChangeset>,
 		sessionId: SessionId,
 	): void {
-		this.trunk.setHead(graphCommit);
-		this.registerSequencedCommit(sequenceId, sessionId, graphCommit);
+		this.trunk.setHead(graphCommit, 1);
+		this.#registerSequencedCommit(sequenceId, sessionId, graphCommit);
 	}
 
-	private pushCommitToTrunk(sequenceId: SequenceId, commit: Commit<TChangeset>): void {
+	#pushCommitToTrunk(sequenceId: SequenceId, commit: Commit<TChangeset>): void {
 		const mintedCommit = mintCommit(this.trunk.getHead(), commit);
-		this.pushGraphCommitToTrunk(sequenceId, mintedCommit, commit.sessionId);
+		this.#pushGraphCommitToTrunk(sequenceId, mintedCommit, commit.sessionId);
 	}
 
-	private registerSequencedCommit(
+	#registerSequencedCommit(
 		sequenceId: SequenceId,
 		sessionId: SessionId,
 		commit: GraphCommit<TChangeset>,
 	): void {
 		this.sequenceIdToCommit.set(sequenceId, commit);
-		this.commitMetadata.set(commit.revision, { sequenceId, sessionId });
+		this.#commitMetadata.set(commit.revision, { sequenceId, sessionId });
 	}
 
 	public getCommitSequenceId(commitRevision: RevisionTag): SequenceId {
-		const id = this.commitMetadata.get(commitRevision)?.sequenceId;
+		const id = this.#commitMetadata.get(commitRevision)?.sequenceId;
 		if (id === undefined) {
 			return minimumPossibleSequenceId;
 		}
@@ -1057,7 +1157,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 
 	// TODO: Document that this is to handle receiving separate commits with the same sequence ID,
 	// as a batch of changes are not guaranteed to be processed as one bunch.
-	private getBatchSize(sequenceNumber: SeqNumber): number {
+	#getBatchSize(sequenceNumber: SeqNumber): number {
 		const startSequenceId: SequenceId = {
 			sequenceNumber,
 		};
@@ -1107,7 +1207,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 
 		const trunk = childBranchTrunkCommits.map((c) => {
 			const metadata =
-				this.commitMetadata.get(c.revision) ??
+				this.#commitMetadata.get(c.revision) ??
 				fail(0xad5 /* Expected metadata for trunk commit */);
 			const commit: SequencedCommit<TChangeset> = {
 				change: c.change,
@@ -1123,7 +1223,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		});
 
 		const peerLocalBranches = new Map<SessionId, SummarySessionBranch<TChangeset>>(
-			mapIterable(this.peerLocalBranches.entries(), ([sessionId, branch]) => {
+			mapIterable(this.#peerLocalBranches.entries(), ([sessionId, branch]) => {
 				const branchPath: GraphCommit<TChangeset>[] = [];
 				const ancestor =
 					findCommonAncestor([branch.getHead(), branchPath], this.trunk.getHead()) ??
@@ -1169,10 +1269,12 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			(this.parentBranch === undefined) === (data.base === undefined),
 			0xc60 /* Expected branch base to match presence of parent branch */,
 		);
-		const parentTrunkBase =
-			trunkRevisionCache.get(data.base ?? rootRevision) ??
-			fail(0xc61 /* Expected base revision to be in trunk cache */);
-		let trunkHead = parentTrunkBase;
+		let trunkHead = this.trunk.getHead();
+		assert(
+			trunkHead.revision === (data.base ?? rootRevision) &&
+				this.localBranch.getHead() === trunkHead,
+			0xc61 /* Expected base revision to be in trunk cache */,
+		);
 		for (const c of data.trunk) {
 			const sequenceId: SequenceId =
 				c.indexInBatch === undefined
@@ -1185,16 +1287,16 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 						};
 			const commit = mintCommit(trunkHead, c);
 			this.sequenceIdToCommit.set(sequenceId, commit);
-			this.commitMetadata.set(c.revision, {
+			this.#commitMetadata.set(c.revision, {
 				sequenceId,
 				sessionId: c.sessionId,
 			});
 			trunkRevisionCache.set(c.revision, commit);
 			trunkHead = commit;
 		}
-		this.trunk.setHead(trunkHead);
+		this.trunk.setHead(trunkHead, data.trunk.length);
 
-		this.localBranch.setHead(this.trunk.getHead());
+		this.localBranch.setHead(this.trunk.getHead(), data.trunk.length);
 
 		for (const [sessionId, branch] of data.peerLocalBranches) {
 			const commit =
@@ -1205,9 +1307,14 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			for (const c of branch.commits) {
 				branchHead = mintCommit(branchHead, c);
 			}
-			this.peerLocalBranches.set(
+			this.#peerLocalBranches.set(
 				sessionId,
-				new SharedTreeBranch(branchHead, this.changeFamily, this.mintRevisionTag),
+				new SharedTreeBranch(
+					branchHead,
+					this.changeFamily,
+					this.mintRevisionTag,
+					this.trimState,
+				),
 			);
 		}
 	}

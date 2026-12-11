@@ -8,6 +8,7 @@
   - [Importing from this package](#importing-from-this-package)
   - [API Documentation](#api-documentation)
   - [Fluid Loader](#fluid-loader)
+  - [Creating and loading an acknowledged summary](#creating-and-loading-an-acknowledged-summary)
   - [Expectations from host implementers](#expectations-from-host-implementers)
   - [Expectations from container runtime and data store implementers](#expectations-from-container-runtime-and-data-store-implementers)
   - [Container Lifetime](#container-lifetime)
@@ -40,8 +41,7 @@
 
 -   [Quorum and Proposals](../../../server/routerlicious/packages/protocol-base/README.md)
 
-<!-- AUTO-GENERATED-CONTENT:START (LIBRARY_README_HEADER) -->
-
+<!-- markdown-magic:begin {"transform":"library-readme-header","headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->
 
@@ -75,8 +75,7 @@ Import the `legacy` APIs from `@fluidframework/container-loader/legacy`.
 Read the **@fluidframework/container-loader** API documentation at <https://fluidframework.com/docs/apis/container-loader>.
 
 <!-- prettier-ignore-end -->
-
-<!-- AUTO-GENERATED-CONTENT:END -->
+<!-- markdown-magic:end -->
 
 ## Fluid Loader
 
@@ -87,6 +86,49 @@ Storage includes snapshots as well as the live and persisted operation stream.
 
 The consensus system allows clients within the collaboration window to agree on container's properties. One
 example of this is the npm package that should be loaded to process operations applied to the container.
+
+## Creating and loading an acknowledged summary
+
+`loadSummarizerContainerAndMakeSummary` loads a summarizer container, requests a summary, and disposes the container after the attempt.
+Success requires summary submission and broadcast.
+The loader does not explicitly wait for the service ACK, although the runtime may wait for it as part of its retry behavior.
+The returned `summaryResults.summaryInfo.handle` identifies the broadcast summary proposal.
+It is not guaranteed to identify an acknowledged snapshot that can be loaded with `LoaderHeader.version`.
+Use the `version` returned by `loadAndSummarize` when an acknowledged snapshot version is required.
+
+To migrate code that uses direct summarizer APIs to generate a summary and then load its acknowledged version, use `loadAndSummarize`:
+
+```typescript
+import { LoaderHeader } from "@fluidframework/container-definitions/legacy";
+import {
+	loadExistingContainer,
+	loadAndSummarize,
+} from "@fluidframework/container-loader/legacy";
+
+// props supplies codeLoader, urlResolver, documentServiceFactory, and request.
+const { version, referenceSequenceNumber } =
+	await loadAndSummarize(props);
+const container = await loadExistingContainer({
+	...props,
+	request: {
+		...props.request,
+		headers: { ...props.request.headers, [LoaderHeader.version]: version },
+	},
+});
+// Use container, then dispose it when finished.
+```
+
+`loadAndSummarize` returns `{ version, referenceSequenceNumber }` after service acknowledgement and rejects on error.
+`version` comes from `summaryAckOp.contents.handle`, suitable for `LoaderHeader.version` on drivers that support loading snapshot versions.
+`referenceSequenceNumber` comes from the matching summary proposal and identifies the document state captured by the summary.
+The summarizer container stays alive until acknowledgement.
+A NACK, runtime timeout, disconnection, closure, or disposal causes the attempt to fail.
+The runtime handles summary retries and times out if the service ACK does not arrive.
+The loader imposes no additional timeout beyond the runtime's summary timeouts.
+The loader retries every failed attempt once with a fresh container, regardless of error retryability.
+This follows the one-retry approach introduced in [PR #25977](https://github.com/microsoft/FluidFramework/pull/25977).
+A fresh load can succeed if a transient condition has resolved, but recovery is not guaranteed.
+Both returned values describe the successful attempt.
 
 ## Expectations from host implementers
 
@@ -295,8 +337,7 @@ Note that when an active connection is in place, it's just a matter of time befo
 
 `Container.isDirty` can be used to get current state of container.
 
-<!-- AUTO-GENERATED-CONTENT:START (README_FOOTER) -->
-
+<!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->
 
@@ -313,29 +354,29 @@ To request support for a configuration that is not listed, file an issue.
 The product team will evaluate your request.
 In the issue, specify the current status of the configuration:
 
--   The configuration works but needs official support.
--   The configuration does not work and requires changes.
+- The configuration works but needs official support.
+- The configuration does not work and requires changes.
 
 ### Supported Runtimes
 
--   Fluid Framework supports Node.js versions 22 and 24 while they receive [upstream support](https://nodejs.org/en/about/previous-releases).
-    -   Fluid Framework will stop support for version 22 [when upstream support ends on 2027-04-30](https://github.com/nodejs/release#release-schedule).
-    -   Fluid Framework does not support Node.js with the `--no-experimental-fetch` flag.
--   Fluid Framework supports modern browsers that support the ES2022 standard library.
+- Fluid Framework supports Node.js versions 22 and 24 while they receive [upstream support](https://nodejs.org/en/about/previous-releases).
+  - Fluid Framework will stop support for version 22 [when upstream support ends on 2027-04-30](https://github.com/nodejs/release#release-schedule).
+  - Fluid Framework does not support Node.js with the `--no-experimental-fetch` flag.
+- Fluid Framework supports modern browsers that support the ES2022 standard library.
 
 ### Supported Tools
 
--   [TypeScript 6.0](https://typescriptdocs.com/release-notes/TypeScript%206.0):
-    -   Fluid Framework supports all [`strict`](https://www.typescriptlang.org/tsconfig) options.
-    -   Set the build targets (`lib`, `target`) to `ES2022` or later.
-    -   Enable [`strictNullChecks`](https://www.typescriptlang.org/tsconfig).
-    -   Fluid Framework does not support [configuration options deprecated in TypeScript 6.0](https://typescriptdocs.com/release-notes/TypeScript%206.0#breaking-changes-and-deprecations-in-typescript-6-0).
-    -   Fluid Framework does not fully support `exactOptionalPropertyTypes`.
-        If you enable this option, do not use `in`, `Reflect.has`, `Object.hasOwn`, or `Object.prototype.hasOwnProperty` to narrow members of Fluid Framework types.
-        These methods can incorrectly exclude `undefined` from the possible values.
--   [webpack](https://webpack.js.org/) 5
-    -   We do not require a specific bundler.
-        Other bundlers that handle ES Modules can work, but we actively test only webpack.
+- [TypeScript 6.0](https://typescriptdocs.com/release-notes/TypeScript%206.0):
+  - Fluid Framework supports all [`strict`](https://www.typescriptlang.org/tsconfig) options.
+  - Set the build targets (`lib`, `target`) to `ES2022` or later.
+  - Enable [`strictNullChecks`](https://www.typescriptlang.org/tsconfig).
+  - Fluid Framework does not support [configuration options deprecated in TypeScript 6.0](https://typescriptdocs.com/release-notes/TypeScript%206.0#breaking-changes-and-deprecations-in-typescript-6-0).
+  - Fluid Framework does not fully support `exactOptionalPropertyTypes`.
+    If you enable this option, do not use `in`, `Reflect.has`, `Object.hasOwn`, or `Object.prototype.hasOwnProperty` to narrow members of Fluid Framework types.
+    These methods can incorrectly exclude `undefined` from the possible values.
+- [webpack](https://webpack.js.org/) 5
+  - We do not require a specific bundler.
+    Other bundlers that handle ES Modules can work, but we actively test only webpack.
 
 ### Module Resolution
 
@@ -346,25 +387,25 @@ Do not use `Node10` module resolution.
 
 ### Module Formats
 
--   ES Modules:
-    Use ES Modules to consume Fluid Framework client packages, including in Node.js.
--   CommonJS:
-    Fluid Framework does not officially support CommonJS in version 3.0 or later.
+- ES Modules:
+  Use ES Modules to consume Fluid Framework client packages, including in Node.js.
+- CommonJS:
+  Fluid Framework does not officially support CommonJS in version 3.0 or later.
 
 ## Contribution Guidelines
 
 You can [contribute](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md) to Fluid Framework in these ways:
 
--   Answer questions in [GitHub Discussions](https://github.com/microsoft/FluidFramework/discussions).
--   [Submit bug reports](https://github.com/microsoft/FluidFramework/issues) and help verify fixes.
--   Review [source code changes](https://github.com/microsoft/FluidFramework/pulls).
--   [Contribute bug fixes](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md).
+- Answer questions in [GitHub Discussions](https://github.com/microsoft/FluidFramework/discussions).
+- [Submit bug reports](https://github.com/microsoft/FluidFramework/issues) and help verify fixes.
+- Review [source code changes](https://github.com/microsoft/FluidFramework/pulls).
+- [Contribute bug fixes](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md).
 
 For detailed instructions, read the [repo documentation](https://github.com/microsoft/FluidFramework/blob/main/docs/content/Home.md).
 
 This project follows the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
 For more information, read the [Code of Conduct frequently asked questions](https://opensource.microsoft.com/codeofconduct/faq/).
-For questions or comments, contact [opencode@microsoft.com](mailto:opencode@microsoft.com).
+For questions or comments, contact <opencode@microsoft.com>.
 
 This project may contain Microsoft trademarks or logos for Microsoft projects, products, or services.
 Use of these trademarks or logos must follow Microsoft’s [Trademark & Brand Guidelines](https://www.microsoft.com/trademarks).
@@ -385,5 +426,4 @@ Use of these trademarks or logos must follow Microsoft's [Trademark & Brand Guid
 Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
 
 <!-- prettier-ignore-end -->
-
-<!-- AUTO-GENERATED-CONTENT:END -->
+<!-- markdown-magic:end -->

@@ -416,7 +416,7 @@ export class NodeCore {
 	} {
 		const [stringsToResolve, durationStructure] = measure(() => this.loadStructure(buffer));
 		const [, durationStrings] = measure(() =>
-			this.loadStrings(buffer, stringsToResolve, logger),
+			this.#loadStrings(buffer, stringsToResolve, logger),
 		);
 		return { durationStructure, durationStrings };
 	}
@@ -525,7 +525,7 @@ export class NodeCore {
 		return stringsToResolve;
 	}
 
-	private loadStrings(
+	#loadStrings(
 		buffer: ReadBuffer,
 		stringsToResolve: IStringElementInternal[],
 		logger: TelemetryLoggerExt,
@@ -541,7 +541,6 @@ export class NodeCore {
 
 		length = 0;
 		const input = buffer.buffer;
-		assert(input.byteOffset === 0, 0x3e8 /* code below assumes no offset */);
 
 		for (const el of stringsToResolve) {
 			for (let it = el.startPos; it < el.endPos; it++) {

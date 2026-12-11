@@ -9,31 +9,39 @@ export {
 	type SharedTreeOptions,
 	type SharedTreeOptionsBeta,
 	SharedTreeKernel,
-	type ForestType,
 	type SharedTreeContentSnapshot,
 	type SharedTreeFormatOptions,
-	buildConfiguredForest,
 	defaultSharedTreeOptions,
 	type ForestOptions,
 	type ITreeInternal,
-	ForestTypeOptimized,
-	ForestTypeExpensiveDebug,
-	ForestTypeReference,
 	exportSimpleSchema,
 	type SharedTreeKernelView,
 	persistedToSimpleSchema,
 	getCodecTreeForSharedTreeFormat,
 } from "./sharedTree.js";
 
+export { type ForestType, buildConfiguredForest } from "./forestType.js";
+export { ForestTypeReference } from "./forestTypeReference.js";
+export { ForestTypeOptimized } from "./forestTypeOptimized.js";
+export { ForestTypeExpensiveDebug } from "./forestTypeExpensiveDebug.js";
+
 export {
 	createTreeCheckout,
+	CheckoutBase,
 	TreeCheckout,
+	type TreeCheckoutOptions,
 	type ITreeCheckout,
 	type CheckoutEvents,
 	type TreeTransactor,
 } from "./treeCheckout.js";
 
 export { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
+
+export {
+	BranchCheckout,
+	forkAsBranchCheckout,
+	type TreeBranchHandleAlpha,
+} from "./branchCheckout.js";
 
 export { initialize, initializerFromChunk } from "./schematizeTree.js";
 
@@ -54,6 +62,7 @@ export {
 	TreeAlpha,
 	type TreeIdentifierUtils,
 	type ObservationResults,
+	exportVerboseFiltered,
 } from "./treeAlpha.js";
 
 export {
@@ -70,8 +79,14 @@ export {
 } from "./independentView.js";
 
 export type { SharedTreeChange } from "./sharedTreeChangeTypes.js";
+export {
+	makeSerializedChangeCodec,
+	type SerializedChangeCodec,
+} from "./serializedChange.js";
 
 export {
 	getCodecTreeForChangeFormat,
 	type SharedTreeChangeFormatVersion,
 } from "./sharedTreeChangeCodecs.js";
+
+export { createViewableTreeAlpha } from "./viewableTree.js";

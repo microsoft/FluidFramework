@@ -5,7 +5,68 @@
 
 import { strict as assert } from "node:assert/strict";
 import { describe, it } from "mocha";
-import { normalizeTsBuildInfo } from "../fluidBuild/tasks/leaf/tscTask.js";
+import type { BuildPackage } from "../fluidBuild/buildGraph.js";
+import { normalizeTsBuildInfo, TscTask } from "../fluidBuild/tasks/leaf/tscTask.js";
+import { TaskFactory } from "../fluidBuild/tasks/taskFactory.js";
+
+describe("TscTask", () => {
+	it("rejects build mode during task creation, before cache checks or execution", () => {
+		const packageNode = {
+			pkg: {
+				name: "test-tsc",
+				nameColored: "test-tsc",
+				directory: process.cwd(),
+			},
+			context: { taskStats: { leafTotalCount: 0 } },
+		};
+		const node = packageNode as BuildPackage;
+		for (const command of ["tsc -b", "fluid-tsc module --build tsconfig.json"]) {
+			assert.throws(
+				() => new TscTask(node, command, node.context, "compile"),
+				/TypeScript build mode.*not supported.*--project/,
+			);
+		}
+		assert.doesNotThrow(
+			() =>
+				new TscTask(
+					node,
+					"tsc --project tsconfig.json --incremental",
+					node.context,
+					"compile",
+				),
+		);
+	});
+
+	it("rejects build mode through task-handler lookup despite command whitespace", () => {
+		const packageNode = {
+			pkg: {
+				name: "test-tsc",
+				nameColored: "test-tsc",
+				directory: process.cwd(),
+				packageJson: { scripts: {} },
+			},
+			context: { taskStats: { leafTotalCount: 0 } },
+		};
+		const node = packageNode as BuildPackage;
+		for (const command of [
+			"tsc\t--build",
+			" tsc --build",
+			"\t tsc \t-b ",
+			"fluid-tsc\tmodule\t--build",
+			" fluid-tsc commonjs -b",
+		]) {
+			assert.throws(
+				() => TaskFactory.Create(node, command, node.context, [], "compile"),
+				/TypeScript build mode.*not supported.*--project/,
+				JSON.stringify(command),
+			);
+		}
+		const command = " \ttsc\t--project tsconfig.json --incremental ";
+		const task = TaskFactory.Create(node, command, node.context, [], "compile");
+		assert.ok(task instanceof TscTask);
+		assert.equal(task.command, command);
+	});
+});
 
 describe("normalizeTsBuildInfo", () => {
 	it("parses TS5.x format with program wrapper", () => {
@@ -114,6 +175,70 @@ describe("normalizeTsBuildInfo", () => {
 
 		const result = normalizeTsBuildInfo(partial);
 		assert.equal(result, undefined);
+	});
+
+	it("returns undefined for non-object input", () => {
+		// The raw value comes from JSON.parse of a file on disk, so it can be any JSON value.
+		assert.equal(normalizeTsBuildInfo(undefined), undefined);
+		assert.equal(normalizeTsBuildInfo(null), undefined);
+		assert.equal(normalizeTsBuildInfo("not an object"), undefined);
+		assert.equal(normalizeTsBuildInfo(42), undefined);
+	});
+
+	it("returns undefined when the program wrapper is not an object", () => {
+		const invalid = {
+			program: "not an object",
+			version: "5.4.5",
+		};
+
+		assert.equal(normalizeTsBuildInfo(invalid), undefined);
+	});
+
+	it("returns undefined for malformed required fields", () => {
+		const malformedPrograms = [
+			{ fileNames: "not an array", fileInfos: ["abc123"], options: {} },
+			{ fileNames: ["./src/index.ts"], fileInfos: "not an array", options: {} },
+			{ fileNames: ["./src/index.ts"], fileInfos: [42], options: {} },
+			{ fileNames: ["./src/index.ts"], fileInfos: ["abc123"], options: "not an object" },
+		];
+
+		for (const program of malformedPrograms) {
+			assert.equal(normalizeTsBuildInfo({ ...program, version: "6.0.3" }), undefined);
+			assert.equal(normalizeTsBuildInfo({ program, version: "5.4.5" }), undefined);
+		}
+	});
+
+	it("returns undefined for malformed optional array fields", () => {
+		const optionalFields = [
+			"affectedFilesPendingEmit",
+			"emitDiagnosticsPerFile",
+			"semanticDiagnosticsPerFile",
+			"changeFileSet",
+		] as const;
+
+		for (const field of optionalFields) {
+			const malformed = {
+				fileNames: ["./src/index.ts"],
+				fileInfos: ["abc123"],
+				options: {},
+				[field]: "not an array",
+				version: "6.0.3",
+			};
+			assert.equal(normalizeTsBuildInfo(malformed), undefined);
+		}
+	});
+
+	it("returns undefined for missing or malformed versions", () => {
+		const program = {
+			fileNames: ["./src/index.ts"],
+			fileInfos: ["abc123"],
+			options: {},
+		};
+
+		assert.equal(normalizeTsBuildInfo({ program }), undefined);
+		assert.equal(normalizeTsBuildInfo({ program, version: 123 }), undefined);
+		assert.equal(normalizeTsBuildInfo(program), undefined);
+		assert.equal(normalizeTsBuildInfo({ ...program, version: 123 }), undefined);
 	});
 
 	it("handles TS6 format with semanticDiagnosticsPerFile errors", () => {

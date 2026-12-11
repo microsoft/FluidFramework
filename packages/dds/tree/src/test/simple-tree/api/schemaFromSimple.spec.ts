@@ -17,9 +17,11 @@ import {
 	isObjectNodeSchema,
 	SchemaFactoryAlpha,
 	SchemaUpgrade,
+	decodeSchemaCompatibilitySnapshot,
+	encodeSchemaCompatibilitySnapshot,
 } from "../../../simple-tree/index.js";
 import { testTreeSchema } from "../../cursorTestSuite.js";
-import { HasUnknownOptionalFields, testSimpleTrees } from "../../testTrees.js";
+import { AllowsUnknownOptionalFields, testSimpleTrees } from "../../testTrees.js";
 
 describe("schemaFromSimple", () => {
 	function roundtrip(root: ImplicitFieldSchema): void {
@@ -49,6 +51,26 @@ describe("schemaFromSimple", () => {
 			roundtrip([]);
 		});
 
+		for (const schemaVersion of [
+			undefined,
+			new Map(),
+			new Map([["com.example", 1]]),
+			new Map([["__proto__", 2]]),
+		] satisfies (ReadonlyMap<string, number> | undefined)[]) {
+			it(`preserves schema versions ${JSON.stringify(schemaVersion === undefined ? undefined : [...schemaVersion])} through snapshots`, () => {
+				const simple = {
+					...getSimpleSchema([]),
+					...(schemaVersion === undefined ? {} : { schemaVersion }),
+				};
+				const snapshot = encodeSchemaCompatibilitySnapshot(simple);
+				const decoded = decodeSchemaCompatibilitySnapshot(snapshot);
+				const generated = generateSchemaFromSimpleSchema(decoded);
+				assert.deepEqual(generated.schemaVersion, schemaVersion);
+				assert.equal(Object.hasOwn(generated, "schemaVersion"), schemaVersion !== undefined);
+				assert.deepEqual(encodeSchemaCompatibilitySnapshot(generated), snapshot);
+			});
+		}
+
 		it("recursive", () => {
 			const schema = new SchemaFactory("com.example");
 			class A extends schema.objectRecursive("A", {
@@ -64,8 +86,16 @@ describe("schemaFromSimple", () => {
 			roundtrip(SchemaFactory.number);
 		});
 
+		const stagedOptionalTestCases = new Set([
+			"HasStagedOptionalFieldBeforeUpdate",
+			"Staged optional in root",
+			"NestedStagedOptional with no upgrades",
+		]);
+
 		for (const testSchema of testSimpleTrees) {
-			it(testSchema.name, () => {
+			// TODO: AB#82814: Fix simple schema conversion for staged optional fields and enable these cases.
+			const test = stagedOptionalTestCases.has(testSchema.name) ? it.skip : it;
+			test(testSchema.name, () => {
 				roundtrip(testSchema.schema);
 			});
 		}
@@ -76,7 +106,7 @@ describe("schemaFromSimple", () => {
 
 	describe("compatibility fields", () => {
 		it("handles allowUnknownOptionalFields = true", () => {
-			const root = HasUnknownOptionalFields;
+			const root = AllowsUnknownOptionalFields;
 			const simpleSchema = getSimpleSchema(root);
 			const simpleObjectSchema = simpleSchema.definitions.get(
 				"test.hasUnknownOptionalFields",

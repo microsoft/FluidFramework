@@ -139,7 +139,7 @@ function createRecordNodeProxy(
 		},
 		has: (target, key): boolean => {
 			if (typeof key === "symbol") {
-				return false;
+				return Object.prototype.hasOwnProperty.call(target, key);
 			}
 
 			const innerNode = getInnerNode(proxy);
@@ -149,11 +149,15 @@ function createRecordNodeProxy(
 		},
 		ownKeys: (target) => {
 			const innerNode = getInnerNode(proxy);
-			return [...innerNode.keys()];
+			// The target's symbol-keyed own properties are reported, as a proxy must report those which are not configurable.
+			// For example, tools that transpile JavaScript private fields (`#field`) to symbol-keyed properties for runtimes
+			// older than ES2022, such as Babel with its `privateFieldsAsSymbols` assumption, give every node a
+			// non-configurable symbol-keyed property for `TreeNode`'s `#brand`.
+			return [...innerNode.keys(), ...Object.getOwnPropertySymbols(target)];
 		},
 		getOwnPropertyDescriptor: (target, key) => {
 			if (typeof key === "symbol") {
-				return undefined;
+				return Reflect.getOwnPropertyDescriptor(target, key);
 			}
 
 			const innerNode = getInnerNode(proxy);
@@ -269,7 +273,11 @@ export function recordSchema<
 		/**
 		 * Record-like index signature for the node.
 		 */
-		[key: string]: TreeNodeFromImplicitAllowedTypes<TAllowedTypes>;
+		// TODO: Once TypeScript supports separate getter/setter index signatures, define them here
+		// and update TreeRecordNode and TreeRecordNodeUnsafe accordingly.
+		// https://github.com/microsoft/TypeScript/issues/43826
+		// Until then, Object.entries/Object.values also include undefined in their value types.
+		[key: string]: TreeNodeFromImplicitAllowedTypes<TAllowedTypes> | undefined;
 
 		public static override prepareInstance<T2>(
 			this: typeof TreeNodeValid<T2>,
@@ -411,8 +419,17 @@ export function recordSchema<
 function* recordIterator<TAllowedTypes extends ImplicitAllowedTypes>(
 	record: TreeRecordNode<TAllowedTypes>,
 ): FluidIterableIterator<[string, TreeNodeFromImplicitAllowedTypes<TAllowedTypes>]> {
-	for (const [key, value] of Object.entries(record)) {
-		yield [key, value];
+	// Entries are read from the inner node rather than through the record's index signature.
+	// Reads through the index signature are typed as possibly undefined (since an arbitrary key may have no entry),
+	// but every key reported by the inner node has associated content, so the values yielded here are always defined.
+	const innerNode = getInnerNode(record);
+	for (const key of innerNode.keys()) {
+		const field = innerNode.tryGetField(brand(key));
+		assert(field !== undefined, 0xd51 /* Expected a field for each key of the inner node. */);
+		yield [
+			key,
+			tryGetTreeNodeForField(field) as TreeNodeFromImplicitAllowedTypes<TAllowedTypes>,
+		];
 	}
 }
 

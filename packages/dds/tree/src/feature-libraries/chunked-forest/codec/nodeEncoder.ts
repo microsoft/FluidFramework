@@ -25,9 +25,11 @@ import {
 } from "./compressedEncode.js";
 import {
 	SpecialField,
+	supportsSpecializedNodeShapes,
 	type EncodedChunkShape,
 	type EncodedFieldShape,
 	type EncodedValueShape,
+	type EncodedChunkShapeVTextExperimental,
 } from "./format/index.js";
 
 /**
@@ -41,7 +43,7 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 	 * Set of keys for fields that are encoded using {@link NodeShapeBasedEncoder.specializedFieldEncoders}.
 	 * TODO: Ensure uniform chunks, encoding and identifier generation sort fields the same.
 	 */
-	private readonly specializedFieldKeys: Set<FieldKey>;
+	readonly #specializedFieldKeys: Set<FieldKey>;
 
 	public constructor(
 		public readonly type: undefined | TreeNodeSchemaIdentifier,
@@ -65,10 +67,10 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 		public readonly otherFieldsEncoder: undefined | FieldEncoder,
 	) {
 		super();
-		this.specializedFieldKeys = new Set(this.specializedFieldEncoders.map((f) => f.key));
+		this.#specializedFieldKeys = new Set(this.specializedFieldEncoders.map((f) => f.key));
 	}
 
-	private getValueToEncode(cursor: ITreeCursorSynchronous, context: EncoderContext): Value {
+	#getValueToEncode(cursor: ITreeCursorSynchronous, context: EncoderContext): Value {
 		if (this.value === SpecialField.Identifier) {
 			assert(typeof cursor.value === "string", 0x9aa /* identifier must be type string */);
 			return context.encodePossiblyCompressedId(cursor.value);
@@ -86,7 +88,7 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 		} else {
 			assert(cursor.type === this.type, 0x741 /* type must match shape */);
 		}
-		encodeValue(this.getValueToEncode(cursor, context), this.value, outputBuffer);
+		encodeValue(this.#getValueToEncode(cursor, context), this.value, outputBuffer);
 		for (const fieldEncoder of this.specializedFieldEncoders) {
 			cursor.enterField(brand(fieldEncoder.key));
 			fieldEncoder.encoder.encodeField(cursor, context, outputBuffer);
@@ -97,7 +99,7 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 
 		forEachField(cursor, () => {
 			const key = cursor.getFieldKey();
-			if (!this.specializedFieldKeys.has(key)) {
+			if (!this.#specializedFieldKeys.has(key)) {
 				assert(
 					this.otherFieldsEncoder !== undefined,
 					0x742 /* had extra local fields when shape does not support them */,
@@ -145,6 +147,104 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 	}
 
 	public get shape(): Shape<EncodedChunkShape> {
+		return this;
+	}
+}
+
+/**
+ * Encodes a node with the {@link EncodedSpecializedNodeShape} (`f`) shape.
+ *
+ * @remarks
+ * Wraps a {@link NodeShapeBasedEncoder} and overlays a set of field overrides: the differences
+ * from {@link SpecializedNodeShapeEncoder.base}, in either shapes or values. The encoded shape
+ * refers to the base shape and lists only the overrides, instead of repeating the full node shape.
+ */
+export class SpecializedNodeShapeEncoder
+	extends Shape<EncodedChunkShape>
+	implements NodeEncoder
+{
+	/**
+	 * Encodes the node data.
+	 * @remarks
+	 * This is the base encoder with the field overrides merged into its fields. A node that uses
+	 * this shape has the same data as a node that uses this merged encoder, so this class
+	 * delegates {@link SpecializedNodeShapeEncoder.encodeNode} to it.
+	 */
+	readonly #inner: NodeShapeBasedEncoder;
+
+	/**
+	 * @param base - The shape that this shape specializes. The encoded shape refers to it by index.
+	 * @param fieldOverrides - The fields that differ from `base`. An override with the key of a
+	 * field of `base` replaces that field. Other overrides add fields. Each key must be unique.
+	 */
+	public constructor(
+		private readonly base: NodeShapeBasedEncoder,
+		private readonly fieldOverrides: readonly KeyedFieldEncoder[],
+	) {
+		super();
+		const overrideMap = new Map(fieldOverrides.map((override) => [override.key, override]));
+		// Duplicate field keys would produce a wire format the decoder rejects.
+		assert(
+			overrideMap.size === fieldOverrides.length,
+			0xd7c /* duplicate field key in SpecializedNodeShapeEncoder fieldOverrides */,
+		);
+		const baseKeys = new Set(base.specializedFieldEncoders.map((field) => field.key));
+		const mergedFields: KeyedFieldEncoder[] = base.specializedFieldEncoders.map(
+			(baseField) => overrideMap.get(baseField.key) ?? baseField,
+		);
+		for (const override of fieldOverrides) {
+			if (!baseKeys.has(override.key)) {
+				mergedFields.push(override);
+			}
+		}
+		this.#inner = new NodeShapeBasedEncoder(
+			base.type,
+			base.value,
+			mergedFields,
+			base.otherFieldsEncoder,
+		);
+	}
+
+	public encodeNode(
+		cursor: ITreeCursorSynchronous,
+		context: EncoderContext,
+		outputBuffer: BufferFormat<EncodedChunkShape>,
+	): void {
+		// Older formats cannot represent the `f` shape that this encoder writes.
+		assert(
+			supportsSpecializedNodeShapes(context.version),
+			0xd7d /* SpecializedNodeShapeEncoder requires a format that supports specialized shapes */,
+		);
+		this.#inner.encodeNode(cursor, context, outputBuffer);
+	}
+
+	public encodeShape(
+		identifiers: DeduplicationTable<string>,
+		shapes: DeduplicationTable<Shape<EncodedChunkShape>>,
+	): EncodedChunkShapeVTextExperimental {
+		const baseIndex =
+			shapes.valueToIndex.get(this.base) ??
+			fail(0xd7e /* SpecializedNodeShapeEncoder: base shape missing from shapes table */);
+		return {
+			f: {
+				base: baseIndex,
+				fields: encodeFieldShapes(this.fieldOverrides, identifiers, shapes),
+			},
+		};
+	}
+
+	public countReferencedShapesAndIdentifiers(
+		identifiers: Counter<string>,
+		shapeDiscovered: (shape: Shape<EncodedChunkShape>) => void,
+	): void {
+		shapeDiscovered(this.base);
+		for (const override of this.fieldOverrides) {
+			identifiers.add(override.key);
+			shapeDiscovered(override.encoder.shape);
+		}
+	}
+
+	public get shape(): this {
 		return this;
 	}
 }

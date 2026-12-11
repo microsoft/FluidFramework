@@ -122,7 +122,7 @@ stages:
           fetchDepth: 1
           fetchTags: false
 
-        # Checkout ff_pipeline_host (provides telemetry-generator and trips-setup/cleanup)
+        # Checkout ff_pipeline_host (provides telemetry-generator and tenant-setup/cleanup)
         - checkout: ff_pipeline_host
           path: $(FFPipelineHostDirectory)
           fetchDepth: 1
@@ -152,7 +152,6 @@ stages:
             buildDirectory: $(FluidFrameworkDirectory)
             installDependenciesDescription: Install FluidFramework dependencies
             installPnpm: true
-            primaryRegistry: $(ado-feeds-ff-download-only)
             # The compat-workspaces lockfile is committed to the FluidFramework repo and changes
             # whenever legacy package versions are added or removed. Including it in the pnpm store
             # cache key ensures a cache miss whenever the set of compat packages changes.
@@ -160,7 +159,10 @@ stages:
             # internal tooling dependencies change.
             additionalLockFilePaths: '$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml | $(FFPipelineHostDirectory)/pnpm-lock.yaml'
 
-        # Install ff_pipeline_host dependencies (provides telemetry-generator and trips-setup/cleanup)
+        # Internal tooling needs packages that are not published to npmjs.
+        - template: /tools/pipelines/templates/include-setup-npmrc-for-download.yml@self
+
+        # Install ff_pipeline_host dependencies (provides telemetry-generator and tenant-setup/cleanup)
         - template: /tools/pipelines/templates/include-install.yml@self
           parameters:
             buildDirectory: $(FFPipelineHostDirectory)
@@ -170,7 +172,6 @@ stages:
             # steps can remain version agnostic and then this install can be restored to take
             # place before FluidFramework install.
             installPnpm: false
-            primaryRegistry: $(ado-feeds-ff-download-only)
 
         # Build the workspace so compiled test code is available for benchmarks
         - task: Bash@3
@@ -205,7 +206,7 @@ stages:
               script: |
                 set -eu -o pipefail
                 # Increase the maximum time to wait for a tenant to 1 hour to accommodate multiple test runs at the same time.
-                pnpm exec trips-setup --waitTime=3600 --accessToken=$SYSTEM_ACCESSTOKEN --useFic
+                pnpm exec tenant-setup --waitTime=3600 --accessToken=$SYSTEM_ACCESSTOKEN --odspEndpoint=prod
                 echo "##vso[task.setvariable variable=tenantSetupSuccess;]true"
 
         # Run benchmark tests
@@ -289,7 +290,7 @@ stages:
               workingDirectory: $(Pipeline.Workspace)/$(FFPipelineHostDirectory)
               script: |
                 set -eu -o pipefail
-                pnpm exec trips-cleanup --useFic
+                pnpm exec tenant-cleanup --odspEndpoint=prod
             condition: eq(variables['tenantSetupSuccess'], 'true')
 
         - template: /tools/pipelines/templates/include-upload-npm-logs.yml@self

@@ -4,7 +4,7 @@
  */
 
 import { assert, fail } from "@fluidframework/core-utils/internal";
-import type { ObjectOptions } from "@sinclair/typebox";
+import type { TObjectOptions } from "typebox";
 
 import { type _InlineTrick, objectToMap } from "../util/index.js";
 
@@ -19,7 +19,7 @@ import { type _InlineTrick, objectToMap } from "../util/index.js";
  *
  * See {@link DiscriminatedUnionDispatcher} for more information on this pattern.
  */
-export const unionOptions: ObjectOptions = {
+export const unionOptions: TObjectOptions = {
 	additionalProperties: false,
 	minProperties: 1,
 	maxProperties: 1,
@@ -105,13 +105,10 @@ export class DiscriminatedUnionDispatcher<
 	TArgs extends any[],
 	TResult,
 > {
-	private readonly library: ReadonlyMap<
-		keyof TUnion,
-		(value: unknown, ...args: TArgs) => TResult
-	>;
+	readonly #library: ReadonlyMap<keyof TUnion, (value: unknown, ...args: TArgs) => TResult>;
 
 	public constructor(library: DiscriminatedUnionLibrary<TUnion, TArgs, TResult>) {
-		this.library = objectToMap(
+		this.#library = objectToMap(
 			library as Record<keyof TUnion, (value: unknown, ...args: TArgs) => TResult>,
 		);
 	}
@@ -125,7 +122,7 @@ export class DiscriminatedUnionDispatcher<
 		const key: keyof TUnion = keys[0] as keyof TUnion;
 		const value = union[key];
 		const factory =
-			this.library.get(key) ?? fail(0xac2 /* missing function for union member */);
+			this.#library.get(key) ?? fail(0xac2 /* missing function for union member */);
 		const result = factory(value, ...args);
 		return result;
 	}

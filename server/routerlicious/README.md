@@ -65,7 +65,7 @@ We also support volume mounting your local drive into the container which provid
 To start the service with your local drive mounted run the following commands:
 
 ```sh
-npm install -g pnpm
+npm install -g pnpm@11.27.0
 pnpm install
 npm run build
 npm start
@@ -226,11 +226,15 @@ Git is used to store document snapshots and provide revision history. The git st
 stream of delta messages. And git semantics as applied to document collaboration provide interesting areas for further
 exploration (i.e. branching, forking, merging documents).
 
-To view the git stored snapshots simply run
+Snapshots live on the `git` volume shared by GitRest's container, mounted at `/home/node/documents`, as bare git
+repositories. The GitRest image does not have a `git` CLI installed (it uses `isomorphic-git` internally), so
+inspect them from the host instead: copy the bare repository out of the container, then clone it locally to get a
+working tree.
 
 ```
-git clone ssh://git@localhost:3022/home/git/fluid/fluid
-cd fluid/fluid
+docker compose cp gitrest:/home/node/documents/fluid/fluid ./fluid.git
+git clone ./fluid.git fluid
+cd fluid
 git checkout <document id>
 ```
 
@@ -274,8 +278,7 @@ await prague.api.load(id, { encrypted: false, token });
 
 Passing an invalid token will fail the load call.
 
-<!-- AUTO-GENERATED-CONTENT:START (README_FOOTER) -->
-
+<!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->
 
@@ -283,16 +286,16 @@ Passing an invalid token will fail the load call.
 
 You can [contribute](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md) to Fluid Framework in these ways:
 
--   Answer questions in [GitHub Discussions](https://github.com/microsoft/FluidFramework/discussions).
--   [Submit bug reports](https://github.com/microsoft/FluidFramework/issues) and help verify fixes.
--   Review [source code changes](https://github.com/microsoft/FluidFramework/pulls).
--   [Contribute bug fixes](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md).
+- Answer questions in [GitHub Discussions](https://github.com/microsoft/FluidFramework/discussions).
+- [Submit bug reports](https://github.com/microsoft/FluidFramework/issues) and help verify fixes.
+- Review [source code changes](https://github.com/microsoft/FluidFramework/pulls).
+- [Contribute bug fixes](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md).
 
 For detailed instructions, read the [repo documentation](https://github.com/microsoft/FluidFramework/blob/main/docs/content/Home.md).
 
 This project follows the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
 For more information, read the [Code of Conduct frequently asked questions](https://opensource.microsoft.com/codeofconduct/faq/).
-For questions or comments, contact [opencode@microsoft.com](mailto:opencode@microsoft.com).
+For questions or comments, contact <opencode@microsoft.com>.
 
 This project may contain Microsoft trademarks or logos for Microsoft projects, products, or services.
 Use of these trademarks or logos must follow Microsoft’s [Trademark & Brand Guidelines](https://www.microsoft.com/trademarks).
@@ -313,5 +316,4 @@ Use of these trademarks or logos must follow Microsoft's [Trademark & Brand Guid
 Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
 
 <!-- prettier-ignore-end -->
-
-<!-- AUTO-GENERATED-CONTENT:END -->
+<!-- markdown-magic:end -->

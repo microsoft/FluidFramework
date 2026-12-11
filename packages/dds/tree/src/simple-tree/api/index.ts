@@ -8,50 +8,101 @@ export type {
 	ITreeConfigurationOptions,
 	ITreeViewConfigurationAlpha,
 } from "./configuration.js";
+export type { SchemaVersionMap, SchemaVersions } from "../../core/index.js";
 export {
 	TreeViewConfiguration,
 	TreeViewConfigurationAlpha,
 } from "./configuration.js";
+export {
+	computeSchemaHash,
+	identifySchemaWithHash,
+	type IdentifySchemaWithHashOptions,
+} from "./schemaHash.js";
+export {
+	identifySchema,
+	type IdentifySchemaOptions,
+	type SchemaIdentity,
+	SchemaIdentityInternal,
+} from "./schemaIdentity.js";
 export type {
 	CommitRevision,
 	ITree,
 	TreeView,
 	ViewableTree,
+	ViewableTreeAlpha,
 	TreeViewEvents,
 	SchemaCompatibilityStatus,
 	SchemaCompatibilityStatusBeta,
+	CompatibilityResult,
+	SchemaViewIncompatibility,
+	SchemaViewToleratedDiscrepancy,
+	SchemaUpgradeIncompatibility,
 	SchemaDiscrepancy,
-	TreeViewAlpha,
+	SchemaDiscrepancyFieldLocation,
+	SchemaIncompatibilityReason,
+	SchemaAllowedTypesDiscrepancy,
+	SchemaFieldKindDiscrepancy,
+	SchemaValueSchemaDiscrepancy,
+	SchemaNodeKindDiscrepancy,
+	SchemaUpgradeAllowedTypesIncompatibility,
+	SchemaUpgradeFieldKindIncompatibility,
+	SchemaUpgradeValueSchemaIncompatibility,
+	SchemaUpgradeNodeKindIncompatibility,
+	SchemaUpgradeMissingNodeSchemaIncompatibility,
+	SchemaUpgradeUnsatisfiedNodeSchemaIncompatibility,
+	SchemaUpgradeVersionIncompatibility,
+	SchemaUpgradeViewIncompatibility,
+	TreeViewSchemaVersions,
 	TreeViewBeta,
 	UntypedTreeView,
-	TreeBranch,
-	TreeBranchAlpha,
 	UntypedTreeViewAlpha,
 	TreeBranchEvents,
+	TreeBranchEventsBeta,
 	TreeBranchCommitMetadata,
 	TreeBranchHistory,
 	TreeContextBeta,
 	TreeContextAlpha,
 	ITreeAlpha,
 } from "./tree.js";
-export { asTreeViewAlpha } from "./tree.js";
+export {
+	asTreeViewAlpha,
+	TreeViewAlpha,
+	type ViewExistingFailure,
+	type ViewExistingResult,
+	type ViewExistingSuccess,
+	type ViewTreeIncompatibilities,
+} from "./treeViewAlpha.js";
+export type {
+	TreeLocation,
+	TextLocationNode,
+	CapturedTreeLocation,
+	TreeGapCaptureOptions,
+	ResolvedTreeLocation,
+	TreeLocationResolution,
+	TreeLocationResolver,
+} from "./locations.js";
+export { isTextLocationNode, textLocationArray } from "./locations.js";
 export { type SchemaStatics, schemaStatics } from "./schemaStatics.js";
 export {
 	SchemaFactory,
+	SchemaFactoryAlpha,
+	SchemaFactoryBeta,
 	scoped,
 	type ScopedSchemaName,
 	type ObjectSchemaOptionsAlpha,
+	type ObjectSchemaOptionsBeta,
 	type ObjectSchemaOptions,
 	type NodeSchemaOptions,
 	type NodeSchemaOptionsAlpha,
 	type SchemaFactory_base,
 } from "./schemaFactory.js";
-export { SchemaFactoryBeta, type SchemaStaticsBeta } from "./schemaFactoryBeta.js";
+export type { SchemaStaticsBeta } from "./schemaFactoryBeta.js";
+export type { SchemaStaticsAlpha, NodeProvider } from "./schemaFactoryAlpha.js";
 export {
-	SchemaFactoryAlpha,
-	type SchemaStaticsAlpha,
-	type NodeProvider,
-} from "./schemaFactoryAlpha.js";
+	type SchemaFactoryOptions,
+	type SchemaFactoryBetaOptions,
+	type SchemaFactoryAlphaOptions,
+} from "./schemaFactoryOptions.js";
 export {
 	eraseSchemaDetails,
 	eraseSchemaDetailsSubclassable,
@@ -110,7 +161,7 @@ export { getJsonSchema } from "./getJsonSchema.js";
 export { getSimpleSchema } from "./getSimpleSchema.js";
 export {
 	checkSchemaCompatibility,
-	getSchemaIncompatibilityDetails,
+	isSchemaUpgradeAllowed,
 } from "./schemaCompatibilityTester.js";
 export { type StagedUpgradeStatus } from "./schemaCompatibilityTester.js";
 export type {
@@ -150,6 +201,8 @@ export {
 	type HandleConverter,
 	KeyEncodingOptions,
 	type TreeParsingOptions,
+	type TreeImportOptions,
+	type TreeFieldFilter,
 } from "./customTree.js";
 
 export {
@@ -172,7 +225,11 @@ export type {
 	NodeChangedDataTreeDelta,
 	TreeChangeEventsBeta,
 } from "./treeChangeEventsBeta.js";
-export { createTreeIndex, type TreeIndexKey } from "./simpleTreeIndex.js";
+export {
+	createTreeIndex,
+	type TreeIndexKeyFieldSelector,
+	type TreeIndexKey,
+} from "./simpleTreeIndex.js";
 export {
 	createIdentifierIndex,
 	type IdentifierIndex,
@@ -193,6 +250,7 @@ export {
 	type TransactionCallbackStatusBeta,
 	type TransactionConstraint,
 	type TransactionConstraintAlpha,
+	type TransactionConstraintBeta,
 	type TransactionPostProcessor,
 	type TransactionResultFailed,
 	type TransactionResultSuccess,

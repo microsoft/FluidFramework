@@ -21,6 +21,8 @@ import {
 	FluidClientVersion,
 	FormatValidatorNoOp,
 	type CodecWriteOptions,
+	type DecodeErrorHandler,
+	type FormatValidator,
 } from "../codec/index.js";
 import {
 	type Anchor,
@@ -42,7 +44,9 @@ import {
 	TreeStoredSchemaRepository,
 	type TreeStoredSchemaSubscription,
 	combineVisitors,
+	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
+	destroyDetachedRange,
 	rebaseChange,
 	rootFieldKey,
 	tagChange,
@@ -59,6 +63,7 @@ import {
 	type TreeNodeSchemaIdentifier,
 	type TreeNodeStoredSchema,
 	LeafNodeStoredSchema,
+	schemaDataIsEmpty,
 	diffHistories,
 	type ChangeMetadata,
 	type LabelTree,
@@ -129,6 +134,7 @@ import {
 
 import { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
 import { DefaultTreeBranchHistory } from "./history.js";
+import { DefaultTreeLocationResolver, type LocationRevisionSource } from "./locations.js";
 import { SharedTreeChangeEnricher } from "./sharedTreeChangeEnricher.js";
 import type { SharedTreeChangeProcessingContext } from "./sharedTreeChangeFamily.js";
 import {
@@ -140,7 +146,7 @@ import {
 import type { SharedTreeChange } from "./sharedTreeChangeTypes.js";
 import type { ISharedTreeEditor, SharedTreeEditBuilder } from "./sharedTreeEditBuilder.js";
 import { extractTransactionChangeProcessor } from "./transactionPostProcessor.js";
-import { SerializedChange } from "./serializedChange.js";
+import { makeSerializedChangeCodec, type SerializedChangeCodec } from "./serializedChange.js";
 
 /**
  * Returns a defensive copy of the given metadata, validating that it can be persisted.
@@ -282,10 +288,11 @@ export type TreeTransactor = Transactor<
  * @remarks This interface should not have any implementations other than those provided by the SharedTree package libraries.
  * @privateRemarks
  * API for interacting with a {@link SharedTreeBranch}.
+ * Does not require branch retargeting: {@link TreeCheckout} supports rewind, while retained checkouts do not.
  * Implementations of this interface must implement the {@link branchKey} property.
  */
 export interface ITreeCheckout
-	extends UntypedTreeViewAlpha,
+	extends Omit<UntypedTreeViewAlpha, "rewindTo" | "fork">,
 		AnchorLocator,
 		ViewableTree,
 		WithBreakable {
@@ -383,8 +390,18 @@ export function createTreeCheckout(
 		forest?: IEditableForest;
 		fieldBatchCodec?: FieldBatchCodec;
 		removedRoots?: DetachedFieldIndex;
+		/**
+		 * {@inheritDoc TreeCheckoutOptions.allowGroupedDetaches}
+		 */
+		allowGroupedDetaches?: boolean;
 		chunkCompressionStrategy?: TreeCompressionStrategy;
 		codecOptions?: Partial<CodecWriteOptions>;
+		/**
+		 * Supplies the finalized-history boundary returned by {@link TreeCheckout.getFinalizedCommit}.
+		 * Defaults to the current root of the checkout's commit graph.
+		 * Providing a newer finalized ancestor can enable optimizations that depend on finalized history.
+		 */
+		getFinalizedCommit?: () => GraphCommit<SharedTreeChange>;
 	},
 ): TreeCheckout {
 	const schema = args?.schema ?? new TreeStoredSchemaRepository();
@@ -417,25 +434,30 @@ export function createTreeCheckout(
 			},
 			changeFamily,
 			() => idCompressor.generateCompressedId(),
+			{ trimmedCommitCount: 0 },
 		);
 
-	return new TreeCheckout(
+	return new TreeCheckout({
 		branch,
-		true,
+		isSharedBranch: true,
 		changeFamily,
-		schema,
+		storedSchema: schema,
 		forest,
 		mintRevisionTag,
 		revisionTagCodec,
 		idCompressor,
-		args?.removedRoots,
-	);
+		jsonValidator: codecOptions.jsonValidator,
+		removedRoots: args?.removedRoots,
+		allowGroupedDetaches: args?.allowGroupedDetaches,
+		disposeForksAfterTransaction: true,
+		getFinalizedCommit: args?.getFinalizedCommit,
+	});
 }
 
 /**
  * Metrics derived from a revert operation.
  *
- * @see {@link TreeCheckout.revertRevertible}.
+ * @see `CheckoutBase.#revertRevertible`.
  */
 export interface RevertMetrics {
 	/**
@@ -447,10 +469,10 @@ export interface RevertMetrics {
 }
 
 /**
- * Get the {@link TreeCheckout} associated with a given {@link UntypedTreeView}.
+ * Get the {@link CheckoutBase} associated with a given {@link UntypedTreeView}.
  */
-function getCheckout(context: UntypedTreeView): TreeCheckout {
-	if (context instanceof TreeCheckout) {
+function getCheckout(context: UntypedTreeView): CheckoutBase {
+	if (context instanceof CheckoutBase) {
 		return context;
 	}
 	if (context instanceof SchematizingSimpleTreeView) {
@@ -466,7 +488,7 @@ function getCheckout(context: UntypedTreeView): TreeCheckout {
  * @param constraintsOnRevert - If true, use {@link ISharedTreeEditor.addNodeExistsConstraintOnRevert}.
  * @param constraints - The constraints to add to the transaction.
  *
- * @see {@link RunTransactionParamsAlpha.preconditions}.
+ * @see {@link RunTransactionParamsBeta.preconditions}.
  */
 export function addConstraintsToTransaction(
 	checkout: ITreeCheckout,
@@ -531,9 +553,99 @@ export function assertValidConstraint(
 }
 
 /**
- * An implementation of {@link ITreeCheckout}.
+ * Components and policies used to construct a {@link CheckoutBase}.
+ * Also supplied to factories passed to {@link CheckoutBase.forkWith}.
  */
-export class TreeCheckout implements ITreeCheckout {
+export interface TreeCheckoutOptions {
+	/**
+	 * The branch whose changes are applied to the checkout's stored schema and forest.
+	 */
+	readonly branch: SharedTreeBranch<
+		SharedTreeEditBuilder,
+		SharedTreeChange,
+		SharedTreeChangeProcessingContext
+	>;
+
+	/**
+	 * Whether the branch is persisted in the document and shared with other clients.
+	 */
+	readonly isSharedBranch: boolean;
+
+	/**
+	 * The change family used to compose, invert, and rebase edits to the checkout.
+	 */
+	readonly changeFamily: ChangeFamily<
+		SharedTreeEditBuilder,
+		SharedTreeChange,
+		SharedTreeChangeProcessingContext
+	>;
+
+	/**
+	 * The stored schema for the checkout's current contents.
+	 */
+	readonly storedSchema: TreeStoredSchemaRepository;
+
+	/**
+	 * The editable forest containing the checkout's current contents.
+	 * Its breaker is also used by the checkout.
+	 */
+	readonly forest: IEditableForest;
+
+	/**
+	 * Generates revision tags for new commits.
+	 */
+	readonly mintRevisionTag: () => RevisionTag;
+
+	/**
+	 * Encodes and decodes revision tags.
+	 */
+	readonly revisionTagCodec: RevisionTagCodec;
+
+	/**
+	 * The ID compressor used for node identifiers and serialized changes.
+	 */
+	readonly idCompressor: IIdCompressor;
+
+	/**
+	 * The JSON validator used by the serialized change codec.
+	 */
+	readonly jsonValidator: FormatValidator;
+
+	/**
+	 * The index of removed subtrees retained for repair and undo.
+	 * Defaults to a new index with the prefix `"repair"`.
+	 */
+	readonly removedRoots?: DetachedFieldIndex;
+
+	/**
+	 * Policy for creating detached fields with multiple nodes.
+	 * Currently reserved: delta traversal still creates singleton detached fields.
+	 * @defaultValue false
+	 */
+	readonly allowGroupedDetaches?: boolean;
+
+	/**
+	 * Whether to dispose forks created during a transaction when that transaction ends.
+	 * Defaults to true.
+	 */
+	readonly disposeForksAfterTransaction?: boolean;
+
+	/**
+	 * Supplies the finalized-history boundary returned by {@link TreeCheckout.getFinalizedCommit}.
+	 * Defaults to the current root of the checkout's commit graph.
+	 */
+	readonly getFinalizedCommit?: () => GraphCommit<SharedTreeChange>;
+}
+
+/**
+ * Shared implementation of the internal tree checkouts, {@link TreeCheckout} and `BranchCheckout`.
+ *
+ * @remarks
+ * Provides common editing, schema, history, and view-creation behavior.
+ * Concrete subclasses determine whether the underlying branch can be replaced
+ * and whether disposing a view also disposes its checkout.
+ */
+export abstract class CheckoutBase implements ITreeCheckout {
 	public disposed = false;
 
 	/**
@@ -542,7 +654,7 @@ export class TreeCheckout implements ITreeCheckout {
 	 * This logger is provided by the {@link Breakable} passed to the constructor, and may be `undefined` if no logger was provided.
 	 * See the explanation on {@link Breakable.logger} for why this pattern makes sense.
 	 */
-	private get logger(): TelemetryLoggerExt | undefined {
+	get #logger(): TelemetryLoggerExt | undefined {
 		return this.breaker.logger;
 	}
 
@@ -561,7 +673,7 @@ export class TreeCheckout implements ITreeCheckout {
 		return this.forest.breaker;
 	}
 
-	private editLock: EditLock;
+	#editLock: EditLock;
 
 	/**
 	 * Root of the mutable label tree tracking transaction nesting.
@@ -569,39 +681,37 @@ export class TreeCheckout implements ITreeCheckout {
 	 * @remarks
 	 * The label tree is always isomorphic to the actual transaction tree — every transaction
 	 * (whether labeled or not) gets its own node. To find the "current" (deepest open) node,
-	 * walk down the right side of the tree, stopping at {@link TreeCheckout.mostRecentlyClosedLabelNode}.
+	 * walk down the right side of the tree, stopping at `CheckoutBase.#mostRecentlyClosedLabelNode`.
 	 *
-	 * Cleared by {@link TreeCheckout.runWithTransactionLabel} after the commit event is emitted.
+	 * Cleared by {@link CheckoutBase.runWithTransactionLabel} after the commit event is emitted.
 	 */
-	private labelTreeNode: LabelTree | undefined;
+	#labelTreeNode: LabelTree | undefined;
 
 	/**
 	 * Points to the most recently closed (committed) label node.
-	 * Used by {@link TreeCheckout.currentLabelNode} to stop descending past committed nodes.
+	 * Used by `CheckoutBase.#currentLabelNode` to stop descending past committed nodes.
 	 */
-	private mostRecentlyClosedLabelNode: LabelTree | undefined;
+	#mostRecentlyClosedLabelNode: LabelTree | undefined;
 
-	private readonly views = new Set<TreeView<ImplicitFieldSchema>>();
+	readonly #views = new Set<TreeView<ImplicitFieldSchema>>();
+	readonly #serializedChangeCodec: SerializedChangeCodec;
 
 	/**
 	 * Event emitters for local commits.
 	 */
-	private readonly localCommitEventEmitters = new Map<
-		RevisionTag,
-		IEmitter<LocalCommitEvents>
-	>();
+	readonly #localCommitEventEmitters = new Map<RevisionTag, IEmitter<LocalCommitEvents>>();
 
 	/**
 	 * Revertibles maintained for automatic disposal
 	 */
-	private readonly revertibles = new Map<RevisionTag, RevertibleAlpha>();
+	readonly #revertibles = new Map<RevisionTag, RevertibleAlpha>();
 
 	/**
 	 * Each branch's head commit corresponds to a revertible commit.
 	 * Maintaining a whole branch ensures the commit graph is not pruned in a way that would prevent the commit from
 	 * being reverted.
 	 */
-	private readonly revertibleCommitBranches = new Map<
+	readonly #revertibleCommitBranches = new Map<
 		RevisionTag,
 		SharedTreeBranch<
 			SharedTreeEditBuilder,
@@ -611,7 +721,7 @@ export class TreeCheckout implements ITreeCheckout {
 	>();
 
 	/**
-	 * The name of the telemetry event logged for calls to {@link TreeCheckout.revertRevertible}.
+	 * The name of the telemetry event logged for calls to `CheckoutBase.#revertRevertible`.
 	 * @privateRemarks Exposed for testing purposes.
 	 */
 	public static readonly revertTelemetryEventName = "RevertRevertible";
@@ -623,37 +733,199 @@ export class TreeCheckout implements ITreeCheckout {
 
 	readonly #events = createEmitter<CheckoutEvents>();
 	public events: Listenable<CheckoutEvents> = this.#events;
-	private _branchHistory?: DefaultTreeBranchHistory;
+	#branchHistory?: DefaultTreeBranchHistory;
+	#locations?: DefaultTreeLocationResolver;
+	#locationRevisionSource?: () => LocationRevisionSource;
 
-	public constructor(
-		private branch: SharedTreeBranch<
-			SharedTreeEditBuilder,
-			SharedTreeChange,
-			SharedTreeChangeProcessingContext
-		>,
-		/** True if and only if this checkout is for a branch which is persisted and shared with other clients. */
-		public readonly isSharedBranch: boolean,
-		private readonly changeFamily: ChangeFamily<
-			SharedTreeEditBuilder,
-			SharedTreeChange,
-			SharedTreeChangeProcessingContext
-		>,
-		public readonly storedSchema: TreeStoredSchemaRepository,
-		public readonly forest: IEditableForest,
-		private readonly mintRevisionTag: () => RevisionTag,
-		private readonly revisionTagCodec: RevisionTagCodec,
-		private readonly idCompressor: IIdCompressor,
-		private readonly _removedRoots: DetachedFieldIndex = makeDetachedFieldIndex("repair"),
-		public readonly disposeForksAfterTransaction = true,
-	) {
-		this.#transaction = this.createTransactionStack(branch);
-		this.editLock = new EditLock(this.#transaction.activeBranchEditor);
-		this.registerForBranchEvents();
+	/**
+	 * Whether disposing a view also disposes this checkout.
+	 *
+	 * @remarks
+	 * By default, this is false when {@link CheckoutBase.isSharedBranch} is true, and true otherwise.
+	 * A shared branch is stored in the document and shared with other clients.
+	 * This does not mean that multiple views share a checkout object.
+	 * A view of a shared branch does not own the checkout.
+	 * Disposing that view leaves the checkout available for a new view.
+	 * A view of a local fork owns its checkout by default and disposes it when the view is disposed.
+	 *
+	 * A checkout supports only one live view at a time.
+	 * This value does not provide reference counting.
+	 * Subclasses can override this value to let the checkout's owner control its lifetime separately from its views.
+	 * When this value is false, the owner must dispose the checkout.
+	 */
+	public get disposesWithView(): boolean {
+		return !this.isSharedBranch;
+	}
+
+	#branch: SharedTreeBranch<
+		SharedTreeEditBuilder,
+		SharedTreeChange,
+		SharedTreeChangeProcessingContext
+	>;
+	/**
+	 * {@inheritDoc TreeCheckoutOptions.isSharedBranch}
+	 */
+	public readonly isSharedBranch: boolean;
+	readonly #changeFamily: ChangeFamily<
+		SharedTreeEditBuilder,
+		SharedTreeChange,
+		SharedTreeChangeProcessingContext
+	>;
+	public readonly storedSchema: TreeStoredSchemaRepository;
+	public readonly forest: IEditableForest;
+	readonly #mintRevisionTag: () => RevisionTag;
+	readonly #revisionTagCodec: RevisionTagCodec;
+	private readonly idCompressor: IIdCompressor;
+	readonly #jsonValidator: FormatValidator;
+	readonly #removedRoots: DetachedFieldIndex;
+	readonly #allowGroupedDetaches: boolean;
+	/**
+	 * {@inheritDoc TreeCheckoutOptions.disposeForksAfterTransaction}
+	 */
+	public readonly disposeForksAfterTransaction: boolean;
+	/**
+	 * {@inheritDoc TreeCheckoutOptions.getFinalizedCommit}
+	 */
+	readonly #getFinalizedCommitOverride: (() => GraphCommit<SharedTreeChange>) | undefined;
+
+	/**
+	 * Creates a checkout from the supplied components and policies.
+	 * @param options - The components and policies for this checkout.
+	 */
+	public constructor({
+		branch,
+		isSharedBranch,
+		changeFamily,
+		storedSchema,
+		forest,
+		mintRevisionTag,
+		revisionTagCodec,
+		idCompressor,
+		jsonValidator,
+		removedRoots = makeDetachedFieldIndex("repair"),
+		allowGroupedDetaches = false,
+		disposeForksAfterTransaction = true,
+		getFinalizedCommit,
+	}: TreeCheckoutOptions) {
+		this.#branch = branch;
+		this.isSharedBranch = isSharedBranch;
+		this.#changeFamily = changeFamily;
+		this.storedSchema = storedSchema;
+		this.forest = forest;
+		this.#mintRevisionTag = mintRevisionTag;
+		this.#revisionTagCodec = revisionTagCodec;
+		this.idCompressor = idCompressor;
+		this.#jsonValidator = jsonValidator;
+		this.#removedRoots = removedRoots;
+		this.#allowGroupedDetaches = allowGroupedDetaches;
+		this.disposeForksAfterTransaction = disposeForksAfterTransaction;
+		this.#getFinalizedCommitOverride = getFinalizedCommit;
+		this.#serializedChangeCodec = makeSerializedChangeCodec(
+			this.#changeFamily,
+			this.#jsonValidator,
+		);
+		this.#transaction = this.#createTransactionStack(branch);
+		this.#editLock = new EditLock(this.#transaction.activeBranchEditor);
+		this.#registerForBranchEvents();
 	}
 
 	public get branchHistory(): DefaultTreeBranchHistory {
-		this._branchHistory ??= new DefaultTreeBranchHistory(this.branch, this.idCompressor);
-		return this._branchHistory;
+		if (this.#branchHistory === undefined) {
+			const branch = this.#branch;
+			const canRevert = (): boolean =>
+				branch === this.#branch &&
+				!this.disposed &&
+				this.#transaction.size === 0 &&
+				!this.#editLock.isLocked;
+			this.#branchHistory = new DefaultTreeBranchHistory(
+				branch,
+				this.idCompressor,
+				(revisionString) => {
+					if (!canRevert()) {
+						return undefined;
+					}
+					const revision = this.idCompressor.tryRecompress(revisionString as StableId);
+					if (revision === undefined) {
+						return undefined;
+					}
+					const head = this.#transaction.branch.getHead();
+					const pathResult = this.#tryGetRevertPath(revision);
+					if (pathResult.type !== "success") {
+						return undefined;
+					}
+					const path = pathResult.commitsToUndo;
+					let wasUsed = false;
+					return (options) => {
+						if (wasUsed) {
+							throw new UsageError(
+								"The same `revertTo` method cannot be called more than once. Access it on the commit metadata before each call.",
+							);
+						}
+						wasUsed = true;
+						const customMetadata = this.#snapshotCustomMetadata(options);
+						if (
+							!canRevert() ||
+							this.#transaction.branch.getHead() !== head ||
+							path.some((commit) => commit.wasTrimmed)
+						) {
+							throw new UsageError(
+								"The target branch has changed since `revertTo` was requested. Avoid retaining references directly to the `revertTo` property.",
+							);
+						}
+						this.#revertToCommit(revisionString, path, customMetadata);
+					};
+				},
+			);
+		}
+		return this.#branchHistory;
+	}
+
+	public get locations(): DefaultTreeLocationResolver {
+		this.#checkNotDisposed("Cannot use location resolution after the view has been disposed.");
+		this.#locations ??= new DefaultTreeLocationResolver(
+			this,
+			this.idCompressor,
+			this.#jsonValidator,
+			this.#changeFamily.rebaser,
+			this.#mintRevisionTag,
+		);
+		return this.#locations;
+	}
+
+	public disposeLocations(): void {
+		this.#locations?.dispose();
+		this.#locations = undefined;
+	}
+
+	public setLocationRevisionSource(source: () => LocationRevisionSource): void {
+		this.#locationRevisionSource = source;
+	}
+
+	public getLocationRevisionSource(): LocationRevisionSource | undefined {
+		this.#editLock.checkUnlocked("Capturing or resolving locations");
+		return this.#locationRevisionSource?.();
+	}
+
+	public getLocationHead(): GraphCommit<SharedTreeChange> {
+		return this.#branch.getHead();
+	}
+
+	/**
+	 * Gets a commit in this checkout's ancestry marking a finalized prefix of history.
+	 * @remarks
+	 * History through this commit will not be rebased or replaced by future edits or synchronization.
+	 * Subsequent edits, including undo, can still change the document.
+	 * The boundary may precede the newest finalized commit, which can prevent optimizations based on finalized history.
+	 *
+	 * Without a supplied boundary, returns the current root of the commit graph.
+	 * Before any commits are made, this is the initial base sentinel.
+	 * After history is loaded or trimmed, it represents the baseline before the retained commits.
+	 * Finalization does not prevent trimming or guarantee that the returned commit remains accessible.
+	 */
+	public getFinalizedCommit(): GraphCommit<SharedTreeChange> {
+		return this.#getFinalizedCommitOverride === undefined
+			? findAncestor(this.#branch.getHead())
+			: this.#getFinalizedCommitOverride();
 	}
 
 	/**
@@ -668,10 +940,10 @@ export class TreeCheckout implements ITreeCheckout {
 	 */
 	public pushLabelFrame(label: unknown): void {
 		const node: LabelTree = { label, sublabels: [] };
-		if (this.labelTreeNode === undefined) {
-			this.labelTreeNode = node;
+		if (this.#labelTreeNode === undefined) {
+			this.#labelTreeNode = node;
 		} else {
-			const current = this.currentLabelNode();
+			const current = this.#currentLabelNode();
 			assert(current !== undefined, 0xcdb /* Expected current label node to exist */);
 			current.sublabels.push(node);
 		}
@@ -680,20 +952,20 @@ export class TreeCheckout implements ITreeCheckout {
 	/**
 	 * Returns the deepest open node on the right side of the label tree, which corresponds
 	 * to the current (most recently pushed, not yet committed or aborted) transaction.
-	 * Returns `undefined` when {@link TreeCheckout.labelTreeNode} is not set.
+	 * Returns `undefined` when `CheckoutBase.#labelTreeNode` is not set.
 	 */
-	private currentLabelNode(): LabelTree | undefined {
-		if (this.labelTreeNode === undefined) {
+	#currentLabelNode(): LabelTree | undefined {
+		if (this.#labelTreeNode === undefined) {
 			return undefined;
 		}
 		// Walk down the right spine of the tree. Only one closed node is ever reachable
 		// during this traversal, so a single pointer (mostRecentlyClosedLabelNode) suffices
 		// to stop descending past committed nodes.
-		let node: LabelTree = this.labelTreeNode;
+		let node: LabelTree = this.#labelTreeNode;
 		while (node.sublabels.length > 0) {
 			const lastChild = node.sublabels[node.sublabels.length - 1];
 			assert(lastChild !== undefined, 0xcdc /* Expected label tree node to have children */);
-			if (lastChild === this.mostRecentlyClosedLabelNode) {
+			if (lastChild === this.#mostRecentlyClosedLabelNode) {
 				break;
 			}
 			node = lastChild;
@@ -707,28 +979,28 @@ export class TreeCheckout implements ITreeCheckout {
 	 * If false, the node is kept in the tree but marked as closed (transaction was committed).
 	 */
 	public popLabelFrame(aborted: boolean): void {
-		const node = this.currentLabelNode();
+		const node = this.#currentLabelNode();
 		if (node === undefined) {
 			return;
 		}
 
 		if (aborted) {
-			if (node === this.labelTreeNode) {
-				this.labelTreeNode = undefined;
-				this.mostRecentlyClosedLabelNode = undefined;
+			if (node === this.#labelTreeNode) {
+				this.#labelTreeNode = undefined;
+				this.#mostRecentlyClosedLabelNode = undefined;
 			} else {
 				// Temporarily mark node as closed so currentLabelNode() returns its parent.
-				this.mostRecentlyClosedLabelNode = node;
-				const parent = this.currentLabelNode();
+				this.#mostRecentlyClosedLabelNode = node;
+				const parent = this.#currentLabelNode();
 				assert(parent !== undefined, 0xcdd /* Expected parent label node to exist */);
 				parent.sublabels.pop();
 				// Point to the parent's new last child (guaranteed closed if it exists),
 				// or undefined if the parent has no more children.
 				const newLastChild = parent.sublabels[parent.sublabels.length - 1];
-				this.mostRecentlyClosedLabelNode = newLastChild;
+				this.#mostRecentlyClosedLabelNode = newLastChild;
 			}
 		} else {
-			this.mostRecentlyClosedLabelNode = node;
+			this.#mostRecentlyClosedLabelNode = node;
 		}
 	}
 
@@ -755,31 +1027,31 @@ export class TreeCheckout implements ITreeCheckout {
 			// Inner transactions' commits don't fire the "changed" event, so the label tree
 			// must remain intact until the outermost commit reads it.
 			if (this.transaction.size === 0) {
-				this.labelTreeNode = undefined;
-				this.mostRecentlyClosedLabelNode = undefined;
+				this.#labelTreeNode = undefined;
+				this.#mostRecentlyClosedLabelNode = undefined;
 			}
 		}
 	}
 
 	public get removedRoots(): ReadOnlyDetachedFieldIndex {
-		return this._removedRoots;
+		return this.#removedRoots;
 	}
 
-	private registerForBranchEvents(): void {
-		this.#transaction.branch.events.on("afterChange", this.onAfterBranchChange);
-		this.#transaction.branch.events.on("commitSequenced", this.onCommitSequenced);
-		this.#transaction.activeBranchEvents.on("afterChange", this.onAfterChange);
-		this.#transaction.activeBranchEvents.on("ancestryTrimmed", this.onAncestryTrimmed);
+	#registerForBranchEvents(): void {
+		this.#transaction.branch.events.on("afterChange", this.#onAfterBranchChange);
+		this.#transaction.branch.events.on("commitSequenced", this.#onCommitSequenced);
+		this.#transaction.activeBranchEvents.on("afterChange", this.#onAfterChange);
+		this.#transaction.activeBranchEvents.on("ancestryTrimmed", this.#onAncestryTrimmed);
 	}
 
-	private unregisterFromBranchEvents(): void {
-		this.#transaction.branch.events.off("afterChange", this.onAfterBranchChange);
-		this.#transaction.branch.events.off("commitSequenced", this.onCommitSequenced);
-		this.#transaction.activeBranchEvents.off("afterChange", this.onAfterChange);
-		this.#transaction.activeBranchEvents.off("ancestryTrimmed", this.onAncestryTrimmed);
+	#unregisterFromBranchEvents(): void {
+		this.#transaction.branch.events.off("afterChange", this.#onAfterBranchChange);
+		this.#transaction.branch.events.off("commitSequenced", this.#onCommitSequenced);
+		this.#transaction.activeBranchEvents.off("afterChange", this.#onAfterChange);
+		this.#transaction.activeBranchEvents.off("ancestryTrimmed", this.#onAncestryTrimmed);
 	}
 
-	private createTransactionStack(
+	#createTransactionStack(
 		branch: SharedTreeBranch<
 			SharedTreeEditBuilder,
 			SharedTreeChange,
@@ -790,26 +1062,26 @@ export class TreeCheckout implements ITreeCheckout {
 		SharedTreeChange,
 		SharedTreeChangeProcessingContext
 	> {
-		return new SquashingTransactionStack(branch, this.mintRevisionTag, () => {
+		return new SquashingTransactionStack(branch, this.#mintRevisionTag, () => {
 			// When each transaction is started, make a restorable checkpoint of the current state of removed roots
-			const restoreRemovedRoots = this._removedRoots.createCheckpoint();
+			const restoreRemovedRoots = this.#removedRoots.createCheckpoint();
 			return (result, viewUpdate: SharedTreeChange | undefined) => {
 				const newHead = this.#transaction.branch.getHead();
 				switch (result) {
 					case InternalTransactionResult.Abort: {
 						restoreRemovedRoots();
 						if (viewUpdate !== undefined) {
-							this.applyInternalChange(viewUpdate, newHead.revision);
+							this.#applyInternalChange(viewUpdate, newHead.revision);
 						}
 						break;
 					}
 					case InternalTransactionResult.Commit: {
 						if (viewUpdate !== undefined) {
-							this.applyInternalChange(viewUpdate, newHead.revision);
+							this.#applyInternalChange(viewUpdate, newHead.revision);
 						}
 						if (this.transaction.size === 0) {
 							// The changes in a transaction squash commit have already applied to the checkout and are known to be valid, so we can validate the squash commit automatically.
-							this.validateCommit(newHead);
+							this.#validateCommit(newHead);
 						}
 						break;
 					}
@@ -840,8 +1112,8 @@ export class TreeCheckout implements ITreeCheckout {
 		}
 	}
 
-	private readonly onCommitSequenced = (commit: GraphCommit<SharedTreeChange>): void => {
-		const emitter = this.localCommitEventEmitters.get(commit.revision);
+	readonly #onCommitSequenced = (commit: GraphCommit<SharedTreeChange>): void => {
+		const emitter = this.#localCommitEventEmitters.get(commit.revision);
 		if (emitter === undefined) {
 			// If the commit predates the creation of this checkout, there will be no emitter associated with the commit.
 			// In that case, we don't need to emit any events.
@@ -866,16 +1138,14 @@ export class TreeCheckout implements ITreeCheckout {
 				unreachableCase(constraintStatus);
 			}
 		}
-		this.emitChangedLocked(() => {
+		this.#emitChangedLocked(() => {
 			emitter.emit("settled", outcome);
 		}, "a commit settled event callback");
 		// No more events will be emitted for this commit, so we can remove the emitter from the map.
-		this.localCommitEventEmitters.delete(commit.revision);
+		this.#localCommitEventEmitters.delete(commit.revision);
 	};
 
-	private readonly onAfterBranchChange = (
-		event: SharedTreeBranchChange<SharedTreeChange>,
-	): void => {
+	readonly #onAfterBranchChange = (event: SharedTreeBranchChange<SharedTreeChange>): void => {
 		// The following logic allows revertibles to be generated for the change.
 		// Currently only appends (including merges and transaction commits) are supported.
 		if (event.type === "append") {
@@ -889,7 +1159,7 @@ export class TreeCheckout implements ITreeCheckout {
 				// value is stable against mutations to `metadata.labels.tree` (which aliases the
 				// live `labelTreeNode`).
 				const commitLabelTree =
-					this.labelTreeNode === undefined ? undefined : cloneLabelTree(this.labelTreeNode);
+					this.#labelTreeNode === undefined ? undefined : cloneLabelTree(this.#labelTreeNode);
 
 				const getRevertible = hasSchemaChange(change)
 					? undefined
@@ -899,30 +1169,30 @@ export class TreeCheckout implements ITreeCheckout {
 									"Cannot get a revertible outside of the context of a changed event.",
 								);
 							}
-							if (this.revertibleCommitBranches.get(revision) !== undefined) {
+							if (this.#revertibleCommitBranches.get(revision) !== undefined) {
 								throw new UsageError(
 									"Cannot generate the same revertible more than once. Note that this can happen when multiple changed event listeners are registered.",
 								);
 							}
-							const revertible = this.createRevertible(
+							const revertible = this.#createRevertible(
 								revision,
 								kind,
 								this,
 								onRevertibleDisposed,
 								commitLabelTree,
 							);
-							this.revertibleCommitBranches.set(
+							this.#revertibleCommitBranches.set(
 								revision,
 								this.#transaction.branch.fork(commit),
 							);
-							this.revertibles.set(revision, revertible);
+							this.#revertibles.set(revision, revertible);
 							return revertible;
 						};
 
 				let withinEventContext = true;
 
 				const events = createEmitter<LocalCommitEvents>();
-				this.localCommitEventEmitters.set(commit.revision, events);
+				this.#localCommitEventEmitters.set(commit.revision, events);
 				const metadata: ChangeMetadata = {
 					kind,
 					isLocal: true,
@@ -931,20 +1201,21 @@ export class TreeCheckout implements ITreeCheckout {
 							commit.parent !== undefined,
 							0xca4 /* Expected applied commit to be parented */,
 						);
-						return SerializedChange.V1.encode(
-							this.idCompressor,
-							this.changeFamily,
-							change,
-							revision,
+						return this.#serializedChangeCodec.encode(
+							{
+								change: { change, revision },
+								customMetadata: commit.customMetadata,
+							},
+							{ idCompressor: this.idCompressor },
 						);
 					},
 					getRevertible: (onDisposed) => getRevertible?.(onDisposed),
-					label: this.labelTreeNode?.label,
-					labels: buildLabelsSet(this.labelTreeNode),
+					label: this.#labelTreeNode?.label,
+					labels: buildLabelsSet(this.#labelTreeNode),
 					events,
 				};
 
-				this.emitChangedLocked(() => {
+				this.#emitChangedLocked(() => {
 					this.#events.emit("changed", metadata, getRevertible);
 				});
 				withinEventContext = false;
@@ -952,11 +1223,11 @@ export class TreeCheckout implements ITreeCheckout {
 		} else if (event.type === "remove") {
 			// Commits that are rolled back should no longer be revertible
 			for (const commit of event.removedCommits) {
-				this.revertibles.get(commit.revision)?.dispose();
+				this.#revertibles.get(commit.revision)?.dispose();
 			}
-		} else if (this.isRemoteChangeEvent(event)) {
+		} else if (this.#isRemoteChangeEvent(event)) {
 			// TODO: figure out how to plumb through commit kind info for remote changes
-			this.emitChangedLocked(() => {
+			this.#emitChangedLocked(() => {
 				this.#events.emit("changed", {
 					isLocal: false,
 					kind: CommitKind.Default,
@@ -972,14 +1243,11 @@ export class TreeCheckout implements ITreeCheckout {
 	 * "forbidden during a change event" {@link UsageError} via {@link EditLock.checkUnlocked}.
 	 *
 	 * @remarks
-	 * Shared by both the local and remote `changed` emission paths in {@link TreeCheckout.onAfterBranchChange}.
+	 * Shared by both the local and remote `changed` emission paths in `CheckoutBase.#onAfterBranchChange`.
 	 * The `try`/`finally` ensures the lock is released even if a listener throws.
 	 */
-	private emitChangedLocked(
-		emit: () => void,
-		reason: string = "a change event callback",
-	): void {
-		this.editLock.lock(reason);
+	#emitChangedLocked(emit: () => void, reason: string = "a change event callback"): void {
+		this.#editLock.lock(reason);
 		try {
 			emit();
 		} finally {
@@ -990,12 +1258,12 @@ export class TreeCheckout implements ITreeCheckout {
 			// into a broken state (using a properly scoped `Breakable`),
 			// likely by moving emitChangedLocked into EditLock, and having EditLock get a Breakable,
 			// and having the new emitChangedLocked use `Breakable.use`.
-			this.editLock.unlock();
+			this.#editLock.unlock();
 		}
 	}
 
-	private readonly onAfterChange = (event: SharedTreeBranchChange<SharedTreeChange>): void => {
-		this.editLock.lock("a change event callback");
+	readonly #onAfterChange = (event: SharedTreeBranchChange<SharedTreeChange>): void => {
+		this.#editLock.lock("a change event callback");
 		this.#events.emit("beforeBatch", event);
 		if (event.change !== undefined) {
 			const revision =
@@ -1003,50 +1271,81 @@ export class TreeCheckout implements ITreeCheckout {
 					? this.#transaction.activeBranch.getHead().revision
 					: event.change.revision;
 
-			this.applyInternalChange(event.change.change, revision);
+			this.#applyInternalChange(event.change.change, revision);
 		}
 		this.#events.emit("afterBatch");
-		this.editLock.unlock();
+		this.#editLock.unlock();
 		if (event.type === "append") {
 			for (const commit of event.newCommits) {
-				this.validateCommit(commit);
+				this.#validateCommit(commit);
 			}
 		}
 	};
 
 	/**
 	 * Applies the given serialized change (as was produced via a `"changed"` event of another checkout) to this checkout.
+	 *
+	 * @param serializedChange - The serialized change to apply.
+	 * @param codec - The codec used to decode the change.
+	 * @param onError - A callback that receives a description of invalid serialized data and throws a custom error.
 	 */
 	@throwIfBroken
-	public applySerializedChange(serializedChange: JsonCompatibleReadOnly): void {
-		const change = SerializedChange.V1.decode(
-			this.idCompressor,
-			this.changeFamily,
+	public applySerializedChange(
+		serializedChange: JsonCompatibleReadOnly,
+		codec: SerializedChangeCodec = this.#serializedChangeCodec,
+		onError?: DecodeErrorHandler,
+	): void {
+		this.#editLock.checkUnlocked("Applying a change");
+		const { change, customMetadata } = codec.decode(
 			serializedChange,
+			{
+				idCompressor: this.idCompressor,
+			},
+			onError,
 		);
 		// Apply the change to the branch, but _not_ the `activeBranch` - we do not support squashing serialized commits in a transaction.
-		this.#transaction.branch.apply(change, CommitKind.Default, undefined);
+		this.#transaction.branch.apply(change, CommitKind.Default, customMetadata);
+	}
+
+	/**
+	 * Serializes an existing commit so it can be applied to another checkout in the same ID-compressor session.
+	 */
+	public serializeCommit(commit: GraphCommit<SharedTreeChange>): JsonCompatibleReadOnly {
+		return this.#serializedChangeCodec.encode(
+			{
+				change: { change: commit.change, revision: commit.revision },
+				customMetadata: commit.customMetadata,
+			},
+			{ idCompressor: this.idCompressor },
+		);
 	}
 
 	// #region UntypedTreeViewAlpha
 
 	@throwIfBroken
 	public applyChange(change: JsonCompatibleReadOnly): void {
-		this.applySerializedChange(change);
+		this.applySerializedChange(change, this.#serializedChangeCodec, (message) => {
+			throw new UsageError(
+				message ?? "Cannot apply change. Invalid serialized change format.",
+			);
+		});
 	}
 
 	public isBranch(): this is UntypedTreeViewAlpha {
 		return this.isView();
 	}
 
-	public isView(): this is UntypedTreeViewAlpha {
-		return true;
-	}
+	public abstract isView(): this is UntypedTreeViewAlpha;
 
 	public hasRootSchema<TSchema extends ImplicitFieldSchema>(
 		_schema: TSchema,
 	): this is TreeViewAlpha<TSchema> {
 		return false;
+	}
+
+	public get unknownFieldSchemas(): undefined {
+		// A checkout has no view schema.
+		return undefined;
 	}
 
 	public runTransaction<TSuccessValue, TFailureValue>(
@@ -1065,9 +1364,9 @@ export class TreeCheckout implements ITreeCheckout {
 			| void,
 		params?: RunTransactionParamsAlpha,
 	): TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult {
-		this.mountTransaction(params, false);
+		this.#mountTransaction(params, false);
 		const transactionCallbackStatus = transaction();
-		return this.unmountTransaction(transactionCallbackStatus, params);
+		return this.#unmountTransaction(transactionCallbackStatus, params);
 	}
 
 	public runTransactionAsync<TSuccessValue, TFailureValue>(
@@ -1087,16 +1386,13 @@ export class TreeCheckout implements ITreeCheckout {
 		>,
 		params: RunTransactionParamsAlpha | undefined,
 	): Promise<TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult> {
-		this.mountTransaction(params, true);
+		this.#mountTransaction(params, true);
 		const transactionCallbackStatus = await transaction();
-		return this.unmountTransaction(transactionCallbackStatus, params);
+		return this.#unmountTransaction(transactionCallbackStatus, params);
 	}
 
-	private mountTransaction(
-		params: RunTransactionParamsAlpha | undefined,
-		isAsync: boolean,
-	): void {
-		this.checkNotDisposed();
+	#mountTransaction(params: RunTransactionParamsAlpha | undefined, isAsync: boolean): void {
+		this.#checkNotDisposed();
 		// Starting a transaction is an edit, so it is forbidden from within a change-event
 		// callback (where the edit lock is held), the same as direct edits. For the async
 		// entry point this throw is captured as a rejected promise by the `async` wrapper.
@@ -1105,7 +1401,7 @@ export class TreeCheckout implements ITreeCheckout {
 		// puts the checkout into a broken state (unlike a direct edit, which throws recoverably).
 		// That is the same pre-existing broken-state limitation tracked by the TODO in
 		// `emitChangedLocked`, not something specific to transactions.
-		this.editLock.checkUnlocked("Running a transaction");
+		this.#editLock.checkUnlocked("Running a transaction");
 		if (isAsync && this.transaction.size > 0) {
 			throw new UsageError(
 				"An asynchronous transaction cannot be started while another transaction is already in progress.",
@@ -1116,20 +1412,20 @@ export class TreeCheckout implements ITreeCheckout {
 			postProcessor: extractTransactionChangeProcessor(params?.postProcessor),
 			// Like the validation described above, rejecting malformed metadata breaks the checkout rather
 			// than being recoverable. Tracked by https://github.com/microsoft/FluidFramework/issues/28085.
-			customMetadata: snapshotCustomMetadata(params?.customMetadata),
+			customMetadata: this.#snapshotCustomMetadata(params),
 		});
 
 		addConstraintsToTransaction(this, false, params?.preconditions);
 	}
 
-	private unmountTransaction<TSuccessValue, TFailureValue>(
+	#unmountTransaction<TSuccessValue, TFailureValue>(
 		transactionCallbackStatus:
 			| TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
 			| VoidTransactionCallbackStatusAlpha
 			| void,
 		params: RunTransactionParamsAlpha | undefined,
 	): TransactionValueResult<TSuccessValue, TFailureValue> | TransactionVoidResult {
-		this.checkNotDisposed();
+		this.#checkNotDisposed();
 		const rollback = transactionCallbackStatus?.rollback;
 		const value = (
 			transactionCallbackStatus as TransactionCallbackStatusAlpha<TSuccessValue, TFailureValue>
@@ -1157,13 +1453,13 @@ export class TreeCheckout implements ITreeCheckout {
 	// #endregion UntypedTreeViewAlpha
 
 	// Revision is the revision of the commit, if any, which caused this change.
-	private applyInternalChange(change: SharedTreeChange, revision?: RevisionTag): void {
+	#applyInternalChange(change: SharedTreeChange, revision?: RevisionTag): void {
 		// Conflicts due to schema will be empty and thus are not applied.
 		for (const innerChange of change.changes) {
 			if (innerChange.type === "data") {
 				const delta = intoDelta(tagChange(innerChange.innerChange, revision));
 				this.withCombinedVisitor((visitor) => {
-					visitDelta(delta, visitor, this._removedRoots, revision);
+					visitDelta(delta, visitor, this.#removedRoots, revision, this.#allowGroupedDetaches);
 				});
 			} else if (innerChange.type === "schema") {
 				// Schema changes from a current to a new schema are expected to be backwards compatible.
@@ -1181,15 +1477,15 @@ export class TreeCheckout implements ITreeCheckout {
 				// They will however be rebased over the rollback of the schema change. This rebasing will
 				// ensure that these data changes are muted if they would render some trees invalid under the
 				// original (reinstated) schema.
-				const newSchema = innerChange.innerChange.schema.new;
+				const newSchema = innerChange.innerChange.output;
 				const telemetryMetrics = getSchemaChangeTelemetryMetrics(
 					this.storedSchema,
 					newSchema,
-					innerChange.innerChange.isInverse,
+					innerChange.innerChange.isRollback,
 				);
 				this.storedSchema.apply(newSchema);
-				this.logger?.sendTelemetryEvent({
-					eventName: TreeCheckout.schemaChangeTelemetryEventName,
+				this.#logger?.sendTelemetryEvent({
+					eventName: CheckoutBase.schemaChangeTelemetryEventName,
 					...tagCodeArtifacts({
 						details: JSON.stringify({
 							...telemetryMetrics,
@@ -1203,20 +1499,25 @@ export class TreeCheckout implements ITreeCheckout {
 		}
 	}
 
-	private readonly onAncestryTrimmed = (revisions: RevisionTag[]): void => {
+	readonly #onAncestryTrimmed = (revisions: RevisionTag[]): void => {
 		// When the branch is trimmed, we can garbage collect any repair data whose latest relevant revision is one of the
 		// trimmed revisions.
+		// Commits without repair data (such as inserts) need no edit to the forest.
+		const hasRepairData = revisions.some(
+			(revision) => this.#removedRoots.getRangesLastTouchedByRevision(revision).length > 0,
+		);
+		if (!hasRepairData) {
+			return;
+		}
 		this.withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
-				// get all the roots last created or used by the revision
-				const roots = this._removedRoots.getRootsLastTouchedByRevision(revision);
+				// Get all the ranges last created or used by the revision before deleting any of them.
+				const roots = this.#removedRoots.getRangesLastTouchedByRevision(revision);
 
-				// get the detached field for the root and delete it from the removed roots
-				for (const root of roots) {
-					visitor.destroy(this._removedRoots.toFieldKey(root), 1);
+				// Get the detached fields for the ranges and delete them from the removed roots.
+				for (const { id, count } of roots) {
+					destroyDetachedRange(id, count, visitor, this.#removedRoots);
 				}
-
-				this._removedRoots.deleteRootsLastTouchedByRevision(revision);
 			}
 		});
 	};
@@ -1229,7 +1530,7 @@ export class TreeCheckout implements ITreeCheckout {
 		combinedVisitor.free();
 	}
 
-	private checkNotDisposed(usageError?: string): void {
+	#checkNotDisposed(usageError?: string): void {
 		this.breaker.use();
 		if (this.disposed) {
 			if (usageError !== undefined) {
@@ -1240,25 +1541,46 @@ export class TreeCheckout implements ITreeCheckout {
 	}
 
 	/**
+	 * Reads and snapshots metadata under the edit lock, since getters and serialization hooks can run application code.
+	 */
+	#snapshotCustomMetadata(
+		options: { readonly customMetadata?: JsonCompatibleReadOnlyObject } | undefined,
+	): JsonCompatibleReadOnlyObject | undefined {
+		const editLock = this.#editLock;
+		const wasLocked = editLock.isLocked;
+		if (!wasLocked) {
+			editLock.lock("custom metadata evaluation");
+		}
+		try {
+			return snapshotCustomMetadata(options?.customMetadata);
+		} finally {
+			// Preserve an outer lock, including its original error reason.
+			if (!wasLocked) {
+				editLock.unlock();
+			}
+		}
+	}
+
+	/**
 	 * Creates a {@link RevertibleAlpha} object that can undo a specific change in the tree's history.
-	 * Revision must exist in the given {@link TreeCheckout}'s branch.
+	 * Revision must exist in the given {@link CheckoutBase}'s branch.
 	 *
 	 * @param revision - The revision tag identifying the change to be made revertible.
 	 * @param kind - The {@link CommitKind} that produced this revertible (e.g., Default, Undo, Redo).
-	 * @param checkout - The {@link TreeCheckout} instance this revertible belongs to.
+	 * @param checkout - The {@link CheckoutBase} instance this revertible belongs to.
 	 * @param onRevertibleDisposed - Callback function that will be called when the revertible is disposed.
 	 * @param labelTree - The {@link LabelTree} (if any) active when the original commit was produced.
 	 * The revert commit inherits these labels so that commits and their reverts can be associated.
 	 * @returns A {@link RevertibleAlpha} object.
 	 */
-	private createRevertible(
+	#createRevertible(
 		revision: RevisionTag,
 		kind: CommitKind,
-		checkout: TreeCheckout,
+		checkout: CheckoutBase,
 		onRevertibleDisposed: ((revertible: RevertibleAlpha) => void) | undefined,
 		labelTree: LabelTree | undefined,
 	): RevertibleAlpha {
-		const commitBranches = checkout.revertibleCommitBranches;
+		const commitBranches = checkout.#revertibleCommitBranches;
 
 		const revertible: RevertibleAlpha = {
 			get status(): RevertibleStatus {
@@ -1276,14 +1598,14 @@ export class TreeCheckout implements ITreeCheckout {
 					typeof releaseOrOptions === "boolean"
 						? { dispose: releaseOrOptions }
 						: releaseOrOptions;
-				const revertMetrics = checkout.revertRevertible(
+				const revertMetrics = checkout.#revertRevertible(
 					revision,
 					kind,
 					labelTree,
-					snapshotCustomMetadata(options.customMetadata),
+					checkout.#snapshotCustomMetadata(options),
 				);
-				checkout.logger?.sendTelemetryEvent({
-					eventName: TreeCheckout.revertTelemetryEventName,
+				checkout.#logger?.sendTelemetryEvent({
+					eventName: CheckoutBase.revertTelemetryEventName,
 					...revertMetrics,
 				});
 
@@ -1295,7 +1617,7 @@ export class TreeCheckout implements ITreeCheckout {
 				// TODO:#23442: When a revertible is cloned for a forked branch, optimize to create a fork of a revertible branch once per revision NOT once per revision per checkout.
 				const targetCheckout = getCheckout(targetView);
 
-				const revertibleBranch = this.revertibleCommitBranches.get(revision);
+				const revertibleBranch = this.#revertibleCommitBranches.get(revision);
 				if (revertibleBranch === undefined) {
 					throw new UsageError("Unable to clone a revertible that has been disposed.");
 				}
@@ -1309,9 +1631,9 @@ export class TreeCheckout implements ITreeCheckout {
 					);
 				}
 
-				targetCheckout.revertibleCommitBranches.set(revision, revertibleBranch.fork());
+				targetCheckout.#revertibleCommitBranches.set(revision, revertibleBranch.fork());
 
-				return this.createRevertible(
+				return this.#createRevertible(
 					revision,
 					kind,
 					targetCheckout,
@@ -1325,7 +1647,7 @@ export class TreeCheckout implements ITreeCheckout {
 						"Unable to dispose a revertible that has already been disposed.",
 					);
 				}
-				checkout.disposeRevertible(revision);
+				checkout.#disposeRevertible(revision);
 				onRevertibleDisposed?.(revertible);
 			},
 		};
@@ -1343,19 +1665,36 @@ export class TreeCheckout implements ITreeCheckout {
 		config: TreeViewConfiguration<TRoot>,
 	): TreeView<TRoot>;
 
-	@throwIfBroken
 	public viewWith<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
 		config: TreeViewConfiguration<ReadSchema<TRoot>>,
 	): SchematizingSimpleTreeView<TRoot> {
+		return this.viewWithInternal(config);
+	}
+
+	/**
+	 * Creates a schematized view of this checkout.
+	 * @param config - The schema and behavior configuration for the view.
+	 * @param disposeCheckoutOnViewDispose - Whether disposing the view also disposes this checkout.
+	 * Defaults to this checkout's {@link CheckoutBase.disposesWithView} policy.
+	 * @remarks
+	 * Extends {@link ViewableTree.viewWith} to include the `disposeCheckoutOnViewDispose` parameter.
+	 */
+	@throwIfBroken
+	public viewWithInternal<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
+		config: TreeViewConfiguration<ReadSchema<TRoot>>,
+		disposeCheckoutOnViewDispose?: boolean,
+	): SchematizingSimpleTreeView<TRoot> {
+		this.#checkNotDisposed("The checkout has already been disposed and cannot create a view.");
 		const view = new SchematizingSimpleTreeView(
 			this,
 			config,
 			createNodeIdentifierManager(this.idCompressor),
 			() => {
-				this.views.delete(view);
+				this.#views.delete(view);
 			},
+			disposeCheckoutOnViewDispose,
 		);
-		this.views.add(view);
+		this.#views.add(view);
 		return view;
 	}
 
@@ -1364,12 +1703,12 @@ export class TreeCheckout implements ITreeCheckout {
 	}
 
 	public get editor(): ISharedTreeEditor {
-		this.checkNotDisposed();
-		return this.editLock.editor;
+		this.#checkNotDisposed();
+		return this.#editLock.editor;
 	}
 
 	public locate(anchor: Anchor): AnchorNode | undefined {
-		this.checkNotDisposed();
+		this.#checkNotDisposed();
 		return this.forest.anchors.locate(anchor);
 	}
 
@@ -1392,9 +1731,24 @@ export class TreeCheckout implements ITreeCheckout {
 		SharedTreeChangeProcessingContext
 	>;
 
+	public abstract fork(): CheckoutBase;
+
+	/**
+	 * Forks this checkout using the supplied factory.
+	 *
+	 * @remarks
+	 * Allows subclasses to reuse checkout cloning and validation.
+	 * By default, the fork has its own branch, stored schema, forest, and repair data.
+	 * Broken-state validation applies here so subclass fork entry points cannot bypass it.
+	 *
+	 * @param checkoutFactory - Creates the forked checkout from its cloned components and policies.
+	 * Receives {@link TreeCheckoutOptions} with a local branch and no finalized-history override.
+	 */
 	@throwIfBroken
-	public fork(): TreeCheckout {
-		this.checkNotDisposed(
+	public forkWith<T extends CheckoutBase>(
+		checkoutFactory: (options: TreeCheckoutOptions) => T,
+	): T {
+		this.#checkNotDisposed(
 			"The parent branch has already been disposed and can no longer create new branches.",
 		);
 		// Branching after an unfinished transaction would expose the application to a state where its invariants may be violated.
@@ -1404,30 +1758,27 @@ export class TreeCheckout implements ITreeCheckout {
 
 		const branch = this.#transaction.branch.fork();
 		const storedSchema = this.storedSchema.clone();
-		const forkBreaker = new Breakable("TreeCheckout", this.logger);
+		const forkBreaker = new Breakable("TreeCheckout", this.#logger);
 		const forest = this.forest.clone(storedSchema, forkBreaker);
-		const checkout = new TreeCheckout(
+		const checkout = checkoutFactory({
 			branch,
-			false,
-			this.changeFamily,
+			isSharedBranch: false,
+			changeFamily: this.#changeFamily,
 			storedSchema,
 			forest,
-			this.mintRevisionTag,
-			this.revisionTagCodec,
-			this.idCompressor,
-			this._removedRoots.clone(),
-		);
+			mintRevisionTag: this.#mintRevisionTag,
+			revisionTagCodec: this.#revisionTagCodec,
+			idCompressor: this.idCompressor,
+			jsonValidator: this.#jsonValidator,
+			removedRoots: this.#removedRoots.clone(),
+			allowGroupedDetaches: this.#allowGroupedDetaches,
+		});
 		this.#events.emit("fork", checkout);
 		return checkout;
 	}
 
-	public switchBranch(
-		branch: SharedTreeBranch<
-			SharedTreeEditBuilder,
-			SharedTreeChange,
-			SharedTreeChangeProcessingContext
-		>,
-	): void {
+	#checkCanSwitchBranch(): void {
+		this.#editLock.checkUnlocked("Switching branches");
 		assert(
 			this.#transaction.size === 0,
 			0xc55 /* Cannot switch branches during a transaction */,
@@ -1437,29 +1788,43 @@ export class TreeCheckout implements ITreeCheckout {
 				"Cannot switch a view away from a shared branch. Consider forking first.",
 			);
 		}
+	}
+
+	protected switchBranchInternal(
+		branch: SharedTreeBranch<
+			SharedTreeEditBuilder,
+			SharedTreeChange,
+			SharedTreeChangeProcessingContext
+		>,
+	): void {
+		this.#checkCanSwitchBranch();
 		const diff = diffHistories(
-			this.changeFamily.rebaser,
+			this.#changeFamily.rebaser,
 			this.#transaction.branch.getHead(),
 			branch.getHead(),
-			this.mintRevisionTag,
+			this.#mintRevisionTag,
 		);
 
-		this.unregisterFromBranchEvents();
+		this.#unregisterFromBranchEvents();
 
-		this.#transaction = this.createTransactionStack(branch);
-		this.branch = branch;
-		this._branchHistory?.dispose();
-		this._branchHistory = undefined;
-		this.editLock = new EditLock(this.#transaction.activeBranchEditor);
-		this.registerForBranchEvents();
+		this.#transaction = this.#createTransactionStack(branch);
+		this.#branch = branch;
+		this.#branchHistory = undefined;
+		this.disposeLocations();
+		this.#locationRevisionSource = undefined;
+		this.#editLock = new EditLock(this.#transaction.activeBranchEditor);
+		this.#registerForBranchEvents();
 
 		// TODO: Rework eventing
-		this.applyInternalChange(diff);
+		this.#applyInternalChange(diff);
 		this.#events.emit("afterBatch");
 	}
 
-	public rewindTo(revisionString: string): void {
-		this.checkNotDisposed("The branch has already been disposed and cannot be rewound.");
+	protected rewindToInternal(
+		revisionString: string,
+		switchBranch: (branch: CheckoutBase["mainBranch"]) => void,
+	): void {
+		this.#checkNotDisposed("The branch has already been disposed and cannot be rewound.");
 		if (this.#transaction.size > 0) {
 			throw new UsageError("Rewinding is not supported during transactions.");
 		}
@@ -1474,41 +1839,54 @@ export class TreeCheckout implements ITreeCheckout {
 		if (targetCommit === undefined) {
 			throw new UsageError(`No commit found with revision: ${revisionString}`);
 		}
-		this.switchBranch(this.#transaction.branch.fork(targetCommit));
+		this.#checkCanSwitchBranch();
+		this.breaker.run(() => {
+			const oldBranch = this.#transaction.branch;
+			switchBranch(oldBranch.fork(targetCommit));
+			oldBranch.dispose();
+		});
 	}
 
 	public revertTo(revisionString: string, options?: RevertToOptionsAlpha): void {
-		this.checkNotDisposed(
+		const customMetadata = this.#snapshotCustomMetadata(options);
+		this.#revertToCommit(revisionString, undefined, customMetadata);
+	}
+
+	#revertToCommit(
+		revisionString: string,
+		path: GraphCommit<SharedTreeChange>[] | undefined,
+		customMetadata: JsonCompatibleReadOnlyObject | undefined,
+	): void {
+		this.#checkNotDisposed(
 			"The branch has already been disposed and prior revisions cannot be reverted to.",
 		);
-		this.editLock.checkUnlocked("Reverting to a revision");
+		this.#editLock.checkUnlocked("Reverting to a revision");
 		if (this.#transaction.size > 0) {
 			throw new UsageError("Reverting to a revision is not supported during transactions.");
 		}
-		const customMetadata = snapshotCustomMetadata(options?.customMetadata);
 		const revision = this.idCompressor.tryRecompress(revisionString as StableId);
 		if (revision === undefined) {
 			throw new UsageError(`Unrecognized revision id: ${revisionString}`);
 		}
-		// Populated with the commits that came after the target commit, from oldest to newest.
-		const commitsToUndo: GraphCommit<SharedTreeChange>[] = [];
-		const targetCommit = findAncestor(
-			[this.#transaction.activeBranch.getHead(), commitsToUndo],
-			(commit) => commit.revision === revision,
-		);
-		if (targetCommit === undefined) {
-			throw new UsageError(`No commit found with revision: ${revisionString}`);
+		let commitsToUndo = path;
+		if (commitsToUndo === undefined) {
+			const pathResult = this.#tryGetRevertPath(revision);
+			if (pathResult.type === "schemaChange") {
+				throw new UsageError(
+					`Cannot revert to revision ${revisionString} because the schema changed at intermediate commit ${pathResult.revision}.`,
+				);
+			} else if (pathResult.type === "targetNotFound") {
+				throw new UsageError(`No commit found with revision: ${revisionString}`);
+			}
+			commitsToUndo = pathResult.commitsToUndo;
 		}
 		if (!hasSome(commitsToUndo)) {
-			// The target commit is already the head of the branch, so there is nothing to revert.
-			return;
+			return; // The target commit is already the head of the branch, so there is nothing to revert.
 		}
-		const revisionForInvert = this.mintRevisionTag();
-		const toUndo = this.changeFamily.rebaser.compose(commitsToUndo);
-		const inverse = this.changeFamily.rebaser.invert(
-			makeAnonChange(toUndo),
-			false,
-			revisionForInvert,
+		const revisionForInvert = this.#mintRevisionTag();
+		const toUndo = this.#changeFamily.rebaser.compose(commitsToUndo);
+		const inverse = this.#changeFamily.rebaser.ensureCompatibility(
+			this.#changeFamily.rebaser.invert(makeAnonChange(toUndo), false, revisionForInvert),
 		);
 		this.#transaction.branch.apply(
 			tagChange(inverse, revisionForInvert),
@@ -1517,15 +1895,51 @@ export class TreeCheckout implements ITreeCheckout {
 		);
 	}
 
-	private rebase(view: UntypedTreeView): void {
+	/**
+	 * Returns a result containing the commits after the target commit, from oldest to newest.
+	 * If a schema change is encountered before reaching the target commit, the result identifies that commit.
+	 * Otherwise, the result indicates that the target commit was not found.
+	 */
+	#tryGetRevertPath(
+		revision: RevisionTag,
+	):
+		| { readonly type: "success"; readonly commitsToUndo: GraphCommit<SharedTreeChange>[] }
+		| { readonly type: "schemaChange"; readonly revision: StableId }
+		| { readonly type: "targetNotFound" } {
+		const commitsToUndo: GraphCommit<SharedTreeChange>[] = [];
+		let schemaChangeRevision: StableId | undefined;
+		if (
+			findAncestor([this.#transaction.branch.getHead(), commitsToUndo], (commit) => {
+				if (commit.revision === revision) {
+					return true;
+				}
+				if (hasSchemaChange(commit.change)) {
+					assert(
+						commit.revision !== "root",
+						0xd4f /* Unexpected schema change in root commit */,
+					);
+					schemaChangeRevision = this.idCompressor.decompress(commit.revision);
+					return true;
+				}
+				return false;
+			}) === undefined
+		) {
+			return { type: "targetNotFound" };
+		}
+		return schemaChangeRevision === undefined
+			? { type: "success", commitsToUndo }
+			: { type: "schemaChange", revision: schemaChangeRevision };
+	}
+
+	#rebase(view: UntypedTreeView): void {
 		const checkout = getCheckout(view);
-		this.checkNotDisposed(
+		this.#checkNotDisposed(
 			"The target branch of the rebase has been disposed and cannot be rebased.",
 		);
-		checkout.checkNotDisposed(
+		checkout.#checkNotDisposed(
 			"The source branch of the rebase has been disposed and cannot be rebased.",
 		);
-		this.editLock.checkUnlocked("Rebasing");
+		this.#editLock.checkUnlocked("Rebasing");
 
 		if (this.transaction.size > 0) {
 			throw new UsageError(
@@ -1545,7 +1959,7 @@ export class TreeCheckout implements ITreeCheckout {
 	}
 
 	public rebaseOnto(view: UntypedTreeView): void {
-		getCheckout(view).rebase(this);
+		getCheckout(view).#rebase(this);
 	}
 
 	public isMissingEditsFrom(view: UntypedTreeView): boolean {
@@ -1565,23 +1979,22 @@ export class TreeCheckout implements ITreeCheckout {
 		view: UntypedTreeView,
 	): JsonCompatibleReadOnly | undefined {
 		const viewCheckout = getCheckout(view);
+		const target = viewCheckout.#transaction.branch.getHead();
 		const rebased = rebaseBranch(
-			this.mintRevisionTag,
-			this.changeFamily.rebaser,
+			this.#mintRevisionTag,
+			this.#changeFamily,
 			this.#transaction.branch.getHead(),
-			viewCheckout.#transaction.branch.getHead(),
+			target,
+			target,
 		);
 
 		if (rebased.sourceChange === undefined) {
 			return undefined;
 		}
-		const revision = this.mintRevisionTag();
-		return SerializedChange.V1.encode(
-			this.idCompressor,
-			this.changeFamily,
-			rebased.sourceChange,
-			revision,
-			undefined,
+		const revision = this.#mintRevisionTag();
+		return this.#serializedChangeCodec.encode(
+			{ change: { change: rebased.sourceChange, revision } },
+			{ idCompressor: this.idCompressor },
 		);
 	}
 
@@ -1589,13 +2002,13 @@ export class TreeCheckout implements ITreeCheckout {
 	public merge(view: UntypedTreeView, disposeMerged: boolean): void;
 	public merge(view: UntypedTreeView, disposeMerged = true): void {
 		const checkout = getCheckout(view);
-		this.checkNotDisposed(
+		this.#checkNotDisposed(
 			"The target branch of the merge has been disposed and cannot be merged.",
 		);
-		checkout.checkNotDisposed(
+		checkout.#checkNotDisposed(
 			"The source branch of the merge has been disposed and cannot be merged.",
 		);
-		this.editLock.checkUnlocked("Merging");
+		this.#editLock.checkUnlocked("Merging");
 		if (this.transaction.size > 0) {
 			throw new UsageError(
 				"Views cannot be merged into a view while it has a pending transaction.",
@@ -1614,7 +2027,8 @@ export class TreeCheckout implements ITreeCheckout {
 	}
 
 	public updateSchema(newSchema: TreeStoredSchema, allowNonSupersetSchema?: true): void {
-		this.checkNotDisposed();
+		this.#checkNotDisposed();
+		this.#editLock.checkUnlocked("Updating the schema");
 		if (allowNonSupersetSchema !== true) {
 			assert(
 				allowsRepoSuperset(defaultSchemaPolicy, this.storedSchema.clone(), newSchema),
@@ -1625,37 +2039,41 @@ export class TreeCheckout implements ITreeCheckout {
 	}
 
 	public dispose(): void {
-		this.editLock.checkUnlocked("Disposing a view");
+		this.#editLock.checkUnlocked("Disposing a view");
 		this[disposeSymbol]();
 	}
 
 	public [disposeSymbol](): void {
-		this.checkNotDisposed(
+		this.#checkNotDisposed(
 			"The branch has already been disposed and cannot be disposed again.",
 		);
 		this.disposed = true;
 		this.#transaction.branch.dispose();
 		this.#transaction.dispose();
-		this.purgeRevertibles();
-		for (const view of this.views) {
+		this.#purgeRevertibles();
+		for (const view of this.#views) {
 			view.dispose();
 		}
 		this.#events.emit("dispose");
-		this._branchHistory?.dispose();
-		this._branchHistory = undefined;
+		this.#branchHistory = undefined;
+		this.disposeLocations();
 	}
 
 	public getRemovedRoots(): [string | number | undefined, number, JsonableTree][] {
-		this.assertNoUntrackedRoots();
+		this.#assertNoUntrackedRoots();
 		const trees: [string | number | undefined, number, JsonableTree][] = [];
 		const cursor = this.forest.allocateCursor("getRemovedRoots");
-		for (const { id, root } of this._removedRoots.entries()) {
-			const parentField = this._removedRoots.toFieldKey(root);
-			this.forest.moveCursorToPath({ parent: undefined, parentField, parentIndex: 0 }, cursor);
+		for (const { id, root, index } of expandDetachedFieldRanges(this.#removedRoots.ranges())) {
+			const parentField = this.#removedRoots.toFieldKey(root);
+			this.forest.moveCursorToPath(
+				{ parent: undefined, parentField, parentIndex: index },
+				cursor,
+			);
 			const tree = jsonableTreeFromCursor(cursor);
 			// This method is used for tree consistency comparison.
 			const { major, minor } = id;
-			const finalizedMajor = major === undefined ? major : this.revisionTagCodec.encode(major);
+			const finalizedMajor =
+				major === undefined ? major : this.#revisionTagCodec.encode(major);
 			trees.push([finalizedMajor, minor, tree]);
 		}
 		cursor.free();
@@ -1670,41 +2088,43 @@ export class TreeCheckout implements ITreeCheckout {
 	public load(): void {
 		// Set the tip revision as the latest relevant revision for any removed roots that are loaded from a summary - this allows them to be garbage collected later.
 		// When a load happens, the head of the trunk and the head of the local/main branch must be the same (this is enforced by SharedTree).
-		this._removedRoots.setRevisionsForLoadedData(this.#transaction.branch.getHead().revision);
+		this.#removedRoots.setRevisionsForLoadedData(this.#transaction.branch.getHead().revision);
 		// The content of the checkout (e.g. the forest) has (maybe) changed, so fire an afterBatch event.
 		this.#events.emit("afterBatch");
 	}
 
-	private purgeRevertibles(): void {
-		for (const revertible of this.revertibles.values()) {
+	#purgeRevertibles(): void {
+		for (const revertible of this.#revertibles.values()) {
 			revertible.dispose();
 		}
 	}
 
-	private disposeRevertible(revision: RevisionTag): void {
-		this.revertibleCommitBranches.get(revision)?.dispose();
-		this.revertibleCommitBranches.delete(revision);
-		this.revertibles.delete(revision);
+	#disposeRevertible(revision: RevisionTag): void {
+		this.#revertibleCommitBranches.get(revision)?.dispose();
+		this.#revertibleCommitBranches.delete(revision);
+		this.#revertibles.delete(revision);
 	}
 
-	private revertRevertible(
+	#revertRevertible(
 		revision: RevisionTag,
 		kind: CommitKind,
 		labelTree: LabelTree | undefined,
 		customMetadata: JsonCompatibleReadOnlyObject | undefined,
 	): RevertMetrics {
-		this.editLock.checkUnlocked("Reverting a commit");
+		this.#editLock.checkUnlocked("Reverting a commit");
 		if (this.transaction.size > 0) {
 			throw new UsageError("Undo is not yet supported during transactions.");
 		}
 
-		const revertibleBranch = this.revertibleCommitBranches.get(revision);
+		const revertibleBranch = this.#revertibleCommitBranches.get(revision);
 		assert(revertibleBranch !== undefined, 0x7cc /* expected to find a revertible commit */);
 		const commitToRevert = revertibleBranch.getHead();
-		const revisionForInvert = this.mintRevisionTag();
+		const revisionForInvert = this.#mintRevisionTag();
 
 		let change = tagChange(
-			this.changeFamily.rebaser.invert(commitToRevert, false, revisionForInvert),
+			this.#changeFamily.rebaser.ensureCompatibility(
+				this.#changeFamily.rebaser.invert(commitToRevert, false, revisionForInvert),
+			),
 			revisionForInvert,
 		);
 
@@ -1715,20 +2135,20 @@ export class TreeCheckout implements ITreeCheckout {
 			// have no net effect on the document state (e.g. an edit plus its undo).
 			// In that case, a no-change constraint should not be violated during rebase.
 			const diff = diffHistories(
-				this.changeFamily.rebaser,
+				this.#changeFamily.rebaser,
 				commitToRevert,
 				headCommit,
-				this.mintRevisionTag,
+				this.#mintRevisionTag,
 			);
 			const ignoreNoChangeViolation = !sharedTreeChangeHasApplicationFacingChanges(diff);
 
 			change = tagChange(
 				rebaseChange(
-					this.changeFamily.rebaser,
+					this.#changeFamily,
 					change,
 					commitToRevert,
 					headCommit,
-					this.mintRevisionTag,
+					this.#mintRevisionTag,
 					ignoreNoChangeViolation,
 				).change,
 				revisionForInvert,
@@ -1738,8 +2158,8 @@ export class TreeCheckout implements ITreeCheckout {
 		// Install the original commit's label tree so the revert commit's metadata inherits
 		// the same labels. Reusing the captured tree (rather than wrapping it) ensures
 		// revert-of-revert does not introduce new nesting.
-		const previousLabelTreeNode = this.labelTreeNode;
-		this.labelTreeNode = labelTree;
+		const previousLabelTreeNode = this.#labelTreeNode;
+		this.#labelTreeNode = labelTree;
 		try {
 			this.#transaction.branch.apply(
 				change,
@@ -1749,7 +2169,7 @@ export class TreeCheckout implements ITreeCheckout {
 				toMetadataTree(customMetadata),
 			);
 		} finally {
-			this.labelTreeNode = previousLabelTreeNode;
+			this.#labelTreeNode = previousLabelTreeNode;
 		}
 
 		// Derive some stats about the reversion to return to the caller.
@@ -1766,11 +2186,11 @@ export class TreeCheckout implements ITreeCheckout {
 		return { age: revertAge };
 	}
 
-	private assertNoUntrackedRoots(): void {
+	#assertNoUntrackedRoots(): void {
 		const cursor = this.forest.getCursorAboveDetachedFields();
 		const rootFields = new Set([rootFieldKey]);
-		for (const { root } of this._removedRoots.entries()) {
-			rootFields.add(this._removedRoots.toFieldKey(root));
+		for (const { root } of this.#removedRoots.ranges()) {
+			rootFields.add(this.#removedRoots.toFieldKey(root));
 		}
 
 		if (!cursor.firstField()) {
@@ -1791,7 +2211,7 @@ export class TreeCheckout implements ITreeCheckout {
 	/**
 	 * `true` iff the given branch change event is due to a remote change
 	 */
-	private isRemoteChangeEvent(event: SharedTreeBranchChange<SharedTreeChange>): boolean {
+	#isRemoteChangeEvent(event: SharedTreeBranchChange<SharedTreeChange>): boolean {
 		return (
 			// Remote changes are only ever applied to shared branches
 			this.isSharedBranch &&
@@ -1833,7 +2253,7 @@ export class TreeCheckout implements ITreeCheckout {
 	}
 
 	/** Mark the given commit as "validated" according to the contract of {@link onCommitValid}(). */
-	private validateCommit(commit: GraphCommit<SharedTreeChange>): void {
+	#validateCommit(commit: GraphCommit<SharedTreeChange>): void {
 		const validated = getOrCreate(this.#validatedCommits, commit, () => []);
 		if (validated !== true) {
 			for (const fn of validated) {
@@ -1852,7 +2272,7 @@ export class TreeCheckout implements ITreeCheckout {
 	 * Used for testing. May be used for telemetry in the future.
 	 * The performance cost of maintaining this information is negligible.
 	 */
-	private readonly enrichmentStats: {
+	readonly #enrichmentStats: {
 		batches: number;
 		diffs: number;
 		commitsEnriched: number;
@@ -1862,12 +2282,12 @@ export class TreeCheckout implements ITreeCheckout {
 	} = { batches: 0, diffs: 0, commitsEnriched: 0, refreshers: 0, forks: 0, applied: 0 };
 
 	public resetEnrichmentStats(): void {
-		this.enrichmentStats.batches = 0;
-		this.enrichmentStats.diffs = 0;
-		this.enrichmentStats.commitsEnriched = 0;
-		this.enrichmentStats.refreshers = 0;
-		this.enrichmentStats.forks = 0;
-		this.enrichmentStats.applied = 0;
+		this.#enrichmentStats.batches = 0;
+		this.#enrichmentStats.diffs = 0;
+		this.#enrichmentStats.commitsEnriched = 0;
+		this.#enrichmentStats.refreshers = 0;
+		this.#enrichmentStats.forks = 0;
+		this.#enrichmentStats.applied = 0;
 	}
 
 	public getEnrichmentStats(): {
@@ -1878,7 +2298,7 @@ export class TreeCheckout implements ITreeCheckout {
 		forks: number;
 		applied: number;
 	} {
-		return { ...this.enrichmentStats };
+		return { ...this.#enrichmentStats };
 	}
 
 	public enrich(
@@ -1889,28 +2309,29 @@ export class TreeCheckout implements ITreeCheckout {
 		if (!hasSome(changes)) {
 			return [];
 		}
-		this.enrichmentStats.batches += 1;
+		this.#enrichmentStats.batches += 1;
 		const enricher = new SharedTreeChangeEnricher(
 			this.forest,
-			this._removedRoots,
+			this.#removedRoots,
 			this.storedSchema,
 			this.idCompressor,
-			() => (this.enrichmentStats.commitsEnriched += 1),
-			() => (this.enrichmentStats.refreshers += 1),
-			() => (this.enrichmentStats.forks += 1),
-			() => (this.enrichmentStats.applied += 1),
+			() => (this.#enrichmentStats.commitsEnriched += 1),
+			() => (this.#enrichmentStats.refreshers += 1),
+			() => (this.#enrichmentStats.forks += 1),
+			() => (this.#enrichmentStats.applied += 1),
+			this.#allowGroupedDetaches,
 		);
 		// This `lastCommitApplied` may be on the main branch or on a transaction branch.
 		// In either case, it is crucial that the state of the forest & detached field index reflects all changes up to and including this commit.
 		const lastCommitApplied = this.#transaction.activeBranch.getHead();
 		if (context !== lastCommitApplied) {
 			enricher.enqueueChange(() => {
-				this.enrichmentStats.diffs += 1;
+				this.#enrichmentStats.diffs += 1;
 				const diff = diffHistories(
-					this.changeFamily.rebaser,
+					this.#changeFamily.rebaser,
 					lastCommitApplied,
 					context,
-					this.mintRevisionTag,
+					this.#mintRevisionTag,
 				);
 				return makeAnonChange(diff);
 			});
@@ -1947,6 +2368,28 @@ export class TreeCheckout implements ITreeCheckout {
 	// #endregion Enrichment
 }
 
+/**
+ * A checkout that supports switching its underlying branch.
+ */
+export class TreeCheckout extends CheckoutBase implements UntypedTreeViewAlpha {
+	public override fork(): TreeCheckout {
+		return this.forkWith((options) => new TreeCheckout(options));
+	}
+
+	public override isView(): this is UntypedTreeViewAlpha {
+		return true;
+	}
+
+	public switchBranch(branch: CheckoutBase["mainBranch"]): void {
+		this.switchBranchInternal(branch);
+	}
+
+	@throwIfBroken
+	public rewindTo(revisionString: string): void {
+		this.rewindToInternal(revisionString, (branch) => this.switchBranch(branch));
+	}
+}
+
 function getSchemaChangeTelemetryMetrics(
 	oldSchema: TreeStoredSchema,
 	newSchema: TreeStoredSchema,
@@ -1979,7 +2422,7 @@ function getSchemaChangeTelemetryMetrics(
 	return {
 		changeKind: isInverse
 			? "rollback"
-			: oldSchema.nodeSchema.size === 0
+			: schemaDataIsEmpty(oldSchema)
 				? "initialize"
 				: allowsRepoSuperset(defaultSchemaPolicy, oldSchema, newSchema)
 					? "upgrade"
@@ -1996,7 +2439,7 @@ function getSchemaChangeTelemetryMetrics(
 }
 
 /**
- * A helper class that assists {@link TreeCheckout} in preventing functionality from being used while the tree is in the middle of being edited.
+ * A helper class that assists {@link CheckoutBase} in preventing functionality from being used while the tree is in the middle of being edited.
  */
 class EditLock {
 	/**
@@ -2008,9 +2451,13 @@ class EditLock {
 	 * The current status of the lock.
 	 * The `reason` string will be included in the error message if an attempt is made to edit the tree while the lock is held.
 	 */
-	private status:
+	#status:
 		| { readonly isLocked: false }
 		| { readonly isLocked: true; readonly reason: string } = { isLocked: false };
+
+	public get isLocked(): boolean {
+		return this.#status.isLocked;
+	}
 
 	/**
 	 * @param editor - an editor which will be used to create a new editor that is monitored to determine if any changes are happening to the tree.
@@ -2078,11 +2525,11 @@ class EditLock {
 	 * @remarks May only be called when the lock is not already locked.
 	 */
 	public lock(reason: string): void {
-		if (this.status.isLocked) {
+		if (this.#status.isLocked) {
 			debugger;
 		}
-		assert(!this.status.isLocked, 0xaa7 /* Checkout has already been locked */);
-		this.status = { isLocked: true, reason };
+		assert(!this.#status.isLocked, 0xaa7 /* Checkout has already been locked */);
+		this.#status = { isLocked: true, reason };
 	}
 
 	/**
@@ -2091,8 +2538,8 @@ class EditLock {
 	 * This must start with a capital letter, as it shows up as the first part of the error message and we want it to look nice.
 	 */
 	public checkUnlocked<T extends string>(action: T extends Capitalize<T> ? T : never): void {
-		if (this.status.isLocked) {
-			throw new UsageError(`${action} is forbidden during ${this.status.reason}`);
+		if (this.#status.isLocked) {
+			throw new UsageError(`${action} is forbidden during ${this.#status.reason}`);
 		}
 	}
 
@@ -2101,8 +2548,8 @@ class EditLock {
 	 * @remarks May only be called when the lock is currently locked.
 	 */
 	public unlock(): void {
-		assert(this.status.isLocked, 0xaa8 /* Checkout has not been locked */);
-		this.status = { isLocked: false };
+		assert(this.#status.isLocked, 0xaa8 /* Checkout has not been locked */);
+		this.#status = { isLocked: false };
 	}
 }
 

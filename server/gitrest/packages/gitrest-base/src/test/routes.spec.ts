@@ -16,12 +16,21 @@ import {
 } from "@fluidframework/server-services-client";
 import { strict as assert } from "assert";
 import * as async from "async";
+import { readFile, writeFile } from "fs/promises";
 import lorem from "lorem-ipsum";
 import sillyname from "sillyname";
+import * as sinon from "sinon";
 import request from "supertest";
 import * as app from "../app";
 import { ExternalStorageManager } from "../externalStorageManager";
-import { Constants, IsomorphicGitManagerFactory, NodeFsManagerFactory } from "../utils";
+import {
+	Constants,
+	IsomorphicGitManagerFactory,
+	IsomorphicGitRepositoryManager,
+	NodeFsManagerFactory,
+	IRepoManagerParams,
+	IRepositoryManagerFactory,
+} from "../utils";
 import * as testUtils from "./utils";
 import { StartupCheck } from "@fluidframework/server-services-shared";
 
@@ -217,6 +226,112 @@ testModes.forEach((mode) => {
 			// Git data API tests
 			describe("Git", () => {
 				describe("Repos", () => {
+					for (const operation of ["backfill"] as const) {
+						it(`rejects ambiguous routing before document storage ${operation}`, async () => {
+							const received: IRepoManagerParams[] = [];
+							const factory: IRepositoryManagerFactory = {
+								create: async () => {
+									throw new Error("Unexpected repository creation");
+								},
+								open: async () => {
+									throw new Error("Unexpected repository open");
+								},
+								[`${operation}DocumentStorage`]: async (
+									params: IRepoManagerParams,
+								) => {
+									received.push(params);
+								},
+							};
+							const api = request(
+								app.create(
+									testUtils.defaultProvider,
+									{ defaultFileSystemManagerFactory: fileSystemManagerFactory },
+									factory,
+									new StartupCheck(),
+								),
+							);
+							for (const header of [
+								"tenant:document:alias",
+								":document",
+								"tenant:",
+								"tenant",
+							]) {
+								await api
+									.post(
+										`/repos/${testOwnerName}/${testRepoName}/internal/document-storage/${operation}`,
+									)
+									.set(Constants.StorageRoutingIdHeader, header)
+									.expect(400);
+							}
+							assert.deepStrictEqual(received, []);
+						});
+
+						it(`rejects unsupported document storage ${operation}`, async () => {
+							await supertest
+								.post(
+									`/repos/${testOwnerName}/${testRepoName}/internal/document-storage/${operation}`,
+								)
+								.set(
+									Constants.StorageRoutingIdHeader,
+									getStorageRoutingHeaderValue(testRepoName, testDocId),
+								)
+								.expect(mode.repoPerDocEnabled ? 501 : 400);
+						});
+
+						it(`routes durable document storage ${operation} without opening a repository`, async () => {
+							const received: IRepoManagerParams[] = [];
+							const factory: IRepositoryManagerFactory = {
+								create: async () => {
+									throw new Error("Unexpected repository creation");
+								},
+								open: async () => {
+									throw new Error("Unexpected repository open");
+								},
+								[`${operation}DocumentStorage`]: async (
+									params: IRepoManagerParams,
+								) => {
+									received.push(params);
+								},
+							};
+							const api = request(
+								app.create(
+									testUtils.defaultProvider,
+									{ defaultFileSystemManagerFactory: fileSystemManagerFactory },
+									factory,
+									new StartupCheck(),
+								),
+							);
+							await api
+								.post(
+									`/repos/${testOwnerName}/${testRepoName}/internal/document-storage/${operation}`,
+								)
+								.set(
+									Constants.StorageRoutingIdHeader,
+									getStorageRoutingHeaderValue(testRepoName, testDocId),
+								)
+								.expect(mode.repoPerDocEnabled ? 204 : 400);
+							assert.strictEqual(received.length, mode.repoPerDocEnabled ? 1 : 0);
+							if (mode.repoPerDocEnabled) {
+								assert.deepStrictEqual(received[0].storageRoutingId, {
+									tenantId: testRepoName,
+									documentId: testDocId,
+								});
+							}
+							received.length = 0;
+							await api
+								.post(
+									`/repos/${testOwnerName}/${testRepoName}/internal/document-storage/${operation}`,
+								)
+								.set(
+									Constants.StorageRoutingIdHeader,
+									getStorageRoutingHeaderValue(testRepoName, testDocId),
+								)
+								.set(Constants.IsEphemeralContainer, "true")
+								.expect(400);
+							assert.strictEqual(received.length, 0);
+						});
+					}
+
 					it("Can create and get a new repo", async () => {
 						await createRepo(supertest, testOwnerName, testRepoName);
 						return supertest.get(`/repos/${testOwnerName}/${testRepoName}`).expect(200);
@@ -245,6 +360,21 @@ testModes.forEach((mode) => {
 				});
 
 				describe("Blobs", () => {
+					it("Rejects an invalid authorized physical root", async () => {
+						return supertest
+							.get(
+								`/repos/${testOwnerName}/${testRepoName}/git/blobs/b45ef6fec89518d314f546fd6c3025367b721684`,
+							)
+							.set(
+								Constants.StorageRoutingIdHeader,
+								getStorageRoutingHeaderValue(testRepoName, testDocId),
+							)
+							.set(Constants.DocumentContainerNameHeader, "../victim")
+							.set(Constants.DocumentStorageLayoutHeader, "v2")
+							.set(Constants.DocumentLifecycleVersionHeader, "generation-1")
+							.expect(400);
+					});
+
 					it("Can create and retrieve a blob", async () => {
 						await createRepo(supertest, testOwnerName, testRepoName);
 						const result = await createBlob(
@@ -408,6 +538,26 @@ testModes.forEach((mode) => {
 				});
 
 				describe("Commits", () => {
+					it("Returns 503 when ephemeral storage is unavailable instead of leaving the read pending", async () => {
+						const createFileSystem = sinon.spy(fileSystemManagerFactory, "create");
+						try {
+							await supertest
+								.get(
+									`/repos/${testOwnerName}/${testRepoName}/git/commits/38421e18f9cf4ec024ae98f687e79c0bdf8f3f18`,
+								)
+								.set(
+									Constants.StorageRoutingIdHeader,
+									getStorageRoutingHeaderValue(testRepoName, testDocId),
+								)
+								.set(Constants.IsEphemeralContainer, "true")
+								.timeout({ response: 500, deadline: 1000 })
+								.expect(503);
+							sinon.assert.notCalled(createFileSystem);
+						} finally {
+							createFileSystem.restore();
+						}
+					});
+
 					it("Can create and retrieve a commit", async () => {
 						await createRepo(supertest, testOwnerName, testRepoName);
 						await createBlob(
@@ -452,6 +602,72 @@ testModes.forEach((mode) => {
 				});
 
 				describe("Refs", () => {
+					describe("body SHA validation", () => {
+						const sandbox = sinon.createSandbox();
+						afterEach(() => sandbox.restore());
+
+						for (const sha of [
+							"refs/heads/main",
+							"../heads/main",
+							"",
+							"0123456789abcdef0123456789abcdef0123456",
+							"0123456789abcdef0123456789abcdef012345678",
+							"0123456789ABCDEF0123456789ABCDEF01234567",
+							"0123456789abcdef0123456789abcdef01234567\n",
+							null,
+							["0123456789abcdef0123456789abcdef01234567"],
+						]) {
+							it(`rejects POST with noncanonical SHA ${JSON.stringify(
+								sha,
+							)} before creating a ref`, async () => {
+								await createRepo(supertest, testOwnerName, testRepoName);
+								const create = sandbox
+									.stub(IsomorphicGitRepositoryManager.prototype, "createRef")
+									.resolves();
+
+								await supertest
+									.post(`/repos/${testOwnerName}/${testRepoName}/git/refs`)
+									.set(
+										Constants.StorageRoutingIdHeader,
+										getStorageRoutingHeaderValue(testRepoName, testDocId),
+									)
+									.send({ ref: "refs/heads/other", sha })
+									.expect(400);
+
+								sinon.assert.notCalled(create);
+							});
+
+							it(`rejects PATCH with noncanonical SHA ${JSON.stringify(
+								sha,
+							)} before patching a ref`, async () => {
+								await createRepo(supertest, testOwnerName, testRepoName);
+								const patch = sandbox
+									.stub(IsomorphicGitRepositoryManager.prototype, "patchRef")
+									.resolves();
+
+								await supertest
+									.patch(
+										`/repos/${testOwnerName}/${testRepoName}/git/refs/heads/main`,
+									)
+									.set(
+										Constants.StorageRoutingIdHeader,
+										getStorageRoutingHeaderValue(testRepoName, testDocId),
+									)
+									.send({ sha, force: true })
+									.expect(400);
+
+								sinon.assert.notCalled(patch);
+							});
+						}
+					});
+
+					const getTraversalRef = (): string =>
+						mode.repoPerDocEnabled
+							? "../../../../outside-secret"
+							: "../../../outside-secret";
+					const encodeRefForUrl = (ref: string): string =>
+						ref.replaceAll("..", "%2e%2e").replaceAll("/", "%2f");
+
 					it("Can create and retrieve a reference", async () => {
 						await createRepo(supertest, testOwnerName, testRepoName);
 						await createBlob(
@@ -599,6 +815,68 @@ testModes.forEach((mode) => {
 								config: { enabled: true },
 							})
 							.expect(200);
+					});
+
+					it("Rejects path traversal when retrieving a reference", async () => {
+						await initBaseRepo(
+							supertest,
+							testOwnerName,
+							testRepoName,
+							testDocId,
+							testBlob,
+							testTree,
+							testCommit,
+							testRef,
+						);
+						await writeFile(
+							"/tmp/historian/outside-secret",
+							"deadbeef00112233445566778899aabbccddeef0",
+						);
+
+						return supertest
+							.get(
+								`/repos/${testOwnerName}/${testRepoName}/git/refs/${encodeRefForUrl(
+									getTraversalRef(),
+								)}`,
+							)
+							.set(
+								Constants.StorageRoutingIdHeader,
+								getStorageRoutingHeaderValue(testRepoName, testDocId),
+							)
+							.expect(400);
+					});
+
+					it("Rejects path traversal when deleting a reference", async () => {
+						await initBaseRepo(
+							supertest,
+							testOwnerName,
+							testRepoName,
+							testDocId,
+							testBlob,
+							testTree,
+							testCommit,
+							testRef,
+						);
+						const outsideFilePath = "/tmp/historian/outside-secret";
+						const outsideFileContent = "not-a-ref";
+						await writeFile(outsideFilePath, outsideFileContent);
+
+						await supertest
+							.delete(
+								`/repos/${testOwnerName}/${testRepoName}/git/refs/${encodeRefForUrl(
+									getTraversalRef(),
+								)}`,
+							)
+							.set(
+								Constants.StorageRoutingIdHeader,
+								getStorageRoutingHeaderValue(testRepoName, testDocId),
+							)
+							.expect(400);
+
+						assert.strictEqual(
+							await readFile(outsideFilePath, "utf8"),
+							outsideFileContent,
+						);
 					});
 
 					it("Can delete a reference", async () => {

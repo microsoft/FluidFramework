@@ -18,8 +18,7 @@ Core Examples repo can be found at <https://github.com/microsoft/FluidExamples>.
 
 Have questions? Engage with other Fluid Framework users and developers in the [Discussions](https://github.com/microsoft/FluidFramework/discussions) section of our GitHub repo.
 
-<!-- AUTO-GENERATED-CONTENT:START (DEPENDENCY_GUIDELINES:includeHeading=TRUE) -->
-
+<!-- markdown-magic:begin {"transform":"dependency-guidelines","includeHeading":true,"headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->
 
@@ -32,8 +31,7 @@ For a dependency on an unstable API, such as a `beta` API, we recommend a more r
 For example, use a `~` version range.
 
 <!-- prettier-ignore-end -->
-
-<!-- AUTO-GENERATED-CONTENT:END -->
+<!-- markdown-magic:end -->
 
 ## Code structure
 
@@ -100,10 +98,16 @@ Enable NodeJs's [corepack](https://github.com/nodejs/corepack/blob/main/README.m
 corepack enable
 ```
 
+> [!WARNING]
+> Corepack cannot currently download an uncached pnpm version from `publicPackages` because Azure Artifacts does not support its single-version metadata endpoint.
+> `corepack enable` can succeed while the next `pnpm` command fails.
+> If direct npmjs access is blocked, use the [npm-based pnpm bootstrap workaround](./docs/content/Contributing/Dependencies.md#known-limitation-corepack-bootstrap).
+
 > [!NOTE]
-> **Microsoft developers:** due to internal policy, the public npm registry (`registry.npmjs.org`) is blocked on managed devices.
-> Refer to our internal team onboarding guidance for details on how to contribute, either by getting an exception or by using
-> the helper script at `scripts/set-dev-registry.cjs` appropriately.
+> Dependencies come from the public Azure Artifacts `publicPackages` feed.
+> Existing saved packages can be downloaded without credentials.
+> Maintainers need to authenticate to save new packages from npmjs.
+> See [Dependency setup and changes](./docs/content/Contributing/Dependencies.md) for authentication, troubleshooting, and the maintainer-assisted workflow for external contributors.
 
 Run the following to build the client packages:
 
@@ -369,28 +373,26 @@ to prevent phantom dependencies from being introduced but they're not foolproof.
 
 ## Contributing
 
-<!-- AUTO-GENERATED-CONTENT:START (CONTRIBUTION_GUIDELINES:includeHeading=FALSE) -->
-
+<!-- markdown-magic:begin {"transform":"contribution-guidelines","includeHeading":false,"headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->
 
 You can [contribute](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md) to Fluid Framework in these ways:
 
--   Answer questions in [GitHub Discussions](https://github.com/microsoft/FluidFramework/discussions).
--   [Submit bug reports](https://github.com/microsoft/FluidFramework/issues) and help verify fixes.
--   Review [source code changes](https://github.com/microsoft/FluidFramework/pulls).
--   [Contribute bug fixes](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md).
+- Answer questions in [GitHub Discussions](https://github.com/microsoft/FluidFramework/discussions).
+- [Submit bug reports](https://github.com/microsoft/FluidFramework/issues) and help verify fixes.
+- Review [source code changes](https://github.com/microsoft/FluidFramework/pulls).
+- [Contribute bug fixes](https://github.com/microsoft/FluidFramework/blob/main/CONTRIBUTING.md).
 
 For detailed instructions, read the [repo documentation](https://github.com/microsoft/FluidFramework/blob/main/docs/content/Home.md).
 
 This project follows the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
 For more information, read the [Code of Conduct frequently asked questions](https://opensource.microsoft.com/codeofconduct/faq/).
-For questions or comments, contact [opencode@microsoft.com](mailto:opencode@microsoft.com).
+For questions or comments, contact <opencode@microsoft.com>.
 
 This project may contain Microsoft trademarks or logos for Microsoft projects, products, or services.
 Use of these trademarks or logos must follow Microsoft’s [Trademark & Brand Guidelines](https://www.microsoft.com/trademarks).
 Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
 
 <!-- prettier-ignore-end -->
-
-<!-- AUTO-GENERATED-CONTENT:END -->
+<!-- markdown-magic:end -->

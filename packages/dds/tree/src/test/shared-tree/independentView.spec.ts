@@ -10,6 +10,7 @@ import {
 	createSessionId,
 	isFinalId,
 	deserializeIdCompressor,
+	SerializationVersion,
 	serializeIdCompressor,
 	toIdCompressorWithCore,
 } from "@fluidframework/id-compressor/internal";
@@ -30,9 +31,14 @@ import {
 	FieldKind,
 	SchemaFactory,
 	SchemaFactoryAlpha,
+	type SchemaVersionMap,
 	type TreeViewBeta,
 	TreeViewConfiguration,
 	TreeViewConfigurationAlpha,
+	asTreeViewAlpha,
+	identifySchema,
+	exportCompatibilitySchemaSnapshot,
+	importCompatibilitySchemaSnapshot,
 } from "../../simple-tree/index.js";
 import { ajvValidator } from "../codec/index.js";
 import { testIdCompressor } from "../utils.js";
@@ -79,6 +85,7 @@ describe("independentView", () => {
 				forest: ForestTypeExpensiveDebug,
 				idCompressor: testIdCompressor,
 			});
+
 			const emptySchema = tree.exportSimpleSchema();
 			assert.deepEqual(emptySchema.definitions, new Map());
 			assert.equal(emptySchema.root.kind, FieldKind.Optional);
@@ -86,7 +93,6 @@ describe("independentView", () => {
 			assert.equal(tree.exportVerbose(), undefined);
 
 			const config = new TreeViewConfigurationAlpha({ schema: SchemaFactory.number });
-
 			const view = tree.viewWith(config);
 			assert(view.compatibility.canInitialize);
 			view.initialize(1);
@@ -101,6 +107,263 @@ describe("independentView", () => {
 			);
 
 			view.dispose();
+		});
+
+		it("exposes view and stored schema versions", () => {
+			const testLibraryId = "test";
+			const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+			const config = new TreeViewConfigurationAlpha({
+				schema: SchemaFactory.number,
+				schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 1 } }),
+			});
+			const view = asTreeViewAlpha(tree.viewWith(config));
+
+			assert.deepEqual(view.schemaVersion, {
+				view: new Map([["test", 1]]),
+				stored: undefined,
+			});
+
+			view.initialize(1);
+			assert.deepEqual(view.schemaVersion, {
+				view: new Map([["test", 1]]),
+				stored: new Map([["test", 1]]),
+			});
+			assert.equal("storedSchemaVersion" in view, false);
+		});
+
+		for (const versionState of ["absent", "empty"] as const) {
+			it(`preserves ${versionState} maps in the combined version accessor`, () => {
+				const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+				const config = new TreeViewConfigurationAlpha({
+					schema: SchemaFactory.number,
+					schemaIdentity: identifySchema({
+						schemaVersion: versionState === "empty" ? {} : undefined,
+					}),
+				});
+				const view = asTreeViewAlpha(tree.viewWith(config));
+				const versions = versionState === "empty" ? new Map() : undefined;
+				assert.deepEqual(view.schemaVersion, { view: versions, stored: undefined });
+				view.initialize(1);
+				assert.deepEqual(view.schemaVersion, { view: versions, stored: versions });
+				view.dispose();
+			});
+		}
+
+		it("reports merged stored versions without changing the configured versions", () => {
+			const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+			const config = (version: number) =>
+				new TreeViewConfigurationAlpha({
+					schema: SchemaFactory.number,
+					schemaIdentity: identifySchema({ schemaVersion: { test: version } }),
+				});
+			const view = asTreeViewAlpha(tree.viewWith(config(1)));
+			view.initialize(1);
+			const branch = tree.forkBranch();
+			try {
+				const branchView = branch.viewWith(config(2));
+				branchView.upgradeSchema();
+				let observedVersion: number | undefined;
+				view.events.on("schemaChanged", () => {
+					observedVersion = view.schemaVersion.stored?.get("test");
+				});
+				view.merge(branchView);
+				assert.equal(observedVersion, 2);
+				assert.deepEqual(view.schemaVersion, {
+					view: new Map([["test", 1]]),
+					stored: new Map([["test", 2]]),
+				});
+				assert.equal(view.compatibility.canUpgrade, true);
+				view.upgradeSchema();
+				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
+			} finally {
+				if (!branch.disposed) {
+					branch.dispose();
+				}
+				view.dispose();
+			}
+		});
+
+		it("upgrades stored application versions without hashing", () => {
+			const testLibraryId = "test";
+			const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+			for (const version of [1, 2]) {
+				const identity = identifySchema({
+					schemaVersion: { [testLibraryId]: version },
+				});
+				const view = asTreeViewAlpha(
+					tree.viewWith(
+						new TreeViewConfigurationAlpha({
+							schema: SchemaFactory.number,
+							schemaIdentity: identity,
+						}),
+					),
+				);
+				assert.equal(view.schemaVersion.view, identity.schemaVersion);
+				if (version === 1) {
+					assert.equal(view.schemaVersion.stored, undefined);
+					view.initialize(1);
+				} else {
+					assert.deepEqual(view.schemaVersion.stored, new Map([["test", 1]]));
+					assert.equal(view.compatibility.isEquivalent, false);
+					view.upgradeSchema();
+				}
+				assert.deepEqual(view.schemaVersion.stored, new Map([["test", version]]));
+				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", version]]));
+				assert.deepEqual(Object.keys(tree.exportSimpleSchema()).sort(), [
+					"definitions",
+					"root",
+					"schemaVersion",
+				]);
+				assert.equal(view.root, 1);
+				view.dispose();
+			}
+			assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
+		});
+
+		it("can initialize with application versions restored from a compatibility snapshot", () => {
+			const original = new TreeViewConfigurationAlpha({
+				schema: SchemaFactory.number,
+				schemaIdentity: identifySchema({
+					schemaVersion: { ["test"]: 1 },
+				}),
+			});
+			const restored = importCompatibilitySchemaSnapshot(
+				exportCompatibilitySchemaSnapshot(original),
+			);
+			const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+			const view = asTreeViewAlpha(tree.viewWith(restored));
+			assert(view.hasRootSchema(SchemaFactory.number));
+			view.initialize(1);
+			assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 1]]));
+			assert.equal(view.root, 1);
+			view.dispose();
+		});
+
+		it("applies a versioned non-monotonic schema upgrade", () => {
+			const testLibraryId = "test";
+			const factory = new SchemaFactory("versioned-upgrade");
+			const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+			const originalView = tree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: factory.string,
+					schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 1 } }),
+				}),
+			);
+			originalView.initialize("id");
+			originalView.dispose();
+
+			const upgradedView = asTreeViewAlpha(
+				tree.viewWith(
+					new TreeViewConfigurationAlpha({
+						schema: factory.identifier,
+						schemaIdentity: identifySchema({ schemaVersion: { [testLibraryId]: 2 } }),
+					}),
+				),
+			);
+			assert.equal(upgradedView.compatibility.canUpgrade, true);
+
+			upgradedView.upgradeSchema();
+			assert.deepEqual(upgradedView.schemaVersion.stored, new Map([["test", 2]]));
+		});
+
+		const schemaVersions: readonly (SchemaVersionMap | undefined)[] = [
+			undefined,
+			{},
+			{ test: 1 },
+		];
+		for (const schemaVersion of schemaVersions) {
+			it(`does not alternate metadata-only updates at equal versions (${JSON.stringify(schemaVersion)})`, () => {
+				const factory = new SchemaFactoryAlpha("metadata-upgrade");
+				const a = factory.required(factory.number, { persistedMetadata: { app: "A" } });
+				const b = factory.required(factory.number, { persistedMetadata: { app: "B" } });
+				const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+				const initial = tree.viewWith(
+					new TreeViewConfigurationAlpha({
+						schema: a,
+						schemaIdentity: identifySchema({ schemaVersion }),
+					}),
+				);
+				initial.initialize(1);
+				initial.dispose();
+
+				// Metadata alone must not make equal-version clients repeatedly overwrite each other's schema.
+				for (const schema of [b, a, b]) {
+					const view = tree.viewWith(
+						new TreeViewConfigurationAlpha({
+							schema,
+							schemaIdentity: identifySchema({ schemaVersion }),
+						}),
+					);
+					let changes = 0;
+					view.events.on("schemaChanged", () => changes++);
+					assert.equal(view.compatibility.isEquivalent, true);
+					view.upgradeSchema();
+					assert.equal(changes, 0);
+					assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "A" });
+					view.dispose();
+				}
+
+				// Advancing the version permits one metadata update even though allowed content is unchanged.
+				const advanced = tree.viewWith(
+					new TreeViewConfigurationAlpha({
+						schema: b,
+						schemaIdentity: identifySchema({
+							schemaVersion: { ["test"]: 2 },
+						}),
+					}),
+				);
+				assert.equal(advanced.compatibility.isEquivalent, false);
+				assert.equal(advanced.compatibility.canUpgrade, true);
+				advanced.upgradeSchema();
+				assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
+				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
+				advanced.dispose();
+
+				// The older configuration retains the newer metadata and version instead of undoing that update.
+				const older = tree.viewWith(
+					new TreeViewConfigurationAlpha({
+						schema: a,
+						schemaIdentity: identifySchema({ schemaVersion }),
+					}),
+				);
+				let olderChanges = 0;
+				older.events.on("schemaChanged", () => olderChanges++);
+				assert.equal(older.compatibility.canUpgrade, true);
+				older.upgradeSchema();
+				assert.equal(olderChanges, 0);
+				assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
+				older.dispose();
+			});
+		}
+
+		it("allows metadata changes alongside an additive schema upgrade without increasing versions", () => {
+			// Unlike a metadata-only update, adding strings changes allowed content and can carry new metadata.
+			const factory = new SchemaFactoryAlpha("additive-metadata-upgrade");
+			const a = factory.required(factory.number, { persistedMetadata: { app: "A" } });
+			const b = factory.required([factory.number, factory.string], {
+				persistedMetadata: { app: "B" },
+			});
+			const schemaVersion = { ["test"]: 1 };
+			const tree = createIndependentTreeAlpha({ idCompressor: testIdCompressor });
+			const initial = tree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: a,
+					schemaIdentity: identifySchema({ schemaVersion }),
+				}),
+			);
+			initial.initialize(1);
+			initial.dispose();
+			const upgraded = tree.viewWith(
+				new TreeViewConfigurationAlpha({
+					schema: b,
+					schemaIdentity: identifySchema({ schemaVersion }),
+				}),
+			);
+			assert.equal(upgraded.compatibility.canUpgrade, true);
+			upgraded.upgradeSchema();
+			assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
+			assert.deepEqual(tree.storedSchemaVersion, new Map(Object.entries(schemaVersion)));
+			assert.equal(upgraded.root, 1);
 		});
 
 		it("uninitialized: staged schema upgrade", () => {
@@ -217,7 +480,10 @@ describe("independentView", () => {
 					id: schemaFactory.identifier,
 				}) {}
 
-				const sourceCompressor = createIdCompressor(createSessionId());
+				const sourceCompressor = createIdCompressor(
+					createSessionId(),
+					SerializationVersion.V3,
+				);
 				const localId = sourceCompressor.generateCompressedId();
 				const identifier = sourceCompressor.decompress(localId);
 				const sourceTree = TreeAlpha.create(HasIdentifier, { id: identifier });
@@ -250,6 +516,7 @@ describe("independentView", () => {
 				const targetCompressor = deserializeIdCompressor(
 					serializeIdCompressor(sourceCompressor, false),
 					createSessionId(),
+					SerializationVersion.V3,
 				);
 				assert(targetCompressor.localSessionId !== sourceCompressor.localSessionId);
 

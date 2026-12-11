@@ -14,6 +14,9 @@ export function createLocalOdspDocumentServiceFactory(localSnapshot: Uint8Array 
 export function createOdspCreateContainerRequest(siteUrl: string, driveId: string, filePath: string, fileName: string, createShareLinkType?: ISharingLinkKind, containerPackageInfo?: IContainerPackageInfo | undefined): IRequest;
 
 // @beta @legacy
+export function createOdspCreateContainerRequestFromOptions(options: OdspCreateContainerRequestOptions): IRequest;
+
+// @beta @legacy
 export function createOdspDocumentServiceFactory(options: IOdspDocumentServiceFactoryOptions): OdspDocumentServiceFactory;
 
 // @beta @legacy
@@ -24,7 +27,7 @@ export function encodeOdspFluidDataStoreLocator(locator: OdspFluidDataStoreLocat
 
 // @beta @legacy
 export class EpochTracker implements IPersistedFileCache {
-    constructor(cache: IPersistedCache, fileEntry: IFileEntry, logger: ITelemetryLoggerExt, clientIsSummarizer?: boolean | undefined);
+    constructor(cache: IPersistedCache, fileEntry: IFileEntry, logger: ITelemetryLoggerExt, clientIsSummarizer?: boolean | undefined, requestHeaders?: Readonly<Record<string, string>>);
     // (undocumented)
     protected readonly cache: IPersistedCache;
     // (undocumented)
@@ -107,6 +110,8 @@ export interface IOdspPointInTimeDocumentServiceImplementationProps {
     readonly getStorageToken: TokenFetcher<OdspResourceTokenFetchOptions>;
     readonly logger?: ITelemetryBaseLogger;
     readonly persistedCache: IPersistedCache;
+    readonly propagateClaimsChallenges?: boolean;
+    readonly requestHeaders?: Readonly<Record<string, string>>;
     readonly resolvedUrl: IResolvedUrl;
     readonly targetSequenceNumber: number;
 }
@@ -170,6 +175,30 @@ export const OdcApiSiteOrigin = "https://my.microsoftpersonalcontent.com";
 // @beta @legacy (undocumented)
 export const OdcFileSiteOrigin = "https://1drv.ms";
 
+// @beta @legacy @input
+export interface OdspCreateContainerRequestBaseOptions {
+    readonly containerPackageInfo?: IContainerPackageInfo | undefined;
+    readonly createShareLinkType?: ISharingLinkKind | undefined;
+    readonly driveId: string;
+    readonly fileName: string;
+    readonly siteUrl: string;
+}
+
+// @beta @legacy @input
+export type OdspCreateContainerRequestOptions = OdspCreateContainerRequestBaseOptions & ({
+    readonly filePath: string;
+    readonly parentFolderId?: undefined;
+    readonly specialFolder?: undefined;
+} | {
+    readonly parentFolderId: string;
+    readonly filePath?: undefined;
+    readonly specialFolder?: undefined;
+} | {
+    readonly specialFolder: string;
+    readonly filePath?: string | undefined;
+    readonly parentFolderId?: undefined;
+});
+
 // @beta @legacy
 export class OdspDocumentServiceFactory extends OdspDocumentServiceFactoryCore {
     constructor(getStorageToken: TokenFetcher<OdspResourceTokenFetchOptions>, getWebsocketToken: TokenFetcher<OdspResourceTokenFetchOptions> | undefined, persistedCache?: IPersistedCache, hostPolicy?: HostStoragePolicy);
@@ -192,6 +221,9 @@ export class OdspDocumentServiceFactoryCore implements IDocumentServiceFactory, 
     get IRelaySessionAwareDriverFactory(): this;
     // (undocumented)
     protected persistedCache: IPersistedCache;
+    readonly propagateClaimsChallenges?: boolean;
+    // (undocumented)
+    readonly requestHeaders?: Readonly<Record<string, string>>;
     // (undocumented)
     get snapshotPrefetchResultCache(): PromiseCache<string, IPrefetchSnapshotContents>;
 }
@@ -200,6 +232,7 @@ export class OdspDocumentServiceFactoryCore implements IDocumentServiceFactory, 
 export class OdspDriverUrlResolver implements IUrlResolver {
     constructor();
     getAbsoluteUrl(resolvedUrl: IResolvedUrl, relativeUrl: string, packageInfoSource?: IContainerPackageInfo): Promise<string>;
+    // (undocumented)
     resolve(request: IRequest): Promise<IOdspResolvedUrl>;
 }
 
@@ -236,6 +269,7 @@ export function prefetchLatestSnapshot(resolvedUrl: IResolvedUrl, getStorageToke
 // @beta @legacy
 export interface ShareLinkFetcherProps {
     identityType: IdentityType;
+    requestHeaders?: Readonly<Record<string, string>>;
     tokenFetcher: TokenFetcher<OdspResourceTokenFetchOptions>;
 }
 

@@ -4,13 +4,25 @@
  */
 
 import { strict as assert } from "node:assert";
+import { mock } from "node:test";
 
-import { makeStubDataStoreKind } from "@fluidframework/shared-object-base/internal";
+import { ContainerRuntime } from "@fluidframework/container-runtime/internal";
+import type { IFluidLoadable } from "@fluidframework/core-interfaces";
+import {
+	createSingleBlobSummary,
+	defineDataStore,
+	makeSharedObjectKind,
+	makeStubDataStoreKind,
+	sharedObjectRegistryFromIterable,
+	type SharedKernel,
+} from "@fluidframework/shared-object-base/internal";
 
 import {
 	cleanupEphemeralService,
 	getDefaultEphemeralService,
 	startEphemeralService,
+	getSessionService,
+	resetSessionServiceForTesting,
 	type EphemeralService,
 	EphemeralServiceContainer,
 } from "../ephemeralService.js";
@@ -28,6 +40,7 @@ describe("EphemeralService", () => {
 		return service;
 	}
 	afterEach(async () => {
+		mock.restoreAll();
 		for (const service of services.splice(0)) {
 			await service.close();
 		}
@@ -48,7 +61,113 @@ describe("EphemeralService", () => {
 		assert.strictEqual(container.container.closed, true);
 	});
 
-	describe("EphemeralServiceClient", () => {
+	describe("LocalServiceClient", () => {
+		for (const phase of ["create", "load"] as const) {
+			it(`releases resources when its entry point fails during ${phase}`, async () => {
+				const events: string[] = [];
+				const service = newService();
+				const client = service.newClient({
+					...options,
+					logger: { send: (event) => events.push(event.eventName) },
+				});
+				// The root must support both creation and loading; only its application view should fail.
+				const createKernel = (): { kernel: SharedKernel; view: object } => ({
+					kernel: {
+						summarizeCore: () => createSingleBlobSummary("header", "{}"),
+						onDisconnect: () => {},
+						reSubmitCore: () => {},
+						applyStashedOp: () => {},
+						processMessagesCore: () => {},
+					},
+					view: {},
+				});
+				const sharedObject = makeSharedObjectKind<IFluidLoadable>({
+					type: "failing-entry-point-root",
+					attributes: { type: "failing-entry-point-root", snapshotFormatVersion: "1" },
+					telemetryContextPrefix: "test_entry_point_",
+					factory: {
+						create: createKernel,
+						loadCore: async () => createKernel(),
+					},
+				});
+				const error = new Error("Application view failed");
+				let fail = phase === "create";
+				const kind = defineDataStore({
+					type: "failing-entry-point",
+					registry: sharedObjectRegistryFromIterable([sharedObject]),
+					instantiateFirstTime: async (creator) => creator.createSharedObject(sharedObject),
+					async view(root) {
+						if (fail) {
+							throw error;
+						}
+						return root;
+					},
+				});
+				let id: string | undefined;
+				if (phase === "load") {
+					// Publish a healthy container before enabling the failure for the loading client.
+					const container = await client.createAttachedContainer(kind);
+					id = container.id;
+					await service.synchronize();
+					fail = true;
+				}
+				events.length = 0;
+				const dispose = mock.method(ContainerRuntime.prototype, "dispose");
+				await assert.rejects(
+					id === undefined ? client.createContainer(kind) : client.loadContainer(id, kind),
+					/Application view failed/,
+				);
+				assert.equal(dispose.mock.callCount(), 1, "The failed runtime must be disposed");
+				// Create fails during root initialization; load closes an already constructed container.
+				assert.equal(
+					events.filter(
+						(event) =>
+							event ===
+							`fluid:telemetry:Container:Container${phase === "load" ? "Close" : "Dispose"}`,
+					).length,
+					1,
+				);
+			});
+		}
+
+		it("closes and disposes a detached container when entry-point retrieval fails", async () => {
+			const events: string[] = [];
+			const client = newService().newClient({
+				...options,
+				logger: { send: (event) => events.push(event.eventName) },
+			});
+			const error = new Error("Detached entry point failed");
+			mock.method(ContainerRuntime.prototype, "getEntryPoint", async () => {
+				throw error;
+			});
+			const dispose = mock.method(ContainerRuntime.prototype, "dispose");
+
+			await assert.rejects(client.createContainer(stubFactory), (cause) => cause === error);
+			assert(events.includes("fluid:telemetry:Container:ContainerClose"));
+			assert.equal(dispose.mock.callCount(), 1, "The detached runtime must be disposed");
+		});
+
+		it("forwards telemetry from created and loaded containers to the configured logger", async () => {
+			const events: string[] = [];
+			const client = newService().newClient({
+				...options,
+				logger: { send: (event) => events.push(event.eventName) },
+			});
+			const container = await client.createAttachedContainer(stubFactory);
+			assert(
+				events.includes("fluid:telemetry:Container:CreateDetached_start"),
+				"Creating a container should emit telemetry",
+			);
+			await client.service.synchronize();
+			container.close();
+			events.length = 0;
+			await client.loadContainer(container.id, stubFactory);
+			assert(
+				events.includes("fluid:telemetry:Container:Load_end"),
+				"Loading a container should emit telemetry",
+			);
+		});
+
 		it("createContainer returns a detached container without an id", async () => {
 			const client = newService().newClient(options);
 			const detached = await client.createContainer(stubFactory);
@@ -68,6 +187,16 @@ describe("EphemeralService", () => {
 			const container1 = await detached.attach();
 			const container2 = await client.loadContainer(container1.id, stubFactory);
 			assert.strictEqual(container2.id, container1.id);
+		});
+
+		it("loadContainer rejects a different root kind even when its layout matches", async () => {
+			const client = newService().newClient(options);
+			const container = await client.createAttachedContainer(stubFactory);
+			const otherKind = makeStubDataStoreKind("other-stub");
+			await assert.rejects(client.loadContainer(container.id, otherKind), {
+				errorType: "usageError",
+				message: `Mismatched data store type. Expected: ${otherKind.type}, got: ${stubFactory.type}`,
+			});
 		});
 
 		it("attach throws UsageError when container is already attached", async () => {
@@ -116,6 +245,43 @@ describe("EphemeralService", () => {
 	});
 
 	describe("EphemeralService", () => {
+		it("lists and deletes stored documents", async () => {
+			const service = newService();
+			const client = service.newClient(options);
+			const firstContainer = await client.createAttachedContainer(stubFactory);
+			const secondContainer = await client.createAttachedContainer(stubFactory);
+			const firstId = firstContainer.id;
+			const secondId = secondContainer.id;
+			await service.synchronize();
+			firstContainer.close();
+			secondContainer.close();
+
+			assert.deepStrictEqual(
+				new Set(await service.listDocumentIds()),
+				new Set([firstId, secondId]),
+			);
+
+			await service.deleteDocument(firstId);
+			assert.deepStrictEqual(await service.listDocumentIds(), [secondId]);
+			await assert.rejects(async () => client.loadContainer(firstId, stubFactory));
+
+			const loaded = await client.loadContainer(secondId, stubFactory);
+			loaded.close();
+			await service.deleteAllDocuments();
+			assert.deepStrictEqual(await service.listDocumentIds(), []);
+		});
+
+		it("rejects document deletion while a container is open", async () => {
+			const service = newService();
+			const container = await service.defaultClient.createAttachedContainer(stubFactory);
+
+			await assert.rejects(
+				async () => service.deleteDocument(container.id),
+				(err: Error) =>
+					err.message === "Close all containers before deleting local service documents",
+			);
+		});
+
 		it("close is idempotent", async () => {
 			const service = newService();
 			const client = service.newClient(options);
@@ -190,6 +356,90 @@ describe("EphemeralService", () => {
 			await cleanupEphemeralService();
 			// Calling it again should also not throw.
 			await cleanupEphemeralService();
+		});
+	});
+
+	describe("SessionService", () => {
+		// Back the sessionStorage mock with shared state so service calls observe persisted values.
+		const storedValues = new Map<string, string>();
+		const sessionStorageDescriptor = Object.getOwnPropertyDescriptor(
+			globalThis,
+			"sessionStorage",
+		);
+
+		// Install a minimal sessionStorage implementation for this suite.
+		before(() => {
+			Object.defineProperty(globalThis, "sessionStorage", {
+				configurable: true,
+				value: {
+					clear: () => storedValues.clear(),
+					getItem: (key: string) => storedValues.get(key) ?? null,
+					key: (index: number) => [...storedValues.keys()][index] ?? null,
+					get length() {
+						return storedValues.size;
+					},
+					removeItem: (key: string) => storedValues.delete(key),
+					setItem: (key: string, value: string) => storedValues.set(key, value),
+				} satisfies Storage,
+			});
+		});
+
+		afterEach(async () => {
+			await resetSessionServiceForTesting();
+			storedValues.clear();
+		});
+
+		// Restore the environment so this global mock does not leak into other suites.
+		after(() => {
+			if (sessionStorageDescriptor === undefined) {
+				Reflect.deleteProperty(globalThis, "sessionStorage");
+			} else {
+				Object.defineProperty(globalThis, "sessionStorage", sessionStorageDescriptor);
+			}
+		});
+
+		it("shares one service and manages persisted documents", async () => {
+			// A malformed same-origin value using the old generic prefix must be ignored.
+			storedValues.set("documents-unrelated", "not JSON");
+
+			const firstService = getSessionService();
+			const firstClient = firstService.newClient(options);
+			assert.strictEqual(firstClient.service, firstService);
+			const firstContainer = await firstClient.createAttachedContainer(stubFactory);
+			const { id } = firstContainer;
+			await firstService.synchronize();
+			firstContainer.close();
+			assert.deepStrictEqual(await firstService.listDocumentIds(), [id]);
+
+			const secondService = getSessionService();
+			assert.strictEqual(secondService, firstService);
+			const secondClient = secondService.newClient(options);
+			assert.strictEqual(secondClient.service, secondService);
+			const secondContainer = await secondClient.loadContainer(id, stubFactory);
+
+			assert.strictEqual(secondContainer.id, id);
+			secondContainer.close();
+			await secondService.deleteDocument(id);
+			assert.deepStrictEqual(await secondService.listDocumentIds(), []);
+
+			// Fluid document cleanup must leave unrelated session storage untouched.
+			assert.strictEqual(storedValues.get("documents-unrelated"), "not JSON");
+		});
+
+		it("loads a persisted document after recreating the service", async () => {
+			const firstService = getSessionService();
+			const firstContainer =
+				await firstService.defaultClient.createAttachedContainer(stubFactory);
+			const { id } = firstContainer;
+			await firstService.synchronize();
+			firstContainer.close();
+
+			await resetSessionServiceForTesting();
+
+			const secondService = getSessionService();
+			assert.notStrictEqual(secondService, firstService);
+			const secondContainer = await secondService.defaultClient.loadContainer(id, stubFactory);
+			assert.strictEqual(secondContainer.id, id);
 		});
 	});
 });

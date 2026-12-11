@@ -68,42 +68,44 @@ enum AliasState {
 }
 
 class DataStore implements IDataStore {
-	private aliasState: AliasState = AliasState.None;
-	private alias: string | undefined;
-	private readonly pendingAliases: Map<string, Promise<AliasResult>>;
-	private aliasResult: Promise<AliasResult> | undefined;
+	#aliasState: AliasState = AliasState.None;
+	#alias: string | undefined;
+	readonly #pendingAliases: Map<string, Promise<AliasResult>>;
+	#aliasResult: Promise<AliasResult> | undefined;
+	readonly #fluidDataStoreChannel: IFluidDataStoreChannel;
+	readonly #internalId: string;
+	readonly #channelCollection: ChannelCollection;
+	readonly #logger: TelemetryLoggerExt;
+	readonly #parentContext: ChannelCollection["parentContext"];
 
-	/**
-	 * {@inheritDoc @fluidframework/runtime-definitions#IDataStore.trySetAlias}
-	 */
 	async trySetAlias(alias: string): Promise<AliasResult> {
 		if (alias.includes("/")) {
 			throw new UsageError(`The alias cannot contain slashes: '${alias}'`);
 		}
-		if (this.parentContext.containerRuntime.inStagingMode === true) {
+		if (this.#parentContext.containerRuntime.inStagingMode === true) {
 			throw new UsageError("Cannot set aliases while in staging mode");
 		}
 
-		switch (this.aliasState) {
+		switch (this.#aliasState) {
 			// If we're already aliasing, check if it's for the same value and return
 			// the stored promise, otherwise return 'AlreadyAliased'
 			case AliasState.Aliasing: {
 				assert(
-					this.aliasResult !== undefined,
+					this.#aliasResult !== undefined,
 					0x316 /* There should be a cached promise of in-progress aliasing */,
 				);
-				await this.aliasResult;
-				return this.alias === alias ? "Success" : "AlreadyAliased";
+				await this.#aliasResult;
+				return this.#alias === alias ? "Success" : "AlreadyAliased";
 			}
 
 			// If this datastore is already aliased, return true only if this
 			// is a repeated call for the same alias
 			case AliasState.Aliased: {
-				return this.alias === alias ? "Success" : "AlreadyAliased";
+				return this.#alias === alias ? "Success" : "AlreadyAliased";
 			}
 
 			case AliasState.None: {
-				const existingAlias = this.pendingAliases.get(alias);
+				const existingAlias = this.#pendingAliases.get(alias);
 				if (existingAlias !== undefined) {
 					// There is already another datastore which will be aliased
 					// to the same name
@@ -116,42 +118,42 @@ class DataStore implements IDataStore {
 			}
 
 			default: {
-				unreachableCase(this.aliasState);
+				unreachableCase(this.#aliasState);
 			}
 		}
 
-		this.aliasState = AliasState.Aliasing;
-		this.aliasResult = this.trySetAliasInternal(alias);
-		this.pendingAliases.set(alias, this.aliasResult);
-		return this.aliasResult;
+		this.#aliasState = AliasState.Aliasing;
+		this.#aliasResult = this.trySetAliasInternal(alias);
+		this.#pendingAliases.set(alias, this.#aliasResult);
+		return this.#aliasResult;
 	}
 
 	async trySetAliasInternal(alias: string): Promise<AliasResult> {
 		const message: IDataStoreAliasMessage = {
-			internalId: this.internalId,
+			internalId: this.#internalId,
 			alias,
 		};
-		this.fluidDataStoreChannel.makeVisibleAndAttachGraph();
+		this.#fluidDataStoreChannel.makeVisibleAndAttachGraph();
 
-		if (this.parentContext.attachState === AttachState.Detached) {
-			const localResult = this.channelCollection.processAliasMessageCore(
-				this.internalId,
+		if (this.#parentContext.attachState === AttachState.Detached) {
+			const localResult = this.#channelCollection.processAliasMessageCore(
+				this.#internalId,
 				alias,
 			);
 			// Explicitly lock-out future attempts of aliasing,
 			// regardless of result
-			this.aliasState = AliasState.Aliased;
+			this.#aliasState = AliasState.Aliased;
 			return localResult ? "Success" : "Conflict";
 		}
 
-		const aliased = await this.ackBasedPromise<boolean>((resolve) => {
-			this.parentContext.submitMessage(
+		const aliased = await this.#ackBasedPromise<boolean>((resolve) => {
+			this.#parentContext.submitMessage(
 				{ type: ContainerMessageType.Alias, contents: message },
 				resolve,
 			);
 		})
 			.catch((error) => {
-				this.logger.sendErrorEvent(
+				this.#logger.sendErrorEvent(
 					{
 						eventName: "AliasingException",
 						alias: {
@@ -159,7 +161,7 @@ class DataStore implements IDataStore {
 							tag: TelemetryDataTag.UserData,
 						},
 						internalId: {
-							value: this.internalId,
+							value: this.#internalId,
 							tag: TelemetryDataTag.CodeArtifact,
 						},
 					},
@@ -169,38 +171,39 @@ class DataStore implements IDataStore {
 				return false;
 			})
 			.finally(() => {
-				this.pendingAliases.delete(alias);
+				this.#pendingAliases.delete(alias);
 			});
 
 		if (!aliased) {
-			this.aliasState = AliasState.None;
-			this.aliasResult = undefined;
+			this.#aliasState = AliasState.None;
+			this.#aliasResult = undefined;
 			return "Conflict";
 		}
 
-		this.alias = alias;
-		this.aliasState = AliasState.Aliased;
+		this.#alias = alias;
+		this.#aliasState = AliasState.Aliased;
 		return "Success";
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/runtime-definitions#IDataStore.entryPoint}
-	 */
 	get entryPoint(): IFluidHandleInternal<FluidObject> {
-		return this.fluidDataStoreChannel.entryPoint;
+		return this.#fluidDataStoreChannel.entryPoint;
 	}
 
 	constructor(
-		private readonly fluidDataStoreChannel: IFluidDataStoreChannel,
-		private readonly internalId: string,
-		private readonly channelCollection: ChannelCollection,
-		private readonly logger: TelemetryLoggerExt,
-		private readonly parentContext = channelCollection.parentContext,
+		fluidDataStoreChannel: IFluidDataStoreChannel,
+		internalId: string,
+		channelCollection: ChannelCollection,
+		logger: TelemetryLoggerExt,
 	) {
-		this.pendingAliases = channelCollection.pendingAliases;
+		this.#fluidDataStoreChannel = fluidDataStoreChannel;
+		this.#internalId = internalId;
+		this.#channelCollection = channelCollection;
+		this.#logger = logger;
+		this.#parentContext = channelCollection.parentContext;
+		this.#pendingAliases = channelCollection.pendingAliases;
 	}
 
-	private async ackBasedPromise<T>(
+	async #ackBasedPromise<T>(
 		executor: (
 			resolve: (value: T | PromiseLike<T>) => void,
 			reject: (reason?: unknown) => void,
@@ -213,15 +216,15 @@ class DataStore implements IDataStore {
 					new Error("ContainerRuntime disposed while this ack-based Promise was pending"),
 				);
 
-			if (this.parentContext.containerRuntime.disposed) {
+			if (this.#parentContext.containerRuntime.disposed) {
 				rejectBecauseDispose();
 				return;
 			}
 
-			this.parentContext.containerRuntime.on("dispose", rejectBecauseDispose);
+			this.#parentContext.containerRuntime.on("dispose", rejectBecauseDispose);
 			executor(resolve, reject);
 		}).finally(() => {
-			this.parentContext.containerRuntime.off("dispose", rejectBecauseDispose);
+			this.#parentContext.containerRuntime.off("dispose", rejectBecauseDispose);
 		});
 	}
 }

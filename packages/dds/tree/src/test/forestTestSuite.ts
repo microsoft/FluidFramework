@@ -11,9 +11,11 @@ import {
 } from "@fluidframework/test-runtime-utils/internal";
 
 import {
+	CursorLocationType,
 	type DeltaFieldChanges,
 	type DeltaFieldMap,
 	type DeltaMark,
+	type DeltaRoot,
 	type DeltaVisitor,
 	type DetachedField,
 	EmptyKey,
@@ -22,18 +24,23 @@ import {
 	type ForestRootId,
 	type IEditableForest,
 	type ITreeCursor,
+	type ITreeSubscriptionCursor,
+	ITreeSubscriptionCursorState,
 	type JsonableTree,
 	TreeNavigationResult,
 	TreeStoredSchemaRepository,
 	type TreeStoredSchemaSubscription,
 	type UpPath,
 	clonePath,
+	combineVisitors,
 	createAnnouncedVisitor,
 	detachedFieldAsKey,
+	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
 	mapCursorField,
 	moveToDetachedField,
 	rootFieldKey,
+	visitDelta,
 } from "../core/index.js";
 import {
 	cursorForJsonableTreeField,
@@ -83,6 +90,102 @@ const buildId2 = { minor: 442 };
 const detachId = { minor: 43 };
 
 const optionalArraySchema = toInitialSchema(SchemaFactory.optional(JsonAsTree.Array));
+
+/** Test handle for checking a forest cursor and its fork against the field or node they started on. */
+interface RetainedCursor {
+	/**
+	 * Compares the cursor passed to `retainCursor` and the fork it creates with a fresh cursor at the saved anchor after the edit.
+	 * For example, if the anchor tracks `20` in `[10, 20, 30]`, removing `10` means both cursors should find `20` at index 0.
+	 * If the node was destroyed, pass `TreeNavigationResult.NotFound` to check that the anchor no longer resolves and both cursors are cleared.
+	 */
+	check(expectedLocation?: TreeNavigationResult): void;
+	/** Unsubscribe from forest events, free both cursors, and forget the anchor. */
+	dispose(): void;
+}
+
+/**
+ * Takes ownership of a positioned forest cursor and saves an anchor for its current field or node.
+ * The helper clears the cursor and its fork on `beforeChange`, as a forest reader would.
+ * A check restores only cleared cursors from the anchor; restoring a cursor still marked current would hide a missed notification.
+ * @returns A handle the caller must dispose after the last check.
+ */
+function retainCursor(
+	forest: IEditableForest,
+	cursor: ITreeSubscriptionCursor,
+): RetainedCursor {
+	const target =
+		cursor.mode === CursorLocationType.Fields
+			? { mode: CursorLocationType.Fields as const, anchor: cursor.buildFieldAnchor() }
+			: { mode: CursorLocationType.Nodes as const, anchor: cursor.buildAnchor() };
+	const cursors = [cursor, cursor.fork()];
+	const unsubscribe = forest.events.on("beforeChange", () => {
+		for (const retained of cursors) {
+			if (retained.state === ITreeSubscriptionCursorState.Current) {
+				retained.clear();
+			}
+		}
+	});
+	const reposition = (reader: ITreeSubscriptionCursor): TreeNavigationResult =>
+		target.mode === CursorLocationType.Fields
+			? forest.tryMoveCursorToField(target.anchor, reader)
+			: forest.tryMoveCursorToNode(target.anchor, reader);
+
+	return {
+		check(expectedLocation = TreeNavigationResult.Ok): void {
+			const fresh = forest.allocateCursor();
+			try {
+				assert.equal(reposition(fresh), expectedLocation);
+				for (const retained of cursors) {
+					if (expectedLocation === TreeNavigationResult.NotFound) {
+						assert.equal(retained.state, ITreeSubscriptionCursorState.Cleared);
+						continue;
+					}
+					// Repositioning a current cursor would hide missed invalidations.
+					if (retained.state === ITreeSubscriptionCursorState.Cleared) {
+						assert.equal(reposition(retained), TreeNavigationResult.Ok);
+					}
+					assert.equal(retained.state, ITreeSubscriptionCursorState.Current);
+					assert.equal(retained.mode, fresh.mode);
+					if (fresh.mode === CursorLocationType.Fields) {
+						assert.equal(retained.getFieldLength(), fresh.getFieldLength());
+						expectEqualFieldPaths(retained.getFieldPath(), fresh.getFieldPath());
+					} else {
+						assert.equal(retained.type, fresh.type);
+						assert.equal(retained.value, fresh.value);
+						assert.equal(retained.fieldIndex, fresh.fieldIndex);
+						expectEqualPaths(retained.getPath(), fresh.getPath());
+					}
+					const snapshot = retained.fork();
+					try {
+						assert.deepEqual(
+							snapshot.mode === CursorLocationType.Fields
+								? mapCursorField(snapshot, jsonableTreeFromCursor)
+								: jsonableTreeFromCursor(snapshot),
+							fresh.mode === CursorLocationType.Fields
+								? mapCursorField(fresh, jsonableTreeFromCursor)
+								: jsonableTreeFromCursor(fresh),
+						);
+					} finally {
+						snapshot.free();
+					}
+				}
+			} finally {
+				fresh.free();
+			}
+		},
+		dispose(): void {
+			unsubscribe();
+			for (const retained of cursors) {
+				retained.free();
+			}
+			const anchor =
+				target.mode === CursorLocationType.Fields ? target.anchor.parent : target.anchor;
+			if (anchor !== undefined) {
+				forest.forgetAnchor(anchor);
+			}
+		},
+	};
+}
 
 /**
  * Generic forest test suite
@@ -401,12 +504,237 @@ export function testForest(config: ForestTestConfiguration): void {
 		assert.equal(reader.nextNode(), false);
 		reader.clear();
 
-		forest.acquireVisitor().destroy(detachedFieldAsKey(detachedField), 1);
+		forest.acquireVisitor().destroy(detachedFieldAsKey(detachedField), { start: 0, end: 1 });
 
 		// check the detached field no longer exists
 		const detachedCursor = forest.allocateCursor();
 		moveToDetachedField(forest, detachedCursor, detachedField);
 		assert.equal(detachedCursor.getFieldLength(), 0);
+	});
+
+	// TODO: AB#89314: This test validates current behavior, but that behavior likely needs to change
+	// to support correct handling of any changes that resurrect content previously made part of a cycle
+	// (which can happen via undo/redo or from other concurrent edits).
+	it("discards a disconnected cycle without losing escaped or unrelated nodes", () => {
+		const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
+		initializeForest(forest, fieldJsonCursor([["escaped", "stay"], "outside"]));
+		const cyclePath: UpPath = {
+			parent: undefined,
+			parentField: rootFieldKey,
+			parentIndex: 0,
+		};
+		const escaped = forest.anchors.track({
+			parent: cyclePath,
+			parentField: EmptyKey,
+			parentIndex: 0,
+		});
+		const cycleAnchor = forest.anchors.track(cyclePath);
+		const cycleChild = forest.anchors.track({
+			parent: cyclePath,
+			parentField: EmptyKey,
+			parentIndex: 1,
+		});
+		const cycleNode = forest.anchors.locate(cycleAnchor);
+		assert(cycleNode !== undefined);
+		let destroyed = false;
+		cycleNode.events.on("afterDestroy", () => {
+			destroyed = true;
+		});
+		const outside = forest.anchors.track({
+			parent: undefined,
+			parentField: rootFieldKey,
+			parentIndex: 1,
+		});
+		const cycleId = { minor: 42 };
+		const escapedId = { minor: 44 };
+		const unrelatedId = { minor: 45 };
+		const index = makeDetachedFieldIndex();
+		applyTestDelta(new Map(), forest, {
+			build: [{ id: unrelatedId, trees: chunkFromJsonTrees(["detached"]) }],
+			detachedFieldIndex: index,
+		});
+		const unrelatedLocation = index.getLocation(unrelatedId);
+		const unrelatedPath: UpPath = {
+			parent: undefined,
+			parentField: index.toFieldKey(unrelatedLocation.root),
+			parentIndex: unrelatedLocation.index,
+		};
+		const unrelated = forest.anchors.track(unrelatedPath);
+		const delta: DeltaRoot = {
+			build: [{ id: { minor: 43 }, trees: chunkFromJsonTrees(["incoming"]) }],
+			fields: new Map([
+				[
+					rootFieldKey,
+					{
+						marks: [
+							{
+								count: 1,
+								detach: cycleId,
+								fields: new Map([
+									[
+										EmptyKey,
+										{
+											marks: [
+												{ count: 1, detach: escapedId },
+												{ count: 2, attach: cycleId },
+												{ count: 1 },
+											],
+										},
+									],
+								]),
+							},
+							{ count: 1 },
+							{ count: 1, attach: escapedId },
+						],
+					},
+				],
+			]),
+		};
+		const visitor = combineVisitors([
+			forest.acquireVisitor(),
+			forest.anchors.acquireVisitor(),
+		]);
+		visitDelta(delta, visitor, index, undefined);
+		visitor.free();
+		const readField = (field: FieldKey): JsonCompatible[] => {
+			const cursor = forest.getCursorAboveDetachedFields();
+			cursor.enterField(field);
+			return mapCursorField(cursor, cursorToJsonObject);
+		};
+		assert.deepEqual(readField(rootFieldKey), ["outside", "escaped"]);
+		expectEqualPaths(forest.anchors.locate(outside), {
+			parent: undefined,
+			parentField: rootFieldKey,
+			parentIndex: 0,
+		});
+		expectEqualPaths(forest.anchors.locate(escaped), {
+			parent: undefined,
+			parentField: rootFieldKey,
+			parentIndex: 1,
+		});
+		assert.equal(destroyed, true);
+		assert.equal(forest.anchors.locate(cycleAnchor), undefined);
+		assert.equal(forest.anchors.locate(cycleChild), undefined);
+		const entries = [...expandDetachedFieldRanges(index.ranges())];
+		assert.equal(entries.length, 1);
+		assert.deepEqual(entries[0].id, unrelatedId);
+		assert.deepEqual(
+			readField(index.toFieldKey(entries[0].root))[entries[0].index],
+			"detached",
+		);
+		expectEqualPaths(forest.anchors.locate(unrelated), unrelatedPath);
+	});
+
+	describe("partial detached ranges", () => {
+		const source: FieldKey = brand("partialSource");
+		const content: JsonCompatible[] = [{ key: [1, 2] }, "\uD83D\uDE00", "e\u0301", 42];
+		const ranges = [
+			{ start: 0, end: 2 },
+			{ start: 1, end: 3 },
+			{ start: 2, end: 4 },
+		];
+		const readField = (forest: IEditableForest, fieldKey: FieldKey): JsonCompatible[] => {
+			const cursor = forest.allocateCursor();
+			forest.tryMoveCursorToField({ fieldKey, parent: undefined }, cursor);
+			const result = mapCursorField(cursor, cursorToJsonObject);
+			cursor.free();
+			return result;
+		};
+		for (const sourceRange of ranges) {
+			for (const fork of [false, true]) {
+				for (const action of ["attach", "destroy"] as const) {
+					it(`${action} [${sourceRange.start}, ${sourceRange.end}) with nested content (fork: ${fork})`, () => {
+						const schema = new TreeStoredSchemaRepository(jsonSequenceRootSchema);
+						const original = factory(schema);
+						initializeForest(original, fieldJsonCursor([{ x: [0] }]));
+						const creator = original.acquireVisitor();
+						creator.create(content.map(singleJsonCursor), source);
+						creator.free();
+						const forest = fork ? original.clone(schema) : original;
+						const selected = content.slice(sourceRange.start, sourceRange.end);
+						const remaining = [
+							...content.slice(0, sourceRange.start),
+							...content.slice(sourceRange.end),
+						];
+						const announcements: string[] = [];
+						forest.registerAnnouncedVisitor(() =>
+							createAnnouncedVisitor({
+								beforeAttach: (field, range, destination) => {
+									announcements.push("beforeAttach");
+									assert.equal(field, source);
+									assert.deepEqual(range, sourceRange);
+									assert.equal(destination, 1);
+									assert.deepEqual(readField(forest, source), content);
+								},
+								afterAttach: (field, range, destination) => {
+									announcements.push("afterAttach");
+									assert.equal(field, source);
+									assert.deepEqual(range, sourceRange);
+									assert.deepEqual(destination, { start: 1, end: 3 });
+									assert.deepEqual(readField(forest, source), remaining);
+									assert.deepEqual(readField(forest, rootFieldKey), [{ x: [0, ...selected] }]);
+								},
+								beforeDestroy: (field, range) => {
+									announcements.push("beforeDestroy");
+									assert.equal(field, source);
+									assert.deepEqual(range, sourceRange);
+									assert.deepEqual(readField(forest, source), content);
+								},
+							}),
+						);
+						const visitor = forest.acquireVisitor();
+						if (action === "attach") {
+							visitor.enterField(rootFieldKey);
+							visitor.enterNode(0);
+							visitor.enterField(xField);
+							visitor.enterNode(0);
+							visitor.enterField(EmptyKey);
+							visitor.attach(source, sourceRange, 1);
+							visitor.exitField(EmptyKey);
+							visitor.exitNode(0);
+							visitor.exitField(xField);
+							visitor.exitNode(0);
+							visitor.exitField(rootFieldKey);
+						} else {
+							visitor.destroy(source, sourceRange);
+						}
+						assert.deepEqual(readField(forest, source), remaining);
+						visitor.free();
+						assert.deepEqual(
+							announcements,
+							action === "attach" ? ["beforeAttach", "afterAttach"] : ["beforeDestroy"],
+						);
+						if (fork) {
+							assert.deepEqual(readField(original, source), content);
+							assert.deepEqual(readField(original, rootFieldKey), [{ x: [0] }]);
+						}
+					});
+				}
+			}
+		}
+
+		it("edits a child from a distinct source and destroys roots after ascending", () => {
+			const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
+			initializeForest(forest, fieldJsonCursor([{ x: 0 }, { x: 1 }, { x: 2 }]));
+			const visitor = forest.acquireVisitor();
+			// A detached source may have the same key as the current child field.
+			visitor.create([singleJsonCursor(99)], xField);
+			visitor.enterField(rootFieldKey);
+			visitor.enterNode(1);
+			visitor.enterField(xField);
+			visitor.detach({ start: 0, end: 1 }, source, detachId, false);
+			visitor.attach(xField, { start: 0, end: 1 }, 0);
+			visitor.replace(source, { start: 0, end: 1 }, { start: 0, end: 1 }, xField, detachId);
+			visitor.destroy(xField, { start: 0, end: 1 });
+			visitor.exitField(xField);
+			visitor.exitNode(1);
+			visitor.destroy(rootFieldKey, { start: 0, end: 1 });
+			visitor.exitField(rootFieldKey);
+			visitor.free();
+			assert.deepEqual(readField(forest, rootFieldKey), [{ x: 1 }, { x: 2 }]);
+			assert.deepEqual(readField(forest, source), []);
+			assert.deepEqual(readField(forest, xField), []);
+		});
 	});
 
 	/**
@@ -447,12 +775,68 @@ export function testForest(config: ForestTestConfiguration): void {
 			);
 		}
 
+		for (const [name, edit] of [
+			[
+				"attach",
+				(visitor: DeltaVisitor) => visitor.attach(rootFieldKey, { start: 0, end: 1 }, 0),
+			],
+			[
+				"replace",
+				(visitor: DeltaVisitor) =>
+					visitor.replace(
+						rootFieldKey,
+						{ start: 0, end: 1 },
+						{ start: 0, end: 1 },
+						brand("outgoing"),
+						detachId,
+					),
+			],
+			[
+				"destroy",
+				(visitor: DeltaVisitor) => visitor.destroy(rootFieldKey, { start: 0, end: 1 }),
+			],
+		] as const) {
+			it(`rejects ancestor-source ${name} before notifications or mutation`, () => {
+				const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
+				const content = [{ x: 0 }, { x: 1 }, { x: 2 }];
+				initializeForest(forest, fieldJsonCursor(content));
+				const notifications: string[] = [];
+				forest.registerAnnouncedVisitor(() =>
+					createAnnouncedVisitor({
+						beforeAttach: () => notifications.push("beforeAttach"),
+						beforeReplace: () => notifications.push("beforeReplace"),
+						beforeDestroy: () => notifications.push("beforeDestroy"),
+					}),
+				);
+				const visitor = forest.acquireVisitor();
+				forest.events.on("beforeChange", () => notifications.push("beforeChange"));
+				visitor.enterField(rootFieldKey);
+				visitor.enterNode(1);
+				visitor.enterField(xField);
+				assert.throws(
+					() => edit(visitor),
+					validateAssertionError(
+						"Cannot consume roots from the detached field containing an entered node",
+					),
+				);
+				assert.deepEqual(notifications, []);
+				const cursor = forest.allocateCursor();
+				moveToDetachedField(forest, cursor);
+				assert.deepEqual(mapCursorField(cursor, cursorToJsonObject), content);
+				cursor.free();
+				visitor.exitField(xField);
+				visitor.exitNode(1);
+				visitor.exitField(rootFieldKey);
+				visitor.free();
+			});
+		}
+
 		it("rejects destroying a missing detached field", () => {
 			const forest = setupForest();
 			const visitor = forest.acquireVisitor();
 
 			assert.throws(
-				() => visitor.destroy(detachedKey, 0),
+				() => visitor.destroy(detachedKey, { start: 0, end: 0 }),
 				validateAssertionError("Destroyed field must exist"),
 			);
 			afterAssert(forest, visitor);
@@ -475,21 +859,23 @@ export function testForest(config: ForestTestConfiguration): void {
 			visitor.enterField(rootFieldKey);
 
 			assert.throws(
-				() => visitor.attach(detachedKey, 1, 0),
+				() => visitor.attach(detachedKey, { start: 0, end: 1 }, 0),
 				validateAssertionError("Attach source field must exist"),
 			);
 			afterAssert(forest, visitor);
 		});
 
-		it("rejects attaching with a mismatched count", () => {
+		it("rejects attaching beyond the source field", () => {
 			const forest = setupForest();
 			const visitor = forest.acquireVisitor();
 			visitor.create([singleJsonCursor(98), singleJsonCursor(99)], detachedKey);
 			visitor.enterField(rootFieldKey);
 
 			assert.throws(
-				() => visitor.attach(detachedKey, 1, 0),
-				validateAssertionError("Attach must consume all nodes in source field"),
+				() => visitor.attach(detachedKey, { start: 1, end: 3 }, 0),
+				validateAssertionError(
+					/(Range end must be less than or equal to length|Edit range must not exceed field length)/,
+				),
 			);
 			afterAssert(forest, visitor);
 		});
@@ -501,7 +887,7 @@ export function testForest(config: ForestTestConfiguration): void {
 			visitor.enterField(rootFieldKey);
 
 			assert.throws(
-				() => visitor.attach(detachedKey, 1, 6),
+				() => visitor.attach(detachedKey, { start: 0, end: 1 }, 6),
 				validateAssertionError("Attach destination must not exceed field length"),
 			);
 			afterAssert(forest, visitor);
@@ -513,7 +899,7 @@ export function testForest(config: ForestTestConfiguration): void {
 			visitor.enterField(rootFieldKey);
 
 			assert.throws(
-				() => visitor.attach(rootFieldKey, 5, 0),
+				() => visitor.attach(rootFieldKey, { start: 0, end: 5 }, 0),
 				validateAssertionError("Attach source field must be different from current field"),
 			);
 			afterAssert(forest, visitor);
@@ -558,14 +944,35 @@ export function testForest(config: ForestTestConfiguration): void {
 			afterAssert(forest, visitor);
 		});
 
-		it("rejects destroying with a mismatched count", () => {
+		it("rejects destroying beyond the source field", () => {
 			const forest = setupForest();
 			const visitor = forest.acquireVisitor();
 			visitor.create([singleJsonCursor(98), singleJsonCursor(99)], detachedKey);
 
 			assert.throws(
-				() => visitor.destroy(detachedKey, 1),
-				validateAssertionError("Destroy count must match field length"),
+				() => visitor.destroy(detachedKey, { start: 1, end: 3 }),
+				validateAssertionError(
+					/(Range end must be less than or equal to length|Edit range must not exceed field length)/,
+				),
+			);
+			afterAssert(forest, visitor);
+		});
+
+		it("rejects replacement ranges of different lengths", () => {
+			const forest = setupForest();
+			const visitor = forest.acquireVisitor();
+			visitor.create([singleJsonCursor(98), singleJsonCursor(99)], detachedKey);
+			visitor.enterField(rootFieldKey);
+			assert.throws(
+				() =>
+					visitor.replace(
+						detachedKey,
+						{ start: 0, end: 2 },
+						{ start: 1, end: 2 },
+						brand("outgoing"),
+						detachId,
+					),
+				validateAssertionError("Replacement lengths must match"),
 			);
 			afterAssert(forest, visitor);
 		});
@@ -663,6 +1070,151 @@ export function testForest(config: ForestTestConfiguration): void {
 		assert.equal(originalReader.value, 1);
 	});
 
+	describe("cursor lifecycle", () => {
+		const edits: {
+			name: string;
+			marks: DeltaMark[];
+			build?: number[];
+			destroy?: DeltaRoot["destroy"];
+			expected: number[];
+		}[] = [
+			{
+				name: "insert",
+				marks: [{ count: 1, attach: buildId }],
+				build: [40],
+				expected: [40, 10, 20, 30],
+			},
+			{
+				name: "remove",
+				marks: [{ count: 1, detach: detachId }],
+				expected: [20, 30],
+			},
+			{
+				name: "replace",
+				marks: [{ count: 1, detach: detachId, attach: buildId }],
+				build: [40],
+				expected: [40, 20, 30],
+			},
+			{
+				name: "move",
+				marks: [{ count: 1, detach: detachId }, { count: 2 }, { count: 1, attach: detachId }],
+				expected: [20, 30, 10],
+			},
+			{
+				name: "destroy",
+				marks: [{ count: 3, detach: detachId }],
+				destroy: [{ id: detachId, count: 3 }],
+				expected: [],
+			},
+		];
+
+		for (const nested of [false, true]) {
+			describe(nested ? "nested field" : "root field", () => {
+				function fieldCursor(forest: IEditableForest): ITreeSubscriptionCursor {
+					const cursor = forest.allocateCursor();
+					moveToDetachedField(forest, cursor);
+					if (nested) {
+						cursor.enterNode(0);
+						cursor.enterField(EmptyKey);
+					}
+					return cursor;
+				}
+
+				function watch(forest: IEditableForest): {
+					field: RetainedCursor;
+					node: RetainedCursor;
+				} {
+					const field = fieldCursor(forest);
+					const node = field.fork();
+					node.enterNode(1);
+					return {
+						field: retainCursor(forest, field),
+						node: retainCursor(forest, node),
+					};
+				}
+
+				for (const prepared of [undefined, "original", "clone"] as const) {
+					for (const edited of ["original", "clone"] as const) {
+						for (const readAfterPreparation of [false, true]) {
+							for (const edit of edits) {
+								it(`${edit.name} in ${edited}, prepare ${prepared ?? "neither"}, ${readAfterPreparation ? "immediate" : "deferred"} reads`, () => {
+									const schema = new TreeStoredSchemaRepository(jsonSequenceRootSchema);
+									const original = factory(schema);
+									const content = [10, 20, 30];
+									initializeForest(original, fieldJsonCursor(nested ? [content] : content));
+									const originalReaders = watch(original);
+									const forests = { original, clone: original.clone(schema) };
+									const readers = { original: originalReaders, clone: watch(forests.clone) };
+									try {
+										if (prepared !== undefined) {
+											forests[prepared].acquireVisitor().free();
+										}
+										if (readAfterPreparation) {
+											for (const reader of Object.values(readers)) {
+												reader.field.check();
+												reader.node.check();
+											}
+										}
+
+										let delta: DeltaFieldMap = new Map([
+											[nested ? EmptyKey : rootFieldKey, { marks: edit.marks }],
+										]);
+										if (nested) {
+											delta = new Map([
+												[rootFieldKey, { marks: [{ count: 1, fields: delta }] }],
+											]);
+										}
+										const forest = forests[edited];
+										applyTestDelta(
+											delta,
+											{
+												acquireVisitor: () =>
+													combineVisitors([
+														forest.acquireVisitor(),
+														forest.anchors.acquireVisitor(),
+													]),
+											},
+											{
+												build:
+													edit.build === undefined
+														? undefined
+														: [{ id: buildId, trees: chunkFromJsonTrees(edit.build) }],
+												destroy: edit.destroy,
+											},
+										);
+
+										for (const name of ["original", "clone"] as const) {
+											readers[name].field.check();
+											readers[name].node.check(
+												name === edited && edit.destroy !== undefined
+													? TreeNavigationResult.NotFound
+													: TreeNavigationResult.Ok,
+											);
+											const fresh = fieldCursor(forests[name]);
+											try {
+												assert.deepEqual(
+													mapCursorField(fresh, cursorToJsonObject),
+													name === edited ? edit.expected : content,
+												);
+											} finally {
+												fresh.free();
+											}
+										}
+									} finally {
+										for (const reader of Object.values(readers)) {
+											reader.field.dispose();
+											reader.node.dispose();
+										}
+									}
+								});
+							}
+						}
+					}
+				}
+			});
+		}
+	});
+
 	describe("can apply deltas with", () => {
 		if (!config.skipCursorErrorCheck) {
 			it("ensures cursors are cleared before applying changes", () => {
@@ -698,6 +1250,7 @@ export function testForest(config: ForestTestConfiguration): void {
 			const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
 			initializeForest(forest, fieldJsonCursor([1]));
 
+			const visitor = forest.acquireVisitor();
 			const log: string[] = [];
 			forest.events.on("beforeChange", () => {
 				log.push("beforeChange");
@@ -705,7 +1258,8 @@ export function testForest(config: ForestTestConfiguration): void {
 
 			const mark: DeltaMark = { count: 1, detach: detachId };
 			const delta: DeltaFieldMap = new Map([[rootFieldKey, { marks: [mark] }]]);
-			applyTestDelta(delta, forest);
+			visitDelta({ fields: delta }, visitor, makeDetachedFieldIndex(), undefined);
+			visitor.free();
 			assert.deepEqual(log, ["beforeChange"]);
 		});
 
@@ -745,6 +1299,14 @@ export function testForest(config: ForestTestConfiguration): void {
 		it("set fields as replace", () => {
 			const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
 			initializeForest(forest, fieldJsonCursor([nestedContent]));
+			let replacements = 0;
+			forest.registerAnnouncedVisitor(() =>
+				createAnnouncedVisitor({
+					afterReplace: () => {
+						replacements++;
+					},
+				}),
+			);
 
 			const setField: DeltaMark = {
 				count: 1,
@@ -773,6 +1335,109 @@ export function testForest(config: ForestTestConfiguration): void {
 			reader.enterField(xField);
 			assert.equal(reader.firstNode(), true);
 			assert.equal(reader.value, true);
+			assert.equal(replacements, 1);
+			reader.free();
+		});
+
+		it("replaces from a partial range with consistent announcements, anchors, and detached content", () => {
+			const forest = factory(new TreeStoredSchemaRepository(jsonSequenceRootSchema));
+			initializeForest(forest, fieldJsonCursor([1, 2, 3, 4]));
+			const source: FieldKey = brand("incoming");
+			const destination: FieldKey = brand("outgoing");
+			const creator = forest.acquireVisitor();
+			creator.create([9, 10, 11, 12].map(singleJsonCursor), source);
+			creator.free();
+			const readField = (fieldKey: FieldKey): JsonCompatible[] => {
+				const cursor = forest.allocateCursor();
+				forest.tryMoveCursorToField({ fieldKey, parent: undefined }, cursor);
+				const values = mapCursorField(cursor, cursorToJsonObject);
+				cursor.free();
+				return values;
+			};
+			const outgoingAnchor = forest.anchors.track({
+				parent: undefined,
+				parentField: rootFieldKey,
+				parentIndex: 1,
+			});
+			const incomingAnchor = forest.anchors.track({
+				parent: undefined,
+				parentField: source,
+				parentIndex: 1,
+			});
+			const sourceSiblingAnchor = forest.anchors.track({
+				parent: undefined,
+				parentField: source,
+				parentIndex: 3,
+			});
+			const siblingAnchor = forest.anchors.track({
+				parent: undefined,
+				parentField: rootFieldKey,
+				parentIndex: 3,
+			});
+			const events: string[] = [];
+			forest.registerAnnouncedVisitor(() =>
+				createAnnouncedVisitor({
+					beforeReplace: (incoming, sourceRange, range, outgoing) => {
+						events.push("beforeReplace");
+						assert.equal(incoming, source);
+						assert.deepEqual(sourceRange, { start: 1, end: 3 });
+						assert.deepEqual(range, { start: 1, end: 3 });
+						assert.equal(outgoing, destination);
+						assert.deepEqual(readField(rootFieldKey), [1, 2, 3, 4]);
+						assert.deepEqual(readField(source), [9, 10, 11, 12]);
+						assert.deepEqual(readField(destination), []);
+					},
+					afterReplace: () => {
+						events.push("afterReplace");
+						assert.deepEqual(readField(rootFieldKey), [1, 10, 11, 4]);
+						assert.deepEqual(readField(source), [9, 12]);
+						assert.deepEqual(readField(destination), [2, 3]);
+						expectEqualPaths(forest.anchors.locate(outgoingAnchor), {
+							parent: undefined,
+							parentField: destination,
+							parentIndex: 0,
+						});
+						expectEqualPaths(forest.anchors.locate(incomingAnchor), {
+							parent: undefined,
+							parentField: rootFieldKey,
+							parentIndex: 1,
+						});
+						expectEqualPaths(forest.anchors.locate(siblingAnchor), {
+							parent: undefined,
+							parentField: rootFieldKey,
+							parentIndex: 3,
+						});
+						expectEqualPaths(forest.anchors.locate(sourceSiblingAnchor), {
+							parent: undefined,
+							parentField: source,
+							parentIndex: 1,
+						});
+					},
+				}),
+			);
+			const visitor = combineVisitors([
+				forest.acquireVisitor(),
+				forest.anchors.acquireVisitor(),
+			]);
+			forest.events.on("beforeChange", () => {
+				events.push("beforeChange");
+				assert.deepEqual(readField(rootFieldKey), [1, 2, 3, 4]);
+			});
+			visitor.enterField(rootFieldKey);
+			visitor.replace(
+				source,
+				{ start: 1, end: 3 },
+				{ start: 1, end: 3 },
+				destination,
+				detachId,
+			);
+			visitor.exitField(rootFieldKey);
+			visitor.free();
+			assert.deepEqual(events, ["beforeReplace", "beforeChange", "afterReplace"]);
+			forest.forgetAnchor(outgoingAnchor);
+			forest.forgetAnchor(incomingAnchor);
+			forest.forgetAnchor(siblingAnchor);
+			forest.forgetAnchor(sourceSiblingAnchor);
 		});
 
 		it("remove", () => {

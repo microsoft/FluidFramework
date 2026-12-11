@@ -209,6 +209,9 @@ export interface ConstraintInternal_0_0_2 {
 }
 
 // @alpha
+export function createSharedTree(runtime: IFluidDataStoreRuntime, id?: string): ISharedTree;
+
+// @alpha
 export type Definition = UuidString & {
     readonly Definition: 'c0ef9488-2a78-482d-aeed-37fba996354c';
 };
@@ -417,6 +420,40 @@ export interface InternalizedChange {
 export interface IRevertible {
     discard(): any;
     revert(): any;
+}
+
+// @alpha @sealed
+export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdContext {
+    applyEdit(...changes: readonly Change[]): Edit<InternalizedChange>;
+    // (undocumented)
+    applyEdit(changes: readonly Change[]): Edit<InternalizedChange>;
+    applyEditInternal(editOrChanges: Edit<ChangeInternal> | readonly ChangeInternal[]): Edit<ChangeInternal>;
+    attributeNodeId(id: NodeId): AttributionId;
+    readonly attributionId: AttributionId;
+    readonly connected: boolean;
+    // (undocumented)
+    readonly currentView: RevisionView;
+    // (undocumented)
+    readonly edits: OrderedEditSet<InternalizedChange>;
+    equals(sharedTree: ISharedTree): boolean;
+    // (undocumented)
+    getRuntime(): IFluidDataStoreRuntime;
+    getWriteFormat(): WriteFormat;
+    initializeLocal(): void;
+    internalizeChange(change: Change): ChangeInternal;
+    load(services: IChannelServices): Promise<void>;
+    loadSerializedSummary(blobData: string): ITelemetryBaseProperties;
+    loadSummary(summary: SharedTreeSummaryBase): void;
+    readonly logger: ITelemetryLoggerExt;
+    readonly logViewer: LogViewer;
+    mergeEditsFrom(other: ISharedTree, edits: Iterable<Edit<InternalizedChange>>, stableIdRemapper?: (id: StableNodeId) => StableNodeId): EditId[];
+    revert(editId: EditId): EditId | undefined;
+    revertChanges(changes: readonly InternalizedChange[], before: RevisionView): ChangeInternal[] | undefined;
+    saveSerializedSummary(options?: {
+        serializer?: IFluidSerializer;
+    }): string;
+    saveSummary(): SharedTreeSummaryBase;
+    summarizeCore(serializer: IFluidSerializer): ISummaryTreeWithStats;
 }
 
 // @alpha
@@ -630,25 +667,34 @@ export interface SetValueInternal_0_0_2 {
 }
 
 // @alpha
-export class SharedTree extends SharedObject<ISharedTreeEvents> implements NodeIdContext {
+export class SharedTree extends SharedObject<ISharedTreeEvents> implements ISharedTree {
     constructor(runtime: IFluidDataStoreRuntime, id: string, ...args: SharedTreeArgs<WriteFormat.v0_0_2>);
     constructor(runtime: IFluidDataStoreRuntime, id: string, ...args: SharedTreeArgs<WriteFormat.v0_1_1>);
+    // (undocumented)
     applyEdit(...changes: readonly Change[]): Edit<InternalizedChange>;
     // (undocumented)
     applyEdit(changes: readonly Change[]): Edit<InternalizedChange>;
+    // (undocumented)
     applyEditInternal(editOrChanges: Edit<ChangeInternal> | readonly ChangeInternal[]): Edit<ChangeInternal>;
     protected applyStashedOp(op: unknown): void;
+    // (undocumented)
     attributeNodeId(id: NodeId): AttributionId;
+    // (undocumented)
     get attributionId(): AttributionId;
+    // (undocumented)
     convertToNodeId(id: StableNodeId): NodeId;
+    // (undocumented)
     convertToStableNodeId(id: NodeId): StableNodeId;
     static create(runtime: IFluidDataStoreRuntime, id?: string): SharedTree;
     // (undocumented)
     get currentView(): RevisionView;
     // (undocumented)
     get edits(): OrderedEditSet<InternalizedChange>;
+    // (undocumented)
     equals(sharedTree: SharedTree): boolean;
+    // (undocumented)
     generateNodeId(override?: string): NodeId;
+    // (undocumented)
     getAttachSummary(fullTree?: boolean | undefined, trackState?: boolean | undefined, telemetryContext?: ITelemetryContext | undefined): ISummaryTreeWithStats;
     static getFactory(...args: SharedTreeArgs<WriteFormat.v0_0_2>): SharedTreeFactory;
     // (undocumented)
@@ -656,28 +702,45 @@ export class SharedTree extends SharedObject<ISharedTreeEvents> implements NodeI
     static getFactory(): SharedTreeFactory;
     // (undocumented)
     getRuntime(): IFluidDataStoreRuntime;
+    // (undocumented)
     getWriteFormat(): WriteFormat;
+    // (undocumented)
     internalizeChange(change: Change): ChangeInternal;
+    // (undocumented)
     protected loadCore(storage: IChannelStorageService): Promise<void>;
+    // (undocumented)
     loadSerializedSummary(blobData: string): ITelemetryBaseProperties;
+    // (undocumented)
     loadSummary(summary: SharedTreeSummaryBase): void;
+    // (undocumented)
     readonly logger: ITelemetryLoggerExt;
+    // (undocumented)
     get logViewer(): LogViewer;
+    // (undocumented)
     mergeEditsFrom(other: SharedTree, edits: Iterable<Edit<InternalizedChange>>, stableIdRemapper?: (id: StableNodeId) => StableNodeId): EditId[];
+    // (undocumented)
     protected onDisconnect(): void;
     // (undocumented)
     protected processMessagesCore(messagesCollection: IRuntimeMessageCollection): void;
+    // (undocumented)
     protected registerCore(): void;
     // (undocumented)
     protected reSubmitCore(op: unknown, localOpMetadata?: StashedLocalOpMetadata): void;
+    // (undocumented)
     revert(editId: EditId): EditId | undefined;
+    // (undocumented)
     revertChanges(changes: readonly InternalizedChange[], before: RevisionView): ChangeInternal[] | undefined;
+    // (undocumented)
     saveSerializedSummary(options?: {
         serializer?: IFluidSerializer;
     }): string;
+    // (undocumented)
     saveSummary(): SharedTreeSummaryBase;
+    // (undocumented)
     summarizeCore(serializer: IFluidSerializer): ISummaryTreeWithStats;
+    // (undocumented)
     tryConvertToNodeId(id: StableNodeId): NodeId | undefined;
+    // (undocumented)
     tryConvertToStableNodeId(id: NodeId): StableNodeId | undefined;
 }
 
@@ -703,10 +766,13 @@ export enum SharedTreeEvent {
 export class SharedTreeFactory implements IChannelFactory {
     constructor(...args: SharedTreeArgs);
     static Attributes: IChannelAttributes;
+    // (undocumented)
     get attributes(): IChannelAttributes;
     create(runtime: IFluidDataStoreRuntime, id: string): SharedTree;
+    // (undocumented)
     load(runtime: IFluidDataStoreRuntime, id: string, services: IChannelServices, _channelAttributes: Readonly<IChannelAttributes>): Promise<SharedTree>;
     static Type: string;
+    // (undocumented)
     get type(): string;
 }
 
@@ -1092,6 +1158,7 @@ export type UuidString = string & {
 // @alpha
 export interface ValidEditingResult extends EditingResultBase {
     readonly after: RevisionView;
+    // (undocumented)
     readonly status: EditStatus.Applied;
 }
 

@@ -18,10 +18,13 @@ import {
 
 import type {
 	IRefreshSummaryAckOptions,
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 	IRetriableFailureError,
 	ISubmitSummaryOptions,
 	ISummarizeHeuristicData,
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 	SubmitSummaryFailureData,
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 	SubmitSummaryResult,
 	SummaryGeneratorTelemetry,
 } from "../summarizerTypes.js";
@@ -31,37 +34,57 @@ import {
 	raceTimer,
 	type SummarizeErrorCode,
 } from "../summarizerUtils.js";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import type { IClientSummaryWatcher } from "../summaryCollection.js";
 
 import { SummarizeResultBuilder } from "./summaryResultBuilder.js";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import type { INackSummaryResult, ISummarizeResults } from "./summaryResultTypes.js";
 
 // Send some telemetry if generate summary takes too long
 const maxSummarizeTimeoutTime = 20000; // 20 sec
 const maxSummarizeTimeoutCount = 5; // Double and resend 5 times
 
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
+type SubmitSummary = (options: ISubmitSummaryOptions) => Promise<SubmitSummaryResult>;
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
+type SummaryWatcher = Pick<IClientSummaryWatcher, "watchSummary">;
+
 /**
  * This class generates and tracks a summary attempt.
  */
 export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
-	private readonly summarizeTimer: Timer;
-	private activeTelemetryContext?: TelemetryContext;
+	readonly #summarizeTimer: Timer;
+	#activeTelemetryContext?: TelemetryContext;
+	readonly #pendingAckTimer: IPromiseTimer;
+	readonly #heuristicData: ISummarizeHeuristicData;
+	readonly #successfulSummaryCallback: () => void;
+	readonly #submitSummaryCallback: SubmitSummary;
+	readonly #summaryWatcher: SummaryWatcher;
+	readonly #refreshLatestSummaryCallback: (
+		options: IRefreshSummaryAckOptions,
+	) => Promise<void>;
+	readonly #logger: TelemetryLoggerExt;
+
 	constructor(
-		private readonly pendingAckTimer: IPromiseTimer,
-		private readonly heuristicData: ISummarizeHeuristicData,
-		private readonly submitSummaryCallback: (
-			options: ISubmitSummaryOptions,
-		) => Promise<SubmitSummaryResult>,
-		private readonly successfulSummaryCallback: () => void,
-		private readonly refreshLatestSummaryCallback: (
-			options: IRefreshSummaryAckOptions,
-		) => Promise<void>,
-		private readonly summaryWatcher: Pick<IClientSummaryWatcher, "watchSummary">,
-		private readonly logger: TelemetryLoggerExt,
+		pendingAckTimer: IPromiseTimer,
+		heuristicData: ISummarizeHeuristicData,
+		submitSummaryCallback: SubmitSummary,
+		successfulSummaryCallback: () => void,
+		refreshLatestSummaryCallback: (options: IRefreshSummaryAckOptions) => Promise<void>,
+		summaryWatcher: SummaryWatcher,
+		logger: TelemetryLoggerExt,
 	) {
 		super();
-		this.summarizeTimer = new Timer(maxSummarizeTimeoutTime, () =>
-			this.summarizeTimerHandler(maxSummarizeTimeoutTime, 1),
+		this.#submitSummaryCallback = submitSummaryCallback;
+		this.#summaryWatcher = summaryWatcher;
+		this.#pendingAckTimer = pendingAckTimer;
+		this.#heuristicData = heuristicData;
+		this.#successfulSummaryCallback = successfulSummaryCallback;
+		this.#refreshLatestSummaryCallback = refreshLatestSummaryCallback;
+		this.#logger = logger;
+		this.#summarizeTimer = new Timer(maxSummarizeTimeoutTime, () =>
+			this.#summarizeTimerHandler(maxSummarizeTimeoutTime, 1),
 		);
 	}
 
@@ -74,8 +97,10 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 	public summarize(
 		summaryOptions: ISubmitSummaryOptions,
 		resultsBuilder = new SummarizeResultBuilder(),
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 	): ISummarizeResults {
-		this.summarizeCore(summaryOptions, resultsBuilder).catch(
+		this.#summarizeCore(summaryOptions, resultsBuilder).catch(
+			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			(error: IRetriableFailureError) => {
 				const message = "UnexpectedSummarizeError";
 				summaryOptions.summaryLogger.sendErrorEvent({ eventName: message }, error);
@@ -86,7 +111,7 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 		return resultsBuilder.build();
 	}
 
-	private async summarizeCore(
+	async #summarizeCore(
 		submitSummaryOptions: ISubmitSummaryOptions,
 		resultsBuilder: SummarizeResultBuilder,
 	): Promise<void> {
@@ -99,20 +124,20 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 
 		telemetryContext.setCurrentSummarizeStep("submitSummary");
 		const submitOptions = { ...submitSummaryOptions, telemetryContext };
-		this.activeTelemetryContext = telemetryContext;
+		this.#activeTelemetryContext = telemetryContext;
 
 		// Note: timeSinceLastAttempt and timeSinceLastSummary for the
 		// first summary are basically the time since the summarizer was loaded.
-		const timeSinceLastAttempt = Date.now() - this.heuristicData.lastAttempt.summaryTime;
+		const timeSinceLastAttempt = Date.now() - this.#heuristicData.lastAttempt.summaryTime;
 		const timeSinceLastSummary =
-			Date.now() - this.heuristicData.lastSuccessfulSummary.summaryTime;
+			Date.now() - this.#heuristicData.lastSuccessfulSummary.summaryTime;
 		let summarizeTelemetryProps: SummaryGeneratorTelemetry = {
 			...summarizeOptions,
 			fullTree: summarizeOptions.fullTree ?? false,
 			timeSinceLastAttempt,
 			timeSinceLastSummary,
-			nonRuntimeOpsSinceLastSummary: this.heuristicData.numNonRuntimeOps,
-			runtimeOpsSinceLastSummary: this.heuristicData.numRuntimeOps,
+			nonRuntimeOpsSinceLastSummary: this.#heuristicData.numNonRuntimeOps,
+			runtimeOpsSinceLastSummary: this.#heuristicData.numRuntimeOps,
 		};
 
 		const summarizeEvent = PerformanceEvent.start(
@@ -124,6 +149,7 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 			{ start: true, end: true, cancel: "generic" },
 		);
 
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		let summaryData: SubmitSummaryResult | undefined;
 
 		/**
@@ -133,9 +159,12 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 		 */
 		const summaryFail = (
 			errorCode: SummarizeErrorCode,
+			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			error: IRetriableFailureError,
 			properties?: SummaryGeneratorTelemetry,
+			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			submitFailureResult?: SubmitSummaryFailureData,
+			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			nackSummaryResult?: INackSummaryResult,
 		): void => {
 			// Report any failure as an error unless it was due to cancellation (like "disconnected" error)
@@ -162,13 +191,13 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 		};
 
 		// Wait to generate and send summary
-		this.summarizeTimer.start();
+		this.#summarizeTimer.start();
 		try {
 			telemetryContext.setCurrentSummarizeStep("generateSummary");
 			// Need to save refSeqNum before we record new attempt (happens as part of submitSummaryCallback)
-			const lastAttemptRefSeqNum = this.heuristicData.lastAttempt.refSequenceNumber;
+			const lastAttemptRefSeqNum = this.#heuristicData.lastAttempt.refSequenceNumber;
 
-			summaryData = await this.submitSummaryCallback(submitOptions);
+			summaryData = await this.#submitSummaryCallback(submitOptions);
 			telemetryContext.setCurrentSummarizeStep("submitSummaryOp");
 
 			// Cumulatively add telemetry properties based on how far generateSummary went.
@@ -179,10 +208,11 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 				minimumSequenceNumber: summaryData.minimumSequenceNumber,
 				opsSinceLastAttempt: referenceSequenceNumber - lastAttemptRefSeqNum,
 				opsSinceLastSummary:
-					referenceSequenceNumber - this.heuristicData.lastSuccessfulSummary.refSequenceNumber,
+					referenceSequenceNumber -
+					this.#heuristicData.lastSuccessfulSummary.refSequenceNumber,
 				stage: summaryData.stage,
 			};
-			summarizeTelemetryProps = this.addSummaryDataToTelemetryProps(
+			summarizeTelemetryProps = this.#addSummaryDataToTelemetryProps(
 				summaryData,
 				summarizeTelemetryProps,
 			);
@@ -211,14 +241,17 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 				const { summarizedDataStoreCount, gcStateUpdatedDataStoreCount = 0 } =
 					summaryData.summaryStats;
 				if (
+					// Sequence gaps cannot recover missing logical op counts: grouped ops share sequence
+					// numbers. Only validate when the counts cover all ops since the acknowledged baseline.
+					!this.#heuristicData.hasMissingOpData &&
 					summarizedDataStoreCount >
-					gcStateUpdatedDataStoreCount + this.heuristicData.opsSinceLastSummary
+						gcStateUpdatedDataStoreCount + this.#heuristicData.opsSinceLastSummary
 				) {
 					summaryLogger.sendErrorEvent({
 						eventName: "IncrementalSummaryViolation",
 						summarizedDataStoreCount,
 						gcStateUpdatedDataStoreCount,
-						opsSinceLastSummary: this.heuristicData.opsSinceLastSummary,
+						opsSinceLastSummary: this.#heuristicData.opsSinceLastSummary,
 					});
 				}
 			}
@@ -241,16 +274,16 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 			);
 		} finally {
 			if (summaryData === undefined) {
-				this.heuristicData.recordAttempt();
+				this.#heuristicData.recordAttempt();
 			}
-			this.summarizeTimer.clear();
+			this.#summarizeTimer.clear();
 		}
 
 		telemetryContext.setCurrentSummarizeStep("waitForSummaryAck");
 
 		try {
-			const pendingTimeoutP = this.pendingAckTimer.start();
-			const summary = this.summaryWatcher.watchSummary(summaryData.clientSequenceNumber);
+			const pendingTimeoutP = this.#pendingAckTimer.start();
+			const summary = this.#summaryWatcher.watchSummary(summaryData.clientSequenceNumber);
 
 			// Wait for broadcast
 			const waitBroadcastResult = await raceTimer(
@@ -273,13 +306,13 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 			}
 			const summarizeOp = waitBroadcastResult.value;
 
-			const broadcastDuration = Date.now() - this.heuristicData.lastAttempt.summaryTime;
+			const broadcastDuration = Date.now() - this.#heuristicData.lastAttempt.summaryTime;
 			resultsBuilder.summaryOpBroadcasted.resolve({
 				success: true,
 				data: { summarizeOp, broadcastDuration },
 			});
 
-			this.heuristicData.lastAttempt.summarySequenceNumber = summarizeOp.sequenceNumber;
+			this.#heuristicData.lastAttempt.summarySequenceNumber = summarizeOp.sequenceNumber;
 			summaryLogger.sendTelemetryEvent({
 				eventName: "Summarize_Op",
 				duration: broadcastDuration,
@@ -308,10 +341,10 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 				);
 			}
 			const ackNackOp = waitAckNackResult.value;
-			this.pendingAckTimer.clear();
+			this.#pendingAckTimer.clear();
 
 			// Update for success/failure
-			const ackNackDuration = Date.now() - this.heuristicData.lastAttempt.summaryTime;
+			const ackNackDuration = Date.now() - this.#heuristicData.lastAttempt.summaryTime;
 
 			// adding new properties
 			summarizeTelemetryProps = {
@@ -322,15 +355,15 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 			};
 			if (ackNackOp.type === MessageType.SummaryAck) {
 				telemetryContext.setCurrentSummarizeStep("ackReceived");
-				this.heuristicData.markLastAttemptAsSuccessful();
-				this.successfulSummaryCallback();
+				this.#heuristicData.markLastAttemptAsSuccessful();
+				this.#successfulSummaryCallback();
 				summarizeEvent.end({
 					...summarizeTelemetryProps,
 					handle: ackNackOp.contents.handle,
 				});
 				// This processes the summary ack of the successful summary. This is so that the next summary does not
 				// start before the ack of the previous summary is processed.
-				await this.refreshLatestSummaryCallback({
+				await this.#refreshLatestSummaryCallback({
 					proposalHandle: summarizeOp.contents.handle,
 					ackHandle: ackNackOp.contents.handle,
 					summaryRefSeq: summarizeOp.referenceSequenceNumber,
@@ -372,12 +405,13 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 				);
 			}
 		} finally {
-			this.pendingAckTimer.clear();
-			this.activeTelemetryContext = undefined;
+			this.#pendingAckTimer.clear();
+			this.#activeTelemetryContext = undefined;
 		}
 	}
 
-	private addSummaryDataToTelemetryProps(
+	#addSummaryDataToTelemetryProps(
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		summaryData: SubmitSummaryResult,
 		initialProps: SummaryGeneratorTelemetry,
 	): SummaryGeneratorTelemetry {
@@ -412,8 +446,8 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 					handle: summaryData.handle,
 					uploadDuration: summaryData.uploadDuration,
 					clientSequenceNumber: summaryData.clientSequenceNumber,
-					hasMissingOpData: this.heuristicData.hasMissingOpData,
-					opsSizesSinceLastSummary: this.heuristicData.totalOpsSize,
+					hasMissingOpData: this.#heuristicData.hasMissingOpData,
+					opsSizesSinceLastSummary: this.#heuristicData.totalOpsSize,
 				};
 			}
 
@@ -425,30 +459,30 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 		return initialProps;
 	}
 
-	private summarizeTimerHandler(time: number, count: number): void {
-		this.logger.sendPerformanceEvent({
+	#summarizeTimerHandler(time: number, count: number): void {
+		this.#logger.sendPerformanceEvent({
 			eventName: "SummarizeTimeout",
 			timeoutTime: time,
 			timeoutCount: count,
-			currentSummarizeStep: this.activeTelemetryContext?.getCurrentSummarizeStep(),
+			currentSummarizeStep: this.#activeTelemetryContext?.getCurrentSummarizeStep(),
 		});
 		this.emit("summarizeTimeout", {
 			timeoutCount: count,
-			currentSummarizeStep: this.activeTelemetryContext?.getCurrentSummarizeStep(),
-			numUnsummarizedRuntimeOps: this.heuristicData.numRuntimeOps,
-			numUnsummarizedNonRuntimeOps: this.heuristicData.numNonRuntimeOps,
+			currentSummarizeStep: this.#activeTelemetryContext?.getCurrentSummarizeStep(),
+			numUnsummarizedRuntimeOps: this.#heuristicData.numRuntimeOps,
+			numUnsummarizedNonRuntimeOps: this.#heuristicData.numNonRuntimeOps,
 		});
 		if (count < maxSummarizeTimeoutCount) {
 			// Double and start a new timer
 			const nextTime = time * 2;
-			this.summarizeTimer.start(nextTime, () =>
-				this.summarizeTimerHandler(nextTime, count + 1),
+			this.#summarizeTimer.start(nextTime, () =>
+				this.#summarizeTimerHandler(nextTime, count + 1),
 			);
 		}
 	}
 
 	public dispose(): void {
-		this.summarizeTimer.clear();
-		this.activeTelemetryContext = undefined;
+		this.#summarizeTimer.clear();
+		this.#activeTelemetryContext = undefined;
 	}
 }

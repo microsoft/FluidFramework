@@ -6,6 +6,7 @@
 export {
 	collectContiguousRanges,
 	type IndexRange,
+	replaceArrayRange,
 	validateIndex,
 	validateIndexRange,
 	validatePositiveIndex,
@@ -22,7 +23,8 @@ export {
 	strictEnum,
 	unbrand,
 } from "./brand.js";
-export { brandedNumberType, brandedStringType } from "./typeboxBrand.js";
+export { brandedIntegerType, brandedNumberType, brandedStringType } from "./typeboxBrand.js";
+export { stringKeyRecord, typeboxInterface } from "./typebox.js";
 export {
 	brandOpaque,
 	extractFromOpaque,
@@ -46,7 +48,13 @@ export {
 	nestedMapFromFlatList,
 	getOrCreateInNestedMap,
 } from "./nestedMap.js";
-export { addToNestedSet, type NestedSet, nestedSetContains } from "./nestedSet.js";
+export {
+	addToNestedSet,
+	type NestedSet,
+	nestedSetContains,
+	populatedNestedSet,
+} from "./nestedSet.js";
+export { MapOfSets } from "./mapOfSets.js";
 export { type OffsetList, OffsetListFactory } from "./offsetList.js";
 export type {
 	areSafelyAssignable,
@@ -109,6 +117,7 @@ export {
 	iterableHasSome,
 } from "./utils.js";
 export { ReferenceCountedBase, type ReferenceCounted } from "./referenceCounting.js";
+export { StringPiece, StringSequence, stringBufferSize } from "./stringStorage.js";
 
 export type {
 	_RecursiveTrick,
@@ -134,9 +143,18 @@ export {
 
 export {
 	RangeMap,
+	type RangeMapEntry,
 	type RangeQueryResult,
+	type RangeQueryResultFragment,
 	newIntegerRangeMap,
+	areAdjacentIntegerRanges,
 } from "./rangeMap.js";
+
+export {
+	type HasCount,
+	type CoalescableRanges,
+	createCoalescableRanges,
+} from "./coalescableRanges.js";
 
 export {
 	type IdAllocator,
@@ -182,3 +200,5 @@ export {
 	type IdDecoderOptionsOriginatorless,
 	type IdDecoderOptionsWithOriginator,
 } from "./compressedIds.js";
+
+export { merge, hasConflict, type ObjectTransform } from "./objMerge.js";

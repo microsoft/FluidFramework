@@ -1,6 +1,6 @@
 {
 	"name": "@fluidframework/core-interfaces",
-	"version": "3.1.0",
+	"version": "3.17.0",
 	"description": "Fluid object interfaces",
 	"homepage": "https://fluidframework.com",
 	"repository": {
@@ -15,24 +15,15 @@
 	"exports": {
 		".": {
 			"types": "./lib/public.d.ts",
-			"default": "./lib/index.js",
-			"internal-entrypoint-generation": {
-				"types": "./dist/public.d.ts"
-			}
+			"default": "./lib/index.js"
 		},
 		"./legacy": {
 			"types": "./lib/legacy.d.ts",
-			"default": "./lib/index.js",
-			"internal-entrypoint-generation": {
-				"types": "./dist/legacy.d.ts"
-			}
+			"default": "./lib/index.js"
 		},
 		"./legacy/alpha": {
 			"types": "./lib/legacy.alpha.d.ts",
-			"default": "./lib/index.js",
-			"internal-entrypoint-generation": {
-				"types": "./dist/legacy.alpha.d.ts"
-			}
+			"default": "./lib/index.js"
 		},
 		"./internal": {
 			"types": "./lib/internal.d.ts",
@@ -50,7 +41,6 @@
 		"build:compile": "fluid-build . --task compile",
 		"build:docs": "api-extractor run --local --config api-extractor/api-extractor-model.json",
 		"build:entrypoints": "fluid-build . --task build:entrypoints",
-		"build:entrypoints:cjs": "flub generate entrypoints --resolutionConditions require --outFileLegacyBeta legacy --outFileLegacyAlpha legacy.alpha --outDir ./dist",
 		"build:entrypoints:esm": "flub generate entrypoints --outFileLegacyBeta legacy --outFileLegacyAlpha legacy.alpha --outDir ./lib",
 		"build:esm": "tsc --project ./tsconfig.json",
 		"build:test": "npm run build:test:esm && npm run build:test:cjs && npm run build:test:esm:no-exactOptionalPropertyTypes",
@@ -61,9 +51,6 @@
 		"check:biome": "biome check .",
 		"check:exports": "concurrently \"npm:check:exports:*\"",
 		"check:exports:bundle-release-tags": "api-extractor run --config api-extractor/api-extractor-lint-bundle.json",
-		"check:exports:cjs:legacy": "api-extractor run --config api-extractor/api-extractor-lint-legacy.cjs.json",
-		"check:exports:cjs:legacy.alpha": "api-extractor run --config api-extractor/api-extractor-lint-legacy.alpha.cjs.json",
-		"check:exports:cjs:public": "api-extractor run --config api-extractor/api-extractor-lint-public.cjs.json",
 		"check:exports:esm:internal/exposedUtilityTypes": "api-extractor run --config api-extractor/api-extractor-lint-internal-exposedUtilityTypes.esm.json",
 		"check:exports:esm:legacy": "api-extractor run --config api-extractor/api-extractor-lint-legacy.esm.json",
 		"check:exports:esm:legacy.alpha": "api-extractor run --config api-extractor/api-extractor-lint-legacy.alpha.esm.json",
@@ -117,11 +104,12 @@
 		"@fluid-tools/build-cli": "catalog:buildTools",
 		"@fluidframework/build-common": "^2.0.3",
 		"@fluidframework/build-tools": "catalog:buildTools",
-		"@fluidframework/core-interfaces-previous": "npm:@fluidframework/core-interfaces@2.116.0",
+		"@fluidframework/core-interfaces-previous": "npm:@fluidframework/core-interfaces@3.15.0",
 		"@fluidframework/eslint-config-fluid": "catalog:eslint",
-		"@microsoft/api-extractor": "7.58.1",
+		"@microsoft/api-extractor": "7.60.1",
 		"@types/mocha": "^10.0.10",
 		"@types/node": "catalog:types",
+		"@types/xml2js": "^0.4.14",
 		"c8": "^10.1.3",
 		"concurrently": "^10.0.3",
 		"copyfiles": "^2.4.1",
@@ -131,7 +119,8 @@
 		"mocha": "^11.7.5",
 		"mocha-multi-reporters": "^1.5.1",
 		"rimraf": "^6.1.3",
-		"typescript": "~6.0.3"
+		"typescript": "catalog:TypeScript",
+		"xml2js": "^0.6.2"
 	},
 	"fluidBuild": {
 		"tasks": {
@@ -141,14 +130,7 @@
 		}
 	},
 	"typeValidation": {
-		"broken": {
-			"Interface_LogLevelConst": {
-				"backCompat": false
-			},
-			"Variable_LogLevel": {
-				"backCompat": false
-			}
-		},
+		"broken": {},
 		"entrypoint": "legacy"
 	}
 }

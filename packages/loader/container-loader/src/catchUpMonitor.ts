@@ -29,14 +29,14 @@ export interface ICatchUpMonitor extends IDisposable {
  * that were known at the time the monitor was created.
  */
 export class CatchUpMonitor implements ICatchUpMonitor {
-	private readonly targetSeqNumber: number;
-	private caughtUp: boolean = false;
+	readonly #targetSeqNumber: number;
+	#caughtUp: boolean = false;
 
 	private readonly opHandler = (
 		message: Pick<ISequencedDocumentMessage, "sequenceNumber">,
 	): void => {
-		if (!this.caughtUp && message.sequenceNumber >= this.targetSeqNumber) {
-			this.caughtUp = true;
+		if (!this.#caughtUp && message.sequenceNumber >= this.#targetSeqNumber) {
+			this.#caughtUp = true;
 			this.listener();
 		}
 	};
@@ -56,10 +56,10 @@ export class CatchUpMonitor implements ICatchUpMonitor {
 		private readonly deltaManager: IDeltaManager<unknown, unknown>,
 		private readonly listener: CaughtUpListener,
 	) {
-		this.targetSeqNumber = this.deltaManager.lastKnownSeqNumber;
+		this.#targetSeqNumber = this.deltaManager.lastKnownSeqNumber;
 
 		assert(
-			this.targetSeqNumber >= this.deltaManager.lastSequenceNumber,
+			this.#targetSeqNumber >= this.deltaManager.lastSequenceNumber,
 			0x37c /* Cannot wait for seqNumber below last processed sequence number */,
 		);
 
@@ -79,16 +79,10 @@ export class CatchUpMonitor implements ICatchUpMonitor {
 
 	private _disposed: boolean = false;
 
-	/**
-	 * {@inheritDoc @fluidframework/core-interfaces#IDisposable.disposed}
-	 */
 	public get disposed(): boolean {
 		return this._disposed;
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/core-interfaces#IDisposable.dispose}
-	 */
 	public dispose(): void {
 		if (this._disposed) {
 			return;

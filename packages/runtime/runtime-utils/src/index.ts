@@ -16,6 +16,7 @@ export {
 	compareFluidHandles,
 	encodeHandleForSerialization,
 	FluidHandleBase,
+	getDataStorePackagePath,
 	isFluidHandle,
 	isFluidHandleInternalPayloadPending,
 	isFluidHandlePayloadPending,
@@ -85,6 +86,8 @@ export type {
 export type { Audience } from "./serviceClientBase.js";
 export {
 	DataStoreKindImplementation,
+	dataStoreKindFromFactory,
+	fluidContainerFromLegacy,
 	ServiceContainerBase,
 	getContainerAudience,
 } from "./serviceClientBase.js";

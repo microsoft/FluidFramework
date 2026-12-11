@@ -141,7 +141,7 @@ export class ConnectionManager implements IConnectionManager {
 	/**
 	 * Connection mode used when reconnecting on error or disconnect.
 	 */
-	private readonly defaultReconnectionMode: ConnectionMode;
+	readonly #defaultReconnectionMode: ConnectionMode;
 
 	/**
 	 * Tracks the current in-progress connection attempt. Undefined if there is none.
@@ -154,7 +154,7 @@ export class ConnectionManager implements IConnectionManager {
 	/**
 	 * Details about connection. undefined if there is no active connection.
 	 */
-	private _connectionDetails?: IConnectionDetailsInternal;
+	#_connectionDetails?: IConnectionDetailsInternal;
 
 	/**
 	 * file ACL - whether user has only read-only access to a file
@@ -164,42 +164,42 @@ export class ConnectionManager implements IConnectionManager {
 	/**
 	 * tracks host requiring read-only mode.
 	 */
-	private _forceReadonly = false;
+	#_forceReadonly = false;
 
 	/**
 	 * Controls whether the DeltaManager will automatically reconnect to the delta stream after receiving a disconnect.
 	 */
-	private _reconnectMode: ReconnectMode;
+	#_reconnectMode: ReconnectMode;
 
 	/**
 	 * True if there is pending (async) reconnection from "read" to "write"
 	 */
-	private pendingReconnect = false;
+	#pendingReconnect = false;
 
 	private clientSequenceNumber = 0;
 	private clientSequenceNumberObserved = 0;
 	/**
 	 * Counts the number of non-runtime ops sent by the client which may not be acked.
 	 */
-	private localOpsToIgnore = 0;
+	#localOpsToIgnore = 0;
 
 	/**
 	 * track clientId used last time when we sent any ops
 	 */
 	private lastSubmittedClientId: string | undefined;
 
-	private connectFirstConnection = true;
+	#connectFirstConnection = true;
 
-	private _connectionVerboseProps: Record<string, string | number> = {};
+	#_connectionVerboseProps: Record<string, string | number> = {};
 
-	private _connectionProps: ITelemetryBaseProperties = {};
+	#_connectionProps: ITelemetryBaseProperties = {};
 
 	private _disposed = false;
 
 	private readonly _outbound: DeltaQueue<IDocumentMessage[]>;
 
 	public get connectionVerboseProps(): Record<string, string | number> {
-		return this._connectionVerboseProps;
+		return this.#_connectionVerboseProps;
 	}
 
 	public readonly clientDetails: IClientDetails;
@@ -223,7 +223,7 @@ export class ConnectionManager implements IConnectionManager {
 	 * Details about connection. Returns undefined if there is no active connection.
 	 */
 	public get connectionDetails(): IConnectionDetailsInternal | undefined {
-		return this._connectionDetails;
+		return this.#_connectionDetails;
 	}
 
 	/**
@@ -231,7 +231,7 @@ export class ConnectionManager implements IConnectionManager {
 	 * If set to Never, then reconnecting will never be allowed.
 	 */
 	public get reconnectMode(): ReconnectMode {
-		return this._reconnectMode;
+		return this.#_reconnectMode;
 	}
 
 	public get maxMessageSize(): number {
@@ -264,30 +264,46 @@ export class ConnectionManager implements IConnectionManager {
 	public get connectionProps(): ITelemetryBaseProperties {
 		return this.connection === undefined
 			? {
-					...this._connectionProps,
+					...this.#_connectionProps,
 					// Report how many ops this client sent in last disconnected session
 					sentOps: this.clientSequenceNumber,
 				}
-			: this._connectionProps;
+			: this.#_connectionProps;
 	}
 
 	public shouldJoinWrite(): boolean {
-		// We don't have to wait for ack for topmost NoOps. So subtract those.
-		const outstandingOps =
-			this.clientSequenceNumberObserved < this.clientSequenceNumber - this.localOpsToIgnore;
-
 		// Previous behavior was to force write mode here only when there are outstanding ops (besides
-		// no-ops). The dirty signal from runtime should provide the same behavior, but also support
-		// stashed ops that weren't submitted to container layer yet. For safety, we want to retain the
-		// same behavior whenever dirty is false.
+		// no-ops). Op dirty state provides the same behavior for stashed ops that have not reached the
+		// container layer yet, while aggregate dirty state may additionally request write mode for local
+		// work that has not produced an operation yet.
+		const outstandingOps = this.hasOutstandingOps;
+		const opDirty = this.containerOpDirty();
 		const isDirty = this.containerDirty();
-		if (outstandingOps !== isDirty) {
+		if (outstandingOps !== opDirty) {
 			this.logger.sendTelemetryEvent({
 				eventName: "DesiredConnectionModeMismatch",
-				details: JSON.stringify({ outstandingOps, isDirty }),
+				details: JSON.stringify({ outstandingOps, opDirty, isDirty }),
 			});
 		}
 		return outstandingOps || isDirty;
+	}
+
+	/**
+	 * Whether the current or prior connection may still have local operations in flight.
+	 *
+	 * @remarks Unlike {@link ConnectionManager.shouldJoinWrite}, this deliberately excludes aggregate
+	 * dirty-state contributions that have not produced an operation. Reconnect ordering only needs to
+	 * wait for the previous client when an operation could still be sequenced under that client's ID.
+	 */
+	public hasPendingOps(): boolean {
+		return this.hasOutstandingOps || this.containerOpDirty();
+	}
+
+	private get hasOutstandingOps(): boolean {
+		// We don't have to wait for acknowledgement of topmost NoOps, so subtract those.
+		return (
+			this.clientSequenceNumberObserved < this.clientSequenceNumber - this.#localOpsToIgnore
+		);
 	}
 
 	/**
@@ -310,10 +326,10 @@ export class ConnectionManager implements IConnectionManager {
 			storageOnly = true;
 			storageOnlyReason = this.connection.storageOnlyReason;
 		}
-		if (storageOnly || this._forceReadonly || this._readonlyPermissions === true) {
+		if (storageOnly || this.#_forceReadonly || this._readonlyPermissions === true) {
 			return {
 				readonly: true,
-				forced: this._forceReadonly,
+				forced: this.#_forceReadonly,
 				permissions: this._readonlyPermissions,
 				storageOnly,
 				storageOnlyReason,
@@ -344,6 +360,7 @@ export class ConnectionManager implements IConnectionManager {
 	constructor(
 		private readonly serviceProvider: () => IDocumentService | undefined,
 		public readonly containerDirty: () => boolean,
+		private readonly containerOpDirty: () => boolean,
 		private readonly client: IClient,
 		reconnectAllowed: boolean,
 		private readonly logger: TelemetryLoggerExt,
@@ -351,8 +368,8 @@ export class ConnectionManager implements IConnectionManager {
 		private maxInitialConnectionAttempts?: number,
 	) {
 		this.clientDetails = this.client.details;
-		this.defaultReconnectionMode = this.client.mode;
-		this._reconnectMode = reconnectAllowed ? ReconnectMode.Enabled : ReconnectMode.Never;
+		this.#defaultReconnectionMode = this.client.mode;
+		this.#_reconnectMode = reconnectAllowed ? ReconnectMode.Enabled : ReconnectMode.Never;
 
 		// Outbound message queue. The outbound queue is represented as a queue of an array of ops. Ops contained
 		// within an array *must* fit within the maxMessageSize and are guaranteed to be ordered sequentially.
@@ -375,7 +392,7 @@ export class ConnectionManager implements IConnectionManager {
 		this._disposed = true;
 
 		// Ensure that things like triggerConnect() will short circuit
-		this._reconnectMode = ReconnectMode.Never;
+		this.#_reconnectMode = ReconnectMode.Never;
 
 		this._outbound.clear();
 
@@ -386,7 +403,7 @@ export class ConnectionManager implements IConnectionManager {
 
 		const oldReadonlyValue = this.readonly;
 		// This raises "disconnect" event if we have active connection.
-		this.disconnectFromDeltaStream(disconnectReason);
+		this.#disconnectFromDeltaStream(disconnectReason);
 
 		if (switchToReadonly) {
 			// Notify everyone we are in read-only state.
@@ -402,15 +419,15 @@ export class ConnectionManager implements IConnectionManager {
 	 */
 	public setAutoReconnect(mode: ReconnectMode, reason: IConnectionStateChangeReason): void {
 		assert(
-			mode !== ReconnectMode.Never && this._reconnectMode !== ReconnectMode.Never,
+			mode !== ReconnectMode.Never && this.#_reconnectMode !== ReconnectMode.Never,
 			0x278 /* "API is not supported for non-connecting or closed container" */,
 		);
 
-		this._reconnectMode = mode;
+		this.#_reconnectMode = mode;
 
 		if (mode !== ReconnectMode.Enabled) {
 			// immediately disconnect - do not rely on service eventually dropping connection.
-			this.disconnectFromDeltaStream(reason);
+			this.#disconnectFromDeltaStream(reason);
 		}
 	}
 
@@ -418,17 +435,17 @@ export class ConnectionManager implements IConnectionManager {
 	 * {@inheritDoc Container.forceReadonly}
 	 */
 	public forceReadonly(readonly: boolean): void {
-		if (readonly !== this._forceReadonly) {
+		if (readonly !== this.#_forceReadonly) {
 			this.logger.sendTelemetryEvent({
 				eventName: "ForceReadOnly",
 				value: readonly,
 			});
 		}
 		const oldValue = this.readonly;
-		this._forceReadonly = readonly;
+		this.#_forceReadonly = readonly;
 
 		if (oldValue !== this.readonly) {
-			if (this._reconnectMode === ReconnectMode.Never) {
+			if (this.#_reconnectMode === ReconnectMode.Never) {
 				throw new UsageError("API is not supported for non-connecting or closed container");
 			}
 			let reconnect = false;
@@ -440,15 +457,22 @@ export class ConnectionManager implements IConnectionManager {
 				if (this.shouldJoinWrite()) {
 					// If we have pending changes, then we will never send them - it smells like
 					// host logic error.
-					this.logger.sendErrorEvent({ eventName: "ForceReadonlyPendingChanged" });
+					this.logger.sendErrorEvent({
+						eventName: "ForceReadonlyPendingChanged",
+						details: JSON.stringify({
+							outstandingOps: this.hasOutstandingOps,
+							opDirty: this.containerOpDirty(),
+							isDirty: this.containerDirty(),
+						}),
+					});
 				}
 
-				reconnect = this.disconnectFromDeltaStream({ text: "Force readonly" });
+				reconnect = this.#disconnectFromDeltaStream({ text: "Force readonly" });
 			}
 			this.props.readonlyChangeHandler(this.readonly);
 			if (reconnect) {
 				// reconnect if we disconnected from before.
-				this.triggerConnect({ text: "Force Readonly" }, "read");
+				this.#triggerConnect({ text: "Force Readonly" }, "read");
 			}
 		}
 	}
@@ -465,19 +489,19 @@ export class ConnectionManager implements IConnectionManager {
 	}
 
 	public connect(reason: IConnectionStateChangeReason, connectionMode?: ConnectionMode): void {
-		this.connectCore(reason, connectionMode).catch((error) => {
+		this.#connectCore(reason, connectionMode).catch((error) => {
 			const normalizedError = normalizeError(error, { props: fatalConnectErrorProp });
 			this.props.closeHandler(normalizedError);
 		});
 	}
 
-	private async connectCore(
+	async #connectCore(
 		reason: IConnectionStateChangeReason,
 		connectionMode?: ConnectionMode,
 	): Promise<void> {
 		assert(!this._disposed, 0x26a /* "not closed" */);
 
-		let requestedMode = connectionMode ?? this.defaultReconnectionMode;
+		let requestedMode = connectionMode ?? this.#defaultReconnectionMode;
 
 		// if we have any non-acked ops from last connection, reconnect as "write".
 		// without that we would connect in view-only mode, which will result in immediate
@@ -517,7 +541,7 @@ export class ConnectionManager implements IConnectionManager {
 
 		if (docService.policies?.storageOnly === true) {
 			const frozenDeltaStreamConnection = new FrozenDeltaStream();
-			this.setupNewSuccessfulConnection(frozenDeltaStreamConnection, "read", reason);
+			this.#setupNewSuccessfulConnection(frozenDeltaStreamConnection, "read", reason);
 			assert(this.pendingConnection === undefined, 0x2b3 /* "logic error" */);
 			return;
 		}
@@ -708,7 +732,7 @@ export class ConnectionManager implements IConnectionManager {
 		// once connected, normal reconnect behavior should apply.
 		this.maxInitialConnectionAttempts = undefined;
 
-		this.setupNewSuccessfulConnection(connection, requestedMode, reason);
+		this.#setupNewSuccessfulConnection(connection, requestedMode, reason);
 	}
 
 	/**
@@ -716,10 +740,7 @@ export class ConnectionManager implements IConnectionManager {
 	 * And report the error if it escapes for any reason.
 	 * @param args - The connection arguments
 	 */
-	private triggerConnect(
-		reason: IConnectionStateChangeReason,
-		connectionMode: ConnectionMode,
-	): void {
+	#triggerConnect(reason: IConnectionStateChangeReason, connectionMode: ConnectionMode): void {
 		// reconnect() includes async awaits, and that causes potential race conditions
 		// where we might already have a connection. If it were to happen, it's possible that we will connect
 		// with different mode to `connectionMode`. Glancing through the caller chains, it looks like code should be
@@ -735,16 +756,15 @@ export class ConnectionManager implements IConnectionManager {
 
 	/**
 	 * Disconnect the current connection.
-	 * @param reason - Text description of disconnect reason to emit with disconnect event
-	 * @param error - Error causing the disconnect if any.
+	 * @param reason - Description and optional error causing the disconnect.
 	 * @returns A boolean that indicates if there was an existing connection (or pending connection) to disconnect
 	 */
-	private disconnectFromDeltaStream(reason: IConnectionStateChangeReason): boolean {
-		this.pendingReconnect = false;
+	#disconnectFromDeltaStream(reason: IConnectionStateChangeReason): boolean {
+		this.#pendingReconnect = false;
 
 		if (this.connection === undefined) {
 			if (this.pendingConnection !== undefined) {
-				this.cancelConnection(reason);
+				this.#cancelConnection(reason);
 				return true;
 			}
 			return false;
@@ -758,24 +778,24 @@ export class ConnectionManager implements IConnectionManager {
 		const connection = this.connection;
 		// Avoid any re-entrancy - clear object reference
 		this.connection = undefined;
-		this._connectionDetails = undefined;
+		this.#_connectionDetails = undefined;
 
 		// Remove listeners first so we don't try to retrigger this flow accidentally through reconnectOnError
 		connection.off("op", this.opHandler);
 		connection.off("signal", this.signalHandler);
-		connection.off("nack", this.nackHandler);
-		connection.off("disconnect", this.disconnectHandlerInternal);
+		connection.off("nack", this.#nackHandler);
+		connection.off("disconnect", this.#disconnectHandlerInternal);
 		connection.off("error", this.errorHandler);
 		connection.off("pong", this.props.pongHandler);
 
 		// eslint-disable-next-line @typescript-eslint/no-floating-promises
 		this._outbound.pause();
 		this._outbound.clear();
-		connection.dispose();
+		connection.dispose(reason.error === undefined ? undefined : normalizeError(reason.error));
 
 		this.props.disconnectHandler(reason);
 
-		this._connectionVerboseProps = {};
+		this.#_connectionVerboseProps = {};
 
 		return true;
 	}
@@ -783,7 +803,7 @@ export class ConnectionManager implements IConnectionManager {
 	/**
 	 * Cancel in-progress connection attempt.
 	 */
-	private cancelConnection(reason: IConnectionStateChangeReason): void {
+	#cancelConnection(reason: IConnectionStateChangeReason): void {
 		assert(
 			this.pendingConnection !== undefined,
 			0x345 /* this.pendingConnection is undefined when trying to cancel */,
@@ -805,7 +825,7 @@ export class ConnectionManager implements IConnectionManager {
 	 * initial messages.
 	 * @param connection - The newly established connection
 	 */
-	private setupNewSuccessfulConnection(
+	#setupNewSuccessfulConnection(
 		connection: IDocumentDeltaConnection,
 		requestedMode: ConnectionMode,
 		reason: IConnectionStateChangeReason,
@@ -853,7 +873,7 @@ export class ConnectionManager implements IConnectionManager {
 
 		if (this._disposed) {
 			// Raise proper events, Log telemetry event and close connection.
-			this.disconnectFromDeltaStream({ text: "ConnectionManager already closed" });
+			this.#disconnectFromDeltaStream({ text: "ConnectionManager already closed" });
 			return;
 		}
 
@@ -861,8 +881,8 @@ export class ConnectionManager implements IConnectionManager {
 
 		connection.on("op", this.opHandler);
 		connection.on("signal", this.signalHandler);
-		connection.on("nack", this.nackHandler);
-		connection.on("disconnect", this.disconnectHandlerInternal);
+		connection.on("nack", this.#nackHandler);
+		connection.on("disconnect", this.#disconnectHandlerInternal);
 		connection.on("error", this.errorHandler);
 		connection.on("pong", this.props.pongHandler);
 
@@ -877,27 +897,27 @@ export class ConnectionManager implements IConnectionManager {
 		// Some storages may provide checkpointSequenceNumber to identify how far client is behind.
 		let checkpointSequenceNumber = connection.checkpointSequenceNumber;
 
-		this._connectionVerboseProps = {
+		this.#_connectionVerboseProps = {
 			clientId: connection.clientId,
 			mode: connection.mode,
 		};
 
 		// reset connection props
-		this._connectionProps = {};
+		this.#_connectionProps = {};
 
 		if (connection.relayServiceAgent !== undefined) {
-			this._connectionVerboseProps.relayServiceAgent = connection.relayServiceAgent;
-			this._connectionProps.relayServiceAgent = connection.relayServiceAgent;
+			this.#_connectionVerboseProps.relayServiceAgent = connection.relayServiceAgent;
+			this.#_connectionProps.relayServiceAgent = connection.relayServiceAgent;
 		}
-		this._connectionProps.socketDocumentId = connection.claims.documentId;
-		this._connectionProps.connectionMode = connection.mode;
+		this.#_connectionProps.socketDocumentId = connection.claims.documentId;
+		this.#_connectionProps.connectionMode = connection.mode;
 
 		let last = -1;
 		if (initialMessages.length > 0) {
-			this._connectionVerboseProps.connectionInitialOpsFrom =
+			this.#_connectionVerboseProps.connectionInitialOpsFrom =
 				initialMessages[0].sequenceNumber;
 			last = initialMessages[initialMessages.length - 1].sequenceNumber;
-			this._connectionVerboseProps.connectionInitialOpsTo = last + 1;
+			this.#_connectionVerboseProps.connectionInitialOpsTo = last + 1;
 			// Update knowledge of how far we are behind, before raising "connect" event
 			// This is duplication of what incomingOpHandler() does, but we have to raise event before we get there,
 			// so duplicating update logic here as well.
@@ -908,16 +928,16 @@ export class ConnectionManager implements IConnectionManager {
 
 		this.props.incomingOpHandler(
 			initialMessages,
-			this.connectFirstConnection ? "InitialOps" : "ReconnectOps",
+			this.#connectFirstConnection ? "InitialOps" : "ReconnectOps",
 			connection.clientId,
 			connection.checkpointSequenceNumber,
 		);
 
-		this._connectionDetails = ConnectionManager.detailsFromConnection(connection, reason);
-		this._connectionDetails.checkpointSequenceNumber = checkpointSequenceNumber;
-		this.props.connectHandler(this._connectionDetails);
+		this.#_connectionDetails = ConnectionManager.detailsFromConnection(connection, reason);
+		this.#_connectionDetails.checkpointSequenceNumber = checkpointSequenceNumber;
+		this.props.connectHandler(this.#_connectionDetails);
 
-		this.connectFirstConnection = false;
+		this.#connectFirstConnection = false;
 
 		// Synthesize clear & join signals out of initialClients state.
 		// This allows us to have single way to process signals, and makes it simpler to initialize
@@ -968,7 +988,7 @@ export class ConnectionManager implements IConnectionManager {
 	 * @param error - Error reconnect information including whether or not to reconnect
 	 * @returns A promise that resolves when the connection is reestablished or we stop trying
 	 */
-	private reconnectOnError(requestedMode: ConnectionMode, error: IAnyDriverError): void {
+	#reconnectOnError(requestedMode: ConnectionMode, error: IAnyDriverError): void {
 		this.reconnect(requestedMode, { text: error.message, error }).catch(
 			this.props.closeHandler,
 		);
@@ -990,7 +1010,7 @@ export class ConnectionManager implements IConnectionManager {
 		// If we're already disconnected/disconnecting it's not appropriate to call this again.
 		assert(this.connection !== undefined, 0x0eb /* "Missing connection for reconnect" */);
 
-		this.disconnectFromDeltaStream(reason);
+		this.#disconnectFromDeltaStream(reason);
 
 		// We will always trigger reconnect, even if canRetry is false.
 		// Any truly fatal error state will result in container close upon attempted reconnect,
@@ -1031,7 +1051,7 @@ export class ConnectionManager implements IConnectionManager {
 		// should probably live in the driver.
 		await waitForOnline();
 
-		this.triggerConnect(
+		this.#triggerConnect(
 			{
 				text:
 					reason.error === undefined
@@ -1073,9 +1093,9 @@ export class ConnectionManager implements IConnectionManager {
 		}
 
 		if (isRuntimeMessage(message)) {
-			this.localOpsToIgnore = 0;
+			this.#localOpsToIgnore = 0;
 		} else {
-			this.localOpsToIgnore++;
+			this.#localOpsToIgnore++;
 		}
 
 		return {
@@ -1120,11 +1140,11 @@ export class ConnectionManager implements IConnectionManager {
 		// Be careful with reentrancy though - disconnected event should not be be raised in the
 		// middle of the current workflow, but rather on clean stack!
 		if (this.connectionMode === "read") {
-			if (!this.pendingReconnect) {
-				this.pendingReconnect = true;
+			if (!this.#pendingReconnect) {
+				this.#pendingReconnect = true;
 				Promise.resolve()
 					.then(async () => {
-						if (this.pendingReconnect) {
+						if (this.#pendingReconnect) {
 							// still valid?
 							await this.reconnect(
 								"write", // connectionMode
@@ -1137,7 +1157,7 @@ export class ConnectionManager implements IConnectionManager {
 			return;
 		}
 
-		assert(!this.pendingReconnect, 0x2b5 /* "logic error" */);
+		assert(!this.#pendingReconnect, 0x2b5 /* "logic error" */);
 
 		this._outbound.push(messages);
 	}
@@ -1211,7 +1231,7 @@ export class ConnectionManager implements IConnectionManager {
 	};
 
 	// Always connect in write mode after getting nacked.
-	private readonly nackHandler = (documentId: string, messages: INack[]): void => {
+	readonly #nackHandler = (documentId: string, messages: INack[]): void => {
 		const message = messages[0];
 		if (this._readonlyPermissions === true) {
 			this.props.closeHandler(
@@ -1228,17 +1248,17 @@ export class ConnectionManager implements IConnectionManager {
 			return;
 		}
 
-		this.reconnectOnError("write", reconnectInfo);
+		this.#reconnectOnError("write", reconnectInfo);
 	};
 
 	// Connection mode is always read on disconnect/error unless the system mode was write.
-	private readonly disconnectHandlerInternal = (disconnectReason: IAnyDriverError): void => {
+	readonly #disconnectHandlerInternal = (disconnectReason: IAnyDriverError): void => {
 		// Note: we might get multiple disconnect calls on same socket, as early disconnect notification
 		// ("server_disconnect", ODSP-specific) is mapped to "disconnect"
-		this.reconnectOnError(this.defaultReconnectionMode, disconnectReason);
+		this.#reconnectOnError(this.#defaultReconnectionMode, disconnectReason);
 	};
 
 	private readonly errorHandler = (error: IAnyDriverError): void => {
-		this.reconnectOnError(this.defaultReconnectionMode, error);
+		this.#reconnectOnError(this.#defaultReconnectionMode, error);
 	};
 }

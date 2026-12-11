@@ -19,6 +19,7 @@ import type {
 	ISummaryTreeWithStats,
 	ITelemetryContext,
 } from "@fluidframework/runtime-definitions/internal";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 import type {
 	IChannelView,
@@ -46,6 +47,7 @@ import {
 	type WithBreakable,
 	throwIfBroken,
 	breakingClass,
+	getOrCreate,
 } from "../util/index.js";
 
 import type { BranchId, SharedTreeBranch } from "./branch.js";
@@ -84,7 +86,7 @@ export interface SharedTreeCoreOptionsInternal extends CodecWriteOptions {
 	/**
 	 * {@inheritDoc SharedTreeOptions.retainHistory}
 	 */
-	readonly retainHistory?: boolean;
+	readonly retainHistory?: boolean | number;
 
 	/**
 	 * {@inheritDoc SharedTreeOptions.validateCommitsOnFirstSubmission}
@@ -114,16 +116,13 @@ export class SharedTreeCore<
 	implements WithBreakable, Summarizable
 {
 	private readonly editManager: EditManager<TEditor, TChange, TChangeProcessingContext>;
-	private readonly summarizables: readonly [
-		EditManagerSummarizer<TChange, TChangeProcessingContext>,
-		...Summarizable[],
-	];
+	readonly #summarizables: readonly Summarizable[];
 	/**
 	 * The sequence number that this instance is at.
 	 * This number is artificial in that it is made up by this instance as opposed to being provided by the runtime.
 	 * Is `undefined` after (and only after) this instance is attached.
 	 */
-	private detachedRevision: SeqNumber | undefined = minimumPossibleSequenceNumber;
+	#detachedRevision: SeqNumber | undefined = minimumPossibleSequenceNumber;
 
 	/**
 	 * Used to encode/decode messages sent to/received from the Fluid runtime.
@@ -134,18 +133,18 @@ export class SharedTreeCore<
 	 * as necessary (e.g. an upgrade op came in, or the configuration changed within the collab window
 	 * and an op needs to be interpreted which isn't written with the current configuration).
 	 */
-	private readonly messageCodec: IJsonCodec<
+	readonly #messageCodec: IJsonCodec<
 		DecodedMessage<TChange>,
 		unknown,
 		unknown,
 		MessageEncodingContext
 	>;
 
-	private readonly enrichers: Map<BranchId, EnricherState<TChange>> = new Map();
+	readonly #enrichers: Map<BranchId, EnricherState<TChange>> = new Map();
 
 	public readonly mintRevisionTag: () => RevisionTag;
 
-	private readonly schemaAndPolicy: ClonableSchemaAndPolicy;
+	readonly #schemaAndPolicy: ClonableSchemaAndPolicy;
 
 	private static readonly maxBranchNameLength = 1024;
 
@@ -180,7 +179,7 @@ export class SharedTreeCore<
 			true /* supportPreVersioningFormat */,
 		);
 
-		this.schemaAndPolicy = {
+		this.#schemaAndPolicy = {
 			schema,
 			policy: schemaPolicy,
 		};
@@ -205,8 +204,8 @@ export class SharedTreeCore<
 			this.mintRevisionTag,
 			(branchId) => this.registerSharedBranch(branchId),
 			rebaseLogger,
-			coreOptions.retainHistory ?? false,
 		);
+		this.editManager.setHistoryRetention(coreOptions.retainHistory ?? false);
 
 		this.registerSharedBranch("main");
 
@@ -217,13 +216,13 @@ export class SharedTreeCore<
 			dependentChangeFormatVersion: changeFormatVersionForEditManager,
 			revisionTagCodec,
 		});
-		this.summarizables = [
+		this.#summarizables = [
 			new EditManagerSummarizer(
 				this.editManager,
 				editManagerCodec,
 				this.idCompressor,
 				coreOptions.minVersionForCollab,
-				this.schemaAndPolicy,
+				this.#schemaAndPolicy,
 				coreOptions.healUnresolvableIdentifiersOnDecode === true
 					? { sharedObjectId: sharedObject.id, logger }
 					: undefined,
@@ -231,11 +230,11 @@ export class SharedTreeCore<
 			...summarizables,
 		];
 		assert(
-			new Set(this.summarizables.map((e) => e.key)).size === this.summarizables.length,
+			new Set(this.#summarizables.map((e) => e.key)).size === this.#summarizables.length,
 			0x350 /* Index summary element keys must be unique */,
 		);
 
-		this.messageCodec = makeMessageCodecBuilder<TChange>().build({
+		this.#messageCodec = makeMessageCodecBuilder<TChange>().build({
 			...coreOptions,
 			changeCodecs: changeFamily.codecs,
 			dependentChangeFormatVersion: changeFormatVersionForMessage,
@@ -259,13 +258,15 @@ export class SharedTreeCore<
 		trackState?: boolean;
 		telemetryContext?: ITelemetryContext;
 		incrementalSummaryContext?: IExperimentalIncrementalSummaryContext;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		builder: SummaryTreeBuilder;
 	}): void {
 		const { stringify, fullTree, telemetryContext, incrementalSummaryContext, builder } =
 			props;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		const summarizableBuilder = new SummaryTreeBuilder();
 		// Merge the summaries of all summarizables together under a single ISummaryTree
-		for (const s of this.summarizables) {
+		for (const s of this.#summarizables) {
 			// Add the summarizable's path in the summary tree to the incremental summary context's
 			// summary path, so that the summarizable can use it to generate incremental summaries.
 			const childIncrementalSummaryContext =
@@ -292,27 +293,30 @@ export class SharedTreeCore<
 		services: IChannelStorageService,
 		parse: SummaryElementParser,
 	): Promise<void> {
-		const [editManagerSummarizer, ...summarizables] = this.summarizables;
-		const loadEditManager = this.loadSummarizable(editManagerSummarizer, services, parse);
-		const loadSummarizables = summarizables.map(async (s) =>
-			this.loadSummarizable(s, services, parse),
-		);
+		// Share a pending load by component identity so dependencies are loaded only once,
+		// even when also reached from the top-level list or another dependent.
+		const loads = new Map<Summarizable, Promise<void>>();
+		const load = async (summarizable: Summarizable): Promise<void> =>
+			getOrCreate(loads, summarizable, async () => {
+				// Dependencies are acyclic by contract. Independent loads can run concurrently,
+				// but this component starts only after all of its dependencies have loaded successfully.
+				await Promise.all((summarizable.loadDependencies ?? []).map(load));
+				await this.loadSummarizable(summarizable, services, parse);
+			});
+		// Any component failure rejects loading promptly, while the other load promises remain observed.
+		await Promise.all(this.#summarizables.map(load));
 
-		if (this.detachedRevision === undefined) {
-			await Promise.all([loadEditManager, ...loadSummarizables]);
-		} else {
-			// If we are detached but loading from a summary, then we need to update our detached revision to ensure that it is ahead of all detached revisions in the summary.
-			// First, finish loading the edit manager so that we can inspect the sequence numbers of the commits on the trunk.
-			await loadEditManager;
-
+		if (this.#detachedRevision !== undefined) {
+			// All components, including the edit manager, are now loaded.
+			// Restore detached sequencing before loading completes so the next local edit
+			// uses a sequence number beyond the loaded history.
 			const latestDetachedSequenceNumber = this.editManager.getLatestSequenceNumber();
 			// When we load a summary for a tree that was never attached,
 			// latestDetachedSequenceNumber is either undefined (no commits in summary) or negative (all commits in summary were made while detached).
-			// We only need to update `this.detachedRevision` in the latter case.
+			// We only need to update `this.#detachedRevision` in the latter case.
 			if (latestDetachedSequenceNumber !== undefined && latestDetachedSequenceNumber < 0) {
-				this.detachedRevision = latestDetachedSequenceNumber;
+				this.#detachedRevision = latestDetachedSequenceNumber;
 			}
-			await Promise.all(loadSummarizables);
 		}
 	}
 
@@ -332,6 +336,11 @@ export class SharedTreeCore<
 		});
 	}
 
+	/**
+	 * Restores the summary components and detached sequencing state.
+	 * Callers must await successful completion before editing or processing messages.
+	 * If loading fails, this instance must not be used.
+	 */
 	public async loadCore(services: IChannelStorageService): Promise<void> {
 		assert(
 			this.getLocalBranch().getHead() === this.editManager.getTrunkHead("main"),
@@ -344,7 +353,7 @@ export class SharedTreeCore<
 		const branch = this.editManager.getLocalBranch(branchId);
 		branch.events.on("beforeChange", (change) => {
 			if (change.type === "append") {
-				if (this.detachedRevision === undefined) {
+				if (this.#detachedRevision === undefined) {
 					// Commit enrichment is only necessary for changes that will be submitted as ops, and changes issued while detached are not submitted.
 					this.getCommitEnricher(branchId).prepareChanges(
 						change.newCommits,
@@ -353,7 +362,7 @@ export class SharedTreeCore<
 				}
 
 				for (const commit of change.newCommits) {
-					this.submitCommit(branchId, commit, this.schemaAndPolicy, false);
+					this.submitCommit(branchId, commit, this.#schemaAndPolicy, false);
 				}
 			}
 		});
@@ -383,23 +392,28 @@ export class SharedTreeCore<
 		isResubmit: boolean,
 	): void {
 		assert(
-			this.sharedObject.isAttached() === (this.detachedRevision === undefined),
+			this.sharedObject.isAttached() === (this.#detachedRevision === undefined),
 			0x95a /* Detached revision should only be set when not attached */,
 		);
 
 		// Edits submitted before the first attach are treated as sequenced because they will be included
 		// in the attach summary that is uploaded to the service.
 		// Until this attach workflow happens, this instance essentially behaves as a centralized data structure.
-		if (this.detachedRevision !== undefined) {
-			const newRevision: SeqNumber = brand((this.detachedRevision as number) + 1);
-			this.detachedRevision = newRevision;
+		if (this.#detachedRevision !== undefined) {
+			const newRevision: SeqNumber = brand((this.#detachedRevision as number) + 1);
+			this.#detachedRevision = newRevision;
+			// Prevent sequencing from trimming the new commits before all event handlers
+			// that might read them have completed.
 			this.editManager.addSequencedChanges(
 				[commit],
 				this.editManager.localSessionId,
 				newRevision,
-				this.detachedRevision,
+				this.#detachedRevision,
 				branchId,
+				false,
 			);
+			// Advancing the MSN also triggers trimming, so suppress it here as well
+			// to keep the new commits readable by the remaining event handlers.
 			this.editManager.advanceMinimumSequenceNumber(newRevision, false);
 			return undefined;
 		}
@@ -424,7 +438,7 @@ export class SharedTreeCore<
 	protected submitBranchCreation(branchId: BranchId, branchName?: string): void {
 		this.submitMessage(
 			{ type: "branch", sessionId: this.editManager.localSessionId, branchId, branchName },
-			this.schemaAndPolicy,
+			this.#schemaAndPolicy,
 		);
 	}
 
@@ -432,7 +446,7 @@ export class SharedTreeCore<
 		message: DecodedMessage<TChange>,
 		schemaAndPolicy: ClonableSchemaAndPolicy,
 	): void {
-		const encodedMessage = this.messageCodec.encode(message, {
+		const encodedMessage = this.#messageCodec.encode(message, {
 			idCompressor: this.idCompressor,
 			schema: schemaAndPolicy,
 		});
@@ -470,7 +484,7 @@ export class SharedTreeCore<
 		// Get a list of all the commits from the messages.
 		for (const messageContent of messagesContent) {
 			// Empty context object is passed in, as our decode function is schema-agnostic.
-			const message = this.messageCodec.decode(messageContent.contents, {
+			const message = this.#messageCodec.decode(messageContent.contents, {
 				idCompressor: this.idCompressor,
 			});
 
@@ -544,6 +558,11 @@ export class SharedTreeCore<
 		return this.editManager.getLocalBranch("main");
 	}
 
+	/** Gets the head of the main branch's sequenced trunk. */
+	public getTrunkHead(): GraphCommit<TChange> {
+		return this.editManager.getTrunkHead("main");
+	}
+
 	public getSharedBranchIds(): string[] {
 		return this.editManager
 			.getSharedBranchIds()
@@ -581,12 +600,12 @@ export class SharedTreeCore<
 	}
 
 	public didAttach(): void {
-		this.detachedRevision = undefined;
+		this.#detachedRevision = undefined;
 	}
 
 	public reSubmitCore(content: JsonCompatibleReadOnly, localOpMetadata: unknown): void {
 		// Empty context object is passed in, as our decode function is schema-agnostic.
-		const message = this.messageCodec.decode(this.serializer.decode(content), {
+		const message = this.#messageCodec.decode(this.serializer.decode(content), {
 			idCompressor: this.idCompressor,
 		});
 
@@ -631,7 +650,7 @@ export class SharedTreeCore<
 
 	public rollback(content: JsonCompatibleReadOnly, localOpMetadata: unknown): void {
 		// Empty context object is passed in, as our decode function is schema-agnostic.
-		const message = this.messageCodec.decode(this.serializer.decode(content), {
+		const message = this.#messageCodec.decode(this.serializer.decode(content), {
 			idCompressor: this.idCompressor,
 		});
 
@@ -662,7 +681,7 @@ export class SharedTreeCore<
 
 	public applyStashedOp(content: JsonCompatibleReadOnly): void {
 		// Empty context object is passed in, as our decode function is schema-agnostic.
-		const message = this.messageCodec.decode(this.serializer.decode(content), {
+		const message = this.#messageCodec.decode(this.serializer.decode(content), {
 			idCompressor: this.idCompressor,
 		});
 
@@ -694,8 +713,8 @@ export class SharedTreeCore<
 		resubmitMachine?: ResubmitMachine<TChange>,
 	): void {
 		const commitEnricher = new BranchCommitEnricher(enricher);
-		assert(!this.enrichers.has(branchId), 0xc6d /* Branch already registered */);
-		this.enrichers.set(branchId, {
+		assert(!this.#enrichers.has(branchId), 0xc6d /* Branch already registered */);
+		this.#enrichers.set(branchId, {
 			enricher: commitEnricher,
 			resubmitMachine:
 				resubmitMachine ??
@@ -726,7 +745,7 @@ export class SharedTreeCore<
 	}
 
 	private tryGetEnricherState(branchId: BranchId): EnricherState<TChange> | undefined {
-		return this.enrichers.get(branchId);
+		return this.#enrichers.get(branchId);
 	}
 }
 

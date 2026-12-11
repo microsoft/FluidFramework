@@ -12,7 +12,7 @@ import {
 	type SemanticVersion,
 } from "@fluidframework/runtime-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
-import type { TSchema } from "@sinclair/typebox";
+import type { TSchema } from "typebox";
 import { gt } from "semver-ts";
 
 import { pkgVersion } from "../../packageVersion.js";
@@ -22,6 +22,7 @@ import {
 	type JsonCompatibleReadOnlyObject,
 } from "../../util/index.js";
 import {
+	type DecodeErrorHandler,
 	type ICodecOptions,
 	type IJsonCodec,
 	withSchemaValidation,
@@ -64,7 +65,11 @@ function makeVersionedCodec<
 			);
 			return encoded;
 		},
-		decode: (data: TValidate, context: TDecodeContext): TDecoded => {
+		decode: (
+			data: TValidate,
+			context: TDecodeContext,
+			onError?: DecodeErrorHandler,
+		): TDecoded => {
 			const versioned = data as Versioned; // Validated by withSchemaValidation
 			if (!supportedVersions.has(versioned.version)) {
 				throw new UsageError(
@@ -72,7 +77,7 @@ function makeVersionedCodec<
 The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("${pkgVersion}").`,
 				);
 			}
-			const decoded = inner.decode(data, context);
+			const decoded = inner.decode(data, context, onError);
 			return decoded;
 		},
 	};
@@ -431,7 +436,7 @@ export class VersionDispatchingCodecBuilder<
 	public build(
 		options: TBuildOptions & CodecWriteOptions,
 	): VersionDispatchingCodec<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext> {
-		const [applied, decoder] = this.buildDecoderInternal(options);
+		const [applied, decoder] = this.#buildDecoderInternal(options);
 		const writeVersion = getWriteVersion(this.name, options, applied);
 		return {
 			...decoder,
@@ -442,7 +447,7 @@ export class VersionDispatchingCodecBuilder<
 		};
 	}
 
-	private buildDecoderInternal(
+	#buildDecoderInternal(
 		options: TBuildOptions,
 	): [
 		EvaluatedCodecVersion<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>[],
@@ -465,7 +470,7 @@ export class VersionDispatchingCodecBuilder<
 		return [
 			applied,
 			{
-				decode: (data: JsonCompatibleReadOnly, context: TDecodeContext): TDecoded => {
+				decode: (data: JsonCompatibleReadOnly, context: TDecodeContext, onError): TDecoded => {
 					const versioned = data as Partial<Versioned>;
 					const codec = fromFormatVersion.get(versioned.version);
 					if (codec === undefined) {
@@ -474,7 +479,7 @@ export class VersionDispatchingCodecBuilder<
 The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("${pkgVersion}").`,
 						);
 					}
-					return codec.codec.decode(data, context);
+					return codec.codec.decode(data, context, onError);
 				},
 			},
 		];
@@ -496,7 +501,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 		VersionDispatchingCodec<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>,
 		"decode"
 	> {
-		return this.buildDecoderInternal(options)[1];
+		return this.#buildDecoderInternal(options)[1];
 	}
 
 	public getCodecTree(clientVersion: OldestSupportedClientVersion): CodecTree<TFormatVersion> {

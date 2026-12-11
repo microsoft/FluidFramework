@@ -6,9 +6,9 @@
 import { assert } from "@fluidframework/core-utils/internal";
 import type { IIdCompressor, SessionSpaceCompressedId } from "@fluidframework/id-compressor";
 
-import type { GraphCommit, CustomMetadataTree } from "../core/index.js";
+import type { GraphCommit, CustomMetadataTree, RevertToOptionsAlpha } from "../core/index.js";
 import { flattenCustomMetadata } from "../core/index.js";
-import { BranchCommitCounter, type SharedTreeBranch } from "../shared-tree-core/index.js";
+import type { SharedTreeBranch } from "../shared-tree-core/index.js";
 import type {
 	CommitRevision,
 	TreeBranchCommitMetadata,
@@ -26,12 +26,12 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 	/**
 	 * Holds a copy of data that may become inaccessible when the commit is trimmed.
 	 */
-	private readonly snapshot: {
+	readonly #snapshot: {
 		readonly revision: SessionSpaceCompressedId;
 		readonly parent: GraphCommit<SharedTreeChange> | undefined;
 		readonly customMetadata: CustomMetadataTree | undefined;
 	};
-	private parentCache?: {
+	#parentCache?: {
 		readonly prior: GraphCommit<SharedTreeChange> | undefined;
 		readonly cached: TreeBranchCommitMetadata | undefined;
 	};
@@ -39,12 +39,16 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 	public constructor(
 		private readonly commit: GraphCommit<SharedTreeChange>,
 		private readonly idCompressor: IIdCompressor,
+		/** If the given commit can be reverted to, returns a function that reverts it; otherwise, returns undefined. */
+		private readonly getRevertTo: (
+			revision: CommitRevision,
+		) => ((options?: RevertToOptionsAlpha) => void) | undefined,
 	) {
 		assert(
 			commit.revision !== "root",
 			0xd33 /* Cannot construct metadata for the root commit */,
 		);
-		this.snapshot = {
+		this.#snapshot = {
 			revision: commit.revision,
 			parent: commit.parent,
 			customMetadata: commit.customMetadata,
@@ -52,33 +56,37 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
 	}
 
 	public get revision(): CommitRevision {
-		return this.idCompressor.decompress(this.snapshot.revision);
+		return this.idCompressor.decompress(this.#snapshot.revision);
 	}
 
 	public get custom(): JsonCompatibleReadOnlyObject | undefined {
-		return flattenCustomMetadata(this.snapshot.customMetadata);
+		return flattenCustomMetadata(this.#snapshot.customMetadata);
 	}
 
 	public get customTree(): CustomMetadataTree | undefined {
-		return this.snapshot.customMetadata;
+		return this.#snapshot.customMetadata;
+	}
+
+	public get revertTo(): ((options?: RevertToOptionsAlpha) => void) | undefined {
+		return this.getRevertTo(this.revision);
 	}
 
 	public getParent(): TreeBranchCommitMetadata | undefined {
 		if (this.commit.wasTrimmed) {
-			delete this.parentCache;
+			this.#parentCache = undefined;
 			return undefined;
 		}
-		const parent = this.snapshot.parent;
-		if (parent !== this.parentCache?.prior) {
-			this.parentCache = {
+		const parent = this.#snapshot.parent;
+		if (parent !== this.#parentCache?.prior) {
+			this.#parentCache = {
 				prior: parent,
 				cached:
 					parent === undefined || parent.wasTrimmed
 						? undefined
-						: new LazyTreeBranchCommitMetadata(parent, this.idCompressor),
+						: new LazyTreeBranchCommitMetadata(parent, this.idCompressor, this.getRevertTo),
 			};
 		}
-		return this.parentCache?.cached;
+		return this.#parentCache?.cached;
 	}
 }
 
@@ -86,12 +94,6 @@ class LazyTreeBranchCommitMetadata implements TreeBranchCommitMetadata {
  * A default implementation of {@link TreeBranchHistory} that wraps a {@link SharedTreeBranch}.
  */
 export class DefaultTreeBranchHistory implements TreeBranchHistory {
-	private readonly commitCounter: BranchCommitCounter<
-		SharedTreeEditBuilder,
-		SharedTreeChange,
-		unknown
-	>;
-
 	public constructor(
 		private readonly branch: SharedTreeBranch<
 			SharedTreeEditBuilder,
@@ -99,16 +101,13 @@ export class DefaultTreeBranchHistory implements TreeBranchHistory {
 			unknown
 		>,
 		private readonly idCompressor: IIdCompressor,
-	) {
-		this.commitCounter = new BranchCommitCounter(branch);
-	}
-
-	public dispose(): void {
-		this.commitCounter.dispose();
-	}
+		private readonly getRevertTo: (
+			revision: CommitRevision,
+		) => ((options?: RevertToOptionsAlpha) => void) | undefined,
+	) {}
 
 	public get length(): number {
-		return this.commitCounter.count;
+		return this.branch.getCommitCount();
 	}
 
 	public getHead(): TreeBranchCommitMetadata | undefined {
@@ -116,6 +115,6 @@ export class DefaultTreeBranchHistory implements TreeBranchHistory {
 		if (head.revision === "root") {
 			return undefined;
 		}
-		return new LazyTreeBranchCommitMetadata(head, this.idCompressor);
+		return new LazyTreeBranchCommitMetadata(head, this.idCompressor, this.getRevertTo);
 	}
 }

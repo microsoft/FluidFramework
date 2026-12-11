@@ -61,6 +61,7 @@ import {
 	getWithRetryForTokenRefresh,
 	getOdspResolvedUrl,
 	getWithRetryForTokenRefreshRepeat,
+	isClaimsChallenge,
 	isSnapshotFetchForLoadingGroup,
 	measure,
 	measureP,
@@ -68,6 +69,7 @@ import {
 	type TokenFetchOptionsEx,
 } from "./odspUtils.js";
 import { pkgVersion } from "./packageVersion.js";
+import { mergeRequestHeaders } from "./requestHeaders.js";
 
 /**
  * Enum to support different types of snapshot formats.
@@ -131,6 +133,8 @@ export async function fetchSnapshotWithRedeem(
 	removeEntries: () => Promise<void>,
 	loadingGroupIds: string[] | undefined,
 	enableRedeemFallback?: boolean,
+	requestHeaders?: Readonly<Record<string, string>>,
+	propagateClaimsChallenges?: boolean,
 ): Promise<ISnapshot> {
 	// back-compat: This block to be removed with #8784 when we only consume/consider odsp resolvers that are >= 0.51
 	// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
@@ -151,10 +155,16 @@ export async function fetchSnapshotWithRedeem(
 		enableRedeemFallback,
 	)
 		.catch(async (error) => {
-			// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-			if (enableRedeemFallback && isRedeemSharingLinkError(odspResolvedUrl, error)) {
+			if (
+				enableRedeemFallback &&
+				// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+				isRedeemSharingLinkError(odspResolvedUrl, error) &&
+				// With propagateClaimsChallenges, fail with the original claims challenge.
+				// Redeeming the sharing link can't satisfy it, and an error from the redeem request could replace it.
+				!(propagateClaimsChallenges === true && isClaimsChallenge(error))
+			) {
 				// Execute the redeem fallback
-				await redeemSharingLink(odspResolvedUrl, storageTokenFetcher, logger);
+				await redeemSharingLink(odspResolvedUrl, storageTokenFetcher, logger, requestHeaders);
 
 				const shareLinkInfo = { ...odspResolvedUrl.shareLinkInfo };
 				delete shareLinkInfo.sharingLinkToRedeem;
@@ -205,7 +215,12 @@ export async function fetchSnapshotWithRedeem(
 						...getOdspResolvedUrl(error.redirectUrl),
 						shareLinkInfo: odspResolvedUrl.shareLinkInfo,
 					};
-					await redeemSharingLink(redirectedResolvedUrl, storageTokenFetcher, logger);
+					await redeemSharingLink(
+						redirectedResolvedUrl,
+						storageTokenFetcher,
+						logger,
+						requestHeaders,
+					);
 				} catch (redeemError) {
 					logger.sendErrorEvent({ eventName: "RedirectRedeemFallbackError" }, redeemError);
 				}
@@ -236,6 +251,7 @@ async function redeemSharingLink(
 	odspResolvedUrl: IOdspResolvedUrl,
 	getAuthHeader: InstrumentedStorageTokenFetcher,
 	logger: TelemetryLoggerExt,
+	requestHeaders?: Readonly<Record<string, string>>,
 ): Promise<void> {
 	await PerformanceEvent.timedExecAsync(
 		logger,
@@ -272,7 +288,10 @@ async function redeemSharingLink(
 					);
 					const headers = getHeadersWithAuth(authHeader);
 					headers.prefer = isRedemptionNonDurable ? "nonDurableRedeem" : "redeemSharingLink";
-					await fetchAndParseAsJSONHelper(url, { headers, method });
+					await fetchAndParseAsJSONHelper(url, {
+						headers: mergeRequestHeaders(requestHeaders, headers),
+						method,
+					});
 				});
 			}
 
@@ -560,8 +579,12 @@ async function fetchLatestSnapshotCore(
 					fluidEpoch,
 					version: persistedCacheValueVersion,
 				};
-				// eslint-disable-next-line @typescript-eslint/no-floating-promises
-				putInCache(valueWithEpoch);
+				// Caching is best-effort: the fetch doesn't wait for the write, and a failed write doesn't fail the fetch.
+				// The only effect of a failed write is that later loads can't get this snapshot from the cache.
+				// The callers log the failure: EpochTracker.put logs cachePutError,
+				// and prefetchLatestSnapshot logs PrefetchLatestSnapshotError.
+				// So this catch only keeps a failed write from becoming an unhandled promise rejection.
+				putInCache(valueWithEpoch).catch(() => {});
 			}
 
 			event.end({
@@ -735,6 +758,7 @@ export const downloadSnapshot = mockify(
 		controller?: AbortController,
 		epochTracker?: EpochTracker,
 		scenarioName?: string,
+		requestHeaders?: Readonly<Record<string, string>>,
 	): Promise<ISnapshotRequestAndResponseOptions> => {
 		// back-compat: This block to be removed with #8784 when we only consume/consider odsp resolvers that are >= 0.51
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
@@ -791,7 +815,7 @@ export const downloadSnapshot = mockify(
 		const { body, headers } = getFormBodyAndHeaders(odspResolvedUrl, authHeader, header);
 		const fetchOptions = {
 			body,
-			headers,
+			headers: mergeRequestHeaders(requestHeaders, headers),
 			signal: controller?.signal,
 			method,
 		};
@@ -806,6 +830,7 @@ export const downloadSnapshot = mockify(
 				headers.accept = `application/json, application/ms-fluid; v=${currentReadVersion}`;
 			}
 		}
+		fetchOptions.headers = mergeRequestHeaders(requestHeaders, headers);
 
 		const odspResponse = await (epochTracker?.fetch(
 			url,

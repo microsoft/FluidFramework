@@ -41,7 +41,7 @@ export interface FlexTreeContext {
 
 	/**
 	 * If true, this context is the canonical context instance for a given view,
-	 * and its schema include all schema from the document.
+	 * and its schema include all schemas from the document.
 	 *
 	 * If false, this context was created for use in a unhydrated tree, and the full document schema is unknown.
 	 */
@@ -107,8 +107,8 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	 *
 	 * Mainly event un-registration.
 	 */
-	private readonly onDispose: (() => void)[];
-	private disposed = false;
+	readonly #onDispose: (() => void)[];
+	#disposed = false;
 
 	/**
 	 * Stores the last accessed version of the root.
@@ -116,7 +116,7 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	 * Anything which can delete this field must clear it.
 	 * Currently "clear" is the only case.
 	 */
-	private lazyRootCache: FlexTreeField | undefined;
+	#lazyRootCache: FlexTreeField | undefined;
 
 	public constructor(
 		public readonly schemaPolicy: SchemaPolicy,
@@ -126,9 +126,9 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 		 */
 		public readonly nodeKeyManager: NodeIdentifierManager,
 	) {
-		this.onDispose = [
+		this.#onDispose = [
 			this.checkout.forest.events.on("beforeChange", () => {
-				this.prepareForEdit();
+				this.#prepareForEdit();
 			}),
 		];
 
@@ -140,12 +140,12 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	}
 
 	public isHydrated(): this is FlexTreeHydratedContext {
-		debugAssert(() => !this.disposed || "Disposed");
+		debugAssert(() => !this.#disposed || "Disposed");
 		return true;
 	}
 
 	public isDisposed(): boolean {
-		return this.disposed;
+		return this.#disposed;
 	}
 
 	public get schema(): TreeStoredSchema {
@@ -156,8 +156,8 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	 * Called before editing.
 	 * Clears all cursors so editing can proceed.
 	 */
-	private prepareForEdit(): void {
-		assert(this.disposed === false, 0x802 /* use after dispose */);
+	#prepareForEdit(): void {
+		assert(this.#disposed === false, 0x802 /* use after dispose */);
 		for (const target of this.withCursors) {
 			target.prepareForEdit();
 		}
@@ -165,13 +165,13 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	}
 
 	public [disposeSymbol](): void {
-		assert(this.disposed === false, 0x803 /* double dispose */);
-		this.disposed = true;
+		assert(this.#disposed === false, 0x803 /* double dispose */);
+		this.#disposed = true;
 		this.clear();
-		for (const unregister of this.onDispose) {
+		for (const unregister of this.#onDispose) {
 			unregister();
 		}
-		this.onDispose.length = 0;
+		this.#onDispose.length = 0;
 
 		const deleted = this.checkout.forest.anchors.slots.delete(ContextSlot);
 		assert(deleted, 0x8c4 /* unexpected dispose */);
@@ -188,7 +188,7 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 		for (const target of this.withAnchors) {
 			target[disposeSymbol]();
 		}
-		this.lazyRootCache = undefined;
+		this.#lazyRootCache = undefined;
 		assert(this.withCursors.size === 0, 0x774 /* free should remove all cursors */);
 		assert(this.withAnchors.size === 0, 0x775 /* free should remove all anchors */);
 	}
@@ -200,10 +200,10 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	 * Like all other fields from this context, it will become invalid to use after {@link clear} is called or the {@link disposeSymbol} method is called.
 	 */
 	public get root(): FlexTreeField {
-		assert(this.disposed === false, 0x804 /* use after dispose */);
+		assert(this.#disposed === false, 0x804 /* use after dispose */);
 
-		this.lazyRootCache ??= this.detachedField(rootField, this.schema.rootFieldSchema.kind);
-		return this.lazyRootCache;
+		this.#lazyRootCache ??= this.detachedField(rootField, this.schema.rootFieldSchema.kind);
+		return this.#lazyRootCache;
 	}
 
 	/**
@@ -213,7 +213,7 @@ export class Context implements FlexTreeHydratedContext, IDisposable {
 	 * Additionally if the detached field's content is deleted, the field will become out of schema if it is required: it must not be used after that point.
 	 */
 	public detachedField(key: DetachedField, schema: FieldKindIdentifier): FlexTreeField {
-		assert(this.disposed === false, 0xb9c /* use after dispose */);
+		assert(this.#disposed === false, 0xb9c /* use after dispose */);
 
 		const cursor = this.checkout.forest.allocateCursor("root");
 		moveToDetachedField(this.checkout.forest, cursor, key);

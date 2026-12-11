@@ -21,10 +21,12 @@ export interface HostStoragePolicy {
     enableSingleRequestForShareLinkWithCreate?: boolean;
     // @deprecated (undocumented)
     fetchBinarySnapshotFormat?: boolean;
+    hostProvidedRequestHeaders?: Readonly<Record<string, string>>;
     isolateSocketCache?: boolean;
     // (undocumented)
     opsBatchSize?: number;
     opsCaching?: IOpsCachingPolicy;
+    propagateClaimsChallenges?: boolean;
     sessionOptions?: ICollabSessionOptions;
     // (undocumented)
     snapshotOptions?: ISnapshotOptions;

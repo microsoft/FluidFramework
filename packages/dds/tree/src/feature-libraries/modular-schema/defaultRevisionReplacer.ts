@@ -8,6 +8,7 @@ import { assert, fail } from "@fluidframework/core-utils/internal";
 import {
 	newChangeAtomIdRangeMap,
 	offsetChangeAtomId,
+	offsetChangesetLocalId,
 	type ChangeAtomId,
 	type ChangeAtomIdRangeMap,
 	type ChangesetLocalId,
@@ -22,23 +23,20 @@ import {
 	type Mutable,
 } from "../../util/index.js";
 
-const offsetChangesetLocalId = (value: ChangesetLocalId, offset: number): ChangesetLocalId =>
-	brand(value + offset);
-
 export class DefaultRevisionReplacer implements RevisionReplacer {
 	/**
 	 * Mapping from (obsolete revision tag, original local id) to the updated local id.
 	 */
-	private readonly updatedLocalIds: ChangeAtomIdRangeMap<ChangesetLocalId> =
+	readonly #updatedLocalIds: ChangeAtomIdRangeMap<ChangesetLocalId> =
 		newChangeAtomIdRangeMap(offsetChangesetLocalId);
 	/**
 	 * The set of local IDs already used in the scope of the updated revision.
 	 */
-	private readonly localIds: RangeMap<ChangesetLocalId, true> = newIntegerRangeMap();
+	readonly #localIds: RangeMap<ChangesetLocalId, true> = newIntegerRangeMap();
 	/**
 	 * The maximum local ID seen so far in the scope of the updated revision.
 	 */
-	private maxSeen: ChangesetLocalId = brandConst(-1)();
+	#maxSeen: ChangesetLocalId = brandConst(-1)();
 
 	public constructor(
 		public readonly updatedRevision: RevisionTag,
@@ -57,20 +55,20 @@ export class DefaultRevisionReplacer implements RevisionReplacer {
 			let remainderCount = count;
 			let remainderStart = id;
 			while (remainderCount > 0) {
-				const prior = this.updatedLocalIds.getFirst(remainderStart, remainderCount);
+				const prior = this.#updatedLocalIds.getFirst(remainderStart, remainderCount);
 				if (prior.value === undefined) {
 					const defaultOutputId = continuingOutputId ?? remainderStart.localId;
-					const newLocalId = this.areAllUnallocated(defaultOutputId, prior.length)
+					const newLocalId = this.#areAllUnallocated(defaultOutputId, prior.length)
 						? // This change atom ID uses a local ID that has not yet been used in the scope of the updated revision.
 							// We reuse it as is to minimize the number of IDs that need to be updated.
 							defaultOutputId
 						: // Some of the IDs in this range have already been used in the scope of the updated revision.
 							// We need to allocate new local IDs.
-							brand<ChangesetLocalId>(this.maxSeen + 1);
+							brand<ChangesetLocalId>(this.#maxSeen + 1);
 
-					this.maxSeen = brand(Math.max(this.maxSeen, newLocalId + prior.length - 1));
-					this.localIds.set(newLocalId, prior.length, true);
-					this.updatedLocalIds.set(remainderStart, prior.length, newLocalId);
+					this.#maxSeen = brand(Math.max(this.#maxSeen, newLocalId + prior.length - 1));
+					this.#localIds.set(newLocalId, prior.length, true);
+					this.#updatedLocalIds.set(remainderStart, prior.length, newLocalId);
 					if (continuingOutputId === undefined) {
 						updated.localId = newLocalId;
 					} else if (newLocalId !== continuingOutputId) {
@@ -93,8 +91,8 @@ export class DefaultRevisionReplacer implements RevisionReplacer {
 		return id;
 	}
 
-	private areAllUnallocated(id: ChangesetLocalId, count: number): boolean {
-		for (const entry of this.localIds.getAll(id, count)) {
+	#areAllUnallocated(id: ChangesetLocalId, count: number): boolean {
+		for (const entry of this.#localIds.getAll(id, count)) {
 			if (entry.value !== undefined) {
 				return false;
 			}

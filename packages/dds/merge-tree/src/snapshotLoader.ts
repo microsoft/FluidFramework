@@ -35,7 +35,9 @@ import {
 import {
 	type IJSONSegmentWithMergeInfo,
 	type MergeTreeChunkV1,
+	type VersionedMergeTreeChunk,
 	hasMergeInfo,
+	toLatestVersion,
 } from "./snapshotChunks.js";
 import { SnapshotV1 } from "./snapshotV1.js";
 import { SnapshotLegacy } from "./snapshotlegacy.js";
@@ -44,6 +46,7 @@ import * as opstampUtils from "./stamps.js";
 
 export class SnapshotLoader {
 	private readonly logger: TelemetryLoggerExt;
+	private snapshotVersion: VersionedMergeTreeChunk["version"];
 
 	constructor(
 		private readonly runtime: IFluidDataStoreRuntime,
@@ -56,15 +59,16 @@ export class SnapshotLoader {
 		this.logger = createChildLogger({ logger, namespace: "SnapshotLoader" });
 	}
 
-	public async initialize(
-		services: IChannelStorageService,
-	): Promise<{ catchupOpsP: Promise<ISequencedDocumentMessage[]> }> {
+	public async initialize(services: IChannelStorageService): Promise<{
+		catchupOpsP: Promise<ISequencedDocumentMessage[]>;
+		snapshotVersion: VersionedMergeTreeChunk["version"];
+	}> {
 		const headerLoadedP = services.readBlob(SnapshotLegacy.header).then((header) => {
 			assert(!!header, 0x05f /* "Missing blob header on legacy snapshot!" */);
-			return this.loadHeader(bufferToString(header, "utf8"));
+			return this.#loadHeader(bufferToString(header, "utf8"));
 		});
 
-		const catchupOpsP = this.loadBodyAndCatchupOps(headerLoadedP, services);
+		const catchupOpsP = this.#loadBodyAndCatchupOps(headerLoadedP, services);
 
 		catchupOpsP.catch((error) =>
 			this.logger.sendErrorEvent({ eventName: "CatchupOpsLoadFailure" }, error),
@@ -72,10 +76,10 @@ export class SnapshotLoader {
 
 		await headerLoadedP;
 
-		return { catchupOpsP };
+		return { catchupOpsP, snapshotVersion: this.snapshotVersion };
 	}
 
-	private async loadBodyAndCatchupOps(
+	async #loadBodyAndCatchupOps(
 		headerChunkP: Promise<MergeTreeChunkV1>,
 		services: IChannelStorageService,
 	): Promise<ISequencedDocumentMessage[]> {
@@ -95,7 +99,7 @@ export class SnapshotLoader {
 			// TODO: The 'Snapshot.catchupOps' tree entry is purely for backwards compatibility.
 			//       (See https://github.com/microsoft/FluidFramework/issues/84)
 
-			return this.loadCatchupOps(services.readBlob(blobs[0]), this.serializer);
+			return this.#loadCatchupOps(services.readBlob(blobs[0]), this.serializer);
 		} else if (blobs.length !== headerChunk.headerMetadata!.orderedChunkMetadata.length) {
 			throw new Error("Unexpected blobs in snapshot");
 		}
@@ -180,16 +184,18 @@ export class SnapshotLoader {
 		});
 	};
 
-	private loadHeader(header: string): MergeTreeChunkV1 {
-		const chunk = SnapshotV1.processChunk(
+	#loadHeader(header: string): MergeTreeChunkV1 {
+		const originalChunk = this.serializer.parse(header) as VersionedMergeTreeChunk;
+		// Legacy chunks normalize to V1, so capture the version before converting.
+		this.snapshotVersion = originalChunk.version;
+		const chunk = toLatestVersion(
 			SnapshotLegacy.header,
-			header,
+			originalChunk,
 			this.logger,
 			this.mergeTree.options,
-			this.serializer,
 		);
 		const segs = chunk.segments.map((element) => this.specToSegment(element));
-		this.extractAttribution(segs, chunk);
+		this.#extractAttribution(segs, chunk);
 
 		this.mergeTree.reloadFromSegments(segs);
 
@@ -252,7 +258,7 @@ export class SnapshotLoader {
 			lengthSofar += chunk.length;
 			// Deserialize each chunk segment and append it to the end of the MergeTree.
 			const newSegs = chunk.segments.map((element) => this.specToSegment(element));
-			this.extractAttribution(newSegs, chunk);
+			this.#extractAttribution(newSegs, chunk);
 			chunksWithAttribution += chunk.attribution === undefined ? 0 : 1;
 			// Avoid `push(...newSegs)`: spreading a large array into a variadic call
 			// can exceed the engine's argument-count limit and throw RangeError.
@@ -309,7 +315,7 @@ export class SnapshotLoader {
 		flushBatch();
 	}
 
-	private extractAttribution(segments: ISegmentPrivate[], chunk: MergeTreeChunkV1): void {
+	#extractAttribution(segments: ISegmentPrivate[], chunk: MergeTreeChunkV1): void {
 		if (chunk.attribution) {
 			const { attributionPolicy } = this.mergeTree;
 			if (attributionPolicy === undefined) {
@@ -337,7 +343,7 @@ export class SnapshotLoader {
 	 * @returns The decoded messages with parsed+hydrated handles.  Matches the format that will be passed in
 	 * SharedObject.processCore.
 	 */
-	private async loadCatchupOps(
+	async #loadCatchupOps(
 		rawMessages: Promise<ArrayBufferLike>,
 		serializer: IFluidSerializer,
 	): Promise<ISequencedDocumentMessage[]> {

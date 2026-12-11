@@ -39,8 +39,7 @@ import {
 	type EncodedAnyShape,
 	type EncodedChunkShapeV1,
 	type EncodedChunkShape,
-	type EncodedChunkShapeV2,
-	type EncodedFieldBatchV1OrV2,
+	type EncodedFieldBatchAnyVersion,
 	type EncodedNestedArrayShape,
 	type EncodedValueShape,
 	type FieldBatchFormatVersion,
@@ -58,7 +57,7 @@ import {
 export function compressedEncode(
 	fieldBatch: FieldBatch,
 	context: EncoderContext,
-): EncodedFieldBatchV1OrV2 {
+): EncodedFieldBatchAnyVersion {
 	const batchBuffer: BufferFormat[] = [];
 
 	// Populate buffer, including shape and identifier references
@@ -432,11 +431,11 @@ export class NestedArrayEncoder implements FieldEncoder {
 /**
  * Encodes the shape for an incremental chunk as {@link EncodedIncrementalChunkShape} shape.
  */
-export class IncrementalChunkShape extends ShapeGeneric<EncodedChunkShapeV2> {
+export class IncrementalChunkShape extends ShapeGeneric<EncodedChunkShape> {
 	public encodeShape(
 		identifiers: DeduplicationTable<string>,
 		shapes: DeduplicationTable<Shape>,
-	): EncodedChunkShapeV2 {
+	): EncodedChunkShape {
 		return {
 			e: 0 /* EncodedIncrementalChunkShape */,
 		};
@@ -529,14 +528,17 @@ export function encodeValue(
 export class EncoderContext
 	implements NodeEncodeBuilder, FieldEncodeBuilder, IdEncodingContext
 {
-	private readonly nodeEncodersFromSchema: Map<TreeNodeSchemaIdentifier, NodeEncoder> =
-		new Map();
-	private readonly nestedArrayEncoders: Map<NodeEncoder, NestedArrayEncoder> = new Map();
+	readonly #nodeEncodersFromSchema: Map<TreeNodeSchemaIdentifier, NodeEncoder> = new Map();
+	readonly #nestedArrayEncoders: Map<NodeEncoder, NestedArrayEncoder> = new Map();
+	readonly #nodeEncoderFromPolicy: NodeEncoderPolicy;
+	readonly #fieldEncoderFromPolicy: FieldEncoderPolicy;
+	readonly #idCompressor: IIdCompressor;
+
 	public constructor(
-		private readonly nodeEncoderFromPolicy: NodeEncoderPolicy,
-		private readonly fieldEncoderFromPolicy: FieldEncoderPolicy,
+		nodeEncoderFromPolicy: NodeEncoderPolicy,
+		fieldEncoderFromPolicy: FieldEncoderPolicy,
 		public readonly fieldShapes: ReadonlyMap<FieldKindIdentifier, FieldKindData>,
-		private readonly idCompressor: IIdCompressor,
+		idCompressor: IIdCompressor,
 		/**
 		 * To be used to encode incremental chunks, if any.
 		 * @remarks
@@ -549,6 +551,9 @@ export class EncoderContext
 		 */
 		public readonly isSummary: boolean,
 	) {
+		this.#nodeEncoderFromPolicy = nodeEncoderFromPolicy;
+		this.#fieldEncoderFromPolicy = fieldEncoderFromPolicy;
+		this.#idCompressor = idCompressor;
 		// Currently we never include originator-dependent identifiers in summaries
 		// (there was a bug which violated this for attach-summaries: it has been fixed, see `IdentifierHealingConfig`).
 		// If that ever changes (to allow better compressed attach summaries), we need to take special care with incremental summaries.
@@ -565,23 +570,23 @@ export class EncoderContext
 	public encodePossiblyCompressedId(id: string): string | EncodedId<EncodedIdType> {
 		return encodePossiblyCompressedId(
 			id,
-			this.idCompressor,
+			this.#idCompressor,
 			this.isSummary ? EncodedIdType.Originatorless : EncodedIdType.OriginatorDependent,
 		);
 	}
 
 	public nodeEncoderFromSchema(schemaName: TreeNodeSchemaIdentifier): NodeEncoder {
-		return getOrCreate(this.nodeEncodersFromSchema, schemaName, () =>
-			this.nodeEncoderFromPolicy(this, schemaName),
+		return getOrCreate(this.#nodeEncodersFromSchema, schemaName, () =>
+			this.#nodeEncoderFromPolicy(this, schemaName),
 		);
 	}
 
 	public fieldEncoderFromSchema(fieldSchema: TreeFieldStoredSchema): FieldEncoder {
-		return new LazyFieldEncoder(this, fieldSchema, this.fieldEncoderFromPolicy);
+		return new LazyFieldEncoder(this, fieldSchema, this.#fieldEncoderFromPolicy);
 	}
 
 	public nestedArrayEncoder(inner: NodeEncoder): NestedArrayEncoder {
-		return getOrCreate(this.nestedArrayEncoders, inner, () => new NestedArrayEncoder(inner));
+		return getOrCreate(this.#nestedArrayEncoders, inner, () => new NestedArrayEncoder(inner));
 	}
 }
 
@@ -610,30 +615,33 @@ export type NodeEncoderPolicy = (
 ) => NodeEncoder;
 
 class LazyFieldEncoder implements FieldEncoder {
-	private encoderLazy: FieldEncoder | undefined;
+	#encoderLazy: FieldEncoder | undefined;
+	readonly #fieldEncoderFromPolicy: FieldEncoderPolicy;
 
 	public constructor(
 		public readonly nodeBuilder: NodeEncodeBuilder,
 		public readonly fieldSchema: TreeFieldStoredSchema,
-		private readonly fieldEncoderFromPolicy: FieldEncoderPolicy,
-	) {}
+		fieldEncoderFromPolicy: FieldEncoderPolicy,
+	) {
+		this.#fieldEncoderFromPolicy = fieldEncoderFromPolicy;
+	}
 	public encodeField(
 		cursor: ITreeCursorSynchronous,
 		context: EncoderContext,
 		outputBuffer: BufferFormat,
 	): void {
-		this.encoder.encodeField(cursor, context, outputBuffer);
+		this.#encoder.encodeField(cursor, context, outputBuffer);
 	}
 
-	private get encoder(): FieldEncoder {
+	get #encoder(): FieldEncoder {
 		// eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- using ??= could change behavior if value is falsy
-		if (this.encoderLazy === undefined) {
-			this.encoderLazy = this.fieldEncoderFromPolicy(this.nodeBuilder, this.fieldSchema);
+		if (this.#encoderLazy === undefined) {
+			this.#encoderLazy = this.#fieldEncoderFromPolicy(this.nodeBuilder, this.fieldSchema);
 		}
-		return this.encoderLazy;
+		return this.#encoderLazy;
 	}
 
 	public get shape(): Shape {
-		return this.encoder.shape;
+		return this.#encoder.shape;
 	}
 }

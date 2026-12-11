@@ -32,8 +32,8 @@ export class ReplayControllerStatic extends ReplayController {
 	private static readonly DelayInterval = 50;
 	private static readonly ReplayResolution = 15;
 
-	private firstTimeStamp: number | undefined;
-	private replayCurrent = 0;
+	#firstTimeStamp: number | undefined;
+	#replayCurrent = 0;
 	// Simulated delay interval for emitting the ops
 
 	/**
@@ -87,8 +87,8 @@ export class ReplayControllerStatic extends ReplayController {
 			if (this.unitIsTime === true) {
 				return (
 					lastTimeStamp !== undefined &&
-					this.firstTimeStamp !== undefined &&
-					lastTimeStamp - this.firstTimeStamp >= this.replayTo
+					this.#firstTimeStamp !== undefined &&
+					lastTimeStamp - this.#firstTimeStamp >= this.replayTo
 				);
 			}
 			return currentOp >= this.replayTo;
@@ -103,17 +103,16 @@ export class ReplayControllerStatic extends ReplayController {
 		if (this.unitIsTime === true) {
 			for (const [i, { timestamp }] of fetchedOps.entries()) {
 				if (timestamp !== undefined) {
-					// eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- using ??= could change behavior if value is falsy
-					if (this.firstTimeStamp === undefined) {
-						this.firstTimeStamp = timestamp;
+					if (this.#firstTimeStamp === undefined) {
+						this.#firstTimeStamp = timestamp;
 					}
-					if (timestamp - this.firstTimeStamp >= this.replayFrom) {
+					if (timestamp - this.#firstTimeStamp >= this.replayFrom) {
 						return i;
 					}
 				}
 			}
-		} else if (this.replayFrom > this.replayCurrent) {
-			return this.replayFrom - this.replayCurrent;
+		} else if (this.replayFrom > this.#replayCurrent) {
+			return this.replayFrom - this.#replayCurrent;
 		}
 		return 0;
 	}
@@ -124,11 +123,15 @@ export class ReplayControllerStatic extends ReplayController {
 	): Promise<void> {
 		let current = this.skipToIndex(fetchedOps);
 
-		return new Promise((resolve) => {
+		return new Promise((resolve, reject) => {
 			const replayNextOps = (): void => {
 				// Emit the ops from replay to the end every "deltainterval" milliseconds
 				// to simulate the socket stream
 				const currentOp = fetchedOps[current];
+				if (currentOp === undefined) {
+					reject(new Error(`No op found at replay index ${current}`));
+					return;
+				}
 				const playbackOps = [currentOp];
 				let nextInterval = ReplayControllerStatic.DelayInterval;
 				current += 1;
@@ -140,6 +143,10 @@ export class ReplayControllerStatic extends ReplayController {
 
 						while (current < fetchedOps.length) {
 							const op = fetchedOps[current];
+							if (op === undefined) {
+								reject(new Error(`No op found at replay index ${current}`));
+								return;
+							}
 							if (op.timestamp === undefined) {
 								// Missing timestamp, just delay the standard amount of time
 								break;
@@ -162,9 +169,9 @@ export class ReplayControllerStatic extends ReplayController {
 						}
 
 						if (
-							this.firstTimeStamp !== undefined &&
+							this.#firstTimeStamp !== undefined &&
 							this.replayTo >= 0 &&
-							currentTimeStamp + nextInterval - this.firstTimeStamp > this.replayTo
+							currentTimeStamp + nextInterval - this.#firstTimeStamp > this.replayTo
 						) {
 							nextInterval = -1;
 						}
@@ -177,7 +184,7 @@ export class ReplayControllerStatic extends ReplayController {
 				if (nextInterval >= 0 && current < fetchedOps.length) {
 					setTimeout(replayNextOps, nextInterval);
 				} else {
-					this.replayCurrent += current;
+					this.#replayCurrent += current;
 					resolve();
 				}
 			};
@@ -335,7 +342,11 @@ export class ReplayDocumentDeltaConnection
 
 				const messages = result.value;
 				currentOp += messages.length;
-				done = controller.isDoneFetch(currentOp, messages[messages.length - 1].timestamp);
+				const lastMessage = messages[messages.length - 1];
+				if (lastMessage === undefined) {
+					throw new Error("Delta storage returned an empty batch of messages");
+				}
+				done = controller.isDoneFetch(currentOp, lastMessage.timestamp);
 			} while (!done);
 
 			abortController.abort();

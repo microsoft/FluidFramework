@@ -38,6 +38,7 @@ import {
 	type ITenantCustomDataExternal,
 	type ISimplifiedCustomDataRetriever,
 	type ICreateGitServiceArgs,
+	type IDocumentAccessProof,
 } from "../services";
 import { Constants, parseToken } from "../utils";
 
@@ -66,13 +67,13 @@ type SummaryOwnershipOutcome =
 	| "notFound"
 	| "identityMismatch"
 	| "scheduledDeletion"
-	| "initialReplay"
 	| "dependencyError";
 
-export interface IValidateInitialSummaryUploadArgs {
-	tenantId: string;
-	authorization: string | undefined;
-	documentManager: IDocumentManager;
+export interface ISummaryOwnershipTelemetryDetails {
+	source?: "localEphemeral" | "alfred";
+	localOutcome?: "active" | "deleted" | "miss" | "expired" | "malformed" | "dependencyError";
+	fallbackReason?: "cleanMiss" | "localDependencyError";
+	activationOutcome?: "created" | "alreadyActive" | "deleted" | "writeError";
 }
 
 export interface IValidateSummaryDocumentArgs {
@@ -83,6 +84,9 @@ export interface IValidateSummaryDocumentArgs {
 	routeType: SummaryRouteType;
 	ephemeralDocumentTTLSec: number;
 	ignoreEphemeralFlag?: boolean;
+	reuseCustomerAccessToken?: boolean;
+	telemetryDetails?: ISummaryOwnershipTelemetryDetails;
+	logAllowedOutcome?: boolean;
 }
 
 function getEphemeralContainerCacheKey(tenantId: string, documentId: string): string {
@@ -157,8 +161,7 @@ async function getDocumentCachedEphemeralProperties(
 
 /**
  * Whether a document is an Ephemeral Container and when it was created.
- * If the document does not exist or an error is encountered when accessing the document,
- * the document is considered _not_ ephemeral, with an undefined create time.
+ * Returns undefined when static data is unavailable, so the caller can resolve it authoritatively.
  *
  * If the document exists and the isEphemeralContainer flag is not set, the document is considered _not_ ephemeral.
  */
@@ -166,7 +169,7 @@ async function getDocumentStaticEphemeralProperties(
 	documentManager: IDocumentManager,
 	tenantId: string,
 	documentId: string,
-): Promise<{ isEphemeralContainer: boolean; createTime: number | undefined }> {
+): Promise<{ isEphemeralContainer: boolean; createTime: number | undefined } | undefined> {
 	try {
 		const staticProps = await runWithRetry(
 			async () => documentManager.readStaticProperties(tenantId, documentId) /* api */,
@@ -180,7 +183,7 @@ async function getDocumentStaticEphemeralProperties(
 				`Static data not found when checking isEphemeral flag.`,
 				getLumberBaseProperties(documentId, tenantId),
 			);
-			return { isEphemeralContainer: false, createTime: undefined };
+			return undefined;
 		}
 		return {
 			isEphemeralContainer: staticProps.isEphemeralContainer ?? false,
@@ -192,7 +195,7 @@ async function getDocumentStaticEphemeralProperties(
 			getLumberBaseProperties(documentId, tenantId),
 			error,
 		);
-		return { isEphemeralContainer: false, createTime: undefined };
+		return undefined;
 	}
 }
 
@@ -200,9 +203,8 @@ async function getDocumentStaticEphemeralProperties(
  * Checks the cache for the isEphemeral flag for the given document. If the flag is not in the cache, it fetches the
  * static data from the document and caches the flag.
  *
- * Returns false if the flag is not found in the static data will cause Ephemeral Container access
- * to fail, which is better than returning true and causing durable container access to fail.
- * Ephemeral containers do not have as strong of an SLA as durable containers, so this is the safer choice.
+ * When configured, authoritative fallback must succeed before unknown routing can be cached.
+ * Callers without that fallback retain the legacy default-to-durable behavior.
  *
  * @returns - Returns a boolean indicating whether the container is ephemeral or not.
  * @throws - Throws an error if falling back to static data indicates an ephemeral document is older than the provided
@@ -215,6 +217,7 @@ async function checkAndCacheIsEphemeral({
 	ephemeralDocumentTTLSec,
 	isEphemeralContainerOverride,
 	cache,
+	resolveMissingStaticProperties,
 }: {
 	documentId: string;
 	tenantId: string;
@@ -222,6 +225,7 @@ async function checkAndCacheIsEphemeral({
 	ephemeralDocumentTTLSec: number;
 	isEphemeralContainerOverride?: boolean;
 	cache?: ICache;
+	resolveMissingStaticProperties?: () => Promise<IDocument>;
 }): Promise<boolean> {
 	if (typeof isEphemeralContainerOverride === "boolean") {
 		// If an isEphemeralContainerOverride flag was passed in, cache it and return it.
@@ -240,8 +244,22 @@ async function checkAndCacheIsEphemeral({
 	}
 
 	// Finally, if isEphemeral was not in the cache, fetch the value from database.
-	const { isEphemeralContainer: staticPropsIsEphemeral, createTime } =
-		await getDocumentStaticEphemeralProperties(documentManager, tenantId, documentId);
+	let staticProperties = await getDocumentStaticEphemeralProperties(
+		documentManager,
+		tenantId,
+		documentId,
+	);
+	if (staticProperties === undefined && resolveMissingStaticProperties !== undefined) {
+		const document = await resolveMissingStaticProperties();
+		staticProperties = {
+			isEphemeralContainer: document.isEphemeralContainer ?? false,
+			createTime: document.createTime,
+		};
+	}
+	const { isEphemeralContainer: staticPropsIsEphemeral, createTime } = staticProperties ?? {
+		isEphemeralContainer: false,
+		createTime: undefined,
+	};
 
 	if (staticPropsIsEphemeral === true && createTime !== undefined) {
 		// Explicitly check for ephemeral document expiration.
@@ -272,28 +290,32 @@ async function checkAndCacheIsEphemeral({
 const ownershipEventName = "HistorianSummaryDocumentOwnershipValidation";
 const documentUnavailableMessage = "Document is deleted and cannot be accessed.";
 
-function getTokenDocumentId(tenantId: string, authorization: string | undefined): string {
+export function getTokenDocumentIdentity(
+	tenantId: string,
+	authorization: string | undefined,
+): { accessToken: string; documentId: string } {
 	if (!authorization) {
 		throw new NetworkError(403, "Authorization header is missing.");
 	}
-	const token = parseToken(tenantId, authorization);
-	if (!token) {
+	const accessToken = parseToken(tenantId, authorization);
+	if (!accessToken) {
 		throw new NetworkError(403, "Authorization token is missing.");
 	}
-	const documentId = (decode(token) as ITokenClaims).documentId;
+	const documentId = (decode(accessToken) as ITokenClaims).documentId;
 	if (containsPathTraversal(documentId)) {
 		throw new NetworkError(400, `Invalid document id: ${documentId}`);
 	}
-	return documentId;
+	return { accessToken, documentId };
 }
 
-function logOwnershipOutcome(
+export function logOwnershipOutcome(
 	tenantId: string,
 	documentId: string,
 	operation: SummaryOperation,
 	routeType: SummaryRouteType,
 	outcome: SummaryOwnershipOutcome,
 	error?: unknown,
+	details?: ISummaryOwnershipTelemetryDetails,
 ): void {
 	const properties = {
 		[BaseTelemetryProperties.tenantId]: tenantId,
@@ -303,6 +325,14 @@ function logOwnershipOutcome(
 		operation,
 		routeType,
 		outcome,
+		...(details?.source === undefined ? {} : { source: details.source }),
+		...(details?.localOutcome === undefined ? {} : { localOutcome: details.localOutcome }),
+		...(details?.fallbackReason === undefined
+			? {}
+			: { fallbackReason: details.fallbackReason }),
+		...(details?.activationOutcome === undefined
+			? {}
+			: { activationOutcome: details.activationOutcome }),
 		...(error === undefined
 			? {}
 			: {
@@ -317,14 +347,15 @@ function logOwnershipOutcome(
 	}
 }
 
-function denyDocumentAccess(
+export function denyDocumentAccess(
 	tenantId: string,
 	documentId: string,
 	operation: SummaryOperation,
 	routeType: SummaryRouteType,
 	outcome: Exclude<SummaryOwnershipOutcome, "allowed" | "dependencyError">,
+	details?: ISummaryOwnershipTelemetryDetails,
 ): never {
-	logOwnershipOutcome(tenantId, documentId, operation, routeType, outcome);
+	logOwnershipOutcome(tenantId, documentId, operation, routeType, outcome, undefined, details);
 	throw new NetworkError(404, documentUnavailableMessage);
 }
 
@@ -334,6 +365,7 @@ function validateAlfredDocumentResponse(
 	documentId: string,
 	operation: SummaryOperation,
 	routeType: SummaryRouteType,
+	telemetryDetails?: ISummaryOwnershipTelemetryDetails,
 ): void {
 	if (
 		typeof document !== "object" ||
@@ -348,51 +380,17 @@ function validateAlfredDocumentResponse(
 		(document.storageName != null && typeof document.storageName !== "string")
 	) {
 		const error = new NetworkError(502, "Invalid document response from Alfred.");
-		logOwnershipOutcome(tenantId, documentId, operation, routeType, "dependencyError", error);
-		throw error;
-	}
-}
-
-export async function validateInitialSummaryUpload({
-	tenantId,
-	authorization,
-	documentManager,
-}: IValidateInitialSummaryUploadArgs): Promise<void> {
-	const documentId = getTokenDocumentId(tenantId, authorization);
-	let document: IDocument | null;
-	try {
-		document = await runWithRetry(
-			async () => documentManager.readDocument(tenantId, documentId),
-			"utils.validateInitialSummaryUpload.readDocument",
-			3,
-			1000,
-			getLumberBaseProperties(documentId, tenantId),
-			undefined,
-			shouldRetryNetworkError,
-		);
-	} catch (error) {
-		if (error instanceof NetworkError && error.code === 404) {
-			logOwnershipOutcome(tenantId, documentId, "post", "notApplicable", "allowed");
-			return;
-		}
 		logOwnershipOutcome(
 			tenantId,
 			documentId,
-			"post",
-			"notApplicable",
+			operation,
+			routeType,
 			"dependencyError",
 			error,
+			telemetryDetails,
 		);
 		throw error;
 	}
-
-	if (document === null) {
-		logOwnershipOutcome(tenantId, documentId, "post", "notApplicable", "allowed");
-		return;
-	}
-
-	validateAlfredDocumentResponse(document, tenantId, documentId, "post", "notApplicable");
-	return denyDocumentAccess(tenantId, documentId, "post", "notApplicable", "initialReplay");
 }
 
 export async function validateSummaryDocument({
@@ -403,12 +401,21 @@ export async function validateSummaryDocument({
 	routeType,
 	ephemeralDocumentTTLSec,
 	ignoreEphemeralFlag = false,
+	reuseCustomerAccessToken = false,
+	telemetryDetails,
+	logAllowedOutcome = true,
 }: IValidateSummaryDocumentArgs): Promise<IDocument> {
-	const documentId = getTokenDocumentId(tenantId, authorization);
+	const { accessToken, documentId } = getTokenDocumentIdentity(tenantId, authorization);
+	const readDocument = reuseCustomerAccessToken
+		? async () =>
+				documentManager.readDocument(tenantId, documentId, {
+					accessToken,
+				})
+		: async () => documentManager.readDocument(tenantId, documentId);
 	let document: IDocument | null;
 	try {
 		document = await runWithRetry(
-			async () => documentManager.readDocument(tenantId, documentId),
+			readDocument,
 			"utils.validateSummaryDocument.readDocument",
 			3,
 			1000,
@@ -418,40 +425,109 @@ export async function validateSummaryDocument({
 		);
 	} catch (error) {
 		if (error instanceof NetworkError && error.code === 404) {
-			return denyDocumentAccess(tenantId, documentId, operation, routeType, "notFound");
+			return denyDocumentAccess(
+				tenantId,
+				documentId,
+				operation,
+				routeType,
+				"notFound",
+				telemetryDetails,
+			);
 		}
-		logOwnershipOutcome(tenantId, documentId, operation, routeType, "dependencyError", error);
+		logOwnershipOutcome(
+			tenantId,
+			documentId,
+			operation,
+			routeType,
+			"dependencyError",
+			error,
+			telemetryDetails,
+		);
 		throw error;
 	}
 
 	if (document === null) {
-		return denyDocumentAccess(tenantId, documentId, operation, routeType, "notFound");
+		return denyDocumentAccess(
+			tenantId,
+			documentId,
+			operation,
+			routeType,
+			"notFound",
+			telemetryDetails,
+		);
 	}
-	validateAlfredDocumentResponse(document, tenantId, documentId, operation, routeType);
+	validateAlfredDocumentResponse(
+		document,
+		tenantId,
+		documentId,
+		operation,
+		routeType,
+		telemetryDetails,
+	);
 	if (document.tenantId !== tenantId || document.documentId !== documentId) {
-		return denyDocumentAccess(tenantId, documentId, operation, routeType, "identityMismatch");
+		return denyDocumentAccess(
+			tenantId,
+			documentId,
+			operation,
+			routeType,
+			"identityMismatch",
+			telemetryDetails,
+		);
 	}
 	if (document.scheduledDeletionTime !== undefined) {
-		return denyDocumentAccess(tenantId, documentId, operation, routeType, "scheduledDeletion");
+		return denyDocumentAccess(
+			tenantId,
+			documentId,
+			operation,
+			routeType,
+			"scheduledDeletion",
+			telemetryDetails,
+		);
 	}
 	if (
 		!ignoreEphemeralFlag &&
 		document.isEphemeralContainer === true &&
 		Date.now() > document.createTime + ephemeralDocumentTTLSec * 1000
 	) {
-		return denyDocumentAccess(tenantId, documentId, operation, routeType, "notFound");
+		return denyDocumentAccess(
+			tenantId,
+			documentId,
+			operation,
+			routeType,
+			"notFound",
+			telemetryDetails,
+		);
 	}
 
-	logOwnershipOutcome(tenantId, documentId, operation, routeType, "allowed");
+	if (logAllowedOutcome) {
+		logOwnershipOutcome(
+			document.tenantId,
+			document.documentId,
+			operation,
+			routeType,
+			"allowed",
+			undefined,
+			telemetryDetails ?? { source: "alfred" },
+		);
+	}
 	return document;
 }
 
-export async function createGitService(createArgs: ICreateGitServiceArgs): Promise<RestGitService> {
+export interface ICreateGitServiceResult {
+	service: RestGitService;
+	accessProof?: IDocumentAccessProof;
+	isEphemeralContainer: boolean;
+}
+
+export async function createGitServiceWithAccess(
+	createArgs: ICreateGitServiceArgs,
+): Promise<ICreateGitServiceResult> {
 	const {
 		config,
 		tenantId,
 		authorization,
 		tenantService,
+		authenticatedTenantDetails,
 		storageNameRetriever,
 		documentManager,
 		cache,
@@ -462,51 +538,259 @@ export async function createGitService(createArgs: ICreateGitServiceArgs): Promi
 		ephemeralDocumentTTLSec,
 		simplifiedCustomDataRetriever,
 		postEphemeralContainerChecker,
+		accessOperation,
+		containerTypeHint: explicitContainerTypeHint,
+		existingAccessProof,
+		trustedCreateContext,
+		documentAccessAuthorizer,
+		summaryAccessContext,
 	} = createArgs;
-	const documentId = getTokenDocumentId(tenantId, authorization);
-	const token = parseToken(tenantId, authorization);
-	if (!token) {
-		throw new NetworkError(403, "Authorization token is missing.");
+	const { accessToken, documentId: tokenDocumentId } = getTokenDocumentIdentity(
+		tenantId,
+		authorization,
+	);
+	const gitrestOwnershipValidation =
+		config.get("restGitService:gitrestOwnershipValidation") === true;
+	if (gitrestOwnershipValidation && (tenantId.includes(":") || tokenDocumentId.includes(":"))) {
+		throw new NetworkError(400, "Invalid document storage routing identity.");
 	}
+	const details =
+		authenticatedTenantDetails ??
+		(await tenantService.getTenant(tenantId, accessToken, allowDisabledTenant ?? false));
 
-	const details = await tenantService.getTenant(tenantId, token, allowDisabledTenant ?? false);
+	if (documentAccessAuthorizer !== undefined && accessOperation === undefined) {
+		throw new NetworkError(
+			500,
+			"Document access operation is required when an authorizer is configured.",
+		);
+	}
+	const isEphemeralHint = isEphemeralContainer ?? summaryAccessContext?.isEphemeralContainer;
+	const containerTypeHint =
+		explicitContainerTypeHint ??
+		(isEphemeralHint === undefined ? undefined : isEphemeralHint ? "ephemeral" : "durable");
+	let accessProof =
+		accessOperation === undefined || documentAccessAuthorizer === undefined
+			? undefined
+			: await documentAccessAuthorizer.authorize({
+					tenantId,
+					documentId: tokenDocumentId,
+					operation: accessOperation,
+					containerTypeHint,
+					trustedCreateContext,
+					existingProof: existingAccessProof,
+			  });
+	if (
+		documentAccessAuthorizer !== undefined &&
+		(accessProof === undefined ||
+			accessProof.tenantId !== tenantId ||
+			accessProof.documentId !== tokenDocumentId ||
+			accessProof.operation !== accessOperation ||
+			accessProof.lifecycleVersion.length === 0 ||
+			accessProof.state !== (accessOperation === "create" ? "pending" : "active") ||
+			(accessProof.containerType !== "ephemeral" &&
+				accessProof.containerType !== "durable") ||
+			(accessProof.containerType === "ephemeral" &&
+				(!Number.isSafeInteger(accessProof.ephemeralCreateTime) ||
+					accessProof.ephemeralCreateTime < 0)) ||
+			(accessProof.source === "ec-lifecycle-redis" &&
+				accessProof.containerType !== "ephemeral") ||
+			((accessProof.source === "dc-v1-metadata" || accessProof.source === "dc-v2-metadata") &&
+				accessProof.containerType !== "durable") ||
+			(trustedCreateContext !== undefined &&
+				(accessProof.lifecycleVersion !== trustedCreateContext.lifecycleVersion ||
+					accessProof.containerType !== trustedCreateContext.containerType ||
+					accessProof.ephemeralCreateTime !==
+						trustedCreateContext.ephemeralCreateTime)) ||
+			(accessProof.physicalContainerName === undefined) !==
+				(accessProof.layoutVersion === undefined) ||
+			(accessProof.physicalContainerName !== undefined &&
+				accessProof.storageAccountName === undefined))
+	) {
+		throw new NetworkError(500, "Document access authorizer returned an invalid proof.");
+	}
+	const documentId = accessProof?.documentId ?? tokenDocumentId;
+	let documentRequest: ReturnType<IDocumentManager["readDocument"]> | undefined;
+	const readDocument = () =>
+		(documentRequest ??= documentManager.readDocument(tenantId, documentId).catch((error) => {
+			documentRequest = undefined;
+			throw error;
+		}));
+	const requestDocumentManager: IDocumentManager = gitrestOwnershipValidation
+		? {
+				readDocument: (requestedTenant, requestedDocument, options) =>
+					requestedTenant === tenantId &&
+					requestedDocument === documentId &&
+					options === undefined
+						? readDocument()
+						: documentManager.readDocument(requestedTenant, requestedDocument, options),
+				readStaticProperties: documentManager.readStaticProperties.bind(documentManager),
+				purgeStaticCache: documentManager.purgeStaticCache.bind(documentManager),
+		  }
+		: documentManager;
+	let validatedDocumentRequest: Promise<IDocument> | undefined;
+	const validateDocument = () =>
+		(validatedDocumentRequest ??= validateSummaryDocument({
+			tenantId,
+			authorization,
+			documentManager: requestDocumentManager,
+			operation: "get",
+			routeType: "notApplicable",
+			ephemeralDocumentTTLSec: ephemeralDocumentTTLSec ?? 24 * 60 * 60,
+			ignoreEphemeralFlag,
+			reuseCustomerAccessToken:
+				config.get("restGitService:reuseCustomerAccessTokenForSummaryOwnership") ?? false,
+		}).catch((error) => {
+			validatedDocumentRequest = undefined;
+			throw error;
+		}));
+	const requestStorageNameRetriever:
+		| (IStorageNameRetriever & {
+				getForRequest?(
+					tenant: string,
+					document: string,
+					read: () => ReturnType<IDocumentManager["readDocument"]>,
+				): Promise<string>;
+				getWithDocumentDetails?(tenant: string, document: IDocument): Promise<string>;
+		  })
+		| undefined = storageNameRetriever;
+	let storageNameRequest: Promise<string | undefined> | undefined;
+	const getStorageName = () =>
+		(storageNameRequest ??=
+			gitrestOwnershipValidation && requestStorageNameRetriever?.getForRequest
+				? requestStorageNameRetriever.getForRequest(tenantId, documentId, () =>
+						createArgs.validateDurableSummaryAccess &&
+						!postIsEphemeral &&
+						accessProof === undefined &&
+						accessOperation !== undefined &&
+						accessOperation !== "create"
+							? validateDocument()
+							: readDocument(),
+				  )
+				: Promise.resolve(storageNameRetriever?.get(tenantId, documentId)));
+
 	const customData: ITenantCustomDataExternal = details.customData;
 	const simplifiedCustomData = simplifiedCustomDataRetriever?.get(customData);
 	const writeToExternalStorage = !!customData?.externalStorageData;
 	const storageUrl = config.get("storageUrl") as string | undefined;
-	const ignoreEphemeralFlag: boolean = config.get("ignoreEphemeralFlag");
+	const ignoreEphemeralFlag: boolean =
+		createArgs.ignoreEphemeralFlag ?? config.get("ignoreEphemeralFlag");
 	const maxCacheableSummarySize: number =
 		config.get("restGitService:maxCacheableSummarySize") ?? 1_000_000_000; // default: 1gb
 
-	const isEphemeral = ignoreEphemeralFlag
-		? false
-		: await checkAndCacheIsEphemeral({
-				documentId,
-				tenantId,
-				documentManager,
-				ephemeralDocumentTTLSec: ephemeralDocumentTTLSec ?? 24 * 60 * 60,
-				isEphemeralContainerOverride: isEphemeralContainer,
-				cache,
-		  });
+	const isEphemeral =
+		accessProof !== undefined
+			? accessProof.containerType === "ephemeral"
+			: summaryAccessContext?.isEphemeralContainer ??
+			  (ignoreEphemeralFlag
+					? false
+					: await checkAndCacheIsEphemeral({
+							documentId,
+							tenantId,
+							documentManager: requestDocumentManager,
+							ephemeralDocumentTTLSec: ephemeralDocumentTTLSec ?? 24 * 60 * 60,
+							isEphemeralContainerOverride: isEphemeralContainer,
+							cache,
+							resolveMissingStaticProperties: gitrestOwnershipValidation
+								? validateDocument
+								: undefined,
+					  }));
 	if (isEphemeral) {
 		Lumberjack.info(`Document is ephemeral.`, getLumberBaseProperties(documentId, tenantId));
 	}
 
 	let postIsEphemeral: boolean = isEphemeral;
-	if (postEphemeralContainerChecker !== undefined) {
+	if (accessProof === undefined && postEphemeralContainerChecker !== undefined) {
 		postIsEphemeral = await postEphemeralContainerChecker.postEphemeralContainerCheck(
 			tenantId,
 			documentId,
 			isEphemeral,
-			createArgs,
+			{ ...createArgs, documentManager: requestDocumentManager },
 		);
 	}
 
-	const calculatedStorageName =
-		initialUpload && storageName
-			? storageName
-			: (await storageNameRetriever?.get(tenantId, documentId)) ?? customData?.storageName;
-	return new RestGitService(
+	let calculatedStorageName: string | undefined;
+	if (accessProof?.storageAccountName !== undefined) {
+		calculatedStorageName = accessProof.storageAccountName;
+	} else if (accessProof?.containerType === "ephemeral") {
+		calculatedStorageName = undefined;
+	} else if (accessProof?.source === "trusted-create") {
+		calculatedStorageName = customData?.storageName;
+	} else if (initialUpload && storageName && documentAccessAuthorizer === undefined) {
+		calculatedStorageName = storageName;
+	} else if (
+		summaryAccessContext?.isEphemeralContainer === true ||
+		(gitrestOwnershipValidation && postIsEphemeral)
+	) {
+		// EC requests use RedisFS, selected by the ephemeral flag. Azure Blob storageName
+		// applies only to durable containers. Calling the retriever for a local EC hit would
+		// reintroduce the Alfred/Riddler lookup that the summary access fast path avoids.
+		calculatedStorageName = undefined;
+	} else {
+		const resolvedStorageName = summaryAccessContext?.storageName ?? (await getStorageName());
+		if (
+			gitrestOwnershipValidation &&
+			storageNameRetriever !== undefined &&
+			resolvedStorageName === undefined
+		) {
+			throw new NetworkError(403, "Document storage ownership does not match.", false);
+		}
+		calculatedStorageName = resolvedStorageName ?? customData?.storageName;
+	}
+	const validateDocumentStorage = async (allowEphemeral = false) => {
+		const document = await validateDocument();
+		const authoritativeStorageName =
+			document.storageName ??
+			(requestStorageNameRetriever?.getWithDocumentDetails !== undefined
+				? await requestStorageNameRetriever.getWithDocumentDetails(tenantId, document)
+				: await getStorageName()) ??
+			(storageNameRetriever === undefined ? customData?.storageName : undefined);
+		if (
+			(!allowEphemeral && document.isEphemeralContainer === true) ||
+			(typeof authoritativeStorageName !== "string" &&
+				!(authoritativeStorageName === undefined && storageNameRetriever === undefined)) ||
+			authoritativeStorageName !== calculatedStorageName
+		) {
+			throw new NetworkError(403, "Document storage ownership does not match.", false);
+		}
+		return document;
+	};
+	if (
+		gitrestOwnershipValidation &&
+		createArgs.validateDurableSummaryAccess &&
+		!postIsEphemeral &&
+		accessProof === undefined &&
+		accessOperation !== undefined &&
+		accessOperation !== "create"
+	) {
+		const document = await validateDocumentStorage(ignoreEphemeralFlag);
+		accessProof = {
+			tenantId,
+			documentId,
+			operation: accessOperation,
+			containerType: "durable",
+			source: "alfred-fallback",
+			state: "active",
+			lifecycleVersion: String(document.createTime),
+			storageAccountName: calculatedStorageName,
+		};
+	}
+	const recoverDocumentStorage =
+		gitrestOwnershipValidation &&
+		!postIsEphemeral &&
+		(accessProof === undefined ||
+			(accessProof.source === "alfred-fallback" && accessProof.state === "active"))
+			? async () => {
+					try {
+						await validateDocumentStorage();
+						await service.backfillDocumentStorage();
+					} finally {
+						documentRequest = undefined;
+						validatedDocumentRequest = undefined;
+						storageNameRequest = undefined;
+					}
+			  }
+			: undefined;
+	const service: RestGitService = new RestGitService(
 		details.storage,
 		writeToExternalStorage,
 		tenantId,
@@ -517,7 +801,21 @@ export async function createGitService(createArgs: ICreateGitServiceArgs): Promi
 		postIsEphemeral,
 		maxCacheableSummarySize,
 		simplifiedCustomData,
+		accessProof,
+		recoverDocumentStorage,
+		!postIsEphemeral && summaryAccessContext !== undefined
+			? String(summaryAccessContext.createTime)
+			: undefined,
 	);
+	return {
+		service,
+		accessProof,
+		isEphemeralContainer: postIsEphemeral,
+	};
+}
+
+export async function createGitService(createArgs: ICreateGitServiceArgs): Promise<RestGitService> {
+	return (await createGitServiceWithAccess(createArgs)).service;
 }
 
 /**
