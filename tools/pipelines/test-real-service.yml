@@ -19,7 +19,7 @@ resources:
   pipelines:
   - pipeline: client
     source: Build - client packages
-    branch: test/anthony-server-perf-client
+    branch: test/anthony-server-perf-client-cleanup
     trigger: none
   repositories:
     - repository: ff_pipeline_host

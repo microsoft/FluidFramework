@@ -15,7 +15,13 @@ const registry =
 	"https://pkgs.dev.azure.com/fluidframework/internal/_packaging/internal_AllPackages/npm/registry/";
 const compatLock = "packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml";
 const dependencyFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml"];
-const consumerBranch = "refs/heads/test/anthony-server-perf-client";
+const consumerBranches = [
+	"refs/heads/test/anthony-server-perf-client",
+	"refs/heads/test/anthony-server-perf-client-cleanup",
+];
+// The cleanup consumer only adds client test sources to this commit, so it may reuse this consumer's
+// dependency artifact; a frozen install still fails if any manifest or lockfile input differs.
+const primaryConsumerSha = "f088cc393a0bfeb31f1488cdebda62e6476bebb8";
 const serverBranches = [
 	"refs/heads/test/anthony-server-perf-base",
 	"refs/heads/test/anthony-server-perf-fix",
@@ -200,11 +206,11 @@ function installedEvidence(root, names, version) {
 	return { resolved: [...resolved.values()], consumers, launchers };
 }
 
-function validateArtifact(root, directory, version, consumerSha, names) {
+function validateArtifact(root, directory, version, consumerSha, names, allowedConsumerShas = [consumerSha]) {
 	const manifest = json(path.join(directory, "manifest.json"));
 	check(manifest.schemaVersion === 1, "Unsupported lab dependency manifest.");
 	check(manifest.serverTestVersion === version, "Dependency artifact server version does not match the queue parameter.");
-	check(manifest.consumerSha === consumerSha, "Dependency artifact was produced from a different consumer commit.");
+	check(allowedConsumerShas.includes(manifest.consumerSha), "Dependency artifact was produced from a different consumer commit.");
 	check(JSON.stringify(manifest.serverPackages) === JSON.stringify(names), "Server dependency closure changed.");
 	check(manifest.compatLockSha256 === hash(path.join(root, compatLock)), "Legacy compatibility lockfile changed.");
 	check(manifest.serverBuild.id === validateVersion(version), "Dependency artifact server build ID mismatch.");
@@ -239,7 +245,7 @@ async function install() {
 	const dependencyBuildId = process.env.CI_LAB_DEPENDENCY_BUILD_ID;
 	check(/^(0|[1-9]\d*)$/.test(dependencyBuildId), "labDependencyBuildId must be a non-negative build ID.");
 	check(process.env.SYSTEM_TEAMPROJECT === "internal", "CI lab runs must use the internal ADO project.");
-	check(process.env.BUILD_SOURCEBRANCH === consumerBranch, "CI lab runs must use the approved consumer test branch.");
+	check(consumerBranches.includes(process.env.BUILD_SOURCEBRANCH), "CI lab runs must use an approved consumer test branch.");
 	const output = process.env.CI_LAB_OUTPUT;
 	check(output !== undefined && path.isAbsolute(output), "CI_LAB_OUTPUT must be an absolute artifact directory.");
 	const names = serverClosure(root);
@@ -259,7 +265,7 @@ async function install() {
 	} else {
 		const input = process.env.CI_LAB_INPUT;
 		check(input !== undefined, "Missing dependency artifact directory.");
-		previous = validateArtifact(root, input, version, consumerSha, names);
+		previous = validateArtifact(root, input, version, consumerSha, names, [consumerSha, primaryConsumerSha]);
 		for (const file of dependencyFiles) {
 			fs.copyFileSync(path.join(input, file), path.join(root, file));
 		}
@@ -281,6 +287,7 @@ async function install() {
 	fs.copyFileSync(path.join(root, compatLock), path.join(output, "compat-pnpm-lock.yaml"));
 	const manifest = {
 		schemaVersion: 1, serverTestVersion: version, serverBuild, consumerSha,
+		dependencyArtifactConsumerSha: previous?.consumerSha ?? consumerSha,
 		serverPackages: names, compatLockSha256: compatHash,
 		files: Object.fromEntries(dependencyFiles.map((file) => [file, hash(path.join(output, file))])),
 		buildId: process.env.BUILD_BUILDID, dependencyBuildId,
