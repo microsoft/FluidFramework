@@ -61,7 +61,7 @@ export function* numberEditGenerator(
 ): IterableIterator<SharedTreeTestOperation> {
 	for (const operation of numberEditsFromCheckout(checkout)) {
 		yield {
-			description: JSON.stringify(operation),
+			description: { ...operation },
 			apply: (child) => applyEdit(child, operation),
 		};
 	}

@@ -7,13 +7,14 @@ import { strict as assert } from "node:assert";
 
 import { tagChange, type TaggedChange } from "../../../core/index.js";
 import type { SharedTreeChange, TreeCheckout } from "../../../shared-tree/index.js";
+import type { JsonCompatibleReadOnly } from "../../../util/index.js";
 
 /**
  * A synchronous candidate edit that can be applied to a checkout.
  */
 export interface SharedTreeTestOperation {
-	/** Human-readable description of the change */
-	readonly description: string;
+	/** JSON-compatible description of the change. Keep structured data unstringified so descriptions can be nested. */
+	readonly description: JsonCompatibleReadOnly;
 	/**
 	 * A callback that applies the change.
 	 * It must generate exactly one commit, using a transaction if multiple editor calls are needed.
@@ -26,8 +27,8 @@ export interface SharedTreeTestOperation {
  * A generated state that remains valid until enumeration advances or closes.
  */
 export interface GeneratedSharedTreeChange {
-	/** Human-readable description of the change */
-	readonly description: string;
+	/** Description preserved from the operation, without stringification. */
+	readonly description: JsonCompatibleReadOnly;
 	/** The checkout on which the change was applied */
 	readonly checkout: TreeCheckout;
 	/** The change applied */

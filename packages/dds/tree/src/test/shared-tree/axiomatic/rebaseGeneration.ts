@@ -53,11 +53,14 @@ export function rebaseOperations<TConfig>(
 					rebased = mapTaggedChange(rebased, rebaser.rebase(rebased, change, metadata));
 				}
 				yield {
-					description: JSON.stringify({
+					description: {
 						type: "rebase",
 						operation: original.description,
-						over: historical.changes.map((change) => change.revision),
-					}),
+						over: historical.changes.map((change) => {
+							assert(change.revision !== undefined, "Historical commits must have revisions");
+							return change.revision;
+						}),
+					},
 					apply: (child) => {
 						child.mainBranch.apply(rebased, CommitKind.Default, undefined);
 					},

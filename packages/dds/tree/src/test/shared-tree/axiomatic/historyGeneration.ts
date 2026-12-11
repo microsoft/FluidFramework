@@ -12,6 +12,7 @@ import {
 	generateSharedTreeChanges,
 	type SharedTreeTestOperation,
 } from "./changeGeneration.js";
+import type { JsonCompatibleReadOnly } from "../../../util/index.js";
 
 /**
  * Generate candidate operations from a checkout, a zero-based depth, and a configuration.
@@ -51,7 +52,7 @@ export function atMost<TConfig>(
  * A complete committed change and the description of the operation that authored it.
  */
 export interface NamedSharedTreeChange extends TaggedChange<SharedTreeChange> {
-	readonly description: string;
+	readonly description: JsonCompatibleReadOnly;
 }
 
 /**

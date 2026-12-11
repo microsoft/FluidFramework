@@ -125,7 +125,7 @@ export function* moveAndRemoveEditGenerator(
 ): IterableIterator<SharedTreeTestOperation> {
 	for (const operation of moveAndRemoveEditsFromCheckout(checkout, depth)) {
 		yield {
-			description: JSON.stringify(operation),
+			description: { ...operation, src: { ...operation.src }, dst: { ...operation.dst } },
 			apply: (child) => applyEdit(child, operation),
 		};
 	}

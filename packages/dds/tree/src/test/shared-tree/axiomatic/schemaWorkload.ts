@@ -51,7 +51,7 @@ export function* schemaEditGenerator(
 		const updatedNodeSchema = new Map(nodeSchema);
 		updatedNodeSchema.set(identifier, new ObjectNodeStoredSchema(fields, nodSchema.metadata));
 		yield {
-			description: JSON.stringify({ node: identifier, field: fieldKey, allowedType: type }),
+			description: { node: identifier, field: fieldKey, allowedType: type },
 			apply: (child) =>
 				child.updateSchema({
 					nodeSchema: updatedNodeSchema,

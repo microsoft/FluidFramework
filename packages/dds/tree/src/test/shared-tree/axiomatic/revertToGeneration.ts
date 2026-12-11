@@ -45,7 +45,7 @@ export function withRevertToOperations<TConfig>(
 			}
 			const revision = target.revision;
 			yield {
-				description: JSON.stringify({ type: "revertTo", revision }),
+				description: { type: "revertTo", revision },
 				apply: (child) => {
 					const count = successiveReverts.get(child.mainBranch.getHead()) ?? 0;
 					child.revertTo(revision);
