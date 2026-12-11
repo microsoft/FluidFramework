@@ -212,6 +212,12 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private opsSize: number = 0;
 	#prevEnqueueMessagesReason: string | undefined;
 	private previouslyProcessedMessage: ISequencedDocumentMessage | undefined;
+	/**
+	 * Last queued sequence number captured before requesting a new connection.
+	 * Undefined if sequence tracking was not initialized then. A snapshot loaded later may
+	 * postdate the connection's self-join, so it must not supply or advance this baseline.
+	 */
+	private connectionSequenceBaseline: number | undefined;
 
 	// The sequence number we initially loaded from
 	// In case of reading from a snapshot or pending state, its value will be equal to
@@ -510,10 +516,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private cancelEstablishingConnection(reason: IConnectionStateChangeReason): void {
+		this.connectionSequenceBaseline = undefined;
 		this.emit("cancelEstablishingConnection", reason);
 	}
 
 	private establishingConnection(reason: IConnectionStateChangeReason): void {
+		this.connectionSequenceBaseline =
+			this.handler === undefined ? undefined : this.lastQueuedSequenceNumber;
 		this.emit("establishingConnection", reason);
 	}
 
@@ -850,6 +859,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private disconnectHandler(reason: IConnectionStateChangeReason): void {
 		this.messageBuffer.length = 0;
+		this.connectionSequenceBaseline = undefined;
 		this.emit("disconnect", reason.text, reason.error);
 	}
 
@@ -1043,6 +1053,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		for (const message of messages) {
 			// Check that the messages are arriving in the expected order
 			if (message.sequenceNumber <= this.lastQueuedSequenceNumber) {
+				if (this.validateSelfJoinSequenceNumber(message)) {
+					return;
+				}
 				// Validate that we do not have data loss, i.e. sequencing is reset and started again
 				// with numbers that this client already observed before.
 				if (this.previouslyProcessedMessage?.sequenceNumber === message.sequenceNumber) {
@@ -1086,6 +1099,69 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		// of prior ops. But if we have some out of order ops (this.pending), then reporting current reason
 		// becomes not accurate, as the gap existed before current batch, so we should just report "unknown".
 		this.#prevEnqueueMessagesReason = this.pending.length > 0 ? "unknown" : reason;
+	}
+
+	/**
+	 * Logs discarded self-joins and checks them against state known before connecting.
+	 *
+	 * A discarded join may be valid storage/socket overlap. Log it even without a baseline
+	 * so a later NoJoinOp can be distinguished from a join that never arrived.
+	 *
+	 * @param message - An op being discarded because its sequence number is already queued.
+	 * Only ClientJoin messages naming the active connection are logged and checked.
+	 * @returns true if invalid join data or a self-join at or below the pre-connection baseline
+	 * closes the DeltaManager; the caller must stop processing.
+	 * Returns false otherwise, including when initialization occurred after connection start.
+	 */
+	private validateSelfJoinSequenceNumber(message: ISequencedDocumentMessage): boolean {
+		const clientId = this.connectionManager.clientId;
+		if (clientId === undefined || message.type !== MessageType.ClientJoin) {
+			return false;
+		}
+		let joiningClientId: unknown;
+		try {
+			const systemJoinMessage = message as ISequencedDocumentSystemMessage;
+			const join = JSON.parse(systemJoinMessage.data) as { clientId: unknown };
+			joiningClientId = join.clientId;
+		} catch (error) {
+			// Buffered joins are also inspected during attachment, outside incomingOpHandler.
+			this.logger.sendErrorEvent({ eventName: "EnqueueMessages_Exception" }, error);
+			this.close(normalizeError(error));
+			return true;
+		}
+		if (joiningClientId !== clientId) {
+			return false;
+		}
+
+		const telemetryProps = {
+			clientId,
+			selfJoinSequenceNumber: message.sequenceNumber,
+			connectionSequenceBaseline: this.connectionSequenceBaseline,
+			snapshotSequenceNumber: this.#initSequenceNumber,
+			lastProcessedSequenceNumber: this.lastProcessedSequenceNumber,
+			lastQueuedSequenceNumber: this.lastQueuedSequenceNumber,
+			lastKnownSequenceNumber: this.#lastObservedSeqNumber,
+		};
+		this.logger.sendTelemetryEvent({ eventName: "SkippedSelfJoin", ...telemetryProps });
+
+		if (
+			this.connectionSequenceBaseline === undefined ||
+			message.sequenceNumber > this.connectionSequenceBaseline
+		) {
+			return false;
+		}
+
+		this.close(
+			new NonRetryableError(
+				"The current connection's self-join predates the client's pre-connection state",
+				DriverErrorTypes.fileOverwrittenInStorage,
+				{
+					...telemetryProps,
+					driverVersion: undefined,
+				},
+			),
+		);
+		return true;
 	}
 
 	#processInboundMessage(message: ISequencedDocumentMessage): void {
