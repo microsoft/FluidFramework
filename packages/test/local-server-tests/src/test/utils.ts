@@ -6,6 +6,7 @@
 import { ContainerRuntimeFactoryWithDefaultDataStore } from "@fluidframework/aqueduct/internal";
 import {
 	type IFluidCodeDetails,
+	type IContainer,
 	type ILoaderOptions,
 	type IRuntimeFactory,
 	ICodeDetailsLoader,
@@ -21,12 +22,51 @@ import {
 } from "@fluidframework/local-driver/internal";
 import { SharedMap } from "@fluidframework/map/internal";
 import type { IFluidDataStoreFactory } from "@fluidframework/runtime-definitions/internal";
-import { ILocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 import {
 	defaultTestOldestSupportedClient,
+	LoaderContainerTracker,
 	LocalCodeLoader,
 	TestFluidObjectFactory,
 } from "@fluidframework/test-utils/internal";
+
+/**
+ * Owns the containers and local servers created by a test.
+ */
+export class LocalServerTestResources {
+	private readonly containerTracker = new LoaderContainerTracker();
+	private readonly servers: ILocalDeltaConnectionServer[] = [];
+
+	/**
+	 * Creates a local server that is closed by {@link LocalServerTestResources.dispose}.
+	 */
+	public createServer(): ILocalDeltaConnectionServer {
+		const server = LocalDeltaConnectionServer.create();
+		this.servers.push(server);
+		return server;
+	}
+
+	/**
+	 * Registers a container for disposal after the test, including when an assertion fails.
+	 */
+	public addContainer(container: IContainer): void {
+		this.containerTracker.addContainer(container);
+	}
+
+	/**
+	 * Disposes containers before closing their local servers.
+	 */
+	public async dispose(): Promise<void> {
+		this.containerTracker.reset();
+		for (const server of this.servers) {
+			await server.close();
+		}
+		this.servers.length = 0;
+	}
+}
 
 /**
  * This allows the input object to be general,

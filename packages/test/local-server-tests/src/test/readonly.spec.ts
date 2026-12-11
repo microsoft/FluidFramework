@@ -19,11 +19,12 @@ import type {
 } from "@fluidframework/datastore-definitions/internal";
 import { SharedMap, ISharedMap } from "@fluidframework/map/internal";
 import type { IFluidDataStoreFactory } from "@fluidframework/runtime-definitions/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
 
 import { defaultTestOldestSupportedClient } from "@fluidframework/test-utils/internal";
 
-import { createLoader } from "./utils.js";
+import { createLoader, LocalServerTestResources } from "./utils.js";
+
+const resources = new LocalServerTestResources();
 
 const mapFactory = SharedMap.getFactory();
 const sharedObjectRegistry = new Map<string, IChannelFactory>([[mapFactory.type, mapFactory]]);
@@ -119,7 +120,7 @@ const runtimeFactory: IRuntimeFactory = {
 };
 
 async function createContainerAndGetLoadProps(): Promise<ILoadExistingContainerProps> {
-	const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	const deltaConnectionServer = resources.createServer();
 
 	const { loaderProps, codeDetails, urlResolver } = createLoader({
 		deltaConnectionServer,
@@ -127,6 +128,7 @@ async function createContainerAndGetLoadProps(): Promise<ILoadExistingContainerP
 	});
 
 	const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+	resources.addContainer(container);
 	await container.getEntryPoint();
 
 	await container.attach(urlResolver.createCreateNewRequest("test"));
@@ -137,8 +139,12 @@ async function createContainerAndGetLoadProps(): Promise<ILoadExistingContainerP
 }
 
 describe("readonly", () => {
+	afterEach(async () => {
+		await resources.dispose();
+	});
+
 	it("Readonly is correct across container create", async () => {
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+		const deltaConnectionServer = resources.createServer();
 
 		const { loaderProps, codeDetails, urlResolver } = createLoader({
 			deltaConnectionServer,
@@ -146,6 +152,7 @@ describe("readonly", () => {
 		});
 
 		const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+		resources.addContainer(container);
 
 		const entrypoint: FluidObject<DefaultDataStore> = await container.getEntryPoint();
 
@@ -173,6 +180,7 @@ describe("readonly", () => {
 		const loadedContainer = await loadExistingContainer(
 			await createContainerAndGetLoadProps(),
 		);
+		resources.addContainer(loadedContainer);
 
 		const entrypoint: FluidObject<DefaultDataStore> = await loadedContainer.getEntryPoint();
 
@@ -192,6 +200,7 @@ describe("readonly", () => {
 		const loadedContainer = await loadExistingContainer(
 			await createContainerAndGetLoadProps(),
 		);
+		resources.addContainer(loadedContainer);
 
 		const entrypoint: FluidObject<DefaultDataStore> = await loadedContainer.getEntryPoint();
 
@@ -213,6 +222,7 @@ describe("readonly", () => {
 		const loadedContainer = await loadExistingContainer(
 			await createContainerAndGetLoadProps(),
 		);
+		resources.addContainer(loadedContainer);
 
 		loadedContainer.forceReadonly?.(true);
 

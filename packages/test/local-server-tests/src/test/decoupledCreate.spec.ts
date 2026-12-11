@@ -20,13 +20,12 @@ import {
 	LocalDocumentServiceFactory,
 	LocalResolver,
 } from "@fluidframework/local-driver/internal";
-import {
-	LocalDeltaConnectionServer,
-	type ILocalDeltaConnectionServer,
-} from "@fluidframework/server-local-server";
+import type { ILocalDeltaConnectionServer } from "@fluidframework/server-local-server";
 import type { ITestFluidObject } from "@fluidframework/test-utils/internal";
 
-import { createLoader } from "./utils.js";
+import { createLoader, LocalServerTestResources } from "./utils.js";
+
+const resources = new LocalServerTestResources();
 
 function createDSFWithOutOfBandCreate({
 	deltaConnectionServer,
@@ -79,8 +78,12 @@ async function createContainerOutOfBand(
 }
 
 describe("Scenario Test", () => {
+	afterEach(async () => {
+		await resources.dispose();
+	});
+
 	it("Create container via a decoupled out of band function and validate both attaching container and freshly loaded container both work.", async () => {
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+		const deltaConnectionServer = resources.createServer();
 
 		/*
 		 * Setup a document service factory that uses a user specifiable createContainerCallback.
@@ -105,6 +108,7 @@ describe("Scenario Test", () => {
 		});
 
 		const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+		resources.addContainer(container);
 
 		{
 			// put a bit of data in the detached container so we can validate later
@@ -123,6 +127,7 @@ describe("Scenario Test", () => {
 			// ensure and use the url we got from out of band create to load the container
 			assert(request !== undefined);
 			const container2 = await loadExistingContainer({ ...loaderProps2, request });
+			resources.addContainer(container2);
 
 			// ensure the newly loaded container has the data we expect.
 			const entryPoint: FluidObject<ITestFluidObject> = await container2.getEntryPoint();
