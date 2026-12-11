@@ -12,6 +12,12 @@
 	"author": "Microsoft and contributors",
 	"sideEffects": false,
 	"type": "module",
+	"imports": {
+		"#platform-buffer": {
+			"node": "./lib/bufferNode.js",
+			"default": "./lib/bufferBrowser.js"
+		}
+	},
 	"exports": {
 		".": {
 			"node": {
