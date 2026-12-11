@@ -36,7 +36,7 @@ export class LocalOrdererManager implements IOrdererManager {
 	private readonly pendingCreations = new Set<Promise<LocalOrderer>>();
 
 	/**
-	 * Every orderer loaded by this manager that has not been closed, including ones whose lambdas are still starting.
+	 * Every orderer loaded by this manager whose close has not started, including ones whose lambdas are still starting.
 	 */
 	private readonly loadedOrderers = new Set<LocalOrderer>();
 
@@ -66,6 +66,7 @@ export class LocalOrdererManager implements IOrdererManager {
 	 * Once closed, the manager rejects requests for orderers.
 	 * Orderer creations waiting for their lambdas to start are aborted, and creations that are still loading are
 	 * awaited so that the orderers they produce are closed too.
+	 * Loaded orderers are closed without waiting for other creations.
 	 * Every orderer is closed even if closing another one fails; failures are then rethrown.
 	 * Closing is idempotent: later calls return the result of the first.
 	 */
@@ -84,21 +85,23 @@ export class LocalOrdererManager implements IOrdererManager {
 		}
 		this.lambdaStartAborts.clear();
 
-		// Loading an orderer cannot be cancelled, so wait for any pending creations to settle. Any orderer they
-		// load is added to loadedOrderers and closed below.
-		await Promise.allSettled(this.pendingCreations);
-
-		const results = await Promise.allSettled(
-			[...this.loadedOrderers].map(async (orderer) => {
-				try {
-					await orderer.close();
-				} finally {
-					this.loadedOrderers.delete(orderer);
-				}
-			}),
-		);
+		const closeLoadedOrderers = () => {
+			const orderers = [...this.loadedOrderers];
+			// Claim these orderers before yielding so that each is closed only once.
+			this.loadedOrderers.clear();
+			return Promise.allSettled(orderers.map(async (orderer) => orderer.close()));
+		};
+		const results = await Promise.all([
+			closeLoadedOrderers(),
+			// A creation can load an orderer before rejecting, including when shutdown aborts startup.
+			// Its caller receives the creation error; either outcome must close any newly loaded orderers
+			// without waiting for unrelated loads, which cannot be cancelled.
+			...[...this.pendingCreations].map((creation) =>
+				creation.then(closeLoadedOrderers, closeLoadedOrderers),
+			),
+		]);
 		const errors: unknown[] = [];
-		for (const result of results) {
+		for (const result of results.flat()) {
 			if (result.status === "rejected") {
 				errors.push(result.reason);
 			}
