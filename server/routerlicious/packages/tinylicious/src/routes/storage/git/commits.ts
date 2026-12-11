@@ -3,13 +3,12 @@
  * Licensed under the MIT License.
  */
 
-import fs from "node:fs";
-
 import type { ICommit, ICreateCommitParams } from "@fluidframework/gitresources";
 import { Router } from "express";
 import * as git from "isomorphic-git";
 import type nconf from "nconf";
 
+import { gitFs as fs } from "../gitFs";
 import * as utils from "../utils";
 
 export async function createCommit(

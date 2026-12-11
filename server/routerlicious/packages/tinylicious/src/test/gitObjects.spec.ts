@@ -1,0 +1,256 @@
+/*!
+ * Copyright (c) Microsoft Corporation and contributors. All rights reserved.
+ * Licensed under the MIT License.
+ */
+
+import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import type { Server } from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { mock } from "node:test";
+
+import express from "express";
+import { Provider } from "nconf";
+
+import { create } from "../routes/storage";
+import { gitFs } from "../routes/storage/gitFs";
+
+async function withOtherProcess(
+	directory: string,
+	run: (url: string) => Promise<void>,
+): Promise<void> {
+	const child = spawn(
+		process.execPath,
+		[
+			"-e",
+			`
+			const { createRequire } = require("node:module");
+			const fromStorage = createRequire(process.argv[2]);
+			const express = fromStorage("express");
+			const { Provider } = fromStorage("nconf");
+			const app = express();
+			app.use(express.json());
+			app.use(fromStorage(process.argv[2]).create(new Provider().defaults({ storage: process.argv[1] })));
+			const server = app.listen(0, () => process.send(server.address().port));
+			process.on("message", () => server.close(() => process.disconnect()));
+			`,
+			directory,
+			require.resolve("../routes/storage"),
+		],
+		{ stdio: ["ignore", "ignore", "pipe", "ipc"] },
+	);
+	let stderr = "";
+	child.stderr?.on("data", (chunk: Buffer) => {
+		stderr += chunk.toString();
+	});
+	const exited = once(child, "exit");
+	try {
+		const [port] = await Promise.race([
+			once(child, "message"),
+			exited.then(() => {
+				throw new Error(`Storage child exited before listening: ${stderr}`);
+			}),
+		]);
+		assert.equal(typeof port, "number");
+		await run(`http://127.0.0.1:${port}/repos/tinylicious/git`);
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) {
+			child.send("stop");
+		}
+		await exited;
+	}
+}
+
+describe("Tinylicious", () => {
+	describe("Git object publication", function () {
+		this.timeout(10000);
+		let directory: string;
+		let server: Server;
+		let url: string;
+
+		const post = async (type: string, body: unknown, baseUrl = url): Promise<Response> =>
+			fetch(`${baseUrl}/${type}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		const objectPath = (sha: string): string =>
+			path.join(directory, "tinylicious", ".git", "objects", sha.slice(0, 2), sha.slice(2));
+
+		beforeEach(async () => {
+			directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tinylicious-git-"));
+			const app = express();
+			app.use(express.json());
+			app.use(create(new Provider().defaults({ storage: directory })));
+			server = app.listen(0);
+			await once(server, "listening");
+			const address = server.address();
+			assert(address !== null && typeof address !== "string");
+			url = `http://127.0.0.1:${address.port}/repos/tinylicious/git`;
+		});
+
+		afterEach(async () => {
+			mock.restoreAll();
+			await new Promise<void>((resolve, reject) =>
+				server.close((error) => (error ? reject(error) : resolve())),
+			);
+			await fs.promises.rm(directory, { recursive: true, force: true });
+		});
+
+		for (const type of ["blobs", "trees", "commits"]) {
+			it(`publishes complete ${type} while identical and unrelated HTTP operations continue`, async () => {
+				const blobParams = { content: "payload", encoding: "utf-8" };
+				const blob = (await (await post("blobs", blobParams)).json()) as { sha: string };
+				const treeParams = {
+					tree: [{ path: "value", mode: "100644", type: "blob", sha: blob.sha }],
+				};
+				const tree = (await (await post("trees", treeParams)).json()) as { sha: string };
+				const params =
+					type === "blobs"
+						? blobParams
+						: type === "trees"
+						? treeParams
+						: {
+								tree: tree.sha,
+								parents: [],
+								message: "summary",
+								author: {
+									name: "test",
+									email: "test@example.com",
+									date: "2020-01-01T00:00:00.000Z",
+								},
+						  };
+				const expected = (await (await post(type, params)).json()) as { sha: string };
+				const expectedRead: unknown = await (
+					await fetch(`${url}/${type}/${expected.sha}`)
+				).json();
+				const filename = objectPath(expected.sha);
+				const bytes = await fs.promises.readFile(filename);
+				await fs.promises.unlink(filename);
+
+				let release!: () => void;
+				const gate = new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				let signalOpened!: () => void;
+				const opened = new Promise<void>((resolve) => {
+					signalOpened = resolve;
+				});
+				const writeFile = fs.promises.writeFile;
+				let paused = false;
+				mock.method(
+					fs.promises,
+					"writeFile",
+					async (...args: Parameters<typeof writeFile>) => {
+						const [file, data, options] = args;
+						if (!paused && data instanceof Uint8Array && bytes.equals(data)) {
+							paused = true;
+							// Model the write after opening its destination but before writing bytes.
+							const handle =
+								typeof file === "string" ? await fs.promises.open(file, "w") : file;
+							signalOpened();
+							await gate;
+							try {
+								await writeFile(handle, data, options);
+							} finally {
+								if (typeof file === "string") {
+									assert(typeof handle === "object" && "close" in handle);
+									await handle.close();
+								}
+							}
+							return;
+						}
+						await writeFile(...args);
+					},
+				);
+
+				const first = post(type, params);
+				try {
+					await opened;
+					const unrelated = await post("blobs", {
+						content: `unrelated-${type}`,
+						encoding: "utf-8",
+					});
+					assert.equal(unrelated.status, 201);
+					await unrelated.json();
+
+					const publishSecond = async (baseUrl: string): Promise<void> => {
+						const second = await post(type, params, baseUrl);
+						assert.equal(second.status, 201);
+						assert.deepEqual(await second.json(), expected);
+						const read = await fetch(`${baseUrl}/${type}/${expected.sha}`);
+						assert.equal(read.status, 200);
+						assert.deepEqual(await read.json(), expectedRead);
+					};
+					if (type === "trees") {
+						await withOtherProcess(directory, publishSecond);
+					} else {
+						await publishSecond(url);
+					}
+					const read = await fetch(`${url}/${type}/${expected.sha}`);
+					assert.equal(read.status, 200);
+					assert.deepEqual(await read.json(), expectedRead);
+				} finally {
+					release();
+					const completed = await first;
+					assert.equal(completed.status, 201);
+					assert.deepEqual(await completed.json(), expected);
+				}
+				assert.deepEqual(await fs.promises.readdir(path.dirname(filename)), [
+					expected.sha.slice(2),
+				]);
+			});
+		}
+
+		it("reports HTTP write failures without publishing or leaving a temporary object", async () => {
+			const error = Object.assign(new Error("object write failed"), { code: "EIO" });
+			const writeFile = fs.promises.writeFile;
+			mock.method(fs.promises, "writeFile", async (...args: Parameters<typeof writeFile>) => {
+				await writeFile(args[0], Buffer.from("partial"));
+				throw error;
+			});
+
+			const response = await post("blobs", { content: "failed", encoding: "utf-8" });
+			assert.equal(response.status, 400);
+			const body = (await response.json()) as { code: string };
+			assert.equal(body.code, "EIO");
+			const objects = path.join(directory, "tinylicious", ".git", "objects");
+			for (const prefix of await fs.promises.readdir(objects)) {
+				assert.deepEqual(await fs.promises.readdir(path.join(objects, prefix)), []);
+			}
+		});
+
+		it("propagates publication failures and removes its temporary object", async () => {
+			const filename = objectPath("a".repeat(40));
+			await fs.promises.mkdir(path.dirname(filename), { recursive: true });
+			const error = Object.assign(new Error("link failed"), { code: "EPERM" });
+			mock.method(fs.promises, "link", async () => {
+				throw error;
+			});
+
+			await assert.rejects(
+				gitFs.promises.writeFile(filename, Buffer.from("object")),
+				(failure) => failure === error,
+			);
+			assert.deepEqual(await fs.promises.readdir(path.dirname(filename)), []);
+		});
+
+		it("reports temporary-file cleanup failures instead of reporting success", async () => {
+			const filename = objectPath("b".repeat(40));
+			await fs.promises.mkdir(path.dirname(filename), { recursive: true });
+			const error = Object.assign(new Error("unlink failed"), { code: "EACCES" });
+			mock.method(fs.promises, "unlink", async () => {
+				throw error;
+			});
+
+			await assert.rejects(
+				gitFs.promises.writeFile(filename, Buffer.from("object")),
+				(failure) => failure === error,
+			);
+			assert.equal((await fs.promises.readFile(filename)).toString(), "object");
+		});
+	});
+});

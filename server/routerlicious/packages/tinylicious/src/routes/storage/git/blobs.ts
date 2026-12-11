@@ -3,8 +3,6 @@
  * Licensed under the MIT License.
  */
 
-import fs from "node:fs";
-
 import { Uint8ArrayToString } from "@fluidframework/common-utils";
 import type { IBlob, ICreateBlobParams, ICreateBlobResponse } from "@fluidframework/gitresources";
 import { Lumberjack } from "@fluidframework/server-services-telemetry";
@@ -13,6 +11,7 @@ import { Router } from "express";
 import * as git from "isomorphic-git";
 import type nconf from "nconf";
 
+import { gitFs as fs } from "../gitFs";
 import * as utils from "../utils";
 
 export async function createBlob(
