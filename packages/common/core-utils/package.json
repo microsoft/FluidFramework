@@ -12,6 +12,15 @@
 	"author": "Microsoft and contributors",
 	"sideEffects": false,
 	"type": "module",
+	"imports": {
+		"#debugAssertions": {
+			"types": "./lib/skipInProduction.dev.d.ts",
+			"production": "./lib/skipInProduction.prod.js",
+			"development": "./lib/skipInProduction.dev.js",
+			"node": "./lib/skipInProduction.dev.js",
+			"default": "./lib/skipInProduction.prod.js"
+		}
+	},
 	"exports": {
 		".": {
 			"types": "./lib/public.d.ts",
