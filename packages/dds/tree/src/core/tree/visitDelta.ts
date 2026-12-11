@@ -221,18 +221,24 @@ function takeRootChanges(
 
 /**
  * Finds the first pending edit in a detached node ID range without visiting its unmodified nodes.
+ * @returns The offset of the first pending edit, or `count` if the range has none.
  */
-function firstRootChangeOffset(
+export function firstRootChangeOffset(
 	roots: RootChanges,
 	id: Delta.DetachedNodeId,
 	count: number,
 ): number {
+	const changes = roots.get(id.major);
+	// A pending first node is consumed individually. Don't rescan the remaining edits for each node.
+	if (changes?.has(id.minor) === true) {
+		return 0;
+	}
 	// Avoid quadratic scans when processing singleton ranges.
-	if (count === 1) {
-		return roots.get(id.major)?.has(id.minor) === true ? 0 : 1;
+	if (count === 1 || changes === undefined) {
+		return count;
 	}
 	let offset = count;
-	for (const minor of roots.get(id.major)?.keys() ?? []) {
+	for (const minor of changes.keys()) {
 		if (minor >= id.minor) {
 			offset = Math.min(offset, minor - id.minor);
 		}
