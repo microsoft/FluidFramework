@@ -386,7 +386,7 @@ describe("General FlexTree nodes", () => {
 			};
 			const provider = new TestTreeProviderLite(
 				2,
-				new SharedTreeTestFactory(() => {}, undefined, { forest: forestType }),
+				SharedTreeTestFactory.build(() => {}, undefined, { forest: forestType }),
 			);
 			const [sourceTree, targetTree] = provider.trees;
 			assert("kernel" in sourceTree && sourceTree.kernel instanceof SharedTreeKernel);
@@ -505,7 +505,7 @@ describe("General FlexTree nodes", () => {
 			fork.dispose();
 			unsubscribe();
 			const visitor = checkout.forest.anchors.acquireVisitor();
-			visitor.destroy(rootFieldKey, 1);
+			visitor.destroy(rootFieldKey, { start: 0, end: 1 });
 			visitor.free();
 			assert(node.isFreed());
 			assert.throws(() => source.length);

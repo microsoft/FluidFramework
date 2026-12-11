@@ -591,7 +591,7 @@ describe("LazyNode", () => {
 			const config = new TreeViewConfiguration({ schema: Values });
 			const provider = new TestTreeProviderLite(
 				2,
-				new SharedTreeTestFactory(() => {}, undefined, { forest }),
+				SharedTreeTestFactory.build(() => {}, undefined, { forest }),
 			);
 			const [sourceTree, targetTree] = provider.trees;
 			assert(sourceTree !== undefined && targetTree !== undefined);
@@ -829,7 +829,7 @@ describe("LazyNode", () => {
 				const config = new TreeViewConfiguration({ schema: [MapValues, RecordValues] });
 				const provider = new TestTreeProviderLite(
 					2,
-					new SharedTreeTestFactory(() => {}, undefined, { forest }),
+					SharedTreeTestFactory.build(() => {}, undefined, { forest }),
 				);
 				const [sourceTree, targetTree] = provider.trees;
 				assert(sourceTree !== undefined && targetTree !== undefined);
@@ -865,7 +865,7 @@ describe("LazyNode", () => {
 			const config = new TreeViewConfiguration({ schema: Item });
 			const provider = new TestTreeProviderLite(
 				2,
-				new SharedTreeTestFactory(() => {}, undefined, { forest }),
+				SharedTreeTestFactory.build(() => {}, undefined, { forest }),
 			);
 			const [sourceTree, targetTree] = provider.trees;
 			assert(sourceTree !== undefined && targetTree !== undefined);

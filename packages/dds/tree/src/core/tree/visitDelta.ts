@@ -5,7 +5,12 @@
 
 import { assert } from "@fluidframework/core-utils/internal";
 
-import { type NestedMap, setInNestedMap, tryGetFromNestedMap } from "../../util/index.js";
+import {
+	type NestedMap,
+	deleteFromNestedMap,
+	setInNestedMap,
+	tryGetFromNestedMap,
+} from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
 import type { FieldKey } from "../schema-stored/index.js";
 
@@ -32,13 +37,23 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * reside in the correct detached field. That is the responsibility of the root transfers phase.
  *
  * The attach phase carries out attaches.
+ * Replacements whose incoming roots are available and have no pending nested changes can run in the detach pass.
+ * These replacements retain their positions through the remainder of that pass and are skipped in the attach pass.
+ * Replacements with nested edits on outgoing content or with scheduled root transfers use separate detach and attach calls.
+ * Although more incoming roots are available in the attach pass, deferring replacements to that pass would also defer their detaches.
+ * Their outgoing roots may be needed by root transfers or by attaches visited before the replacement.
+ * Replacement cycles (such as swapping two nodes) cannot all wait for their incoming roots to become available.
+ * Keeping all detaches in the first pass avoids dependency analysis and backtracking.
+ * Fields with completed replacements and no remaining attaches or nested edits are not revisited in the attach pass.
  *
  * After the attach phase, roots destruction is carried out.
  * This needs to happen last to allow modifications to detached roots to be applied before they are destroyed.
+ * Attachments that would close a cycle in a detached tree are omitted.
+ * Their now-unreachable roots are destroyed after traversal, instead of consuming an entered ancestor.
  *
  * The details of the delta visit algorithm can impact how/when events are emitted by the objects that own the visitors.
  * For example, as of 2024-03-27, the subtreeChanged event of an AnchorNode is emitted when exiting a node during a
- * delta visit, and thus the two-pass nature of the algorithm means the event fires twice for any given change.
+ * delta visit, and thus the two-pass nature of the algorithm can cause the event to fire in both passes.
  */
 
 /**
@@ -51,17 +66,23 @@ import type { NodeIndex, PlaceIndex, Range } from "./pathTree.js";
  * @param visitor - The object to notify of the changes encountered.
  * @param detachedFieldIndex - Index responsible for keeping track of the existing detached fields.
  * @param latestRevision - The latest revision tag associated with this delta.
+ * @param allowGroupedDetaches - The owning checkout's grouped-detach policy.
+ * Currently reserved: traversal still creates singleton detached fields.
  */
 export function visitDelta(
 	delta: Delta.Root,
 	visitor: DeltaVisitor,
 	detachedFieldIndex: DetachedFieldIndex,
 	latestRevision: RevisionTag | undefined,
+	allowGroupedDetaches: boolean = false,
 ): void {
-	const detachPassRoots: Map<ForestRootId, Delta.FieldMap> = new Map();
-	const attachPassRoots: Map<ForestRootId, Delta.FieldMap> = new Map();
+	const detachPassRoots: RootChanges = new Map();
+	const attachPassRoots: RootChanges = new Map();
 	const rootTransfers: Delta.DetachedNodeRename[] = [];
 	const rootDestructions: Delta.DetachedNodeDestruction[] = [];
+	const cyclicRoots: ForestRootId[] = [];
+	const replacedMarks: Set<Delta.Mark> = new Set();
+	const replacedFields: Set<Delta.FieldChanges> = new Set();
 	const refreshers: NestedMap<Major, Minor, ITreeCursorSynchronous> = new Map();
 	for (const {
 		id: { major, minor },
@@ -75,6 +96,7 @@ export function visitDelta(
 	}
 	const detachConfig: PassConfig = {
 		func: detachPass,
+		allowGroupedDetaches,
 		latestRevision,
 		refreshers,
 		detachedFieldIndex,
@@ -82,6 +104,10 @@ export function visitDelta(
 		attachPassRoots,
 		rootTransfers,
 		rootDestructions,
+		cyclicRoots,
+		currentRoot: undefined,
+		replacedMarks,
+		replacedFields,
 	};
 	processBuilds(delta.build, detachConfig, visitor);
 	processGlobal(delta.global, detachConfig, visitor);
@@ -94,10 +120,11 @@ export function visitDelta(
 		detachedFieldIndex,
 		visitor,
 		refreshers,
-		latestRevision,
+		detachConfig,
 	);
 	const attachConfig: PassConfig = {
 		func: attachPass,
+		allowGroupedDetaches,
 		latestRevision,
 		refreshers,
 		detachedFieldIndex,
@@ -105,18 +132,120 @@ export function visitDelta(
 		attachPassRoots,
 		rootTransfers,
 		rootDestructions,
+		cyclicRoots,
+		currentRoot: undefined,
+		replacedMarks,
+		replacedFields,
 	};
 	visitFieldMarks(delta.fields, visitor, attachConfig);
 	fixedPointVisitOfRoots(visitor, attachPassRoots, attachConfig);
 	collectDestroys(delta.destroy, attachConfig);
 	for (const { id, count } of rootDestructions) {
-		for (let i = 0; i < count; i += 1) {
-			const offsetId = offsetDetachId(id, i);
-			const root = detachedFieldIndex.getEntry(offsetId);
-			const field = detachedFieldIndex.toFieldKey(root);
-			visitor.destroy(field, 1);
-			detachedFieldIndex.deleteEntry(offsetId);
+		destroyDetachedRange(id, count, visitor, detachedFieldIndex);
+	}
+	// TODO: AB#89314: Recover cycle content correctly for undo/redo and concurrent edits.
+	// Destroying content that is concurrently made cyclic allows the common case to proceed
+	// and cleans up resources associated with that cycle, but subsequent edits that attempt
+	// to resurrect that content do not behave correctly with this implementation. See work item
+	// for more details.
+	// Destroying the nodes also invalidates retained node references, which can help avoid document
+	// corruption as invalidated nodes will reject edits locally before any ops are submitted.
+	for (const root of cyclicRoots) {
+		// TODO: Before enabling grouped detached fields, isolate cyclic roots or track their locations
+		// through deferred destruction, keeping index compaction synchronized with the forest.
+		// Current singleton fields make recording only the field ID and removing its index entry early safe.
+		// In a grouped field [42, 43], a self-cycle on 43 would instead destroy 42 at [0, 1).
+		// Add grouped self-cycle coverage when enabling grouping.
+		visitor.destroy(detachedFieldIndex.toFieldKey(root), { start: 0, end: 1 });
+	}
+}
+
+/**
+ * Destroys a detached node ID range and removes its index entries.
+ *
+ * @remarks
+ * All IDs must be registered, and no affected field may contain a node entered by the visitor.
+ */
+export function destroyDetachedRange(
+	id: Delta.DetachedNodeId,
+	count: number,
+	visitor: DeltaVisitor,
+	detachedFieldIndex: DetachedFieldIndex,
+): void {
+	for (let offset = 0; offset < count; ) {
+		// Earlier deletions can shift surviving nodes within the same forest field.
+		const span = detachedFieldIndex.getFirst(offsetDetachId(id, offset), 1);
+		assert(span.value !== undefined, "Destroyed detached nodes must exist");
+		const { root, index } = span.value;
+		const range = { start: index, end: index + span.length };
+		visitor.destroy(detachedFieldIndex.toFieldKey(root), range);
+		detachedFieldIndex.deleteRange(root, range);
+		offset += span.length;
+	}
+}
+
+/**
+ * Tracks pending changes to fields beneath detached roots during a delta pass.
+ *
+ * @remarks
+ * Entries are removed as their changes are visited.
+ * Visiting one root can add pending changes for other roots, so traversal continues until none remain.
+ * Entries are keyed by detached node ID because forest locations can change before a visit.
+ */
+type RootChanges = NestedMap<Major, Minor, Delta.FieldMap>;
+
+function takeRootChanges(
+	roots: RootChanges,
+	id: Delta.DetachedNodeId,
+): Delta.FieldMap | undefined {
+	const fields = tryGetFromNestedMap(roots, id.major, id.minor);
+	deleteFromNestedMap(roots, id.major, id.minor);
+	return fields;
+}
+
+/**
+ * Finds the first pending edit in a detached node ID range without visiting its unmodified nodes.
+ */
+function firstRootChangeOffset(
+	roots: RootChanges,
+	id: Delta.DetachedNodeId,
+	count: number,
+): number {
+	// Avoid quadratic scans while callers still process ranges one node at a time.
+	if (count === 1) {
+		return roots.get(id.major)?.has(id.minor) === true ? 0 : 1;
+	}
+	let offset = count;
+	for (const minor of roots.get(id.major)?.keys() ?? []) {
+		if (minor >= id.minor) {
+			offset = Math.min(offset, minor - id.minor);
 		}
+	}
+	return offset;
+}
+
+function renameRootChanges(
+	roots: RootChanges,
+	oldId: Delta.DetachedNodeId,
+	newId: Delta.DetachedNodeId,
+	count: number,
+): void {
+	// Avoid quadratic copying while callers still rename ranges one node at a time.
+	if (count === 1) {
+		const fields = takeRootChanges(roots, oldId);
+		if (fields !== undefined) {
+			setInNestedMap(roots, newId.major, newId.minor, fields);
+		}
+		return;
+	}
+	const changes = [...(roots.get(oldId.major) ?? [])].filter(
+		([minor]) => minor >= oldId.minor && minor < oldId.minor + count,
+	);
+	for (const [minor] of changes) {
+		deleteFromNestedMap(roots, oldId.major, minor);
+	}
+	for (const [minor, fields] of changes) {
+		setInNestedMap(roots, newId.major, newId.minor + minor - oldId.minor, fields);
 	}
 }
 
@@ -130,17 +259,27 @@ export function visitDelta(
  */
 function fixedPointVisitOfRoots(
 	visitor: DeltaVisitor,
-	roots: Map<ForestRootId, Delta.FieldMap>,
+	roots: RootChanges,
 	config: PassConfig,
 ): void {
 	while (roots.size > 0) {
-		for (const [root, modifications] of roots) {
-			roots.delete(root);
-			const field = config.detachedFieldIndex.toFieldKey(root);
-			visitor.enterField(field);
-			// Note: each visit may lead to `roots` being populated with new entries or having some entries removed.
-			visitNode(0, modifications, visitor, config);
-			visitor.exitField(field);
+		for (const [major, changes] of roots) {
+			for (const [minor, modifications] of changes) {
+				deleteFromNestedMap(roots, major, minor);
+				const id = { major, minor };
+				config.currentRoot = id;
+				const { root, index } = config.detachedFieldIndex.getLocation(id);
+				const field = config.detachedFieldIndex.toFieldKey(root);
+				// TODO: Before enabling grouped detached fields, isolate edited roots before descending.
+				// Otherwise, nested attaches or replacements can consume a sibling from this entered source field,
+				// violating the visitor contract. Current production fields are singleton, so this cannot occur.
+				// Add grouped-input coverage for both attach and replacement when enabling grouping.
+				visitor.enterField(field);
+				// Note: each visit may lead to `roots` being populated with new entries or having some entries removed.
+				visitNode(index, modifications, visitor, config);
+				visitor.exitField(field);
+				config.currentRoot = undefined;
+			}
 		}
 	}
 }
@@ -157,69 +296,75 @@ function fixedPointVisitOfRoots(
  * @param mapToUpdate - A map to update based on the transfers being performed.
  * @param detachedFieldIndex - The index to update based on the transfers being performed.
  * @param visitor - The visitor to inform of the transfers being performed.
+ * @param config - The revision and detached-field creation policy for these transfers.
  */
 function transferRoots(
 	rootTransfers: readonly Delta.DetachedNodeRename[],
-	mapToUpdate: Map<ForestRootId, unknown>,
+	mapToUpdate: RootChanges,
 	detachedFieldIndex: DetachedFieldIndex,
 	visitor: DeltaVisitor,
 	refreshers: NestedMap<Major, Minor, ITreeCursorSynchronous>,
-	revision?: RevisionTag,
+	config: PassConfig,
 ): void {
-	type AtomizedNodeRename = Omit<Delta.DetachedNodeRename, "count">;
-	let nextBatch = rootTransfers.flatMap(({ oldId, newId, count }) => {
-		const atomized: AtomizedNodeRename[] = [];
+	const revision = config.latestRevision;
+	let nextBatch = rootTransfers.filter(({ oldId, newId, count }) => {
 		// It's possible for a detached node to be revived transiently such that it ends up back in the same detached field.
 		// Making such a transfer wouldn't just be inefficient, it would lead us to mistakenly think we have moved all content
 		// out of the source detached field, and would lead us to delete the tree index entry for that source detached field.
 		// This would effectively result in the tree index missing an entry for the detached field.
-		// This if statement prevents that from happening.
-		if (!areDetachedNodeIdsEqual(oldId, newId)) {
-			for (let i = 0; i < count; i += 1) {
-				atomized.push({ oldId: offsetDetachId(oldId, i), newId: offsetDetachId(newId, i) });
-			}
-		}
-		return atomized;
+		// This check prevents that from happening.
+		return count > 0 && !areDetachedNodeIdsEqual(oldId, newId);
 	});
 	while (nextBatch.length > 0) {
-		const delayed: AtomizedNodeRename[] = [];
-		const priorSize = nextBatch.length;
-		for (const { oldId, newId } of nextBatch) {
-			let oldRootId = detachedFieldIndex.tryGetEntry(oldId);
-			if (oldRootId === undefined) {
-				const tree = tryGetFromNestedMap(refreshers, oldId.major, oldId.minor);
-				if (tree !== undefined) {
-					buildTrees(oldId, [tree], detachedFieldIndex, revision, visitor);
-					oldRootId = detachedFieldIndex.getEntry(oldId);
+		const delayed: Delta.DetachedNodeRename[] = [];
+		let madeProgress = false;
+		for (const rename of nextBatch) {
+			for (let offset = 0; offset < rename.count; ) {
+				const oldId = offsetDetachId(rename.oldId, offset);
+				const newId = offsetDetachId(rename.newId, offset);
+				const remaining = 1;
+				let source = detachedFieldIndex.getFirst(oldId, remaining);
+				if (source.value === undefined) {
+					const tree = tryGetFromNestedMap(refreshers, oldId.major, oldId.minor);
+					if (tree !== undefined) {
+						buildTrees(oldId, [tree], detachedFieldIndex, revision, visitor);
+						source = detachedFieldIndex.getFirst(oldId, remaining);
+					}
 				}
+				const destination = detachedFieldIndex.getFirst(newId, remaining);
+				let count = Math.min(source.length, destination.length);
+				if (source.value === undefined) {
+					// The source field is not populated.
+					// This can happen when another rename needs to be performed first.
+					// A singleton cannot be shortened by a later refresher.
+					if (count > 1) {
+						for (const minor of refreshers.get(oldId.major)?.keys() ?? []) {
+							if (minor > oldId.minor) {
+								count = Math.min(count, minor - oldId.minor);
+							}
+						}
+					}
+					delayed.push({ oldId, newId, count });
+				} else if (destination.value === undefined) {
+					const { root, index } = source.value;
+					const newRoot = detachedFieldIndex.createRange(newId, revision, count);
+					const range = { start: index, end: index + count };
+					const oldField = detachedFieldIndex.toFieldKey(root);
+					visitor.enterField(oldField);
+					visitor.detach(range, detachedFieldIndex.toFieldKey(newRoot), newId, false);
+					visitor.exitField(oldField);
+					detachedFieldIndex.deleteRange(root, range);
+					renameRootChanges(mapToUpdate, oldId, newId, count);
+					madeProgress = true;
+				} else {
+					// The destination field is already occupied.
+					// This can happen when another rename needs to be performed first.
+					delayed.push({ oldId, newId, count });
+				}
+				offset += count;
 			}
-			if (oldRootId === undefined) {
-				// The source field is not populated.
-				// This can happen when another rename needs to be performed first.
-				delayed.push({ oldId, newId });
-				continue;
-			}
-			let newRootId = detachedFieldIndex.tryGetEntry(newId);
-			if (newRootId !== undefined) {
-				// The destination field is already occupied.
-				// This can happen when another rename needs to be performed first.
-				delayed.push({ oldId, newId });
-				continue;
-			}
-			newRootId = detachedFieldIndex.createEntry(newId, revision);
-			const fields = mapToUpdate.get(oldRootId);
-			if (fields !== undefined) {
-				mapToUpdate.delete(oldRootId);
-				mapToUpdate.set(newRootId, fields);
-			}
-			const oldField = detachedFieldIndex.toFieldKey(oldRootId);
-			const newField = detachedFieldIndex.toFieldKey(newRootId);
-			visitor.enterField(oldField);
-			visitor.detach({ start: 0, end: 1 }, newField, newId, false);
-			visitor.exitField(oldField);
-			detachedFieldIndex.deleteEntry(oldId);
 		}
-		assert(delayed.length < priorSize, 0x7cf /* transferRoots should make progress */);
+		assert(madeProgress, 0x7cf /* transferRoots should make progress */);
 		nextBatch = delayed;
 	}
 }
@@ -247,20 +392,52 @@ export interface DeltaVisitor {
 	 */
 	create(content: readonly ITreeCursorSynchronous[], destination: FieldKey): void;
 	/**
-	 * Recursively destroys the given detached field and all of the nodes within it.
-	 * @param detachedField - The key for the detached field to destroy.
-	 * @param count - The number of nodes being destroyed.
-	 * Expected to match the number of nodes in the detached field being destroyed.
+	 * Recursively destroys a range of nodes in a detached field.
+	 * Removes the field if it becomes empty.
+	 * @param detachedField - The key for the detached field containing the nodes to destroy.
+	 * Must not contain any node currently entered by the visitor, even outside `range`.
+	 * Exit all nodes in this field before destroying its roots; being directly in the field is allowed.
+	 * @param range - The half-open range of node indices to destroy, within the detached field.
 	 */
-	destroy(detachedField: FieldKey, count: number): void;
+	destroy(detachedField: FieldKey, range: Range): void;
 	/**
-	 * Transfers all the nodes from a detached field to the current field.
+	 * Transfers a range of nodes from a detached field to the current field.
+	 * Remaining source nodes keep their order and shift to fill the gap.
+	 * Removes the source field if it becomes empty.
 	 * @param source - The detached field to transfer the nodes from.
-	 * @param count - The number of nodes being attached.
-	 * Expected to match the number of nodes in the source detached field.
+	 * Must differ from the current field.
+	 * Must not contain any node currently entered by the visitor, even outside `sourceRange`.
+	 * Exit all nodes in this field before consuming its roots.
+	 * @param sourceRange - The half-open range of node indices to transfer, within the source field.
 	 * @param destination - The index at which to attach the nodes.
 	 */
-	attach(source: FieldKey, count: number, destination: PlaceIndex): void;
+	attach(source: FieldKey, sourceRange: Range, destination: PlaceIndex): void;
+	/**
+	 * Replaces a range in the current field with a range of nodes from a detached field.
+	 * Transfers the replaced nodes to a new detached field.
+	 * @param source - The detached field containing the incoming nodes.
+	 * Must not contain any node currently entered by the visitor, even outside `sourceRange`.
+	 * Exit all nodes in this field before consuming its roots.
+	 * @param sourceRange - The half-open range of incoming node indices in `source`.
+	 * Its length must equal the length of `range`.
+	 * @param range - The range of existing nodes to replace.
+	 * @param destination - A new detached field for the outgoing nodes.
+	 * @param id - The ID assigned to the first outgoing node.
+	 * Remaining outgoing nodes receive consecutive IDs.
+	 * @remarks
+	 * The source, destination, and current field must be distinct.
+	 * This operation has the final effect of detaching `range` to `destination`,
+	 * then attaching `sourceRange` from `source` at `range.start`, without an intervening visitor callback.
+	 * Remaining source nodes keep their order and shift to fill the gap.
+	 * Removes the source field if it becomes empty.
+	 */
+	replace(
+		source: FieldKey,
+		sourceRange: Range,
+		range: Range,
+		destination: FieldKey,
+		id: Delta.DetachedNodeId,
+	): void;
 	/**
 	 * Transfers a range of nodes from the current field to a new detached field.
 	 * @param source - The bounds of the range of nodes to detach.
@@ -324,7 +501,7 @@ export interface DeltaVisitor {
 	 * list) without needing to diff the old and new states.
 	 * @remarks
 	 * Called once per field per delta, during the first (detach) pass only, after `enterField` but
-	 * before any `attach`, `detach`, or `enterNode` calls for the field. Firing only during the
+	 * before any `attach`, `detach`, `replace`, or `enterNode` calls for the field. Firing only during the
 	 * detach pass ensures marks are always relative to the original array positions rather than an
 	 * intermediate partially-transformed state.
 	 */
@@ -333,6 +510,18 @@ export interface DeltaVisitor {
 
 interface PassConfig {
 	readonly func: Pass;
+	readonly allowGroupedDetaches: boolean;
+
+	/**
+	 * The detached node ID of the root whose subtree is being visited, if any.
+	 *
+	 * @remarks
+	 * Remains unchanged while visiting descendants, including newly attached nodes.
+	 * Used to detect attachments that would place this root beneath itself and close a cycle.
+	 * This identifies a node, not a forest field: sharing a field does not itself imply a cycle.
+	 * This field is undefined when the pass is not currently in the subtree of a detached root.
+	 */
+	currentRoot: Delta.DetachedNodeId | undefined;
 
 	/**
 	 * The latest revision tag associated with the given delta. This is used to keep track
@@ -350,7 +539,7 @@ interface PassConfig {
 	 * Nested changes on roots that need to be visited as part of the detach pass.
 	 * Each entry is removed when its associated changes are visited.
 	 */
-	readonly detachPassRoots: Map<ForestRootId, Delta.FieldMap>;
+	readonly detachPassRoots: RootChanges;
 	/**
 	 * Nested changes on roots that need to be visited as part of the attach pass.
 	 * Each entry is removed when its associated changes are visited.
@@ -360,7 +549,7 @@ interface PassConfig {
 	 * the attach pass. Note that such a visit might lead to more nodes being attached, including nodes were visited as
 	 * roots.
 	 */
-	readonly attachPassRoots: Map<ForestRootId, Delta.FieldMap>;
+	readonly attachPassRoots: RootChanges;
 	/**
 	 * Represents transfers of roots from one detached field to another.
 	 */
@@ -371,6 +560,20 @@ interface PassConfig {
 	 * Carried out at the end of the attach pass.
 	 */
 	readonly rootDestructions: Delta.DetachedNodeDestruction[];
+	/**
+	 * Roots whose cycle-closing attachment was omitted.
+	 * Their index entries have already been consumed, but their fields must survive until traversal exits.
+	 */
+	readonly cyclicRoots: ForestRootId[];
+	/**
+	 * Marks applied as replacements during the detach pass.
+	 * Their incoming nodes remain in the field and must not be attached again in the attach pass.
+	 */
+	readonly replacedMarks: Set<Delta.Mark>;
+	/**
+	 * Fields with completed replacements and no remaining attach-pass work.
+	 */
+	readonly replacedFields: Set<Delta.FieldChanges>;
 }
 
 type Pass = (delta: Delta.FieldChanges, visitor: DeltaVisitor, config: PassConfig) => void;
@@ -382,6 +585,9 @@ function visitFieldMarks(
 ): void {
 	if (fields !== undefined) {
 		for (const [key, field] of fields) {
+			if (config.func === attachPass && config.replacedFields.has(field)) {
+				continue;
+			}
 			visitor.enterField(key);
 			config.func(field, visitor, config);
 			visitor.exitField(key);
@@ -414,7 +620,17 @@ function detachPass(
 ): void {
 	visitor.fieldMarks?.(fieldChanges.marks);
 	let index = 0;
+	let hasReplacements = false;
+	let needsAttachPass = false;
 	for (const mark of fieldChanges.marks) {
+		if (tryReplace(mark, index, visitor, config)) {
+			config.replacedMarks.add(mark);
+			hasReplacements = true;
+			index += mark.count;
+			continue;
+		}
+		needsAttachPass ||=
+			mark.attach !== undefined || (mark.detach === undefined && mark.fields !== undefined);
 		if (mark.fields !== undefined) {
 			assert(
 				mark.attach === undefined || mark.detach !== undefined,
@@ -423,20 +639,87 @@ function detachPass(
 			visitNode(index, mark.fields, visitor, config);
 		}
 		if (mark.detach !== undefined) {
-			for (let i = 0; i < mark.count; i += 1) {
-				const id = offsetDetachId(mark.detach, i);
-				const root = config.detachedFieldIndex.createEntry(id, config.latestRevision);
+			for (let offset = 0; offset < mark.count; ) {
+				// Keep field creation singleton until the producing checkout selects a range-capable writer.
+				const count = 1;
+				const id = offsetDetachId(mark.detach, offset);
+				const root = config.detachedFieldIndex.createRange(id, config.latestRevision, count);
 				if (mark.fields !== undefined) {
-					config.attachPassRoots.set(root, mark.fields);
+					setInNestedMap(config.attachPassRoots, id.major, id.minor, mark.fields);
 				}
 				const field = config.detachedFieldIndex.toFieldKey(root);
-				visitor.detach({ start: index, end: index + 1 }, field, id, mark.attach !== undefined);
+				visitor.detach(
+					{ start: index, end: index + count },
+					field,
+					id,
+					mark.attach !== undefined,
+				);
+				offset += count;
 			}
 		}
 		if (mark.detach === undefined && mark.attach === undefined) {
 			index += mark.count;
 		}
 	}
+	if (hasReplacements && !needsAttachPass) {
+		config.replacedFields.add(fieldChanges);
+	}
+}
+
+/**
+ * Applies a replacement when its roots are ready and neither side needs further nested edits.
+ * Returns false without changing the visitor or detached-field index when separate passes are needed.
+ */
+function tryReplace(
+	mark: Delta.Mark,
+	index: number,
+	visitor: DeltaVisitor,
+	config: PassConfig,
+): boolean {
+	if (
+		mark.detach === undefined ||
+		mark.attach === undefined ||
+		mark.fields !== undefined ||
+		config.rootTransfers.length > 0
+	) {
+		return false;
+	}
+	for (let offset = 0; offset < mark.count; ) {
+		const id = offsetDetachId(mark.attach, offset);
+		const source = config.detachedFieldIndex.getFirst(id, 1);
+		if (
+			source.value === undefined ||
+			firstRootChangeOffset(config.detachPassRoots, id, source.length) < source.length ||
+			firstRootChangeOffset(config.attachPassRoots, id, source.length) < source.length
+		) {
+			return false;
+		}
+		offset += source.length;
+	}
+	for (let offset = 0; offset < mark.count; ) {
+		const attachId = offsetDetachId(mark.attach, offset);
+		const detachId = offsetDetachId(mark.detach, offset);
+		const source = config.detachedFieldIndex.getFirst(attachId, 1);
+		assert(source.value !== undefined, "Replacement source must remain available");
+		const count = source.length;
+		const { root, index: sourceIndex } = source.value;
+		const sourceRange = { start: sourceIndex, end: sourceIndex + count };
+		const destination = config.detachedFieldIndex.createRange(
+			detachId,
+			config.latestRevision,
+			count,
+		);
+		visitor.replace(
+			config.detachedFieldIndex.toFieldKey(root),
+			sourceRange,
+			{ start: index + offset, end: index + offset + count },
+			config.detachedFieldIndex.toFieldKey(destination),
+			detachId,
+		);
+		config.detachedFieldIndex.deleteRange(root, sourceRange);
+		offset += count;
+	}
+	return true;
 }
 
 function buildTrees(
@@ -448,9 +731,11 @@ function buildTrees(
 ): void {
 	for (const [i, tree] of trees.entries()) {
 		const offsettedId = offsetDetachId(id, i);
-		let root = detachedFieldIndex.tryGetEntry(offsettedId);
-		assert(root === undefined, 0x929 /* Unable to build tree that already exists */);
-		root = detachedFieldIndex.createEntry(offsettedId, latestRevision);
+		assert(
+			detachedFieldIndex.tryGetLocation(offsettedId) === undefined,
+			0x929 /* Unable to build tree that already exists */,
+		);
+		const root = detachedFieldIndex.createRange(offsettedId, latestRevision);
 		const field = detachedFieldIndex.toFieldKey(root);
 		visitor.create([tree], field);
 	}
@@ -481,17 +766,15 @@ function processGlobal(
 ): void {
 	if (global !== undefined) {
 		for (const { id, fields } of global) {
-			let root = config.detachedFieldIndex.tryGetEntry(id);
-			if (root === undefined) {
+			if (config.detachedFieldIndex.tryGetLocation(id) === undefined) {
 				const tree = tryGetFromNestedMap(config.refreshers, id.major, id.minor);
 				assert(tree !== undefined, 0x928 /* refresher data not found */);
 				buildTrees(id, [tree], config.detachedFieldIndex, config.latestRevision, visitor);
-				root = config.detachedFieldIndex.getEntry(id);
 			}
 			// the revision is updated for any refresher data included in the delta that is used
 			config.detachedFieldIndex.updateLatestRevision(id, config.latestRevision);
-			config.detachPassRoots.set(root, fields);
-			config.attachPassRoots.set(root, fields);
+			setInNestedMap(config.detachPassRoots, id.major, id.minor, fields);
+			setInNestedMap(config.attachPassRoots, id.major, id.minor, fields);
 		}
 	}
 }
@@ -525,11 +808,16 @@ function attachPass(
 ): void {
 	let index = 0;
 	for (const mark of fieldChanges.marks) {
+		if (config.replacedMarks.has(mark)) {
+			index += mark.count;
+			continue;
+		}
+		let omittedAttaches = 0;
 		if (mark.attach !== undefined) {
-			for (let i = 0; i < mark.count; i += 1) {
-				const offsetAttachId = offsetDetachId(mark.attach, i);
-				let sourceRoot = config.detachedFieldIndex.tryGetEntry(offsetAttachId);
-				if (sourceRoot === undefined) {
+			for (let offset = 0; offset < mark.count; ) {
+				const offsetAttachId = offsetDetachId(mark.attach, offset);
+				let source = config.detachedFieldIndex.getFirst(offsetAttachId, 1);
+				if (source.value === undefined) {
 					const tree = tryGetFromNestedMap(
 						config.refreshers,
 						offsetAttachId.major,
@@ -543,24 +831,41 @@ function attachPass(
 						config.latestRevision,
 						visitor,
 					);
-					sourceRoot = config.detachedFieldIndex.getEntry(offsetAttachId);
+					source = config.detachedFieldIndex.getFirst(offsetAttachId, 1);
 				}
-				const sourceField = config.detachedFieldIndex.toFieldKey(sourceRoot);
-				const offsetIndex = index + i;
-				visitor.attach(sourceField, 1, offsetIndex);
-				config.detachedFieldIndex.deleteEntry(offsetAttachId);
-				const fields = config.attachPassRoots.get(sourceRoot);
+				assert(source.value !== undefined, "Attached detached nodes must exist");
+				const { root, index: sourceIndex } = source.value;
+				const pendingOffset = firstRootChangeOffset(
+					config.attachPassRoots,
+					offsetAttachId,
+					source.length,
+				);
+				const count = pendingOffset === 0 ? 1 : pendingOffset;
+				const sourceField = config.detachedFieldIndex.toFieldKey(root);
+				const offsetIndex = index + offset - omittedAttaches;
+				const range = { start: sourceIndex, end: sourceIndex + count };
+				if (
+					config.currentRoot !== undefined &&
+					areDetachedNodeIdsEqual(offsetAttachId, config.currentRoot)
+				) {
+					config.cyclicRoots.push(root);
+					omittedAttaches += count;
+				} else {
+					visitor.attach(sourceField, range, offsetIndex);
+				}
+				config.detachedFieldIndex.deleteRange(root, range);
+				const fields = takeRootChanges(config.attachPassRoots, offsetAttachId);
 				if (fields !== undefined) {
-					config.attachPassRoots.delete(sourceRoot);
 					visitNode(offsetIndex, fields, visitor, config);
 				}
+				offset += count;
 			}
 		}
 		if (mark.detach === undefined && mark.fields !== undefined) {
 			visitNode(index, mark.fields, visitor, config);
 		}
 		if (mark.detach === undefined || mark.attach !== undefined) {
-			index += mark.count;
+			index += mark.count - omittedAttaches;
 		}
 	}
 }

@@ -4,7 +4,10 @@
  */
 
 import { strict as assert } from "node:assert";
+import * as isomorphicGit from "isomorphic-git";
+import * as sinon from "sinon";
 import {
+	IFileSystemManagerParams,
 	IRepoManagerParams,
 	IsomorphicGitManagerFactory,
 	MemFsManagerFactory,
@@ -81,6 +84,203 @@ describe("isomorphic-git manager", () => {
 
 	afterEach(() => {
 		fsFactory.volume.reset();
+	});
+
+	describe("request-local git directory discovery", () => {
+		// The locked engine predates git-directory discovery; the isolated modern-engine run probes it.
+		const expectedRootStats = isomorphicGit.version() === "1.25.10" ? 0 : 5;
+
+		async function roundTrip(enableReuse?: boolean, isEphemeralContainer = false) {
+			const storage = new MemFsManagerFactory(fsMaxFileSizeBytes);
+			const fs = storage.create();
+			const stat = sinon.spy(fs.promises, "stat");
+			const factory = new IsomorphicGitManagerFactory(
+				{ useRepoOwner: false },
+				{
+					defaultFileSystemManagerFactory: { create: () => fs },
+					ephemeralFileSystemManagerFactory: { create: () => fs },
+				},
+				new NullExternalStorageManager(),
+				true,
+				false,
+				true,
+				undefined,
+				gitMaxBlobSizeBytes,
+				enableReuse,
+			);
+			const manager = await factory.create({
+				...repoManagerParams,
+				isEphemeralContainer,
+			});
+			stat.resetHistory();
+			const blob = await manager.createBlob({
+				content: "Hello, World!",
+				encoding: "utf-8",
+			});
+			const readBlob = await manager.getBlob(blob.sha);
+			const tree = await manager.createTree({
+				tree: [{ path: "file.txt", mode: "100644", type: "blob", sha: blob.sha }],
+			});
+			const readTree = await manager.getTree(tree.sha, false);
+			assert.strictEqual(blob.sha, "b45ef6fec89518d314f546fd6c3025367b721684");
+			assert.strictEqual(readBlob.content, "SGVsbG8sIFdvcmxkIQ==");
+			assert.deepStrictEqual(readTree, tree);
+			const rootStats = stat.getCalls().filter((call) => call.args[0] === manager.path);
+			// The storage-facing filesystem must remain uncached outside the Git view.
+			await fs.promises.stat(manager.path);
+			await fs.promises.stat(manager.path);
+			assert.strictEqual(
+				stat.getCalls().filter((call) => call.args[0] === manager.path).length,
+				rootStats.length + 2,
+			);
+			const nextRequest = await factory.open({
+				...repoManagerParams,
+				isEphemeralContainer,
+			});
+			assert.deepStrictEqual(await nextRequest.getBlob(blob.sha), readBlob);
+			assert.strictEqual(
+				stat.getCalls().filter((call) => call.args[0] === manager.path).length,
+				rootStats.length + 2 + (expectedRootStats === 0 ? 0 : 1),
+			);
+			return { output: { blob, readBlob, tree, readTree }, rootStats: rootStats.length };
+		}
+
+		it("reuses one confirmed durable root stat with identical Git output", async () => {
+			const disabled = await roundTrip(false);
+			const enabled = await roundTrip(true);
+			assert.deepStrictEqual(enabled.output, disabled.output);
+			assert.strictEqual(disabled.rootStats, expectedRootStats);
+			assert.strictEqual(enabled.rootStats, expectedRootStats === 0 ? 0 : 1);
+		});
+
+		it("preserves root probes when the option is omitted", async () => {
+			const omitted = await roundTrip();
+			const disabled = await roundTrip(false);
+			assert.deepStrictEqual(omitted, disabled);
+			assert.strictEqual(omitted.rootStats, expectedRootStats);
+		});
+
+		it("reuses one confirmed ephemeral root stat with identical Git output", async () => {
+			const disabled = await roundTrip(false, true);
+			const enabled = await roundTrip(true, true);
+			assert.deepStrictEqual(enabled.output, disabled.output);
+			assert.strictEqual(disabled.rootStats, expectedRootStats);
+			assert.strictEqual(enabled.rootStats, expectedRootStats === 0 ? 0 : 1);
+		});
+
+		it("preserves ephemeral root probes when the option is omitted", async () => {
+			const omitted = await roundTrip(undefined, true);
+			assert.deepStrictEqual(omitted, await roundTrip(false, true));
+			assert.strictEqual(omitted.rootStats, expectedRootStats);
+		});
+	});
+
+	describe("ephemeral filesystem isolation", () => {
+		const sandbox = sinon.createSandbox();
+		const physicalContainerName = "pd2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+		afterEach(() => sandbox.restore());
+
+		function createFactory(repoPerDocEnabled: boolean, includeEphemeral = true) {
+			const durable = new MemFsManagerFactory(fsMaxFileSizeBytes);
+			const ephemeral = new MemFsManagerFactory(fsMaxFileSizeBytes);
+			const durableCreate = sandbox.spy(durable, "create");
+			const ephemeralCreate = sandbox.spy(ephemeral, "create");
+			const factory = new IsomorphicGitManagerFactory(
+				{ useRepoOwner: false },
+				{
+					defaultFileSystemManagerFactory: durable,
+					ephemeralFileSystemManagerFactory: includeEphemeral ? ephemeral : undefined,
+				},
+				new NullExternalStorageManager(),
+				repoPerDocEnabled,
+				false,
+				true,
+				undefined,
+				gitMaxBlobSizeBytes,
+			);
+			return { factory, durableCreate, ephemeralCreate };
+		}
+
+		for (const repoPerDocEnabled of [false, true]) {
+			it(`creates and opens isolated EC and DC repositories with per-doc=${repoPerDocEnabled}`, async () => {
+				const { factory, durableCreate, ephemeralCreate } =
+					createFactory(repoPerDocEnabled);
+				const durable = await factory.create(repoManagerParams);
+				const ephemeralParams = {
+					...repoManagerParams,
+					isEphemeralContainer: true,
+					fileSystemManagerParams: { storageName: "storage-account" },
+				};
+				const ephemeral = await factory.create(ephemeralParams);
+				const blob = await ephemeral.createBlob({
+					content: "ephemeral",
+					encoding: "utf-8",
+				});
+				await assert.rejects(durable.getBlob(blob.sha));
+				const reopened = await factory.open(ephemeralParams);
+				assert.strictEqual(
+					(await reopened.getBlob(blob.sha)).content,
+					Buffer.from("ephemeral").toString("base64"),
+				);
+				assert.strictEqual(ephemeral.path, repoPerDocEnabled ? "fluid/test" : "test");
+				sinon.assert.calledOnce(durableCreate);
+				sinon.assert.calledTwice(ephemeralCreate);
+				await factory.open(repoManagerParams);
+				sinon.assert.calledTwice(durableCreate);
+			});
+
+			for (const operation of ["create", "open"] as const) {
+				it(`rejects ${operation} without an EC filesystem before DC access with per-doc=${repoPerDocEnabled}`, async () => {
+					const { factory, durableCreate } = createFactory(repoPerDocEnabled, false);
+					await factory.create(repoManagerParams);
+					durableCreate.resetHistory();
+
+					await assert.rejects(
+						factory[operation]({ ...repoManagerParams, isEphemeralContainer: true }),
+						{ name: "NetworkError", code: 503, canRetry: false },
+					);
+
+					sinon.assert.notCalled(durableCreate);
+				});
+
+				const routingCases: IFileSystemManagerParams[] = [
+					{ physicalContainerName },
+					{ storageLayoutVersion: "v2" },
+					{ storageLifecycleVersion: "generation-1" },
+					{
+						physicalContainerName,
+						storageLayoutVersion: "v2",
+						storageLifecycleVersion: "generation-1",
+					},
+				];
+				for (const routing of routingCases) {
+					it(`rejects mixed EC/DC ${operation} routing ${Object.keys(routing).join(
+						",",
+					)} with per-doc=${repoPerDocEnabled}`, async () => {
+						const { factory, durableCreate, ephemeralCreate } =
+							createFactory(repoPerDocEnabled);
+
+						await assert.rejects(
+							factory[operation]({
+								...repoManagerParams,
+								isEphemeralContainer: true,
+								fileSystemManagerParams: routing,
+							}),
+							{
+								name: "NetworkError",
+								code: 400,
+								canRetry: false,
+								message: "Ephemeral requests cannot use durable storage routing.",
+							},
+						);
+
+						sinon.assert.notCalled(durableCreate);
+						sinon.assert.notCalled(ephemeralCreate);
+					});
+				}
+			}
+		}
 	});
 
 	it("uses the authorized physical container as the repository root", async () => {

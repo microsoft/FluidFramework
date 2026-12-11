@@ -30,7 +30,7 @@ const _global: any = global;
  * run (odsp, r11s, etc) and the name of the current test (while in the context of a particular test running).
  */
 class FluidTestRunLogger implements ITelemetryBufferedLogger {
-	private currentTestName: string | undefined;
+	#currentTestName: string | undefined;
 
 	send(event: ITelemetryBaseEvent, logLevel: LogLevel): void {
 		// TODO: Remove when issue #7061 is resolved.
@@ -39,11 +39,11 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 			return;
 		}
 
-		if (this.currentTestName !== undefined) {
-			event.testName = this.currentTestName;
+		if (this.#currentTestName !== undefined) {
+			event.testName = this.#currentTestName;
 		}
 		event.testVariant = testVariant;
-		this.parentLogger.send(
+		this.#parentLogger.send(
 			{
 				...event,
 				// Setting hostname to pkgName is the behavior we had for a long time, so keeping it just in case.
@@ -55,9 +55,13 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 		);
 	}
 	async flush(): Promise<void> {
-		return this.parentLogger.flush();
+		return this.#parentLogger.flush();
 	}
-	constructor(private readonly parentLogger: ITelemetryBufferedLogger) {}
+	readonly #parentLogger: ITelemetryBufferedLogger;
+
+	constructor(parentLogger: ITelemetryBufferedLogger) {
+		this.#parentLogger = parentLogger;
+	}
 
 	/**
 	 * Sets the test that is currently running.
@@ -65,7 +69,7 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 	 * @param testName - The name of the test that is currently running.
 	 */
 	public setCurrentTest(testName: string): void {
-		this.currentTestName = testName;
+		this.#currentTestName = testName;
 	}
 
 	/**
@@ -74,7 +78,7 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 	 * don't include the name of the last test that ran.
 	 */
 	public clearCurrentTest(): void {
-		this.currentTestName = undefined;
+		this.#currentTestName = undefined;
 	}
 }
 const nullLogger: ITelemetryBufferedLogger = {
@@ -178,33 +182,6 @@ export const mochaHooks = {
 		console.log = log;
 		console.error = error;
 		console.warn = warn;
-
-		const testError = this.currentTest?.err;
-		// Targeted diagnostics for the recurring ODSP benchmark lookup failure; the benchmark reporter only prints the error message.
-		// Remove this handler and its focused tests once the root cause is fixed and stability is verified.
-		// https://dev.azure.com/fluidframework/internal/_workitems/edit/72105
-		if (testError?.message === "Unable to get drive/item id from path") {
-			const diagnostics: Record<string, string | number> = {};
-			// Only copy diagnostic fields, never request URLs, tokens, or arbitrary error properties.
-			for (const property of [
-				"statusCode",
-				"retryAfterSeconds",
-				"sprequestguid",
-				"requestId",
-				"clientRequestId",
-			] as const) {
-				if (property in testError) {
-					const value: unknown = testError[property];
-					if (typeof value === "number" || typeof value === "string") {
-						diagnostics[property] = value;
-					}
-				}
-			}
-			console.error(
-				`${testError.message}; ODSP lookup failure diagnostics:`,
-				JSON.stringify(diagnostics),
-			);
-		}
 
 		// Clear the current test from the logger. Important so if anything calls `getTestLogger` outside the context of a
 		// test (e.g. during a `before` or `after` hook), it doesn't log events with the name of the last test that ran.

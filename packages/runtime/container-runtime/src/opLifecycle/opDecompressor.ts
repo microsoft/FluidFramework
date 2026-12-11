@@ -35,15 +35,15 @@ interface IPackedContentsContents {
  * because we need that functionality for back compat.
  */
 export class OpDecompressor {
-	private activeBatch = false;
+	#activeBatch = false;
 	// TODO: better typing
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	private rootMessageContents: any | undefined;
-	private processedCount = 0;
-	private readonly logger: TelemetryLoggerExt;
+	#rootMessageContents: any | undefined;
+	#processedCount = 0;
+	readonly #logger: TelemetryLoggerExt;
 
 	constructor(logger: ITelemetryBaseLogger) {
-		this.logger = createChildLogger({ logger, namespace: "OpDecompressor" });
+		this.#logger = createChildLogger({ logger, namespace: "OpDecompressor" });
 	}
 
 	public isCompressedMessage(message: ISequencedDocumentMessage): boolean {
@@ -75,7 +75,7 @@ export class OpDecompressor {
 					"base64",
 				).toString("base64") === (message.contents as IPackedContentsContents).packedContents
 			) {
-				this.logger.sendTelemetryEvent({
+				this.#logger.sendTelemetryEvent({
 					eventName: "LegacyCompression",
 					type: message.type,
 					batch: (message.metadata as IBatchMetadata | undefined)?.batch,
@@ -90,13 +90,13 @@ export class OpDecompressor {
 	}
 
 	public get currentlyUnrolling(): boolean {
-		return this.activeBatch;
+		return this.#activeBatch;
 	}
 
 	/**
 	 * Is the decompressed and stored batch only comprised of a single message
 	 */
-	private isSingleMessageBatch = false;
+	#isSingleMessageBatch = false;
 
 	/**
 	 * Decompress the given compressed message and store it to be subsequently unrolled.
@@ -112,12 +112,12 @@ export class OpDecompressor {
 			0x940 /* provided message should be compressed */,
 		);
 
-		assert(this.activeBatch === false, 0x4b8 /* shouldn't have multiple active batches */);
-		this.activeBatch = true;
+		assert(this.#activeBatch === false, 0x4b8 /* shouldn't have multiple active batches */);
+		this.#activeBatch = true;
 
 		const batchMetadata = (message.metadata as IBatchMetadata | undefined)?.batch;
 		if (batchMetadata === undefined) {
-			this.isSingleMessageBatch = true;
+			this.#isSingleMessageBatch = true;
 		} else {
 			assert(batchMetadata === true, 0x941 /* invalid batch metadata */);
 		}
@@ -129,7 +129,7 @@ export class OpDecompressor {
 		const decompressedMessage = decompress(contents);
 		const intoString = Uint8ArrayToString(decompressedMessage);
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-		this.rootMessageContents = JSON.parse(intoString);
+		this.#rootMessageContents = JSON.parse(intoString);
 	}
 
 	/**
@@ -138,30 +138,33 @@ export class OpDecompressor {
 	 */
 	public unroll(message: ISequencedDocumentMessage): ISequencedDocumentMessage {
 		assert(this.currentlyUnrolling, 0x942 /* not currently unrolling */);
-		assert(this.rootMessageContents !== undefined, 0x943 /* missing rootMessageContents */);
+		assert(this.#rootMessageContents !== undefined, 0x943 /* missing rootMessageContents */);
 		assert(
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-			this.rootMessageContents.length > this.processedCount,
+			this.#rootMessageContents.length > this.#processedCount,
 			0x944 /* no more content to unroll */,
 		);
 
 		const batchMetadata = (message.metadata as IBatchMetadata | undefined)?.batch;
 
-		if (batchMetadata === false || this.isSingleMessageBatch) {
+		if (batchMetadata === false || this.#isSingleMessageBatch) {
 			// End of compressed batch
-			// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-			const returnMessage = newMessage(message, this.rootMessageContents[this.processedCount]);
+			const returnMessage = newMessage(
+				message,
+				// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+				this.#rootMessageContents[this.#processedCount],
+			);
 
-			this.activeBatch = false;
-			this.isSingleMessageBatch = false;
-			this.rootMessageContents = undefined;
-			this.processedCount = 0;
+			this.#activeBatch = false;
+			this.#isSingleMessageBatch = false;
+			this.#rootMessageContents = undefined;
+			this.#processedCount = 0;
 
 			return returnMessage;
 		} else if (batchMetadata === true) {
 			// Start of compressed batch
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-			return newMessage(message, this.rootMessageContents[this.processedCount++]);
+			return newMessage(message, this.#rootMessageContents[this.#processedCount++]);
 		}
 
 		assert(batchMetadata === undefined, 0x945 /* invalid batch metadata */);
@@ -169,7 +172,7 @@ export class OpDecompressor {
 
 		// Continuation of compressed batch
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-		return newMessage(message, this.rootMessageContents[this.processedCount++]);
+		return newMessage(message, this.#rootMessageContents[this.#processedCount++]);
 	}
 }
 

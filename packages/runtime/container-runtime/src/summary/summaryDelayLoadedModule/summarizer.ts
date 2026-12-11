@@ -202,6 +202,9 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 		// if the summarizer container fails to connect.
 		let coordinatorTimedOut = false;
 		const coordinatorTimeoutMs = 2 * 60 * 1000; // 2 minutes
+		// The race timeouts are cleared once settled; a pending timeout would otherwise retain this
+		// summarizer (and its runtime) until it fires.
+		let coordinatorTimeout: ReturnType<typeof setTimeout> | undefined;
 		const coordinatorResult = await Promise.race([
 			this.runCoordinatorCreateFn(this.runtime).then((coordinator) => {
 				if (coordinatorTimedOut) {
@@ -209,13 +212,13 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 				}
 				return coordinator;
 			}),
-			new Promise<undefined>((resolve) =>
-				setTimeout(() => {
+			new Promise<undefined>((resolve) => {
+				coordinatorTimeout = setTimeout(() => {
 					coordinatorTimedOut = true;
 					resolve(undefined);
-				}, coordinatorTimeoutMs),
-			),
-		]);
+				}, coordinatorTimeoutMs);
+			}),
+		]).finally(() => clearTimeout(coordinatorTimeout));
 
 		// If we timed out before coordinator was created, exit early
 		if (coordinatorTimedOut) {
@@ -285,10 +288,13 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 			!runCoordinator.cancelled && Summarizer.stopReasonCanRunLastSummary(stopReason),
 		);
 		const summarizerStopTimeoutMs = 2 * 60 * 1000; // 2 minutes
-		const timeoutPromise = new Promise<"timeout">((resolve) =>
-			setTimeout(() => resolve("timeout"), summarizerStopTimeoutMs),
+		let summarizerStopTimeout: ReturnType<typeof setTimeout> | undefined;
+		const timeoutPromise = new Promise<"timeout">((resolve) => {
+			summarizerStopTimeout = setTimeout(() => resolve("timeout"), summarizerStopTimeoutMs);
+		});
+		const waitStopResult = await Promise.race([waitStopPromise, timeoutPromise]).finally(() =>
+			clearTimeout(summarizerStopTimeout),
 		);
-		const waitStopResult = await Promise.race([waitStopPromise, timeoutPromise]);
 		if (waitStopResult === "timeout") {
 			this.logger.sendTelemetryEvent({
 				eventName: "SummarizerStopTimeout",
@@ -321,13 +327,14 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 	 * (in the on-demand case).
 	 * @param onBehalfOf - ID of the client that requested that the summarizer start
 	 * @param runCoordinator - cancellation token
-	 * @param newConfig - Summary configuration to override the existing config when invoking the RunningSummarizer.
+	 * @param configuration - Summary configuration to use when creating the RunningSummarizer.
 	 * @returns A promise that is fulfilled when the RunningSummarizer is ready.
 	 */
 	private async start(
 		onBehalfOf: string,
 
 		runCoordinator: ICancellableSummarizerController,
+		configuration: ISummaryConfiguration = this.configurationGetter(),
 	): Promise<RunningSummarizer> {
 		if (this.runningSummarizer) {
 			if (this.runningSummarizer.disposed) {
@@ -344,7 +351,7 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 			eventName: "RunningSummarizer",
 			onBehalfOf,
 			initSummarySeqNumber: this.runtime.deltaManager.initialSequenceNumber,
-			config: JSON.stringify(this.configurationGetter()),
+			config: JSON.stringify(configuration),
 		});
 
 		// Summarizing container ID (with clientType === "summarizer")
@@ -362,7 +369,7 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 		const runningSummarizer = await RunningSummarizer.start(
 			this.logger,
 			this.summaryCollection.createWatcher(clientId),
-			this.configurationGetter(),
+			configuration,
 			async (...args) => this.internalsProvider.submitSummary(...args), // submitSummaryCallback
 			async (...args) => this.internalsProvider.refreshLatestSummaryAck(...args), // refreshLatestSummaryAckCallback
 			this._heuristicData,
@@ -427,9 +434,20 @@ export class Summarizer extends TypedEventEmitter<ISummarizerEvents> implements 
 
 			coordinatorCreateP
 				.then((runCoordinator) => {
+					// A fresh on-demand summarizer must not start a competing heuristic summary,
+					// either during startup catch-up or while processing the requested summary.
+					const configuration = this.configurationGetter();
+					const onDemandConfiguration: ISummaryConfiguration =
+						configuration.state === "enabled"
+							? { ...configuration, state: "summaryOnRequest" }
+							: configuration;
 					// Successfully created the cancellation token. Start the summarizer.
-					// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-					const startP = this.start(this.runtime.clientId!, runCoordinator);
+					const startP = this.start(
+						// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+						this.runtime.clientId!,
+						runCoordinator,
+						onDemandConfiguration,
+					);
 					startP
 						.then(async (runningSummarizer) => {
 							// Successfully started the summarizer. Run it.

@@ -667,7 +667,7 @@ export abstract class AnchoredField extends LazyField implements IDisposable {
  * The field then calls {@link FieldResources.disposeFromOwner} to release this component.
  */
 class FieldResources extends AnchoredEntity<FieldAnchor> {
-	private readonly offAfterDestroy?: () => void;
+	readonly #offAfterDestroy?: () => void;
 
 	/**
 	 * Creates resources owned by a field and registers for its parent's destruction.
@@ -683,7 +683,7 @@ class FieldResources extends AnchoredEntity<FieldAnchor> {
 			const anchorNode =
 				this.context.checkout.forest.anchors.locate(this.anchor.parent) ??
 				fail("A field's parent anchor must exist");
-			this.offAfterDestroy = anchorNode.events.on("afterDestroy", () => {
+			this.#offAfterDestroy = anchorNode.events.on("afterDestroy", () => {
 				this.field[disposeSymbol]();
 			});
 		}
@@ -712,7 +712,7 @@ class FieldResources extends AnchoredEntity<FieldAnchor> {
 	}
 
 	protected override forgetAnchor(): void {
-		this.offAfterDestroy?.();
+		this.#offAfterDestroy?.();
 		if (this.anchor.parent !== undefined) {
 			this.context.checkout.forest.anchors.forget(this.anchor.parent);
 		}
@@ -764,10 +764,10 @@ export class LazySequence extends AnchoredField implements FlexTreeSequenceField
 	 * An own property avoids a WeakMap lookup on every length read without adding storage to chunks.
 	 * Activated entries and their subscriptions are retained until field disposal, even if the field shrinks.
 	 */
-	private lengthCache: SequenceLengthCache | undefined;
+	#lengthCache: SequenceLengthCache | undefined;
 
 	public override get length(): number {
-		const cached = this.lengthCache;
+		const cached = this.#lengthCache;
 		if (cached?.length !== undefined) {
 			return cached.length;
 		}
@@ -792,7 +792,7 @@ export class LazySequence extends AnchoredField implements FlexTreeSequenceField
 					entry.length = undefined;
 				}),
 			};
-			this.lengthCache = entry;
+			this.#lengthCache = entry;
 		} else if (cached !== undefined) {
 			cached.length = length;
 		}
@@ -800,8 +800,8 @@ export class LazySequence extends AnchoredField implements FlexTreeSequenceField
 	}
 
 	public override [disposeSymbol](): void {
-		this.lengthCache?.unsubscribe();
-		this.lengthCache = undefined;
+		this.#lengthCache?.unsubscribe();
+		this.#lengthCache = undefined;
 		super[disposeSymbol]();
 	}
 

@@ -68,7 +68,7 @@ class PartialSequenceLengthsSet extends SortedSet<PartialSequenceLength> {
 	 * @param key - sequence number
 	 */
 	latestLeq(key: number): PartialSequenceLength | undefined {
-		return this.sortedItems[this.latestLeqIndex(key)];
+		return this.sortedItems[this.#latestLeqIndex(key)];
 	}
 
 	/**
@@ -81,13 +81,13 @@ class PartialSequenceLengthsSet extends SortedSet<PartialSequenceLength> {
 		return this.sortedItems[index];
 	}
 
-	private latestLeqIndex(key: number): number {
+	#latestLeqIndex(key: number): number {
 		const { exists, index } = this.findItemPosition({ seq: key, len: 0, seglen: 0 });
 		return exists ? index : index - 1;
 	}
 
 	copyDown(minSeq: number): number {
-		const mindex = this.latestLeqIndex(minSeq);
+		const mindex = this.#latestLeqIndex(minSeq);
 		let minLength = 0;
 		if (mindex >= 0) {
 			minLength = this.sortedItems[mindex].len;
@@ -997,7 +997,7 @@ export class PartialSequenceLengths {
 			if (latestClientEntry !== undefined && latestClientEntry.seq > refSeq) {
 				// The client has local edits after refSeq, add in the length adjustments
 				length += latestClientEntry.len;
-				const precedingCli = this.latestClientEntryLEQ(clientId, refSeq);
+				const precedingCli = this.#latestClientEntryLEQ(clientId, refSeq);
 				if (precedingCli) {
 					// Subtract out double-counted lengths: segments still in the collab window but before
 					// the refSeq submitted by the client we're querying for were counted in each addition above.
@@ -1129,10 +1129,7 @@ export class PartialSequenceLengths {
 	 * Returns the partial lengths associated with the latest change associated with `clientId` at or before `refSeq`.
 	 * Returns undefined if no such change exists.
 	 */
-	private latestClientEntryLEQ(
-		clientId: number,
-		refSeq: number,
-	): PartialSequenceLength | undefined {
+	#latestClientEntryLEQ(clientId: number, refSeq: number): PartialSequenceLength | undefined {
 		return this.perClientAdjustments[clientId]?.latestLeq(refSeq);
 	}
 
@@ -1326,12 +1323,12 @@ function mergeSortedListsBySeq<T extends PartialSequenceLength>(lists: T[][]): I
 		 * In other words, the iterator has already yielded elements of sublists[i] *up through*
 		 * sublists[i][nextSmallestIndex[i] - 1].
 		 */
-		private readonly nextSmallestIndex: number[];
+		readonly #nextSmallestIndex: number[];
 
 		constructor(private readonly sublists: T[][]) {
-			this.nextSmallestIndex = Array.from({ length: sublists.length });
+			this.#nextSmallestIndex = Array.from({ length: sublists.length });
 			for (let i = 0; i < sublists.length; i++) {
-				this.nextSmallestIndex[i] = 0;
+				this.#nextSmallestIndex[i] = 0;
 			}
 		}
 
@@ -1340,7 +1337,7 @@ function mergeSortedListsBySeq<T extends PartialSequenceLength>(lists: T[][]): I
 			let currentMin: T | undefined;
 			let currentMinIndex: number | undefined;
 			for (let i = 0; i < len; i++) {
-				const candidateIndex = this.nextSmallestIndex[i];
+				const candidateIndex = this.#nextSmallestIndex[i];
 				if (candidateIndex < this.sublists[i].length) {
 					const candidate = this.sublists[i][candidateIndex];
 					if (!currentMin || candidate.seq < currentMin.seq) {
@@ -1352,7 +1349,7 @@ function mergeSortedListsBySeq<T extends PartialSequenceLength>(lists: T[][]): I
 
 			if (currentMin) {
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-				this.nextSmallestIndex[currentMinIndex!]++;
+				this.#nextSmallestIndex[currentMinIndex!]++;
 				return { value: currentMin, done: false };
 			} else {
 				return { value: undefined, done: true };

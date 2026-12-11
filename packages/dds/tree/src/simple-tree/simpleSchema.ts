@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import type { ValueSchema } from "../core/index.js";
+import type { SchemaVersions, ValueSchema } from "../core/index.js";
 import type { JsonCompatibleReadOnlyObject } from "../util/index.js";
 
 import type { NodeKind, SchemaUpgrade, SimpleNodeSchemaBase } from "./core/index.js";
@@ -290,8 +290,8 @@ export interface SimpleFieldSchema<Type extends SchemaType = SchemaType> {
 	/**
 	 * Indicates that this field is a {@link SchemaStaticsAlpha.stagedOptional | staged optional} field,
 	 * allowing the view schema to be compatible with stored schema where the field is required (pre-upgrade) or optional (post-upgrade).
-	 * New documents and schema upgrades will keep the field as required in the stored schema.
 	 *
+	 * @remarks
 	 * `false` if this is a view schema field that is not staged optional.
 	 * Absent (`undefined`) if derived from a stored schema (where staged optional has no meaning).
 	 *
@@ -311,19 +311,23 @@ export interface SimpleFieldSchema<Type extends SchemaType = SchemaType> {
 /**
  * A simplified representation of a schema for a tree.
  *
- * @remarks Contains the complete set of schema {@link SimpleTreeSchema.definitions} required to resolve references,
- * which are represented inline with identifiers.
+ * @remarks Contains schema {@link SimpleTreeSchema.definitions} referenced by identifier.
  *
  * @alpha
  * @sealed
  */
 export interface SimpleTreeSchema<Type extends SchemaType = SchemaType> {
 	/**
+	 * Contains the application-defined versions for this schema.
+	 */
+	readonly schemaVersion?: SchemaVersions;
+
+	/**
 	 * The tree field representing the root of the tree.
 	 */
 	readonly root: SimpleFieldSchema<Type>;
 	/**
-	 * The complete set of node schema definitions recursively referenced by the tree's {@link SimpleTreeSchema.root}.
+	 * The node schema definitions for this tree.
 	 *
 	 * @remarks
 	 * The keys are the schemas' {@link TreeNodeSchemaCore.identifier | identifiers}.
@@ -332,6 +336,8 @@ export interface SimpleTreeSchema<Type extends SchemaType = SchemaType> {
 	 * View schemas include definitions reachable through {@link SchemaStaticsBeta.staged | staged} allowed-type references.
 	 * Staging is an attribute of those references, not of the node definitions themselves.
 	 * For an implicit view-schema root, {@link extractPersistedSchema} applies staged-upgrade selection and omits definitions that become unreachable.
+	 * Stored schemas can also include definitions used by detached content, even when unreachable from the root.
+	 * A stored allowed-type reference without a definition permits no nodes of that type.
 	 */
 	readonly definitions: ReadonlyMap<string, SimpleNodeSchema<Type>>;
 }
