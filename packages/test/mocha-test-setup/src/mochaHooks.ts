@@ -22,8 +22,14 @@ const envLoggerProps =
 	process.env.FLUID_LOGGER_PROPS != null
 		? JSON.parse(process.env.FLUID_LOGGER_PROPS)
 		: undefined;
+const testEnvProps: string | undefined = JSON.stringify(envLoggerProps);
 
 const _global: any = global;
+
+const nullLogger: ITelemetryBufferedLogger = {
+	send: (): void => {},
+	flush: async (): Promise<void> => {},
+};
 
 /**
  * A logger that adds context about the current test run to all events logged through it, like the test variant being
@@ -43,13 +49,17 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 			event.testName = this.#currentTestName;
 		}
 		event.testVariant = testVariant;
+		if (this.#parentLogger === nullLogger) {
+			// Avoid the cost of copying the event when it would be discarded anyway.
+			return;
+		}
 		this.#parentLogger.send(
 			{
 				...event,
 				// Setting hostname to pkgName is the behavior we had for a long time, so keeping it just in case.
 				// But prefer a value set through FLUID_LOGGER_PROPS if it exists.
 				hostName: envLoggerProps?.hostName ?? pkgName,
-				testEnvProps: JSON.stringify(envLoggerProps),
+				testEnvProps,
 			},
 			logLevel,
 		);
@@ -81,10 +91,6 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 		this.#currentTestName = undefined;
 	}
 }
-const nullLogger: ITelemetryBufferedLogger = {
-	send: (): void => {},
-	flush: async (): Promise<void> => {},
-};
 
 // Keep references to the original console functions so we can restore them after each test.
 const log = console.log;
