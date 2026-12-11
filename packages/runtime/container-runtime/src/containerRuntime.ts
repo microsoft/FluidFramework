@@ -1326,16 +1326,22 @@ export class ContainerRuntime
 			recentBatchInfo,
 		);
 
-		runtime.sharePendingBlobs();
+		try {
+			runtime.sharePendingBlobs();
 
-		// Initialize the base state of the runtime before it's returned.
-		await runtime.initializeBaseState(context.loader);
+			// Initialize the base state of the runtime before it's returned.
+			await runtime.initializeBaseState(context.loader);
 
-		// Apply stashed ops with a reference sequence number equal to the sequence number of the snapshot,
-		// or zero. This must be done before Container replays saved ops.
-		await runtime.pendingStateManager.applyStashedOpsAt(runtimeSequenceNumber ?? 0);
+			// Apply stashed ops with a reference sequence number equal to the sequence number of the snapshot,
+			// or zero. This must be done before Container replays saved ops.
+			await runtime.pendingStateManager.applyStashedOpsAt(runtimeSequenceNumber ?? 0);
 
-		return { runtime };
+			return { runtime };
+		} catch (error) {
+			// The loader cannot dispose this runtime until initialization returns it.
+			runtime.dispose(normalizeError(error));
+			throw error;
+		}
 	}
 
 	public readonly options: Record<string | number, unknown>;
