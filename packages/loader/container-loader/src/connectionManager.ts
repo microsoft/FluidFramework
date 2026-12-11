@@ -929,8 +929,6 @@ export class ConnectionManager implements IConnectionManager {
 		this.props.incomingOpHandler(
 			initialMessages,
 			this.#connectFirstConnection ? "InitialOps" : "ReconnectOps",
-			connection.clientId,
-			connection.checkpointSequenceNumber,
 		);
 
 		// Initial-message validation can synchronously close or disconnect this connection.
@@ -1220,13 +1218,7 @@ export class ConnectionManager implements IConnectionManager {
 		messagesArg: ISequencedDocumentMessage[],
 	): void => {
 		const messages = Array.isArray(messagesArg) ? messagesArg : [messagesArg];
-		assert(this.connection !== undefined, "Received an op without an active connection");
-		this.props.incomingOpHandler(
-			messages,
-			"opHandler",
-			this.connection.clientId,
-			this.connection.checkpointSequenceNumber,
-		);
+		this.props.incomingOpHandler(messages, "opHandler");
 	};
 
 	private readonly signalHandler = (signalsArg: ISignalMessage | ISignalMessage[]): void => {

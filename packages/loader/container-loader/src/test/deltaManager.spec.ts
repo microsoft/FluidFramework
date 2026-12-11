@@ -245,6 +245,44 @@ describe("Loader", () => {
 			});
 
 			describe("Self-join sequence validation", () => {
+				for (const source of ["initial", "socket"] as const) {
+					for (const state of ["pending", "snapshot"] as const) {
+						it(`logs a skipped ${source} self-join without closing when ${state} state initializes after connecting`, async () => {
+							const mockLogger = new MockLogger();
+							// Saved state existed before connecting, but the DeltaManager did not know
+							// its sequence. A freshly fetched snapshot can instead postdate the join.
+							const joinSequenceNumber = state === "pending" ? 6 : 14;
+							const loadedSequenceNumber = state === "pending" ? 13 : 15;
+							const messages = [generateClientJoin("test", joinSequenceNumber)];
+							await startDeltaManager(true, mockLogger.toTelemetryLogger(), undefined, {
+								connectBeforeAttach: true,
+								lastProcessedSequenceNumber:
+									state === "pending" ? loadedSequenceNumber : undefined,
+								snapshotSequenceNumber: state === "snapshot" ? loadedSequenceNumber : 0,
+								initialMessages: source === "initial" ? messages : [],
+								earlySocketMessages: source === "socket" ? messages : [],
+							});
+							await yieldEventLoop();
+
+							assert.strictEqual(expectedError, undefined);
+							assert.strictEqual(deltaManager.disposed, false);
+							mockLogger.assertMatchAny([
+								{
+									eventName: "SkippedSelfJoin",
+									category: "generic",
+									clientId: "test",
+									selfJoinSequenceNumber: joinSequenceNumber,
+									connectionSequenceBaseline: undefined,
+									snapshotSequenceNumber: state === "snapshot" ? loadedSequenceNumber : 0,
+									lastProcessedSequenceNumber: loadedSequenceNumber,
+									lastQueuedSequenceNumber: loadedSequenceNumber,
+								},
+							]);
+							deltaManager.dispose();
+						});
+					}
+				}
+
 				it("does not reconnect or queue initial signals after a stale initial self-join closes the manager", async () => {
 					const events: string[] = [];
 					await startDeltaManager(true, logger, undefined, {
@@ -398,14 +436,13 @@ describe("Loader", () => {
 					assert.strictEqual(telemetry.connectionSequenceBaseline, 13);
 					assert.strictEqual(telemetry.clientId, "test");
 					assert.strictEqual(telemetry.snapshotSequenceNumber, 0);
-					assert.strictEqual(telemetry.loadedSequenceNumber, 13);
 					assert.strictEqual(telemetry.lastProcessedSequenceNumber, 13);
 					assert.strictEqual(telemetry.lastQueuedSequenceNumber, 13);
-					assert.strictEqual(telemetry.serviceCheckpointSequenceNumber, 5);
 				});
 
 				it("accepts a valid self-join and its duplicate after later operations", async () => {
-					await startDeltaManager(true, logger, undefined, {
+					const mockLogger = new MockLogger();
+					await startDeltaManager(true, mockLogger.toTelemetryLogger(), undefined, {
 						lastProcessedSequenceNumber: 13,
 					});
 					const join = generateClientJoin("test", 14);
@@ -413,6 +450,7 @@ describe("Loader", () => {
 					await yieldEventLoop();
 					assert.strictEqual(deltaManager.lastSequenceNumber, 14);
 					assert.strictEqual(expectedError, undefined);
+					mockLogger.assertMatchNone([{ eventName: "SkippedSelfJoin" }]);
 
 					deltaConnection.emitOp(docId, [{ ...generateOp(), sequenceNumber: 15 }]);
 					await yieldEventLoop();
@@ -421,16 +459,29 @@ describe("Loader", () => {
 					assert.strictEqual(deltaManager.lastSequenceNumber, 15);
 					assert.strictEqual(expectedError, undefined);
 					assert.strictEqual(deltaManager.disposed, false);
+					mockLogger.assertMatchAny([
+						{
+							eventName: "SkippedSelfJoin",
+							category: "generic",
+							clientId: "test",
+							selfJoinSequenceNumber: 14,
+							connectionSequenceBaseline: 13,
+							lastProcessedSequenceNumber: 15,
+							lastQueuedSequenceNumber: 15,
+						},
+					]);
 				});
 
 				it("allows an older join for another client", async () => {
-					await startDeltaManager(true, logger, undefined, {
+					const mockLogger = new MockLogger();
+					await startDeltaManager(true, mockLogger.toTelemetryLogger(), undefined, {
 						lastProcessedSequenceNumber: 13,
 					});
 					deltaConnection.emitOp(docId, [generateClientJoin("other", 6)]);
 					assert.strictEqual(expectedError, undefined);
 					assert.strictEqual(deltaManager.disposed, false);
 					assert.strictEqual(deltaManager.lastSequenceNumber, 13);
+					mockLogger.assertMatchNone([{ eventName: "SkippedSelfJoin" }]);
 				});
 
 				for (const source of ["initial", "socket"] as const) {
@@ -469,27 +520,6 @@ describe("Loader", () => {
 					}
 				}
 
-				it("selects the current client's pre-join baseline, not another client's or the latest storage sequence", async () => {
-					const join = generateClientJoin("test", 15);
-					await startStorageFirstConnection(
-						[generateClientJoin("other", 14), join, { ...generateOp(), sequenceNumber: 16 }],
-						[join],
-					);
-					assert.strictEqual(deltaManager.disposed, false);
-					assert.strictEqual(deltaManager.lastSequenceNumber, 16);
-					// The current join followed sequence 14, not the attempt's starting state at 13.
-					deltaConnection.emitOp(docId, [generateClientJoin("test", 14)]);
-					assert(isFluidError(expectedError));
-					assert.strictEqual(
-						expectedError.errorType,
-						DriverErrorTypes.fileOverwrittenInStorage,
-					);
-					assert.strictEqual(
-						expectedError.getTelemetryProperties().connectionSequenceBaseline,
-						14,
-					);
-				});
-
 				it("does not use an overlapping storage join to lower the baseline", async () => {
 					const join = generateClientJoin("test", 6);
 					await startStorageFirstConnection(
@@ -503,13 +533,12 @@ describe("Loader", () => {
 					);
 					assert.strictEqual(
 						expectedError.getTelemetryProperties().connectionSequenceBaseline,
-						14,
+						13,
 					);
-					assert.strictEqual(expectedError.getTelemetryProperties().loadedSequenceNumber, 13);
 				});
 
 				for (const clientId of ["test", "other"]) {
-					it(`discards storage-first join baselines before reconnecting as '${clientId}'`, async () => {
+					it(`captures a fresh baseline after storage-first delivery when reconnecting as '${clientId}'`, async () => {
 						const join = generateClientJoin("test", 15);
 						await startStorageFirstConnection(
 							[generateClientJoin("other", 14), join, { ...generateOp(), sequenceNumber: 16 }],
@@ -539,62 +568,6 @@ describe("Loader", () => {
 					});
 				}
 
-				for (const source of ["initial", "socket"] as const) {
-					for (const state of ["pending", "snapshot"] as const) {
-						it(`uses ${state} state for ${source} messages delivered before attach`, async () => {
-							const messages = [generateClientJoin("test", 6)];
-							await startDeltaManager(true, logger, undefined, {
-								connectBeforeAttach: true,
-								lastProcessedSequenceNumber: state === "pending" ? 13 : undefined,
-								snapshotSequenceNumber: state === "snapshot" ? 13 : 0,
-								initialMessages: source === "initial" ? messages : [],
-								earlySocketMessages: source === "socket" ? messages : [],
-							});
-							assert(isFluidError(expectedError));
-							assert.strictEqual(
-								expectedError.errorType,
-								DriverErrorTypes.fileOverwrittenInStorage,
-							);
-							assert.strictEqual(
-								expectedError.getTelemetryProperties().connectionSequenceBaseline,
-								13,
-							);
-						});
-
-						it(`rejects a contiguous ${source} replay before attaching ${state} state`, async () => {
-							// Unlike the isolated join above, this replay could fill an inbound queue
-							// starting at zero. Before attachment, all of it must instead be buffered.
-							const messages = [
-								...Array.from({ length: 5 }, () => generateOp()),
-								generateClientJoin("test", 6),
-							];
-							await startDeltaManager(true, logger, undefined, {
-								connectBeforeAttach: true,
-								lastProcessedSequenceNumber: state === "pending" ? 13 : undefined,
-								snapshotSequenceNumber: state === "snapshot" ? 13 : 0,
-								initialMessages: source === "initial" ? messages : [],
-								earlySocketMessages: source === "socket" ? messages : [],
-							});
-							assert(isFluidError(expectedError));
-							assert.strictEqual(
-								expectedError.errorType,
-								DriverErrorTypes.fileOverwrittenInStorage,
-							);
-							assert.strictEqual(deltaManager.disposed, true);
-							const telemetry = expectedError.getTelemetryProperties();
-							assert.strictEqual(telemetry.canRetry, false);
-							assert.strictEqual(telemetry.selfJoinSequenceNumber, 6);
-							assert.strictEqual(telemetry.connectionSequenceBaseline, 13);
-							assert.strictEqual(telemetry.loadedSequenceNumber, 13);
-							assert.strictEqual(
-								telemetry.snapshotSequenceNumber,
-								state === "snapshot" ? 13 : 0,
-							);
-							assert.strictEqual(telemetry.serviceCheckpointSequenceNumber, 5);
-						});
-					}
-				}
-
 				it("rejects a self-join exactly at the baseline in initial messages", async () => {
 					await startDeltaManager(true, logger, undefined, {
 						lastProcessedSequenceNumber: 13,
@@ -606,8 +579,35 @@ describe("Loader", () => {
 						DriverErrorTypes.fileOverwrittenInStorage,
 					);
 					assert.strictEqual(
-						expectedError.getTelemetryProperties().serviceCheckpointSequenceNumber,
-						5,
+						expectedError.getTelemetryProperties().connectionSequenceBaseline,
+						13,
+					);
+				});
+
+				it("captures an initialized baseline on reconnect after starting without one", async () => {
+					await startDeltaManager(true, logger, undefined, {
+						connectBeforeAttach: true,
+						lastProcessedSequenceNumber: 13,
+						clientIds: ["test", "new-client"],
+					});
+					const reconnected = new Deferred<void>();
+					deltaManager.once("connect", () => reconnected.resolve());
+					deltaConnection.emitError({
+						errorType: DriverErrorTypes.genericError,
+						message: "Reconnect after initialization",
+						canRetry: true,
+					});
+					await reconnected.promise;
+					deltaConnection.emitOp(docId, [generateClientJoin("new-client", 6)]);
+
+					assert(isFluidError(expectedError));
+					assert.strictEqual(
+						expectedError.errorType,
+						DriverErrorTypes.fileOverwrittenInStorage,
+					);
+					assert.strictEqual(
+						expectedError.getTelemetryProperties().connectionSequenceBaseline,
+						13,
 					);
 				});
 

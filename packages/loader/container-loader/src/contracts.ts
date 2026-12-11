@@ -140,12 +140,7 @@ export interface IConnectionManagerFactoryArgs {
 	 * Called by connection manager for each incoming op. Some ops maybe delivered before
 	 * connectHandler is called (initial ops on socket connection)
 	 */
-	readonly incomingOpHandler: (
-		messages: ISequencedDocumentMessage[],
-		reason: string,
-		clientId: string,
-		serviceCheckpointSequenceNumber: number | undefined,
-	) => void;
+	readonly incomingOpHandler: (messages: ISequencedDocumentMessage[], reason: string) => void;
 
 	/**
 	 * Called by connection manager for each incoming signal.

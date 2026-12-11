@@ -2,6 +2,8 @@
 "@fluidframework/container-loader": minor
 "__section": fix
 ---
-Close containers when the current connection's self-join predates the loaded state
+Close containers when a new connection reveals incompatible history
 
-The loader now detects when a write connection's `ClientJoin` operation has a sequence number at or below the immutable sequence baseline captured for that connection. This incompatible-history condition closes the container with a non-retryable `fileOverwrittenInStorage` error instead of silently discarding the join as duplicate delivery.
+The loader now closes a container when it detects that a new connection's join op contradicts history the container knew before connecting.
+The container's existing `closed` event reports a non-retryable `fileOverwrittenInStorage` error.
+This avoids leaving affected containers waiting for a connection that cannot complete safely.

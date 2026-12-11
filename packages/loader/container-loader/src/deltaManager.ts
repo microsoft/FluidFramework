@@ -213,39 +213,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	#prevEnqueueMessagesReason: string | undefined;
 	private previouslyProcessedMessage: ISequencedDocumentMessage | undefined;
 	/**
-	 * Sequence number already reflected in the loaded snapshot or restored state.
-	 * Set by attachOpHandler from lastProcessedSequenceNumber, which defaults to the snapshot
-	 * sequence number but may be higher for restored state. Undefined until initialization.
-	 *
-	 * Retained unchanged across message processing and reconnects for self-join error telemetry.
-	 * This is not the per-connection validation baseline, which may include subsequently queued ops.
+	 * Last queued sequence number captured before requesting a new connection.
+	 * Undefined if sequence tracking was not initialized then. A snapshot loaded later may
+	 * postdate the connection's self-join, so it must not supply or advance this baseline.
 	 */
-	private loadedSequenceNumber: number | undefined;
-	/**
-	 * Driver-reported checkpoint for the most recently observed connection, before ConnectionManager
-	 * normalizes it using initial messages. Updated by incomingOpHandler, including for an empty
-	 * initial batch; undefined if the driver does not provide a checkpoint.
-	 *
-	 * Used only for self-join error telemetry. It may legitimately lag or reflect regressed service
-	 * history, so it neither determines the immutable connection baseline nor triggers closure.
-	 */
-	private serviceCheckpointSequenceNumber: number | undefined;
-	/**
-	 * Pre-enqueue baselines for joins accepted from storage while a stream connection is being
-	 * established. Its client ID is not known yet, and storage may deliver its join first.
-	 * Only newly accepted joins are recorded, so overlap cannot lower the loaded baseline.
-	 * Discarded when the connection is identified, cancelled, disconnected, or closed.
-	 */
-	private pendingConnectionJoinBaselines: Map<string, number> | undefined;
-	/**
-	 * Sequence state known before processing messages from the current connection.
-	 */
-	private connectionSequenceBaseline:
-		| {
-				clientId: string;
-				sequenceNumber: number | undefined;
-		  }
-		| undefined;
+	private connectionSequenceBaseline: number | undefined;
 
 	// The sequence number we initially loaded from
 	// In case of reading from a snapshot or pending state, its value will be equal to
@@ -470,14 +442,8 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			this.close(normalizeError(error));
 		});
 		const props: IConnectionManagerFactoryArgs = {
-			incomingOpHandler: (
-				messages: ISequencedDocumentMessage[],
-				reason: string,
-				clientId: string,
-				serviceCheckpointSequenceNumber: number | undefined,
-			) => {
+			incomingOpHandler: (messages: ISequencedDocumentMessage[], reason: string) => {
 				try {
-					this.captureConnectionSequenceBaseline(clientId, serviceCheckpointSequenceNumber);
 					this.enqueueMessages(messages, reason);
 				} catch (error) {
 					this.logger.sendErrorEvent({ eventName: "EnqueueMessages_Exception" }, error);
@@ -550,12 +516,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private cancelEstablishingConnection(reason: IConnectionStateChangeReason): void {
-		this.pendingConnectionJoinBaselines = undefined;
+		this.connectionSequenceBaseline = undefined;
 		this.emit("cancelEstablishingConnection", reason);
 	}
 
 	private establishingConnection(reason: IConnectionStateChangeReason): void {
-		this.pendingConnectionJoinBaselines = new Map();
+		this.connectionSequenceBaseline =
+			this.handler === undefined ? undefined : this.lastQueuedSequenceNumber;
 		this.emit("establishingConnection", reason);
 	}
 
@@ -639,27 +606,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		this.lastQueuedSequenceNumber = lastProcessedSequenceNumber;
 		// The connection may already have supplied a checkpoint newer than the loaded state.
 		this.#updateLatestKnownOpSeqNumber(lastProcessedSequenceNumber);
-		this.loadedSequenceNumber = lastProcessedSequenceNumber;
-		const connectionSequenceBaseline = this.connectionSequenceBaseline;
-		if (
-			connectionSequenceBaseline !== undefined &&
-			connectionSequenceBaseline.sequenceNumber === undefined
-		) {
-			connectionSequenceBaseline.sequenceNumber = lastProcessedSequenceNumber;
-			// Connection messages may arrive before the loaded sequence state is known.
-			// Now that the baseline is available, reject incompatible buffered self-joins before replay.
-			try {
-				if (this.pending.some((message) => this.validateSelfJoinSequenceNumber(message))) {
-					return;
-				}
-			} catch (error) {
-				// Some loads do not await attachment, so notify the container through close
-				// rather than leaving it with an unobserved rejection and no op handler.
-				this.logger.sendErrorEvent({ eventName: "EnqueueMessages_Exception" }, error);
-				this.close(normalizeError(error));
-				return;
-			}
-		}
 
 		// We will use same check in other places to make sure all the seq number above are set properly.
 		assert(
@@ -890,7 +836,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	#clearQueues(): void {
-		this.pendingConnectionJoinBaselines = undefined;
 		this.closeAbortController.abort("DeltaManager is closed");
 
 		this._inbound.clear();
@@ -915,7 +860,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private disconnectHandler(reason: IConnectionStateChangeReason): void {
 		this.messageBuffer.length = 0;
 		this.connectionSequenceBaseline = undefined;
-		this.pendingConnectionJoinBaselines = undefined;
 		this.emit("disconnect", reason.text, reason.error);
 	}
 
@@ -1107,14 +1051,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		);
 
 		for (const message of messages) {
-			// A newly assigned connection's self-join must follow the client's pre-connection state.
-			// Check before duplicate filtering can discard evidence of incompatible history. The
-			// immutable baseline still allows duplicate delivery of a valid join after later ops.
-			if (this.validateSelfJoinSequenceNumber(message)) {
-				return;
-			}
 			// Check that the messages are arriving in the expected order
 			if (message.sequenceNumber <= this.lastQueuedSequenceNumber) {
+				if (this.validateSelfJoinSequenceNumber(message)) {
+					return;
+				}
 				// Validate that we do not have data loss, i.e. sequencing is reset and started again
 				// with numbers that this client already observed before.
 				if (this.previouslyProcessedMessage?.sequenceNumber === message.sequenceNumber) {
@@ -1145,18 +1086,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				}
 			} else if (message.sequenceNumber === this.lastQueuedSequenceNumber + 1) {
 				this.#validateClientSequenceNumberConsistency(message);
-				if (this.pendingConnectionJoinBaselines !== undefined) {
-					const joiningClientId = this.getClientJoinId(message);
-					if (
-						joiningClientId !== undefined &&
-						!this.pendingConnectionJoinBaselines.has(joiningClientId)
-					) {
-						this.pendingConnectionJoinBaselines.set(
-							joiningClientId,
-							this.lastQueuedSequenceNumber,
-						);
-					}
-				}
 				this.lastQueuedSequenceNumber = message.sequenceNumber;
 				this.previouslyProcessedMessage = message;
 				this._inbound.push(message);
@@ -1173,63 +1102,52 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	/**
-	 * Captures the immutable sequence baseline before this connection's first messages are enqueued.
-	 * If storage already delivered its join during connection setup, uses the baseline saved before
-	 * that join was accepted instead of a sequence number advanced by the same connection's history.
-	 */
-	private captureConnectionSequenceBaseline(
-		clientId: string,
-		serviceCheckpointSequenceNumber: number | undefined,
-	): void {
-		if (this.connectionSequenceBaseline?.clientId !== clientId) {
-			this.connectionSequenceBaseline = {
-				clientId,
-				sequenceNumber:
-					this.handler === undefined
-						? undefined
-						: (this.pendingConnectionJoinBaselines?.get(clientId) ??
-							this.lastQueuedSequenceNumber),
-			};
-		}
-		this.pendingConnectionJoinBaselines = undefined;
-		this.serviceCheckpointSequenceNumber = serviceCheckpointSequenceNumber;
-	}
-
-	/**
-	 * Reads only the embedded client ID from a ClientJoin system message.
-	 * Returns undefined for other messages or a join without a string client ID.
-	 */
-	private getClientJoinId(message: ISequencedDocumentMessage): string | undefined {
-		if (message.type !== MessageType.ClientJoin) {
-			return undefined;
-		}
-		const systemJoinMessage = message as ISequencedDocumentSystemMessage;
-		const join = JSON.parse(systemJoinMessage.data) as { clientId: unknown };
-		return typeof join.clientId === "string" ? join.clientId : undefined;
-	}
-
-	/**
-	 * Closes when the current connection's self-join is incompatible with its captured baseline.
+	 * Logs discarded self-joins and checks them against state known before connecting.
 	 *
-	 * @param message - An incoming or buffered sequenced message to inspect before duplicate
-	 * filtering. Only ClientJoin messages whose embedded client ID matches the current
-	 * connection's client ID are subject to this check.
-	 * @returns true if a matching self-join is at or below the immutable pre-connection baseline
-	 * and this method closes the DeltaManager; the caller must stop processing messages.
-	 * Returns false if no violation is detected, including when the baseline is not yet
-	 * initialized. A false result does not imply that the message is otherwise valid.
+	 * A discarded join may be valid storage/socket overlap. Log it even without a baseline
+	 * so a later NoJoinOp can be distinguished from a join that never arrived.
+	 *
+	 * @param message - An op being discarded because its sequence number is already queued.
+	 * Only ClientJoin messages naming the active connection are logged and checked.
+	 * @returns true if invalid join data or a self-join at or below the pre-connection baseline
+	 * closes the DeltaManager; the caller must stop processing.
+	 * Returns false otherwise, including when initialization occurred after connection start.
 	 */
 	private validateSelfJoinSequenceNumber(message: ISequencedDocumentMessage): boolean {
-		const baseline = this.connectionSequenceBaseline;
-		if (
-			baseline?.sequenceNumber === undefined ||
-			message.type !== MessageType.ClientJoin ||
-			message.sequenceNumber > baseline.sequenceNumber
-		) {
+		const clientId = this.connectionManager.clientId;
+		if (clientId === undefined || message.type !== MessageType.ClientJoin) {
+			return false;
+		}
+		let joiningClientId: unknown;
+		try {
+			const systemJoinMessage = message as ISequencedDocumentSystemMessage;
+			const join = JSON.parse(systemJoinMessage.data) as { clientId: unknown };
+			joiningClientId = join.clientId;
+		} catch (error) {
+			// Buffered joins are also inspected during attachment, outside incomingOpHandler.
+			this.logger.sendErrorEvent({ eventName: "EnqueueMessages_Exception" }, error);
+			this.close(normalizeError(error));
+			return true;
+		}
+		if (joiningClientId !== clientId) {
 			return false;
 		}
 
-		if (this.getClientJoinId(message) !== baseline.clientId) {
+		const telemetryProps = {
+			clientId,
+			selfJoinSequenceNumber: message.sequenceNumber,
+			connectionSequenceBaseline: this.connectionSequenceBaseline,
+			snapshotSequenceNumber: this.#initSequenceNumber,
+			lastProcessedSequenceNumber: this.lastProcessedSequenceNumber,
+			lastQueuedSequenceNumber: this.lastQueuedSequenceNumber,
+			lastKnownSequenceNumber: this.#lastObservedSeqNumber,
+		};
+		this.logger.sendTelemetryEvent({ eventName: "SkippedSelfJoin", ...telemetryProps });
+
+		if (
+			this.connectionSequenceBaseline === undefined ||
+			message.sequenceNumber > this.connectionSequenceBaseline
+		) {
 			return false;
 		}
 
@@ -1238,14 +1156,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				"The current connection's self-join predates the client's pre-connection state",
 				DriverErrorTypes.fileOverwrittenInStorage,
 				{
-					clientId: baseline.clientId,
-					selfJoinSequenceNumber: message.sequenceNumber,
-					connectionSequenceBaseline: baseline.sequenceNumber,
-					snapshotSequenceNumber: this.#initSequenceNumber,
-					loadedSequenceNumber: this.loadedSequenceNumber,
-					lastProcessedSequenceNumber: this.lastProcessedSequenceNumber,
-					lastQueuedSequenceNumber: this.lastQueuedSequenceNumber,
-					serviceCheckpointSequenceNumber: this.serviceCheckpointSequenceNumber,
+					...telemetryProps,
 					driverVersion: undefined,
 				},
 			),
