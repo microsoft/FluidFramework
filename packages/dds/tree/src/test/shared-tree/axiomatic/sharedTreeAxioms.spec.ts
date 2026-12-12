@@ -15,7 +15,7 @@ import { rebaseOperations } from "./rebaseGeneration.js";
 
 describeStress("SharedTree axiom tests", ({ stressMode }) => {
 	// This suite exercises the logic that maintains additional information needed for backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
-	// Specifically, it tests edits that change the associated cell and field of a (possibly detached) root.
+	// Specifically, it tests edits that change the associated field of a (possibly detached) node where the associated source and destination fields may themselves be under a detached root.
 	testSharedTreeAxioms({
 		title: "move and remove over move and remove",
 		createCheckout: createNodCheckout,
@@ -28,12 +28,22 @@ describeStress("SharedTree axiom tests", ({ stressMode }) => {
 		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 		config: {},
 	});
+
+	// This suite exercises the logic that maintains additional information needed for backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
+	// Specifically, it tests nested edits under a node that may be concurrently detached (either directly or indirectly) via an operation that changes its associated field.
 	testSharedTreeAxioms({
-		title: "edit Nod.number fields",
 		createCheckout: createNodCheckout,
-		generateOperations: numberEditGenerator,
+		prelude: {
+			length: 3,
+			generateOperations: atMost(2, moveAndRemoveEditGenerator),
+		},
+		title: "nested changes over move and remove",
+		generateOperations: rebaseOperations(numberEditGenerator, 3),
+		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
+		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 		config: {},
 	});
+
 	testSharedTreeAxioms({
 		title: "edit Nod.evolving schema",
 		createCheckout: createNodCheckout,
