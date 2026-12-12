@@ -38,6 +38,7 @@ import {
 	ITestContainerConfig,
 	ITestFluidObject,
 	ITestObjectProvider,
+	LoaderContainerTracker,
 	LocalCodeLoader,
 	SupportedExportInterfaces,
 	TestFluidObjectFactory,
@@ -888,11 +889,17 @@ describeCompat("Detached Container", "NoCompat", (getTestObjectProvider, apis) =
 	let provider: ITestObjectProvider;
 	let request: IRequest;
 	let loader: Loader;
+	// Some containers are not created through the test object provider, so dispose them here.
+	const loaderContainerTracker = new LoaderContainerTracker();
 
 	beforeEach("setup", () => {
 		provider = getTestObjectProvider();
 		request = provider.driver.createCreateNewRequest(provider.documentId);
 		loader = provider.makeTestLoader(testContainerConfig) as Loader;
+	});
+
+	afterEach(() => {
+		loaderContainerTracker.reset();
 	});
 
 	it("Retry attaching detached container", async () => {
@@ -924,6 +931,7 @@ describeCompat("Detached Container", "NoCompat", (getTestObjectProvider, apis) =
 			codeLoader,
 			logger: createChildLogger(),
 		});
+		loaderContainerTracker.add(mockLoader);
 
 		const container = await mockLoader.createDetachedContainer(provider.defaultCodeDetails);
 		await container.attach(request);

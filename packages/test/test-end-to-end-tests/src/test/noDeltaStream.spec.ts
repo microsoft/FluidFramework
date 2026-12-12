@@ -29,6 +29,7 @@ import {
 	ITestContainerConfig,
 	ITestFluidObject,
 	ITestObjectProvider,
+	LoaderContainerTracker,
 	createLoader,
 	createLoaderProps,
 	timeoutPromise,
@@ -87,11 +88,17 @@ describeCompat(
 	(getTestObjectProvider) => {
 		const scenarioToContainerUrl = new Map<string, string>();
 		const scenarioToSeqNum = new Map<string, number>();
+		// These containers are not created through the test object provider, so dispose them here.
+		const loaderContainerTracker = new LoaderContainerTracker();
 
 		before(() => {
 			// clear first, so each version combination gets a new container
 			scenarioToContainerUrl.clear();
 			scenarioToSeqNum.clear();
+		});
+
+		afterEach(() => {
+			loaderContainerTracker.reset();
 		});
 		async function setupContainer(
 			provider: ITestObjectProvider,
@@ -116,6 +123,7 @@ describeCompat(
 						provider.documentServiceFactory,
 						provider.urlResolver,
 					);
+					loaderContainerTracker.add(initLoader);
 
 					const initContainer = await initLoader.createDetachedContainer(
 						provider.defaultCodeDetails,
@@ -165,6 +173,7 @@ describeCompat(
 						provider.documentServiceFactory,
 						provider.urlResolver,
 					);
+					loaderContainerTracker.add(summaryLoader);
 					const summaryContainer = await summaryLoader.resolve({
 						url: containerUrl,
 					});
@@ -231,6 +240,7 @@ describeCompat(
 						...validationLoaderProps,
 						request: { url: containerUrl },
 					});
+					loaderContainerTracker.addContainer(validationContainer);
 					const validationDataObject =
 						(await validationContainer.getEntryPoint()) as ITestFluidObject;
 
@@ -273,6 +283,7 @@ describeCompat(
 							},
 							sequenceNumber,
 						);
+						loaderContainerTracker.addContainer(storageOnlyContainer);
 
 						const deltaManager = storageOnlyContainer.deltaManager;
 						const loadedSeqNum = deltaManager.lastSequenceNumber;
@@ -301,6 +312,7 @@ describeCompat(
 								},
 							},
 						});
+						loaderContainerTracker.addContainer(storageOnlyContainer);
 
 						const deltaManager = storageOnlyContainer.deltaManager;
 

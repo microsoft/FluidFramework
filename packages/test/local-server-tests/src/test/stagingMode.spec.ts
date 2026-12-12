@@ -60,6 +60,9 @@ import {
 
 import { createLoader } from "./utils.js";
 
+const containers = new Set<IContainer>();
+const servers = new Set<ILocalDeltaConnectionServer>();
+
 /**
  * A DataObject implementation that is used to test Staging Mode.
  * Supports entering staging mode, adding new DDSes, and concisely enumerating the data store's data.
@@ -297,6 +300,7 @@ const createClients = async (
 		container: IContainer;
 	};
 }> => {
+	servers.add(deltaConnectionServer);
 	const {
 		loaderProps: baseLoaderProps,
 		codeDetails,
@@ -322,6 +326,7 @@ const createClients = async (
 		...loaderProps,
 		codeDetails,
 	});
+	containers.add(createContainer);
 
 	const original = {
 		container: createContainer,
@@ -344,6 +349,7 @@ const createClients = async (
 		...loadLoader.loaderProps,
 		request: { url },
 	});
+	containers.add(loadedContainer);
 	const loaded = {
 		dataObject: await getDataObject(loadedContainer),
 		container: loadedContainer,
@@ -482,6 +488,17 @@ function isJoinOpForClient(op: ISequencedDocumentMessage, clientId: string): boo
 }
 
 describe("Staging Mode", () => {
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		for (const server of servers) {
+			await server.close();
+		}
+		servers.clear();
+	});
+
 	it("entering staging mode does not change the data model", async () => {
 		const deltaConnectionServer = LocalDeltaConnectionServer.create();
 		const clients = await createClients(deltaConnectionServer);
