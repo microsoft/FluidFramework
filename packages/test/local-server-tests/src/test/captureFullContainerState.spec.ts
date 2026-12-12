@@ -57,7 +57,7 @@ import {
 
 import { createLoader } from "./utils.js";
 
-const containers = new Set<IContainer>();
+const trackedContainers = new Set<IContainer>();
 const servers = new Set<ILocalDeltaConnectionServer>();
 
 const toComparableArray = (map: ISharedMap): [string, unknown][] =>
@@ -246,7 +246,7 @@ const initialize = async (): Promise<{
 		createLoader({ deltaConnectionServer });
 
 	const container = await createDetachedContainer({ codeDetails, ...loaderProps });
-	containers.add(container);
+	trackedContainers.add(container);
 	const entryPoint: FluidObject<TestFluidObject> = (await container.getEntryPoint()) ?? {};
 	assert(
 		entryPoint.ITestFluidObject !== undefined,
@@ -264,10 +264,10 @@ const initialize = async (): Promise<{
 
 describe("captureFullContainerState", () => {
 	afterEach(async () => {
-		for (const container of containers) {
+		for (const container of trackedContainers) {
 			container.dispose();
 		}
-		containers.clear();
+		trackedContainers.clear();
 		for (const server of servers) {
 			await server.close();
 		}
@@ -501,7 +501,7 @@ describe("captureFullContainerState", () => {
 					request: { url },
 					pendingLocalState,
 				});
-				containers.add(frozenContainer);
+				trackedContainers.add(frozenContainer);
 				const frozenEntryPoint: FluidObject<ITestFluidObject> =
 					await frozenContainer.getEntryPoint();
 				assert(frozenEntryPoint.ITestFluidObject !== undefined, "Expected a test root");
@@ -589,7 +589,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -650,7 +650,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -703,7 +703,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -746,7 +746,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -812,7 +812,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -886,7 +886,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(
@@ -975,7 +975,7 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			pendingLocalState,
 		});
-		containers.add(frozenContainer);
+		trackedContainers.add(frozenContainer);
 		const frozenEntryPoint: FluidObject<TestFluidObject> =
 			await frozenContainer.getEntryPoint();
 		assert(

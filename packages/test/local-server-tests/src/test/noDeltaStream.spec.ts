@@ -77,10 +77,10 @@ describe("Frozen Delta Stream", () => {
 				url: documentLoadUrl,
 			},
 		});
-		if (!storageOnly) {
-			loaderContainerTracker.addContainer(container);
-		} else {
+		if (storageOnly) {
 			storageOnlyContainers.add(container);
+		} else {
+			loaderContainerTracker.addContainer(container);
 		}
 		await loaderContainerTracker.ensureSynchronized();
 		return container;
