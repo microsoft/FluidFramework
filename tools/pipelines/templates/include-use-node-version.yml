@@ -7,7 +7,7 @@ parameters:
 # The node version required. The version must already be installed in the image.
 - name: version
   type: string
-  default: '22.23.4'
+  default: '22.24.0'
 
 steps:
 # Temporary image-validation diagnostics. Remove before opening the PR.
@@ -29,11 +29,39 @@ steps:
         'Large-tests-eastus2 '*) ;;
         *) echo "##vso[task.logissue type=error]Image validation must run on Large-tests-eastus2."; exit 1 ;;
       esac
+      id
+      cat /etc/os-release
+      lsblk -o NAME,TYPE,SIZE,MODEL,TRAN
+      echo "##[endgroup]"
+
+      echo "##[group]Saved image inventories and job-user tools"
+      test -s /opt/ff-agent-image/tools.txt
+      test -s /opt/ff-agent-image/packages.tsv
+      cat /opt/ff-agent-image/tools.txt
+      echo "##vso[task.uploadfile]/opt/ff-agent-image/tools.txt"
+      echo "##vso[task.uploadfile]/opt/ff-agent-image/packages.tsv"
+      git lfs version
+      corepack --version
+      pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+      az version
+      az extension show --name azure-devops --query version --output tsv
+      jq --version
+      patch --version
+      openssl version
+      gcc --version
+      g++ --version
+      make --version
+      systemctl is-enabled --quiet docker
+      docker info
+      docker buildx version
+      docker compose version
+      docker-compose version
       echo "##[endgroup]"
 
       echo "##[group]Preinstalled Node.js"
       command -v node
       node --version
+      test "$(node --version)" = 'v${{ parameters.version }}'
       n ls
       cached_node=$(sudo n which '${{ parameters.version }}')
       test -x "$cached_node"
@@ -69,6 +97,37 @@ steps:
         echo "##vso[task.logissue type=error]The cached Node.js container has the wrong runtime version."
         exit 1
       fi
+      echo "##[endgroup]"
+
+      echo "##[group]Buildx and Compose smoke tests"
+      smoke_image="image-validation:${BUILD_BUILDID}-${AGENT_ID}"
+      docker buildx build --network=none --pull=false --load --tag "$smoke_image" - <<'EOF'
+      FROM node:${{ parameters.version }}-bookworm-slim
+      RUN node --version
+      EOF
+      test "$(docker run --rm --pull=never --network=none --entrypoint node "$smoke_image" --version)" = 'v${{ parameters.version }}'
+      docker image rm "$smoke_image"
+
+      compose_file=$(mktemp "${AGENT_TEMPDIRECTORY}/image-compose.XXXXXX")
+      compose_project="image-validation-${BUILD_BUILDID}-${AGENT_ID}"
+      cleanup_compose() {
+        docker compose -p "$compose_project" -f "$compose_file" down --remove-orphans
+        rm -f "$compose_file"
+      }
+      trap cleanup_compose EXIT
+      cat > "$compose_file" <<'EOF'
+      services:
+        node:
+          image: node:${{ parameters.version }}-bookworm-slim
+          pull_policy: never
+          network_mode: none
+          command: [node, --version]
+      EOF
+      docker-compose -p "$compose_project" -f "$compose_file" config --quiet
+      compose_version=$(docker compose -p "$compose_project" -f "$compose_file" run --rm --no-deps -T node)
+      test "$compose_version" = 'v${{ parameters.version }}'
+      cleanup_compose
+      trap - EXIT
       echo "##[endgroup]"
 
 - task: Bash@3
