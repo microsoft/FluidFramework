@@ -547,6 +547,14 @@ extends:
               outputs:
                 - ${{ if ne(parameters.labServerVersion, '') }}:
                     - output: pipelineArtifact
+                      displayName: Publish unusable lab dependency diagnostics
+                      condition: and(succeededOrFailed(), eq(variables['CI_LAB_DIAGNOSTICS_CAPTURED'], 'true'))
+                      targetPath: $(Build.ArtifactStagingDirectory)/lab-dependency-diagnostics-unusable
+                      artifactName: lab-dependency-diagnostics-unusable
+                      sbomEnabled: false
+                      publishLocation: pipeline
+
+                    - output: pipelineArtifact
                       displayName: Publish lab dependency inputs
                       targetPath: $(Build.ArtifactStagingDirectory)/lab-dependencies
                       artifactName: lab-dependencies
