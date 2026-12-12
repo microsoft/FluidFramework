@@ -4,7 +4,7 @@
  */
 
 import { strict as assert } from "node:assert";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,27 @@ describe("generate:assertTags", () => {
 				path.join(testDir, "flub.config.cjs"),
 				"module.exports = { version: 1 };\n",
 			);
+			await writeFile(
+				path.join(testDir, "fluidBuild.config.cjs"),
+				`module.exports = ${JSON.stringify({
+					version: 1,
+					repoPackages: {},
+					tasks: {
+						"compile:esm:packages": {
+							dependsOn: ["build:package:esm"],
+							script: false,
+						},
+						"build:package:esm": { dependsOn: ["build:esm"], script: false },
+						"build:esm": ["^build:esm"],
+					},
+				})};\n`,
+			);
+			await mkdir(path.join(testDir, "node_modules"));
+			await symlink(
+				path.dirname(fileURLToPath(import.meta.resolve("typescript/package.json"))),
+				path.join(testDir, "node_modules/typescript"),
+				"junction",
+			);
 			mappingPath = path.join(
 				testDir,
 				"packages/runtime/test-runtime-utils/src/assertionShortCodesMap.ts",
@@ -76,6 +97,7 @@ describe("generate:assertTags", () => {
 		async function runCommand(
 			directories: string[],
 			flags: string[] = [],
+			disableConfig = true,
 		): Promise<execa.ExecaReturnValue> {
 			// Isolate both repo discovery and cwd-relative mapping writes from the real checkout.
 			return execa(
@@ -83,7 +105,7 @@ describe("generate:assertTags", () => {
 				[
 					path.resolve(__dirname, "../../../../bin/run.js"),
 					"generate:assertTags",
-					"--disableConfig",
+					...(disableConfig ? ["--disableConfig"] : []),
 					"--dir",
 					...directories,
 					...flags,
@@ -99,7 +121,100 @@ describe("generate:assertTags", () => {
 			return runCommand(directories, ["--validate", ...flags]);
 		}
 
+		async function createProductionPackage(source: string): Promise<string> {
+			const directory = await createPackage("production", source);
+			await writeFile(
+				path.join(directory, "package.json"),
+				JSON.stringify({
+					name: "production",
+					version: "1.0.0",
+					private: true,
+					type: "module",
+					scripts: {
+						"build:esm": "npm run compile-production",
+						"compile-production": 'concurrently "npm:compile:*"',
+						"compile:main": "tsc --project ./tsconfig.production.json && echo done",
+						"compile:overlap": "fluid-tsc module --project ./tsconfig.overlap.json",
+						"build:test:esm": "tsc --project ./tsconfig.tests.json",
+					},
+					fluidBuild: {
+						tasks: {
+							"build:esm": {
+								dependsOn: ["...", "compile-production", "external#build:esm"],
+								after: ["build:test:esm"],
+							},
+							"compile-production": ["build:esm"],
+						},
+					},
+				}),
+			);
+			await writeFile(
+				path.join(directory, "tsconfig.json"),
+				JSON.stringify({
+					files: [],
+					references: [
+						{ path: "./tsconfig.production.json" },
+						{ path: "./tsconfig.tests.json" },
+					],
+				}),
+			);
+			await writeFile(
+				path.join(directory, "tsconfig.production.json"),
+				JSON.stringify({
+					files: ["index.ts", "declaration.d.ts"],
+				}),
+			);
+			await writeFile(
+				path.join(directory, "tsconfig.tests.json"),
+				JSON.stringify({
+					files: ["test.ts"],
+					references: [{ path: "./tsconfig.production.json" }],
+				}),
+			);
+			await writeFile(
+				path.join(directory, "tsconfig.overlap.json"),
+				JSON.stringify({ files: ["index.ts", "other.ts"] }),
+			);
+			await writeFile(path.join(directory, "declaration.d.ts"), "assert(true, 123);");
+			await writeFile(path.join(directory, "test.ts"), "assert(true, 123);");
+			await writeFile(
+				path.join(directory, "other.ts"),
+				"assert(true, 0x010 /* second project */);",
+			);
+			return directory;
+		}
+
 		describe("tagging", () => {
+			it("tags production task projects once without traversing test references", async () => {
+				const directory = await createProductionPackage(
+					'import "./nested.js"; assert(true, 0x005 /* existing */);',
+				);
+				const nestedPath = path.join(directory, "nested.ts");
+				await writeFile(nestedPath, 'assert(true, "referenced message");');
+				const result = await runCommand([directory]);
+				assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+				assert.equal(
+					await readFile(nestedPath, "utf8"),
+					"assert(true, 0x011 /* referenced message */);",
+				);
+				assert.equal(
+					await readFile(mappingPath, "utf8"),
+					generateShortCodeMappingFileContents(
+						new Map([
+							["0x005", "existing"],
+							["0x010", "second project"],
+							["0x011", "referenced message"],
+						]),
+					),
+				);
+				assert.equal(
+					await readFile(path.join(directory, "test.ts"), "utf8"),
+					"assert(true, 123);",
+				);
+				const repeated = await runCommand([directory], ["--requireTagged"]);
+				assert.equal(repeated.exitCode, 0, repeated.stdout + repeated.stderr);
+			});
+
 			it("tags messages across packages, writes the mapping, and is idempotent", async () => {
 				const first = await createPackage(
 					"first",
@@ -186,6 +301,154 @@ describe("generate:assertTags", () => {
 		});
 
 		describe("validation", () => {
+			it("filters package directories without requiring a root tsconfig path", async () => {
+				const directory = await createProductionPackage("assert(true, 0x005);");
+				await rm(path.join(directory, "tsconfig.json"));
+				const excluded = await createPackage("excluded", "assert(true, 123);");
+				await writeFile(
+					path.join(excluded, "package.json"),
+					JSON.stringify({
+						name: "excluded",
+						version: "1.0.0",
+						private: true,
+						scripts: { "build:esm": "tsc --project ./missing.json" },
+					}),
+				);
+				await writeFile(
+					path.join(testDir, "flub.config.cjs"),
+					"module.exports = { version: 1, assertTagging: { enabledPaths: [/^production$/] } };\n",
+				);
+				const result = await runCommand([directory, excluded], ["--validate"], false);
+				assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+				assert(result.stdout.includes("2 source files"), result.stdout);
+			});
+
+			it("discovers tsconfigs from the configured task", async () => {
+				const directory = await createProductionPackage("export {};");
+				await writeFile(
+					path.join(testDir, "flub.config.cjs"),
+					'module.exports = { version: 1, assertTagging: { tsconfigDiscoveryTask: "build:test:esm" } };\n',
+				);
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+				assert(result.stdout.includes("test.ts:1"), result.stdout + result.stderr);
+			});
+
+			it("skips task configuration when task discovery is disabled", async () => {
+				const directory = await createProductionPackage("assert(true, 123);");
+				await writeFile(
+					path.join(testDir, "flub.config.cjs"),
+					"module.exports = { version: 1, assertTagging: { tsconfigDiscoveryTask: false } };\n",
+				);
+				await writeFile(
+					path.join(directory, "tsconfig.json"),
+					JSON.stringify({ files: ["other.ts"] }),
+				);
+				await writeFile(
+					path.join(directory, "package.json"),
+					JSON.stringify({
+						name: "production",
+						version: "1.0.0",
+						private: true,
+						fluidBuild: { tasks: { "missing-script": [] } },
+					}),
+				);
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+				assert(result.stdout.includes("1 source files"), result.stdout);
+			});
+
+			it("falls back to the root config when the configured task is absent", async () => {
+				const directory = await createPackage("fallback", "assert(true, 123);");
+				await writeFile(
+					path.join(testDir, "flub.config.cjs"),
+					'module.exports = { version: 1, assertTagging: { tsconfigDiscoveryTask: "custom-production" } };\n',
+				);
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+				assert(result.stdout.includes("index.ts:1"), result.stdout + result.stderr);
+			});
+
+			it("validates production task sources without modifying files", async () => {
+				const source = "assert(true, 123);";
+				const directory = await createProductionPackage(source);
+				const mapping = await readFile(mappingPath, "utf8");
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+				assert(result.stdout.includes("index.ts:1"), result.stdout + result.stderr);
+				assert.equal(await readFile(path.join(directory, "index.ts"), "utf8"), source);
+				assert.equal(await readFile(mappingPath, "utf8"), mapping);
+			});
+
+			it("discovers production projects without a root tsconfig", async () => {
+				const directory = await createProductionPackage("assert(true, 0x005);");
+				await rm(path.join(directory, "tsconfig.json"));
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+				assert(result.stdout.includes("2 source files"), result.stdout);
+			});
+
+			it("falls back to the root config when task overrides remove compiler tasks", async () => {
+				const directory = await createProductionPackage("assert(true, 123);");
+				await writeFile(
+					path.join(directory, "package.json"),
+					JSON.stringify({
+						name: "production",
+						version: "1.0.0",
+						private: true,
+						scripts: { "build:esm": "tsc --project ./tsconfig.production.json" },
+						fluidBuild: {
+							tasks: { "compile:esm:packages": { dependsOn: [], script: false } },
+						},
+					}),
+				);
+				await writeFile(
+					path.join(directory, "tsconfig.json"),
+					JSON.stringify({ files: ["other.ts"] }),
+				);
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+				assert(result.stdout.includes("1 source files"), result.stdout);
+			});
+
+			for (const command of ["tsc --unknown-option", "tsc --project ./missing.json"]) {
+				it(`rejects invalid production compiler commands instead of falling back: ${command}`, async () => {
+					const directory = await createPackage("invalid-compiler", "export {};");
+					await writeFile(
+						path.join(directory, "package.json"),
+						JSON.stringify({
+							name: "invalid-compiler",
+							version: "1.0.0",
+							private: true,
+							scripts: { "build:esm": command },
+						}),
+					);
+					const mapping = await readFile(mappingPath, "utf8");
+					const result = await validate([directory]);
+					assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+					assert(
+						(result.stdout + result.stderr).replace(/\s+/g, " ").includes(command),
+						result.stdout + result.stderr,
+					);
+					assert.equal(await readFile(mappingPath, "utf8"), mapping);
+				});
+			}
+
+			it("does not follow project references outside the selected package", async () => {
+				const external = await createPackage("external", "assert(true, 123);");
+				const directory = await createPackage("local", "assert(true, 0x001);");
+				await writeFile(
+					path.join(directory, "tsconfig.json"),
+					JSON.stringify({
+						files: ["index.ts"],
+						references: [{ path: external }],
+					}),
+				);
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+				assert(result.stdout.includes("1 source files"), result.stdout);
+			});
+
 			for (const [type, source, target] of [
 				["commonjs", 'void import("#dep");', "import.ts"],
 				["module", 'import dependency = require("#dep");', "require.ts"],
