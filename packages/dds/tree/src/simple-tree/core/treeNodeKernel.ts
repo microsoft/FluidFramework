@@ -37,47 +37,8 @@ import type { TreeNode } from "./treeNode.js";
 import type { TreeNodeSchema } from "./treeNodeSchema.js";
 import type { InternalTreeNode, Unhydrated } from "./types.js";
 import { UnhydratedFlexTreeNode } from "./unhydratedFlexTree.js";
-import { normalizeUnknownTypeLocation } from "../unknownTypePolicy.js";
 
 const treeNodeToKernel = new WeakMap<TreeNode, TreeNodeKernel>();
-
-/**
- * Identifies objects that represent unknown nodes and associates them with their inner nodes.
- */
-const unknownNodeToInnerNode = new WeakMap<object, HydratedFlexTreeNode>();
-
-/**
- * Caches one stable unknown-node object for each hydrated node.
- */
-const unknownNodeSlot = anchorSlot<object>();
-
-/**
- * Returns whether a value represents an unknown node whose type is absent from the view schema.
- * @internal
- */
-export function isUnknownNode(value: unknown): boolean {
-	return typeof value === "object" && value !== null && unknownNodeToInnerNode.has(value);
-}
-
-/**
- * Gets the stable representation of a hydrated node whose type is absent from the view schema.
- *
- * @remarks
- * The representation is a frozen empty object so applications can retain and compare the content
- * without inspecting its node kind, fields, descendants, or leaf value.
- * It is cached on the anchor to preserve object identity across reads.
- */
-function getOrCreateUnknownNode(innerNode: HydratedFlexTreeNode): object {
-	const cached = innerNode.anchorNode.slots.get(unknownNodeSlot);
-	if (cached !== undefined) {
-		return cached;
-	}
-
-	const unknownNode = Object.freeze({});
-	unknownNodeToInnerNode.set(unknownNode, innerNode);
-	innerNode.anchorNode.slots.set(unknownNodeSlot, unknownNode);
-	return unknownNode;
-}
 
 export function getKernel(node: TreeNode): TreeNodeKernel {
 	const kernel = treeNodeToKernel.get(node);
@@ -695,67 +656,8 @@ export function tryDisposeTreeNode(anchorNode: AnchorNode): void {
  * Gets the {@link TreeNodeSchema} for the {@link InnerNode}.
  */
 export function getSimpleNodeSchemaFromInnerNode(innerNode: InnerNode): TreeNodeSchema {
-	return (
-		tryGetSimpleNodeSchemaFromInnerNode(innerNode) ??
-		fail(0xb3f /* missing schema from context */)
-	);
-}
-
-/**
- * Gets the {@link TreeNodeSchema} for an {@link InnerNode}, if it is defined by the view.
- */
-export function tryGetSimpleNodeSchemaFromInnerNode(
-	innerNode: InnerNode,
-): TreeNodeSchema | undefined {
 	const context: Context = getSimpleContextFromInnerNode(innerNode);
-	return context.schema.get(innerNode.type);
-}
-
-/**
- * Returns whether a hydrated node is absent from the view schema and tolerated as an unknown node
- * by the unknown-type policy at its current location.
- *
- * @remarks
- * Unhydrated nodes are never unknown because they are constructed from the view schema.
- */
-function isUnknownInnerNode(innerNode: InnerNode): boolean {
-	const context = getSimpleContextFromInnerNode(innerNode);
-	if (context.schema.has(innerNode.type) || innerNode instanceof UnhydratedFlexTreeNode) {
-		return false;
-	}
-
-	const parent = innerNode.parentField.parent.parent;
-	const parentSchema = parent === undefined ? undefined : context.schema.get(parent.type);
-	const location = normalizeUnknownTypeLocation(
-		parentSchema,
-		parent === undefined ? undefined : innerNode.parentField.parent.key,
-	);
-	return context.unknownTypePolicy?.allowsUnknownTypes(location) === true;
-}
-
-/**
- * Returns whether a subtree contains unknown nodes under the view's unknown-type policy.
- * @internal
- */
-export function containsUnknownNodes(innerNode: InnerNode): boolean {
-	if (isUnknownInnerNode(innerNode)) {
-		return true;
-	}
-	if (tryGetSimpleNodeSchemaFromInnerNode(innerNode) === undefined) {
-		return false;
-	}
-
-	for (const field of innerNode) {
-		for (let index = 0; index < field.length; index++) {
-			const child = field.boxedAt(index);
-			assert(child !== undefined, "Expected child within field bounds");
-			if (containsUnknownNodes(child)) {
-				return true;
-			}
-		}
-	}
-
-	return false;
+	return context.schema.get(innerNode.type) ?? fail(0xb3f /* missing schema from context */);
 }
 
 /**
@@ -823,15 +725,7 @@ export function treeNodeFromAnchor(anchorNode: AnchorNode): TreeNode | TreeValue
  * This does not do caching or validation: caller must ensure duplicate nodes for a given inner node are not created, and that the inner node is valid.
  */
 export function createTreeNodeFromInner(innerNode: InnerNode): TreeNode | TreeValue {
-	splitInnerNodeType(innerNode);
-	const context = getSimpleContextFromInnerNode(innerNode);
-	const classSchema = context.schema.get(innerNode.type);
-	if (classSchema === undefined) {
-		if (isUnknownInnerNode(innerNode)) {
-			return getOrCreateUnknownNode(innerNode as HydratedFlexTreeNode) as TreeNode;
-		}
-		fail(0xb3f /* missing schema from context */);
-	}
+	const classSchema = getSimpleNodeSchemaFromInnerNode(innerNode);
 	const internal = innerNode as unknown as InternalTreeNode;
 	return typeof classSchema === "function"
 		? new classSchema(internal)

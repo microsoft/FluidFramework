@@ -13,7 +13,6 @@ import {
 	CompatibilityLevel,
 	getKernel,
 	getTreeNodeSchemaPrivateData,
-	isUnknownNode,
 	isTreeNode,
 	type TreeNode,
 	type TreeNodeSchema,
@@ -122,13 +121,6 @@ export function unhydratedFlexTreeFromInsertableNode(
 	data: InsertableContent,
 	allowedTypes: ReadonlySet<TreeNodeSchema>,
 ): UnhydratedFlexTreeNode {
-	// TODO: Support inserting unknown nodes in a subsequent change before making the unknown-type API available.
-	if (isUnknownNode(data)) {
-		throw new UsageError(
-			"Unknown nodes cannot be inserted, assigned, cloned, or reinserted. They may only be retained in their current location, deleted, or reordered within their current array.",
-		);
-	}
-
 	if (isTreeNode(data)) {
 		const kernel = getKernel(data);
 		const inner = kernel.getInnerNodeIfUnhydrated();

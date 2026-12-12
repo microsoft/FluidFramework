@@ -19,6 +19,10 @@ import {
 	SchemaUpgrade,
 	decodeSchemaCompatibilitySnapshot,
 	encodeSchemaCompatibilitySnapshot,
+	normalizeAllowedTypes,
+	normalizeFieldSchema,
+	isArrayNodeSchema,
+	type TreeNodeSchema,
 } from "../../../simple-tree/index.js";
 import { testTreeSchema } from "../../cursorTestSuite.js";
 import { AllowsUnknownOptionalFields, testSimpleTrees } from "../../testTrees.js";
@@ -101,6 +105,70 @@ describe("schemaFromSimple", () => {
 		}
 		it("test schema union", () => {
 			roundtrip(testTreeSchema);
+		});
+	});
+
+	describe("known types", () => {
+		const factory = new SchemaFactory("schemaFromSimple.known");
+		class Known extends factory.object("Known", { value: factory.number }) {}
+
+		it("reuses exact schemas at the root and retains view-only definitions", () => {
+			class ViewOnly extends factory.object("ViewOnly", {}) {}
+			const known = new Map<string, TreeNodeSchema>([
+				[Known.identifier, Known],
+				[factory.number.identifier, factory.number],
+				[ViewOnly.identifier, ViewOnly],
+			]);
+			const generated = generateSchemaFromSimpleSchema(getSimpleSchema(Known), known);
+			assert.equal(generated.definitions.get(Known.identifier), Known);
+			assert.equal(generated.definitions.get(ViewOnly.identifier), ViewOnly);
+			assert.deepEqual(generated.root.allowedTypeSet, new Set([Known]));
+			assert.equal(generated.definitions.get(factory.number.identifier), factory.number);
+		});
+
+		it("resolves generated recursive references and known children through one map", () => {
+			class Recursive extends factory.arrayRecursive("Recursive", [() => Recursive, Known]) {}
+			const generated = generateSchemaFromSimpleSchema(
+				getSimpleSchema(Recursive),
+				new Map<string, TreeNodeSchema>([
+					[Known.identifier, Known],
+					[factory.number.identifier, factory.number],
+				]),
+			);
+			const recursive = generated.definitions.get(Recursive.identifier);
+			assert(recursive !== undefined && isArrayNodeSchema(recursive));
+			assert.deepEqual(generated.root.allowedTypeSet, new Set([recursive]));
+			assert.deepEqual(
+				normalizeAllowedTypes(recursive.info).evaluateSet(),
+				new Set([recursive, Known]),
+			);
+		});
+
+		it("does not widen the fields of a supplied schema", () => {
+			const oldFactory = new SchemaFactory("schemaFromSimple.known");
+			class OlderKnown extends oldFactory.object("Known", {
+				value: oldFactory.number,
+			}) {}
+			class NewKnown extends factory.object("Known", {
+				value: [factory.number, factory.string],
+			}) {}
+			const generated = generateSchemaFromSimpleSchema(
+				getSimpleSchema(NewKnown),
+				new Map([[OlderKnown.identifier, OlderKnown]]),
+			);
+			assert.equal(generated.definitions.get(Known.identifier), OlderKnown);
+			assert.deepEqual(
+				normalizeFieldSchema(OlderKnown.info.value).allowedTypeSet,
+				new Set([oldFactory.number]),
+			);
+		});
+
+		it("rejects known types keyed by a different identifier", () => {
+			assert.throws(
+				() =>
+					generateSchemaFromSimpleSchema(getSimpleSchema(Known), new Map([["wrong", Known]])),
+				/does not match its identifier/,
+			);
 		});
 	});
 

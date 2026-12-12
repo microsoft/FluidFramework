@@ -83,7 +83,8 @@ import {
 	type SchemaType,
 	type SimpleObjectFieldSchema,
 	type TreeNodeSchema,
-	getUnknownTypePolicy,
+	schemaAllowsUnknownTypes,
+	generateSchemaFromSimpleSchema,
 } from "../simple-tree/index.js";
 import {
 	type Breakable,
@@ -578,8 +579,12 @@ export class SchematizingSimpleTreeView<
 				SimpleContextSlot,
 				new HydratedContext(
 					this.#flexTreeContext,
-					this.#viewSchema.definitions,
-					getUnknownTypePolicy(this.#viewSchema),
+					schemaAllowsUnknownTypes(this.#viewSchema)
+						? generateSchemaFromSimpleSchema(
+								exportSimpleSchema(this.checkout.storedSchema),
+								this.#viewSchema.definitions,
+							).definitions
+						: this.#viewSchema.definitions,
 				),
 			);
 

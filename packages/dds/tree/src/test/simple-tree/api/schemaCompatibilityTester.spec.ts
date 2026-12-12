@@ -34,7 +34,7 @@ import {
 	schemaStatics,
 	identifySchema,
 	StagedSchemaUpgradePolicy,
-	setUnknownTypePolicy,
+	AnnotatedAllowedTypesInternal,
 	TreeViewConfigurationAlpha,
 	toInitialSchema,
 	toUpgradeSchema,
@@ -278,11 +278,12 @@ describe("checkSchemaCompatibility viewing incompatibilities", () => {
 	});
 });
 
-describe("unknown-type compatibility policy", () => {
+describe("unknown-type allowed-types annotation", () => {
 	it("tolerates allowed-type differences in both directions", () => {
-		const view = new TreeViewConfigurationAlpha({ schema: factory.string });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: () => true,
+		const view = new TreeViewConfigurationAlpha({
+			schema: AnnotatedAllowedTypesInternal.createUnannotated([factory.string], {
+				allowUnknownTypes: true,
+			}),
 		});
 
 		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(factory.number));
@@ -302,14 +303,12 @@ describe("unknown-type compatibility policy", () => {
 			strict: StoredOnly,
 		}) {}
 		class ViewRoot extends oldFactory.object("Root", {
-			tolerant: ViewOnly,
+			tolerant: AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
+				allowUnknownTypes: true,
+			}),
 			strict: ViewOnly,
 		}) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewRoot });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: ({ parentSchema, fieldKey }) =>
-				parentSchema === ViewRoot && fieldKey === "tolerant",
-		});
 
 		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(StoredRoot));
 		assert.equal(compatibility.canView, false);
@@ -329,61 +328,66 @@ describe("unknown-type compatibility policy", () => {
 		]);
 	});
 
-	it("does not apply a field policy to the document root", () => {
-		const view = new TreeViewConfigurationAlpha({ schema: factory.string });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: ({ parentSchema }) => parentSchema !== undefined,
-		});
+	it("does not apply a field annotation to the document root", () => {
+		class ViewRoot extends factory.object("rootIsolation", {
+			value: AnnotatedAllowedTypesInternal.createUnannotated([factory.string], {
+				allowUnknownTypes: true,
+			}),
+		}) {}
+		const view = new TreeViewConfigurationAlpha({ schema: ViewRoot });
 
 		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(factory.number));
 		assert.equal(compatibility.canView, false);
 		assert.equal(compatibility.canUpgrade, false);
 	});
 
-	it("normalizes map entry locations", () => {
+	it("tolerates annotated map entry types", () => {
 		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyMap");
 		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyMap");
 		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
 		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
 		class StoredMap extends newFactory.map("Map", StoredOnly) {}
-		class ViewMap extends oldFactory.map("Map", ViewOnly) {}
+		class ViewMap extends oldFactory.map(
+			"Map",
+			AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
+				allowUnknownTypes: true,
+			}),
+		) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewMap });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: ({ parentSchema, fieldKey }) =>
-				parentSchema === ViewMap && fieldKey === undefined,
-		});
 
 		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredMap)).canView, true);
 	});
 
-	it("uses the empty field key for array items", () => {
+	it("tolerates annotated array item types", () => {
 		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyArray");
 		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyArray");
 		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
 		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
 		class StoredArray extends newFactory.array("Array", StoredOnly) {}
-		class ViewArray extends oldFactory.array("Array", ViewOnly) {}
+		class ViewArray extends oldFactory.array(
+			"Array",
+			AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
+				allowUnknownTypes: true,
+			}),
+		) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewArray });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: ({ parentSchema, fieldKey }) =>
-				parentSchema === ViewArray && fieldKey === EmptyKey,
-		});
 
 		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredArray)).canView, true);
 	});
 
-	it("normalizes record entry locations", () => {
+	it("tolerates annotated record entry types", () => {
 		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyRecord");
 		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyRecord");
 		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
 		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
 		class StoredRecord extends newFactory.record("Record", StoredOnly) {}
-		class ViewRecord extends oldFactory.record("Record", ViewOnly) {}
+		class ViewRecord extends oldFactory.record(
+			"Record",
+			AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
+				allowUnknownTypes: true,
+			}),
+		) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewRecord });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: ({ parentSchema, fieldKey }) =>
-				parentSchema === ViewRecord && fieldKey === undefined,
-		});
 
 		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredRecord)).canView, true);
 	});
@@ -392,9 +396,10 @@ describe("unknown-type compatibility policy", () => {
 		const identifier = "unknownTypePolicyNodeDefinition";
 		const viewLeaf = new LeafNodeSchema(identifier, ValueSchema.Number);
 		const storedLeaf = new LeafNodeSchema(identifier, ValueSchema.String);
-		const view = new TreeViewConfigurationAlpha({ schema: viewLeaf });
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: () => true,
+		const view = new TreeViewConfigurationAlpha({
+			schema: AnnotatedAllowedTypesInternal.createUnannotated([viewLeaf], {
+				allowUnknownTypes: true,
+			}),
 		});
 
 		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(storedLeaf));
@@ -407,18 +412,6 @@ describe("unknown-type compatibility policy", () => {
 				stored: "String",
 			},
 		]);
-	});
-
-	it("does not affect stored-schema generation", () => {
-		const view = new TreeViewConfigurationAlpha({
-			schema: factory.optional(factory.string),
-		});
-		const before = toInitialSchema(view.root);
-		setUnknownTypePolicy(view, {
-			allowsUnknownTypes: () => true,
-		});
-
-		expectSchemaEqual(toInitialSchema(view.root), before);
 	});
 });
 

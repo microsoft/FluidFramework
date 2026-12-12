@@ -11,7 +11,7 @@ import {
 } from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha } from "../../../api.js";
-import { TreeBeta } from "../../../shared-tree/index.js";
+import { TreeAlpha, TreeBeta } from "../../../shared-tree/index.js";
 import {
 	SchemaFactory,
 	TreeArrayNode,
@@ -50,6 +50,19 @@ const CustomizableNumberArray = schemaFactory.array("Array", schemaFactory.numbe
 describe("ArrayNode", () => {
 	testArrayFromSchemaType("created in pojo-emulation mode", PojoEmulationNumberArray);
 	testArrayFromSchemaType("created in customizable mode", CustomizableNumberArray);
+
+	describe("splice", () => {
+		it("replaces an unhydrated node with itself without duplicating it", () => {
+			const factory = new SchemaFactory("SpliceSelf");
+			const schema = factory.array(factory.object("Child", {}));
+			const array = TreeAlpha.create(schema, [{}]);
+			const child = array[0];
+			assert(child !== undefined);
+			assert.deepEqual(asAlpha(array).splice(0, 1, child), [child]);
+			assert.equal(array.length, 1);
+			assert.equal(array[0], child);
+		});
+	});
 
 	describeHydration("customizable", (init) => {
 		it("doesn't stringify extra properties", () => {
@@ -715,6 +728,15 @@ describe("ArrayNode", () => {
 
 					assert.deepEqual(removed, [1]);
 					assert.deepEqual([...list], [0, 2]);
+				});
+				it("splices large inlined content without expanding it into call arguments", () => {
+					const list = buildAlphaArray([0, 1, 2]);
+					const content = Array.from({ length: 150_000 }, (_, i) => i);
+					assert.deepEqual(list.splice(1, 1, TreeArrayNode.spread(content)), [1]);
+					assert.equal(list.length, content.length + 2);
+					assert.equal(list.at(1), 0);
+					assert.equal(list.at(-2), content.length - 1);
+					assert.equal(list.at(-1), 2);
 				});
 			});
 

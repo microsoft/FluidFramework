@@ -679,7 +679,7 @@ export const FormatValidatorNoOp: FormatValidator;
 export type FormatVersion = number | string | undefined;
 
 // @alpha
-export function generateSchemaFromSimpleSchema(simple: SimpleTreeSchema): TreeSchema;
+export function generateSchemaFromSimpleSchema(simple: SimpleTreeSchema, knownTypes?: ReadonlyMap<string, TreeNodeSchema>): TreeSchema;
 
 // @alpha
 export function getJsonSchema(schema: ImplicitAllowedTypes, options: Required<TreeSchemaEncodingOptions>): JsonTreeSchema;

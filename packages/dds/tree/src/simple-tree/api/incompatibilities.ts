@@ -28,8 +28,9 @@ import {
 import { brand } from "../../util/index.js";
 import {
 	NodeKind,
-	normalizeAndEvaluateAnnotatedAllowedTypes,
+	normalizeAllowedTypesInternal,
 	type AnnotatedAllowedType,
+	type ImplicitAllowedTypes,
 	type SchemaUpgrade,
 	type TreeNodeSchema,
 } from "../core/index.js";
@@ -49,11 +50,6 @@ import {
 } from "../node-kinds/index.js";
 import { convertFieldKind } from "../toStoredSchema.js";
 import type { TreeSchema } from "../treeSchema.js";
-import {
-	getUnknownTypePolicy,
-	normalizeUnknownTypeLocation,
-	type UnknownTypePolicy,
-} from "../unknownTypePolicy.js";
 
 import { tryStoredSchemaAsArray } from "./customTree.js";
 
@@ -212,8 +208,6 @@ export function* getIncompatibilitiesInAllowedContent(
 	stored: TreeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
 ): Iterable<Incompatibility> {
-	const unknownTypePolicy = getUnknownTypePolicy(view);
-
 	// Check root field incompatibilities.
 	yield* getFieldIncompatibilities(
 		view.root,
@@ -221,7 +215,6 @@ export function* getIncompatibilitiesInAllowedContent(
 		undefined,
 		undefined,
 		upgradeCollector,
-		unknownTypePolicy,
 	);
 
 	// Check all of the stored nodes, including their fields for incompatibilities.
@@ -230,13 +223,7 @@ export function* getIncompatibilitiesInAllowedContent(
 
 		// if the view schema has a node that's also in the stored schema, check it.
 		if (viewSchema !== undefined) {
-			yield* getNodeIncompatibilities(
-				identifier,
-				viewSchema,
-				storedSchema,
-				upgradeCollector,
-				unknownTypePolicy,
-			);
+			yield* getNodeIncompatibilities(identifier, viewSchema, storedSchema, upgradeCollector);
 		}
 		// Note that nodes that are missing in the view schema are only a problem if other stored schema nodes actually reference them which will produce its own incompatibility, so we can rely on that to produce any needed incompatibilities.
 	}
@@ -247,7 +234,6 @@ function* getNodeIncompatibilities(
 	view: TreeNodeSchema,
 	stored: TreeNodeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
-	unknownTypePolicy?: UnknownTypePolicy,
 ): Iterable<Incompatibility> {
 	if (!doesNodeKindMatchStoredNodeKind(view.kind, getStoredNodeSchemaType(stored))) {
 		yield {
@@ -270,7 +256,6 @@ function* getNodeIncompatibilities(
 				view,
 				stored as ObjectNodeStoredSchema,
 				upgradeCollector,
-				unknownTypePolicy,
 			);
 			break;
 		}
@@ -292,14 +277,12 @@ function* getNodeIncompatibilities(
 			}
 
 			yield* getAllowedTypeIncompatibilities(
-				normalizeAndEvaluateAnnotatedAllowedTypes(view.info).types,
+				view.info,
 				arrayStoredSchema,
 				brand(view.identifier),
 				EmptyKey,
 				false,
 				upgradeCollector,
-				unknownTypePolicy,
-				view,
 			);
 
 			break;
@@ -316,8 +299,6 @@ function* getNodeIncompatibilities(
 				identifier,
 				undefined,
 				upgradeCollector,
-				unknownTypePolicy,
-				view,
 			);
 			break;
 		}
@@ -333,8 +314,6 @@ function* getNodeIncompatibilities(
 				identifier,
 				undefined,
 				upgradeCollector,
-				unknownTypePolicy,
-				view,
 			);
 			break;
 		}
@@ -416,8 +395,6 @@ function* getFieldIncompatibilities(
 	identifier: TreeNodeSchemaIdentifier | undefined,
 	fieldKey: FieldKey | undefined,
 	upgradeCollector?: UpgradeLocationCollector,
-	unknownTypePolicy?: UnknownTypePolicy,
-	parentSchema?: TreeNodeSchema,
 ): Iterable<FieldIncompatibility> {
 	assert(
 		view instanceof FieldSchemaAlpha,
@@ -433,14 +410,12 @@ function* getFieldIncompatibilities(
 	}
 
 	yield* getAllowedTypeIncompatibilities(
-		view.allowedTypesFull.evaluate().types,
+		view.allowedTypes,
 		stored.types,
 		identifier,
 		fieldKey,
 		view.isStagedOptional !== false,
 		upgradeCollector,
-		unknownTypePolicy,
-		parentSchema,
 	);
 
 	const viewKind =
@@ -478,18 +453,17 @@ function* getFieldIncompatibilities(
  * @param fieldKey - If the key is missing, it indicates that this is the root field schema.
  */
 function* getAllowedTypeIncompatibilities(
-	view: readonly AnnotatedAllowedType<TreeNodeSchema>[],
+	view: ImplicitAllowedTypes,
 	stored: TreeTypeSet,
 	identifier: TreeNodeSchemaIdentifier | undefined,
 	fieldKey: FieldKey | undefined,
 	viewIsStagedOptional: boolean,
 	upgradeCollector?: UpgradeLocationCollector,
-	unknownTypePolicy?: UnknownTypePolicy,
-	parentSchema?: TreeNodeSchema,
 ): Iterable<FieldIncompatibility> {
+	const allowedTypes = normalizeAllowedTypesInternal(view).evaluate();
 	// Collect staged allowed type upgrade locations if present.
 	if (upgradeCollector !== undefined) {
-		for (const allowedType of view) {
+		for (const allowedType of allowedTypes.types) {
 			if (allowedType.metadata.stagedSchemaUpgrade !== undefined) {
 				upgradeCollector.allowedType(
 					allowedType.metadata.stagedSchemaUpgrade,
@@ -499,13 +473,9 @@ function* getAllowedTypeIncompatibilities(
 		}
 	}
 
-	const incompatibilities = findExtraAllowedTypes(view, stored);
-	const toleratesUnknownTypes =
-		unknownTypePolicy?.allowsUnknownTypes(
-			normalizeUnknownTypeLocation(parentSchema, fieldKey),
-		) === true;
+	const incompatibilities = findExtraAllowedTypes(allowedTypes.types, stored);
 	if (
-		!toleratesUnknownTypes &&
+		allowedTypes.metadata.allowUnknownTypes !== true &&
 		(incompatibilities.view.length > 0 || incompatibilities.stored.length > 0)
 	) {
 		yield {
@@ -535,7 +505,6 @@ function* computeObjectNodeIncompatibilities(
 	view: ObjectNodeSchemaPrivate,
 	stored: ObjectNodeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
-	unknownTypePolicy?: UnknownTypePolicy,
 ): Iterable<FieldIncompatibility> {
 	/**
 	 * Similar to the logic used for tracking incompatibilities between two node schemas, we will identify
@@ -576,8 +545,6 @@ function* computeObjectNodeIncompatibilities(
 				identifier,
 				fieldKey,
 				upgradeCollector,
-				unknownTypePolicy,
-				view,
 			);
 		}
 	}

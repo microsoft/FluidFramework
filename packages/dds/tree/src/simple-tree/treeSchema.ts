@@ -74,6 +74,31 @@ export function createTreeSchema(rootSchema: ImplicitFieldSchema): TreeSchema {
 }
 
 /**
+ * Checks whether any allowed-types set in a view permits unknown types.
+ *
+ * @param schema - The view schema to check.
+ *
+ * @returns Whether unknown types are permitted at the root or in any node field.
+ *
+ * @internal
+ */
+export function schemaAllowsUnknownTypes(schema: TreeSchema): boolean {
+	if (
+		normalizeAllowedTypesInternal(schema.root.allowedTypes).metadata.allowUnknownTypes === true
+	) {
+		return true;
+	}
+	for (const node of schema.definitions.values()) {
+		for (const types of getTreeNodeSchemaPrivateData(node).childAllowedTypes) {
+			if (normalizeAllowedTypesInternal(types).metadata.allowUnknownTypes === true) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
  * Transitive schema information shared by node components and root fields.
  * @remarks
  * Includes references with staged upgrades, regardless of the policy used for stored conversion.

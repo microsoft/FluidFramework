@@ -207,7 +207,7 @@ export class AnnotatedAllowedTypesInternal<
 
 	private constructor(
 		public readonly types: T,
-		public readonly metadata: AllowedTypesMetadata = {},
+		public readonly metadata: AllowedTypesMetadataInternal = {},
 	) {
 		super();
 		this.unannotatedTypes = types.map((type) => type.type) as typeof this.unannotatedTypes;
@@ -357,7 +357,7 @@ export class AnnotatedAllowedTypesInternal<
 
 	public static create<const T extends readonly AnnotatedAllowedType[]>(
 		types: T,
-		metadata: AllowedTypesMetadata = {},
+		metadata: AllowedTypesMetadataInternal = {},
 	): AnnotatedAllowedTypesInternal<Readonly<T>> & AllowedTypesFull<Readonly<T>> {
 		const result = new AnnotatedAllowedTypesInternal(types, metadata);
 		return result as typeof result & UnannotateAllowedTypesList<T>;
@@ -365,7 +365,7 @@ export class AnnotatedAllowedTypesInternal<
 
 	public static createUnannotated<const T extends AllowedTypes>(
 		types: T,
-		metadata: AllowedTypesMetadata = {},
+		metadata: AllowedTypesMetadataInternal = {},
 	): AnnotatedAllowedTypesInternal & Readonly<T> {
 		Object.freeze(types);
 		const annotatedTypes: AnnotatedAllowedType[] = types.map(normalizeToAnnotatedAllowedType);
@@ -375,12 +375,30 @@ export class AnnotatedAllowedTypesInternal<
 
 	public static createMixed<
 		const T extends readonly (AnnotatedAllowedType | LazyItem<TreeNodeSchema>)[],
-	>(types: T, metadata: AllowedTypesMetadata = {}): AllowedTypesFullFromMixed<T> {
+	>(types: T, metadata: AllowedTypesMetadataInternal = {}): AllowedTypesFullFromMixed<T> {
 		Object.freeze(types);
 		const annotatedTypes: AnnotatedAllowedType[] = types.map(normalizeToAnnotatedAllowedType);
 		const result = AnnotatedAllowedTypesInternal.create(annotatedTypes, metadata);
 		return result as AllowedTypesFullFromMixed<T>;
 	}
+}
+
+/**
+ * Internal annotations for an allowed-types set.
+ *
+ * @sealed
+ *
+ * @internal
+ */
+interface AllowedTypesMetadataInternal extends AllowedTypesMetadata {
+	/**
+	 * Whether this set allows different types in the view and stored schemas.
+	 *
+	 * @remarks
+	 * This annotation affects only viewing and is not persisted.
+	 * It applies even to an empty set, but writes must still satisfy both schemas.
+	 */
+	readonly allowUnknownTypes?: boolean;
 }
 
 /**

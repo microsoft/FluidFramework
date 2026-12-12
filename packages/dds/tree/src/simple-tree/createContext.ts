@@ -25,18 +25,29 @@ export function getUnhydratedContext(schema: ImplicitFieldSchema): Context {
 }
 
 /**
- * Utility for creating {@link Context}s for unhydrated nodes that use the provided stored schema.
+ * Creates an unhydrated {@link Context} with the supplied stored schema.
+ *
  * @remarks
- * Unlike {@link getUnhydratedContext}, the resulting context uses `storedSchema`, not a stored schema derived from `viewSchema`.
- * Use this for nodes that must agree with the stored schema of a document, which can include unknown optional fields.
+ * Unlike {@link getUnhydratedContext}, this uses `storedSchema` rather than deriving it from
+ * `viewSchema`.
+ * Use it when cloning nodes to preserve document schema, including unknown optional fields.
+ *
+ * @param viewSchema - The view schema to use if `definitions` is omitted.
+ * @param storedSchema - The document's stored schema.
+ * @param definitions - Runtime schemas, including generated schemas needed to read the nodes.
+ *
+ * @returns A context using `storedSchema` and the selected runtime schemas.
  */
 export function getUnhydratedContextWithStoredSchema(
 	viewSchema: ImplicitFieldSchema,
 	storedSchema: TreeStoredSchema,
+	definitions: ReadonlyMap<string, TreeNodeSchema> = getRootSchemaDerivedData(
+		viewSchema,
+	).definitions,
 ): Context {
 	return new Context(
 		new UnhydratedContext(defaultSchemaPolicy, storedSchema.nodeSchema),
-		getRootSchemaDerivedData(viewSchema).definitions,
+		definitions,
 	);
 }
 
