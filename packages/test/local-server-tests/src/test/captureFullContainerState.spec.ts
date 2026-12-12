@@ -990,13 +990,8 @@ describe("captureFullContainerState", () => {
 	});
 
 	it("captures structural state in reference mode without snapshot or post-snapshot attachment payloads", async () => {
-		const {
-			container,
-			testFluidObject,
-			urlResolver,
-			codeLoader,
-			documentServiceFactory,
-		} = await initialize();
+		const { container, testFluidObject, urlResolver, codeLoader, documentServiceFactory } =
+			await initialize();
 		const containers = [container];
 		try {
 			const snapshotPayload = "snapshot-attachment";
@@ -1143,13 +1138,8 @@ describe("captureFullContainerState", () => {
 	});
 
 	it("captures references that can seed multiple independent online containers", async () => {
-		const {
-			container,
-			testFluidObject,
-			urlResolver,
-			codeLoader,
-			documentServiceFactory,
-		} = await initialize();
+		const { container, testFluidObject, urlResolver, codeLoader, documentServiceFactory } =
+			await initialize();
 		const containers = [container];
 		try {
 			const blobPayload = "reference-mode-attachment";
@@ -1302,13 +1292,8 @@ describe("captureFullContainerState", () => {
 	});
 
 	it("captures reference state with a driver-specific URL and rejects offline loading", async () => {
-		const {
-			container,
-			testFluidObject,
-			urlResolver,
-			codeLoader,
-			documentServiceFactory,
-		} = await initialize();
+		const { container, testFluidObject, urlResolver, codeLoader, documentServiceFactory } =
+			await initialize();
 		try {
 			testFluidObject.root.set("baseline", "captured");
 			await container.attach(urlResolver.createCreateNewRequest("test"));
