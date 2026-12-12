@@ -19,6 +19,7 @@ const compatLock = "packages/test/test-version-utils/compat-workspaces/full/pnpm
 const dependencyFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml"];
 const committedLockFile = "committed-pnpm-lock.yaml";
 const consumerBranch = "refs/heads/test/anthony-server-perf-client";
+const lockRecordHashes = Symbol("lockRecordHashes");
 const serverBranches = [
 	"refs/heads/test/anthony-server-perf-base",
 	"refs/heads/test/anthony-server-perf-fix",
@@ -140,7 +141,21 @@ function parseLock(root, contents) {
 		for (const warning of document.warnings) {
 			console.error(warning);
 		}
-		return JSON.parse(JSON.stringify(document));
+		const lock = JSON.parse(JSON.stringify(document));
+		const source = contents.toString("utf8");
+		const records = {};
+		for (const section of ["packages", "snapshots"]) {
+			records[section] = Object.fromEntries(
+				(document.get(section, true)?.items ?? []).map(({ key, value }) => [
+					key.value,
+					createHash("sha256")
+						.update(source.slice(key.range[0], value.range[1]).trimEnd())
+						.digest("hex"),
+				]),
+			);
+		}
+		Object.defineProperty(lock, lockRecordHashes, { value: records });
+		return lock;
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
@@ -240,6 +255,7 @@ function legacyPolicy(lock, names) {
 }
 
 function legacySummary(policy, committedLockSha256) {
+	// These selectors describe installed historical edges, not pnpm configuration.
 	return {
 		committedLockSha256,
 		roots: policy.roots,
@@ -315,6 +331,7 @@ function captureLegacyFailure(
 	resolvedContents,
 	mismatches,
 	consumerSha,
+	reason = "Protected legacy dependency validation failed.",
 ) {
 	check(path.isAbsolute(output), "Diagnostic output must be absolute.");
 	const directory = path.join(path.dirname(output), "lab-dependency-diagnostics-unusable");
@@ -325,7 +342,7 @@ function captureLegacyFailure(
 	const diagnostic = {
 		diagnosticOnly: true,
 		usableAsPreparation: false,
-		reason: "Protected legacy dependency validation failed.",
+		reason,
 		buildId: process.env.BUILD_BUILDID,
 		consumerSha,
 		serverVersion: process.env.CI_LAB_SERVER_VERSION,
@@ -444,22 +461,233 @@ function installedLegacyEvidence(root, policy) {
 	return resolved;
 }
 
-function mergeOverrides(existing, names, version, legacyOverrides = {}) {
+function specifierPlan(committed, names, version) {
 	validateVersion(version);
-	check(
-		existing !== null && typeof existing === "object" && !Array.isArray(existing),
-		"Existing pnpm overrides must be an object.",
-	);
-	for (const [selector, target] of Object.entries(legacyOverrides)) {
+	const entries = [];
+	for (const importer of Object.keys(committed.importers).sort()) {
+		for (const field of ["dependencies", "devDependencies", "optionalDependencies"]) {
+			for (const name of Object.keys(committed.importers[importer][field] ?? {}).sort()) {
+				if (names.includes(name)) {
+					const before = committed.importers[importer][field][name].specifier;
+					check(
+						typeof before === "string" && !before.startsWith("catalog:"),
+						`Unsupported server dependency specifier: ${importer} ${name}`,
+					);
+					entries.push({ importer, field, name, before, after: version });
+				}
+			}
+		}
+	}
+	check(entries.length > 0, "No current workspace server dependencies found.");
+	return {
+		entries,
+		sha256: createHash("sha256").update(JSON.stringify(entries)).digest("hex"),
+	};
+}
+
+function rewriteSpecifiers(root, plan) {
+	const manifests = new Map();
+	for (const { importer, field, name, before, after } of plan.entries) {
+		const file = path.resolve(root, ...importer.split("/"), "package.json");
 		check(
-			existing[selector] === undefined || existing[selector] === target,
-			`Legacy protection conflicts with an existing override: ${selector}`,
+			file.startsWith(`${path.resolve(root)}${path.sep}`),
+			"Importer escapes the workspace.",
+		);
+		const manifest = manifests.get(file) ?? json(file);
+		check(
+			manifest[field]?.[name] === before || manifest[field]?.[name] === after,
+			`Workspace dependency changed before lab setup: ${importer} ${name}`,
+		);
+		manifest[field][name] = after;
+		manifests.set(file, manifest);
+	}
+	for (const [file, manifest] of manifests) {
+		fs.writeFileSync(file, `${JSON.stringify(manifest, null, "\t")}\n`);
+	}
+}
+
+function validateMainLock(committed, actual, plan, names, version, policy, onMismatch) {
+	const mismatches = [];
+	function compare(section, key, expected, received, field = []) {
+		if (isDeepStrictEqual(expected, received)) {
+			return;
+		}
+		if (
+			expected !== null &&
+			received !== null &&
+			typeof expected === "object" &&
+			typeof received === "object" &&
+			Array.isArray(expected) === Array.isArray(received)
+		) {
+			for (const name of [
+				...new Set([...Object.keys(expected), ...Object.keys(received)]),
+			].sort()) {
+				compare(section, key, expected[name], received[name], [...field, name]);
+			}
+			return;
+		}
+		mismatches.push({
+			section,
+			key,
+			field,
+			expectedPresent: expected !== undefined,
+			actualPresent: received !== undefined,
+			expected,
+			actual: received,
+		});
+	}
+	function closure(lock, roots) {
+		const found = new Set();
+		const pending = [...roots];
+		while (pending.length > 0) {
+			const key = pending.pop();
+			if (found.has(key)) {
+				continue;
+			}
+			check(lock.snapshots[key] !== undefined, `Missing server dependency snapshot: ${key}`);
+			found.add(key);
+			for (const [name, reference] of Object.entries({
+				...lock.snapshots[key].dependencies,
+				...lock.snapshots[key].optionalDependencies,
+			})) {
+				pending.push(snapshotReference(lock, name, reference));
+			}
+		}
+		return found;
+	}
+	const oldRoots = plan.entries.map(({ importer, field, name }) =>
+		snapshotReference(committed, name, committed.importers[importer][field][name].version),
+	);
+	const newRoots = Object.keys(actual.snapshots).filter(
+		(key) => names.includes(packageName(key)) && packageKey(key).endsWith(`@${version}`),
+	);
+	for (const name of names) {
+		check(
+			newRoots.some((key) => packageName(key) === name),
+			`Missing arm package: ${name}`,
+		);
+	}
+	const oldScope = closure(committed, oldRoots);
+	const newScope = closure(actual, newRoots);
+	const oldPackages = new Set([...oldScope].map(packageKey));
+	const newPackages = new Set([...newScope].map(packageKey));
+	const peerVersions = [...oldScope, ...newScope]
+		.filter((key) => names.includes(packageName(key)))
+		.map((key) => packageKey(key));
+	function peerSuffixes(value) {
+		let text = JSON.stringify(value);
+		for (const key of [...new Set(peerVersions)].sort()) {
+			for (const end of [")", "("]) {
+				text = text.replaceAll(`(${key}${end}`, `(${packageName(key)}@<arm>${end}`);
+			}
+		}
+		return JSON.parse(text);
+	}
+	const expectedImporters = structuredClone(committed.importers);
+	for (const { importer, field, name, after } of plan.entries) {
+		const entry = actual.importers?.[importer]?.[field]?.[name];
+		check(
+			entry?.specifier === after &&
+				typeof entry.version === "string" &&
+				packageKey(entry.version) === version,
+			`Current workspace server dependency not selected: ${importer} ${name}`,
+		);
+		expectedImporters[importer][field][name] = {
+			...expectedImporters[importer][field][name],
+			specifier: after,
+			version: entry.version,
+		};
+	}
+	compare("importers", "", peerSuffixes(expectedImporters), peerSuffixes(actual.importers));
+	for (const key of [...new Set([...Object.keys(committed), ...Object.keys(actual)])]) {
+		if (!["packages", "snapshots", "importers"].includes(key)) {
+			compare("settings", key, committed[key], actual[key]);
+		}
+	}
+	for (const section of ["packages", "snapshots"]) {
+		const oldAllowed = section === "packages" ? oldPackages : oldScope;
+		const newAllowed = section === "packages" ? newPackages : newScope;
+		const actualKeys = new Map();
+		for (const key of Object.keys(actual[section])) {
+			const normalized = section === "snapshots" ? peerSuffixes(key) : key;
+			check(!actualKeys.has(normalized), `Ambiguous peer snapshot: ${key}`);
+			actualKeys.set(normalized, key);
+		}
+		const matched = new Set();
+		for (const [key, expected] of Object.entries(committed[section])) {
+			const protectedLegacy = policy[section][key] !== undefined;
+			const actualKey =
+				actual[section][key] !== undefined
+					? key
+					: actualKeys.get(
+							section === "snapshots" && !protectedLegacy ? peerSuffixes(key) : key,
+						);
+			if (actualKey !== undefined) {
+				matched.add(actualKey);
+			}
+			if (
+				!protectedLegacy &&
+				(actualKey === undefined ? oldAllowed.has(key) : newAllowed.has(actualKey))
+			) {
+				continue;
+			}
+			const received = actual[section][actualKey];
+			const peersOnly =
+				section === "snapshots" &&
+				!protectedLegacy &&
+				received !== undefined &&
+				(key !== actualKey || !isDeepStrictEqual(expected, received)) &&
+				isDeepStrictEqual(peerSuffixes(expected), peerSuffixes(received));
+			if (!peersOnly) {
+				compare(section, key, expected, received);
+				if (isDeepStrictEqual(expected, received)) {
+					check(
+						committed[lockRecordHashes] !== undefined &&
+							actual[lockRecordHashes] !== undefined,
+						"Missing raw lock record evidence.",
+					);
+					compare(
+						section,
+						key,
+						committed[lockRecordHashes][section][key],
+						actual[lockRecordHashes][section][actualKey],
+						["recordSha256"],
+					);
+				}
+			}
+		}
+		for (const key of Object.keys(actual[section])) {
+			if (!matched.has(key) && !newAllowed.has(key)) {
+				compare(section, key, undefined, actual[section][key]);
+			}
+		}
+	}
+	for (const [key, snapshot] of Object.entries(actual.snapshots)) {
+		for (const field of ["dependencies", "optionalDependencies"]) {
+			for (const [name, reference] of Object.entries(snapshot[field] ?? {})) {
+				if (
+					actual.snapshots[`${name}@${reference}`] === undefined &&
+					actual.snapshots[reference] === undefined
+				) {
+					compare("references", key, "existing snapshot", reference, [field, name]);
+				}
+			}
+		}
+	}
+	if (mismatches.length > 0) {
+		for (const mismatch of mismatches) {
+			console.error(`CI lab committed graph mismatch: ${JSON.stringify(mismatch)}`);
+		}
+		onMismatch?.(mismatches);
+		throw new Error(
+			`Committed dependency graph changed: ${mismatches.length} field differences.`,
 		);
 	}
 	return {
-		...existing,
-		...Object.fromEntries(names.map((name) => [name, version])),
-		...legacyOverrides,
+		mechanism: "workspace-specifiers-v1",
+		committedSnapshots: Object.keys(committed.snapshots).length,
+		oldServerSnapshots: oldScope.size,
+		armServerSnapshots: newScope.size,
 	};
 }
 
@@ -615,6 +843,14 @@ function validateArtifact(root, directory, version, consumerSha, names, legacy) 
 	const manifest = json(path.join(directory, "manifest.json"));
 	check(manifest.schemaVersion === 2, "Unsupported lab dependency manifest.");
 	check(
+		isDeepStrictEqual(manifest.specifierRewrites, legacy.specifiers),
+		"Dependency artifact specifier rewrites changed.",
+	);
+	check(
+		manifest.graphProtection?.mechanism === "workspace-specifiers-v1",
+		"Dependency artifact does not protect the committed graph.",
+	);
+	check(
 		manifest.serverTestVersion === version,
 		"Dependency artifact server version does not match the queue parameter.",
 	);
@@ -649,6 +885,11 @@ function validateArtifact(root, directory, version, consumerSha, names, legacy) 
 		);
 	}
 	check(
+		hash(path.join(directory, "pnpm-workspace.yaml")) ===
+			hash(path.join(root, "pnpm-workspace.yaml")),
+		"Dependency artifact changed pnpm workspace settings.",
+	);
+	check(
 		hash(path.join(directory, committedLockFile)) === legacy.summary.committedLockSha256,
 		"Dependency artifact committed lockfile does not match the source checkout.",
 	);
@@ -659,9 +900,21 @@ function validateArtifact(root, directory, version, consumerSha, names, legacy) 
 		);
 	}
 	validateLegacyEvidence(legacy.policy, manifest.legacyDependencies.resolved);
-	validateLegacyLock(
+	const resolvedContents = fs.readFileSync(path.join(directory, "pnpm-lock.yaml"));
+	const actual = parseLock(root, resolvedContents);
+	const graph = validateMainLock(
+		legacy.committed,
+		actual,
+		legacy.specifiers,
+		names,
+		version,
 		legacy.policy,
-		parseLock(root, fs.readFileSync(path.join(directory, "pnpm-lock.yaml"))),
+		(mismatches) => legacy.onMismatch?.(resolvedContents, mismatches),
+	);
+	validateLegacyLock(legacy.policy, actual);
+	check(
+		isDeepStrictEqual(manifest.graphProtection, graph),
+		"Artifact graph evidence changed.",
 	);
 	return manifest;
 }
@@ -733,55 +986,51 @@ async function install() {
 		cwd: root,
 		maxBuffer: 16 * 1024 * 1024,
 	});
-	const policy = legacyPolicy(parseLock(root, committedContents), names);
+	const committed = parseLock(root, committedContents);
+	const policy = legacyPolicy(committed, names);
+	const specifiers = specifierPlan(committed, names, version);
 	const legacy = {
+		committed,
+		specifiers,
 		policy,
 		summary: legacySummary(
 			policy,
 			createHash("sha256").update(committedContents).digest("hex"),
 		),
 	};
-	for (const file of clientPackages(root)) {
-		const manifest = json(file);
-		check(
-			!Object.keys(policy.overrides).some((key) =>
-				key.startsWith(`${manifest.name}@${manifest.version}>`),
-			),
-			`Legacy selector would exempt current workspace consumer: ${manifest.name}`,
-		);
-	}
 	const consumerSha = command("git", ["rev-parse", "HEAD"], root);
+	legacy.onMismatch = (contents, mismatches) => {
+		captureLegacyFailure(
+			output,
+			committedContents,
+			contents,
+			mismatches,
+			consumerSha,
+			"Committed dependency graph validation failed.",
+		);
+	};
 	const compatHash = hash(path.join(root, compatLock));
+	const workspaceHash = hash(path.join(root, "pnpm-workspace.yaml"));
+	check(
+		workspaceHash ===
+			createHash("sha256")
+				.update(
+					execFileSync("git", ["show", "HEAD:pnpm-workspace.yaml"], {
+						cwd: root,
+						maxBuffer: 16 * 1024 * 1024,
+					}),
+				)
+				.digest("hex"),
+		"pnpm workspace settings differ from the source checkout.",
+	);
 	check(
 		command("pnpm", ["config", "get", "registry"], root) === registry,
 		"Root pnpm registry is not internal_AllPackages.",
 	);
 	let previous;
 	if (dependencyBuildId === "0") {
-		const existing = JSON.parse(
-			command("pnpm", ["config", "get", "overrides", "--json"], root),
-		);
-		const overrides = mergeOverrides(existing, names, version, policy.overrides);
-		command(
-			"pnpm",
-			[
-				"config",
-				"set",
-				"--location=project",
-				"--json",
-				"overrides",
-				JSON.stringify(overrides),
-			],
-			root,
-		);
-		const configured = JSON.parse(
-			command("pnpm", ["config", "get", "overrides", "--json"], root),
-		);
-		check(
-			Object.keys(configured).length === Object.keys(overrides).length &&
-				Object.entries(overrides).every(([name, value]) => configured[name] === value),
-			"pnpm did not preserve the requested overrides.",
-		);
+		// Every retry starts from the same committed dependency graph.
+		fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), committedContents);
 	} else {
 		const input = process.env.CI_LAB_INPUT;
 		check(input !== undefined, "Missing dependency artifact directory.");
@@ -790,6 +1039,7 @@ async function install() {
 			fs.copyFileSync(path.join(input, file), path.join(root, file));
 		}
 	}
+	rewriteSpecifiers(root, specifiers);
 	execFileSync(
 		"pnpm",
 		["install", dependencyBuildId === "0" ? "--no-frozen-lockfile" : "--frozen-lockfile"],
@@ -799,6 +1049,10 @@ async function install() {
 		hash(path.join(root, compatLock)) === compatHash,
 		"Install modified the legacy compatibility lockfile.",
 	);
+	check(
+		hash(path.join(root, "pnpm-workspace.yaml")) === workspaceHash,
+		"Install changed pnpm settings.",
+	);
 	if (previous !== undefined) {
 		for (const file of dependencyFiles) {
 			check(
@@ -807,11 +1061,32 @@ async function install() {
 			);
 		}
 	}
-	const evidence = installedEvidence(root, names, version);
 	const resolvedContents = fs.readFileSync(path.join(root, "pnpm-lock.yaml"));
-	validateLegacyLock(policy, parseLock(root, resolvedContents), (mismatches) => {
-		captureLegacyFailure(output, committedContents, resolvedContents, mismatches, consumerSha);
-	});
+	const actual = parseLock(root, resolvedContents);
+	let graphProtection;
+	let captured = false;
+	const capture = (mismatches) => {
+		captured = true;
+		legacy.onMismatch(resolvedContents, mismatches);
+	};
+	try {
+		graphProtection = validateMainLock(
+			committed,
+			actual,
+			specifiers,
+			names,
+			version,
+			policy,
+			capture,
+		);
+		validateLegacyLock(policy, actual, capture);
+	} catch (error) {
+		if (!captured) {
+			capture([{ section: "graph", key: "", field: [], error: error.message }]);
+		}
+		throw error;
+	}
+	const evidence = installedEvidence(root, names, version);
 	const legacyDependencies = {
 		...legacy.summary,
 		resolved: installedLegacyEvidence(root, policy),
@@ -831,6 +1106,8 @@ async function install() {
 		serverPackages: names,
 		compatLockSha256: compatHash,
 		legacyDependencies,
+		specifierRewrites: specifiers,
+		graphProtection,
 		files: Object.fromEntries(
 			dependencyFiles.map((file) => [file, hash(path.join(output, file))]),
 		),
@@ -928,7 +1205,9 @@ module.exports = {
 	captureReports,
 	hash,
 	parseLock,
-	mergeOverrides,
+	specifierPlan,
+	rewriteSpecifiers,
+	validateMainLock,
 	legacyPolicy,
 	legacySummary,
 	validateLegacyLock,
