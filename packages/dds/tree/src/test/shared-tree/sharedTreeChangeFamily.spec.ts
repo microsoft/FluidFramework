@@ -628,6 +628,23 @@ describe("SharedTreeChangeFamily", () => {
 				 * The next data edit replaces the first value with another value the proposed schema excludes.
 				 */
 				dataConflictedThenIncompatible: "dataConflictedThenIncompatible",
+				/**
+				 * A schema-conflicted proposal rebases over a compatible data edit.
+				 * The edit adds no data conflict but cannot clear the schema conflict.
+				 */
+				schemaConflictedThenCompatible: "schemaConflictedThenCompatible",
+				/**
+				 * A schema-conflicted proposal rebases over an incompatible data edit.
+				 * The edit adds a data conflict without clearing the schema conflict.
+				 */
+				schemaConflictedThenIncompatible: "schemaConflictedThenIncompatible",
+				// As with dataConflictedThenCompatible, another data edit leaves the incompatible authoring schema unchanged.
+				// dataAndSchemaConflictedThenCompatible: "dataAndSchemaConflictedThenCompatible",
+				/**
+				 * A proposal with both a data conflict and a schema conflict rebases over another incompatible data edit.
+				 * Neither conflict can clear.
+				 */
+				dataAndSchemaConflictedThenIncompatible: "dataAndSchemaConflictedThenIncompatible",
 			},
 			schemaOverSchema: {
 				/**
@@ -663,14 +680,12 @@ describe("SharedTreeChangeFamily", () => {
 				/**
 				 * A schema change conflicts when it rebases over a data edit.
 				 * The next schema change is incompatible with the proposal and still permits data the proposal excludes.
-				 * Restoring the original schema leaves the data conflict in place.
 				 */
 				dataConflictedThenIncompatibleCannotResolve:
 					"dataConflictedThenIncompatibleCannotResolve",
 				/**
 				 * A schema change conflicts when it rebases over a data edit.
 				 * The next schema change can resolve the data conflict, but the schema change itself is incompatible.
-				 * Restoring the original schema then allows the proposal to apply if the data conflict was cleared.
 				 */
 				dataConflictedThenIncompatibleCanResolve: "dataConflictedThenIncompatibleCanResolve",
 			},
@@ -706,6 +721,9 @@ describe("SharedTreeChangeFamily", () => {
 					compatible: "dropped",
 					incompatible: "dropped",
 					dataConflictedThenIncompatible: "dropped",
+					schemaConflictedThenCompatible: "dropped",
+					schemaConflictedThenIncompatible: "dropped",
+					dataAndSchemaConflictedThenIncompatible: "dropped",
 				},
 				schemaOverSchema: {
 					compatible: "dropped",
@@ -733,6 +751,9 @@ describe("SharedTreeChangeFamily", () => {
 					compatible: "preserved",
 					incompatible: "dropped",
 					dataConflictedThenIncompatible: "dropped",
+					schemaConflictedThenCompatible: "dropped",
+					schemaConflictedThenIncompatible: "dropped",
+					dataAndSchemaConflictedThenIncompatible: "dropped",
 				},
 				schemaOverSchema: {
 					compatible: "preserved",
@@ -742,7 +763,7 @@ describe("SharedTreeChangeFamily", () => {
 					dataConflictedThenCompatibleCanResolve: "preserved",
 					dataConflictedThenCompatibleCannotResolve: "dropped",
 					dataConflictedThenIncompatibleCannotResolve: "dropped",
-					dataConflictedThenIncompatibleCanResolve: "preserved",
+					dataConflictedThenIncompatibleCanResolve: "dropped",
 				},
 			});
 		});
@@ -934,6 +955,72 @@ describe("SharedTreeChangeFamily", () => {
 					apply(checkout, tag(rebasedOver43, nullSchemaChange.revision));
 
 					const expected = expectations.schemaOverData.dataConflictedThenIncompatible;
+					expectJsonTree(checkout, [43]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? nullSchema : numberSchema,
+					);
+					expectRebaseStatus(rebasedOver43, expected);
+				});
+
+				it(cases.schemaOverData.schemaConflictedThenCompatible, () => {
+					// Rebase `[number | null] -> [number | string]` over `[number | null] -> [number]`, then over `undefined -> 42`.
+					const { checkout, conflictedProposal } =
+						makeSchemaConflictedProposal(numberOrStringSchema);
+					const set42 = makeSetRootChange(42);
+					const rebasedOver42 = rebase(conflictedProposal, set42);
+
+					apply(checkout, set42);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, tag(rebasedOver42, conflictedProposal.revision));
+
+					const expected = expectations.schemaOverData.schemaConflictedThenCompatible;
+					expectJsonTree(checkout, [42]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? numberOrStringSchema : numberSchema,
+					);
+					expectRebaseStatus(rebasedOver42, expected);
+				});
+
+				it(cases.schemaOverData.schemaConflictedThenIncompatible, () => {
+					// Rebase `[number | null] -> [null]` over `[number | null] -> [number]`, then over `undefined -> 42`.
+					const { checkout, conflictedProposal } = makeSchemaConflictedProposal(nullSchema);
+					const set42 = makeSetRootChange(42);
+					const rebasedOver42 = rebase(conflictedProposal, set42);
+
+					apply(checkout, set42);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, tag(rebasedOver42, conflictedProposal.revision));
+
+					const expected = expectations.schemaOverData.schemaConflictedThenIncompatible;
+					expectJsonTree(checkout, [42]);
+					expectSchemaEqual(
+						checkout.storedSchema,
+						expected === "preserved" ? nullSchema : numberSchema,
+					);
+					expectRebaseStatus(rebasedOver42, expected);
+				});
+
+				it(cases.schemaOverData.dataAndSchemaConflictedThenIncompatible, () => {
+					// Rebase `[number | null] -> [null]` over `[number | null] -> [number]`, then over `undefined -> 42 -> 43`.
+					const { checkout, conflictedProposal } = makeSchemaConflictedProposal(nullSchema);
+					const set42 = makeSetRootChange(42);
+					const replaceWith43 = makeSetRootChange(43, false);
+					const rebasedOver42 = rebase(conflictedProposal, set42);
+					expectRebaseStatus(rebasedOver42, "dropped");
+					const rebasedOver43 = rebase(
+						tag(rebasedOver42, conflictedProposal.revision),
+						replaceWith43,
+					);
+
+					apply(checkout, set42);
+					expectJsonTree(checkout, [42]);
+					apply(checkout, replaceWith43);
+					expectJsonTree(checkout, [43]);
+					apply(checkout, tag(rebasedOver43, conflictedProposal.revision));
+
+					const expected = expectations.schemaOverData.dataAndSchemaConflictedThenIncompatible;
 					expectJsonTree(checkout, [43]);
 					expectSchemaEqual(
 						checkout.storedSchema,
@@ -1151,18 +1238,18 @@ describe("SharedTreeChangeFamily", () => {
 				});
 
 				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve, () => {
-					// Rebase `[number | null] -> [null]` over `undefined -> 42`, then over `[number | null] -> [number] -> [number | null]`.
+					// Rebase `[number | null] -> [null]` over `undefined -> 42`, then over `[number | null] -> [number]`.
 					// The installed schema allows 42, but the proposal still excludes it.
-					checkDataConflictedProposalAfterSchemaRestore(
+					checkDataConflictedProposalOverNumber(
 						nullSchema,
 						expectations.schemaOverSchema.dataConflictedThenIncompatibleCannotResolve,
 					);
 				});
 
 				it(cases.schemaOverSchema.dataConflictedThenIncompatibleCanResolve, () => {
-					// Rebase `[number | null] -> [number | string]` over `undefined -> 42`, then over `[number | null] -> [number] -> [number | null]`.
+					// Rebase `[number | null] -> [number | string]` over `undefined -> 42`, then over `[number | null] -> [number]`.
 					// The proposal excludes null, but allows every state permitted by the installed number schema.
-					checkDataConflictedProposalAfterSchemaRestore(
+					checkDataConflictedProposalOverNumber(
 						numberOrStringSchema,
 						expectations.schemaOverSchema.dataConflictedThenIncompatibleCanResolve,
 					);
@@ -1170,24 +1257,33 @@ describe("SharedTreeChangeFamily", () => {
 			});
 		}
 
-		function checkDataConflictedProposalAfterSchemaRestore(
+		function makeSchemaConflictedProposal(proposed: TreeStoredSchema) {
+			const proposal = tag(makeCompareAndSwapChange(numberOrNullSchema, proposed));
+			const installNumber = tag(makeCompareAndSwapChange(numberOrNullSchema, numberSchema));
+			const rebasedOverNumber = rebase(proposal, installNumber);
+			expectRebaseStatus(rebasedOverNumber, "dropped");
+
+			const checkout = checkoutWithContent({
+				schema: numberOrNullSchema,
+				initialTree: undefined,
+			});
+			apply(checkout, installNumber);
+			expectSchemaEqual(checkout.storedSchema, numberSchema);
+			return { checkout, conflictedProposal: tag(rebasedOverNumber, proposal.revision) };
+		}
+
+		function checkDataConflictedProposalOverNumber(
 			proposed: TreeStoredSchema,
-			expectedAfterRestore: "preserved" | "dropped",
+			expected: "preserved" | "dropped",
 		): void {
 			const proposal = tag(makeCompareAndSwapChange(numberOrNullSchema, proposed));
 			const set42 = makeSetRootChange(42);
 			const installNumber = tag(makeCompareAndSwapChange(numberOrNullSchema, numberSchema));
-			const restoreOriginalSchema = tag(makeWideningChange(numberSchema, numberOrNullSchema));
 
 			const rebasedOver42 = rebase(proposal, set42);
 			assert.equal(getConstraintStatus(rebasedOver42), ConstraintStatus.ImplicitViolation);
 			// Installing the number schema breaks the proposal's CAS precondition in both cases.
 			const rebasedOverNumber = rebase(tag(rebasedOver42, proposal.revision), installNumber);
-			expectRebaseStatus(rebasedOverNumber, "dropped");
-			const rebasedOverRestore = rebase(
-				tag(rebasedOverNumber, proposal.revision),
-				restoreOriginalSchema,
-			);
 
 			const checkout = checkoutWithContent({
 				schema: numberOrNullSchema,
@@ -1197,15 +1293,13 @@ describe("SharedTreeChangeFamily", () => {
 			expectJsonTree(checkout, [42]);
 			apply(checkout, installNumber);
 			expectSchemaEqual(checkout.storedSchema, numberSchema);
-			apply(checkout, restoreOriginalSchema);
-			expectSchemaEqual(checkout.storedSchema, numberOrNullSchema);
-			apply(checkout, tag(rebasedOverRestore, proposal.revision));
+			apply(checkout, tag(rebasedOverNumber, proposal.revision));
 			expectJsonTree(checkout, [42]);
 			expectSchemaEqual(
 				checkout.storedSchema,
-				expectedAfterRestore === "preserved" ? proposed : numberOrNullSchema,
+				expected === "preserved" ? proposed : numberSchema,
 			);
-			expectRebaseStatus(rebasedOverRestore, expectedAfterRestore);
+			expectRebaseStatus(rebasedOverNumber, expected);
 		}
 
 		function expectRebaseStatus(
