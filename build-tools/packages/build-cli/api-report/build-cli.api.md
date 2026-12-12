@@ -11,6 +11,7 @@ import { VersionBumpType } from '@fluid-tools/version-tools';
 // @public
 export interface AssertTaggingConfig {
     enabledPaths?: RegExp[];
+    tsconfigDiscoveryTask?: string | false;
 }
 
 // @public

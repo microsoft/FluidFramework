@@ -222,6 +222,15 @@ export interface PolicyConfig {
  */
 export interface AssertTaggingConfig {
 	/**
+	 * The task whose compiler commands select tsconfigs for assert tagging.
+	 * Set to `false` to skip task discovery and use the package's root `tsconfig.json`.
+	 * If the task tree contains no compiler commands, the root config is used instead.
+	 *
+	 * @defaultValue `"compile:esm:packages"`
+	 */
+	tsconfigDiscoveryTask?: string | false;
+
+	/**
 	 * An array of paths under which assert tagging applies to. If this setting is provided, only packages whose paths
 	 * match the regular expressions in this setting will be assert-tagged.
 	 *

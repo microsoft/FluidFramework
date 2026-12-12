@@ -397,20 +397,23 @@ function getDirectlyCalledScripts(script: string, allScriptNames: string[]): str
 				},
 				() => {},
 			);
-		} else if (commandLine.startsWith("npm run ")) {
-			const scriptName = commandLine.substring("npm run ".length);
-			if (scriptName.includes(" ")) {
-				// If the "script name" has a space, it is a "direct" call, but probably
-				// has additional arguments that change exact execution of the script
-				// and therefore is excluded as a "direct" call.
-			} else if (allScriptNames.includes(scriptName)) {
-				directlyCalledScripts.push(scriptName);
-			} else {
-				// This may not be relevant to the calling context, but there aren't
-				// any known reasons why this should be preserved; so raise as an error.
-				throw new Error(
-					`Script '${scriptName}' not found processing command line: '${script}'`,
-				);
+		} else {
+			const runScript = /^(?:npm|pnpm|yarn) run (.+)$/.exec(commandLine);
+			if (runScript) {
+				const scriptName = runScript[1];
+				if (scriptName.includes(" ")) {
+					// If the "script name" has a space, it is a "direct" call, but probably
+					// has additional arguments that change exact execution of the script
+					// and therefore is excluded as a "direct" call.
+				} else if (allScriptNames.includes(scriptName)) {
+					directlyCalledScripts.push(scriptName);
+				} else {
+					// This may not be relevant to the calling context, but there aren't
+					// any known reasons why this should be preserved; so raise as an error.
+					throw new Error(
+						`Script '${scriptName}' not found processing command line: '${script}'`,
+					);
+				}
 			}
 		}
 	}

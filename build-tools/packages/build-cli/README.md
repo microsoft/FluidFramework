@@ -57,6 +57,24 @@ USAGE
 <!-- commandsstop -->
 <!-- prettier-ignore-stop -->
 
+## Assert-tagging configuration
+
+`flub generate assertTags` discovers TypeScript configs from compiler tasks reachable through `compile:esm:packages`.
+Change the starting task in the repository's `flub.config.cjs` (or its shared `fluidBuild.config.cjs`):
+
+```js
+module.exports = {
+	version: 1,
+	assertTagging: {
+		tsconfigDiscoveryTask: "custom-production",
+	},
+};
+```
+
+Set `tsconfigDiscoveryTask` to `false` to skip task discovery and scan each package's root `tsconfig.json` directly.
+The root config is also the fallback when the selected task tree contains no compiler tasks.
+Task discovery does not follow other packages' tasks or weak ordering dependencies.
+
 ## Developer notes
 
 This package outputs its build files to `lib/` instead of `dist/` like most of our other packages. The reason is that
