@@ -10,11 +10,13 @@ const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const { createRequire } = require("node:module");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 
 const registry =
 	"https://pkgs.dev.azure.com/fluidframework/internal/_packaging/internal_AllPackages/npm/registry/";
 const compatLock = "packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml";
 const dependencyFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml"];
+const committedLockFile = "committed-pnpm-lock.yaml";
 const consumerBranch = "refs/heads/test/anthony-server-perf-client";
 const serverBranches = [
 	"refs/heads/test/anthony-server-perf-base",
@@ -98,13 +100,254 @@ function serverClosure(root) {
 	return [...names].sort();
 }
 
-function mergeOverrides(existing, names, version) {
+function parseLock(root, contents) {
+	// The workspace is not installed yet, so use a pinned standalone YAML parser.
+	return JSON.parse(
+		execFileSync("pnpm", ["dlx", "yaml@2.8.2", "--json", "--single", "--strict"], {
+			cwd: root,
+			input: contents,
+			encoding: "utf8",
+			maxBuffer: 16 * 1024 * 1024,
+			stdio: ["pipe", "pipe", "inherit"],
+		}),
+	);
+}
+
+function packageKey(snapshot) {
+	return snapshot.split("(")[0];
+}
+
+function packageName(snapshot) {
+	const key = packageKey(snapshot);
+	return key.slice(0, key.lastIndexOf("@"));
+}
+
+function snapshotReference(lock, name, reference) {
+	const key = `${name}@${reference}`;
+	check(
+		typeof reference === "string" &&
+			(lock.snapshots[key] !== undefined || lock.snapshots[reference] !== undefined),
+		`Missing committed dependency snapshot: ${key}`,
+	);
+	return lock.snapshots[key] === undefined ? reference : key;
+}
+
+function legacyPolicy(lock, names) {
+	check(String(lock.lockfileVersion) === "9.0", "Unsupported committed lockfile format.");
+	const selected = new Set(names);
+	const dependencies = (snapshot) => ({
+		...snapshot.dependencies,
+		...snapshot.optionalDependencies,
+	});
+	const roots = Object.keys(lock.snapshots)
+		.filter(
+			(key) =>
+				!selected.has(packageName(key)) &&
+				Object.keys(dependencies(lock.snapshots[key])).some((name) => selected.has(name)),
+		)
+		.sort();
+	check(roots.length > 0, "No historical client dependencies found in the committed lock.");
+	const snapshots = {};
+	const packages = {};
+	const overrides = {};
+	const pending = [...roots];
+	while (pending.length > 0) {
+		const key = pending.pop();
+		if (snapshots[key] !== undefined) {
+			continue;
+		}
+		const snapshot = lock.snapshots[key];
+		const plain = packageKey(key);
+		const metadata = lock.packages[plain];
+		check(
+			typeof metadata?.resolution?.integrity === "string",
+			`Missing committed legacy integrity: ${plain}`,
+		);
+		snapshots[key] = snapshot;
+		packages[plain] = metadata;
+		for (const [name, reference] of Object.entries(dependencies(snapshot))) {
+			pending.push(snapshotReference(lock, name, reference));
+			if (selected.has(name)) {
+				const selector = `${plain}>${name}`;
+				const version = packageKey(reference);
+				check(
+					/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version),
+					`Unsupported legacy override target: ${selector} -> ${reference}`,
+				);
+				check(
+					overrides[selector] === undefined || overrides[selector] === version,
+					`Conflicting legacy peer-context resolutions: ${selector}`,
+				);
+				overrides[selector] = version;
+			}
+		}
+	}
+	const lookups = new Set(roots.map(packageName));
+	const importers = [];
+	for (const [importer, groups] of Object.entries(lock.importers)) {
+		for (const field of ["dependencies", "devDependencies", "optionalDependencies"]) {
+			for (const [name, value] of Object.entries(groups[field] ?? {})) {
+				check(
+					selected.has(name) || !selected.has(packageName(value.version)),
+					`Uncovered historical server alias: ${importer} ${name}`,
+				);
+				if (roots.includes(`${name}@${value.version}`) || roots.includes(value.version)) {
+					lookups.add(name);
+					importers.push({ importer, field, name, reference: value });
+				}
+			}
+		}
+	}
+	importers.sort((left, right) =>
+		`${left.importer}:${left.field}:${left.name}`.localeCompare(
+			`${right.importer}:${right.field}:${right.name}`,
+		),
+	);
+	return { roots, snapshots, packages, overrides, importers, lookups: [...lookups].sort() };
+}
+
+function legacySummary(policy, committedLockSha256) {
+	return {
+		committedLockSha256,
+		roots: policy.roots,
+		overrides: policy.overrides,
+		importers: policy.importers,
+		snapshotCount: Object.keys(policy.snapshots).length,
+		packageCount: Object.keys(policy.packages).length,
+	};
+}
+
+function validateLegacyLock(policy, lock) {
+	for (const { importer, field, name, reference } of policy.importers) {
+		check(
+			isDeepStrictEqual(lock.importers?.[importer]?.[field]?.[name], reference),
+			`Committed legacy importer changed: ${importer} ${name}`,
+		);
+	}
+	for (const section of ["snapshots", "packages"]) {
+		for (const [key, expected] of Object.entries(policy[section])) {
+			check(
+				isDeepStrictEqual(lock[section]?.[key], expected),
+				`Committed legacy ${section} changed: ${key}`,
+			);
+		}
+	}
+}
+
+function validateLegacyEvidence(policy, resolved) {
+	check(Array.isArray(resolved), "Missing installed legacy dependency evidence.");
+	for (const [selector, version] of Object.entries(policy.overrides)) {
+		check(
+			resolved.some((entry) => entry.selector === selector && entry.version === version),
+			`Missing installed legacy edge: ${selector}`,
+		);
+	}
+	for (const entry of resolved) {
+		check(
+			policy.overrides[entry.selector] === entry.version &&
+				typeof entry.parentManifestPath === "string" &&
+				typeof entry.manifestPath === "string" &&
+				/^[a-f0-9]{64}$/.test(entry.manifestSha256),
+			`Invalid installed legacy edge: ${entry.selector}`,
+		);
+	}
+}
+
+function installedLegacyEvidence(root, policy) {
+	const listing = JSON.parse(
+		command(
+			"pnpm",
+			["list", "--recursive", "--depth", "Infinity", "--json", ...policy.lookups],
+			root,
+		),
+	);
+	const parents = new Map();
+	function collect(node) {
+		if (node.path !== undefined) {
+			const file = path.join(node.path, "package.json");
+			if (fs.existsSync(file)) {
+				const manifest = json(file);
+				const key = `${manifest.name}@${manifest.version}`;
+				if (policy.roots.some((entry) => packageKey(entry) === key)) {
+					parents.set(fs.realpathSync(file), key);
+				}
+			}
+		}
+		for (const child of Object.values({
+			...node.dependencies,
+			...node.devDependencies,
+			...node.optionalDependencies,
+		})) {
+			collect(child);
+		}
+	}
+	for (const node of listing) {
+		collect(node);
+	}
+	for (const key of policy.roots) {
+		check(
+			[...parents.values()].includes(packageKey(key)),
+			`Missing installed legacy root: ${key}`,
+		);
+	}
+	const visited = new Set();
+	const resolved = [];
+	const relative = (file) => path.relative(root, file).split(path.sep).join("/");
+	function visit(file, parent) {
+		if (visited.has(file)) {
+			return;
+		}
+		visited.add(file);
+		for (const [selector, version] of Object.entries(policy.overrides)) {
+			if (!selector.startsWith(`${parent}>`)) {
+				continue;
+			}
+			const name = selector.slice(parent.length + 1);
+			const child = resolveManifest(file, name);
+			const manifest = json(child);
+			check(
+				manifest.name === name && manifest.version === version,
+				`Installed legacy edge changed: ${selector} -> ${manifest.version}, expected ${version}`,
+			);
+			resolved.push({
+				selector,
+				version,
+				parentManifestPath: relative(file),
+				manifestPath: relative(child),
+				manifestSha256: hash(child),
+			});
+			visit(child, `${name}@${version}`);
+		}
+	}
+	for (const [file, key] of parents) {
+		visit(file, key);
+	}
+	resolved.sort((left, right) =>
+		`${left.selector}:${left.parentManifestPath}`.localeCompare(
+			`${right.selector}:${right.parentManifestPath}`,
+		),
+	);
+	validateLegacyEvidence(policy, resolved);
+	return resolved;
+}
+
+function mergeOverrides(existing, names, version, legacyOverrides = {}) {
 	validateVersion(version);
 	check(
 		existing !== null && typeof existing === "object" && !Array.isArray(existing),
 		"Existing pnpm overrides must be an object.",
 	);
-	return { ...existing, ...Object.fromEntries(names.map((name) => [name, version])) };
+	for (const [selector, target] of Object.entries(legacyOverrides)) {
+		check(
+			existing[selector] === undefined || existing[selector] === target,
+			`Legacy protection conflicts with an existing override: ${selector}`,
+		);
+	}
+	return {
+		...existing,
+		...Object.fromEntries(names.map((name) => [name, version])),
+		...legacyOverrides,
+	};
 }
 
 function clientPackages(root) {
@@ -255,9 +498,9 @@ function installedEvidence(root, names, version) {
 	return { resolved: [...resolved.values()], consumers, launchers };
 }
 
-function validateArtifact(root, directory, version, consumerSha, names) {
+function validateArtifact(root, directory, version, consumerSha, names, legacy) {
 	const manifest = json(path.join(directory, "manifest.json"));
-	check(manifest.schemaVersion === 1, "Unsupported lab dependency manifest.");
+	check(manifest.schemaVersion === 2, "Unsupported lab dependency manifest.");
 	check(
 		manifest.serverTestVersion === version,
 		"Dependency artifact server version does not match the queue parameter.",
@@ -292,6 +535,21 @@ function validateArtifact(root, directory, version, consumerSha, names) {
 			`Dependency artifact hash mismatch: ${file}`,
 		);
 	}
+	check(
+		hash(path.join(directory, committedLockFile)) === legacy.summary.committedLockSha256,
+		"Dependency artifact committed lockfile does not match the source checkout.",
+	);
+	for (const [key, value] of Object.entries(legacy.summary)) {
+		check(
+			isDeepStrictEqual(manifest.legacyDependencies?.[key], value),
+			`Dependency artifact legacy protection changed: ${key}`,
+		);
+	}
+	validateLegacyEvidence(legacy.policy, manifest.legacyDependencies.resolved);
+	validateLegacyLock(
+		legacy.policy,
+		parseLock(root, fs.readFileSync(path.join(directory, "pnpm-lock.yaml"))),
+	);
 	return manifest;
 }
 
@@ -358,6 +616,27 @@ async function install() {
 		"CI_LAB_OUTPUT must be an absolute artifact directory.",
 	);
 	const names = serverClosure(root);
+	const committedContents = execFileSync("git", ["show", "HEAD:pnpm-lock.yaml"], {
+		cwd: root,
+		maxBuffer: 16 * 1024 * 1024,
+	});
+	const policy = legacyPolicy(parseLock(root, committedContents), names);
+	const legacy = {
+		policy,
+		summary: legacySummary(
+			policy,
+			createHash("sha256").update(committedContents).digest("hex"),
+		),
+	};
+	for (const file of clientPackages(root)) {
+		const manifest = json(file);
+		check(
+			!Object.keys(policy.overrides).some((key) =>
+				key.startsWith(`${manifest.name}@${manifest.version}>`),
+			),
+			`Legacy selector would exempt current workspace consumer: ${manifest.name}`,
+		);
+	}
 	const consumerSha = command("git", ["rev-parse", "HEAD"], root);
 	const compatHash = hash(path.join(root, compatLock));
 	check(
@@ -369,7 +648,7 @@ async function install() {
 		const existing = JSON.parse(
 			command("pnpm", ["config", "get", "overrides", "--json"], root),
 		);
-		const overrides = mergeOverrides(existing, names, version);
+		const overrides = mergeOverrides(existing, names, version, policy.overrides);
 		command(
 			"pnpm",
 			[
@@ -393,7 +672,7 @@ async function install() {
 	} else {
 		const input = process.env.CI_LAB_INPUT;
 		check(input !== undefined, "Missing dependency artifact directory.");
-		previous = validateArtifact(root, input, version, consumerSha, names);
+		previous = validateArtifact(root, input, version, consumerSha, names, legacy);
 		for (const file of dependencyFiles) {
 			fs.copyFileSync(path.join(input, file), path.join(root, file));
 		}
@@ -416,19 +695,29 @@ async function install() {
 		}
 	}
 	const evidence = installedEvidence(root, names, version);
+	validateLegacyLock(
+		policy,
+		parseLock(root, fs.readFileSync(path.join(root, "pnpm-lock.yaml"))),
+	);
+	const legacyDependencies = {
+		...legacy.summary,
+		resolved: installedLegacyEvidence(root, policy),
+	};
 	const serverBuild = previous?.serverBuild ?? (await serverBuildMetadata(buildId));
 	fs.mkdirSync(output, { recursive: true });
 	for (const file of dependencyFiles) {
 		fs.copyFileSync(path.join(root, file), path.join(output, file));
 	}
 	fs.copyFileSync(path.join(root, compatLock), path.join(output, "compat-pnpm-lock.yaml"));
+	fs.writeFileSync(path.join(output, committedLockFile), committedContents);
 	const manifest = {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		serverTestVersion: version,
 		serverBuild,
 		consumerSha,
 		serverPackages: names,
 		compatLockSha256: compatHash,
+		legacyDependencies,
 		files: Object.fromEntries(
 			dependencyFiles.map((file) => [file, hash(path.join(output, file))]),
 		),
@@ -526,6 +815,11 @@ module.exports = {
 	captureReports,
 	hash,
 	mergeOverrides,
+	legacyPolicy,
+	legacySummary,
+	validateLegacyLock,
+	validateLegacyEvidence,
+	installedLegacyEvidence,
 	serverClosure,
 	validateArtifact,
 	validateVersion,
