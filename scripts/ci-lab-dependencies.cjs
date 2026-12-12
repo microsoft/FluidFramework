@@ -24,7 +24,7 @@ const consumerBranches = [
 ];
 // The cleanup consumer has the same dependency inputs as this shared consumer commit.
 // A frozen install still rejects manifest or lockfile drift.
-const primaryConsumerSha = "92421522a2f1e26ec84bf60293e610b0609eb699";
+const primaryConsumerSha = "4487f357981bdd4974f28314da7e262aa08df2f3";
 const serverBranches = [
 	"refs/heads/test/anthony-server-perf-base",
 	"refs/heads/test/anthony-server-perf-fix",
@@ -256,21 +256,101 @@ function legacySummary(policy, committedLockSha256) {
 	};
 }
 
-function validateLegacyLock(policy, lock) {
+function validateLegacyLock(policy, lock, onMismatch) {
+	const mismatches = [];
+	function compare(section, key, field, expected, actual) {
+		if (isDeepStrictEqual(expected, actual)) {
+			return;
+		}
+		if (
+			expected !== null &&
+			actual !== null &&
+			typeof expected === "object" &&
+			typeof actual === "object" &&
+			Array.isArray(expected) === Array.isArray(actual)
+		) {
+			for (const name of [
+				...new Set([...Object.keys(expected), ...Object.keys(actual)]),
+			].sort()) {
+				compare(section, key, [...field, name], expected[name], actual[name]);
+			}
+			return;
+		}
+		mismatches.push({
+			section,
+			key,
+			field,
+			expectedPresent: expected !== undefined,
+			actualPresent: actual !== undefined,
+			expected,
+			actual,
+		});
+	}
 	for (const { importer, field, name, reference } of policy.importers) {
-		check(
-			isDeepStrictEqual(lock.importers?.[importer]?.[field]?.[name], reference),
-			`Committed legacy importer changed: ${importer} ${name}`,
+		compare(
+			"importers",
+			importer,
+			[field, name],
+			reference,
+			lock.importers?.[importer]?.[field]?.[name],
 		);
 	}
 	for (const section of ["snapshots", "packages"]) {
 		for (const [key, expected] of Object.entries(policy[section])) {
-			check(
-				isDeepStrictEqual(lock[section]?.[key], expected),
-				`Committed legacy ${section} changed: ${key}`,
-			);
+			compare(section, key, [], expected, lock[section]?.[key]);
 		}
 	}
+	if (mismatches.length > 0) {
+		for (const mismatch of mismatches) {
+			console.error(`CI lab legacy mismatch: ${JSON.stringify(mismatch)}`);
+		}
+		onMismatch?.(mismatches);
+		const first = mismatches[0];
+		check(
+			false,
+			first.section === "importers"
+				? `Committed legacy importer changed: ${first.key} ${first.field[1]}`
+				: `Committed legacy ${first.section} changed: ${first.key}`,
+		);
+	}
+}
+
+function captureLegacyFailure(
+	output,
+	committedContents,
+	resolvedContents,
+	mismatches,
+	consumerSha,
+) {
+	check(path.isAbsolute(output), "Diagnostic output must be absolute.");
+	const directory = path.join(path.dirname(output), "lab-dependency-diagnostics-unusable");
+	fs.mkdirSync(directory, { recursive: true });
+	const failure = fs.mkdtempSync(path.join(directory, "failure-"));
+	fs.writeFileSync(path.join(failure, committedLockFile), committedContents);
+	fs.writeFileSync(path.join(failure, "failed-resolved-pnpm-lock.yaml"), resolvedContents);
+	const diagnostic = {
+		diagnosticOnly: true,
+		usableAsPreparation: false,
+		reason: "Protected legacy dependency validation failed.",
+		buildId: process.env.BUILD_BUILDID,
+		consumerSha,
+		serverVersion: process.env.CI_LAB_SERVER_VERSION,
+		registry,
+		node: process.version,
+		mismatches,
+		files: Object.fromEntries(
+			[committedLockFile, "failed-resolved-pnpm-lock.yaml"].map((file) => [
+				file,
+				hash(path.join(failure, file)),
+			]),
+		),
+	};
+	fs.writeFileSync(
+		path.join(failure, "diagnostic.json"),
+		`${JSON.stringify(diagnostic, null, 2)}\n`,
+	);
+	console.log("##vso[task.setvariable variable=CI_LAB_DIAGNOSTICS_CAPTURED]true");
+	return failure;
 }
 
 function validateLegacyEvidence(policy, resolved) {
@@ -745,10 +825,10 @@ async function install() {
 		}
 	}
 	const evidence = installedEvidence(root, names, version);
-	validateLegacyLock(
-		policy,
-		parseLock(root, fs.readFileSync(path.join(root, "pnpm-lock.yaml"))),
-	);
+	const resolvedContents = fs.readFileSync(path.join(root, "pnpm-lock.yaml"));
+	validateLegacyLock(policy, parseLock(root, resolvedContents), (mismatches) => {
+		captureLegacyFailure(output, committedContents, resolvedContents, mismatches, consumerSha);
+	});
 	const legacyDependencies = {
 		...legacy.summary,
 		resolved: installedLegacyEvidence(root, policy),
@@ -870,6 +950,7 @@ module.exports = {
 	legacyPolicy,
 	legacySummary,
 	validateLegacyLock,
+	captureLegacyFailure,
 	validateLegacyEvidence,
 	installedLegacyEvidence,
 	serverClosure,
