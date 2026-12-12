@@ -9,6 +9,7 @@ const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const { createRequire } = require("node:module");
+const os = require("node:os");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 
@@ -23,7 +24,7 @@ const consumerBranches = [
 ];
 // The cleanup consumer has the same dependency inputs as this shared consumer commit.
 // A frozen install still rejects manifest or lockfile drift.
-const primaryConsumerSha = "746e8340e0234ef823a89a83fefa9f80405c5091";
+const primaryConsumerSha = "92421522a2f1e26ec84bf60293e610b0609eb699";
 const serverBranches = [
 	"refs/heads/test/anthony-server-perf-base",
 	"refs/heads/test/anthony-server-perf-fix",
@@ -107,16 +108,48 @@ function serverClosure(root) {
 }
 
 function parseLock(root, contents) {
-	// The workspace is not installed yet, so use a pinned standalone YAML parser.
-	return JSON.parse(
-		execFileSync("pnpm", ["dlx", "yaml@2.8.2", "--json", "--single", "--strict"], {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fluid-ci-lab-yaml-"));
+	try {
+		fs.writeFileSync(
+			path.join(directory, "package.json"),
+			JSON.stringify({
+				private: true,
+				packageManager: json(path.join(root, "package.json")).packageManager,
+				dependencies: { yaml: "2.8.2" },
+			}),
+		);
+		fs.copyFileSync(path.join(root, ".npmrc"), path.join(directory, ".npmrc"));
+		const args = [
+			"install",
+			"--dir",
+			directory,
+			"--ignore-workspace",
+			"--ignore-scripts",
+			"--no-frozen-lockfile",
+		];
+		const hook = path.join(root, ".pnpmfile.cjs");
+		if (fs.existsSync(hook)) {
+			args.push(`--config.pnpmfile=${hook}`);
+		}
+		execFileSync("pnpm", args, {
 			cwd: root,
-			input: contents,
-			encoding: "utf8",
-			maxBuffer: 16 * 1024 * 1024,
-			stdio: ["pipe", "pipe", "inherit"],
-		}),
-	);
+			stdio: ["ignore", 2, 2],
+		});
+		// Parse the complete source: the YAML CLI rejects some valid stream chunk boundaries.
+		const parser = require(path.join(directory, "node_modules", "yaml"));
+		const documents = parser.parseAllDocuments(contents.toString("utf8"), { strict: true });
+		check(documents.length === 1, "Lockfile must contain exactly one YAML document.");
+		const document = documents[0];
+		if (document.errors.length > 0) {
+			throw document.errors[0];
+		}
+		for (const warning of document.warnings) {
+			console.error(warning);
+		}
+		return JSON.parse(JSON.stringify(document));
+	} finally {
+		fs.rmSync(directory, { recursive: true, force: true });
+	}
 }
 
 function packageKey(snapshot) {
@@ -832,6 +865,7 @@ function captureReports(before) {
 module.exports = {
 	captureReports,
 	hash,
+	parseLock,
 	mergeOverrides,
 	legacyPolicy,
 	legacySummary,
