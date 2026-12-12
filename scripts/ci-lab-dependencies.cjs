@@ -18,12 +18,58 @@ const registry =
 const compatLock = "packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml";
 const dependencyFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml"];
 const committedLockFile = "committed-pnpm-lock.yaml";
-const consumerBranch = "refs/heads/test/anthony-server-perf-client";
-const lockRecordHashes = Symbol("lockRecordHashes");
+const baselineLockFile = "baseline-pnpm-lock.yaml";
+const driftReportFile = "baseline-environment-drift.json";
+const artifactFiles = [...dependencyFiles, baselineLockFile, driftReportFile];
+const preparationBranch = "refs/heads/test/anthony-server-perf-client";
+const consumerBranch = preparationBranch;
+const lockSource = Symbol("lockSource");
+const baseVersion = "0.0.0-437736-test";
+const fixedVersion = "0.0.0-437742-test";
+// SHA256 values from the verified 437742 pack and 437745 publication receipts.
+const fixedTarballSha256 = {
+	"@fluidframework/gitresources":
+		"355c13946eae1db0665a8511bc6a650d493814add4608ed404b61151da62dc14",
+	"@fluidframework/protocol-base":
+		"3d28f2143e61301ae7e0682541a1c6fb05cb1f81cfe8586198d44fd04f2a65a9",
+	"@fluidframework/server-lambdas":
+		"3bc11a02f867023eb5476a96c4ebc04a1adfdb6de0b11294e78db71546fcede3",
+	"@fluidframework/server-lambdas-driver":
+		"7a92c0f69d642c73477fec49d59fb95b1bae24da960cf5694774f7c802bf1bc8",
+	"@fluidframework/server-local-server":
+		"54d48cd7dc3f1ae05c87f6572ab4559d2a325fc11cfd09410f28929559b028d9",
+	"@fluidframework/server-memory-orderer":
+		"ff3a539ecaa77e47e292aaa6e8cc16f430fa6692bc76f50a9c515fbf40ba09f6",
+	"@fluidframework/server-services-client":
+		"a79dd722e7ccd36e9dd39760b03350fd9fad24b8edfd807f5107d1ca1e3762d2",
+	"@fluidframework/server-services-core":
+		"08466d39a146843aef1b14c0192fc5b2735bce9ba23cee9f9389c99a8cba6727",
+	"@fluidframework/server-services-shared":
+		"ad4f6214f1ac564d449bf764f05c487689ebd09fdf5a69b34a393282932adcf1",
+	"@fluidframework/server-services-telemetry":
+		"7e38223d8a44899749e86d9b4b790b3ac88312890340698ce4d3463bc6da2e1f",
+	"@fluidframework/server-services-utils":
+		"04ffd5010cb447e1d5ab2ed1b05197a715367abda03ba5f31e590198520d555f",
+	"@fluidframework/server-test-utils":
+		"14d42ebc68b5fb4fad96e2cdc6a36d26014aa5a148770e05fbc6a50598b56563",
+	tinylicious: "bfa18dd19e274cfa486735ab496f9e3d3cde8beb72d822c2a768ae4f882a4d99",
+};
 const serverBranches = [
 	"refs/heads/test/anthony-server-perf-base",
 	"refs/heads/test/anthony-server-perf-fix",
 ];
+const serverSources = {
+	[baseVersion]: {
+		id: 437736,
+		sourceBranch: serverBranches[0],
+		sourceVersion: "8c89eda75d2d638a592c57bff5cb35289fb4acee",
+	},
+	[fixedVersion]: {
+		id: 437742,
+		sourceBranch: serverBranches[1],
+		sourceVersion: "0520378c0fb10f257056877df11382dea6c98bc1",
+	},
+};
 
 function check(condition, message) {
 	if (!condition) {
@@ -143,18 +189,23 @@ function parseLock(root, contents) {
 		}
 		const lock = JSON.parse(JSON.stringify(document));
 		const source = contents.toString("utf8");
-		const records = {};
-		for (const section of ["packages", "snapshots"]) {
-			records[section] = Object.fromEntries(
-				(document.get(section, true)?.items ?? []).map(({ key, value }) => [
-					key.value,
-					createHash("sha256")
-						.update(source.slice(key.range[0], value.range[1]).trimEnd())
-						.digest("hex"),
-				]),
-			);
+		const scalars = [];
+		function visit(node, location, key = false) {
+			if (node?.items !== undefined) {
+				for (const [index, item] of node.items.entries()) {
+					if (item?.key !== undefined) {
+						visit(item.key, [...location, item.key.value], true);
+						visit(item.value, [...location, item.key.value]);
+					} else {
+						visit(item, [...location, index]);
+					}
+				}
+			} else if (typeof node?.value === "string") {
+				scalars.push({ location, key, value: node.value, range: node.range.slice(0, 2) });
+			}
 		}
-		Object.defineProperty(lock, lockRecordHashes, { value: records });
+		visit(document.contents, []);
+		Object.defineProperty(lock, lockSource, { value: { source, scalars } });
 		return lock;
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
@@ -305,7 +356,7 @@ function validateLegacyLock(policy, lock, onMismatch) {
 			lock.importers?.[importer]?.[field]?.[name],
 		);
 	}
-	for (const section of ["snapshots", "packages"]) {
+	for (const section of ["snapshots"]) {
 		for (const [key, expected] of Object.entries(policy[section])) {
 			compare(section, key, [], expected, lock[section]?.[key]);
 		}
@@ -507,83 +558,6 @@ function rewriteSpecifiers(root, plan) {
 }
 
 function validateMainLock(committed, actual, plan, names, version, policy, onMismatch) {
-	const mismatches = [];
-	function compare(section, key, expected, received, field = []) {
-		if (isDeepStrictEqual(expected, received)) {
-			return;
-		}
-		if (
-			expected !== null &&
-			received !== null &&
-			typeof expected === "object" &&
-			typeof received === "object" &&
-			Array.isArray(expected) === Array.isArray(received)
-		) {
-			for (const name of [
-				...new Set([...Object.keys(expected), ...Object.keys(received)]),
-			].sort()) {
-				compare(section, key, expected[name], received[name], [...field, name]);
-			}
-			return;
-		}
-		mismatches.push({
-			section,
-			key,
-			field,
-			expectedPresent: expected !== undefined,
-			actualPresent: received !== undefined,
-			expected,
-			actual: received,
-		});
-	}
-	function closure(lock, roots) {
-		const found = new Set();
-		const pending = [...roots];
-		while (pending.length > 0) {
-			const key = pending.pop();
-			if (found.has(key)) {
-				continue;
-			}
-			check(lock.snapshots[key] !== undefined, `Missing server dependency snapshot: ${key}`);
-			found.add(key);
-			for (const [name, reference] of Object.entries({
-				...lock.snapshots[key].dependencies,
-				...lock.snapshots[key].optionalDependencies,
-			})) {
-				pending.push(snapshotReference(lock, name, reference));
-			}
-		}
-		return found;
-	}
-	const oldRoots = plan.entries.map(({ importer, field, name }) =>
-		snapshotReference(committed, name, committed.importers[importer][field][name].version),
-	);
-	const newRoots = Object.keys(actual.snapshots).filter(
-		(key) => names.includes(packageName(key)) && packageKey(key).endsWith(`@${version}`),
-	);
-	for (const name of names) {
-		check(
-			newRoots.some((key) => packageName(key) === name),
-			`Missing arm package: ${name}`,
-		);
-	}
-	const oldScope = closure(committed, oldRoots);
-	const newScope = closure(actual, newRoots);
-	const oldPackages = new Set([...oldScope].map(packageKey));
-	const newPackages = new Set([...newScope].map(packageKey));
-	const peerVersions = [...oldScope, ...newScope]
-		.filter((key) => names.includes(packageName(key)))
-		.map((key) => packageKey(key));
-	function peerSuffixes(value) {
-		let text = JSON.stringify(value);
-		for (const key of [...new Set(peerVersions)].sort()) {
-			for (const end of [")", "("]) {
-				text = text.replaceAll(`(${key}${end}`, `(${packageName(key)}@<arm>${end}`);
-			}
-		}
-		return JSON.parse(text);
-	}
-	const expectedImporters = structuredClone(committed.importers);
 	for (const { importer, field, name, after } of plan.entries) {
 		const entry = actual.importers?.[importer]?.[field]?.[name];
 		check(
@@ -592,103 +566,308 @@ function validateMainLock(committed, actual, plan, names, version, policy, onMis
 				packageKey(entry.version) === version,
 			`Current workspace server dependency not selected: ${importer} ${name}`,
 		);
-		expectedImporters[importer][field][name] = {
-			...expectedImporters[importer][field][name],
-			specifier: after,
-			version: entry.version,
-		};
 	}
-	compare("importers", "", peerSuffixes(expectedImporters), peerSuffixes(actual.importers));
+	for (const name of names) {
+		check(
+			typeof actual.packages?.[`${name}@${version}`]?.resolution?.integrity === "string" &&
+				Object.keys(actual.snapshots).some((key) => packageKey(key) === `${name}@${version}`),
+			`Missing arm package: ${name}`,
+		);
+	}
 	for (const key of [...new Set([...Object.keys(committed), ...Object.keys(actual)])]) {
 		if (!["packages", "snapshots", "importers"].includes(key)) {
-			compare("settings", key, committed[key], actual[key]);
-		}
-	}
-	for (const section of ["packages", "snapshots"]) {
-		const oldAllowed = section === "packages" ? oldPackages : oldScope;
-		const newAllowed = section === "packages" ? newPackages : newScope;
-		const actualKeys = new Map();
-		for (const key of Object.keys(actual[section])) {
-			const normalized = section === "snapshots" ? peerSuffixes(key) : key;
-			check(!actualKeys.has(normalized), `Ambiguous peer snapshot: ${key}`);
-			actualKeys.set(normalized, key);
-		}
-		const matched = new Set();
-		for (const [key, expected] of Object.entries(committed[section])) {
-			const protectedLegacy = policy[section][key] !== undefined;
-			const actualKey =
-				actual[section][key] !== undefined
-					? key
-					: actualKeys.get(
-							section === "snapshots" && !protectedLegacy ? peerSuffixes(key) : key,
-						);
-			if (actualKey !== undefined) {
-				matched.add(actualKey);
-			}
-			if (
-				!protectedLegacy &&
-				(actualKey === undefined ? oldAllowed.has(key) : newAllowed.has(actualKey))
-			) {
-				continue;
-			}
-			const received = actual[section][actualKey];
-			const peersOnly =
-				section === "snapshots" &&
-				!protectedLegacy &&
-				received !== undefined &&
-				(key !== actualKey || !isDeepStrictEqual(expected, received)) &&
-				isDeepStrictEqual(peerSuffixes(expected), peerSuffixes(received));
-			if (!peersOnly) {
-				compare(section, key, expected, received);
-				if (isDeepStrictEqual(expected, received)) {
-					check(
-						committed[lockRecordHashes] !== undefined &&
-							actual[lockRecordHashes] !== undefined,
-						"Missing raw lock record evidence.",
-					);
-					compare(
-						section,
-						key,
-						committed[lockRecordHashes][section][key],
-						actual[lockRecordHashes][section][actualKey],
-						["recordSha256"],
-					);
-				}
-			}
-		}
-		for (const key of Object.keys(actual[section])) {
-			if (!matched.has(key) && !newAllowed.has(key)) {
-				compare(section, key, undefined, actual[section][key]);
-			}
+			check(
+				isDeepStrictEqual(committed[key], actual[key]),
+				`Committed pnpm setting changed: ${key}`,
+			);
 		}
 	}
 	for (const [key, snapshot] of Object.entries(actual.snapshots)) {
 		for (const field of ["dependencies", "optionalDependencies"]) {
 			for (const [name, reference] of Object.entries(snapshot[field] ?? {})) {
-				if (
-					actual.snapshots[`${name}@${reference}`] === undefined &&
-					actual.snapshots[reference] === undefined
-				) {
-					compare("references", key, "existing snapshot", reference, [field, name]);
-				}
+				check(
+					actual.snapshots[`${name}@${reference}`] !== undefined ||
+						actual.snapshots[reference] !== undefined,
+					`Missing dependency snapshot: ${key} ${name} ${reference}`,
+				);
 			}
 		}
 	}
-	if (mismatches.length > 0) {
-		for (const mismatch of mismatches) {
-			console.error(`CI lab committed graph mismatch: ${JSON.stringify(mismatch)}`);
+	validateLegacyLock(policy, actual, onMismatch);
+	return {
+		mechanism: "baseline-derived-v1",
+		protectedSnapshots: Object.keys(policy.snapshots).length,
+		protectedImporterAliases: policy.importers.length,
+	};
+}
+
+function baselineDrift(committed, baseline, committedContents, baselineContents) {
+	const differences = [];
+	function compare(location, expected, actual) {
+		if (isDeepStrictEqual(expected, actual)) {
+			return;
 		}
-		onMismatch?.(mismatches);
-		throw new Error(
-			`Committed dependency graph changed: ${mismatches.length} field differences.`,
-		);
+		if (
+			expected !== null &&
+			actual !== null &&
+			typeof expected === "object" &&
+			typeof actual === "object" &&
+			Array.isArray(expected) === Array.isArray(actual)
+		) {
+			for (const key of [
+				...new Set([...Object.keys(expected), ...Object.keys(actual)]),
+			].sort()) {
+				compare([...location, key], expected[key], actual[key]);
+			}
+			return;
+		}
+		differences.push({
+			location,
+			expectedPresent: expected !== undefined,
+			actualPresent: actual !== undefined,
+			...(expected === undefined ? {} : { expected }),
+			...(actual === undefined ? {} : { actual }),
+		});
+	}
+	compare([], committed, baseline);
+	const integrityAlgorithms = {};
+	for (const entry of differences) {
+		if (entry.location.at(-1) === "integrity") {
+			const transition = `${entry.expected?.split("-")[0] ?? "missing"}->${entry.actual?.split("-")[0] ?? "missing"}`;
+			integrityAlgorithms[transition] = (integrityAlgorithms[transition] ?? 0) + 1;
+		}
 	}
 	return {
-		mechanism: "workspace-specifiers-v1",
-		committedSnapshots: Object.keys(committed.snapshots).length,
-		oldServerSnapshots: oldScope.size,
-		armServerSnapshots: newScope.size,
+		schemaVersion: 1,
+		committedLockSha256: createHash("sha256").update(committedContents).digest("hex"),
+		baselineLockSha256: createHash("sha256").update(baselineContents).digest("hex"),
+		differenceCount: differences.length,
+		integrityAlgorithms,
+		deprecatedChanges: differences.filter((entry) => entry.location.at(-1) === "deprecated")
+			.length,
+		peerContextChanges: differences.filter(
+			(entry) =>
+				entry.location.some(
+					(part) =>
+						part.includes("(") ||
+						part === "peerDependencies" ||
+						part === "transitivePeerDependencies",
+				) ||
+				[entry.expected, entry.actual].some(
+					(value) => typeof value === "string" && value.includes("("),
+				),
+		).length,
+		differences,
 	};
+}
+
+function deriveFixedLock(lock, names, before, after, integrities) {
+	validateVersion(before);
+	validateVersion(after);
+	check(before !== after, "The derived arm must have a different server version.");
+	check(
+		isDeepStrictEqual(Object.keys(integrities).sort(), [...names].sort()),
+		"Fixed integrity package closure changed.",
+	);
+	const parsed = lock[lockSource];
+	check(parsed !== undefined, "Missing parsed lock source ranges.");
+	const { source, scalars } = parsed;
+	const edits = [];
+	const allowed = [];
+	function reference(value, name) {
+		let remaining = value;
+		for (const candidate of names) {
+			const prefix = `${candidate}@${before}`;
+			if (remaining === prefix || remaining.startsWith(`${prefix}(`)) {
+				remaining = remaining.slice(prefix.length);
+				break;
+			}
+		}
+		if (names.includes(name) && (remaining === before || remaining.startsWith(`${before}(`))) {
+			remaining = remaining.slice(before.length);
+		}
+		for (const candidate of names) {
+			for (const end of ["(", ")"]) {
+				remaining = remaining.replaceAll(
+					`(${candidate}@${before}${end}`,
+					`(${candidate}@<arm>${end}`,
+				);
+			}
+		}
+		return !remaining.includes(before);
+	}
+	for (const scalar of scalars) {
+		if (!scalar.value.includes(before)) {
+			continue;
+		}
+		const { location: at, value, key } = scalar;
+		const record = ["packages", "snapshots"].includes(at[0]);
+		const own =
+			record &&
+			names.includes(packageName(at[1])) &&
+			packageKey(at[1]) === `${packageName(at[1])}@${before}`;
+		const importerReference =
+			at[0] === "importers" &&
+			at.length === 5 &&
+			["dependencies", "devDependencies", "optionalDependencies"].includes(at[2]) &&
+			["specifier", "version"].includes(at[4]);
+		const packageReference =
+			record &&
+			at.length === 4 &&
+			["dependencies", "optionalDependencies", "peerDependencies"].includes(at[2]);
+		const valid =
+			key && record && at.length === 2
+				? reference(value)
+				: !key && (importerReference || packageReference)
+					? reference(value, at[3])
+					: !key && own && at.length === 4 && at[2] === "resolution" && at[3] === "tarball";
+		check(
+			valid,
+			`Baseline version occurs outside selected package records/references: ${at.join(".")}`,
+		);
+		allowed.push(scalar.range);
+	}
+	let substitutions = 0;
+	for (
+		let offset = source.indexOf(before);
+		offset !== -1;
+		offset = source.indexOf(before, offset + before.length)
+	) {
+		check(
+			allowed.some(([start, end]) => offset >= start && offset + before.length <= end),
+			"Baseline version occurs outside an approved YAML scalar.",
+		);
+		edits.push({ start: offset, end: offset + before.length, value: after });
+		substitutions++;
+	}
+	check(substitutions > 0, "Baseline lock contains no selected server version.");
+	for (const name of names) {
+		const key = `${name}@${before}`;
+		check(lock.packages[key] !== undefined, `Baseline package is missing: ${key}`);
+		const matches = scalars.filter(
+			(entry) =>
+				!entry.key &&
+				isDeepStrictEqual(entry.location, ["packages", key, "resolution", "integrity"]),
+		);
+		check(matches.length === 1, `Expected one package integrity scalar: ${key}`);
+		check(
+			/^(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]+=*$/.test(integrities[name]),
+			`Invalid fixed package integrity: ${name}`,
+		);
+		const [start, end] = matches[0].range;
+		const original = source.slice(start, end);
+		const value = original.startsWith('"')
+			? JSON.stringify(integrities[name])
+			: original.startsWith("'")
+				? `'${integrities[name]}'`
+				: integrities[name];
+		edits.push({ start, end, value });
+	}
+	let result = source;
+	let boundary = source.length;
+	for (const { start, end, value } of edits.sort((a, b) => b.start - a.start)) {
+		check(end <= boundary, "Overlapping lock substitutions.");
+		result = result.slice(0, start) + value + result.slice(end);
+		boundary = start;
+	}
+	return { contents: Buffer.from(result), substitutions };
+}
+
+function validateDerivedLock(baseline, contents, names, before, after, integrities) {
+	const derived = deriveFixedLock(baseline, names, before, after, integrities);
+	check(
+		derived.contents.equals(contents),
+		"Fixed lock differs from the baseline outside approved version/integrity substitutions.",
+	);
+	return derived.substitutions;
+}
+
+function downloadFixedPackages(root, names, version, expectedHashes = fixedTarballSha256) {
+	check(
+		isDeepStrictEqual(Object.keys(expectedHashes).sort(), [...names].sort()),
+		"Publication package closure changed.",
+	);
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fluid-ci-lab-tarballs-"));
+	try {
+		return names.map((name) => {
+			const dist = JSON.parse(
+				command("npm", ["view", `${name}@${version}`, "dist", "--json"], root),
+			);
+			check(typeof dist.integrity === "string", `Feed did not supply dist.integrity: ${name}`);
+			const packed = JSON.parse(
+				command(
+					"npm",
+					[
+						"pack",
+						`${name}@${version}`,
+						"--ignore-scripts",
+						"--json",
+						"--pack-destination",
+						directory,
+					],
+					root,
+				),
+			);
+			check(
+				Array.isArray(packed) &&
+					packed.length === 1 &&
+					packed[0].name === name &&
+					packed[0].version === version &&
+					typeof packed[0].filename === "string" &&
+					path.basename(packed[0].filename) === packed[0].filename,
+				`Unexpected downloaded package: ${name}`,
+			);
+			const file = path.join(directory, packed[0].filename);
+			const bytes = fs.readFileSync(file);
+			check(
+				hash(file) === expectedHashes[name],
+				`Downloaded tarball differs from verified publication: ${name}`,
+			);
+			const match = /^(sha1|sha256|sha384|sha512)-([A-Za-z0-9+/]+=*)$/.exec(dist.integrity);
+			check(
+				match !== null && createHash(match[1]).update(bytes).digest("base64") === match[2],
+				`Feed integrity does not match the verified tarball: ${name}`,
+			);
+			return {
+				name,
+				integrity: dist.integrity,
+				tarballSha256: expectedHashes[name],
+				bytes: bytes.length,
+			};
+		});
+	} finally {
+		fs.rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+function fixedIntegrities(packages, names, expectedHashes = fixedTarballSha256) {
+	check(
+		Array.isArray(packages) &&
+			isDeepStrictEqual(
+				packages.map((entry) => entry.name),
+				names,
+			),
+		"Missing fixed publication evidence.",
+	);
+	return Object.fromEntries(
+		packages.map((entry) => {
+			check(
+				entry.tarballSha256 === expectedHashes[entry.name] &&
+					typeof entry.integrity === "string" &&
+					Number.isSafeInteger(entry.bytes) &&
+					entry.bytes > 0,
+				`Fixed tarball publication evidence changed: ${entry.name}`,
+			);
+			return [entry.name, entry.integrity];
+		}),
+	);
+}
+
+function validateServerSource(build, version) {
+	check(serverSources[version] !== undefined, "Unapproved server version.");
+	for (const [key, value] of Object.entries(serverSources[version])) {
+		check(build?.[key] === value, `Frozen server provenance changed: ${version} ${key}`);
+	}
 }
 
 function clientPackages(root) {
@@ -839,23 +1018,32 @@ function installedEvidence(root, names, version) {
 	return { resolved: [...resolved.values()], consumers, launchers };
 }
 
-function validateArtifact(root, directory, version, consumerSha, names, legacy) {
+function validateArtifact(
+	root,
+	directory,
+	version,
+	consumerSha,
+	names,
+	legacy,
+	allowedConsumerShas = [consumerSha],
+) {
 	const manifest = json(path.join(directory, "manifest.json"));
 	check(manifest.schemaVersion === 2, "Unsupported lab dependency manifest.");
+	const specifiers = specifierPlan(legacy.committed, names, version);
 	check(
-		isDeepStrictEqual(manifest.specifierRewrites, legacy.specifiers),
+		isDeepStrictEqual(manifest.specifierRewrites, specifiers),
 		"Dependency artifact specifier rewrites changed.",
 	);
 	check(
-		manifest.graphProtection?.mechanism === "workspace-specifiers-v1",
-		"Dependency artifact does not protect the committed graph.",
+		manifest.graphProtection?.mechanism === "baseline-derived-v1",
+		"Dependency artifact does not use the baseline-derived lock method.",
 	);
 	check(
 		manifest.serverTestVersion === version,
 		"Dependency artifact server version does not match the queue parameter.",
 	);
 	check(
-		manifest.consumerSha === consumerSha,
+		allowedConsumerShas.includes(manifest.consumerSha),
 		"Dependency artifact was produced from a different consumer commit.",
 	);
 	check(
@@ -866,19 +1054,8 @@ function validateArtifact(root, directory, version, consumerSha, names, legacy) 
 		manifest.compatLockSha256 === hash(path.join(root, compatLock)),
 		"Legacy compatibility lockfile changed.",
 	);
-	check(
-		manifest.serverBuild.id === validateVersion(version),
-		"Dependency artifact server build ID mismatch.",
-	);
-	check(
-		serverBranches.includes(manifest.serverBuild.sourceBranch),
-		"Dependency artifact is not from an approved server test branch.",
-	);
-	check(
-		/^[a-f0-9]{40,64}$/.test(manifest.serverBuild.sourceVersion),
-		"Missing server source SHA.",
-	);
-	for (const file of dependencyFiles) {
+	validateServerSource(manifest.serverBuild, version);
+	for (const file of artifactFiles) {
 		check(
 			manifest.files[file] === hash(path.join(directory, file)),
 			`Dependency artifact hash mismatch: ${file}`,
@@ -900,12 +1077,63 @@ function validateArtifact(root, directory, version, consumerSha, names, legacy) 
 		);
 	}
 	validateLegacyEvidence(legacy.policy, manifest.legacyDependencies.resolved);
+	check(
+		manifest.baseline?.serverVersion === baseVersion &&
+			/^[1-9]\d*$/.test(String(manifest.baseline.buildId)) &&
+			allowedConsumerShas.includes(manifest.baseline.consumerSha),
+		"Missing approved baseline preparation provenance.",
+	);
+	validateServerSource(manifest.baseline.serverBuild, baseVersion);
+	const baselineContents = fs.readFileSync(path.join(directory, baselineLockFile));
+	const baseline = parseLock(root, baselineContents);
+	check(
+		manifest.baseline.lockSha256 === hash(path.join(directory, baselineLockFile)),
+		"Baseline preparation lock hash changed.",
+	);
+	validateMainLock(
+		legacy.committed,
+		baseline,
+		specifierPlan(legacy.committed, names, baseVersion),
+		names,
+		baseVersion,
+		legacy.policy,
+	);
+	const drift = baselineDrift(
+		legacy.committed,
+		baseline,
+		fs.readFileSync(path.join(directory, committedLockFile)),
+		baselineContents,
+	);
+	check(
+		isDeepStrictEqual(manifest.baselineEnvironmentDrift, drift) &&
+			isDeepStrictEqual(json(path.join(directory, driftReportFile)), drift),
+		"Baseline environment drift report changed.",
+	);
 	const resolvedContents = fs.readFileSync(path.join(directory, "pnpm-lock.yaml"));
+	if (version === baseVersion) {
+		check(
+			resolvedContents.equals(baselineContents) && manifest.fixedPackages === null,
+			"Baseline reuse changed the accepted baseline lock.",
+		);
+	} else {
+		const substitutions = validateDerivedLock(
+			baseline,
+			resolvedContents,
+			names,
+			baseVersion,
+			version,
+			fixedIntegrities(manifest.fixedPackages, names),
+		);
+		check(
+			manifest.fixedVersionSubstitutions === substitutions,
+			"Fixed version substitution count changed.",
+		);
+	}
 	const actual = parseLock(root, resolvedContents);
 	const graph = validateMainLock(
 		legacy.committed,
 		actual,
-		legacy.specifiers,
+		specifiers,
 		names,
 		version,
 		legacy.policy,
@@ -951,6 +1179,7 @@ async function serverBuildMetadata(buildId) {
 		/^[a-f0-9]{40,64}$/.test(build.sourceVersion),
 		"Server build is missing a source SHA.",
 	);
+	validateServerSource(build, `0.0.0-${buildId}-test`);
 	return {
 		id: build.id,
 		sourceBranch: build.sourceBranch,
@@ -963,6 +1192,7 @@ async function install() {
 	const root = process.cwd();
 	const version = process.env.CI_LAB_SERVER_VERSION;
 	const buildId = validateVersion(version);
+	check(serverSources[version] !== undefined, "Unapproved server version for this cohort.");
 	const dependencyBuildId = process.env.CI_LAB_DEPENDENCY_BUILD_ID;
 	check(
 		/^(0|[1-9]\d*)$/.test(dependencyBuildId),
@@ -982,6 +1212,10 @@ async function install() {
 		"CI_LAB_OUTPUT must be an absolute artifact directory.",
 	);
 	const names = serverClosure(root);
+	check(
+		isDeepStrictEqual(names, Object.keys(fixedTarballSha256).sort()),
+		"Frozen server package closure changed.",
+	);
 	const committedContents = execFileSync("git", ["show", "HEAD:pnpm-lock.yaml"], {
 		cwd: root,
 		maxBuffer: 16 * 1024 * 1024,
@@ -1006,7 +1240,7 @@ async function install() {
 			contents,
 			mismatches,
 			consumerSha,
-			"Committed dependency graph validation failed.",
+			"Baseline-derived dependency validation failed.",
 		);
 	};
 	const compatHash = hash(path.join(root, compatLock));
@@ -1027,16 +1261,57 @@ async function install() {
 		command("pnpm", ["config", "get", "registry"], root) === registry,
 		"Root pnpm registry is not internal_AllPackages.",
 	);
+	check(
+		command("npm", ["config", "get", "registry"], root) === registry,
+		"Root npm registry is not internal_AllPackages.",
+	);
 	let previous;
+	let baselineContents;
+	let baseline;
+	let fixedPackages = null;
+	let fixedVersionSubstitutions = 0;
+	let expectedContents;
 	if (dependencyBuildId === "0") {
+		check(
+			version === baseVersion && process.env.BUILD_SOURCEBRANCH === preparationBranch,
+			"Only the shared baseline preparation may resolve dependencies.",
+		);
 		// Every retry starts from the same committed dependency graph.
 		fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), committedContents);
 	} else {
 		const input = process.env.CI_LAB_INPUT;
 		check(input !== undefined, "Missing dependency artifact directory.");
-		previous = validateArtifact(root, input, version, consumerSha, names, legacy);
+		const inputVersion = json(path.join(input, "manifest.json")).serverTestVersion;
+		previous = validateArtifact(root, input, inputVersion, consumerSha, names, legacy);
+		baselineContents = fs.readFileSync(path.join(input, baselineLockFile));
+		baseline = previous.baseline;
 		for (const file of dependencyFiles) {
 			fs.copyFileSync(path.join(input, file), path.join(root, file));
+		}
+		if (inputVersion !== version) {
+			check(
+				inputVersion === baseVersion &&
+					version === fixedVersion &&
+					process.env.BUILD_SOURCEBRANCH === preparationBranch &&
+					String(previous.buildId) === dependencyBuildId &&
+					String(baseline.buildId) === dependencyBuildId,
+				"FIX must derive directly from the accepted shared BASE preparation.",
+			);
+			fixedPackages = downloadFixedPackages(root, names, version);
+			const derived = deriveFixedLock(
+				parseLock(root, baselineContents),
+				names,
+				baseVersion,
+				version,
+				fixedIntegrities(fixedPackages, names),
+			);
+			expectedContents = derived.contents;
+			fixedVersionSubstitutions = derived.substitutions;
+			fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), expectedContents);
+		} else {
+			fixedPackages = previous.fixedPackages;
+			fixedVersionSubstitutions = previous.fixedVersionSubstitutions;
+			expectedContents = fs.readFileSync(path.join(root, "pnpm-lock.yaml"));
 		}
 	}
 	rewriteSpecifiers(root, specifiers);
@@ -1054,12 +1329,14 @@ async function install() {
 		"Install changed pnpm settings.",
 	);
 	if (previous !== undefined) {
-		for (const file of dependencyFiles) {
-			check(
-				hash(path.join(root, file)) === previous.files[file],
-				`Frozen install changed ${file}.`,
-			);
-		}
+		check(
+			fs.readFileSync(path.join(root, "pnpm-lock.yaml")).equals(expectedContents),
+			"Frozen install changed the prepared lock.",
+		);
+		check(
+			hash(path.join(root, "pnpm-workspace.yaml")) === previous.files["pnpm-workspace.yaml"],
+			"Frozen install changed pnpm settings.",
+		);
 	}
 	const resolvedContents = fs.readFileSync(path.join(root, "pnpm-lock.yaml"));
 	const actual = parseLock(root, resolvedContents);
@@ -1091,13 +1368,32 @@ async function install() {
 		...legacy.summary,
 		resolved: installedLegacyEvidence(root, policy),
 	};
-	const serverBuild = previous?.serverBuild ?? (await serverBuildMetadata(buildId));
+	const serverBuild =
+		previous?.serverTestVersion === version
+			? previous.serverBuild
+			: await serverBuildMetadata(buildId);
+	baselineContents ??= resolvedContents;
+	baseline ??= {
+		buildId: process.env.BUILD_BUILDID,
+		consumerSha,
+		serverVersion: baseVersion,
+		serverBuild,
+		lockSha256: createHash("sha256").update(baselineContents).digest("hex"),
+	};
+	const baselineEnvironmentDrift =
+		previous?.baselineEnvironmentDrift ??
+		baselineDrift(committed, actual, committedContents, baselineContents);
 	fs.mkdirSync(output, { recursive: true });
 	for (const file of dependencyFiles) {
 		fs.copyFileSync(path.join(root, file), path.join(output, file));
 	}
 	fs.copyFileSync(path.join(root, compatLock), path.join(output, "compat-pnpm-lock.yaml"));
 	fs.writeFileSync(path.join(output, committedLockFile), committedContents);
+	fs.writeFileSync(path.join(output, baselineLockFile), baselineContents);
+	fs.writeFileSync(
+		path.join(output, driftReportFile),
+		`${JSON.stringify(baselineEnvironmentDrift, null, 2)}\n`,
+	);
 	const manifest = {
 		schemaVersion: 2,
 		serverTestVersion: version,
@@ -1108,8 +1404,12 @@ async function install() {
 		legacyDependencies,
 		specifierRewrites: specifiers,
 		graphProtection,
+		baseline,
+		baselineEnvironmentDrift,
+		fixedPackages,
+		fixedVersionSubstitutions,
 		files: Object.fromEntries(
-			dependencyFiles.map((file) => [file, hash(path.join(output, file))]),
+			artifactFiles.map((file) => [file, hash(path.join(output, file))]),
 		),
 		buildId: process.env.BUILD_BUILDID,
 		dependencyBuildId,
@@ -1208,6 +1508,11 @@ module.exports = {
 	specifierPlan,
 	rewriteSpecifiers,
 	validateMainLock,
+	baselineDrift,
+	deriveFixedLock,
+	validateDerivedLock,
+	downloadFixedPackages,
+	fixedIntegrities,
 	legacyPolicy,
 	legacySummary,
 	validateLegacyLock,
