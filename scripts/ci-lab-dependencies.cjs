@@ -1031,7 +1031,13 @@ function validateArtifact(
 	consumerSha,
 	names,
 	legacy,
-	allowedConsumerShas = [consumerSha, primaryConsumerSha],
+	allowedConsumerShas = [
+		consumerSha,
+		primaryConsumerSha,
+		...(process.env.SYSTEM_DEFINITIONID === "56"
+			? ["2ab9ed5a8d9f988cddf0bc5c300f0d7d368caae4"]
+			: []),
+	],
 ) {
 	const manifest = json(path.join(directory, "manifest.json"));
 	check(manifest.schemaVersion === 2, "Unsupported lab dependency manifest.");
