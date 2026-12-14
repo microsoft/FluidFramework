@@ -190,7 +190,7 @@ export function destroyDetachedRange(
 	for (let offset = 0; offset < count; ) {
 		// Earlier deletions can shift surviving nodes within the same forest field.
 		const span = detachedFieldIndex.getFirst(offsetDetachId(id, offset), count - offset);
-		assert(span.value !== undefined, "Destroyed detached nodes must exist");
+		assert(span.value !== undefined, 0xea2 /* Destroyed detached nodes must exist */);
 		const { root, index } = span.value;
 		const range = { start: index, end: index + span.length };
 		visitor.destroy(detachedFieldIndex.toFieldKey(root), range);
@@ -765,7 +765,7 @@ function tryReplace(
 		const attachId = offsetDetachId(mark.attach, offset);
 		const detachId = offsetDetachId(mark.detach, offset);
 		const source = config.detachedFieldIndex.getFirst(attachId, mark.count - offset);
-		assert(source.value !== undefined, "Replacement source must remain available");
+		assert(source.value !== undefined, 0xea3 /* Replacement source must remain available */);
 		const count = config.allowGroupedDetaches ? source.length : 1;
 		const { root, index: sourceIndex } = source.value;
 		const sourceRange = { start: sourceIndex, end: sourceIndex + count };
@@ -898,7 +898,7 @@ function attachPass(
 					);
 					source = config.detachedFieldIndex.getFirst(offsetAttachId, mark.count - offset);
 				}
-				assert(source.value !== undefined, "Attached detached nodes must exist");
+				assert(source.value !== undefined, 0xea4 /* Attached detached nodes must exist */);
 				const { root, index: sourceIndex } = source.value;
 				const pendingOffset = firstRootChangeOffset(
 					config.attachPassRoots,
@@ -914,7 +914,7 @@ function attachPass(
 						count === 1 &&
 							sourceIndex === 0 &&
 							config.detachedFieldIndex.getFieldLength(root) === 1,
-						"Cycle-closing attachments must consume an isolated root",
+						0xea5 /* Cycle-closing attachments must consume an isolated root */,
 					);
 					config.cyclicRoots.push(root);
 					omittedAttaches += count;

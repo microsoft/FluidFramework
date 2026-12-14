@@ -84,14 +84,14 @@ export function assertOrdinaryChannelMessage(value: unknown): void {
 export function assertConfigurationRevision(revision: unknown): asserts revision is number {
 	assert(
 		typeof revision === "number" && revision >= 0 && Number.isSafeInteger(revision),
-		"Channel configuration revision must be a non-negative safe integer",
+		0xe8e /* Channel configuration revision must be a non-negative safe integer */,
 	);
 }
 
 function readRecord(value: unknown): Record<string, unknown> {
 	assert(
 		isObject(value) && !Array.isArray(value),
-		"Channel configuration must use a JSON object",
+		0xe8f /* Channel configuration must use a JSON object */,
 	);
 	return value as Record<string, unknown>;
 }
@@ -104,8 +104,8 @@ export function parseChannelConfigurationMessage(
 	value: unknown,
 ): ChannelConfigurationMessageV1 {
 	const record = readRecord(value);
-	assert(record.version === 1, "Unsupported channel configuration protocol version");
-	assert(record.type === "set", "Unsupported channel configuration operation kind");
+	assert(record.version === 1, 0xe90 /* Unsupported channel configuration protocol version */);
+	assert(record.type === "set", 0xe91 /* Unsupported channel configuration operation kind */);
 	assertConfigurationRevision(record.expectedRevision);
 	assert(
 		record.isChannelConfigurationOp === true &&
@@ -113,7 +113,7 @@ export function parseChannelConfigurationMessage(
 			Object.hasOwn(record, "values") &&
 			isObject(record.values) &&
 			!Array.isArray(record.values),
-		"Invalid channel configuration message",
+		0xe92 /* Invalid channel configuration message */,
 	);
 	return value as ChannelConfigurationMessageV1;
 }
@@ -125,8 +125,11 @@ export function parseChannelConfigurationMessage(
  */
 export function parseChannelConfigurationState(value: unknown): ChannelConfigurationStateV1 {
 	const record = readRecord(value);
-	assert(record.version === 1, "Invalid channel configuration state version");
-	assert(!Object.hasOwn(record, "pending"), "Pending channel configuration is not supported");
+	assert(record.version === 1, 0xe93 /* Invalid channel configuration state version */);
+	assert(
+		!Object.hasOwn(record, "pending"),
+		0xe94 /* Pending channel configuration is not supported */,
+	);
 	assertConfigurationRevision(record.revision);
 	readRecord(record.values);
 	return value as ChannelConfigurationStateV1;

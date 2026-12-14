@@ -343,7 +343,7 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 			const message = parseChannelConfigurationMessage(content);
 			assert(
 				message.expectedRevision <= this.#state.revision,
-				"Channel configuration proposal has a future revision",
+				0xe8c /* Channel configuration proposal has a future revision */,
 			);
 			if (message.expectedRevision < this.#state.revision) {
 				result = { ...context, status: "conflict", current: this.#state };
@@ -421,7 +421,10 @@ export class ChannelConfigurationController<TConfig extends ChannelConfiguration
 	 */
 	public assertCanSubmit(): void {
 		this.#assertNotDisposed();
-		assert(!this.#processing, "Cannot submit during a channel configuration callback");
+		assert(
+			!this.#processing,
+			0xe8d /* Cannot submit during a channel configuration callback */,
+		);
 	}
 
 	#assertNotDisposed(): void {
