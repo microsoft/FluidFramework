@@ -52,12 +52,12 @@ bash .github/skills/ci-readiness-check/ci-readiness-check.sh [base-branch]
 
 The base branch defaults to `main`. Pass a different branch if needed (e.g., `next`).
 
-The script detects changed packages, installs dependencies if needed, runs `fluid-build --task checks:fix` (auto-fixing formatting, policy, syncpack, and build version consistency), verifies all checks pass, checks for a changeset, and reports uncommitted changes and build status.
+The script detects changed packages, installs dependencies if needed, runs `fluid-build --task checks:fix` (auto-fixing formatting, policy, syncpack, and build version consistency), verifies all checks pass, and reports uncommitted changes and build status.
 
 # Step 3: Review output
 
 Report to the user: packages changed, what was auto-fixed, any checks still failing, and uncommitted files.
-Check changeset warnings against the [release-group guidance](../../../.changeset/README.md#when-should-i-use-a-changeset).
+For [release groups that use changesets](../../../.changeset/README.md#when-should-i-use-a-changeset), flag a missing changeset only when you can name what changes for customers: an API, behavior they can observe, or a step they must take to upgrade.
 If API reports changed, use the `api-changes` skill for details.
 
 If you see unexpected generated artifacts unrelated to the branch's changes (especially in `*.api.md` files), stale build artifacts from a previous session or the incremental TypeScript bug are likely the cause. For `@fluidframework/tree` or its aggregator (`fluid-framework`), a scoped per-package clean is **not reliable** — you must do a full clean build from the repo root:

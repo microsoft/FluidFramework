@@ -48,6 +48,7 @@ export {
 	detachedFieldAsKey,
 	keyAsDetachedField,
 	visitDelta,
+	destroyDetachedRange,
 	createAnnouncedVisitor,
 	createSourceValidationVisitor,
 	combineVisitors,
