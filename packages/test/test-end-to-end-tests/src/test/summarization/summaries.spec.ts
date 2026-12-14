@@ -341,6 +341,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 				ContainerRuntimeFactoryWithDefaultDataStore,
 				registryStoreEntries,
 			);
+			summarizersToClose.push(createSummarizerResult.summarizer);
 			await assert.doesNotReject(
 				summarizeNow(createSummarizerResult.summarizer, "test"),
 				"Summarizing should not throw",
@@ -401,6 +402,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 		await waitForContainerConnection(container);
 
 		const { summarizer } = await createSummarizer(provider, container);
+		summarizersToClose.push(summarizer);
 
 		// Send an op to trigger summary. We should not get the "IncrementalSummaryViolation" error log.
 		defaultDataStore._root.set("key", "value");
@@ -491,6 +493,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 		assert.strictEqual(sharedString2.getLength(), 200);
 
 		const { summarizer } = await createSummarizer(provider, container2, config);
+		summarizersToClose.push(summarizer);
 		await summarizeNow(summarizer);
 
 		// Op 203 will succeed since we summarized
@@ -531,6 +534,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 					},
 				},
 			});
+			summarizersToClose.push(summarizer);
 			const containerRuntime = (summarizer as any).runtime as ContainerRuntime;
 			const submitSumarySpy = sandbox.spy(containerRuntime, "submitSummary");
 
