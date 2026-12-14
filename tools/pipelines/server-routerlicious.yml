@@ -117,7 +117,7 @@ extends:
     # Root deps are still needed for the version-setting step.
     installWorkspaceRootOnly: true
     tagName: server
-    pool: Large-eastus2
+    pool: Large-tests-eastus2
     pack: true
     lint: true
     test: ci:test
