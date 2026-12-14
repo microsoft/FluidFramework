@@ -2,6 +2,145 @@
 
 This is a collection of some patterns that can be used to manage changes that will eventually be or would otherwise be breaking.
 
+## Changing the Return Type of a Public Method
+
+Suppose `note.getTitle()` returns an empty string when a note has no title.
+Callers need to distinguish a missing title from an explicitly empty title.
+Changing the return type from `string` to `string | undefined` breaks callers such as `note.getTitle().trim()`.
+
+The simplest solution is to add `getExplicitTitle()` and keep `getTitle()` unchanged.
+Prefer a name that describes the difference over a version suffix such as `getTitle2`.
+If you need the original name to have the new behavior, give callers a method that works on both sides of the breaking release.
+
+This example uses a non-legacy `@public` interface that was already [`@sealed`](../../Guidelines/Documentation-Guidelines/Documenting-TypeScript/TSDoc-Guidelines.md#sealed).
+The package controls all implementations.
+If consumers can implement the interface, adding a required method can itself break them.
+Consider a separate function or a new interface instead of retroactively sealing the old one.
+For other support levels, check the [release tags](../../Guidelines/Documentation-Guidelines/Documenting-TypeScript/Release-Tags.md) and the applicable [beta and legacy break process](./Beta-Break-Process.md).
+
+### Preview the new behavior
+
+Keep the public declaration and its behavior intact.
+If you need feedback before committing to the new contract, expose the additional method through the package's `/alpha` entry point.
+These are example declarations, not implementations:
+
+```typescript
+/**
+ * A note provided by the package.
+ * @public
+ * @sealed
+ */
+export interface Note {
+	/** Returns the title, or an empty string if it is absent. */
+	getTitle(): string;
+}
+
+/**
+ * A note with experimental title access.
+ * @alpha
+ * @sealed
+ */
+export interface NoteAlpha extends Note {
+	/** Returns the title, or `undefined` if it is absent. */
+	getExplicitTitle(): string | undefined;
+}
+
+/**
+ * Exposes the experimental API for a note.
+ * @param note - The note to access.
+ * @returns The same note with its experimental API.
+ * @alpha
+ */
+export declare function asAlpha(note: Note): NoteAlpha;
+```
+
+Use this [accessor pattern](../../../../packages/dds/tree/src/api.ts) only if every note the accessor can receive already implements the method.
+Changing the TypeScript type does not add a method to an older implementation.
+
+### Make the replacement public
+
+Once the contract is stable, obtain API Council review and expose `getExplicitTitle()` on `Note` through the public entry point.
+Callers no longer need `asAlpha(note)`.
+Coordinate the transition with preview users before removing any preview-only exports.
+
+If you plan to retire the old behavior, follow [API Deprecation](../API-Deprecation.md) for each deprecation below.
+Check affected consumers, agree on a replacement and removal plan, and file a **Deprecated API** issue under the target major release's tracking issue.
+Update examples and internal callers, and announce the change through the [release group's changeset process](./Changesets.md).
+The versions and issue URLs in this example are illustrative.
+
+```typescript
+/**
+ * A note provided by the package.
+ * @public
+ * @sealed
+ */
+export interface Note {
+	/**
+	 * Returns the title, or an empty string if it is absent.
+	 * @deprecated Since 2.2.0. In 4.0.0 this method will return `undefined` for a missing title.
+	 * Use {@link Note.getExplicitTitle} instead. See {@link https://example.com/issues/1}.
+	 */
+	getTitle(): string;
+
+	/** Returns the title, or `undefined` if it is absent. */
+	getExplicitTitle(): string | undefined;
+}
+```
+
+Callers can now migrate before the breaking release.
+For example, to preserve the previous fallback, replace `note.getTitle().trim()` with:
+
+```typescript
+const title = (note.getExplicitTitle() ?? "").trim();
+```
+
+### Reuse the original name, then retire the replacement
+
+Treat changing the original signature as retiring its old contract.
+Apply the [N/N-2 compatibility requirement](../Breaking-vs-Non-Breaking-Changes.md#required-level-of-compatibility) separately to each public contract you retire.
+Deprecate it in a minor release with a public replacement at least three months before the break.
+Coordinate each break with a major release.
+If you miss that release, wait for a later major, not a minor or patch.
+
+| Example release   | `getTitle()`                                        | `getExplicitTitle()` | What callers can do                                        |
+| ----------------- | --------------------------------------------------- | -------------------- | ---------------------------------------------------------- |
+| 2.2.0 through 3.x | Deprecated; still returns a string                  | Public               | Switch to `getExplicitTitle()` and handle `undefined`.     |
+| 4.0.0             | Returns `string \| undefined`; no longer deprecated | Unchanged            | Keep using `getExplicitTitle()` across the upgrade.        |
+| 4.1.0 through 5.x | Same behavior as `getExplicitTitle()`               | Deprecated           | Switch back to `getTitle()` without changing the fallback. |
+| 6.0.0             | Unchanged                                           | Removed              | Use `getTitle()`.                                          |
+
+For example, the declaration in 4.1.0 is:
+
+```typescript
+/**
+ * A note provided by the package.
+ * @public
+ * @sealed
+ */
+export interface Note {
+	/** Returns the title, or `undefined` if it is absent. */
+	getTitle(): string | undefined;
+
+	/**
+	 * Returns the title, or `undefined` if it is absent.
+	 * @deprecated Since 4.1.0. To be removed in 6.0.0.
+	 * Use {@link Note.getTitle} instead. See {@link https://example.com/issues/2}.
+	 */
+	getExplicitTitle(): string | undefined;
+}
+```
+
+Once callers require 4.0.0 or later, they can switch back to the original name:
+
+```typescript
+const title = (note.getTitle() ?? "").trim();
+```
+
+Test both a missing title and an explicitly empty title at each step.
+Before 4.0.0, only `getExplicitTitle()` distinguishes them.
+From 4.0.0 until removal, both methods must return the same result.
+Check [API type compatibility](../API-Type-Validation.md) and document each breaking release with the corresponding caller change.
+
 ## Moving API to internal
 
 Deprecating an API in order to change it to be `@internal` may be handled without the internal usages appearing deprecated (requiring `no-deprecated` lint disables).
