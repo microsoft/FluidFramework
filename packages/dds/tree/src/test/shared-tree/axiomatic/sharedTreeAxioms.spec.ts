@@ -14,6 +14,18 @@ import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 import { rebaseOperations } from "./rebaseGeneration.js";
 
 describeStress("SharedTree axiom tests", ({ stressMode }) => {
+	// This suite tests the internal consistency of the SharedTreeChangeFamily
+	testSharedTreeAxioms({
+		title: "schema and data edits",
+		createCheckout: createNodCheckout,
+		generateOperations: and(atMost(1, schemaEditGenerator), atMost(1, numberEditGenerator)),
+		config: {},
+		knownFailures: {
+			"rebase over empty sandwich":
+				"Rebasing a schema change (or rebasing over a schema change) drops the rebased change, so rebasing over its rollback and then the original cannot restore it.",
+		},
+	});
+
 	// This suite exercises the logic that maintains additional information needed for backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
 	// Specifically, it tests edits that change the associated field of a (possibly detached) node where the associated source and destination fields may themselves be under a detached root.
 	testSharedTreeAxioms({
@@ -42,16 +54,5 @@ describeStress("SharedTree axiom tests", ({ stressMode }) => {
 		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
 		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 		config: {},
-	});
-
-	testSharedTreeAxioms({
-		title: "schema and data edits",
-		createCheckout: createNodCheckout,
-		generateOperations: and(atMost(1, schemaEditGenerator), atMost(1, numberEditGenerator)),
-		config: {},
-		knownFailures: {
-			"rebase over empty sandwich":
-				"Rebasing over a schema change or over a schema change drops the rebased change, so rebasing over its rollback and then the original cannot restore it.",
-		},
 	});
 });
