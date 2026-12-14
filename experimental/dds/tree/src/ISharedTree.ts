@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import type { ITelemetryBaseProperties } from '@fluidframework/core-interfaces';
+import type { IFluidHandle, ITelemetryBaseProperties } from '@fluidframework/core-interfaces';
 import type { IChannelServices, IFluidDataStoreRuntime } from '@fluidframework/datastore-definitions/internal';
 import type { ISummaryTreeWithStats } from '@fluidframework/runtime-definitions/internal';
 import type { IFluidSerializer, ISharedObject } from '@fluidframework/shared-object-base/internal';
@@ -34,6 +34,11 @@ import type {
  * @alpha
  */
 export interface ISharedTree extends ISharedObject<ISharedTreeEvents>, NodeIdContext {
+	/**
+	 * The handle that resolves to this tree.
+	 */
+	readonly handle: IFluidHandle<ISharedTree>;
+
 	/**
 	 * The UUID used for attribution of nodes created by this SharedTree. All shared trees with a write format of 0.1.1 or
 	 * greater have a unique attribution ID which may be configured in the constructor. All other shared trees (i.e. those
