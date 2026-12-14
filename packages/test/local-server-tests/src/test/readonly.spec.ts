@@ -3,7 +3,10 @@
  * Licensed under the MIT License.
  */
 
-import type { IRuntimeFactory } from "@fluidframework/container-definitions/internal";
+import type {
+	IContainer,
+	IRuntimeFactory,
+} from "@fluidframework/container-definitions/internal";
 import {
 	createDetachedContainer,
 	loadExistingContainer,
@@ -19,11 +22,17 @@ import type {
 } from "@fluidframework/datastore-definitions/internal";
 import { SharedMap, ISharedMap } from "@fluidframework/map/internal";
 import type { IFluidDataStoreFactory } from "@fluidframework/runtime-definitions/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 
 import { defaultTestOldestSupportedClient } from "@fluidframework/test-utils/internal";
 
 import { createLoader } from "./utils.js";
+
+const containers = new Set<IContainer>();
+const servers = new Set<ILocalDeltaConnectionServer>();
 
 const mapFactory = SharedMap.getFactory();
 const sharedObjectRegistry = new Map<string, IChannelFactory>([[mapFactory.type, mapFactory]]);
@@ -120,6 +129,7 @@ const runtimeFactory: IRuntimeFactory = {
 
 async function createContainerAndGetLoadProps(): Promise<ILoadExistingContainerProps> {
 	const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	servers.add(deltaConnectionServer);
 
 	const { loaderProps, codeDetails, urlResolver } = createLoader({
 		deltaConnectionServer,
@@ -127,6 +137,7 @@ async function createContainerAndGetLoadProps(): Promise<ILoadExistingContainerP
 	});
 
 	const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+	containers.add(container);
 	await container.getEntryPoint();
 
 	await container.attach(urlResolver.createCreateNewRequest("test"));
@@ -137,8 +148,20 @@ async function createContainerAndGetLoadProps(): Promise<ILoadExistingContainerP
 }
 
 describe("readonly", () => {
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		for (const server of servers) {
+			await server.close();
+		}
+		servers.clear();
+	});
+
 	it("Readonly is correct across container create", async () => {
 		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+		servers.add(deltaConnectionServer);
 
 		const { loaderProps, codeDetails, urlResolver } = createLoader({
 			deltaConnectionServer,
@@ -146,6 +169,7 @@ describe("readonly", () => {
 		});
 
 		const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+		containers.add(container);
 
 		const entrypoint: FluidObject<DefaultDataStore> = await container.getEntryPoint();
 
@@ -173,6 +197,7 @@ describe("readonly", () => {
 		const loadedContainer = await loadExistingContainer(
 			await createContainerAndGetLoadProps(),
 		);
+		containers.add(loadedContainer);
 
 		const entrypoint: FluidObject<DefaultDataStore> = await loadedContainer.getEntryPoint();
 
@@ -192,6 +217,7 @@ describe("readonly", () => {
 		const loadedContainer = await loadExistingContainer(
 			await createContainerAndGetLoadProps(),
 		);
+		containers.add(loadedContainer);
 
 		const entrypoint: FluidObject<DefaultDataStore> = await loadedContainer.getEntryPoint();
 
@@ -213,6 +239,7 @@ describe("readonly", () => {
 		const loadedContainer = await loadExistingContainer(
 			await createContainerAndGetLoadProps(),
 		);
+		containers.add(loadedContainer);
 
 		loadedContainer.forceReadonly?.(true);
 

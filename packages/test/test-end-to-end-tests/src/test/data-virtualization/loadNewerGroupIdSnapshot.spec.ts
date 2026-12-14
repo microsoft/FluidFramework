@@ -134,6 +134,8 @@ describeCompat(
 		};
 
 		const persistedCache = new TestPersistedCache();
+		// Summarizer containers are not tracked by the test object provider, so close them here.
+		const summarizersToClose: { close(): void }[] = [];
 		beforeEach("setup", async function () {
 			provider = getTestObjectProvider({ persistedCache });
 			if (!supportsDataVirtualization(provider)) {
@@ -141,6 +143,9 @@ describeCompat(
 			}
 		});
 		afterEach(async () => {
+			for (const summarizer of summarizersToClose.splice(0)) {
+				summarizer.close();
+			}
 			persistedCache.reset();
 		});
 
@@ -408,6 +413,7 @@ describeCompat(
 							"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 						}),
 					);
+				summarizersToClose.push(summarizer1, summarizer2);
 				await provider.ensureSynchronized();
 				// Pause the summarizer2 so we can generate a summary in the future
 				// Note: The summarizing containers don't get added to the loader container tracker, so we manually pause here

@@ -81,12 +81,17 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 	});
 
 	let provider: ITestObjectProvider;
+	// Summarizer containers are not tracked by the test object provider, so close them here.
+	const summarizersToClose: ISummarizer[] = [];
 	beforeEach("getTestObjectProvider", () => {
 		provider = getTestObjectProvider();
 	});
 
 	afterEach(() => {
 		sandbox.restore();
+		for (const summarizer of summarizersToClose.splice(0)) {
+			summarizer.close();
+		}
 	});
 
 	async function createMainContainerAndSummarizer(): Promise<{
@@ -95,6 +100,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 	}> {
 		const container = await provider.makeTestContainer(testContainerConfig);
 		const { summarizer } = await createSummarizer(provider, container);
+		summarizersToClose.push(summarizer);
 		return {
 			mainContainer: container,
 			summarizer,
