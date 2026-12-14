@@ -1,5 +1,6 @@
 ---
 applyTo: "**/*.ts,**/*.tsx,**/*.mts,**/*.cts,**/*.api.md"
+excludeAgent: "cloud-agent"
 ---
 
 # Fluid Framework API Conventions

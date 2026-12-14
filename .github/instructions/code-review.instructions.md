@@ -30,12 +30,14 @@ These instructions guide Copilot code review in this repository.
 - Async code: missing `await`, unhandled promise rejections, and shared state changed across an `await`.
 - Resource leaks: event listeners, handles, and timers not released in `dispose` or `finally`.
 - Errors swallowed by `catch` blocks, unsafe casts (`as any`), incorrect type narrowing, missing discriminant checks, and broken documented invariants.
+- Split-brain state: two sources of truth for the same data that can drift apart.
 - Edge cases: empty collections, zero-length ops, and boundary values.
 
 ## Security
 
 - The repository includes server components, so check input validation, path traversal, injection, and prototype pollution where untrusted input enters.
-- Flag secrets, tokens, or personal data in code, logs, telemetry, or error messages.
+- Flag secrets, tokens, or personal data in code, logs, telemetry, or error messages, and token handling that leaks or skips validation.
+- Flag `JSON.parse` or deserialization of untrusted input without validation, and errors or stack traces returned to untrusted callers.
 - Flag new dependencies with known vulnerabilities or unnecessary permissions.
 - Do not report defense-in-depth suggestions without a concrete attack path.
 
@@ -51,6 +53,7 @@ These instructions guide Copilot code review in this repository.
 
 - New public functions, new branches, and new error paths in production code need tests that exercise them.
 - Flag tests that cannot fail, that assert nothing meaningful, or that pass for the wrong reason.
+- Flag stale tests that no longer exercise the changed code and snapshot-only assertions that would accept a wrong result.
 - When behavior changes, check that existing tests verify the new behavior instead of still passing on the old assumptions.
 - Suggest a concrete test scenario with inputs and the expected result, not "add more tests".
 - Skip trivial delegation and type-only changes.
