@@ -102,6 +102,8 @@ The walkthrough follows the same whiteboard model through two releases.
 In the first, the app must be able to read an RGB note before its own flag allows it to upgrade a board.
 In the second, RGB support is always enabled and the flag is no longer needed.
 
+Here the application owns the schema. If a library owns it instead, see [how to expose upgrade control without exposing storage](./schema-libraries.mdx#expose-upgrade-control-without-exposing-storage).
+
 ### Step 1: Define the Staged Schema
 
 Start with these imports for the staged version:
@@ -318,4 +320,5 @@ The query only reports the stored state; it does not perform the upgrade.
 -   [Schema Evolution](./index.mdx) — Overview of schema changes and compatibility
 -   [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) — Staged allowed type rollout process
 -   [Testing Schema Upgrades](./testing-schema-upgrades.mdx) — Creating test documents with future schema states
+-   [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx) — Library contracts and final application composition
 -   [Types of Schema Changes](./types-of-changes.mdx) — Which changes are safe vs breaking

@@ -11,6 +11,7 @@ When you define a [staged schema upgrade](./index.mdx#staged-schema-upgrades) (u
 
 Runtime schema upgrades let you create a test document with the stored schema you expect a future version to produce.
 Then use the current production configuration to test that the app handles it properly.
+For package exports, library behavior, and application composition beyond upgrades, see [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx).
 
 :::note
 These examples include alpha and beta APIs; see [API support levels and import paths](../../../build/releases-and-apitags.mdx).
@@ -171,6 +172,7 @@ function readFutureRgbDocument(): void {
 This checks one representation through the current staged schema with upgrades disabled.
 Add your actual rendering and editing operations, and use the schema and implementation of each supported library version when testing that version's promises.
 An enabled writer reading its own data proves fixture construction, not compatibility with another consumer.
+The [encapsulated text-item tests](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/schemaErasure.integration.ts) separately exercise original, upgraded-string, and upgraded-RGB states through public domain operations.
 
 ### Test: Verifying Writes Are Rejected Without the Upgrade
 
@@ -290,9 +292,31 @@ Pair schema comparisons with the actual domain operations your rollout promises 
 -   **Combine with** <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">**`snapshotSchemaCompatibility`**</ApiLink> tests to catch regressions when your schema changes across releases.
 -   **Test edge cases**: What happens when a staged field is absent? When a staged type appears in a sequence? Ensure your application logic handles these gracefully.
 
+## Testing Schema Libraries
+
+General library testing now has a standalone guide: [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx).
+Use it to match each public promise to evidence, whether or not the library uses staged upgrades.
+
+### Library behavior
+
+See [Library behavior](../schema-patterns/testing-schema-libraries.mdx#library-behavior) and [Supported configurations](../schema-patterns/testing-schema-libraries.mdx#supported-configurations) for construction, operations, events, and configuration tests.
+
+### Package and type contracts
+
+See [Package and type contracts](../schema-patterns/testing-schema-libraries.mdx#package-and-type-contracts) for built-package consumers and declaration checks.
+
+### Persisted compatibility
+
+See [Persisted compatibility](../schema-patterns/testing-schema-libraries.mdx#persisted-compatibility) for snapshots paired with documents and public operations.
+
+### Application composition and collaboration
+
+See [Application composition and collaboration](../schema-patterns/testing-schema-libraries.mdx#application-composition-and-collaboration) for final-composition and multi-client tests.
+
 ## See Also
 
 -   [Schema Evolution](./index.mdx) — Overview of schema changes and compatibility
 -   [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) — Staged allowed type rollout process
 -   [Enabling Schema Upgrades with Feature Flags](./feature-flag-schema-upgrades.mdx) — Using runtime upgrades in production
+-   [Testing Schema Libraries](../schema-patterns/testing-schema-libraries.mdx) — Evidence for library and application compatibility promises
 -   [Test suite](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/src/test/simple-tree/api/stagedSchemaUpgrade.spec.ts) — Full code examples

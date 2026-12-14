@@ -241,6 +241,7 @@ function resolveObjectSchemaOptions(
  * @see {@link SchemaFactoryBeta}
  * @see {@link (asAlpha:6)} to access alpha APIs on this factory
  * @see {@link asBeta} to access beta APIs on this factory
+ * @see {@link https://fluidframework.com/docs/data-structures/tree/schema-patterns/ | Schema Patterns} for schema boundaries, package exports, and configurable models.
  *
  * @sealed @public
  */
