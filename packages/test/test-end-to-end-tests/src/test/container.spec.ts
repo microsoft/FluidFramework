@@ -408,6 +408,7 @@ describeCompat("Container", "NoCompat", (getTestObjectProvider, apis) => {
 		);
 
 		const container = await localTestObjectProvider.makeTestContainer();
+		loaderContainerTracker.addContainer(container);
 		const dataObject = (await container.getEntryPoint()) as ITestDataObject;
 
 		let runCount = 0;
@@ -434,6 +435,7 @@ describeCompat("Container", "NoCompat", (getTestObjectProvider, apis) => {
 		);
 
 		const container: IContainer = await localTestObjectProvider.makeTestContainer();
+		loaderContainerTracker.addContainer(container);
 		const pendingString = await getRequiredPendingLocalState(container);
 		container.close();
 		assert.ok(pendingString);
@@ -484,6 +486,7 @@ describeCompat("Container", "NoCompat", (getTestObjectProvider, apis) => {
 		);
 
 		const container1 = await localTestObjectProvider.makeTestContainer();
+		loaderContainerTracker.addContainer(container1);
 		await waitForContainerConnection(container1, false, {
 			durationMs: timeoutMs,
 			errorMsg: "container1 initial connect timeout",
@@ -501,6 +504,7 @@ describeCompat("Container", "NoCompat", (getTestObjectProvider, apis) => {
 		assert.strictEqual(value1, "value", "value1 is not set");
 
 		const container2 = await localTestObjectProvider.loadTestContainer();
+		loaderContainerTracker.addContainer(container2);
 		await waitForContainerConnection(container2, false, {
 			durationMs: timeoutMs,
 			errorMsg: "container2 initial connect timeout",

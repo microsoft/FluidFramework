@@ -58,6 +58,12 @@ export interface ReadOnlyDetachedFieldIndex {
 	getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation;
 
 	/**
+	 * Returns the number of nodes in a registered forest field, including nonconsecutive ID runs.
+	 * Fails if the field is unknown.
+	 */
+	getFieldLength(root: ForestRootId): number;
+
+	/**
 	 * Returns the maximal prefix of the query at consecutive node indices in one forest field,
 	 * or the maximal missing prefix if the first ID is unknown.
 	 * Lifetime boundaries do not split the result.
@@ -322,6 +328,14 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		}
 		assert(position === range.end, "Forest field range contains untracked nodes");
 		return result.data;
+	}
+
+	public getFieldLength(root: ForestRootId): number {
+		const records = this.fieldToRanges.get(root);
+		assert(records !== undefined, "Unknown detached field");
+		const last = records[records.length - 1];
+		assert(last !== undefined, "Registered detached fields must not be empty");
+		return last.index + last.count;
 	}
 
 	#getCheckedField(root: ForestRootId, range: Range): readonly DetachedFieldIndexRecord[] {
