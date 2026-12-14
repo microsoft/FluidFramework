@@ -1,5 +1,9 @@
 # @fluid-experimental/odsp-end-to-end-tests
 
+## 3.17.0
+
+Dependency updates only.
+
 ## 3.16.0
 
 Dependency updates only.
