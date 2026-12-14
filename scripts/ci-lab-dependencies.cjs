@@ -18,58 +18,17 @@ const registry =
 const compatLock = "packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml";
 const dependencyFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml"];
 const committedLockFile = "committed-pnpm-lock.yaml";
-const baselineLockFile = "baseline-pnpm-lock.yaml";
-const driftReportFile = "baseline-environment-drift.json";
-const artifactFiles = [...dependencyFiles, baselineLockFile, driftReportFile];
-const preparationBranch = "refs/heads/test/anthony-server-perf-client";
+const augmentationFile = "lock-augmentation.json";
+const cohortFile = "scripts/ci-lab-cohort.json";
+const artifactFiles = [
+	...dependencyFiles,
+	committedLockFile,
+	augmentationFile,
+	"compat-pnpm-lock.yaml",
+];
+const preparationBranch = "refs/heads/test/anthony-server7-perf-client";
 const consumerBranch = preparationBranch;
 const lockSource = Symbol("lockSource");
-const baseVersion = "0.0.0-437736-test";
-const fixedVersion = "0.0.0-437742-test";
-// SHA256 values from the verified 437742 pack and 437745 publication receipts.
-const fixedTarballSha256 = {
-	"@fluidframework/gitresources":
-		"355c13946eae1db0665a8511bc6a650d493814add4608ed404b61151da62dc14",
-	"@fluidframework/protocol-base":
-		"3d28f2143e61301ae7e0682541a1c6fb05cb1f81cfe8586198d44fd04f2a65a9",
-	"@fluidframework/server-lambdas":
-		"3bc11a02f867023eb5476a96c4ebc04a1adfdb6de0b11294e78db71546fcede3",
-	"@fluidframework/server-lambdas-driver":
-		"7a92c0f69d642c73477fec49d59fb95b1bae24da960cf5694774f7c802bf1bc8",
-	"@fluidframework/server-local-server":
-		"54d48cd7dc3f1ae05c87f6572ab4559d2a325fc11cfd09410f28929559b028d9",
-	"@fluidframework/server-memory-orderer":
-		"ff3a539ecaa77e47e292aaa6e8cc16f430fa6692bc76f50a9c515fbf40ba09f6",
-	"@fluidframework/server-services-client":
-		"a79dd722e7ccd36e9dd39760b03350fd9fad24b8edfd807f5107d1ca1e3762d2",
-	"@fluidframework/server-services-core":
-		"08466d39a146843aef1b14c0192fc5b2735bce9ba23cee9f9389c99a8cba6727",
-	"@fluidframework/server-services-shared":
-		"ad4f6214f1ac564d449bf764f05c487689ebd09fdf5a69b34a393282932adcf1",
-	"@fluidframework/server-services-telemetry":
-		"7e38223d8a44899749e86d9b4b790b3ac88312890340698ce4d3463bc6da2e1f",
-	"@fluidframework/server-services-utils":
-		"04ffd5010cb447e1d5ab2ed1b05197a715367abda03ba5f31e590198520d555f",
-	"@fluidframework/server-test-utils":
-		"14d42ebc68b5fb4fad96e2cdc6a36d26014aa5a148770e05fbc6a50598b56563",
-	tinylicious: "bfa18dd19e274cfa486735ab496f9e3d3cde8beb72d822c2a768ae4f882a4d99",
-};
-const serverBranches = [
-	"refs/heads/test/anthony-server-perf-base",
-	"refs/heads/test/anthony-server-perf-fix",
-];
-const serverSources = {
-	[baseVersion]: {
-		id: 437736,
-		sourceBranch: serverBranches[0],
-		sourceVersion: "8c89eda75d2d638a592c57bff5cb35289fb4acee",
-	},
-	[fixedVersion]: {
-		id: 437742,
-		sourceBranch: serverBranches[1],
-		sourceVersion: "0520378c0fb10f257056877df11382dea6c98bc1",
-	},
-};
 
 function check(condition, message) {
 	if (!condition) {
@@ -101,19 +60,16 @@ function validateVersion(version) {
 	return Number(match[1]);
 }
 
-function serverClosure(root) {
-	const packagesRoot = path.join(root, "server/routerlicious/packages");
-	const manifests = new Map(
-		fs
-			.readdirSync(packagesRoot, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => path.join(packagesRoot, entry.name, "package.json"))
-			.filter((file) => fs.existsSync(file))
-			.map((file) => {
-				const manifest = json(file);
-				return [manifest.name, manifest];
-			}),
+function serverClosure(root, cohort = json(path.join(root, cohortFile))) {
+	check(
+		cohort.schemaVersion === 1 &&
+			cohort.closureSource === "86f5919c2837a6c882d2c5e9f13a93c75f4d491e",
+		"Server closure must come from the frozen server-7 source.",
 	);
+	const manifests = new Map(
+		Object.entries(cohort.sourcePackages).map(([name, entry]) => [name, entry.manifest]),
+	);
+	const owned = new Set(cohort.releaseGroupNames);
 	const names = new Set();
 	function visit(name) {
 		if (names.has(name)) {
@@ -129,23 +85,24 @@ function serverClosure(root) {
 			...manifest.dependencies,
 			...manifest.optionalDependencies,
 		})) {
-			if (manifests.has(dependency)) {
+			if (owned.has(dependency)) {
 				visit(dependency);
 			}
 		}
 	}
 	visit("tinylicious");
 	visit("@fluidframework/server-local-server");
-	const published = new Set(
-		fs
-			.readFileSync(path.join(root, "server/routerlicious/feeds/internal-test.txt"), "utf8")
-			.trim()
-			.split(/\r?\n/),
-	);
+	const published = new Set(cohort.feedNames);
 	for (const name of names) {
 		check(published.has(name), `${name} is missing from the server test feed package list.`);
 	}
-	return [...names].sort();
+	const result = [...names].sort();
+	check(
+		result.length === 13 &&
+			isDeepStrictEqual(result, Object.keys(cohort.publicManifests).sort()),
+		"Frozen server-7 publication closure changed.",
+	);
+	return result;
 }
 
 function parseLock(root, contents) {
@@ -190,6 +147,27 @@ function parseLock(root, contents) {
 		const lock = JSON.parse(JSON.stringify(document));
 		const source = contents.toString("utf8");
 		const scalars = [];
+		const records = new Map([
+			["packages", new Map()],
+			["snapshots", new Map()],
+		]);
+		check(parser.isMap(document.contents), "Lockfile root must be a mapping.");
+		for (const [sectionIndex, section] of document.contents.items.entries()) {
+			const target = records.get(section.key.value);
+			if (target === undefined) {
+				continue;
+			}
+			check(parser.isMap(section.value), `Lockfile ${section.key.value} must be a mapping.`);
+			for (const [index, item] of section.value.items.entries()) {
+				const next =
+					section.value.items[index + 1]?.key ??
+					document.contents.items[sectionIndex + 1]?.key;
+				target.set(item.key.value, [
+					source.lastIndexOf("\n", item.key.range[0] - 1) + 1,
+					next === undefined ? source.length : source.lastIndexOf("\n", next.range[0] - 1) + 1,
+				]);
+			}
+		}
 		function visit(node, location, key = false) {
 			if (node?.items !== undefined) {
 				for (const [index, item] of node.items.entries()) {
@@ -205,7 +183,7 @@ function parseLock(root, contents) {
 			}
 		}
 		visit(document.contents, []);
-		Object.defineProperty(lock, lockSource, { value: { source, scalars } });
+		Object.defineProperty(lock, lockSource, { value: { source, scalars, records } });
 		return lock;
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
@@ -595,7 +573,7 @@ function validateMainLock(committed, actual, plan, names, version, policy, onMis
 	}
 	validateLegacyLock(policy, actual, onMismatch);
 	return {
-		mechanism: "baseline-derived-v1",
+		mechanism: "committed-augmentation-v1",
 		protectedSnapshots: Object.keys(policy.snapshots).length,
 		protectedImporterAliases: policy.importers.length,
 	};
@@ -773,6 +751,174 @@ function deriveFixedLock(lock, names, before, after, integrities) {
 	return { contents: Buffer.from(result), substitutions };
 }
 
+function deriveArmLock(lock, names, version, integrities) {
+	validateVersion(version);
+	const before = "7.0.1";
+	const selected = new Set(names);
+	check(
+		selected.size === names.length &&
+			isDeepStrictEqual(Object.keys(integrities).sort(), [...names].sort()),
+		"Arm integrity package closure changed.",
+	);
+	const parsed = lock[lockSource];
+	check(parsed !== undefined, "Missing parsed lock source ranges.");
+	const { source, scalars, records } = parsed;
+	const edits = [];
+	const copies = [];
+	const importerVersions = [];
+	const pending = [];
+	const snapshots = new Set();
+	const digest = (value) => createHash("sha256").update(value).digest("hex");
+	function peerReference(value) {
+		for (const name of names) {
+			for (const end of ["(", ")"]) {
+				value = value.replaceAll(`(${name}@${before}${end}`, `(${name}@${version}${end}`);
+			}
+		}
+		return value;
+	}
+	function reference(name, value) {
+		check(
+			typeof value === "string" && packageKey(value) === before,
+			`Current server dependency is not ${before}: ${name} ${value}`,
+		);
+		return peerReference(version + value.slice(before.length));
+	}
+	function scalar(location, key = false) {
+		const matches = scalars.filter(
+			(entry) => entry.key === key && isDeepStrictEqual(entry.location, location),
+		);
+		check(matches.length === 1, `Expected one lock scalar: ${location.join(".")}`);
+		return matches[0];
+	}
+	function edit(entry, value) {
+		const [start, end] = entry.range;
+		const original = source.slice(start, end);
+		return {
+			start,
+			end,
+			value: original.startsWith('"')
+				? JSON.stringify(value)
+				: original.startsWith("'")
+					? `'${value.replaceAll("'", "''")}'`
+					: value,
+		};
+	}
+	function apply(text, changes, offset = 0) {
+		let boundary = offset + text.length;
+		for (const change of changes.sort((left, right) => right.start - left.start)) {
+			check(
+				change.start >= offset && change.end <= boundary,
+				"Overlapping or out-of-range lock augmentation.",
+			);
+			text =
+				text.slice(0, change.start - offset) + change.value + text.slice(change.end - offset);
+			boundary = change.start;
+		}
+		return text;
+	}
+	function copy(section, key, target, changes) {
+		check(lock[section][target] === undefined, `Arm record already exists: ${target}`);
+		const range = records.get(section).get(key);
+		check(range !== undefined, `Missing original lock record: ${section} ${key}`);
+		const [start, end] = range;
+		const original = source.slice(start, end);
+		const contents = apply(
+			original,
+			[edit(scalar([section, key], true), target), ...changes],
+			start,
+		);
+		edits.push({ start: end, end, value: contents });
+		copies.push({
+			section,
+			source: key,
+			target,
+			sourceSha256: digest(original),
+			targetSha256: digest(contents),
+		});
+	}
+	const plan = specifierPlan(lock, names, version);
+	for (const { importer, field, name } of plan.entries) {
+		const original = lock.importers[importer][field][name];
+		const target = reference(name, original.version);
+		pending.push(snapshotReference(lock, name, original.version));
+		edits.push(
+			edit(scalar(["importers", importer, field, name, "specifier"]), version),
+			edit(scalar(["importers", importer, field, name, "version"]), target),
+		);
+		importerVersions.push({ importer, field, name, before: original.version, after: target });
+	}
+	while (pending.length > 0) {
+		const key = pending.pop();
+		if (snapshots.has(key)) {
+			continue;
+		}
+		const name = packageName(key);
+		check(
+			selected.has(name) && packageKey(key) === `${name}@${before}`,
+			`Unapproved current server snapshot: ${key}`,
+		);
+		snapshots.add(key);
+		const changes = [];
+		for (const field of ["dependencies", "optionalDependencies"]) {
+			for (const [dependency, value] of Object.entries(lock.snapshots[key][field] ?? {})) {
+				if (selected.has(dependency)) {
+					const target = reference(dependency, value);
+					pending.push(snapshotReference(lock, dependency, value));
+					changes.push(edit(scalar(["snapshots", key, field, dependency]), target));
+				} else {
+					check(
+						peerReference(value) === value,
+						`Required external peer-context copy is not approved: ${dependency}@${value}`,
+					);
+				}
+			}
+		}
+		copy(
+			"snapshots",
+			key,
+			peerReference(`${name}@${version}${key.slice(`${name}@${before}`.length)}`),
+			changes,
+		);
+	}
+	for (const name of [...names].sort()) {
+		const key = `${name}@${before}`;
+		const metadata = lock.packages[key];
+		check(
+			metadata !== undefined &&
+				isDeepStrictEqual(Object.keys(metadata.resolution ?? {}), ["integrity"]) &&
+				Object.keys(metadata.peerDependencies ?? {}).every((peer) => !selected.has(peer)),
+			`Unsupported original server package metadata: ${key}`,
+		);
+		check(
+			[...snapshots].some((snapshot) => packageKey(snapshot) === key),
+			`Server package is unreachable from current workspace consumers: ${key}`,
+		);
+		check(
+			/^(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]+=*$/.test(integrities[name]),
+			`Invalid arm package integrity: ${name}`,
+		);
+		copy("packages", key, `${name}@${version}`, [
+			edit(scalar(["packages", key, "resolution", "integrity"]), integrities[name]),
+		]);
+	}
+	copies.sort((left, right) =>
+		`${left.section}:${left.source}`.localeCompare(`${right.section}:${right.source}`),
+	);
+	return {
+		contents: Buffer.from(apply(source, edits)),
+		augmentation: {
+			mechanism: "committed-copy-v1",
+			originalVersion: before,
+			serverTestVersion: version,
+			committedLockSha256: digest(source),
+			copies,
+			importerVersions,
+			externalPeerContextCopies: [],
+		},
+	};
+}
+
 function validateDerivedLock(baseline, contents, names, before, after, integrities) {
 	const derived = deriveFixedLock(baseline, names, before, after, integrities);
 	check(
@@ -782,9 +928,41 @@ function validateDerivedLock(baseline, contents, names, before, after, integriti
 	return derived.substitutions;
 }
 
-function downloadFixedPackages(root, names, version, expectedHashes = fixedTarballSha256) {
+function validateArmLock(committed, contents, names, version, integrities) {
+	const derived = deriveArmLock(committed, names, version, integrities);
 	check(
-		isDeepStrictEqual(Object.keys(expectedHashes).sort(), [...names].sort()),
+		derived.contents.equals(contents),
+		"Prepared lock differs from the exact committed-lock augmentation.",
+	);
+	return derived.augmentation;
+}
+
+function validatePackageManifest(manifest, original, names, version) {
+	const expected = structuredClone(original);
+	check(expected.version === "7.0.1", "Public comparison package is not 7.0.1.");
+	expected.version = version;
+	for (const field of [
+		"dependencies",
+		"devDependencies",
+		"optionalDependencies",
+		"peerDependencies",
+	]) {
+		for (const [name, reference] of Object.entries(expected[field] ?? {})) {
+			if (names.includes(name)) {
+				check(/^[~^]?7\.0\.1$/.test(reference), `Unexpected public server range: ${name}`);
+				expected[field][name] = reference.replace("7.0.1", version);
+			}
+		}
+	}
+	check(
+		isDeepStrictEqual(manifest, expected),
+		`Test package manifest differs from npm 7.0.1 beyond version fields: ${manifest.name}`,
+	);
+}
+
+function downloadPackages(root, names, version, expectedPackages, publicManifests) {
+	check(
+		isDeepStrictEqual(Object.keys(expectedPackages).sort(), [...names].sort()),
 		"Publication package closure changed.",
 	);
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fluid-ci-lab-tarballs-"));
@@ -820,7 +998,7 @@ function downloadFixedPackages(root, names, version, expectedHashes = fixedTarba
 			const file = path.join(directory, packed[0].filename);
 			const bytes = fs.readFileSync(file);
 			check(
-				hash(file) === expectedHashes[name],
+				hash(file) === expectedPackages[name].tarballSha256,
 				`Downloaded tarball differs from verified publication: ${name}`,
 			);
 			const match = /^(sha1|sha256|sha384|sha512)-([A-Za-z0-9+/]+=*)$/.exec(dist.integrity);
@@ -828,10 +1006,15 @@ function downloadFixedPackages(root, names, version, expectedHashes = fixedTarba
 				match !== null && createHash(match[1]).update(bytes).digest("base64") === match[2],
 				`Feed integrity does not match the verified tarball: ${name}`,
 			);
+			const manifest = JSON.parse(
+				command("tar", ["-xOf", file, "package/package.json"], root),
+			);
+			validatePackageManifest(manifest, publicManifests[name], names, version);
 			return {
 				name,
 				integrity: dist.integrity,
-				tarballSha256: expectedHashes[name],
+				tarballSha256: hash(file),
+				manifestSha256: createHash("sha256").update(JSON.stringify(manifest)).digest("hex"),
 				bytes: bytes.length,
 			};
 		});
@@ -840,32 +1023,34 @@ function downloadFixedPackages(root, names, version, expectedHashes = fixedTarba
 	}
 }
 
-function fixedIntegrities(packages, names, expectedHashes = fixedTarballSha256) {
+function packageIntegrities(packages, names, expectedPackages) {
 	check(
 		Array.isArray(packages) &&
 			isDeepStrictEqual(
 				packages.map((entry) => entry.name),
 				names,
 			),
-		"Missing fixed publication evidence.",
+		"Missing arm publication evidence.",
 	);
 	return Object.fromEntries(
 		packages.map((entry) => {
 			check(
-				entry.tarballSha256 === expectedHashes[entry.name] &&
-					typeof entry.integrity === "string" &&
+				isDeepStrictEqual(entry, expectedPackages[entry.name]) &&
+					/^[a-f0-9]{64}$/.test(entry.tarballSha256) &&
+					/^(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]+=*$/.test(entry.integrity) &&
+					/^[a-f0-9]{64}$/.test(entry.manifestSha256) &&
 					Number.isSafeInteger(entry.bytes) &&
 					entry.bytes > 0,
-				`Fixed tarball publication evidence changed: ${entry.name}`,
+				`Arm tarball publication evidence changed: ${entry.name}`,
 			);
 			return [entry.name, entry.integrity];
 		}),
 	);
 }
 
-function validateServerSource(build, version) {
-	check(serverSources[version] !== undefined, "Unapproved server version.");
-	for (const [key, value] of Object.entries(serverSources[version])) {
+function validateServerSource(build, version, sources) {
+	check(sources[version] !== undefined, "Unapproved server version.");
+	for (const [key, value] of Object.entries(sources[version])) {
 		check(build?.[key] === value, `Frozen server provenance changed: ${version} ${key}`);
 	}
 }
@@ -1018,32 +1203,29 @@ function installedEvidence(root, names, version) {
 	return { resolved: [...resolved.values()], consumers, launchers };
 }
 
-function validateArtifact(
-	root,
-	directory,
-	version,
-	consumerSha,
-	names,
-	legacy,
-	allowedConsumerShas = [consumerSha],
-) {
+function validateArtifact(root, directory, version, consumerSha, names, legacy, cohort) {
 	const manifest = json(path.join(directory, "manifest.json"));
-	check(manifest.schemaVersion === 2, "Unsupported lab dependency manifest.");
+	check(manifest.schemaVersion === 3, "Unsupported lab dependency manifest.");
+	check(
+		manifest.cohortSha256 === hash(path.join(root, cohortFile)) &&
+			manifest.helperSha256 === hash(__filename),
+		"Dependency artifact was produced with different frozen lab tooling.",
+	);
 	const specifiers = specifierPlan(legacy.committed, names, version);
 	check(
 		isDeepStrictEqual(manifest.specifierRewrites, specifiers),
 		"Dependency artifact specifier rewrites changed.",
 	);
 	check(
-		manifest.graphProtection?.mechanism === "baseline-derived-v1",
-		"Dependency artifact does not use the baseline-derived lock method.",
+		manifest.graphProtection?.mechanism === "committed-augmentation-v1",
+		"Dependency artifact does not use exact committed-lock augmentation.",
 	);
 	check(
 		manifest.serverTestVersion === version,
 		"Dependency artifact server version does not match the queue parameter.",
 	);
 	check(
-		allowedConsumerShas.includes(manifest.consumerSha),
+		manifest.consumerSha === consumerSha,
 		"Dependency artifact was produced from a different consumer commit.",
 	);
 	check(
@@ -1051,10 +1233,22 @@ function validateArtifact(
 		"Server dependency closure changed.",
 	);
 	check(
+		manifest.serverClosureSource === cohort.closureSource &&
+			/^(0|[1-9]\d*)$/.test(manifest.dependencyBuildId) &&
+			/^[1-9]\d*$/.test(manifest.preparationBuildId) &&
+			(manifest.dependencyBuildId !== "0" ||
+				String(manifest.buildId) === manifest.preparationBuildId),
+		"Dependency artifact has invalid server-7 preparation provenance.",
+	);
+	check(
 		manifest.compatLockSha256 === hash(path.join(root, compatLock)),
 		"Legacy compatibility lockfile changed.",
 	);
-	validateServerSource(manifest.serverBuild, version);
+	validateServerSource(manifest.serverBuild, version, cohort.serverSources);
+	check(
+		isDeepStrictEqual(Object.keys(manifest.files).sort(), [...artifactFiles].sort()),
+		"Dependency artifact file inventory changed.",
+	);
 	for (const file of artifactFiles) {
 		check(
 			manifest.files[file] === hash(path.join(directory, file)),
@@ -1070,6 +1264,10 @@ function validateArtifact(
 		hash(path.join(directory, committedLockFile)) === legacy.summary.committedLockSha256,
 		"Dependency artifact committed lockfile does not match the source checkout.",
 	);
+	check(
+		hash(path.join(directory, "compat-pnpm-lock.yaml")) === manifest.compatLockSha256,
+		"Dependency artifact compatibility lock does not match the source checkout.",
+	);
 	for (const [key, value] of Object.entries(legacy.summary)) {
 		check(
 			isDeepStrictEqual(manifest.legacyDependencies?.[key], value),
@@ -1077,58 +1275,23 @@ function validateArtifact(
 		);
 	}
 	validateLegacyEvidence(legacy.policy, manifest.legacyDependencies.resolved);
-	check(
-		manifest.baseline?.serverVersion === baseVersion &&
-			/^[1-9]\d*$/.test(String(manifest.baseline.buildId)) &&
-			allowedConsumerShas.includes(manifest.baseline.consumerSha),
-		"Missing approved baseline preparation provenance.",
-	);
-	validateServerSource(manifest.baseline.serverBuild, baseVersion);
-	const baselineContents = fs.readFileSync(path.join(directory, baselineLockFile));
-	const baseline = parseLock(root, baselineContents);
-	check(
-		manifest.baseline.lockSha256 === hash(path.join(directory, baselineLockFile)),
-		"Baseline preparation lock hash changed.",
-	);
-	validateMainLock(
-		legacy.committed,
-		baseline,
-		specifierPlan(legacy.committed, names, baseVersion),
-		names,
-		baseVersion,
-		legacy.policy,
-	);
-	const drift = baselineDrift(
-		legacy.committed,
-		baseline,
-		fs.readFileSync(path.join(directory, committedLockFile)),
-		baselineContents,
-	);
-	check(
-		isDeepStrictEqual(manifest.baselineEnvironmentDrift, drift) &&
-			isDeepStrictEqual(json(path.join(directory, driftReportFile)), drift),
-		"Baseline environment drift report changed.",
-	);
 	const resolvedContents = fs.readFileSync(path.join(directory, "pnpm-lock.yaml"));
-	if (version === baseVersion) {
-		check(
-			resolvedContents.equals(baselineContents) && manifest.fixedPackages === null,
-			"Baseline reuse changed the accepted baseline lock.",
-		);
-	} else {
-		const substitutions = validateDerivedLock(
-			baseline,
-			resolvedContents,
+	const augmentation = validateArmLock(
+		legacy.committed,
+		resolvedContents,
+		names,
+		version,
+		packageIntegrities(
+			manifest.publicationPackages,
 			names,
-			baseVersion,
-			version,
-			fixedIntegrities(manifest.fixedPackages, names),
-		);
-		check(
-			manifest.fixedVersionSubstitutions === substitutions,
-			"Fixed version substitution count changed.",
-		);
-	}
+			cohort.publicationPackages[version],
+		),
+	);
+	check(
+		isDeepStrictEqual(manifest.lockAugmentation, augmentation) &&
+			isDeepStrictEqual(json(path.join(directory, augmentationFile)), augmentation),
+		"Dependency artifact augmentation receipt changed.",
+	);
 	const actual = parseLock(root, resolvedContents);
 	const graph = validateMainLock(
 		legacy.committed,
@@ -1147,7 +1310,7 @@ function validateArtifact(
 	return manifest;
 }
 
-async function serverBuildMetadata(buildId) {
+async function serverBuildMetadata(buildId, cohort) {
 	const token = process.env.SYSTEM_ACCESSTOKEN;
 	check(
 		token !== undefined && token.length > 0,
@@ -1168,31 +1331,38 @@ async function serverBuildMetadata(buildId) {
 		"Selected server build did not succeed.",
 	);
 	check(
-		serverBranches.includes(build.sourceBranch),
+		Object.values(cohort.serverSources).some(
+			(entry) => entry.sourceBranch === build.sourceBranch,
+		),
 		"Selected server build is not from an approved server test branch.",
 	);
 	check(
-		build.definition?.name === "server-routerlicious",
+		build.definition?.name === "server-routerlicious" && build.definition.id === 30,
 		"Selected server build is not server-routerlicious.",
 	);
 	check(
 		/^[a-f0-9]{40,64}$/.test(build.sourceVersion),
 		"Server build is missing a source SHA.",
 	);
-	validateServerSource(build, `0.0.0-${buildId}-test`);
-	return {
+	const metadata = {
 		id: build.id,
 		sourceBranch: build.sourceBranch,
 		sourceVersion: build.sourceVersion,
 		definitionId: build.definition.id,
 	};
+	validateServerSource(metadata, `0.0.0-${buildId}-test`, cohort.serverSources);
+	return metadata;
 }
 
 async function install() {
 	const root = process.cwd();
 	const version = process.env.CI_LAB_SERVER_VERSION;
 	const buildId = validateVersion(version);
-	check(serverSources[version] !== undefined, "Unapproved server version for this cohort.");
+	const cohort = json(path.join(root, cohortFile));
+	check(
+		cohort.serverSources[version] !== undefined,
+		"Unapproved server version for this cohort.",
+	);
 	const dependencyBuildId = process.env.CI_LAB_DEPENDENCY_BUILD_ID;
 	check(
 		/^(0|[1-9]\d*)$/.test(dependencyBuildId),
@@ -1211,9 +1381,9 @@ async function install() {
 		output !== undefined && path.isAbsolute(output),
 		"CI_LAB_OUTPUT must be an absolute artifact directory.",
 	);
-	const names = serverClosure(root);
+	const names = serverClosure(root, cohort);
 	check(
-		isDeepStrictEqual(names, Object.keys(fixedTarballSha256).sort()),
+		isDeepStrictEqual(names, Object.keys(cohort.publicationPackages[version]).sort()),
 		"Frozen server package closure changed.",
 	);
 	const committedContents = execFileSync("git", ["show", "HEAD:pnpm-lock.yaml"], {
@@ -1221,6 +1391,11 @@ async function install() {
 		maxBuffer: 16 * 1024 * 1024,
 	});
 	const committed = parseLock(root, committedContents);
+	check(
+		createHash("sha256").update(committedContents).digest("hex") ===
+			cohort.committedLockSha256,
+		"Consumer lock is not the frozen main lock.",
+	);
 	const policy = legacyPolicy(committed, names);
 	const specifiers = specifierPlan(committed, names, version);
 	const legacy = {
@@ -1240,7 +1415,7 @@ async function install() {
 			contents,
 			mismatches,
 			consumerSha,
-			"Baseline-derived dependency validation failed.",
+			"Committed-lock augmentation validation failed.",
 		);
 	};
 	const compatHash = hash(path.join(root, compatLock));
@@ -1266,60 +1441,54 @@ async function install() {
 		"Root npm registry is not internal_AllPackages.",
 	);
 	let previous;
-	let baselineContents;
-	let baseline;
-	let fixedPackages = null;
-	let fixedVersionSubstitutions = 0;
+	let publicationPackages;
+	let serverBuild;
+	let lockAugmentation;
 	let expectedContents;
 	if (dependencyBuildId === "0") {
 		check(
-			version === baseVersion && process.env.BUILD_SOURCEBRANCH === preparationBranch,
-			"Only the shared baseline preparation may resolve dependencies.",
+			process.env.BUILD_SOURCEBRANCH === preparationBranch,
+			"Only the shared consumer branch may prepare dependencies.",
 		);
-		// Every retry starts from the same committed dependency graph.
-		fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), committedContents);
+		serverBuild = await serverBuildMetadata(buildId, cohort);
+		publicationPackages = downloadPackages(
+			root,
+			names,
+			version,
+			cohort.publicationPackages[version],
+			cohort.publicManifests,
+		);
+		const derived = deriveArmLock(
+			committed,
+			names,
+			version,
+			packageIntegrities(publicationPackages, names, cohort.publicationPackages[version]),
+		);
+		expectedContents = derived.contents;
+		lockAugmentation = derived.augmentation;
 	} else {
 		const input = process.env.CI_LAB_INPUT;
 		check(input !== undefined, "Missing dependency artifact directory.");
-		const inputVersion = json(path.join(input, "manifest.json")).serverTestVersion;
-		previous = validateArtifact(root, input, inputVersion, consumerSha, names, legacy);
-		baselineContents = fs.readFileSync(path.join(input, baselineLockFile));
-		baseline = previous.baseline;
-		for (const file of dependencyFiles) {
-			fs.copyFileSync(path.join(input, file), path.join(root, file));
-		}
-		if (inputVersion !== version) {
-			check(
-				inputVersion === baseVersion &&
-					version === fixedVersion &&
-					process.env.BUILD_SOURCEBRANCH === preparationBranch &&
-					String(previous.buildId) === dependencyBuildId &&
-					String(baseline.buildId) === dependencyBuildId,
-				"FIX must derive directly from the accepted shared BASE preparation.",
-			);
-			fixedPackages = downloadFixedPackages(root, names, version);
-			const derived = deriveFixedLock(
-				parseLock(root, baselineContents),
-				names,
-				baseVersion,
-				version,
-				fixedIntegrities(fixedPackages, names),
-			);
-			expectedContents = derived.contents;
-			fixedVersionSubstitutions = derived.substitutions;
-			fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), expectedContents);
-		} else {
-			fixedPackages = previous.fixedPackages;
-			fixedVersionSubstitutions = previous.fixedVersionSubstitutions;
-			expectedContents = fs.readFileSync(path.join(root, "pnpm-lock.yaml"));
-		}
+		previous = validateArtifact(root, input, version, consumerSha, names, legacy, cohort);
+		check(
+			String(previous.buildId) === dependencyBuildId,
+			"Preparation build identity changed.",
+		);
+		publicationPackages = previous.publicationPackages;
+		serverBuild = previous.serverBuild;
+		lockAugmentation = previous.lockAugmentation;
+		expectedContents = fs.readFileSync(path.join(input, "pnpm-lock.yaml"));
 	}
+	fs.writeFileSync(path.join(root, "pnpm-lock.yaml"), expectedContents);
 	rewriteSpecifiers(root, specifiers);
-	execFileSync(
-		"pnpm",
-		["install", dependencyBuildId === "0" ? "--no-frozen-lockfile" : "--frozen-lockfile"],
-		{ cwd: root, stdio: "inherit" },
-	);
+	try {
+		execFileSync("pnpm", ["install", "--frozen-lockfile"], { cwd: root, stdio: "inherit" });
+	} catch (error) {
+		legacy.onMismatch(fs.readFileSync(path.join(root, "pnpm-lock.yaml")), [
+			{ section: "install", error: error.message },
+		]);
+		throw error;
+	}
 	check(
 		hash(path.join(root, compatLock)) === compatHash,
 		"Install modified the legacy compatibility lockfile.",
@@ -1328,16 +1497,6 @@ async function install() {
 		hash(path.join(root, "pnpm-workspace.yaml")) === workspaceHash,
 		"Install changed pnpm settings.",
 	);
-	if (previous !== undefined) {
-		check(
-			fs.readFileSync(path.join(root, "pnpm-lock.yaml")).equals(expectedContents),
-			"Frozen install changed the prepared lock.",
-		);
-		check(
-			hash(path.join(root, "pnpm-workspace.yaml")) === previous.files["pnpm-workspace.yaml"],
-			"Frozen install changed pnpm settings.",
-		);
-	}
 	const resolvedContents = fs.readFileSync(path.join(root, "pnpm-lock.yaml"));
 	const actual = parseLock(root, resolvedContents);
 	let graphProtection;
@@ -1347,6 +1506,32 @@ async function install() {
 		legacy.onMismatch(resolvedContents, mismatches);
 	};
 	try {
+		if (!resolvedContents.equals(expectedContents)) {
+			const differences = baselineDrift(
+				parseLock(root, expectedContents),
+				actual,
+				expectedContents,
+				resolvedContents,
+			).differences;
+			capture(
+				differences.length > 0
+					? differences
+					: [
+							{
+								section: "lock",
+								error: "Frozen install changed lockfile bytes without changing parsed values.",
+							},
+						],
+			);
+			throw new Error("Frozen install changed the exact augmented lock.");
+		}
+		validateArmLock(
+			committed,
+			resolvedContents,
+			names,
+			version,
+			packageIntegrities(publicationPackages, names, cohort.publicationPackages[version]),
+		);
 		graphProtection = validateMainLock(
 			committed,
 			actual,
@@ -1368,51 +1553,37 @@ async function install() {
 		...legacy.summary,
 		resolved: installedLegacyEvidence(root, policy),
 	};
-	const serverBuild =
-		previous?.serverTestVersion === version
-			? previous.serverBuild
-			: await serverBuildMetadata(buildId);
-	baselineContents ??= resolvedContents;
-	baseline ??= {
-		buildId: process.env.BUILD_BUILDID,
-		consumerSha,
-		serverVersion: baseVersion,
-		serverBuild,
-		lockSha256: createHash("sha256").update(baselineContents).digest("hex"),
-	};
-	const baselineEnvironmentDrift =
-		previous?.baselineEnvironmentDrift ??
-		baselineDrift(committed, actual, committedContents, baselineContents);
 	fs.mkdirSync(output, { recursive: true });
 	for (const file of dependencyFiles) {
 		fs.copyFileSync(path.join(root, file), path.join(output, file));
 	}
 	fs.copyFileSync(path.join(root, compatLock), path.join(output, "compat-pnpm-lock.yaml"));
 	fs.writeFileSync(path.join(output, committedLockFile), committedContents);
-	fs.writeFileSync(path.join(output, baselineLockFile), baselineContents);
 	fs.writeFileSync(
-		path.join(output, driftReportFile),
-		`${JSON.stringify(baselineEnvironmentDrift, null, 2)}\n`,
+		path.join(output, augmentationFile),
+		`${JSON.stringify(lockAugmentation, null, 2)}\n`,
 	);
 	const manifest = {
-		schemaVersion: 2,
+		schemaVersion: 3,
 		serverTestVersion: version,
 		serverBuild,
 		consumerSha,
 		serverPackages: names,
+		serverClosureSource: cohort.closureSource,
+		cohortSha256: hash(path.join(root, cohortFile)),
+		helperSha256: hash(__filename),
 		compatLockSha256: compatHash,
 		legacyDependencies,
 		specifierRewrites: specifiers,
 		graphProtection,
-		baseline,
-		baselineEnvironmentDrift,
-		fixedPackages,
-		fixedVersionSubstitutions,
+		lockAugmentation,
+		publicationPackages,
 		files: Object.fromEntries(
 			artifactFiles.map((file) => [file, hash(path.join(output, file))]),
 		),
 		buildId: process.env.BUILD_BUILDID,
 		dependencyBuildId,
+		preparationBuildId: previous?.preparationBuildId ?? process.env.BUILD_BUILDID,
 		node: process.version,
 		pnpm: command("pnpm", ["--version"], root),
 		agent: {
@@ -1510,9 +1681,12 @@ module.exports = {
 	validateMainLock,
 	baselineDrift,
 	deriveFixedLock,
+	deriveArmLock,
+	validateArmLock,
 	validateDerivedLock,
-	downloadFixedPackages,
-	fixedIntegrities,
+	downloadPackages,
+	packageIntegrities,
+	validatePackageManifest,
 	legacyPolicy,
 	legacySummary,
 	validateLegacyLock,

@@ -260,7 +260,7 @@ stages:
             additionalOptionalCacheKey: '$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml | $(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml'
             ${{ if ne(parameters.labServerVersion, '') }}:
               primaryRegistry: https://pkgs.dev.azure.com/fluidframework/internal/_packaging/internal_AllPackages/npm/registry/
-              userNpmrcPath: $(Agent.TempDirectory)/ci-lab-npmrc
+              userNpmrcPath: $(Agent.TempDirectory)/ci-lab.npmrc
               requiredCacheKey: '"$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml" | "$(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml" | "lab-${{ parameters.labServerVersion }}"'
             ${{ else }}:
               requiredCacheKey: '"$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/packages/test/test-version-utils/compat-workspaces/full/pnpm-lock.yaml" | "$(Pipeline.Workspace)/$(FFPipelineHostDirectory)/pnpm-lock.yaml"'
@@ -311,7 +311,7 @@ stages:
 
         - ${{ if ne(parameters.labServerVersion, '') }}:
           - bash: |
-              echo "##vso[task.setvariable variable=NPM_CONFIG_USERCONFIG]$(Agent.TempDirectory)/ci-lab-npmrc"
+              echo "##vso[task.setvariable variable=NPM_CONFIG_USERCONFIG]$(Agent.TempDirectory)/ci-lab.npmrc"
             displayName: Restore authenticated lab registry configuration
           - template: /tools/pipelines/templates/include-ci-lab-dependencies.yml@self
             parameters:
