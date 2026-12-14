@@ -141,5 +141,6 @@ extends:
     - prettier
     - check:versions
     - generate:packageList
-    additionalBuildArguments: --build-context root=$(Build.SourcesDirectory)
+    # Lab-only: the official Node v20.19.0 release that the agent's `n` already downloaded, for the Dockerfile's Node bootstrap.
+    additionalBuildArguments: --build-context root=$(Build.SourcesDirectory) --build-context ci-lab-node-v20-19-0=/usr/local/n/versions/node/20.19.0
     enableDockerImagePull: false
