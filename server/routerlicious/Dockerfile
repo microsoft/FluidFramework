@@ -3,10 +3,9 @@
 
 # DisableDockerDetector "No feasible secure solution for OSS repos yet"
 
-# Use the manifest digest's sha256 hash to ensure we are always using the same version of the base image.
-# That version of the base image must also be baked into the CI build agent by a repo maintainer.
-# This avoids throttling issues with Docker Hub by using an image baked into the pipeline build image.
-FROM node:20.19.0-bookworm-slim@sha256:990084211ea3d72132f286a038bf27e0f79b8cad532ae623b090f3486490e62e AS runnerbase
+# CI uses the byte-identical image from the Fluid mirror; local builds default to Docker Hub.
+ARG BASE_IMAGE_REGISTRY=docker.io
+FROM ${BASE_IMAGE_REGISTRY}/library/node:22.22.2-bookworm-slim@sha256:f3a68cf41a855d227d1b0ab832bed9749469ef38cf4f58182fb8c893bc462383 AS runnerbase
 
 ARG SETVERSION_VERSION=dev
 ENV SETVERSION_VERSION=$SETVERSION_VERSION
@@ -22,6 +21,13 @@ ENV RELEASE_GROUP=$RELEASE_GROUP
 
 ARG BUILD_ROOT=/usr/FluidFramework
 ARG ROUTERLICIOUS_ROOT=$BUILD_ROOT/server/routerlicious
+
+# CI overrides this host with the mirror that serves Debian's main, updates and security suites.
+ARG APT_MIRROR=deb.debian.org
+RUN if [ "$APT_MIRROR" != "deb.debian.org" ]; then \
+        find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
+            -exec sed -i "s/deb.debian.org/$APT_MIRROR/g; s/security.debian.org/$APT_MIRROR/g" {} +; \
+    fi
 
 # node-gyp dependencies
 RUN apt-get update && apt-get install -y \
@@ -83,17 +89,18 @@ ENV PNPM_HOME="/pnpm"
 # though it's not leveraged currently.
 ENV PATH="$PNPM_HOME:$ROUTERLICIOUS_ROOT/node_modules/.bin:$PATH"
 
-# Note: `npm install -g corepack` was added as a temporary workaround in response to https://github.com/nodejs/corepack/issues/612.
-# The NPM registry recently rotated some keys but non-latest corepack versions (like those distributed with Node18)
-# have hardcoded references to the old keys and thus fail to install packages that were signed with the new keys.
-# So install the latest corepack globally to work around the problem.
-RUN npm install -g corepack && corepack enable
+# Install the manifest's pinned pnpm using main's registry bootstrap.
+# CI supplies its authenticated npm configuration as a BuildKit secret.
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=false \
+    PNPM_VERSION=$(node -e "const p=require('./package.json');console.log(p.packageManager.split('+')[0])") \
+    && npm install -g "$PNPM_VERSION" --registry=https://pkgs.dev.azure.com/fluidframework/public/_packaging/publicPackages/npm/registry/
 
 # Need to set the --unsafe-perm flag since we are doing the install as root. Consider adding an 'app' account so we
 # can do the install as node but then switch to 'app' to run. As app we won't be able to write to installed files
 # and be able to change them.
 # Using a cache mount for the pnpm store improves the incremental docker build.
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store\
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    --mount=type=secret,id=npmrc,target=/root/.npmrc,required=false \
     pnpm install --unsafe-perm
 
 # And now copy over our actual code and build

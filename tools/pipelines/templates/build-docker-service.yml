@@ -85,6 +85,15 @@ parameters:
     type: string
     default: ""
 
+  # Main's mirrors are accessible from the network-isolated CI agents.
+  - name: baseImageRegistry
+    type: string
+    default: 'fluidmirror-a5dqhgefbwhmbtag.azurecr.io/mirror/docker'
+
+  - name: aptMirror
+    type: string
+    default: 'debian-archive.trafficmanager.net'
+
   # If the build is running for a test branch
   - name: testBuild
     type: boolean
@@ -159,6 +168,7 @@ extends:
     # Skip tagging if Github PR coming from a fork;  This skips Microsoft security checks that won't work on forks.
     settings:
       skipBuildTagsForGitHubPullRequests: true
+      networkIsolationPolicy: Good,AzureContainerRegistry,GitHub,CFSClean2,CFSClean,CFSClean3,LinuxDistroRepos
     customBuildTags:
       - ES365AIMigrationTooling
     stages:
@@ -335,16 +345,18 @@ extends:
               script: |
                 set -eu -o pipefail
                 echo "Template additionalBuildArguments: ${{ parameters.additionalBuildArguments }}"
+                echo "BASE_IMAGE_REGISTRY=${{ parameters.baseImageRegistry }}"
                 echo "SETVERSION_VERSION=$(SetVersion.version)"
                 echo "SETVERSION_CODEVERSION=$(SetVersion.codeversion)"
                 echo "INTERDEPENDENCY_RANGE=${{ parameters.interdependencyRange }}"
                 echo "RELEASE_GROUP=${{ parameters.tagName }}"
-                echo "##vso[task.setvariable variable=output;isOutput=true]${{ parameters.additionalBuildArguments }} --build-arg SETVERSION_VERSION=$(SetVersion.version) --build-arg SETVERSION_CODEVERSION=$(SetVersion.codeversion) --build-arg INTERDEPENDENCY_RANGE=${{ parameters.interdependencyRange }} --build-arg RELEASE_GROUP=${{ parameters.tagName }}"
+                echo "##vso[task.setvariable variable=output;isOutput=true]${{ parameters.additionalBuildArguments }} --build-arg BASE_IMAGE_REGISTRY=${{ parameters.baseImageRegistry }} --build-arg APT_MIRROR=${{ parameters.aptMirror }} --build-arg SETVERSION_VERSION=$(SetVersion.version) --build-arg SETVERSION_CODEVERSION=$(SetVersion.codeversion) --build-arg INTERDEPENDENCY_RANGE=${{ parameters.interdependencyRange }} --build-arg RELEASE_GROUP=${{ parameters.tagName }}"
             ${{ else }}:
               script: |
                 set -eu -o pipefail
                 echo "Template additionalBuildArguments: ${{ parameters.additionalBuildArguments }}"
-                echo "##vso[task.setvariable variable=output;isOutput=true]${{ parameters.additionalBuildArguments }}"
+                echo "BASE_IMAGE_REGISTRY=${{ parameters.baseImageRegistry }}"
+                echo "##vso[task.setvariable variable=output;isOutput=true]${{ parameters.additionalBuildArguments }} --build-arg BASE_IMAGE_REGISTRY=${{ parameters.baseImageRegistry }} --build-arg APT_MIRROR=${{ parameters.aptMirror }}"
 
         # The 1ES.BuildContainerImage task apparently expects to see the CredScan suppressions file not in the root of
         # the repo, but in the folder used as its 'context' input. So we need to copy it there before building any images.
@@ -369,7 +381,10 @@ extends:
               dockerfile: ${{ parameters.buildDirectory }}/Dockerfile
               context: ${{ parameters.buildDirectory }}
               image: $(baseContainerTag)
-              buildArguments: --target base $(DockerBuildArgs.output)
+              ${{ if eq(parameters.packageManager, 'pnpm') }}:
+                buildArguments: --target base $(DockerBuildArgs.output) --secret id=npmrc,src=$(NPM_CONFIG_USERCONFIG)
+              ${{ else }}:
+                buildArguments: --target base $(DockerBuildArgs.output)
               useBuildKit: true
               enableNetwork: true
               enableCache: true
@@ -510,7 +525,10 @@ extends:
             dockerfile: ${{ parameters.buildDirectory }}/Dockerfile
             context: ${{ parameters.buildDirectory }}
             image: $(containerTag)
-            buildArguments: $(DockerBuildArgs.output)
+            ${{ if eq(parameters.packageManager, 'pnpm') }}:
+              buildArguments: $(DockerBuildArgs.output) --secret id=npmrc,src=$(NPM_CONFIG_USERCONFIG)
+            ${{ else }}:
+              buildArguments: $(DockerBuildArgs.output)
             useBuildKit: true
             enableNetwork: true
             enableCache: true
