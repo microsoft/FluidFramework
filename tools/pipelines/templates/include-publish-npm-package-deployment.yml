@@ -74,6 +74,24 @@ jobs:
           steps:
           - template: /tools/pipelines/templates/include-use-node-version.yml@self
 
+          # Lab-only: authenticate the primary registry for the build-tools install only.
+          - task: Bash@3
+            displayName: Configure npm registry for build tools install
+            inputs:
+              targetType: 'inline'
+              script: |
+                set -eu -o pipefail
+                echo "Primary registry: ${NPM_REGISTRY}"
+                echo "registry=${NPM_REGISTRY}" > "$(Agent.TempDirectory)/ci-lab-build-tools.npmrc"
+            env:
+              NPM_REGISTRY: $(ado-feeds-primary-registry)
+
+          - task: npmAuthenticate@0
+            displayName: npm Authenticate for build tools install
+            retryCountOnTaskFailure: 1
+            inputs:
+              workingFile: $(Agent.TempDirectory)/ci-lab-build-tools.npmrc
+
           - task: Bash@3
             name: InstallBuildToolsFromTarball
             displayName: Install Fluid Build Tools from artifact tarball
@@ -82,10 +100,20 @@ jobs:
               workingDirectory: '$(Pipeline.Workspace)/buildTools-zip/tarballs'
               script: |
                 set -eu -o pipefail
+                expected_registry="${NPM_REGISTRY%/}"
+                npm_registry="$(npm config get registry)"
+                npm_registry="${npm_registry%/}"
+                if [ "$npm_registry" != "$expected_registry" ]; then
+                  echo "##vso[task.logissue type=error]npm resolved registry '$npm_registry'; expected '$expected_registry'"
+                  exit 1
+                fi
                 echo "Listing files in directory: $(pwd)"
                 ls -la
                 echo "Attempting install of build tools from build tools pipeline artifact tarball"
                 npm i -g ./*.tgz
+            env:
+              NPM_REGISTRY: $(ado-feeds-primary-registry)
+              NPM_CONFIG_USERCONFIG: $(Agent.TempDirectory)/ci-lab-build-tools.npmrc
 
           - template: /tools/pipelines/templates/include-publish-npm-package-steps.yml@self
             parameters:
