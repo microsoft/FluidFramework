@@ -19,6 +19,13 @@ import { UsageError, type TelemetryLoggerExt } from "@fluidframework/telemetry-u
 export class Breakable {
 	private brokenBy?: Error;
 
+	/**
+	 * Whether an error has put this object into a broken state.
+	 */
+	public get isBroken(): boolean {
+		return this.brokenBy !== undefined;
+	}
+
 	public constructor(
 		/**
 		 * A name for a given breakable scope.

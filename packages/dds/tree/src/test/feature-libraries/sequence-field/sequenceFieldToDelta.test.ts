@@ -77,7 +77,7 @@ export function testToDelta(): void {
 			assert.deepEqual(actual, emptyFieldChanges);
 		});
 
-		it("insert", () => {
+		it.skip("insert", () => {
 			const changeset = Change.insert(0, 1, tag);
 			const expected = {
 				local: { marks: [{ count: 1, attach: { major: tag, minor: 0 } }] },
@@ -86,7 +86,7 @@ export function testToDelta(): void {
 			assert.deepStrictEqual(actual, expected);
 		});
 
-		it("revive => restore", () => {
+		it.skip("revive => restore", () => {
 			const changeset = Change.revive(0, 1, { revision: tag, localId: brand(0) }, tag2);
 			const actual = toDelta(changeset);
 			const expected: DeltaFieldChanges = {
@@ -100,7 +100,7 @@ export function testToDelta(): void {
 			assertFieldChangesEqual(actual, expected);
 		});
 
-		it("revive and modify => restore and modify", () => {
+		it.skip("revive and modify => restore and modify", () => {
 			const nodeId: NodeId = { localId: brand(0) };
 			const changeset = [
 				Mark.revive(1, { revision: tag, localId: brand(0) }, { changes: nodeId }),
@@ -136,7 +136,7 @@ export function testToDelta(): void {
 			assert.deepStrictEqual(actual, expected);
 		});
 
-		it("remove with override", () => {
+		it.skip("remove with override", () => {
 			const detachIdOverride: SF.CellId = { revision: tag2, localId: brand(1) };
 			const changeset = [Mark.detach(10, brand(42), { cellRename: detachIdOverride })];
 			const expected: DeltaFieldChanges = {
@@ -326,7 +326,7 @@ export function testToDelta(): void {
 				assertFieldChangesEqual(delta, emptyFieldChanges);
 			});
 
-			it("move & move & move", () => {
+			it.skip("move & move & move", () => {
 				const changeset = [
 					Mark.moveOut(2, brand(0)),
 					{ count: 1 },

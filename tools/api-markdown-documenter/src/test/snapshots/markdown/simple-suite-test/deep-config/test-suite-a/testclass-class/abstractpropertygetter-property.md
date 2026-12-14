@@ -13,3 +13,5 @@ get abstractPropertyGetter(): TestMappedType;
 ```
 
 **Type**: [TestMappedType](/test-suite-a/testmappedtype-typealias/)
+
+**Overrides**: [TestAbstractClass.abstractPropertyGetter](/test-suite-a/testabstractclass-class/abstractpropertygetter-property)

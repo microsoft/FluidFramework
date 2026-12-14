@@ -680,14 +680,14 @@ class ApiLevelReader {
 		}
 
 		const memberData = new Map<string, ExportPath>();
-		addUniqueNamedExportsToMap(exports.public, memberData, ExportPath.Public);
+		addUniqueNamedExportsToMap(exports["@public"], memberData, ExportPath.Public);
 		if (this.onlyInternal) {
-			addUniqueNamedExportsToMap(exports.alpha, memberData, ExportPath.Internal);
-			addUniqueNamedExportsToMap(exports.beta, memberData, ExportPath.Internal);
+			addUniqueNamedExportsToMap(exports["@alpha"], memberData, ExportPath.Internal);
+			addUniqueNamedExportsToMap(exports["@beta"], memberData, ExportPath.Internal);
 
-			addUniqueNamedExportsToMap(exports.legacyAlpha, memberData, ExportPath.Internal);
-			addUniqueNamedExportsToMap(exports.legacyBeta, memberData, ExportPath.Internal);
-			addUniqueNamedExportsToMap(exports.legacyPublic, memberData, ExportPath.Internal);
+			addUniqueNamedExportsToMap(exports["@legacy @alpha"], memberData, ExportPath.Internal);
+			addUniqueNamedExportsToMap(exports["@legacy @beta"], memberData, ExportPath.Internal);
+			addUniqueNamedExportsToMap(exports["@legacy @public"], memberData, ExportPath.Internal);
 		} else {
 			// #region Handle imports for API levels that have had different historical path mappings (with backwards compatibility)
 
@@ -697,7 +697,7 @@ class ApiLevelReader {
 				// Check for a "/alpha" export to map @alpha as "/alpha".
 				// Otherwise, map all @alpha APIs to "/legacy".
 				{
-					apiLevel: ApiLevel.alpha,
+					apiLevel: "@alpha" as const,
 					preferredPath: ExportPath.Alpha,
 					fallbackPath: ExportPath.Legacy,
 				},
@@ -707,12 +707,12 @@ class ApiLevelReader {
 				// Check for a "/legacy/alpha" export to map @legacy + @alpha as "legacy/alpha" and map @legacy + @beta to "/legacy".
 				// Otherwise, map all @legacy APIs to /legacy.
 				{
-					apiLevel: ApiLevel.legacyAlpha,
+					apiLevel: "@legacy @alpha" as const,
 					preferredPath: ExportPath.LegacyAlpha,
 					fallbackPath: ExportPath.Legacy,
 				},
 				{
-					apiLevel: ApiLevel.legacyBeta,
+					apiLevel: "@legacy @beta" as const,
 					preferredPath: ExportPath.LegacyBeta,
 					fallbackPath: ExportPath.Legacy,
 				},
@@ -744,10 +744,10 @@ class ApiLevelReader {
 
 			// #endregion
 
-			addUniqueNamedExportsToMap(exports.beta, memberData, ExportPath.Beta);
-			addUniqueNamedExportsToMap(exports.legacyPublic, memberData, ExportPath.Legacy);
+			addUniqueNamedExportsToMap(exports["@beta"], memberData, ExportPath.Beta);
+			addUniqueNamedExportsToMap(exports["@legacy @public"], memberData, ExportPath.Legacy);
 		}
-		addUniqueNamedExportsToMap(exports.internal, memberData, ExportPath.Internal);
+		addUniqueNamedExportsToMap(exports["@internal"], memberData, ExportPath.Internal);
 		return memberData;
 	}
 }

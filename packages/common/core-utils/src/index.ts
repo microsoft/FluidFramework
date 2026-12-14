@@ -7,7 +7,6 @@ export {
 	appendDebugMessage,
 	assert,
 	fail,
-	debugAssert,
 	configureDebugAsserts,
 	nonProductionConditionalsIncluded,
 	emulateProductionBuild,
@@ -15,6 +14,7 @@ export {
 	prefixPredicate,
 	skipInProduction,
 } from "./assert.js";
+export { debugAssert } from "#debugAssertions";
 export { compareArrays } from "./compare.js";
 export { delay } from "./delay.js";
 export type { IComparer, IHeapNode } from "./heap.js";

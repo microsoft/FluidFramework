@@ -250,6 +250,95 @@ describe("dictionarySpecialization", () => {
 		assert.deepEqual(constantLeafValues(encoded), []);
 	});
 
+	it("pins a value if it saves more bytes than its signature and runs cost", () => {
+		const sf = new SchemaFactoryAlpha("test");
+		class Item extends sf.object("Item", { flag: sf.boolean }) {}
+		class Items extends sf.array("Items", Item) {}
+		const schema = toStoredSchema(Items, StagedSchemaUpgradePolicy.restrictive);
+		// 160 items in runs of 16. Without the pins, the flag uses the dictionary. Then each item holds a shape index and a comma.
+		// The pin of each value removes these bytes from 80 items, and its signature and 5 runs cost less.
+		const root = new Items(
+			Array.from(
+				{ length: 160 },
+				(_, index) => new Item({ flag: Math.floor(index / 16) % 2 === 0 }),
+			),
+		);
+		const encoded = encodeAndCheck(Items, schema, root);
+		// Each value of the flag has a specialized item shape.
+		assert.equal(encoded.shapes.filter((shape) => shape.f !== undefined).length, 2);
+	});
+
+	it("does not pin a value if its signature and runs cost more bytes than it saves", () => {
+		const sf = new SchemaFactoryAlpha("test");
+		class Item extends sf.object("Item", { tag: sf.string }) {}
+		class Items extends sf.array("Items", Item) {}
+		const schema = toStoredSchema(Items, StagedSchemaUpgradePolicy.restrictive);
+		// 160 items with 8 values in runs of 8. Each value is in 20 items.
+		// A pin removes a shape index and a comma from each of the 20 items, but it adds a signature and 2 or 3 runs.
+		const values = ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff", "gggg", "hhhh"];
+		const root = new Items(
+			Array.from(
+				{ length: 160 },
+				(_, index) => new Item({ tag: values[Math.floor(index / 8) % values.length] }),
+			),
+		);
+		const encoded = encodeAndCheck(Items, schema, root);
+		// The tag uses the dictionary, so its values have constant leaf shapes.
+		assert.deepEqual(constantLeafValues(encoded).sort(), values);
+		// All items have one signature, so they are one run.
+		// The nested array shapes are the single-type sequence and the shape of that run.
+		assert.equal(encoded.shapes.filter((shape) => shape.a !== undefined).length, 2);
+	});
+
+	it("pins the common value of a leaf, and not its rare values", () => {
+		const sf = new SchemaFactoryAlpha("test");
+		class Item extends sf.object("Item", { n: sf.number }) {}
+		class Items extends sf.array("Items", Item) {}
+		const schema = toStoredSchema(Items, StagedSchemaUpgradePolicy.restrictive);
+		// 2000 zeros, then 100 different values. Each rare value is in only one item, so a pin of it costs more than it saves.
+		// The rare values are not pinned, so they share one signature and do not change the pin of 0.
+		const values = [
+			...Array.from({ length: 2000 }, () => 0),
+			...Array.from({ length: 100 }, (_, index) => index + 1),
+		];
+		const root = new Items(values.map((n) => new Item({ n })));
+		const encoded = encodeAndCheck(Items, schema, root);
+		assert.deepEqual(constantLeafValues(encoded), [0]);
+		// The 2000 zeros are one run with no data, so the data is less than a quarter of the size of the data with no specialization.
+		const noSpecializationBytes = JSON.stringify(
+			encode(Items, schema, root, noSpecialization),
+		).length;
+		assert(JSON.stringify(encoded).length < noSpecializationBytes / 4);
+	});
+
+	it("removes the pins if the combinations of the pinned values of different leaves cost more than the pins save", () => {
+		const sf = new SchemaFactoryAlpha("test");
+		class Item extends sf.object("Item", { a: sf.number, b: sf.number, c: sf.number }) {}
+		class Items extends sf.array("Items", Item) {}
+		const schema = toStoredSchema(Items, StagedSchemaUpgradePolicy.restrictive);
+		// Each of the 1000 combinations of 3 digits is in a run of 4 items. Each value of each leaf is in 400 items, so its pin saves bytes alone.
+		// But together, the pins make a signature for each of the 1000 combinations.
+		const items: Item[] = [];
+		for (let z = 0; z < 10; z++) {
+			for (let y = 0; y < 10; y++) {
+				for (let x = 0; x < 10; x++) {
+					for (let repeat = 0; repeat < 4; repeat++) {
+						items.push(new Item({ a: x, b: (x + y) % 10, c: (x + y + z) % 10 }));
+					}
+				}
+			}
+		}
+		const root = new Items(items);
+		const encoded = encodeAndCheck(Items, schema, root);
+		// Without the pins, the digits are raw, so no item is specialized.
+		assert.equal(encoded.shapes.filter((shape) => shape.f !== undefined).length, 0);
+		// The data is at most the fixed overhead of the field larger than the data with no specialization.
+		const noSpecializationBytes = JSON.stringify(
+			encode(Items, schema, root, noSpecialization),
+		).length;
+		assert(JSON.stringify(encoded).length <= noSpecializationBytes + 20);
+	});
+
 	it("does not pin a leaf with more values than it counts", () => {
 		const sf = new SchemaFactoryAlpha("test");
 		class Numbers extends sf.array("Numbers", sf.number) {}

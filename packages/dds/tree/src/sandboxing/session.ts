@@ -63,8 +63,8 @@ class SandboxSessionError extends LoggingError {
 export class SandboxSessionEndpoint {
 	/** Guards access to synchronization state after a fatal error. Never reset for recovery. */
 	public readonly breaker = new Breakable("sandbox session; recreate the Host and Guest");
-	private failure: Error | undefined;
-	private disposed = false;
+	#failure: Error | undefined;
+	#disposed = false;
 
 	public constructor(
 		/**
@@ -83,12 +83,12 @@ export class SandboxSessionEndpoint {
 
 	/** The first terminal failure, with the original error and its classification in `cause`. Remains available after disposal. */
 	public get error(): Error | undefined {
-		return this.failure;
+		return this.#failure;
 	}
 
 	/** Whether this endpoint may process or send more protocol messages. */
 	public get active(): boolean {
-		return !this.disposed && this.failure === undefined;
+		return !this.#disposed && this.#failure === undefined;
 	}
 
 	/**
@@ -115,7 +115,7 @@ export class SandboxSessionEndpoint {
 					? error
 					: new SandboxSessionError(normalizeProtocolError(error));
 			const cause = normalizeProtocolError(failure.cause);
-			this.failure = failure;
+			this.#failure = failure;
 			try {
 				try {
 					this.stop(failure);
@@ -167,12 +167,12 @@ export class SandboxSessionEndpoint {
 
 	/** Stops pending work on application-requested teardown without reporting a protocol failure. */
 	public dispose(): void {
-		if (this.disposed) {
+		if (this.#disposed) {
 			return;
 		}
-		this.disposed = true;
+		this.#disposed = true;
 		try {
-			if (this.failure === undefined) {
+			if (this.#failure === undefined) {
 				this.stop(new Error("Sandbox session disposed before synchronization completed."));
 			}
 		} finally {

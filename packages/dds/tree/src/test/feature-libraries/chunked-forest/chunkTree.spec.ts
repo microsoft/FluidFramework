@@ -13,6 +13,7 @@ import { validateAssertionError } from "@fluidframework/test-runtime-utils/inter
 
 import {
 	CursorLocationType,
+	cursorChunk,
 	EmptyKey,
 	type FieldKey,
 	type JsonableTree,
@@ -35,6 +36,7 @@ import {
 	chunkField,
 	chunkFieldSingle,
 	chunkRange,
+	chunkTree,
 	coalesceUniformChunks,
 	tryCoalesceUniformChunks,
 	combineChunks,
@@ -117,7 +119,49 @@ function assertChunksUnchanged(
 	}
 }
 
+/**
+ * Chunk construction, conversion, splitting, and coalescing.
+ * @remarks
+ * BasicChunk reuse and reference ownership for `chunkTree` and {@link chunkField} are additionally tested in `basicChunk.spec.ts`.
+ */
 describe("chunkTree", () => {
+	for (const count of [1, 3]) {
+		it(`extracts owned single-node chunks from ${count} compressed identifiers with the default policy`, () => {
+			const ids = makeArray(count, () => testIdCompressor.generateCompressedId());
+			const values = ids.map((id) => testIdCompressor.decompress(id));
+			const shape = new TreeShape(brand(stringSchema.identifier), true, [], true);
+			const input = new UniformChunk(shape.withTopLevelLength(count), ids, testIdCompressor);
+			const cursor = input.cursor();
+			const chunks: TreeChunk[] = [];
+			for (let index = 0; index < count; index++) {
+				cursor.enterNode(index);
+				const chunk = chunkTree(cursor, {
+					policy: defaultChunkPolicy,
+					idCompressor: undefined,
+				});
+				chunks.push(chunk);
+				assert.equal(chunk.topLevelLength, 1);
+				assert.equal(cursor.mode, CursorLocationType.Nodes);
+				assert.equal(cursor.fieldIndex, index);
+				assert.equal(cursor.value, values[index]);
+				assert.equal(chunk === input, count === 1);
+				cursor.exitNode();
+				assert.equal(cursor.mode, CursorLocationType.Fields);
+			}
+			assert.equal(input.isShared(), count === 1);
+			input.referenceRemoved();
+			for (const [index, chunk] of chunks.entries()) {
+				const output = chunk.cursor();
+				output.enterNode(0);
+				assert.deepEqual(jsonableTreeFromCursor(output), {
+					type: stringSchema.identifier,
+					value: values[index],
+				});
+				chunk.referenceRemoved();
+			}
+		});
+	}
+
 	// Ensure handling of various shapes works properly
 	describe("insertValues", () => {
 		for (const tree of testData) {
@@ -181,6 +225,26 @@ describe("chunkTree", () => {
 	});
 
 	describe("uniformChunkFromCursor", () => {
+		it("keeps the values array it builds instead of copying it", () => {
+			const cursor = fieldJsonCursor([10, 20, 30]);
+			cursor.firstNode();
+			const numberShape = new TreeShape(brand(numberSchema.identifier), true, []);
+			const takeValues = UniformChunk.takeValues;
+			let collectedValues: TreeValue[] | undefined;
+			UniformChunk.takeValues = (shape, values, idCompressor) => {
+				collectedValues = values;
+				return takeValues(shape, values, idCompressor);
+			};
+			try {
+				const chunk = uniformChunkFromCursor(cursor, numberShape, 3, true);
+				assert.equal(chunk.values, collectedValues);
+				assert.deepEqual(chunk.values, [10, 20, 30]);
+				chunk.referenceRemoved();
+			} finally {
+				UniformChunk.takeValues = takeValues;
+			}
+		});
+
 		it("maxTopLevelLength and skipLastNavigation are respected", () => {
 			const uniformPolygon = polygonTree.dataFactory();
 			const polygonReference = cursorForJsonableTreeNode(polygonTree.reference);
@@ -283,13 +347,18 @@ describe("chunkTree", () => {
 
 	describe("chunkRange", () => {
 		it("inlines a reused SequenceChunk without duplicating its nodes", () => {
-			// A chunk-backed cursor enables chunkRange's reuse path rather than rebuilding the nodes.
 			const sequence = new SequenceChunk([
 				new BasicChunk(brand(numberSchema.identifier), new Map(), 0),
 				new BasicChunk(brand(numberSchema.identifier), new Map(), 1),
 			]);
 			const cursor = sequence.cursor();
 			assert(cursor.firstNode());
+			// Expose the whole sequence, not just the leaf selected by ChunkCursor.
+			Object.defineProperties(cursor, {
+				[cursorChunk]: { value: sequence },
+				chunkStart: { value: 0 },
+				chunkLength: { value: sequence.topLevelLength },
+			});
 
 			const chunks = chunkRange(
 				cursor,
@@ -302,7 +371,42 @@ describe("chunkTree", () => {
 				chunks.reduce((length, chunk) => length + chunk.topLevelLength, 0),
 				sequence.topLevelLength,
 			);
-			assertChunkCursorEquals(new SequenceChunk(chunks), numberSequenceField(2));
+			const result = new SequenceChunk(chunks);
+			assertChunkCursorEquals(result, numberSequenceField(2));
+			result.referenceRemoved();
+			sequence.referenceRemoved();
+		});
+
+		it("keeps short fields flat and groups long fields with the default chunker", () => {
+			const policy = makeTreeChunker(
+				new TreeStoredSchemaRepository(schema),
+				defaultSchemaPolicy,
+				defaultIncrementalEncodingPolicy,
+			);
+			try {
+				for (const length of [1, 2, 3, 64, 65, 4097]) {
+					const expected = Array.from({ length }, () => ({
+						type: brand<TreeNodeSchemaIdentifier>(structOptional.identifier),
+					}));
+					const chunks = chunkField(cursorForJsonableTreeField(expected), {
+						policy,
+						idCompressor: undefined,
+					});
+					assert(chunks.length <= defaultChunkPolicy.sequenceChunkSplitThreshold);
+					assert(
+						chunks.every((chunk) =>
+							length <= defaultChunkPolicy.sequenceChunkSplitThreshold
+								? chunk instanceof BasicChunk
+								: chunk instanceof SequenceChunk,
+						),
+					);
+					const result = new SequenceChunk(chunks);
+					assertChunkCursorEquals(result, expected);
+					result.referenceRemoved();
+				}
+			} finally {
+				policy.dispose();
+			}
 		});
 
 		it("single basic chunk", () => {
@@ -430,7 +534,7 @@ describe("chunkTree", () => {
 					assert.equal(cursor.fieldIndex, fieldLength - 1);
 
 					function checkChunks(
-						innerChunks: TreeChunk[],
+						innerChunks: readonly TreeChunk[],
 						expectedDepthRemaining: number,
 					): void {
 						assert(innerChunks.length <= threshold);
@@ -1272,7 +1376,7 @@ describe("chunkTree", () => {
 			];
 			assert.throws(
 				() => splitFieldAtIndex(chunks, 5, compressor),
-				validateAssertionError("nodeIndex exceeds total node count in field"),
+				validateAssertionError("Node index exceeds field length"),
 			);
 		});
 

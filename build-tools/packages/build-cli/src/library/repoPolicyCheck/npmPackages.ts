@@ -14,7 +14,11 @@ import {
 	updatePackageJsonFile,
 	updatePackageJsonFileAsync,
 } from "@fluid-tools/build-infrastructure";
-import { getApiExtractorConfigFilePath, type PackageJson } from "@fluidframework/build-tools";
+import {
+	getApiExtractorConfigFilePath,
+	type PackageJson,
+	queryResolutionPathsFromPackageExports,
+} from "@fluidframework/build-tools";
 import { writeJson } from "fs-extra/esm";
 import JSON5 from "json5";
 import { replaceInFileSync } from "replace-in-file";
@@ -25,7 +29,6 @@ import {
 	type ScriptRequirement,
 } from "../../config.js";
 import { Repository } from "../git.js";
-import { queryTypesResolutionPathsFromPackageExports } from "../packageExports.js";
 import { type Handler, readFile, writeFile } from "./common.js";
 
 const require = createRequire(import.meta.url);
@@ -611,11 +614,34 @@ async function getApiLintElementsMissing(
 		return missing;
 	}
 
-	const { mapTypesPathToExportPaths } = queryTypesResolutionPathsFromPackageExports(
+	const resolutions = queryResolutionPathsFromPackageExports(
 		packageJson,
-		new Map([[/\.d\.ts$/, undefined]]),
-		{ node10TypeCompat: false, onlyFirstMatches: false },
+		new Map([[/\.d\.[cm]?ts$|\.[cm]?js$/, undefined]]),
 	);
+	const mapTypesPathToExportPaths = new Map<string, (typeof resolutions)[number][]>();
+	const processedConditions = new Map<string, (readonly string[])[]>();
+	for (const resolution of resolutions) {
+		// Compare declaration and runtime targets under the same conditions.
+		// "types" does not distinguish these branches; "default" is already omitted by the query.
+		const conditions = resolution.conditions.filter((condition) => condition !== "types");
+		const previousConditions = processedConditions.get(resolution.exportPath) ?? [];
+		// Targets are visited in package.json order. An earlier subset covers this target
+		// for the same export subpath, but different or fewer conditions still need checking.
+		if (
+			previousConditions.some((previous) =>
+				previous.every((condition) => conditions.includes(condition)),
+			)
+		) {
+			continue;
+		}
+		previousConditions.push(conditions);
+		processedConditions.set(resolution.exportPath, previousConditions);
+		// Infer declarations from runtime targets and group shared paths for lint coverage.
+		const relPath = resolution.relPath.replace(/\.([cm]?)js$/, ".d.$1ts");
+		const exports = mapTypesPathToExportPaths.get(relPath) ?? [];
+		exports.push(resolution);
+		mapTypesPathToExportPaths.set(relPath, exports);
+	}
 
 	const needsLinted = new Map<string, string>();
 	let internalLintTarget: string | undefined;
@@ -715,7 +741,7 @@ async function getApiLintElementsMissing(
 	await removeLintedExportsPathsAsync(packageJson, dir, needsLinted);
 
 	// Form script entries and unique config file names for files without recognized coverage.
-	const regexPath = /^(?:\.\/)?(?:lib\/|dist\/)?(?<path>[^/]+(?:\/[^/]+)*)\.d\.ts$/;
+	const regexPath = /^(?:\.\/)?(?:lib\/|dist\/)?(?<path>[^/]+(?:\/[^/]+)*)\.d\.[cm]?ts$/;
 	for (const [relPath, skew] of needsLinted) {
 		const pathMatch = regexPath.exec(relPath);
 		const scriptEntry = pathMatch?.groups?.path.replace(/\//g, ":") ?? "";
@@ -1768,6 +1794,9 @@ export const handlers: Handler[] = [
 
 			// Only public packages' APIs must be linted
 			if (packageJson.private ?? false) {
+				return;
+			}
+			if (packageJson.name.match(/^@fluid-(internal|private)\//) !== null) {
 				return;
 			}
 

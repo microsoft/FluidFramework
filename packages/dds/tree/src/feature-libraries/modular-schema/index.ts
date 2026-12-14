@@ -4,12 +4,19 @@
  */
 
 export {
+	SchemaComparisonMode,
+	SchemaVersionComparison,
 	allowsRepoSuperset,
+	compareSchemaVersions,
 	allowsTreeSchemaIdentifierSuperset,
 	allowsFieldSuperset,
 	allowsTreeSuperset,
 	allowsMultiplicitySuperset,
 } from "./comparison.js";
+export type {
+	SchemaIncompatibilityLocation,
+	StoredSchemaUpgradeIncompatibility,
+} from "./schemaIncompatibility.js";
 export { isNeverField, isNeverTree } from "./isNeverTree.js";
 export {
 	type ComposeNodeManager,
@@ -74,10 +81,10 @@ export {
 	type EditDescription,
 	type GlobalEditDescription,
 	type FieldEditDescription,
-	rebaseRevisionMetadataFromInfo,
 	relevantRemovedRoots,
 	updateRefreshers,
 } from "./modularChangeFamily.js";
+export { rebaseRevisionMetadataFromInfo } from "./rebase.js";
 export {
 	ModularChangeFormatVersion,
 	makeModularChangeCodecFamily,

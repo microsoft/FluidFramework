@@ -4,12 +4,14 @@
  */
 
 /* eslint-disable unicorn/no-null -- JSON null must be accepted, unlike undefined. */
-/* eslint-disable unicorn/no-await-expression-member -- Read one field from each request outcome. */
 
 import { strict as assert } from "node:assert";
 
-import { DataProcessingError, UsageError } from "@fluidframework/telemetry-utils/internal";
-import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
+import { DataProcessingError } from "@fluidframework/telemetry-utils/internal";
+import {
+	MockFluidDataStoreRuntime,
+	validateAssertionError,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	ChannelConfigurationController,
@@ -18,22 +20,23 @@ import {
 	type ChannelConfigurationControllerOptions,
 	type ChannelConfigurationDefinition,
 	type ChannelConfigurationAttachedContext,
+	type ConfigurationChangeResult,
 } from "../channelConfiguration.js";
 import {
-	parseChannelConfigurationSnapshot,
+	parseChannelConfigurationState,
 	hasChannelConfigurationMarker,
 	parseChannelConfigurationMessage,
-	verifyOrdinaryChannelMessage,
+	assertOrdinaryChannelMessage,
 	type ChannelConfigurationMessageV1,
 	type ChannelConfigurationValuesV1,
 } from "../channelConfigurationFormat.js";
 
 const definition: ChannelConfigurationDefinition<ChannelConfiguration> = {
 	defaultConfiguration: {},
-	validateConfiguration(values): asserts values is ChannelConfiguration {
+	assertValidConfiguration(values): asserts values is ChannelConfiguration {
 		assert(!Object.hasOwn(values, "unsupported"), "Unsupported channel configuration values");
 	},
-	validateTransition(_previous, next) {
+	assertValidTransition(_previous, next) {
 		if (next.unsafe === true) {
 			throw new Error("Unsafe transition");
 		}
@@ -46,19 +49,30 @@ function harness(
 	controller: ChannelConfigurationController<ChannelConfiguration>;
 	submitted: { message: ChannelConfigurationMessageV1; metadata: unknown }[];
 	changes: ChannelConfigurationChange<ChannelConfiguration>[];
+	disposals: unknown[];
+	outcomes: ConfigurationChangeResult<ChannelConfiguration>[];
 } {
 	const submitted: { message: ChannelConfigurationMessageV1; metadata: unknown }[] = [];
 	const changes: ChannelConfigurationChange<ChannelConfiguration>[] = [];
+	const disposals: unknown[] = [];
+	const outcomes: ConfigurationChangeResult<ChannelConfiguration>[] = [];
 	const controller = new ChannelConfigurationController({
 		definition,
-		snapshot: { version: 1, revision: 0, values: { enabled: true } },
+		state: { version: 1, revision: 0, values: { enabled: true } },
 		isAttached: () => true,
-		verifyCanChange: () => {},
+		assertCanChange: () => {},
 		submit: (message, metadata) => submitted.push({ message, metadata }),
 		...options,
 	});
-	controller.on("changed", (change) => changes.push(change));
-	return { controller, submitted, changes };
+	const offChanged = controller.events.on("changed", (change) => changes.push(change));
+	const offProcessed = controller.events.on("processed", (result) => outcomes.push(result));
+	const offDisposed = controller.events.on("disposed", (error) => {
+		disposals.push(error);
+		offChanged();
+		offProcessed();
+		offDisposed();
+	});
+	return { controller, submitted, changes, disposals, outcomes };
 }
 
 function context(
@@ -88,11 +102,11 @@ function proposal(
 }
 
 describe("ChannelConfigurationController", () => {
-	it("resolves one winner and one conflict for competing clients at the same revision", async () => {
+	it("applies one winner and one conflict for competing clients at the same revision", () => {
 		const first = harness();
 		const second = harness();
-		const firstRequest = first.controller.set({ enabled: false });
-		const secondRequest = second.controller.set({ enabled: null });
+		first.controller.set({ enabled: false });
+		second.controller.set({ enabled: null });
 		const firstOp = first.submitted.at(0);
 		const secondOp = second.submitted.at(0);
 		assert(firstOp !== undefined);
@@ -101,13 +115,14 @@ describe("ChannelConfigurationController", () => {
 		assert.equal(first.controller.current.revision, 0);
 		assert.equal(second.controller.current.revision, 0);
 
-		first.controller.process(firstOp.message, context(), firstOp.metadata);
+		assert.equal(first.controller.process(firstOp.message, context()), undefined);
 		second.controller.process(firstOp.message, context(false));
 		first.controller.process(secondOp.message, context(false, 1));
-		second.controller.process(secondOp.message, context(true, 1), secondOp.metadata);
-
-		const winner = await firstRequest;
-		const loser = await secondRequest;
+		second.controller.process(secondOp.message, context(true, 1));
+		const winner = first.outcomes[0];
+		const loser = second.outcomes[1];
+		assert(winner !== undefined);
+		assert(loser !== undefined);
 		assert.equal(winner.status, "applied");
 		assert.equal(loser.status, "conflict");
 		assert.equal(winner.source, "sequenced");
@@ -119,33 +134,34 @@ describe("ChannelConfigurationController", () => {
 		assert.deepEqual(loser.current.values, { enabled: false });
 	});
 
-	it("restores a serialized snapshot and converges on subsequent serialized sets", async () => {
+	it("restores a serialized state and converges on subsequent serialized sets", () => {
 		const original = harness();
 		const values = { enabled: false, policy: { retained: [true, null] } };
-		const request = original.controller.set(values);
+		original.controller.set(values);
 		const sent = original.submitted.at(0);
 		assert(sent !== undefined);
 		const wire: unknown = JSON.parse(JSON.stringify(sent.message));
-		original.controller.process(wire, context(), sent.metadata);
-		assert.equal((await request).status, "applied");
+		original.controller.process(wire, context());
+		assert.equal(original.outcomes.at(-1)?.status, "applied");
 
-		const snapshot: unknown = JSON.parse(
+		const state: unknown = JSON.parse(
 			JSON.stringify({ version: 1, ...original.controller.current }),
 		);
-		const restored = harness({ snapshot });
+		const restored = harness({ state });
 		assert.deepEqual(restored.controller.current, { revision: 1, values });
 		assert.equal(restored.changes.length, 0);
 
-		const advanceRequest = restored.controller.set({ enabled: true });
+		restored.controller.set({ enabled: true });
 		const advance = restored.submitted.at(0);
 		assert(advance !== undefined);
 		assert.equal(advance.message.expectedRevision, 1);
 		const nextWire: unknown = JSON.parse(JSON.stringify(advance.message));
-		restored.controller.process(nextWire, context(true, 1), advance.metadata);
+		restored.controller.process(nextWire, context(true, 1));
+		assert.equal(restored.outcomes.at(-1)?.status, "applied");
 		original.controller.process(nextWire, context(false, 1));
-		assert.equal((await advanceRequest).status, "applied");
 		assert.deepEqual(restored.controller.current, { revision: 2, values: { enabled: true } });
-		assert.equal(restored.controller.process(wire, context(false, 2)).status, "conflict");
+		restored.controller.process(wire, context(false, 2));
+		assert.equal(restored.outcomes.at(-1)?.status, "conflict");
 		assert.deepEqual(restored.controller.current, original.controller.current);
 		assert.deepEqual(
 			restored.changes.map((change) => change.current.revision),
@@ -157,18 +173,19 @@ describe("ChannelConfigurationController", () => {
 		);
 	});
 
-	it("tracks multiple live requests by opaque local metadata without optimistic changes", async () => {
-		const { controller, submitted, changes } = harness();
+	it("submits multiple proposals without completion metadata or optimistic changes", () => {
+		const { controller, submitted, changes, outcomes } = harness();
 		const previous = controller.current;
-		const one = controller.set({ enabled: false });
-		const two = controller.set({});
+		assert.equal(controller.set({ enabled: false }), undefined);
+		assert.equal(controller.set({}), undefined);
 		assert.equal(controller.current, previous);
 		assert.equal(changes.length, 0);
 		const firstOp = submitted.at(0);
 		const secondOp = submitted.at(1);
 		assert(firstOp !== undefined);
 		assert(secondOp !== undefined);
-		assert.notEqual(firstOp.metadata, secondOp.metadata);
+		assert.equal(firstOp.metadata, undefined);
+		assert.equal(secondOp.metadata, undefined);
 		assert.deepEqual(JSON.parse(JSON.stringify(firstOp.message)), {
 			version: 1,
 			isChannelConfigurationOp: true,
@@ -176,11 +193,14 @@ describe("ChannelConfigurationController", () => {
 			expectedRevision: 0,
 			values: { enabled: false },
 		});
-		controller.process(secondOp.message, context(), secondOp.metadata);
-		controller.process(firstOp.message, context(true, 1), firstOp.metadata);
-		assert.equal((await one).status, "conflict");
-		assert.equal((await two).status, "applied");
+		controller.process(secondOp.message, context());
+		controller.process(firstOp.message, context(true, 1));
+		assert.deepEqual(
+			outcomes.map((result) => result.status),
+			["applied", "conflict"],
+		);
 		assert.equal(changes.length, 1);
+		assert.equal(submitted.length, 2);
 	});
 
 	it("increments every committed replacement, including identical, removed, disabled, and repeated values", () => {
@@ -209,127 +229,219 @@ describe("ChannelConfigurationController", () => {
 
 	it("does not interpret unsupported obsolete values on a conflict", () => {
 		let validations = 0;
-		const { controller, changes } = harness({
+		const { controller, changes, outcomes } = harness({
 			definition: {
 				...definition,
-				validateConfiguration(next): asserts next is ChannelConfiguration {
+				assertValidConfiguration(next): asserts next is ChannelConfiguration {
 					validations++;
-					definition.validateConfiguration(next);
+					definition.assertValidConfiguration(next);
 				},
-				validateTransition(previous, next) {
+				assertValidTransition(previous, next) {
 					validations++;
-					definition.validateTransition(previous, next);
+					definition.assertValidTransition(previous, next);
 				},
 			},
 		});
 		controller.process(proposal(0, {}), context(false));
 		const before = validations;
-		const result = controller.process(proposal(0, { unsupported: true }), context(false, 1));
+		controller.process(proposal(0, { unsupported: true }), context(false, 1));
+		const result = outcomes.at(-1);
+		assert(result !== undefined);
 		assert.equal(result.status, "conflict");
 		assert.equal(validations, before);
 		assert.equal(changes.length, 1);
 	});
 
-	it("updates the getter and notifies synchronously before request completion", async () => {
-		const { controller, submitted } = harness();
+	it("updates the getter and notifies synchronously during processing, not submission", () => {
+		const { controller, submitted, outcomes } = harness();
 		const order: string[] = [];
-		controller.on("changed", (change) => {
+		controller.events.on("changed", (change) => {
 			assert.equal(controller.current, change.current);
 			assert.equal(change.previous.revision, order.length);
 			assert.equal(change.current.revision, order.length + 1);
 			order.push("callback");
 		});
-		const request = controller.set({});
-		const complete = request.then(() => order.push("promise"));
+		controller.set({});
+		assert.deepEqual(order, []);
 		const sent = submitted.at(0);
 		assert(sent !== undefined);
-		controller.process(sent.message, context(), sent.metadata);
+		controller.process(sent.message, context());
+		const result = outcomes[0];
+		assert(result !== undefined);
 		assert.deepEqual(order, ["callback"]);
 		controller.process(proposal(1, { enabled: false }), context(false, 1));
-		const result = await request;
 		assert.equal(result.current.revision, 1);
 		assert.equal(controller.current.revision, 2);
-		await complete;
-		assert.deepEqual(order, ["callback", "callback", "promise"]);
+		assert.deepEqual(order, ["callback", "callback"]);
 	});
 
-	it("applies repeated detached changes immediately without submit or service sequence fields", async () => {
-		const { controller, submitted, changes } = harness({ isAttached: () => false });
-		const first = controller.set({ enabled: false });
+	it("emits complete processing outcomes after changed and before returning, including conflicts", () => {
+		const { controller, outcomes } = harness();
+		const order: string[] = [];
+		controller.events.on("changed", () => {
+			order.push("changed");
+			assert.throws(() => controller.assertCanSubmit(), /configuration callback/);
+		});
+		controller.events.on("processed", (result) => {
+			assert.equal(result.current, controller.current);
+			assert.doesNotThrow(() => controller.assertCanSubmit());
+			order.push(result.status);
+		});
+		const appliedContext = context(false, 3);
+		controller.process(proposal(0, {}), appliedContext);
+		order.push("returned");
+		const accepted = controller.current;
+		const conflictContext = context(true, 4);
+		controller.process(proposal(0, { unsupported: true }), conflictContext);
+		order.push("returned");
+		assert.deepEqual(order, ["changed", "applied", "returned", "conflict", "returned"]);
+		assert.deepEqual(outcomes, [
+			{ ...appliedContext, status: "applied", current: accepted },
+			{ ...conflictContext, status: "conflict", current: accepted },
+		]);
+	});
+
+	for (const conflict of [false, true]) {
+		it(`propagates a ${conflict ? "conflict" : "applied"} outcome observer error without closing the controller`, () => {
+			const { controller, outcomes, disposals } = harness();
+			if (conflict) {
+				controller.process(proposal(0, {}), context(false));
+			}
+			const before = outcomes.length;
+			const failure = new Error("Telemetry observer failed");
+			const offProcessed = controller.events.on("processed", () => {
+				throw failure;
+			});
+			let laterObserverCalls = 0;
+			const offLater = controller.events.on("processed", () => {
+				laterObserverCalls++;
+			});
+			assert.throws(
+				() => controller.process(proposal(0, {}), context()),
+				(error) => error === failure,
+			);
+			assert.equal(outcomes.length, before + 1);
+			assert.equal(outcomes.at(-1)?.status, conflict ? "conflict" : "applied");
+			assert.equal(laterObserverCalls, 0);
+			assert.equal(disposals.length, 0);
+			assert.doesNotThrow(() => controller.assertCanSubmit());
+			offProcessed();
+			offLater();
+			controller.process(proposal(1, { enabled: false }), context(false, 1));
+			assert.equal(controller.current.revision, 2);
+			assert.equal(outcomes.at(-1)?.status, "applied");
+		});
+	}
+
+	it("uses standard duplicate registration and in-flight subscription semantics", () => {
+		const { controller } = harness();
+		const calls: string[] = [];
+		const late = (): void => {
+			calls.push("late");
+		};
+		const second = (): void => {
+			calls.push("second");
+		};
+		const offFirst = controller.events.on("changed", () => {
+			calls.push("first");
+			offSecond();
+			controller.events.on("changed", late);
+			offFirst();
+		});
+		const offSecond = controller.events.on("changed", second);
+		assert.throws(
+			() => controller.events.on("changed", second),
+			/register the same listener object twice/,
+		);
+		controller.process(proposal(0, {}), context(false));
+		assert.deepEqual(calls, ["first"]);
+		offFirst();
+		offSecond();
+		controller.process(proposal(1, {}), context(false, 1));
+		assert.deepEqual(calls, ["first", "late"]);
+		controller.events.off("changed", late);
+		controller.events.off("changed", late);
+		controller.process(proposal(2, {}), context(false, 2));
+		assert.deepEqual(calls, ["first", "late"]);
+	});
+
+	it("applies repeated detached changes immediately without submit or service sequence fields", () => {
+		const { controller, submitted, changes, outcomes } = harness({ isAttached: () => false });
+		assert.equal(controller.set({ enabled: false }), undefined);
 		assert.deepEqual(controller.current.values, { enabled: false });
 		assert.equal(controller.current.revision, 1);
 		assert.equal(changes.length, 1);
-		const second = controller.set({});
-		const third = controller.set({});
+		controller.set({});
+		controller.set({});
 		assert.equal(controller.current.revision, 3);
 		assert.equal(changes.length, 3);
 		assert.equal(submitted.length, 0);
-		for (const [index, request] of [first, second, third].entries()) {
-			const result = await request;
-			assert.equal(result.source, "local");
-			assert.equal(result.status, "applied");
-			assert.equal(result.current.revision, index + 1);
-			assert.equal("sequenceNumber" in result, false);
-			assert.equal("messageIndex" in result, false);
-			const change = changes.at(index);
-			assert(change !== undefined);
+		assert.equal(outcomes.length, 0);
+		for (const [index, change] of changes.entries()) {
+			assert.equal(change.source, "local");
+			assert.equal(change.current.revision, index + 1);
 			assert.equal("sequenceNumber" in change, false);
+			assert.equal("messageIndex" in change, false);
 		}
 	});
 
-	it("uses attachment rather than connection state to choose authority", async () => {
+	it("uses attachment rather than connection state to choose authority", () => {
 		let attached = false;
-		const { controller, submitted, changes } = harness({ isAttached: () => attached });
-		assert.equal((await controller.set({})).source, "local");
+		const { controller, submitted, changes, outcomes } = harness({
+			isAttached: () => attached,
+		});
+		controller.set({});
+		assert.equal(changes[0]?.source, "local");
 		attached = true;
-		const next = controller.set({ enabled: false });
+		controller.set({ enabled: false });
 		assert.equal(controller.current.revision, 1);
 		assert.equal(changes.length, 1);
 		const sent = submitted.at(0);
 		assert(sent !== undefined);
 		assert.equal(sent.message.expectedRevision, 1);
-		controller.process(sent.message, context(), sent.metadata);
-		assert.equal((await next).source, "sequenced");
+		controller.process(sent.message, context());
+		assert.equal(outcomes.at(-1)?.source, "sequenced");
 		assert.equal(controller.current.revision, 2);
 	});
 
-	it("rejects local validation without submitting and permits a subsequent valid request", async () => {
+	it("throws local validation errors without submitting and permits a subsequent valid proposal", () => {
 		for (const attached of [true, false]) {
-			const { controller, submitted } = harness({ isAttached: () => attached });
-			await assert.rejects(controller.set({ unsupported: true }), /Unsupported/);
-			await assert.rejects(controller.set({ unsafe: true }), /Unsafe transition/);
+			const { controller, submitted, outcomes } = harness({ isAttached: () => attached });
+			assert.throws(() => controller.set({ unsupported: true }), /Unsupported/);
+			assert.throws(() => controller.set({ unsafe: true }), /Unsafe transition/);
 			assert.equal(controller.current.revision, 0);
 			assert.equal(submitted.length, 0);
-			const valid = controller.set({});
+			controller.set({});
 			if (attached) {
 				const sent = submitted.at(0);
 				assert(sent !== undefined);
-				controller.process(sent.message, context(), sent.metadata);
+				controller.process(sent.message, context());
+				assert.equal(outcomes.at(-1)?.status, "applied");
 			}
-			assert.equal((await valid).status, "applied");
+			assert.equal(controller.current.revision, 1);
 		}
 	});
 
-	it("enforces the injected lifecycle guard for both attached and unattached changes", async () => {
+	it("enforces the injected lifecycle guard for both attached and unattached changes", () => {
 		for (const attached of [true, false]) {
 			const { controller, submitted } = harness({
 				isAttached: () => attached,
-				verifyCanChange: () => {
+				assertCanChange: () => {
 					throw new Error("Read-only or prohibited phase");
 				},
 			});
-			await assert.rejects(controller.set({}), /Read-only/);
+			assert.throws(() => controller.set({}), /Read-only/);
 			assert.equal(submitted.length, 0);
 			controller.process(proposal(0, {}), context(false));
 			assert.equal(controller.current.revision, 1);
 		}
 	});
 
-	it("treats a failed submission as fatal and rejects all outstanding requests", async () => {
+	it("throws a failed submission and closes the controller", () => {
 		const failure = new Error("Transport failed");
 		let fail = false;
 		const sent: { message: ChannelConfigurationMessageV1; metadata: unknown }[] = [];
-		const { controller, changes } = harness({
+		const { controller, changes, disposals } = harness({
 			submit: (message, metadata) => {
 				if (fail) {
 					throw failure;
@@ -337,32 +449,36 @@ describe("ChannelConfigurationController", () => {
 				sent.push({ message, metadata });
 			},
 		});
-		const pending = assert.rejects(controller.set({}), (error) => error === failure);
+		controller.set({});
 		fail = true;
-		const rejected = assert.rejects(
-			controller.set({ enabled: false }),
+		assert.throws(
+			() => controller.set({ enabled: false }),
 			(error) => error === failure,
 		);
-		await Promise.all([pending, rejected]);
 		assert.equal(controller.current.revision, 0);
 		assert.equal(changes.length, 0);
 		assert.equal(sent.length, 1);
 		fail = false;
-		await assert.rejects(controller.set({}), (error) => error === failure);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === failure,
+		);
 		assert.equal(sent.length, 1);
+		assert.equal(disposals.length, 1);
+		assert.equal(disposals[0], failure);
 	});
 
-	it("rejects submitted requests on disposal and preserves the original close error", async () => {
-		const { controller, submitted, changes } = harness();
+	it("blocks new proposals on disposal and preserves the original close error", () => {
+		const { controller, submitted, changes, disposals } = harness();
 		const failure = new Error("Runtime closed");
-		const pending = [
-			assert.rejects(controller.set({}), (error) => error === failure),
-			assert.rejects(controller.set({ enabled: false }), (error) => error === failure),
-		];
+		controller.set({});
+		controller.set({ enabled: false });
 		controller.dispose(failure);
 		controller.dispose(new Error("Later close"));
-		await Promise.all(pending);
-		await assert.rejects(controller.set({}), (error) => error === failure);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === failure,
+		);
 		assert.throws(
 			() => controller.process(proposal(0, {}), context(false)),
 			(error) => error === failure,
@@ -370,14 +486,16 @@ describe("ChannelConfigurationController", () => {
 		assert.equal(controller.current.revision, 0);
 		assert.equal(changes.length, 0);
 		assert.equal(submitted.length, 2);
+		assert.equal(disposals.length, 1);
+		assert.equal(disposals[0], failure);
 	});
 
 	for (const lifecycle of ["reSubmit", "applyStashedOp"] as const) {
-		it(`treats a failed ${lifecycle} submission as fatal and preserves the original error`, async () => {
+		it(`treats a failed ${lifecycle} submission as fatal and preserves the original error`, () => {
 			const failure = new Error("Replay transport failed");
 			let fail = false;
 			let submissions = 0;
-			const { controller } = harness({
+			const { controller, disposals } = harness({
 				submit: () => {
 					submissions++;
 					if (fail) {
@@ -385,52 +503,56 @@ describe("ChannelConfigurationController", () => {
 					}
 				},
 			});
-			const pending = [
-				assert.rejects(controller.set({}), (error) => error === failure),
-				assert.rejects(controller.set({ enabled: false }), (error) => error === failure),
-			];
+			controller.set({});
+			controller.set({ enabled: false });
 			fail = true;
 			assert.throws(
 				() => controller[lifecycle](proposal(0, {}), undefined),
 				(error) => error === failure,
 			);
-			await Promise.all(pending);
 			fail = false;
-			await assert.rejects(controller.set({}), (error) => error === failure);
+			assert.throws(
+				() => controller.set({}),
+				(error) => error === failure,
+			);
 			assert.equal(submissions, 3);
+			assert.equal(disposals.length, 1);
+			assert.equal(disposals[0], failure);
 		});
 	}
 
-	it("rejects requests with a default error when disposed without a reason", async () => {
-		const { controller } = harness();
-		const pending = assert.rejects(controller.set({}), /controller disposed/);
+	it("throws a default error when disposed without a reason", () => {
+		const { controller, disposals } = harness();
+		controller.set({});
 		controller.dispose();
-		await pending;
-		await assert.rejects(controller.set({}), /controller disposed/);
+		assert.equal(disposals.length, 1);
+		assert(disposals[0] instanceof Error);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === disposals[0],
+		);
 	});
 
-	it("prohibits reentrant requests and ordinary submission during callbacks", async () => {
+	it("prohibits reentrant proposals and ordinary submission during callbacks", () => {
 		const { controller } = harness({ isAttached: () => false });
-		let nested: Promise<unknown> | undefined;
-		controller.on("changed", () => {
-			nested = assert.rejects(controller.set({}), /configuration callback/);
-			assert.throws(() => controller.verifyCanSubmit(), /configuration callback/);
+		controller.events.on("changed", () => {
+			assert.throws(() => controller.set({}), /configuration callback/);
+			assert.throws(() => controller.assertCanSubmit(), /configuration callback/);
 		});
-		await controller.set({});
-		await nested;
+		controller.set({});
 		assert.equal(controller.current.revision, 1);
 	});
 
-	it("replays stale state-dependent transitions without validation, activation, or retagging", async () => {
+	it("replays stale state-dependent transitions without validation, activation, or retagging", () => {
 		let validations = 0;
-		const { controller, submitted, changes } = harness({
-			snapshot: { version: 1, revision: 0, values: { state: "A" } },
+		const { controller, submitted, changes, outcomes } = harness({
+			state: { version: 1, revision: 0, values: { state: "A" } },
 			definition: {
 				...definition,
-				validateConfiguration(_next): asserts _next is ChannelConfiguration {
+				assertValidConfiguration(_next): asserts _next is ChannelConfiguration {
 					validations++;
 				},
-				validateTransition(previous, next) {
+				assertValidTransition(previous, next) {
 					validations++;
 					assert(
 						!(previous.state === "C" && next.state === "B"),
@@ -439,18 +561,19 @@ describe("ChannelConfigurationController", () => {
 				},
 			},
 		});
-		const request = controller.set({ state: "B" });
+		controller.set({ state: "B" });
 		const original = submitted.at(0);
 		assert(original !== undefined);
 		controller.process(proposal(0, { state: "C" }), context(false));
 		const current = controller.current;
 		const beforeReplay = validations;
-		controller.reSubmit(original.message, original.metadata);
+		const replayMetadata = { restored: true };
+		controller.reSubmit(original.message, replayMetadata);
 		const resubmitted = submitted.at(1);
 		assert(resubmitted !== undefined);
 		assert.equal(resubmitted.message.expectedRevision, 0);
 		assert.equal(resubmitted.message, original.message);
-		assert.equal(resubmitted.metadata, original.metadata);
+		assert.equal(resubmitted.metadata, replayMetadata);
 		controller.applyStashedOp(original.message);
 		assert.equal(submitted.length, 3);
 		const restored = submitted.at(2);
@@ -460,11 +583,11 @@ describe("ChannelConfigurationController", () => {
 		assert.equal(validations, beforeReplay);
 		assert.equal(controller.current, current);
 		assert.equal(changes.length, 1);
-		controller.process(resubmitted.message, context(), resubmitted.metadata);
-		assert.equal((await request).status, "conflict");
-		assert.equal(
-			controller.process(restored.message, context(true, 1), restored.metadata).status,
-			"conflict",
+		controller.process(resubmitted.message, context());
+		controller.process(restored.message, context(true, 1));
+		assert.deepEqual(
+			outcomes.map((result) => result.status),
+			["applied", "conflict", "conflict"],
 		);
 		assert.equal(controller.current, current);
 		assert.equal(changes.length, 1);
@@ -488,231 +611,308 @@ describe("ChannelConfigurationController", () => {
 		assert.equal(restored.metadata, undefined);
 		assert.equal(controller.current, initial);
 		assert.equal(changes.length, 0);
-		controller.process(restored.message, context(), restored.metadata);
+		controller.process(restored.message, context());
 		assert.equal(controller.current.revision, 1);
 		assert.equal(changes.length, 1);
 	});
 
 	for (const lifecycle of ["reSubmit", "applyStashedOp", "rollback"] as const) {
-		it(`rejects an obsolete untyped proposal during ${lifecycle} and closes local requests`, async () => {
-			const { controller, changes } = harness();
-			const pending = assert.rejects(controller.set({}), /operation kind/);
+		it(`rejects an obsolete untyped proposal during ${lifecycle} and closes the controller`, () => {
+			const { controller, changes, disposals } = harness();
+			controller.set({});
 			const untyped = {
 				version: 1,
 				isChannelConfigurationOp: true,
 				expectedRevision: 0,
 				values: {},
 			};
-			assert.throws(() => controller[lifecycle](untyped, undefined), /operation kind/);
-			await pending;
+			assert.throws(() => {
+				if (lifecycle === "rollback") {
+					controller.rollback(untyped);
+				} else {
+					controller[lifecycle](untyped, undefined);
+				}
+			}, /operation kind/);
+			assert.throws(
+				() => controller.set({}),
+				(error) => error === disposals[0],
+			);
 			assert.equal(controller.current.revision, 0);
 			assert.equal(changes.length, 0);
 		});
 	}
 
-	it("rolls back only the associated request and clears it from pending bookkeeping", async () => {
-		const { controller, submitted } = harness();
-		const rolledBack = assert.rejects(controller.set({}), (error: unknown) => {
-			assert(error instanceof Error);
-			assert(!(error instanceof UsageError));
-			assert(!(error instanceof DataProcessingError));
-			assert.match(error.message, /rolled back/);
-			return true;
-		});
-		const surviving = controller.set({ enabled: false });
+	it("validates rolled-back proposals without changing accepted state or preventing later changes", () => {
+		const { controller, submitted, changes, disposals, outcomes } = harness();
+		const initial = controller.current;
+		controller.set({});
+		controller.set({ enabled: false });
 		const rolledBackOp = submitted.at(0);
 		assert(rolledBackOp !== undefined);
-		controller.rollback(rolledBackOp.message, rolledBackOp.metadata);
-		controller.rollback(rolledBackOp.message, rolledBackOp.metadata);
-		await rolledBack;
-		assert.equal(controller.current.revision, 0);
+		controller.rollback(rolledBackOp.message);
+		controller.rollback(rolledBackOp.message);
+		assert.equal(controller.current, initial);
+		assert.equal(changes.length, 0);
+		assert.equal(disposals.length, 0);
 		const survivingOp = submitted.at(1);
 		assert(survivingOp !== undefined);
-		controller.process(survivingOp.message, context(), survivingOp.metadata);
-		assert.equal((await surviving).status, "applied");
+		controller.process(survivingOp.message, context());
+		assert.equal(outcomes.at(-1)?.status, "applied");
+		assert.equal(controller.current.values.enabled, false);
 		controller.dispose();
 	});
 
-	it("rejects all pending promises when an committed replacement callback fails", async () => {
-		const { controller, submitted } = harness();
+	it("closes and propagates an accepted replacement callback failure", () => {
+		const { controller, submitted, disposals, outcomes } = harness();
 		const failure = new Error("Callback failed");
-		const first = assert.rejects(controller.set({}), (error) => error === failure);
-		const second = assert.rejects(
-			controller.set({ enabled: false }),
-			(error) => error === failure,
-		);
-		controller.on("changed", () => {
+		controller.set({});
+		controller.set({ enabled: false });
+		controller.events.on("changed", () => {
 			throw failure;
 		});
 		const sent = submitted.at(0);
 		assert(sent !== undefined);
 		assert.throws(
-			() => controller.process(sent.message, context(), sent.metadata),
+			() => controller.process(sent.message, context()),
 			(error) => error === failure,
 		);
-		await Promise.all([first, second]);
-		await assert.rejects(controller.set({}), (error) => error === failure);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === failure,
+		);
+		assert.equal(disposals.length, 1);
+		assert.equal(disposals[0], failure);
+		assert.equal(outcomes.length, 0);
 	});
 
-	it("treats local callback failure as fatal rather than rolling back and continuing", async () => {
-		const { controller, submitted } = harness({ isAttached: () => false });
-		controller.on("changed", () => {
-			throw new Error("Local callback failed");
+	it("treats local callback failure as fatal rather than rolling back and continuing", () => {
+		const { controller, submitted, disposals } = harness({ isAttached: () => false });
+		const failure = new Error("Local callback failed");
+		controller.events.on("changed", () => {
+			throw failure;
 		});
-		await assert.rejects(controller.set({}), /Local callback failed/);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === failure,
+		);
 		assert.equal(controller.current.revision, 1);
-		await assert.rejects(controller.set({ enabled: false }), /Local callback failed/);
+		assert.throws(() => controller.set({ enabled: false }), /Local callback failed/);
 		assert.equal(submitted.length, 0);
+		assert.equal(disposals.length, 1);
+		assert.equal(disposals[0], failure);
 	});
 
 	for (const attached of [false, true]) {
-		it(`stops ${attached ? "attached" : "detached"} notification when a listener disposes without throwing`, async () => {
-			const { controller, submitted } = harness({ isAttached: () => attached });
-			const failure = new Error("Disposed during notification");
-			let laterListenerCalls = 0;
-			controller.on("changed", () => {
-				controller.dispose(failure);
+		it(`throws during ${attached ? "attached" : "detached"} application after runtime disposal and allows subscriber cleanup`, () => {
+			const { controller, submitted, disposals, outcomes } = harness({
+				isAttached: () => attached,
 			});
-			controller.on("changed", () => {
+			const runtime = new MockFluidDataStoreRuntime();
+			const failure = new Error("Disposed during notification");
+			runtime.once("dispose", () => controller.dispose(failure));
+			const order: string[] = [];
+			let laterListenerCalls = 0;
+			const offClosing = controller.events.on("changed", () => {
+				order.push("closing");
+				runtime.dispose();
+				order.push("closed");
+			});
+			const offUnsubscribed = controller.events.on("changed", () => {
+				order.push("unsubscribed");
+			});
+			const offDisposed = controller.events.on("disposed", (error) => {
+				assert.equal(error, failure);
+				offClosing();
+				offUnsubscribed();
+				offDisposed();
+				order.push("disposed");
+			});
+			const offRemaining = controller.events.on("changed", () => {
 				laterListenerCalls++;
 			});
 			if (attached) {
-				const pending = [
-					assert.rejects(controller.set({}), (error) => error === failure),
-					assert.rejects(controller.set({ enabled: false }), (error) => error === failure),
-				];
+				controller.set({});
+				controller.set({ enabled: false });
 				const sent = submitted.at(0);
 				assert(sent !== undefined);
 				assert.throws(
-					() => controller.process(sent.message, context(), sent.metadata),
+					() => controller.process(sent.message, context()),
 					(error) => error === failure,
 				);
-				await Promise.all(pending);
 			} else {
-				await assert.rejects(controller.set({}), (error) => error === failure);
+				assert.throws(
+					() => controller.set({}),
+					(error) => error === failure,
+				);
 			}
-			assert.equal(laterListenerCalls, 0);
+			assert.deepEqual(order, ["closing", "disposed", "closed"]);
+			assert.equal(laterListenerCalls, 1);
+			assert.equal(outcomes.length, 0);
+			offRemaining();
+			assert.equal(disposals.length, 1);
+			assert.equal(disposals[0], failure);
 			assert.deepEqual(controller.current, { revision: 1, values: {} });
+			assert.throws(
+				() => controller.process(proposal(1, {}), context(false, 1)),
+				(error) => error === failure,
+			);
+			assert.throws(
+				() => controller.set({}),
+				(error) => error === failure,
+			);
+			assert.equal(laterListenerCalls, 1);
 		});
 	}
 
-	it("rejects live requests when validation fails at the current revision", async () => {
-		const { controller } = harness();
-		const rejected = assert.rejects(controller.set({}), /Unsupported/);
+	it("finishes core disposal before propagating a throwing disposal subscriber", () => {
+		const { controller, submitted, disposals } = harness();
+		const failure = new Error("Configuration callback failed");
+		const cleanupFailure = new Error("Disposal subscriber failed");
+		controller.set({});
+		controller.events.on("changed", () => {
+			throw failure;
+		});
+		controller.events.on("disposed", () => {
+			throw cleanupFailure;
+		});
+		let laterCleanupCalls = 0;
+		controller.events.on("disposed", () => {
+			laterCleanupCalls++;
+		});
+		const sent = submitted.at(0);
+		assert(sent !== undefined);
+		assert.throws(
+			() => controller.process(sent.message, context()),
+			(error) => error === cleanupFailure,
+		);
+		controller.dispose(new Error("Later close"));
+		assert.equal(disposals.length, 1);
+		assert.equal(disposals[0], failure);
+		assert.equal(laterCleanupCalls, 0);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === failure,
+		);
+	});
+
+	it("closes when validation fails at the current revision", () => {
+		const { controller, disposals, outcomes } = harness();
+		controller.set({});
 		assert.throws(
 			() => controller.process(proposal(0, { unsupported: true }), context(false)),
 			/Unsupported/,
 		);
-		await rejected;
 		assert.equal(controller.current.revision, 0);
-		await assert.rejects(controller.set({}), /Unsupported/);
+		assert.equal(outcomes.length, 0);
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === disposals[0],
+		);
 	});
 
-	it("rejects a future revision as a fatal processing failure", async () => {
-		const { controller, changes } = harness();
-		const request = assert.rejects(
-			controller.set({}),
-			validateAssertionError("Channel configuration proposal has a future revision"),
-		);
+	it("rejects a future revision as a fatal processing failure", () => {
+		const { controller, changes, disposals } = harness();
+		controller.set({});
 		assert.throws(
 			() => controller.process(proposal(1, {}), context(false)),
 			validateAssertionError("Channel configuration proposal has a future revision"),
 		);
-		await request;
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === disposals[0],
+		);
 		assert.equal(changes.length, 0);
 		assert.equal(controller.current.revision, 0);
 	});
 
-	it("rejects revision overflow on requests and incoming proposals, but permits old conflicts", async () => {
-		const snapshot = { version: 1, revision: Number.MAX_SAFE_INTEGER, values: {} };
-		const { controller, submitted } = harness({ snapshot });
-		await assert.rejects(controller.set({}), /overflow/);
-		assert.equal(submitted.length, 0);
-		assert.equal(
-			controller.process(proposal(Number.MAX_SAFE_INTEGER - 1, {}), context(false)).status,
-			"conflict",
-		);
-		assert.throws(
-			() => controller.process(proposal(Number.MAX_SAFE_INTEGER, {}), context(false)),
-			/overflow/,
-		);
-		assert.equal(controller.current.revision, Number.MAX_SAFE_INTEGER);
+	it("preserves accepted state for a stale proposal at the highest valid revision", () => {
+		const state = { version: 1, revision: Number.MAX_SAFE_INTEGER, values: {} };
+		const { controller, changes, outcomes } = harness({ state });
+		const initial = controller.current;
+		controller.process(proposal(Number.MAX_SAFE_INTEGER - 1, {}), context(false));
+		assert.equal(outcomes.at(-1)?.status, "conflict");
+		assert.equal(controller.current, initial);
+		assert.equal(changes.length, 0);
 	});
 
-	it("loads supported values without a transition and validates proposals before sending and applying", async () => {
-		const snapshot = { version: 1, revision: 4, values: { unsafe: true } };
+	it("loads supported values without a transition and validates proposals before sending and applying", () => {
+		const state = { version: 1, revision: 4, values: { unsafe: true } };
 		for (const attached of [false, true]) {
 			const supported: ChannelConfiguration[] = [];
 			const transitions: [ChannelConfiguration, ChannelConfiguration][] = [];
-			const { controller, submitted, changes } = harness({
+			const { controller, submitted, changes, outcomes } = harness({
 				definition: {
 					...definition,
-					validateConfiguration(next): asserts next is ChannelConfiguration {
+					assertValidConfiguration(next): asserts next is ChannelConfiguration {
 						supported.push(next);
-						definition.validateConfiguration(next);
+						definition.assertValidConfiguration(next);
 					},
-					validateTransition(previous, next) {
+					assertValidTransition(previous, next) {
 						transitions.push([previous, next]);
-						definition.validateTransition(previous, next);
+						definition.assertValidTransition(previous, next);
 					},
 				},
-				snapshot,
+				state,
 				isAttached: () => attached,
 			});
-			assert.deepEqual(supported, [snapshot.values]);
+			assert.deepEqual(supported, [state.values]);
 			assert.deepEqual(transitions, []);
-			assert.equal(controller.current.values, snapshot.values);
+			assert.equal(controller.current.values, state.values);
 			assert.equal(changes.length, 0);
 
 			const replacement = { enabled: false };
-			const request = controller.set(replacement);
-			assert.deepEqual(supported, [snapshot.values, replacement]);
-			assert.deepEqual(transitions, [[snapshot.values, replacement]]);
+			controller.set(replacement);
+			assert.deepEqual(supported, [state.values, replacement]);
+			assert.deepEqual(transitions, [[state.values, replacement]]);
 			if (attached) {
 				const sent = submitted.at(0);
 				assert(sent !== undefined);
-				controller.process(sent.message, context(), sent.metadata);
-				assert.deepEqual(supported, [snapshot.values, replacement, replacement]);
+				controller.process(sent.message, context());
+				assert.equal(outcomes.at(-1)?.status, "applied");
+				assert.deepEqual(supported, [state.values, replacement, replacement]);
 				assert.deepEqual(transitions, [
-					[snapshot.values, replacement],
-					[snapshot.values, replacement],
+					[state.values, replacement],
+					[state.values, replacement],
 				]);
 			}
-			assert.equal((await request).status, "applied");
+			assert.equal(controller.current.revision, 5);
 		}
 	});
 
-	it("checks support before transition rules and preserves the local configuration on rejection", async () => {
+	it("checks support before transition rules and preserves the local configuration on rejection", () => {
 		let transitions = 0;
 		const { controller, submitted } = harness({
 			definition: {
 				...definition,
-				validateTransition() {
+				assertValidTransition() {
 					transitions++;
 				},
 			},
 		});
 		const before = controller.current;
-		await assert.rejects(controller.set({ unsupported: true }), /Unsupported/);
+		assert.throws(() => controller.set({ unsupported: true }), /Unsupported/);
 		assert.equal(transitions, 0);
 		assert.equal(controller.current, before);
 		assert.equal(submitted.length, 0);
 	});
 
-	it("rejects pending requests when a received supported replacement has an unsafe transition", async () => {
-		const { controller } = harness();
-		const pending = assert.rejects(controller.set({}), /Unsafe transition/);
+	it("closes when a received supported replacement has an unsafe transition", () => {
+		const { controller, disposals } = harness();
+		controller.set({});
 		assert.throws(
 			() => controller.process(proposal(0, { unsafe: true }), context(false)),
 			/Unsafe transition/,
 		);
-		await pending;
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === disposals[0],
+		);
 		assert.equal(controller.current.revision, 0);
 	});
 
-	it("rejects a future accept operation rather than treating it as an applied proposal", async () => {
-		const { controller, changes } = harness();
-		const pending = assert.rejects(controller.set({}), /operation kind/);
+	it("rejects a future accept operation rather than treating it as an applied proposal", () => {
+		const { controller, changes, disposals } = harness();
+		controller.set({});
 		assert.throws(
 			() =>
 				controller.process(
@@ -721,14 +921,17 @@ describe("ChannelConfigurationController", () => {
 				),
 			/operation kind/,
 		);
-		await pending;
+		assert.throws(
+			() => controller.set({}),
+			(error) => error === disposals[0],
+		);
 		assert.equal(controller.current.revision, 0);
 		assert.equal(changes.length, 0);
 	});
 
 	it("validates initial values", () => {
 		assert.throws(
-			() => harness({ snapshot: { version: 1, revision: 0, values: { unsupported: true } } }),
+			() => harness({ state: { version: 1, revision: 0, values: { unsupported: true } } }),
 			/Unsupported/,
 		);
 	});
@@ -738,7 +941,7 @@ describe("channel configuration format", () => {
 	it("rejects reserved top-level markers in ordinary messages regardless of marker value", () => {
 		for (const marker of [true, false, undefined, null, 0, "set", {}]) {
 			assert.throws(
-				() => verifyOrdinaryChannelMessage({ isChannelConfigurationOp: marker }),
+				() => assertOrdinaryChannelMessage({ isChannelConfigurationOp: marker }),
 				(error: unknown) => {
 					assert(error instanceof DataProcessingError);
 					assert.match(
@@ -764,41 +967,38 @@ describe("channel configuration format", () => {
 			{ value: { isChannelConfigurationOp: true } },
 			[1, { isChannelConfigurationOp: false }],
 		]) {
-			assert.doesNotThrow(() => verifyOrdinaryChannelMessage(contents));
+			assert.doesNotThrow(() => assertOrdinaryChannelMessage(contents));
 		}
 	});
 
-	it("reads versioned snapshots and configuration messages", () => {
+	it("reads versioned states and configuration messages", () => {
 		const input = {
 			version: 1,
 			revision: 2,
 			values: { nested: [{ flag: false }], nullable: null },
 		};
-		assert.deepEqual(parseChannelConfigurationSnapshot(input), input);
+		assert.deepEqual(parseChannelConfigurationState(input), input);
 		const message = proposal(0, input.values);
 		assert.deepEqual(parseChannelConfigurationMessage(message), message);
 	});
 
-	it("accepts additional snapshot fields", () => {
+	it("accepts additional state fields", () => {
 		const input = { version: 1, revision: 0, values: {}, extra: true };
-		assert.equal(parseChannelConfigurationSnapshot(input), input);
+		assert.equal(parseChannelConfigurationState(input), input);
 	});
 
-	it("rejects unsupported pending snapshots instead of silently loading committed values", () => {
-		const snapshot = {
+	it("rejects unsupported pending states instead of silently loading committed values", () => {
+		const state = {
 			version: 1,
 			revision: 0,
 			values: {},
 			pending: { values: { enabled: false }, expectedSignoffs: ["client"] },
 		};
 		assert.throws(
-			() => parseChannelConfigurationSnapshot(snapshot),
+			() => parseChannelConfigurationState(state),
 			/Pending channel configuration is not supported/,
 		);
-		assert.throws(
-			() => harness({ snapshot }),
-			/Pending channel configuration is not supported/,
-		);
+		assert.throws(() => harness({ state }), /Pending channel configuration is not supported/);
 	});
 
 	it("rejects extra fields and missing or unsupported operation kinds", () => {
@@ -823,9 +1023,9 @@ describe("channel configuration format", () => {
 		);
 	});
 
-	it("accepts negative zero revisions in snapshots and configuration ops", () => {
+	it("accepts negative zero revisions in states and configuration ops", () => {
 		const input = { version: 1, revision: -0, values: {} };
-		assert.equal(parseChannelConfigurationSnapshot(input), input);
+		assert.equal(parseChannelConfigurationState(input), input);
 		const message = proposal(-0, input.values);
 		assert.equal(parseChannelConfigurationMessage(message), message);
 	});
@@ -866,9 +1066,9 @@ describe("channel configuration format", () => {
 		"0",
 		undefined,
 	]) {
-		it(`rejects invalid revision ${String(revision)} in snapshots and configuration ops`, () => {
+		it(`rejects invalid revision ${String(revision)} in states and configuration ops`, () => {
 			assert.throws(() =>
-				parseChannelConfigurationSnapshot({ version: 1, revision, values: {} }),
+				parseChannelConfigurationState({ version: 1, revision, values: {} }),
 			);
 			assert.throws(() =>
 				parseChannelConfigurationMessage({
@@ -894,11 +1094,11 @@ describe("channel configuration format", () => {
 		]) {
 			assert.throws(() => parseChannelConfigurationMessage(message));
 		}
-		for (const snapshot of [
+		for (const state of [
 			{ version: 2, revision: 0, values: {} },
 			{ version: 1, revision: 0 },
 		]) {
-			assert.throws(() => parseChannelConfigurationSnapshot(snapshot));
+			assert.throws(() => parseChannelConfigurationState(state));
 		}
 	});
 });

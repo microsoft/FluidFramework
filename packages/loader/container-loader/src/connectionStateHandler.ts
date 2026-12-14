@@ -360,7 +360,7 @@ export class ConnectionStateCatchup extends ConnectionStateHandlerPassThrough {
  */
 export class ConnectionStateHandler implements IConnectionStateHandler {
 	private _connectionState = ConnectionState.Disconnected;
-	private _pendingClientId: string | undefined;
+	#_pendingClientId: string | undefined;
 
 	/**
 	 * Tracks that we observe the "leave" op within the timeout for our previous clientId (see comment on ConnectionStateHandler class)
@@ -368,32 +368,32 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 	 * ! i.e. We will always see the "leave" op for a client after we have seen all the ops it has sent
 	 * ! This check helps prevent the same op from being resubmitted by the PendingStateManager upon reconnecting
 	 */
-	private readonly prevClientLeftTimer: Timer;
+	readonly #prevClientLeftTimer: Timer;
 
 	/**
 	 * Tracks that we observe our own "join" op within the timeout after receiving a "connected" event from the DeltaManager
 	 */
-	private readonly joinTimer: Timer;
+	readonly #joinTimer: Timer;
 
 	private protocol?: IProtocolHandler;
 	private connection?: IConnectionDetailsInternal;
-	private _clientId?: string;
+	#_clientId?: string;
 
 	/**
 	 * Track how long we waited to see "leave" op for previous clientId
 	 */
-	private waitEvent: PerformanceEvent | undefined;
+	#waitEvent: PerformanceEvent | undefined;
 
 	public get connectionState(): ConnectionState {
 		return this._connectionState;
 	}
 
 	public get clientId(): string | undefined {
-		return this._clientId;
+		return this.#_clientId;
 	}
 
 	public get pendingClientId(): string | undefined {
-		return this._pendingClientId;
+		return this.#_pendingClientId;
 	}
 
 	constructor(
@@ -401,10 +401,10 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		private readonly readClientsWaitForJoinSignal: boolean,
 		clientIdFromPausedSession?: string,
 	) {
-		this._clientId = clientIdFromPausedSession;
+		this.#_clientId = clientIdFromPausedSession;
 		// eslint-disable-next-line unicorn/consistent-function-scoping
 		const errorHandler = (error): void => this.handler.onCriticalError(error);
-		this.prevClientLeftTimer = new Timer(
+		this.#prevClientLeftTimer = new Timer(
 			// Default is 5 min for which we are going to wait for its own "leave" message. This is same as
 			// the max time on server after which leave op is sent.
 			this.handler.maxClientLeaveWaitTime ?? 300000,
@@ -413,12 +413,12 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 					this.connectionState !== ConnectionState.Connected,
 					0x2ac /* "Connected when timeout waiting for leave from previous session fired!" */,
 				);
-				this.applyForConnectedState("timeout");
+				this.#applyForConnectedState("timeout");
 			},
 			errorHandler,
 		);
 
-		this.joinTimer = new Timer(
+		this.#joinTimer = new Timer(
 			0, // default value is not used - startjoinTimer() explicitly provides timeout
 			() => {
 				// I've observed timer firing within couple ms from disconnect event, looks like
@@ -442,26 +442,26 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		);
 	}
 
-	private startjoinTimer(): void {
-		assert(!this.joinTimer.hasTimer, 0x234 /* "has joinTimer" */);
+	#startjoinTimer(): void {
+		assert(!this.#joinTimer.hasTimer, 0x234 /* "has joinTimer" */);
 		assert(this.connection !== undefined, 0x4b3 /* have connection */);
-		this.joinTimer.start(
+		this.#joinTimer.start(
 			this.connection.mode === "write" ? JoinOpTimeoutMs : JoinSignalTimeoutMs,
 		);
 	}
 
-	private stopjoinTimer(): void {
-		assert(this.joinTimer.hasTimer, 0x235 /* "no joinTimer" */);
-		this.joinTimer.clear();
+	#stopjoinTimer(): void {
+		assert(this.#joinTimer.hasTimer, 0x235 /* "no joinTimer" */);
+		this.#joinTimer.clear();
 	}
 
 	private get waitingForLeaveOp(): boolean {
-		return this.prevClientLeftTimer.hasTimer;
+		return this.#prevClientLeftTimer.hasTimer;
 	}
 
 	public dispose(): void {
-		assert(!this.joinTimer.hasTimer, 0x2a5 /* "join timer" */);
-		this.prevClientLeftTimer.clear();
+		assert(!this.#joinTimer.hasTimer, 0x2a5 /* "join timer" */);
+		this.#prevClientLeftTimer.clear();
 	}
 
 	public pendingOpsSaved(): void {
@@ -469,17 +469,17 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		// has no pending ops to roundtrip, we can clear the timer and apply for connected state. Aggregate
 		// host-facing dirty state may remain true because of non-op work.
 		if (this.waitingForLeaveOp) {
-			this.prevClientLeftTimer.clear();
-			this.applyForConnectedState("pendingOpsSaved");
+			this.#prevClientLeftTimer.clear();
+			this.#applyForConnectedState("pendingOpsSaved");
 		}
 	}
 
-	private receivedAddMemberEvent(clientId: string): void {
+	#receivedAddMemberEvent(clientId: string): void {
 		// This is the only one that requires the pending client ID
 		if (clientId === this.pendingClientId) {
-			if (this.joinTimer.hasTimer) {
-				this.stopjoinTimer();
-			} else if (this.shouldWaitForSelf()) {
+			if (this.#joinTimer.hasTimer) {
+				this.#stopjoinTimer();
+			} else if (this.#shouldWaitForSelf()) {
 				// timer has already fired, meaning it took too long to get join op/signal.
 				// Record how long it actually took to recover.
 				// This is generic event, as it by itself is not an error.
@@ -492,19 +492,19 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 			}
 			// Start the event in case we are waiting for leave or timeout.
 			if (this.waitingForLeaveOp) {
-				this.waitEvent = PerformanceEvent.start(this.handler.logger, {
+				this.#waitEvent = PerformanceEvent.start(this.handler.logger, {
 					eventName: "WaitBeforeClientLeave",
 					details: JSON.stringify({
-						waitOnClientId: this._clientId,
+						waitOnClientId: this.#_clientId,
 						hadOutstandingOps: this.handler.hasPendingOps(),
 					}),
 				});
 			}
-			this.applyForConnectedState("addMemberEvent");
+			this.#applyForConnectedState("addMemberEvent");
 		}
 	}
 
-	private applyForConnectedState(
+	#applyForConnectedState(
 		source: "removeMemberEvent" | "addMemberEvent" | "timeout" | "pendingOpsSaved",
 	): void {
 		assert(
@@ -519,13 +519,13 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 
 		// Move to connected state only if:
 		// 1. We have seen our own "join" op (i.e. for this.pendingClientId)
-		// 2. There is no "leave" timer running, meaning this is our first connection or the previous client has left (via this.prevClientLeftTimer)
+		// 2. There is no "leave" timer running, meaning this is our first connection or the previous client has left (via this.#prevClientLeftTimer)
 		if (
 			this.pendingClientId !== this.clientId &&
 			this.hasMember(this.pendingClientId) &&
 			!this.waitingForLeaveOp
 		) {
-			this.waitEvent?.end({ source });
+			this.#waitEvent?.end({ source });
 			this.setConnectionState(ConnectionState.Connected);
 		} else {
 			// Adding this event temporarily so that we can get help debugging if something goes wrong.
@@ -546,11 +546,11 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		}
 	}
 
-	private receivedRemoveMemberEvent(clientId: string): void {
+	#receivedRemoveMemberEvent(clientId: string): void {
 		// If the client which has left was us, then finish the timer.
 		if (this.clientId === clientId && this.waitingForLeaveOp) {
-			this.prevClientLeftTimer.clear();
-			this.applyForConnectedState("removeMemberEvent");
+			this.#prevClientLeftTimer.clear();
+			this.#applyForConnectedState("removeMemberEvent");
 		}
 	}
 
@@ -584,7 +584,7 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 	 * @returns true if we should wait for "self" to appear in audience.
 	 * false is returned only for "read" connections, and only if this.readClientsWaitForJoinSignal is false.
 	 */
-	private shouldWaitForSelf(): boolean {
+	#shouldWaitForSelf(): boolean {
 		assert(
 			this.connection !== undefined,
 			0x4b4 /* all callers call here with active connection */,
@@ -621,7 +621,7 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		// ops sent by this client, so we should keep the old client id until we see our own client's
 		// join message. after we see the join message for our new connection with our new client id,
 		// we know there can no longer be outstanding ops that we sent with the previous client id.
-		this._pendingClientId = details.clientId;
+		this.#_pendingClientId = details.clientId;
 
 		// IMPORTANT: Report telemetry after we set _pendingClientId, but before transitioning to Connected state
 		this.handler.connectionStateChanged(ConnectionState.CatchingUp, oldState, details.reason);
@@ -631,10 +631,10 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		//    We are fetching ops from storage in parallel to connecting to Relay Service,
 		//    and given async processes, it's possible that we have already processed our own join message before
 		//    connection was fully established.
-		if (!this.hasMember(this._pendingClientId) && this.shouldWaitForSelf()) {
+		if (!this.hasMember(this.#_pendingClientId) && this.#shouldWaitForSelf()) {
 			// We are waiting for our own join op / signal. When it is processed
 			// we'll attempt to transition to Connected state via receivedAddMemberEvent() flow.
-			this.startjoinTimer();
+			this.#startjoinTimer();
 		} else if (!this.waitingForLeaveOp) {
 			// We're not waiting for Join or Leave op (if read-only connection those don't even apply),
 			// go ahead and declare the state to be Connected!
@@ -666,8 +666,8 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		// The code below ensures that we do not send ops until we know that old "write" client's disconnect
 		// produced (and sequenced) leave op
 		const currentClientInQuorum =
-			this._clientId !== undefined &&
-			this.protocol?.quorum?.getMember(this._clientId) !== undefined;
+			this.#_clientId !== undefined &&
+			this.protocol?.quorum?.getMember(this.#_clientId) !== undefined;
 		if (value === ConnectionState.Connected) {
 			assert(
 				oldState === ConnectionState.CatchingUp,
@@ -676,12 +676,12 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 			// Mark our old client should have left in the quorum if it's still there
 			if (currentClientInQuorum) {
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-				this.handler.clientShouldHaveLeft(this._clientId!);
+				this.handler.clientShouldHaveLeft(this.#_clientId!);
 			}
-			this._clientId = this.pendingClientId;
+			this.#_clientId = this.pendingClientId;
 		} else if (value === ConnectionState.Disconnected) {
-			if (this.joinTimer.hasTimer) {
-				this.stopjoinTimer();
+			if (this.#joinTimer.hasTimer) {
+				this.#stopjoinTimer();
 			}
 
 			// Only wait for "leave" message if the connected client exists in the quorum and had some non-acked ops
@@ -693,14 +693,14 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 				this.handler.hasPendingOps() &&
 				!this.waitingForLeaveOp // same as !this.prevClientLeftTimer.hasTimer
 			) {
-				this.prevClientLeftTimer.restart();
+				this.#prevClientLeftTimer.restart();
 			} else {
 				// Adding this event temporarily so that we can get help debugging if something goes wrong.
 				this.handler.logger.sendTelemetryEvent(
 					{
 						eventName: "noWaitOnDisconnected",
 						details: JSON.stringify({
-							clientId: this._clientId,
+							clientId: this.#_clientId,
 							inQuorum: currentClientInQuorum,
 							waitingForLeaveOp: this.waitingForLeaveOp,
 							hadOutstandingOps: this.handler.hasPendingOps(),
@@ -719,7 +719,7 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		// Do it after calling connectionStateChanged() above, such that our telemetry contains pendingClientId on disconnect events
 		// and we can pair attempts to connect with disconnects (that's the only ID we have if connection did not move far enough before being disconnected)
 		if (value === ConnectionState.Disconnected) {
-			this._pendingClientId = undefined;
+			this.#_pendingClientId = undefined;
 		}
 	}
 
@@ -742,7 +742,7 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 					protocol.quorum.getMember(clientId) !== undefined,
 				0x4b5 /* Audience is subset of quorum */,
 			);
-			this.receivedAddMemberEvent(clientId);
+			this.#receivedAddMemberEvent(clientId);
 		});
 
 		this.membership?.on("removeMember", (clientId) => {
@@ -750,7 +750,7 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 				protocol.quorum.getMember(clientId) === undefined,
 				0x4b6 /* Audience is subset of quorum */,
 			);
-			this.receivedRemoveMemberEvent(clientId);
+			this.#receivedRemoveMemberEvent(clientId);
 		});
 
 		/* There is a tiny tiny race possible, where these events happen in this order:
@@ -762,7 +762,7 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
         */
 		if (this.hasMember(this.pendingClientId)) {
 			// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-			this.receivedAddMemberEvent(this.pendingClientId!);
+			this.#receivedAddMemberEvent(this.pendingClientId!);
 		}
 
 		assert(
@@ -779,10 +779,10 @@ export class ConnectionStateHandler implements IConnectionStateHandler {
 		// In most cases it does not matter, as this client already left quorum. But in really unfortunate case,
 		// we might wait even if we could avoid such wait.
 		if (
-			this._clientId !== undefined &&
-			protocol.quorum?.getMember(this._clientId) !== undefined
+			this.#_clientId !== undefined &&
+			protocol.quorum?.getMember(this.#_clientId) !== undefined
 		) {
-			this.prevClientLeftTimer.restart();
+			this.#prevClientLeftTimer.restart();
 		}
 	}
 

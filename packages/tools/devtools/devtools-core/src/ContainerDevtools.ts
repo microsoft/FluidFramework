@@ -116,10 +116,10 @@ export class ContainerDevtools extends BaseDevtools<IContainer> {
 	 * The registered Container.
 	 */
 	protected override get container(): IContainer {
-		return this._container;
+		return this.#container;
 	}
 
-	private readonly _container: IContainer;
+	readonly #container: IContainer;
 
 	public constructor(props: ContainerDevtoolsProps) {
 		// Create specific message handlers for container operations
@@ -154,7 +154,7 @@ export class ContainerDevtools extends BaseDevtools<IContainer> {
 
 		super(props.containerKey, specificHandlers, props.containerData);
 
-		this._container = props.container;
+		this.#container = props.container;
 
 		// Bind container and audience events after container is set
 		this.bindContainerEvents();
