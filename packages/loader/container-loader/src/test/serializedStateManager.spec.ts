@@ -82,8 +82,6 @@ const pendingLocalState: IPendingContainerState = {
 	url: "fluid",
 };
 
-const eventEmitter = new EventEmitter();
-
 class MockStorageAdapter implements ISerializedStateManagerDocumentStorageService {
 	public readonly blobs = new Map<string, ArrayBufferLike>();
 	private snapshot: ISnapshotTree;
@@ -201,9 +199,28 @@ function enableOfflineSnapshotRefresh(logger: ITelemetryBaseLogger): ITelemetryB
 
 describe("serializedStateManager", () => {
 	let logger: MockLogger;
+	let eventEmitter: EventEmitter;
+	const managers: SerializedStateManager[] = [];
+
+	/** Creates a state manager that is disposed after the test, including when an assertion fails. */
+	function createStateManager(
+		...args: ConstructorParameters<typeof SerializedStateManager>
+	): SerializedStateManager {
+		const manager = new SerializedStateManager(...args);
+		managers.push(manager);
+		return manager;
+	}
 
 	beforeEach("setup", () => {
 		logger = new MockLogger();
+		eventEmitter = new EventEmitter();
+	});
+
+	afterEach(() => {
+		for (const manager of managers) {
+			manager.dispose();
+		}
+		managers.length = 0;
 	});
 
 	describe("serialize", () => {
@@ -215,7 +232,7 @@ describe("serializedStateManager", () => {
 			storage: MockStorageAdapter;
 			runtime: MockRuntime;
 		} {
-			const manager = new SerializedStateManager(
+			const manager = createStateManager(
 				logger,
 				storage,
 				offlineLoadEnabled,
@@ -405,7 +422,7 @@ describe("serializedStateManager", () => {
 
 		it("keeps the snapshot and trailing ops consistent when refresh occurs during blob reads", async () => {
 			const storage = new MockStorageAdapter();
-			const manager = new SerializedStateManager(
+			const manager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storage,
 				true,
@@ -470,7 +487,7 @@ describe("serializedStateManager", () => {
 	describe("before refreshing the snapshot", () => {
 		it("can't get pending local state when offline load disabled", async () => {
 			const storageAdapter = new MockStorageAdapter();
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storageAdapter,
 				false,
@@ -492,7 +509,7 @@ describe("serializedStateManager", () => {
 			);
 		});
 		it("can get pending local state after attach", async () => {
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				failSometimeProxy<ISerializedStateManagerDocumentStorageService>({
 					loadedGroupIdSnapshots: {},
@@ -517,7 +534,7 @@ describe("serializedStateManager", () => {
 				baseSnapshot: { ...snapshotTree, id: "fromPending" },
 			};
 			const storageAdapter = new MockStorageAdapter();
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storageAdapter,
 				true,
@@ -542,7 +559,7 @@ describe("serializedStateManager", () => {
 
 		it("can fetch snapshot and get state from it", async () => {
 			const storageAdapter = new MockStorageAdapter();
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storageAdapter,
 				true,
@@ -579,7 +596,7 @@ describe("serializedStateManager", () => {
 			};
 			const storageAdapter = new MockStorageAdapter();
 			const getLatestSnapshotInfoP = new Deferred<void>();
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storageAdapter,
 				true,
@@ -629,7 +646,7 @@ describe("serializedStateManager", () => {
 				baseSnapshot: { ...snapshotTree, id: "fromPending" },
 			};
 			const storageAdapter = new MockStorageAdapter();
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storageAdapter,
 				true,
@@ -694,7 +711,7 @@ describe("serializedStateManager", () => {
 				},
 				snapshotBlobs: pending.snapshotBlobs,
 			});
-			const serializedStateManager = new SerializedStateManager(
+			const serializedStateManager = createStateManager(
 				enableOfflineSnapshotRefresh(logger),
 				storageAdapter,
 				true,
@@ -734,7 +751,7 @@ describe("serializedStateManager", () => {
 				const storageAdapter = new MockStorageAdapter();
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -795,7 +812,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -846,7 +863,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -908,7 +925,7 @@ describe("serializedStateManager", () => {
 					savedOps: [],
 				};
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -939,7 +956,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1009,7 +1026,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1058,7 +1075,7 @@ describe("serializedStateManager", () => {
 					baseSnapshot: { ...snapshotTree, id: "fromPending" },
 				};
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1092,7 +1109,7 @@ describe("serializedStateManager", () => {
 					baseSnapshot: { ...snapshotTree, id: "fromPending" },
 				};
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1142,7 +1159,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1242,7 +1259,7 @@ describe("serializedStateManager", () => {
 				const storageAdapter = new MockStorageAdapter();
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1305,7 +1322,7 @@ describe("serializedStateManager", () => {
 				const storageAdapter = new MockStorageAdapter();
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1368,7 +1385,7 @@ describe("serializedStateManager", () => {
 				const storageAdapter = new MockStorageAdapter();
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1435,7 +1452,7 @@ describe("serializedStateManager", () => {
 				const storageAdapter = new MockStorageAdapter();
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1508,7 +1525,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
@@ -1574,7 +1591,7 @@ describe("serializedStateManager", () => {
 				let saved = false;
 				const isDirtyF = (): boolean => (saved ? false : isDirty);
 				const storageAdapter = new MockStorageAdapter();
-				const serializedStateManager = new SerializedStateManager(
+				const serializedStateManager = createStateManager(
 					enableOfflineSnapshotRefresh(logger),
 					storageAdapter,
 					true,
