@@ -61,7 +61,7 @@ desired/session distinction, and one-proposal-per-session policy are not the req
 ## Ownership and scope
 
 Put a reusable `ChannelConfigurationController` in `shared-object-base`.
-It owns configuration state, configuration-message parsing and validation, CAS decisions, configuration-request completion tracking, and disposal after fatal configuration failures.
+It owns configuration state, configuration-message parsing and validation, CAS decisions, sequenced outcome notifications, and disposal after fatal configuration failures.
 `ChannelConfigurationHandler` owns initialization, control-op submission, lifecycle checks, and telemetry around that controller.
 It receives raw message content from the router and does not assume that content is a valid configuration message.
 `KernelMessageRouter` owns only marker-based classification and ordered delivery between the configuration handler and the ordinary DDS endpoint.
@@ -119,8 +119,12 @@ function create(args: KernelArgs<MyConfiguration>): FactoryOut<MyView> {
     const configuration = args.configuration;
     assert(configuration !== undefined);
     const kernel = new MyKernel(configuration.current.values);
-    configuration.on("changed", (change) => {
+    const offChanged = configuration.events.on("changed", (change) => {
         kernel.applyConfiguration(change.current.values);
+    });
+    const offDisposed = configuration.events.on("disposed", () => {
+        offChanged();
+        offDisposed();
     });
     return { kernel, view: kernel.view };
 }
@@ -184,9 +188,9 @@ Message-size limits belong to the normal runtime submission path, not the config
 DDS authors should keep configuration small; the protocol does not impose a separate size limit,
 truncate values, or fall back to defaults.
 
-The DDS-facing `ChannelConfigurationSnapshot` in `shared-object-base` is read-only in-memory state with only `{ revision, values }`.
-The facet's `current`, change notifications, and request results expose this state without `version`.
-The persisted `ChannelConfigurationSnapshotV1` in `datastore-definitions` has `{ version: 1, revision, values }`, as shown in the attributes above.
+The DDS-facing `ChannelConfigurationState` in `shared-object-base` is read-only in-memory state with only `{ revision, values }`.
+The facet's `current`, change notifications, and sequenced outcomes expose this state without `version`.
+The persisted `ChannelConfigurationStateV1` in `datastore-definitions` has `{ version: 1, revision, values }`, as shown in the attributes above.
 Only persisted and wire formats need an encoding version because other releases must read them.
 The in-memory API is not an encoding and does not expose that detail.
 
@@ -195,7 +199,7 @@ These types distinguish the internal API from persisted attributes:
 ```typescript
 import type { ReadonlyJsonTypeWith } from "@fluidframework/core-interfaces/internal/exposedUtilityTypes";
 import type {
-    ChannelConfigurationSnapshotV1,
+    ChannelConfigurationStateV1,
     IChannelAttributes,
 } from "@fluidframework/datastore-definitions/internal";
 
@@ -203,7 +207,7 @@ export type ChannelConfiguration = Readonly<
     Record<string, ReadonlyJsonTypeWith<never>>
 >;
 
-export interface ChannelConfigurationSnapshot<
+export interface ChannelConfigurationState<
     TConfig extends ChannelConfiguration = ChannelConfiguration,
 > {
     readonly revision: number;
@@ -211,7 +215,7 @@ export interface ChannelConfigurationSnapshot<
 }
 
 export interface ConfiguredChannelAttributes extends IChannelAttributes {
-    readonly configuration: ChannelConfigurationSnapshotV1;
+    readonly configuration: ChannelConfigurationStateV1;
 }
 ```
 
@@ -310,6 +314,7 @@ implementations.
 
 ```typescript
 import type { IRuntimeMessageCollection } from "@fluidframework/runtime-definitions/internal";
+import type { Listenable } from "@fluidframework/core-interfaces";
 
 export interface ChannelConfigurationDefinition<
     TConfig extends ChannelConfiguration,
@@ -318,10 +323,10 @@ export interface ChannelConfigurationDefinition<
     readonly defaultConfiguration: TConfig;
 
     // Checks supported schemas, keys, and values, including during creation and loading.
-    validateConfiguration(values: ChannelConfiguration): asserts values is TConfig;
+    assertValidConfiguration(values: ChannelConfiguration): asserts values is TConfig;
 
     // Checks live replacements only, after support validation.
-    validateTransition(previous: TConfig, next: TConfig): void;
+    assertValidTransition(previous: TConfig, next: TConfig): void;
 }
 
 export interface ChannelConfigurationAttachedContext {
@@ -342,29 +347,34 @@ export type ChannelConfigurationChangeContext =
     | ChannelConfigurationAttachedContext;
 
 export type ChannelConfigurationChange<TConfig extends ChannelConfiguration> = {
-    readonly previous: ChannelConfigurationSnapshot<TConfig>;
-    readonly current: ChannelConfigurationSnapshot<TConfig>;
+    readonly previous: ChannelConfigurationState<TConfig>;
+    readonly current: ChannelConfigurationState<TConfig>;
 } & ChannelConfigurationChangeContext;
 
 export type ConfigurationChangeResult<TConfig extends ChannelConfiguration> =
     | ({
           readonly status: "applied";
-          readonly current: ChannelConfigurationSnapshot<TConfig>;
+          readonly current: ChannelConfigurationState<TConfig>;
       } & ChannelConfigurationChangeContext)
     | ({
           readonly status: "conflict";
-          readonly current: ChannelConfigurationSnapshot<TConfig>;
+          readonly current: ChannelConfigurationState<TConfig>;
       } & ChannelConfigurationAttachedContext);
 
 export type SharedKernelMessageCollection = IRuntimeMessageCollection;
 
+export interface ChannelConfigurationEvents<TConfig extends ChannelConfiguration> {
+    changed(change: ChannelConfigurationChange<TConfig>): void;
+    processed(result: ConfigurationChangeResult<TConfig>): void;
+    disposed(error: unknown): void;
+}
+
 export interface ChannelConfigurationFacet<
     TConfig extends ChannelConfiguration,
 > {
-    readonly current: ChannelConfigurationSnapshot<TConfig>;
-    set(next: TConfig): Promise<ConfigurationChangeResult<TConfig>>;
-    on(event: "changed", listener: (change: ChannelConfigurationChange<TConfig>) => void): void;
-    off(event: "changed", listener: (change: ChannelConfigurationChange<TConfig>) => void): void;
+    readonly current: ChannelConfigurationState<TConfig>;
+    set(next: TConfig): void;
+    readonly events: Listenable<ChannelConfigurationEvents<TConfig>>;
 }
 ```
 
@@ -389,7 +399,7 @@ synchronously at invocation, before any asynchronous work.
 It validates locally, then submits its control op if the channel is attached.
 It never changes attached configuration optimistically.
 For an unattached channel, it replaces the authoritative state and synchronously notifies listeners
-before returning its promise, without submitting any op or waiting for a connection.
+before returning, without submitting any op or waiting for a connection.
 This is a final local change, not an optimistic proposal.
 Changes and results distinguish `source: "local"` from `source: "sequenced"`; only sequenced
 changes carry service sequence information.
@@ -399,21 +409,23 @@ Attached proposals use the normal submission path, including its message-size ha
 Configuration requests made reentrantly during submission are unsupported.
 Normal control-op acknowledgement, resubmission, stash, and rollback handling applies.
 
-The shared mechanism, not the DDS, decides and reports `"applied"` or `"conflict"`. The returned
-snapshot is the state at processing that result; another change can occur before the caller's
-promise continuation runs. There is no automatic merge, retry, or retagging against a newer
+The shared mechanism, not the DDS, decides and reports `"applied"` or `"conflict"`.
+The synchronous `"processed"` event reports sequenced outcomes after the change callback and after the controller's processing guard resets.
+It is not a per-request acknowledgement, and `set` returns no completion handle.
+There is no automatic merge, retry, or retagging against a newer
 revision. A caller wishing to try again must explicitly construct a fresh proposal from the
 current state.
 
-Configuration requests reject attempts from read-only clients, a closed instance, or a lifecycle
+Configuration requests synchronously throw for attempts from read-only clients, a closed instance, or a lifecycle
 phase in which submission is prohibited. Ordinary submission retains its existing runtime/DDS
 rules. Lack of a current network connection alone does not imply read-only: writable clients may
 queue submissions offline. Read-only and summarizer clients still process remote barriers and
 ordinary data ops normally.
 
-Multiple requests may be outstanding. Requests made before any barrier is observed have the
-same expected revision, so at most one can succeed. The shared layer tracks each completion
-using existing pending local-op metadata; completion metadata is not part of the document format.
+Multiple proposals may be outstanding.
+Proposals made before any barrier is observed have the same expected revision, so at most one can succeed.
+New configuration submissions carry undefined local metadata.
+The controller maintains no pending-request map or request-correlation state.
 
 ### Applying changes to a live DDS
 
@@ -422,10 +434,10 @@ For load it exposes the snapshot's validated configuration, or the definition's 
 Reading that initial snapshot is not a configuration-change notification.
 The configuration handler distinguishes creation settings from configuration read from channel attributes on load.
 Factory support is separate from these lifecycle states.
-The controller validates defaults, creation values, and loaded snapshots with `validateConfiguration`.
-It does not call `validateTransition` during initialization.
+The controller validates defaults, creation values, and loaded snapshots with `assertValidConfiguration`.
+It does not call `assertValidTransition` during initialization.
 This is not a transition from the defaults: a configuration can be valid to load even when changing existing data to use it would be unsafe.
-Live proposals receive support validation before `validateTransition`, both before submission and before applying a winning proposal.
+Live proposals receive support validation before `assertValidTransition`, both before submission and before applying a winning proposal.
 
 The `"changed"` listener runs synchronously for every accepted barrier, local or remote,
 including barriers replayed during load. The controller's getter already exposes `current`.
@@ -446,8 +458,16 @@ client: replay and summarizers execute it too. Async migrations require a separa
 protocol, not an async callback.
 
 A callback or receive-side validation failure is a fatal processing failure. Do not catch it and
-continue under either configuration. A local validation failure rejects the request without
+continue under either configuration. A local validation failure throws without
 emitting an op. The getter exposes readonly state; changes must use `set`.
+
+The facet exposes listener registration, not emission.
+Subscribers own their unsubscribe functions, including paired `"disposed"` cleanup; cleanup must not throw.
+The attribute-persistence listener is installed before kernel construction only when defaults are initially unmarked.
+It removes itself and its disposal listener after activation or closure.
+Explicit initial configuration persists immediately without installing those listeners.
+The host registers telemetry once through `"processed"` and removes that subscription on disposal.
+Outcome observer errors propagate outside the controller's fatal validation boundary; they do not themselves dispose the controller.
 
 ### Ordinary ops and configuration changes
 
@@ -471,13 +491,13 @@ undecodable or dispensable.
 
 There is intentionally no queue holding ordinary ops behind a pending configuration proposal.
 The current configuration remains unchanged until the barrier is observed.
-Callers needing the new behavior wait for the proposal result and re-read
-the current configuration before constructing their op.
+Callers needing specific configuration values observe changes and re-read the current configuration before constructing dependent ops.
+Submitting a proposal does not guarantee that its proposed values become current.
 
 For example, a summary-only setting need not affect ordinary ops at all:
 
 ```typescript
-public setSummaryCompression(enabled: boolean): Promise<ConfigurationChangeResult<MyConfig>> {
+public setSummaryCompression(enabled: boolean): void {
     return this.configuration.set({
         ...this.configuration.current.values,
         summaryCompression: enabled,
@@ -533,7 +553,7 @@ The configuration handler receives attachment and closed-state checks, transport
 It does not receive the entire runtime or protected subclass API.
 It prepares the readable facet before kernel construction and before `factory.create` or `factory.loadCore`.
 `SharedObjectFromKernel` owns the per-instance attributes clone and the enumerable configuration getter.
-The core records its first close error before notifying the layer to reject requests.
+The core records its first close error before notifying the layer to dispose configuration.
 The public channel object and its Fluid handle identity do not change.
 
 An `IDeltaConnection` decorator alone would be too late for outbound validation and handle preparation, and would miss detached edits before services exist.
@@ -550,11 +570,12 @@ Processing errors propagate to the existing `ChannelDeltaConnection` error bound
 Internal configuration contracts and invariants use assertions, not `UsageError`, which is for incorrect API use by external consumers.
 The existing op-processing boundary converts assertion failures to `DataProcessingError`.
 There is no configured-only error wrapper in `SharedObjectCore`.
-Configuration parsing, validation, and callback failures dispose the controller and reject pending configuration requests before rethrowing.
+Configuration parsing, validation, and callback failures dispose the controller before rethrowing.
 The same configuration-owned validation boundary applies to sequenced processing, resubmission, stashed-op restoration, and rollback.
 The router uses only the reserved marker to classify raw content and does not parse it before this cleanup boundary.
-Runtime disposal closes outstanding requests for other fatal failures.
-Normal rollback and runtime disposal use ordinary errors; a supplied failure is propagated unchanged.
+Runtime disposal closes the controller for other fatal failures.
+Rollback validates the original proposal without changing accepted state or producing a cancellation result.
+A supplied closure failure is propagated unchanged.
 Existing DDS event-listener error handling is unchanged.
 
 ## Creation, attachment, load, and summaries
@@ -644,8 +665,8 @@ must not replace those paths with identity-only replay.
 | Stashed state | Restore configuration requests without applying their proposed values. Restore ordinary payloads through the DDS's existing `applyStashedOp` behavior, including optimistic state, at the loader's historical replay position. |
 | Local acknowledgement | Consume configuration requests in the shared layer. Deliver all ordinary acknowledgements, including ops authored before a configuration change, through the existing DDS path without double application or leaked pending counts. |
 | Staging/squashing | Keep configuration barriers distinct and ordered. Ordinary DDS squash remains available; do not combine outputs across configuration/control boundaries. |
-| Rollback of unsent staged ops | Cancel configuration requests and reject their live promises. For ordinary ops, run the DDS's normal rollback, including undoing optimistic state. |
-| Disposal or fatal failure | Reject outstanding configuration promises explicitly; ordinary promises retain DDS lifecycle handling. If delivery was uncertain, rejection does not assert that the operation can never commit. |
+| Rollback of unsent staged ops | Validate the original configuration proposal without changing accepted state. For ordinary ops, run the DDS's normal rollback, including undoing optimistic state. |
+| Disposal or fatal failure | Emit configuration disposal once with its original reason and reject subsequent operations synchronously; ordinary promises retain DDS lifecycle handling. Disposal does not assert that an already submitted operation can never commit. |
 
 Ordinary transport retries, resubmission, and stashed-op restoration add no configuration revision or provenance metadata.
 There is no revision-preservation or `replayRevision` machinery for ordinary ops.
@@ -662,10 +683,11 @@ requests a new proposal.
 Configuration ops must not reach the DDS's `applyStashedOp` at all. Deduplication and
 detection of already-acknowledged batches remain the responsibility of existing runtime machinery.
 
-Configuration results resolve after their synchronous change callback completes (or after a CAS
-conflict is determined). Promises belong to the live process and are not restored after a reload;
-callers cannot recover a historical promise merely by reopening the document. No timeout silently
-cancels an op that might already have reached the service.
+Sequenced configuration outcomes emit synchronously after their change callback completes or a CAS conflict is determined.
+Resubmission retains supplied local metadata and the original proposal revision and values.
+Stashed configuration replay submits with undefined metadata.
+Neither replay path revalidates supported values or transitions, activates configuration, or retries a conflict against a newer revision.
+There is no per-request promise to restore after reload and no timeout that silently cancels an op that might already have reached the service.
 
 ## Compatibility limitations
 
@@ -713,7 +735,7 @@ DDS-specific invalidation events and telemetry are outside this design.
 | Area | Current implementation |
 | --- | --- |
 | `datastore-definitions` | Internal persisted-state and wire-format types, without new required members on legacy channel contracts. |
-| `shared-object-base` | Package-internal `WeakMap` routing sidecar; optional configuration composition and per-instance attribute persistence in `SharedObjectFromKernel`; marker-only routing in `KernelMessageRouter`; configuration-owned parsing, validation, lifecycle handling, and request completion; kernel facet; reserved-key guards for participating kernels; normal DDS attachment state. |
+| `shared-object-base` | Package-internal `WeakMap` routing sidecar; optional configuration composition and per-instance attribute persistence in `SharedObjectFromKernel`; marker-only routing in `KernelMessageRouter`; configuration-owned parsing, validation, lifecycle handling, and outcome events; kernel facet; reserved-key guards for participating kernels; normal DDS attachment state. |
 | Existing datastore/runtime paths | Retain instance-attribute persistence, lazy replay ordering, ordinary stashed-op handling, pending accounting, and summary invalidation; no compatibility gates are added. |
 | Test kernels | Exercise configured and unconfigured kernel factories, stable defaults, creation values, loaded state, synchronous change callbacks, and ordinary lifecycle behavior. |
 
@@ -741,7 +763,7 @@ The key scenarios are:
 | Attributes-only change and incremental summary | New configuration cannot be hidden by a stale channel summary handle. |
 | New/detached/attaching/rehydrated channel | Normal attachment selects local or sequenced changes; serialization stays local and attachment captures the latest attributes. |
 | Reconnect/stashed/already-acked/duplicate batch | Configuration proposals keep their expected revisions; ordinary DDS replay/rebase and local-metadata reconstruction restore optimistic state normally without added configuration metadata, double apply, or leaked pending counts. |
-| Staging rollback and disposal | Configuration requests receive explicit cancellation/error outcomes; ordinary DDS squash/rollback remains functional without crossing configuration-op boundaries. |
+| Staging rollback and disposal | Configuration rollback preserves accepted state; disposal notifies subscribers once and closes future operations; ordinary DDS squash/rollback remains functional without crossing configuration-op boundaries. |
 | Future expected revision, malformed configuration op, unsupported winning config | Predictable failure before dependent state is processed. |
 | Ordinary primitive, array, and object payloads | Preserve the existing payload shapes; ordinary validation remains the DDS's responsibility. |
 | Reserved own top-level property | Any value identifies a configuration candidate only on injected configuration dispatch; parsing requires `true`. Participating kernel submission, receive, stash, resubmit, and rollback reject the property with `DataProcessingError`. Uninjected kernels and direct `SharedObject` subclasses retain ordinary dispatch. |

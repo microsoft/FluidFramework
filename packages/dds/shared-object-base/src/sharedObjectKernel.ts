@@ -34,7 +34,7 @@ import type {
 } from "./channelConfiguration.js";
 import {
 	hasChannelConfigurationMarker,
-	verifyOrdinaryChannelMessage,
+	assertOrdinaryChannelMessage,
 } from "./channelConfigurationFormat.js";
 import type { IFluidSerializer } from "./serializer.js";
 import {
@@ -151,15 +151,11 @@ export interface SharedKernelConfiguration<TConfig extends ChannelConfiguration>
 	 * change.
 	 */
 	readonly initialConfigurationSource: "explicit" | "default";
-	verifyCanSubmit(): void;
-	processMessage(
-		content: unknown,
-		context: ChannelConfigurationAttachedContext,
-		localOpMetadata: unknown,
-	): void;
+	assertCanSubmit(): void;
+	processMessage(content: unknown, context: ChannelConfigurationAttachedContext): void;
 	applyStashedOp(content: unknown): void;
 	reSubmit(content: unknown, localOpMetadata: unknown): void;
-	rollback(content: unknown, localOpMetadata: unknown): void;
+	rollback(content: unknown): void;
 	completeInitialization(): void;
 	close(error: unknown): void;
 }
@@ -186,7 +182,7 @@ class KernelMessageRouter<TConfig extends ChannelConfiguration> implements IDelt
 	};
 
 	public readonly processMessages = (messages: IRuntimeMessageCollection): void => {
-		this.configuration.verifyCanSubmit();
+		this.configuration.assertCanSubmit();
 		const ordinary: IRuntimeMessageCollection["messagesContent"][number][] = [];
 		const flush = (): void => {
 			if (ordinary.length > 0) {
@@ -200,17 +196,13 @@ class KernelMessageRouter<TConfig extends ChannelConfiguration> implements IDelt
 		for (const [messageIndex, message] of messages.messagesContent.entries()) {
 			if (hasChannelConfigurationMarker(message.contents)) {
 				flush();
-				this.configuration.processMessage(
-					message.contents,
-					{
-						source: "sequenced",
-						sequenceNumber: messages.envelope.sequenceNumber,
-						clientSequenceNumber: message.clientSequenceNumber,
-						messageIndex,
-						local: messages.local,
-					},
-					message.localOpMetadata,
-				);
+				this.configuration.processMessage(message.contents, {
+					source: "sequenced",
+					sequenceNumber: messages.envelope.sequenceNumber,
+					clientSequenceNumber: message.clientSequenceNumber,
+					messageIndex,
+					local: messages.local,
+				});
 			} else {
 				ordinary.push(message);
 			}
@@ -240,7 +232,7 @@ class KernelMessageRouter<TConfig extends ChannelConfiguration> implements IDelt
 
 	public readonly rollback = (content: unknown, localOpMetadata: unknown): void => {
 		if (hasChannelConfigurationMarker(content)) {
-			this.configuration.rollback(content, localOpMetadata);
+			this.configuration.rollback(content);
 		} else {
 			this.wrappedDeltaHandler.rollback(content, localOpMetadata);
 		}
@@ -323,14 +315,22 @@ class SharedObjectFromKernel<
 					enumerable: true,
 					get: () => ({ version: 1, ...installedConfiguration.configuration.current }),
 				});
-				installedConfiguration.configuration.off("changed", persistConfiguration);
 			};
 			if (installedConfiguration.initialConfigurationSource === "explicit") {
 				persistConfiguration();
 			} else {
 				// Defaults do not opt the instance into persisted configuration. Register before
 				// constructing the DDS so its first changed callback sees persisted attributes.
-				installedConfiguration.configuration.on("changed", persistConfiguration);
+				const events = installedConfiguration.configuration.events;
+				const cleanup = (): void => {
+					offChanged();
+					offDisposed();
+				};
+				const offChanged = events.on("changed", () => {
+					persistConfiguration();
+					cleanup();
+				});
+				const offDisposed = events.on("disposed", cleanup);
 			}
 			this.#configuration = installedConfiguration;
 		}
@@ -352,8 +352,8 @@ class SharedObjectFromKernel<
 			submitLocalMessage: (op, localOpMetadata) => {
 				const configuration = this.#configuration;
 				if (configuration !== undefined) {
-					configuration.verifyCanSubmit();
-					verifyOrdinaryChannelMessage(op);
+					configuration.assertCanSubmit();
+					assertOrdinaryChannelMessage(op);
 				}
 				this.submitLocalMessage(op, localOpMetadata);
 			},
@@ -489,7 +489,7 @@ export interface KernelArgs<TConfig extends ChannelConfiguration = ChannelConfig
 	/**
 	 * Per-instance configuration, available before the kernel is constructed or loaded when
 	 * persisted-configuration support is injected.
-	 * Read its current snapshot to initialize configuration-dependent state, then subscribe to changes.
+	 * Read its current state to initialize configuration-dependent state, then subscribe to changes.
 	 * Unmarked instances use the factory's default configuration at revision zero.
 	 * Undefined when configuration support is not injected.
 	 */

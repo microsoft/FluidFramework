@@ -43,13 +43,14 @@ export {
 export { makeSharedKernelConfiguration } from "./channelConfigurationDeltaHandler.js";
 export type {
 	ChannelConfiguration,
-	ChannelConfigurationSnapshot,
+	ChannelConfigurationState,
 	ChannelConfigurationDefinition,
 	ChannelConfigurationFacet,
 	ChannelConfigurationChange,
 	ChannelConfigurationChangeContext,
 	ChannelConfigurationDetachedContext,
 	ChannelConfigurationAttachedContext,
+	ChannelConfigurationEvents,
 	ConfigurationChangeResult,
 } from "./channelConfiguration.js";
 export {

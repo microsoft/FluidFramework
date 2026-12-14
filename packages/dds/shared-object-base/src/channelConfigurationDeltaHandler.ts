@@ -71,12 +71,11 @@ function makeConfiguredKernelSupport<TConfig extends ChannelConfiguration>(
 	return {
 		configuration: handler.controller,
 		initialConfigurationSource: handler.initialConfigurationSource,
-		verifyCanSubmit: () => handler.verifyCanSubmit(),
-		processMessage: (content, context, localOpMetadata) =>
-			handler.processMessage(content, context, localOpMetadata),
+		assertCanSubmit: () => handler.assertCanSubmit(),
+		processMessage: (content, context) => handler.processMessage(content, context),
 		applyStashedOp: (content) => handler.applyStashedOp(content),
 		reSubmit: (content, localOpMetadata) => handler.reSubmit(content, localOpMetadata),
-		rollback: (content, localOpMetadata) => handler.rollback(content, localOpMetadata),
+		rollback: (content) => handler.rollback(content),
 		completeInitialization: () => handler.completeInitialization(),
 		close: (error) => handler.close(error),
 	};
@@ -107,7 +106,7 @@ class ChannelConfigurationHandler<TConfig extends ChannelConfiguration> {
 					: "explicit";
 		const controller = new ChannelConfigurationController({
 			definition,
-			snapshot:
+			state:
 				initialization.kind === "load" && "configuration" in host.attributes
 					? host.attributes.configuration
 					: {
@@ -119,8 +118,8 @@ class ChannelConfigurationHandler<TConfig extends ChannelConfiguration> {
 									: definition.defaultConfiguration,
 						},
 			isAttached: () => transport.isAttached(),
-			verifyCanChange: () => {
-				this.verifyCanSubmit();
+			assertCanChange: () => {
+				this.assertCanSubmit();
 				assert(
 					this.#initialized,
 					"Cannot change configuration during shared object initialization",
@@ -130,9 +129,28 @@ class ChannelConfigurationHandler<TConfig extends ChannelConfiguration> {
 			submit: (message, metadata) => this.#submitControlMessage(message, metadata),
 		});
 		this.controller = controller;
-		host.onDispose(() =>
-			this.close(new Error("Runtime disposed with pending configuration changes")),
-		);
+		const offProcessed = controller.events.on("processed", (result) => {
+			host.logger.sendTelemetryEvent({
+				eventName: "ChannelConfiguration",
+				status: result.status,
+				source: result.source,
+				protocolVersion: 1,
+				configurationRevision: result.current.revision,
+				...(result.source === "sequenced"
+					? {
+							sequenceNumber: result.sequenceNumber,
+							clientSequenceNumber: result.clientSequenceNumber,
+							messageIndex: result.messageIndex,
+							local: result.local,
+						}
+					: {}),
+			});
+		});
+		const offDisposed = controller.events.on("disposed", () => {
+			offProcessed();
+			offDisposed();
+		});
+		host.onDispose(() => this.close(new Error("Runtime disposed")));
 	}
 
 	public beginInitialization(kind: "create" | "load"): void {
@@ -146,46 +164,27 @@ class ChannelConfigurationHandler<TConfig extends ChannelConfiguration> {
 		this.#initialized = true;
 	}
 
-	public verifyCanSubmit(): void {
+	public assertCanSubmit(): void {
 		this.transport.verifyNotClosed();
 		assert(!this.host.isDisposed(), "Cannot submit to a disposed configured channel");
 		assert(
 			this.#initializationKind !== "load" || this.#initialized,
 			"Cannot submit while loading configured shared object state",
 		);
-		this.controller.verifyCanSubmit();
+		this.controller.assertCanSubmit();
 	}
 
 	#submitControlMessage(content: unknown, metadata: unknown): void {
-		this.verifyCanSubmit();
+		this.assertCanSubmit();
 		if (this.transport.isAttached()) {
 			this.transport.submitMessage(this.transport.prepareMessage(content), metadata);
 		}
 	}
 
-	public processMessage(
-		content: unknown,
-		context: ChannelConfigurationAttachedContext,
-		localOpMetadata: unknown,
-	): void {
+	public processMessage(content: unknown, context: ChannelConfigurationAttachedContext): void {
 		this.transport.verifyNotClosed();
-		this.controller.verifyCanSubmit();
-		const result = this.controller.process(content, context, localOpMetadata);
-		this.host.logger.sendTelemetryEvent({
-			eventName: "ChannelConfiguration",
-			status: result.status,
-			source: result.source,
-			protocolVersion: 1,
-			configurationRevision: result.current.revision,
-			...(result.source === "sequenced"
-				? {
-						sequenceNumber: result.sequenceNumber,
-						clientSequenceNumber: result.clientSequenceNumber,
-						messageIndex: result.messageIndex,
-						local: result.local,
-					}
-				: {}),
-		});
+		this.controller.assertCanSubmit();
+		this.controller.process(content, context);
 	}
 
 	public applyStashedOp(content: unknown): void {
@@ -196,8 +195,8 @@ class ChannelConfigurationHandler<TConfig extends ChannelConfiguration> {
 		this.controller.reSubmit(content, localOpMetadata);
 	}
 
-	public rollback(content: unknown, localOpMetadata: unknown): void {
-		this.controller.rollback(content, localOpMetadata);
+	public rollback(content: unknown): void {
+		this.controller.rollback(content);
 	}
 
 	public close(error: unknown): void {

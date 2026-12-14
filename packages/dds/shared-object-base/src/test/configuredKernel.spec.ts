@@ -6,8 +6,11 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter } from "node:events";
 
+import { spy, stub, type SinonSpy } from "sinon";
+
 import { stringToBuffer } from "@fluid-internal/client-utils";
 import { AttachState } from "@fluidframework/container-definitions";
+import type { ITelemetryBaseLogger } from "@fluidframework/core-interfaces";
 import { FluidDataStoreRuntime } from "@fluidframework/datastore/internal";
 import type {
 	IChannel,
@@ -22,7 +25,7 @@ import type {
 } from "@fluidframework/runtime-definitions/internal";
 import { SummaryType } from "@fluidframework/driver-definitions";
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
-import { DataProcessingError } from "@fluidframework/telemetry-utils/internal";
+import { DataProcessingError, MockLogger } from "@fluidframework/telemetry-utils/internal";
 import {
 	MockDeltaConnection,
 	MockFluidDataStoreRuntime,
@@ -46,6 +49,7 @@ import {
 	type KernelArgs,
 	type SharedKernel,
 	type SharedKernelMessageCollection,
+	type SharedKernelConfiguration,
 } from "../sharedObjectKernel.js";
 import type { ISharedObject } from "../types.js";
 import { createSingleBlobSummary } from "../utils.js";
@@ -54,14 +58,14 @@ type Config = Readonly<{ retain?: boolean }>;
 
 const definition: ChannelConfigurationDefinition<Config> = {
 	defaultConfiguration: {},
-	validateConfiguration: (next): asserts next is Config => {
+	assertValidConfiguration: (next): asserts next is Config => {
 		assert(
 			Object.keys(next).every((key) => key === "retain") &&
 				(next.retain === undefined || typeof next.retain === "boolean"),
 			"Unsupported channel configuration values",
 		);
 	},
-	validateTransition: () => {},
+	assertValidTransition: () => {},
 };
 
 interface View {
@@ -78,14 +82,22 @@ function makeKind(
 		processMessages?: () => void;
 		configurationDefinition?: ChannelConfigurationDefinition<Config>;
 		initialize?: (args: KernelArgs<Config>) => void;
+		inspectConfiguration?: (support: SharedKernelConfiguration<Config>) => void;
 	} = {},
 ): ISharedObjectKind<View> & SharedObjectKindAlpha<View> {
 	function create(args: KernelArgs<Config>): FactoryOut<View> {
 		options.initialize?.(args);
 		const observed: unknown[] = [["initial", args.configuration?.current]];
-		args.configuration?.on("changed", (change) => {
-			observed.push(["configuration", change]);
-		});
+		const configuration = args.configuration;
+		if (configuration !== undefined) {
+			const offChanged = configuration.events.on("changed", (change) => {
+				observed.push(["configuration", change]);
+			});
+			const offDisposed = configuration.events.on("disposed", () => {
+				offChanged();
+				offDisposed();
+			});
+		}
 		const edit = (contents: unknown, metadata?: unknown): void => {
 			observed.push(["optimistic", contents]);
 			args.submitLocalMessage(contents, metadata);
@@ -127,10 +139,16 @@ function makeKind(
 		},
 		...(injectConfiguration
 			? {
-					configuration: makeSharedKernelConfiguration(
-						options.configurationDefinition ?? definition,
-						initialConfiguration,
-					),
+					configuration: {
+						create: (args) => {
+							const support = makeSharedKernelConfiguration(
+								options.configurationDefinition ?? definition,
+								initialConfiguration,
+							).create(args);
+							options.inspectConfiguration?.(support);
+							return support;
+						},
+					},
 				}
 			: {}),
 	});
@@ -147,8 +165,9 @@ interface Harness {
 function harness(
 	attachState: AttachState = AttachState.Attached,
 	onSubmit?: () => void,
+	logger?: ITelemetryBaseLogger,
 ): Harness {
-	const runtime = new MockFluidDataStoreRuntime({ attachState });
+	const runtime = new MockFluidDataStoreRuntime({ attachState, logger });
 	const submitted: { contents: unknown; metadata: unknown }[] = [];
 	let dirty = 0;
 	const delta = new MockDeltaConnection(
@@ -291,7 +310,6 @@ describe("configured kernel composition", () => {
 		it(`validates support before ${initialization} without transitions or configuration submission`, async () => {
 			const { runtime, services, submitted } = harness(AttachState.Detached);
 			const calls: unknown[] = [];
-			const initializationRequests: Promise<unknown>[] = [];
 			const expected =
 				initialization === "configured load"
 					? { revision: 7, values: { retain: true } }
@@ -302,11 +320,11 @@ describe("configured kernel composition", () => {
 			const factory = makeKind({ retain: false }, true, "configured-test", {
 				configurationDefinition: {
 					...definition,
-					validateConfiguration: (values): asserts values is Config => {
-						definition.validateConfiguration(values);
+					assertValidConfiguration: (values): asserts values is Config => {
+						definition.assertValidConfiguration(values);
 						calls.push(["support", values]);
 					},
-					validateTransition: (previous, next) => {
+					assertValidTransition: (previous, next) => {
 						calls.push(["transition", previous, next]);
 					},
 				},
@@ -314,8 +332,9 @@ describe("configured kernel composition", () => {
 					assert.deepEqual(calls, [["support", expected.values]]);
 					assert.deepEqual(args.configuration?.current, expected);
 					assert(args.configuration !== undefined);
-					initializationRequests.push(
-						assert.rejects(args.configuration.set({ retain: true }), /initialization|loading/),
+					assert.throws(
+						() => args.configuration?.set({ retain: true }),
+						/initialization|loading/,
 					);
 				},
 			}).getFactory();
@@ -329,7 +348,6 @@ describe("configured kernel composition", () => {
 				initialization === "create"
 					? factory.create(runtime, "created")
 					: await factory.load(runtime, "loaded", services, attributes);
-			await Promise.all(initializationRequests);
 			assert.deepEqual(calls, [["support", expected.values]]);
 			assert.deepEqual(requireConfig(shared).current, expected);
 			assert.deepEqual(shared.observed, [["initial", expected]]);
@@ -345,11 +363,11 @@ describe("configured kernel composition", () => {
 		const shared = makeKind(undefined, true, "configured-test", {
 			configurationDefinition: {
 				...definition,
-				validateConfiguration: (values): asserts values is Config => {
-					definition.validateConfiguration(values);
+				assertValidConfiguration: (values): asserts values is Config => {
+					definition.assertValidConfiguration(values);
 					calls.push(["support", values]);
 				},
-				validateTransition: (previous, next) => {
+				assertValidTransition: (previous, next) => {
 					calls.push(["transition", previous, next]);
 				},
 			},
@@ -358,7 +376,7 @@ describe("configured kernel composition", () => {
 			.create(runtime, "configured");
 		shared.connect(services);
 		calls.length = 0;
-		const request = requireConfig(shared).set({ retain: true });
+		requireConfig(shared).set({ retain: true });
 		const expectedCalls = [
 			["support", { retain: true }],
 			["transition", {}, { retain: true }],
@@ -369,8 +387,6 @@ describe("configured kernel composition", () => {
 		assert(proposal !== undefined);
 		assert.deepEqual(proposal.contents, barrier(0, true));
 		delta.processMessages(collection([proposal.contents], true, [proposal.metadata]));
-		const result = await request;
-		assert.equal(result.status, "applied");
 		assert.deepEqual(calls, [...expectedCalls, ...expectedCalls]);
 		assert.deepEqual(requireConfig(shared).current, {
 			revision: 1,
@@ -538,20 +554,23 @@ describe("configured kernel composition", () => {
 		});
 	}
 
-	it("rejects all pending requests with the original configuration callback error", async () => {
+	it("closes configuration with the original callback error", async () => {
 		const failure = new Error("configuration failed");
 		const test = datastoreHarness(makeKind({}).getFactory());
 		await test.runtime.getChannel("dds");
 		const config = requireConfig(test.shared);
-		const pending = [config.set({ retain: true }), config.set({ retain: false })].map(
-			async (request) => assert.rejects(request, (error: unknown) => error === failure),
-		);
-		config.on("changed", () => {
+		const disposals: unknown[] = [];
+		const offChanged = config.events.on("changed", () => {
 			throw failure;
+		});
+		const offDisposed = config.events.on("disposed", (error) => {
+			disposals.push(error);
+			offChanged();
+			offDisposed();
 		});
 		assert.throws(() => test.process(barrier(0, true)), DataProcessingError);
 		assert.equal(test.errors[0], failure);
-		await Promise.all(pending);
+		assert.deepEqual(disposals, [failure]);
 		assert.throws(
 			() => test.shared.edit("disposed configuration"),
 			(error: unknown) => error === failure,
@@ -567,8 +586,8 @@ describe("configured kernel composition", () => {
 		delta.submit = () => {
 			throw failure;
 		};
-		await assert.rejects(
-			requireConfig(shared).set({ retain: true }),
+		assert.throws(
+			() => requireConfig(shared).set({ retain: true }),
 			(error: unknown) => error === failure,
 		);
 		assert.throws(
@@ -583,10 +602,12 @@ describe("configured kernel composition", () => {
 		await test.runtime.getChannel("dds");
 		const config = requireConfig(test.shared);
 		let closedError: unknown;
-		const pending = assert.rejects(
-			config.set({ retain: true }),
-			(error: unknown) => error === closedError,
-		);
+		const disposals: unknown[] = [];
+		const offDisposed = config.events.on("disposed", (error) => {
+			disposals.push(error);
+			offDisposed();
+		});
+		config.set({ retain: true });
 		const listenerError = new Error("op listener failed");
 		(test.shared as View & ISharedObject).on("op", () => {
 			throw listenerError;
@@ -606,7 +627,7 @@ describe("configured kernel composition", () => {
 				return true;
 			},
 		);
-		await pending;
+		assert.deepEqual(disposals, [closedError]);
 		assert.throws(
 			() => test.shared.edit("closed"),
 			(error: unknown) => error === closedError,
@@ -619,14 +640,12 @@ describe("configured kernel composition", () => {
 		const shared = makeKind({ retain: false }).getFactory().create(runtime, "local");
 		const config = requireConfig(shared);
 		assert.deepEqual(shared.observed, [["initial", config.current]]);
-		const change = config.set({ retain: true });
+		config.set({ retain: true });
 		assert.equal(config.current.values.retain, true);
 		assert.equal(config.current.revision, 1);
 		assert.equal(shared.observed.length, 2);
-		const result = await change;
-		assert.equal(result.source, "local");
-		await config.set({});
-		await config.set({});
+		config.set({});
+		config.set({});
 		assert.deepEqual(config.current.values, {});
 		assert.equal(config.current.revision, 3);
 		assert.deepEqual(submitted, []);
@@ -637,18 +656,17 @@ describe("configured kernel composition", () => {
 		const shared = makeKind({}).getFactory().create(runtime, "unbound");
 		const config = requireConfig(shared);
 		assert.equal(shared.isAttached(), false);
-		const result = await config.set({ retain: true });
-		assert.equal(result.source, "local");
+		config.set({ retain: true });
+		assert.equal(config.current.revision, 1);
 		assert.equal(submitted.length, 0);
 		shared.connect(services);
 		assert.equal(shared.isAttached(), true);
-		const request = config.set({ retain: false });
+		config.set({ retain: false });
 		assert.equal(config.current.values.retain, true);
 		const proposal = submitted[0];
 		assert(proposal !== undefined);
 		delta.processMessages(collection([proposal.contents], true, [proposal.metadata]));
-		const sequenced = await request;
-		assert.equal(sequenced.source, "sequenced");
+		assert.deepEqual(config.current, { revision: 2, values: { retain: false } });
 	});
 
 	it("allows ordinary use and activation without a document capability", async () => {
@@ -662,13 +680,11 @@ describe("configured kernel composition", () => {
 		assert(!("configuration" in shared.attributes));
 		assert.equal(submitted.length, 1);
 
-		const request = config.set({ retain: true });
+		config.set({ retain: true });
 		assert(!("configuration" in shared.attributes));
 		const proposal = submitted[1];
 		assert(proposal !== undefined);
 		delta.processMessages(collection([proposal.contents], true, [proposal.metadata]));
-		const result = await request;
-		assert.equal(result.status, "applied");
 		assert("configuration" in shared.attributes);
 		assert.equal(config.current.values.retain, true);
 	});
@@ -677,21 +693,19 @@ describe("configured kernel composition", () => {
 		const { runtime, services, submitted, delta } = harness(AttachState.Detached);
 		const shared = makeKind({}).getFactory().create(runtime, "attaching");
 		const config = requireConfig(shared);
-		await config.set({ retain: true });
+		config.set({ retain: true });
 		shared.getAttachSummary();
 		const baseline = JSON.stringify(shared.attributes);
 		shared.connect(services);
 		assert.equal(shared.isAttached(), false);
-		const local = config.set({ retain: false });
+		config.set({ retain: false });
 		shared.edit("detached after serialization");
 		assert.equal(config.current.values.retain, false);
 		assert.notEqual(JSON.stringify(shared.attributes), baseline);
 		assert.equal(submitted.length, 0);
-		const localResult = await local;
-		assert.equal(localResult.source, "local");
 		runtime.setAttachState(AttachState.Attaching);
 		assert.equal(shared.isAttached(), true);
-		const change = config.set({ retain: true });
+		config.set({ retain: true });
 		shared.edit("attaching");
 		assert.equal(config.current.values.retain, false);
 		assert.equal(submitted.length, 2);
@@ -700,56 +714,72 @@ describe("configured kernel composition", () => {
 		assert.deepEqual(proposal.contents, barrier(2, true));
 		assert.equal(submitted[1]?.contents, "attaching");
 		delta.processMessages(collection([proposal.contents], true, [proposal.metadata]));
-		const result = await change;
-		assert.equal(result.source, "sequenced");
 		assert.equal(config.current.values.retain, true);
 		runtime.setAttachState(AttachState.Attached);
-		const attached = config.set({});
+		config.set({});
 		assert.equal(config.current.revision, 3);
 		const attachedProposal = submitted[2];
 		assert(attachedProposal !== undefined);
 		delta.processMessages(
 			collection([attachedProposal.contents], true, [attachedProposal.metadata]),
 		);
-		const attachedResult = await attached;
-		assert.equal(attachedResult.source, "sequenced");
 		assert.equal(config.current.revision, 4);
 	});
 
-	it("keeps disconnected attached requests pending and preserves CAS completion through replay", async () => {
-		const { runtime, delta, services, submitted } = harness();
-		const factory = makeKind({}).getFactory();
-		const shared = await factory.load(
-			runtime,
-			"loaded",
-			services,
-			factory.create(runtime, "base").attributes,
-		);
-		const config = requireConfig(shared);
-		delta.setConnectionState(false);
-		const first = config.set({ retain: true });
-		const second = config.set({ retain: false });
-		assert.equal(config.current.revision, 0);
-		const proposals = [...submitted];
-		assert.equal(proposals.length, 2);
-		submitted.length = 0;
-		for (const proposal of proposals) {
-			delta.reSubmit(proposal.contents, proposal.metadata, true);
-		}
-		assert.deepEqual(submitted, proposals);
-		delta.processMessages(
-			collection(
-				submitted.map((item) => item.contents),
-				true,
-				submitted.map((item) => item.metadata),
-			),
-		);
-		const firstResult = await first;
-		const secondResult = await second;
-		assert.equal(firstResult.status, "applied");
-		assert.equal(secondResult.status, "conflict");
-		assert.equal(config.current.values.retain, true);
-	});
+	for (const replay of ["reconnect", "stash"] as const) {
+		it(`preserves original proposal intent through ${replay} conflicts without retries`, async () => {
+			const { runtime, delta, services, submitted } = harness();
+			const factory = makeKind({}).getFactory();
+			const shared = await factory.load(
+				runtime,
+				"loaded",
+				services,
+				factory.create(runtime, "base").attributes,
+			);
+			const config = requireConfig(shared);
+			delta.setConnectionState(false);
+			const outcomes: string[] = [];
+			const offProcessed = config.events.on("processed", (result) =>
+				outcomes.push(result.status),
+			);
+			config.set({ retain: true });
+			config.set({ retain: false });
+			assert.equal(config.current.revision, 0);
+			const proposals = [...submitted];
+			assert.equal(proposals.length, 2);
+			delta.processMessages(collection([barrier(0, true)]));
+			assert.equal(config.current.revision, 1);
+			outcomes.length = 0;
+			submitted.length = 0;
+			const metadata = { resubmitted: true };
+			for (const proposal of proposals) {
+				if (replay === "reconnect") {
+					delta.reSubmit(proposal.contents, metadata, true);
+				} else {
+					delta.handler?.applyStashedOp(proposal.contents);
+				}
+			}
+			assert.deepEqual(
+				submitted,
+				proposals.map(({ contents }) => ({
+					contents,
+					metadata: replay === "reconnect" ? metadata : undefined,
+				})),
+			);
+			delta.processMessages(
+				collection(
+					submitted.map((item) => item.contents),
+					true,
+					submitted.map((item) => item.metadata),
+				),
+			);
+			assert.deepEqual(outcomes, ["conflict", "conflict"]);
+			assert.equal(config.current.revision, 1);
+			assert.equal(config.current.values.retain, true);
+			assert.equal(submitted.length, 2);
+			offProcessed();
+		});
+	}
 
 	it("leaves ordinary edits from synchronous dirty listeners unwrapped on an attached channel", async () => {
 		const events = new EventEmitter();
@@ -771,7 +801,7 @@ describe("configured kernel composition", () => {
 		const metadata = { origin: "dirty listener" };
 		events.once("dirty", () => shared.edit(contents, metadata));
 
-		const request = config.set({ retain: true });
+		config.set({ retain: true });
 		assert.equal(submitted.length, 2);
 		assert.deepEqual(submitted[0]?.contents, barrier(0, true));
 		assert.deepEqual(submitted[1]?.contents, contents);
@@ -786,8 +816,6 @@ describe("configured kernel composition", () => {
 				submitted.map((message) => message.metadata),
 			),
 		);
-		const result = await request;
-		assert.equal(result.status, "applied");
 		assert.deepEqual(shared.observed.at(-1), ["operation", contents, metadata, 1, true]);
 		remote.delta.processMessages(collection(submitted.map((message) => message.contents)));
 		assert.deepEqual(peer.observed.at(-1), ["operation", contents, undefined, 1, false]);
@@ -797,29 +825,25 @@ describe("configured kernel composition", () => {
 		const { runtime, services, delta, submitted } = harness(AttachState.Detached);
 		const factory = makeKind({}).getFactory();
 		const base = factory.create(runtime, "base");
-		await requireConfig(base).set({ retain: true });
+		requireConfig(base).set({ retain: true });
 		const attributes = JSON.parse(JSON.stringify(base.attributes)) as IChannelAttributes;
 		const shared = await makeKind().getFactory().load(runtime, "loaded", services, attributes);
 		const config = requireConfig(shared);
 		assert.equal(config.current.values.retain, true);
-		const local = config.set({ retain: false });
+		config.set({ retain: false });
 		assert.equal(shared.isAttached(), false);
 		assert.equal(config.current.revision, 2);
-		const localResult = await local;
-		assert.equal(localResult.source, "local");
 		assert.equal(submitted.length, 0);
 		runtime.setAttachState(AttachState.Attaching);
-		const request = config.set({});
+		config.set({});
 		assert.equal(config.current.revision, 2);
 		const proposal = submitted[0];
 		assert(proposal !== undefined);
 		delta.processMessages(collection([proposal.contents], true, [proposal.metadata]));
-		const result = await request;
-		assert.equal(result.source, "sequenced");
 		assert.equal(config.current.revision, 3);
 	});
 
-	it("restores configuration intent without activation and rejects rollback, read-only and disposal", async () => {
+	it("restores configuration intent without activation and checks rollback, read-only and disposal", async () => {
 		const { runtime, delta, services, submitted } = harness();
 		const factory = makeKind().getFactory();
 		const shared = await factory.load(runtime, "loaded", services, factory.attributes);
@@ -828,19 +852,19 @@ describe("configured kernel composition", () => {
 		assert.equal(config.current.revision, 0);
 		assert(!("configuration" in shared.attributes));
 		assert.deepEqual(submitted[0]?.contents, barrier(0, true));
-		const rollback = config.set({ retain: true });
+		assert.equal(submitted[0]?.metadata, undefined);
+		config.set({ retain: true });
 		const last = submitted.at(-1);
 		assert(last !== undefined);
 		delta.rollback?.(last.contents, last.metadata);
-		await assert.rejects(rollback, /rolled back/);
+		assert.equal(config.current.revision, 0);
 		assert(!("configuration" in shared.attributes));
 		runtime.notifyReadOnlyState(true);
-		await assert.rejects(config.set({}), /read-only/);
+		assert.throws(() => config.set({}), /read-only/);
 		runtime.notifyReadOnlyState(false);
-		const pending = config.set({});
+		config.set({});
 		runtime.dispose();
-		await assert.rejects(pending, /disposed/);
-		await assert.rejects(config.set({}), /disposed/);
+		assert.throws(() => config.set({}), /disposed/);
 	});
 
 	it("keeps DDSes without injected configuration support on ordinary dispatch", async () => {
@@ -877,10 +901,13 @@ describe("configured kernel composition", () => {
 		assert(!("configuration" in first.attributes));
 		first.getAttachSummary();
 		assert(!("configuration" in first.attributes));
-		config.on("changed", () => assert("configuration" in first.attributes));
-		await config.set({ retain: false });
+		const offChanged = config.events.on("changed", () =>
+			assert("configuration" in first.attributes),
+		);
+		config.set({ retain: false });
+		offChanged();
 		assert("configuration" in first.attributes);
-		await config.set({});
+		config.set({});
 		assert("configuration" in first.attributes);
 		assert(!("configuration" in second.attributes));
 		assert(!("configuration" in factory.attributes));
@@ -888,6 +915,138 @@ describe("configured kernel composition", () => {
 		assert.deepEqual(submitted, []);
 	});
 
+	for (const source of ["explicit", "activated", "disposed"] as const) {
+		it(`cleans up attribute persistence listeners for ${source} configuration`, () => {
+			const test = harness(AttachState.Detached);
+			const subscriptions: { event: string; off: SinonSpy<[], void> }[] = [];
+			const kind = makeKind(source === "explicit" ? {} : undefined, true, undefined, {
+				inspectConfiguration: ({ configuration }) => {
+					const on = configuration.events.on.bind(configuration.events);
+					stub(configuration.events, "on").callsFake((event, listener) => {
+						const off = spy(on(event, listener));
+						subscriptions.push({ event, off });
+						return off;
+					});
+				},
+				initialize: () => {
+					assert.deepEqual(
+						subscriptions.map(({ event }) => event),
+						source === "explicit" ? [] : ["changed", "disposed"],
+					);
+				},
+			});
+			const shared = kind.getFactory().create(test.runtime, "dds");
+			const persistence = source === "explicit" ? [] : subscriptions.slice(0, 2);
+			if (source === "activated") {
+				requireConfig(shared).set({ retain: true });
+				assert("configuration" in shared.attributes);
+				assert.deepEqual(shared.attributes.configuration, {
+					version: 1,
+					revision: 1,
+					values: { retain: true },
+				});
+				assert(persistence.every(({ off }) => off.calledOnce));
+			}
+			test.runtime.dispose();
+			assert(persistence.every(({ off }) => off.calledOnce));
+			if (source === "disposed") {
+				assert(!("configuration" in shared.attributes));
+			}
+		});
+	}
+
+	it("reports sequenced applied and conflict telemetry after updating persisted state", () => {
+		const logger = new MockLogger();
+		const test = harness(AttachState.Attached, undefined, logger);
+		const unsubscriptions: string[] = [];
+		const shared = makeKind({}, true, undefined, {
+			inspectConfiguration: ({ configuration }) => {
+				const off = configuration.events.off.bind(configuration.events);
+				stub(configuration.events, "off").callsFake((event, listener) => {
+					unsubscriptions.push(event);
+					off(event, listener);
+				});
+			},
+		})
+			.getFactory()
+			.create(test.runtime, "dds");
+		shared.connect(test.services);
+		const config = requireConfig(shared);
+		config.set({ retain: true });
+		config.set({});
+		assert(test.submitted.every(({ metadata }) => metadata === undefined));
+		test.delta.processMessages(
+			collection(
+				test.submitted.map(({ contents }) => contents),
+				true,
+			),
+		);
+		const sharedObjectId = logger.events[0]?.sharedObjectId;
+		assert.equal(typeof sharedObjectId, "string");
+		logger.assertMatch([
+			{
+				eventName: "fluid:MockFluidDataStoreRuntime:ChannelConfiguration",
+				sharedObjectId,
+				ddsType: { tag: "CodeArtifact", value: "configured-test" },
+				status: "applied",
+				source: "sequenced",
+				protocolVersion: 1,
+				configurationRevision: 1,
+				sequenceNumber: 10,
+				clientSequenceNumber: 1,
+				messageIndex: 0,
+				local: true,
+			},
+			{
+				eventName: "fluid:MockFluidDataStoreRuntime:ChannelConfiguration",
+				sharedObjectId,
+				ddsType: { tag: "CodeArtifact", value: "configured-test" },
+				status: "conflict",
+				source: "sequenced",
+				protocolVersion: 1,
+				configurationRevision: 1,
+				sequenceNumber: 10,
+				clientSequenceNumber: 2,
+				messageIndex: 1,
+				local: true,
+			},
+		]);
+		assert("configuration" in shared.attributes);
+		assert.deepEqual(shared.attributes.configuration, {
+			version: 1,
+			revision: 1,
+			values: { retain: true },
+		});
+		test.runtime.dispose();
+		assert.deepEqual(unsubscriptions, ["processed", "disposed", "changed", "disposed"]);
+	});
+
+	it("propagates telemetry observer errors without disposing configuration", () => {
+		const failure = new Error("Telemetry failed");
+		let fail = true;
+		const test = harness(AttachState.Attached, undefined, {
+			send: (event) => {
+				if (fail && event.eventName.endsWith(":ChannelConfiguration")) {
+					throw failure;
+				}
+			},
+		});
+		const shared = makeKind().getFactory().create(test.runtime, "dds");
+		shared.connect(test.services);
+		const disposals: unknown[] = [];
+		const config = requireConfig(shared);
+		const offDisposed = config.events.on("disposed", (error) => disposals.push(error));
+		assert.throws(
+			() => test.delta.processMessages(collection([barrier(0, true)])),
+			(error) => error === failure,
+		);
+		assert.deepEqual(disposals, []);
+		assert.equal(config.current.revision, 1);
+		fail = false;
+		test.delta.processMessages(collection([barrier(1, false)]));
+		assert.equal(config.current.revision, 2);
+		offDisposed();
+	});
 	it("preserves marker-shaped payloads for a nonparticipating DDS", () => {
 		const { runtime, services, delta, submitted } = harness();
 		const shared = makeKind(undefined, false).getFactory().create(runtime, "ordinary");
@@ -926,14 +1085,13 @@ describe("configured kernel composition", () => {
 		});
 		const shared = makeKind({}).getFactory().create(runtime, "configured");
 		shared.connect(services);
-		const request = requireConfig(shared).set({ retain: true });
+		requireConfig(shared).set({ retain: true });
 		assert.equal(submitted.length, 1);
 		const control = submitted[0];
 		assert(control !== undefined);
 		assert.deepEqual(control.contents, barrier(0, true));
 		delta.processMessages(collection([control.contents], true, [control.metadata]));
-		const result = await request;
-		assert.equal(result.status, "applied");
+		assert.deepEqual(requireConfig(shared).current, { revision: 1, values: { retain: true } });
 	});
 
 	it("preserves ordinary wire bytes and events for primitive, array and object payloads", () => {
@@ -961,19 +1119,17 @@ describe("configured kernel composition", () => {
 		assert.equal(requireConfig(shared).current.revision, 0);
 	});
 
-	it("rejects invalid marked configuration ops and disposes pending requests", async () => {
+	it("stops a mixed batch at invalid configuration and closes the channel", () => {
 		const { runtime, services, delta } = harness();
 		const shared = makeKind({}).getFactory().create(runtime, "configured");
 		shared.connect(services);
 		const config = requireConfig(shared);
-		const pending = assert.rejects(
-			config.set({ retain: true }),
-			/Invalid channel configuration message/,
-		);
+		config.set({ retain: true });
 		assert.throws(
 			() =>
 				delta.processMessages(
 					collection([
+						"before",
 						{
 							version: 1,
 							isChannelConfigurationOp: false,
@@ -981,29 +1137,32 @@ describe("configured kernel composition", () => {
 							expectedRevision: 0,
 							values: {},
 						},
+						"after",
 					]),
 				),
 			/Invalid channel configuration message/,
 		);
-		await pending;
-		await assert.rejects(
-			config.set({ retain: false }),
+		assert.throws(
+			() => config.set({ retain: false }),
 			/Invalid channel configuration message/,
 		);
-		assert.deepEqual(shared.observed, [["initial", { revision: 0, values: {} }]]);
+		assert.deepEqual(shared.observed, [
+			["initial", { revision: 0, values: {} }],
+			["operation", "before", undefined, 0, false],
+		]);
 	});
 
 	it("loads both protocols with one reader factory and ignores new-instance defaults", async () => {
 		const { runtime, services } = harness(AttachState.Detached);
 		const original = makeKind({ retain: false }).getFactory().create(runtime, "original");
-		await requireConfig(original).set({ retain: true });
+		requireConfig(original).set({ retain: true });
 		const persisted = JSON.parse(JSON.stringify(original.attributes)) as IChannelAttributes;
 		const reader = makeKind({ retain: false }).getFactory();
 		const loaded = await reader.load(runtime, "loaded", services, persisted);
 		assert.notEqual(loaded.attributes, persisted);
 		assert.equal(requireConfig(loaded).current.values.retain, true);
 		assert.equal(requireConfig(loaded).current.revision, 1);
-		await requireConfig(loaded).set({});
+		requireConfig(loaded).set({});
 		assert.equal(requireConfig(loaded).current.revision, 2);
 		assert.deepEqual(persisted, JSON.parse(JSON.stringify(original.attributes)));
 		const other = harness(AttachState.Detached);
@@ -1067,7 +1226,7 @@ describe("configured kernel composition", () => {
 		assert(!("configuration" in shared.attributes));
 		const events: unknown[] = [];
 		const changes: ChannelConfigurationChange<Config>[] = [];
-		requireConfig(shared).on("changed", (change) => changes.push(change));
+		requireConfig(shared).events.on("changed", (change) => changes.push(change));
 		(shared as View & ISharedObject).on("op", (message) => events.push(message.contents));
 		delta.processMessages(
 			collection(["before", barrier(0, true), "older", barrier(1, false), "after"]),
