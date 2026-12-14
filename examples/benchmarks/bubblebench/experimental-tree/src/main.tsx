@@ -4,7 +4,12 @@
  */
 
 import type { IClient } from "@fluid-example/bubblebench-common";
-import { SharedTree, WriteFormat } from "@fluid-experimental/tree";
+import {
+	type ISharedTree,
+	SharedTreeFactory,
+	WriteFormat,
+	createSharedTree,
+} from "@fluid-experimental/tree";
 import { DataObject, DataObjectFactory } from "@fluidframework/aqueduct/legacy";
 import type { IFluidHandle } from "@fluidframework/core-interfaces";
 
@@ -20,11 +25,11 @@ interface IApp {
  */
 export class Bubblebench extends DataObject {
 	public static readonly Name = "@fluid-example/bubblebench-sharedtree";
-	private maybeTree?: SharedTree = undefined;
+	private maybeTree?: ISharedTree = undefined;
 	private maybeAppState?: AppState = undefined;
 
 	protected async initializingFirstTime(): Promise<void> {
-		const tree = (this.maybeTree = SharedTree.create(this.runtime));
+		const tree = (this.maybeTree = createSharedTree(this.runtime));
 
 		const p = TreeObjectProxy<IApp>(tree, tree.currentView.root, tree.applyEdit.bind(tree));
 		p.clients = [];
@@ -34,7 +39,7 @@ export class Bubblebench extends DataObject {
 
 	protected async initializingFromExisting(): Promise<void> {
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-		this.maybeTree = await this.root.get<IFluidHandle<SharedTree>>("tree")!.get();
+		this.maybeTree = await this.root.get<IFluidHandle<ISharedTree>>("tree")!.get();
 	}
 
 	protected async hasInitialized(): Promise<void> {
@@ -64,7 +69,7 @@ export class Bubblebench extends DataObject {
 		}
 	}
 
-	private get tree(): SharedTree {
+	private get tree(): ISharedTree {
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
 		return this.maybeTree!;
 	}
@@ -83,5 +88,5 @@ export class Bubblebench extends DataObject {
 export const BubblebenchInstantiationFactory = new DataObjectFactory({
 	type: Bubblebench.Name,
 	ctor: Bubblebench,
-	sharedObjects: [SharedTree.getFactory(WriteFormat.v0_1_1)],
+	sharedObjects: [new SharedTreeFactory(WriteFormat.v0_1_1)],
 });
