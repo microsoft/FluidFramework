@@ -8,9 +8,9 @@ import { strict as assert } from "node:assert";
 import { ForestTypeOptimized, Tree, type TreeCheckout } from "../../../shared-tree/index.js";
 import {
 	TreeViewConfiguration,
-	SchemaFactory,
 	toInitialSchema,
 	type ValidateRecursiveSchema,
+	SchemaFactoryAlpha,
 } from "../../../simple-tree/index.js";
 import {
 	checkoutWithContent,
@@ -21,7 +21,7 @@ import {
 export type NodSequenceFieldKey = "l" | "r";
 export type NodFieldKey = NodSequenceFieldKey | "opt";
 
-const sf = new SchemaFactory("axioms");
+const sf = new SchemaFactoryAlpha("axioms");
 export class Nod extends sf.objectRecursive("Nod", {
 	/** Unique identifier for the node. Not intended to be edited. */
 	id: sf.required(sf.string),
@@ -35,7 +35,7 @@ export class Nod extends sf.objectRecursive("Nod", {
 	/**
 	 * This field is intended have its schema changed by generated edits.
 	 */
-	evolving: sf.optional(sf.string),
+	evolving: sf.optional(sf.types([sf.string, sf.staged(sf.number), sf.staged(sf.boolean)])),
 }) {}
 {
 	type _check = ValidateRecursiveSchema<typeof Nod>;

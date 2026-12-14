@@ -24,6 +24,24 @@ export type SharedTreeOperationGenerator<TConfig> = (
 ) => Iterable<SharedTreeTestOperation>;
 
 /**
+ * Combine operation generators by yielding their candidates in argument order.
+ * @param generators - Generators to invoke with the same checkout, depth, and configuration.
+ * @remarks
+ * Enumeration is lazy and preserves each generator's operation order without removing duplicates.
+ * Closing the combined iterator closes the active source iterator without invoking later generators.
+ * No generators produces an empty sequence.
+ */
+export function and<TConfig>(
+	...generators: SharedTreeOperationGenerator<TConfig>[]
+): SharedTreeOperationGenerator<TConfig> {
+	return function* (state, depth, config) {
+		for (const generator of generators) {
+			yield* generator(state, depth, config);
+		}
+	};
+}
+
+/**
  * Limit each invocation of an operation generator to its first `max` operations.
  * @param operations - The generator to limit. Its arguments and operation order are preserved.
  * @param max - Maximum number of operations to yield. Must be a positive integer.

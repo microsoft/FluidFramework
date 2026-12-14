@@ -8,7 +8,7 @@ import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils
 import { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 import { createNodCheckout } from "./nodTree.js";
 import { numberEditGenerator } from "./numberFieldWorkload.js";
-import { atMost } from "./historyGeneration.js";
+import { and, atMost } from "./historyGeneration.js";
 import { schemaEditGenerator } from "./schemaWorkload.js";
 import { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
 import { rebaseOperations } from "./rebaseGeneration.js";
@@ -45,13 +45,13 @@ describeStress("SharedTree axiom tests", ({ stressMode }) => {
 	});
 
 	testSharedTreeAxioms({
-		title: "edit Nod.evolving schema",
+		title: "schema and data edits",
 		createCheckout: createNodCheckout,
-		generateOperations: schemaEditGenerator,
+		generateOperations: and(atMost(1, schemaEditGenerator), atMost(1, numberEditGenerator)),
 		config: {},
 		knownFailures: {
 			"rebase over empty sandwich":
-				"Rebasing over a schema change drops the rebased change, so rebasing over its rollback and then the original cannot restore it.",
+				"Rebasing over a schema change or over a schema change drops the rebased change, so rebasing over its rollback and then the original cannot restore it.",
 		},
 	});
 });
