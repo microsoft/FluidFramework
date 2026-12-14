@@ -301,6 +301,32 @@ describe("generate:assertTags", () => {
 		});
 
 		describe("validation", () => {
+			it("discovers quoted compiler commands alongside concurrently script aliases", async () => {
+				const directory = await createProductionPackage("assert(true, 123);");
+				await writeFile(
+					path.join(directory, "package.json"),
+					JSON.stringify({
+						name: "production",
+						version: "1.0.0",
+						private: true,
+						scripts: {
+							"build:esm": `concurrently "tsc --project ./tsconfig.production.json" 'fluid-tsc module --project ./tsconfig.production.json' "echo done" "npm:compile:*"`,
+							"compile:other": "tsc --project ./tsconfig.overlap.json",
+						},
+					}),
+				);
+				await writeFile(
+					path.join(directory, "tsconfig.overlap.json"),
+					JSON.stringify({ files: ["other.ts"] }),
+				);
+				// Neither the root config nor script aliases should hide missed direct compiler commands.
+				await rm(path.join(directory, "tsconfig.json"));
+				const result = await validate([directory]);
+				assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+				assert(result.stdout.includes("index.ts:1"), result.stdout + result.stderr);
+				assert(result.stdout.includes("2 source files"), result.stdout);
+			});
+
 			it("filters package directories without requiring a root tsconfig path", async () => {
 				const directory = await createProductionPackage("assert(true, 0x005);");
 				await rm(path.join(directory, "tsconfig.json"));
