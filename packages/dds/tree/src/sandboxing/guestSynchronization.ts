@@ -33,7 +33,7 @@ import type { GuestBranchInitialization } from "./hostSynchronization.js";
  * A failure moves synchronization to `Stopped`, leaving both checkouts available until disposal.
  * Disposal also stops synchronization before releasing the checkouts and ID space shard.
  */
-enum GuestSynchronizationState {
+const enum GuestSynchronizationState {
 	/**
 	 * Accepts new Guest edits and processes synchronization messages.
 	 */
@@ -74,36 +74,36 @@ export class GuestSynchronization {
 	 */
 	public readonly checkout: CheckoutBase;
 	/** Guest changes sent to the Host that have not been acknowledged. */
-	private readonly pendingChanges = new Set<GuestChangeId>();
+	readonly #pendingChanges = new Set<GuestChangeId>();
 	/** The promise and resolver for acknowledgment of all pending Guest changes. */
-	private pushInProgress?: PromiseWithResolvers;
+	#pushInProgress?: PromiseWithResolvers;
 	/** The Host main revision on which the next Guest change will be based. */
-	private mainRevision: RevisionTag;
+	#mainRevision: RevisionTag;
 	/** The Host finalized-history boundary on which the next Guest change will be based. */
-	private trunkRevision: RevisionTag;
+	#trunkRevision: RevisionTag;
 	/** Host commits indexed by revision for validating and applying branch updates. */
-	private readonly hostCommits = new Map<RevisionTag, GraphCommit<SharedTreeChange>>();
+	readonly #hostCommits = new Map<RevisionTag, GraphCommit<SharedTreeChange>>();
 	/** The identifier to assign to the next Guest change. */
-	private nextChangeId = 0;
+	#nextChangeId = 0;
 	/** The identifier expected on the next Host update. */
-	private nextHostUpdateId = 0;
+	#nextHostUpdateId = 0;
 	/** The next finalized creation range expected from the Host. */
-	private nextHostIdRangeId = 0;
+	#nextHostIdRangeId = 0;
 	/**
 	 * Most recent parent generation count accepted on this ordered channel.
 	 * @remarks
 	 * Starts at `-1` to mean that no parent synchronization token has arrived.
 	 * Valid counts start at zero, so the first update can report zero.
 	 */
-	private lastParentGenerationCount = -1;
+	#lastParentGenerationCount = -1;
 	/** The callback that unsubscribes from authoring-tree changes. */
-	private readonly offCheckoutChanged: () => void;
+	readonly #offCheckoutChanged: () => void;
 
 	/**
 	 * The current synchronization state.
 	 * @remarks An idle session stays active until failure or disposal.
 	 */
-	private state = GuestSynchronizationState.Active;
+	#state = GuestSynchronizationState.Active;
 
 	public constructor(
 		/** The Guest's initial copy of the Host main branch. This class owns and disposes it. */
@@ -121,12 +121,12 @@ export class GuestSynchronization {
 		/** The scoped logger for synchronization diagnostics. */
 		private readonly logger: TelemetryLoggerExt,
 	) {
-		this.mainRevision = initialization.mainRevision;
-		this.trunkRevision = initialization.trunkRevision;
-		this.hostCommits.set(initialization.baseRevision, this.hostCheckout.mainBranch.getHead());
-		this.applyHostBranchUpdate(initialization);
+		this.#mainRevision = initialization.mainRevision;
+		this.#trunkRevision = initialization.trunkRevision;
+		this.#hostCommits.set(initialization.baseRevision, this.hostCheckout.mainBranch.getHead());
+		this.#applyHostBranchUpdate(initialization);
 		this.checkout = hostCheckout.fork();
-		this.offCheckoutChanged = this.checkout.events.on(
+		this.#offCheckoutChanged = this.checkout.events.on(
 			"changed",
 			(metadata: ChangeMetadata) => {
 				this.run(() => {
@@ -134,7 +134,7 @@ export class GuestSynchronization {
 					if (!metadata.isLocal) {
 						return;
 					}
-					if (this.nextChangeId > Number.MAX_SAFE_INTEGER) {
+					if (this.#nextChangeId > Number.MAX_SAFE_INTEGER) {
 						throw new SandboxProtocolError("Guest change identifiers are exhausted.");
 					}
 					const change = metadata.getChange();
@@ -148,20 +148,20 @@ export class GuestSynchronization {
 						!idSpaceShardToken.disposed,
 						0xd5c /* Guest change needs a live ID space shard */,
 					);
-					const changeId = brand<GuestChangeId>(this.nextChangeId++);
-					if (this.pushInProgress === undefined) {
-						this.pushInProgress = makePromiseWithResolvers();
-						this.pushInProgress.promise.catch((error: unknown) => this.fail(error));
+					const changeId = brand<GuestChangeId>(this.#nextChangeId++);
+					if (this.#pushInProgress === undefined) {
+						this.#pushInProgress = makePromiseWithResolvers();
+						this.#pushInProgress.promise.catch((error: unknown) => this.fail(error));
 					}
-					this.pendingChanges.add(changeId);
-					this.log(
-						`Sending change ${changeId} [${getRevision(change)}] based on main ${this.mainRevision}`,
+					this.#pendingChanges.add(changeId);
+					this.#log(
+						`Sending change ${changeId} [${getRevision(change)}] based on main ${this.#mainRevision}`,
 					);
 					this.send({
 						guestChange: {
 							changeId,
-							mainRevision: this.mainRevision,
-							trunkRevision: this.trunkRevision,
+							mainRevision: this.#mainRevision,
+							trunkRevision: this.#trunkRevision,
 							change,
 							idSpaceShardToken: { ...idSpaceShardToken, disposed: false },
 						},
@@ -181,22 +181,22 @@ export class GuestSynchronization {
 	 * @param message - The Host update and its parent synchronization token.
 	 */
 	public receiveHostUpdate(message: HostUpdateMessage): void {
-		if (message.updateId !== this.nextHostUpdateId) {
+		if (message.updateId !== this.#nextHostUpdateId) {
 			throw new SandboxProtocolError("Host update identifier order mismatch.", {
 				telemetryProperties: {
 					receivedUpdateId: message.updateId,
-					expectedUpdateId: this.nextHostUpdateId,
+					expectedUpdateId: this.#nextHostUpdateId,
 				},
 			});
 		}
-		this.nextHostUpdateId++;
-		this.applyParentIdSpaceShardSyncToken(message.parentIdSpaceShardSyncToken);
-		this.log(
+		this.#nextHostUpdateId++;
+		this.#applyParentIdSpaceShardSyncToken(message.parentIdSpaceShardSyncToken);
+		this.#log(
 			`Applying update ${message.updateId} from ${message.baseRevision} to ${message.mainRevision}`,
 		);
-		this.applyHostBranchUpdate(message);
-		this.mainRevision = message.mainRevision;
-		this.trunkRevision = message.trunkRevision;
+		this.#applyHostBranchUpdate(message);
+		this.#mainRevision = message.mainRevision;
+		this.#trunkRevision = message.trunkRevision;
 		this.checkout.rebaseOnto(this.hostCheckout);
 		this.send({ hostUpdateAck: { updateId: message.updateId } });
 	}
@@ -216,10 +216,10 @@ export class GuestSynchronization {
 	 * @throws {@link SandboxProtocolError} if the range is out of order or its progress or contents cannot be applied.
 	 */
 	public receiveHostIdRange(message: HostIdRangeMessage): void {
-		if (message.rangeId !== this.nextHostIdRangeId) {
+		if (message.rangeId !== this.#nextHostIdRangeId) {
 			throw new SandboxProtocolError("Host ID range identifier order mismatch.");
 		}
-		this.applyParentIdSpaceShardSyncToken(message.parentIdSpaceShardSyncToken);
+		this.#applyParentIdSpaceShardSyncToken(message.parentIdSpaceShardSyncToken);
 		try {
 			this.idCompressor.finalizeCreationRange(message.range);
 		} catch (error) {
@@ -227,7 +227,7 @@ export class GuestSynchronization {
 				cause: error,
 			});
 		}
-		this.nextHostIdRangeId++;
+		this.#nextHostIdRangeId++;
 	}
 
 	/**
@@ -242,7 +242,7 @@ export class GuestSynchronization {
 	 * @param parentToken - Parent synchronization token received from the Host.
 	 * @throws {@link SandboxProtocolError} if the token is for another ID space shard, moves backward, or otherwise cannot be applied.
 	 */
-	private applyParentIdSpaceShardSyncToken(
+	#applyParentIdSpaceShardSyncToken(
 		parentToken: HostUpdateMessage["parentIdSpaceShardSyncToken"],
 	): void {
 		const token = this.idCompressor.getShardSyncToken();
@@ -251,7 +251,7 @@ export class GuestSynchronization {
 				"Host synchronization token targets another ID space shard.",
 			);
 		}
-		if (parentToken.localGenCount < this.lastParentGenerationCount) {
+		if (parentToken.localGenCount < this.#lastParentGenerationCount) {
 			throw new SandboxProtocolError("Host synchronization token moved backward.");
 		}
 		try {
@@ -261,11 +261,11 @@ export class GuestSynchronization {
 				cause: error,
 			});
 		}
-		this.lastParentGenerationCount = parentToken.localGenCount;
+		this.#lastParentGenerationCount = parentToken.localGenCount;
 	}
 
-	private applyHostBranchUpdate(message: GuestBranchInitialization): void {
-		const base = this.hostCommits.get(message.baseRevision);
+	#applyHostBranchUpdate(message: GuestBranchInitialization): void {
+		const base = this.#hostCommits.get(message.baseRevision);
 		const currentHead = this.hostCheckout.mainBranch.getHead();
 		const removedCommits: GraphCommit<SharedTreeChange>[] = [];
 		if (
@@ -275,7 +275,7 @@ export class GuestSynchronization {
 			throw new SandboxProtocolError("Host update has an unknown base revision.");
 		}
 		for (const commit of removedCommits) {
-			this.hostCommits.delete(commit.revision);
+			this.#hostCommits.delete(commit.revision);
 		}
 		this.hostCheckout.mainBranch.removeAfter(base);
 		for (const commit of message.commits) {
@@ -288,17 +288,17 @@ export class GuestSynchronization {
 			commit = commit.parent
 		) {
 			assert(commit !== undefined, 0xd5d /* Updated Host branch must descend from its base */);
-			this.hostCommits.set(commit.revision, commit);
+			this.#hostCommits.set(commit.revision, commit);
 		}
 		// The snapshot's baseline revision aliases the independent checkout's initial head.
 		if (
-			this.hostCommits.get(message.mainRevision) !== this.hostCheckout.mainBranch.getHead()
+			this.#hostCommits.get(message.mainRevision) !== this.hostCheckout.mainBranch.getHead()
 		) {
 			throw new SandboxProtocolError(
 				"Host update did not produce its declared main revision.",
 			);
 		}
-		const trunk = this.hostCommits.get(message.trunkRevision);
+		const trunk = this.#hostCommits.get(message.trunkRevision);
 		if (
 			trunk === undefined ||
 			findAncestor(this.hostCheckout.mainBranch.getHead(), (commit) => commit === trunk) ===
@@ -312,17 +312,17 @@ export class GuestSynchronization {
 
 	/** Processes the Host's acknowledgment of a Guest change. */
 	public receiveChangeAck(message: GuestChangeAckMessage): void {
-		if (!this.pendingChanges.delete(message.changeId)) {
+		if (!this.#pendingChanges.delete(message.changeId)) {
 			throw new SandboxProtocolError("Unexpected Guest change acknowledgment.");
 		}
-		this.log(`Change ${message.changeId} acknowledged`);
-		if (this.pendingChanges.size === 0) {
+		this.#log(`Change ${message.changeId} acknowledged`);
+		if (this.#pendingChanges.size === 0) {
 			assert(
-				this.pushInProgress !== undefined,
+				this.#pushInProgress !== undefined,
 				0xd5e /* Missing push promise for Guest changes */,
 			);
-			const resolver = this.pushInProgress.resolver;
-			this.pushInProgress = undefined;
+			const resolver = this.#pushInProgress.resolver;
+			this.#pushInProgress = undefined;
 			resolver();
 		}
 	}
@@ -333,19 +333,19 @@ export class GuestSynchronization {
 	 * Pending promises reject if the session stops before acknowledgment.
 	 */
 	public get updateHostPromise(): Promise<void> | undefined {
-		return this.pushInProgress?.promise;
+		return this.#pushInProgress?.promise;
 	}
 
 	/** Stops synchronization and rejects pending work. */
 	public stop(error: Error): void {
-		if (this.state !== GuestSynchronizationState.Active) {
+		if (this.#state !== GuestSynchronizationState.Active) {
 			return;
 		}
-		this.offCheckoutChanged();
-		this.state = GuestSynchronizationState.Stopped;
-		this.pendingChanges.clear();
-		this.pushInProgress?.rejecter(error);
-		this.pushInProgress = undefined;
+		this.#offCheckoutChanged();
+		this.#state = GuestSynchronizationState.Stopped;
+		this.#pendingChanges.clear();
+		this.#pushInProgress?.rejecter(error);
+		this.#pushInProgress = undefined;
 	}
 
 	/**
@@ -355,11 +355,11 @@ export class GuestSynchronization {
 	 * Disposal is terminal and idempotent.
 	 */
 	public dispose(): void {
-		if (this.state === GuestSynchronizationState.Disposed) {
+		if (this.#state === GuestSynchronizationState.Disposed) {
 			return;
 		}
 		this.stop(new Error("Guest synchronization disposed before synchronization completed."));
-		this.state = GuestSynchronizationState.Disposed;
+		this.#state = GuestSynchronizationState.Disposed;
 
 		// TODO: Support cleanup of already-broken checkouts and invalidation of retained node references.
 
@@ -371,7 +371,7 @@ export class GuestSynchronization {
 		this.idCompressor.disposeShard();
 	}
 
-	private log(message: string): void {
+	#log(message: string): void {
 		this.logger.sendTelemetryEvent(
 			{ eventName: "Synchronization", message },
 			undefined,

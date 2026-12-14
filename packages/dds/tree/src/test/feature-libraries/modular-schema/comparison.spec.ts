@@ -407,6 +407,27 @@ describe("Schema Comparison", () => {
 		);
 	});
 
+	it("requires a version increase for field-kind changes that preserve multiplicity", () => {
+		const repo = new TreeStoredSchemaRepository();
+		updateTreeSchema(repo, emptyTree.name, emptyTree.schema);
+		const identifierField = fieldSchema(FieldKinds.identifier, [emptyTree.name]);
+		const compare = (a: TreeFieldStoredSchema, b: TreeFieldStoredSchema): boolean =>
+			allowsFieldSuperset(
+				defaultSchemaPolicy,
+				repo,
+				a,
+				b,
+				SchemaComparisonMode.MonotonicWithoutVersionIncrease,
+			);
+
+		assert.equal(compare(identifierField, fieldRequiredEmptyTree), false);
+		assert.equal(compare(fieldRequiredEmptyTree, identifierField), false);
+		assert.equal(compare(identifierField, identifierField), true);
+		assert.equal(compare(identifierField, fieldOptionalEmptyTree), true);
+		assert.equal(compare(fieldRequiredEmptyTree, fieldOptionalEmptyTree), true);
+		assert.equal(compare(fieldOptionalEmptyTree, fieldRequiredEmptyTree), false);
+	});
+
 	it("allowsFieldSuperset internals", () => {
 		const repo = new TreeStoredSchemaRepository();
 		updateTreeSchema(repo, emptyTree.name, emptyTree.schema);

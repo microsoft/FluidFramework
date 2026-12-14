@@ -8,15 +8,6 @@ const path = require("path");
 const { BundleComparisonPlugin } = require("@mixer/webpack-bundle-compare/dist/plugin");
 const { BundleAnalyzerPlugin } = require("webpack-bundle-analyzer");
 const DuplicatePackageCheckerPlugin = require("@cerner/duplicate-package-checker-webpack-plugin");
-const {
-	isInternalVersionScheme,
-	fromInternalScheme,
-	toInternalScheme,
-} = require("@fluid-tools/version-tools");
-
-// We need to replace the version string in the bundled code (in the packageVersion.ts files); otherwise the bundle we build in CI for PRs will have the
-// updated version string, which will not match the one in the main bundle. This will cause the bundle comparison to be
-// incorrect.
 const pkg = require("./package.json");
 
 class CompactStatsPlugin {
@@ -57,40 +48,23 @@ class CompactStatsPlugin {
 	}
 }
 
-// An array of webpack module rules. We build the list of rules dynamically depending on the version scheme used by the
-// package.
-const webpackModuleRules = [];
+// Azure stamps PR versions (e.g. 3.16.0-435650) but not the baseline (3.16.0).
+// Normalize the version in these tests by removing the build number, so it doesn't affect the size comparison.
+const versionToReplace = process.env.SETVERSION_VERSION ?? pkg.version;
+const newVersion = versionToReplace.replace(/-\d+$/, "");
 
-// Read the version from an environment variable, if set. The version in the package.json file will be used otherwise.
-const verString = process.env.SETVERSION_VERSION ?? pkg.version;
-
-// If the version is a Fluid internal version, then we want to replace the version string in the bundled code. Otherwise
-// we leave the versions as-is.
-if (isInternalVersionScheme(verString, true, true)) {
-	const [publicVer, { major, minor, patch }] = fromInternalScheme(verString, true, true);
-	const versionToReplace = new RegExp(verString, "g");
-	const internalVersionNoPrerelease = [major, minor, patch].join(".");
-	const newVersion = toInternalScheme(publicVer, internalVersionNoPrerelease).version;
-
-	// This rule replaces the version string in the bundled code.
-	webpackModuleRules.push({
+const webpackModuleRules = [
+	{
 		test: /packageVersion\.js$/,
+		exclude: /node_modules/,
 		loader: "string-replace-loader",
 		options: {
-			search: versionToReplace,
-			replace: newVersion,
-			// If true, webpack will fail if the search string is not found in the file. Since we have some files that
-			// don't have the version numbers, we need to set this to false.
+			search: JSON.stringify(versionToReplace),
+			replace: JSON.stringify(newVersion),
+			// Some packageVersion.js files do not contain the stamped version.
 			strict: false,
 		},
-	});
-	console.warn(
-		`The version string '${verString}' is a Fluid internal version string. The version string in the bundled code will be replaced with '${newVersion}'.`,
-	);
-}
-
-// Always use these module rules
-webpackModuleRules.push(
+	},
 	{
 		test: /\.tsx?$/,
 		use: "ts-loader",
@@ -101,7 +75,7 @@ webpackModuleRules.push(
 		use: [require.resolve("source-map-loader")],
 		enforce: "pre",
 	},
-);
+];
 
 const forestProviderModuleRules = webpackModuleRules.map((rule) =>
 	rule.use === "ts-loader"

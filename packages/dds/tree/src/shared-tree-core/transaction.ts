@@ -180,12 +180,12 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	}
 
 	public get size(): number {
-		this.ensureNotDisposed();
+		this.#ensureNotDisposed();
 		return this.#stack.length;
 	}
 
 	public start(options?: TOptions): void {
-		this.ensureNotDisposed();
+		this.#ensureNotDisposed();
 		const last = getLast(this.#stack);
 		const onPushCurrent = last === undefined ? this.#onPush : last.callbacks.onPush;
 		const { onPush, onPop } = onPushCurrent?.(options) ?? {};
@@ -196,7 +196,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	}
 
 	public commit(): void {
-		this.ensureNotDisposed();
+		this.#ensureNotDisposed();
 		if (this.size === 0) {
 			throw new UsageError("No transaction to commit");
 		}
@@ -205,7 +205,7 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	}
 
 	public abort(): void {
-		this.ensureNotDisposed();
+		this.#ensureNotDisposed();
 		if (this.size === 0) {
 			throw new UsageError("No transaction to abort");
 		}
@@ -215,14 +215,14 @@ export class TransactionStack<TOptions> implements Transactor<TOptions>, IDispos
 	}
 
 	public dispose(): void {
-		this.ensureNotDisposed();
+		this.#ensureNotDisposed();
 		while (this.size > 0) {
 			this.abort();
 		}
 		this.#disposed = true;
 	}
 
-	private ensureNotDisposed(): void {
+	#ensureNotDisposed(): void {
 		if (this.disposed) {
 			throw new UsageError("Transactor is disposed");
 		}
@@ -455,7 +455,7 @@ export class SquashingTransactionStack<
 					// Lazily mint the revision tag for the transaction when it is first needed
 					() => (transactionRevision ??= mintRevisionTag()),
 				);
-				this.setTransactionBranch(transactionBranch);
+				this.#setTransactionBranch(transactionBranch);
 				transactionBranch.editor.enterTransaction();
 
 				// Invoked when an outer transaction ends
@@ -591,7 +591,7 @@ export class SquashingTransactionStack<
 						}
 					}
 					transactionBranch.dispose();
-					this.setTransactionBranch(undefined);
+					this.#setTransactionBranch(undefined);
 					outerOnPop?.(result, viewUpdate);
 				};
 				// Invoked when a nested transaction begins
@@ -670,7 +670,7 @@ export class SquashingTransactionStack<
 	}
 
 	/** Updates the transaction branch (and therefore the active branch) and rebinds the branch events. */
-	private setTransactionBranch(
+	#setTransactionBranch(
 		transactionBranch:
 			| SharedTreeBranch<TEditor, TChange, TChangeProcessingContext>
 			| undefined,

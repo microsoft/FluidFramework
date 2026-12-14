@@ -14,19 +14,23 @@ import { isNoopMark, isTombstone, tryMergeMarks as tryMergeMarks } from "./utils
  * - Merges marks together
  */
 export class MarkListFactory {
-	private offset = 0;
+	#offset = 0;
 	public readonly list: MarkList = [];
 
 	public constructor() {}
 
 	public push(...marks: Mark[]): void {
-		for (const item of marks) {
+		this.appendSpan(marks);
+	}
+
+	public appendSpan(span: readonly Mark[]): void {
+		for (const item of span) {
 			this.pushContent(item);
 		}
 	}
 
 	public pushOffset(offset: number): void {
-		this.offset += offset;
+		this.#offset += offset;
 	}
 
 	public pushContent(mark: Mark): void {
@@ -34,9 +38,9 @@ export class MarkListFactory {
 			this.pushOffset(mark.count);
 			return;
 		}
-		if (this.offset > 0) {
-			this.list.push({ count: this.offset });
-			this.offset = 0;
+		if (this.#offset > 0) {
+			this.list.push({ count: this.#offset });
+			this.#offset = 0;
 		}
 		const prev = this.list[this.list.length - 1];
 		if (prev !== undefined && prev.type === mark.type) {

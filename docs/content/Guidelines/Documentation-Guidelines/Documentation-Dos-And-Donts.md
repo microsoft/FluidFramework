@@ -22,7 +22,7 @@ Note that it's okay to discuss _ideas_ for future features or changes, but it ne
 It is imperative that we keep the Fluid Framework's barrier to entry as low as possible to make adoption easier.
 Please avoid adding new terminology whenever possible.
 
-For a list of existing Fluid terminology, see the [Fluid glossary](https://fluidframework.com/docs/glossary/).
+For existing Fluid terms and their meanings in the code, see the [repository glossary](../../../../glossary.md).
 
 If you think you need to add something new to describe some new concept, it will need to be reviewed by the team.
 

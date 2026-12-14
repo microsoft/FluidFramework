@@ -42,10 +42,13 @@ export class PropertyDef {
 }
 
 class ExposedPropertiesI implements ExposedProperties {
-	private readonly properties: Record<string, PropertyDef> = {};
-	private readonly referencedTypes = new Set<TreeNodeSchema>();
+	readonly #properties: Record<string, PropertyDef> = {};
+	readonly #referencedTypes = new Set<TreeNodeSchema>();
+	readonly #schemaClass: BindableSchema;
 
-	public constructor(private readonly schemaClass: BindableSchema) {}
+	public constructor(schemaClass: BindableSchema) {
+		this.#schemaClass = schemaClass;
+	}
 
 	public exposeProperty<S extends Ctor, K extends string>(
 		schema: S,
@@ -54,13 +57,13 @@ class ExposedPropertiesI implements ExposedProperties {
 			| { schema: TypeFactoryType; description?: string; readOnly?: boolean }
 			| TypeFactoryType,
 	): void {
-		if ((schema as unknown) !== (this.schemaClass as unknown)) {
+		if ((schema as unknown) !== (this.#schemaClass as unknown)) {
 			throw new Error('Must expose properties on the "this" schema class');
 		}
 
 		// Handle TypeFactoryType (simple case - type passed directly)
 		if (isTypeFactoryType(defOrType)) {
-			this.properties[name] = new PropertyDef(name, undefined, defOrType, false);
+			this.#properties[name] = new PropertyDef(name, undefined, defOrType, false);
 		} else {
 			// Handle object with schema property
 			const def = defOrType as {
@@ -68,7 +71,7 @@ class ExposedPropertiesI implements ExposedProperties {
 				description?: string;
 				readOnly?: boolean;
 			};
-			this.properties[name] = new PropertyDef(
+			this.#properties[name] = new PropertyDef(
 				name,
 				def.description,
 				def.schema,
@@ -87,8 +90,8 @@ class ExposedPropertiesI implements ExposedProperties {
 			extractable[exposePropertiesSymbol](exposed);
 		}
 		return {
-			properties: exposed.properties,
-			referencedTypes: exposed.referencedTypes,
+			properties: exposed.#properties,
+			referencedTypes: exposed.#referencedTypes,
 		};
 	}
 }

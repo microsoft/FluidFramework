@@ -6,9 +6,12 @@
 import { assert, unreachableCase } from "@fluidframework/core-utils/internal";
 
 import {
+	EmptyKey,
+	LeafNodeStoredSchema,
 	MapNodeStoredSchema,
 	ObjectNodeStoredSchema,
 	type TreeStoredSchema,
+	type TreeNodeSchemaIdentifier,
 	type TreeNodeStoredSchema,
 	TreeStoredSchemaRepository,
 	ValueSchema,
@@ -27,7 +30,9 @@ import {
 import { resolveStoredSchemaGenerationOptions } from "../toStoredSchema.js";
 import { getSchemaUpgradeCandidate, toInitialSchema, type TreeSchema } from "../treeSchema.js";
 
+import { tryStoredSchemaAsArray } from "./customTree.js";
 import {
+	getDiscrepanciesInAllowedContent,
 	getIncompatibilitiesInAllowedContent,
 	type Incompatibility,
 	type UpgradeLocationCollector,
@@ -36,6 +41,7 @@ import type {
 	SchemaCompatibilityStatusBeta,
 	CompatibilityResult,
 	SchemaViewIncompatibility,
+	SchemaViewToleratedDiscrepancy,
 	SchemaUpgradeIncompatibility,
 	SchemaUpgradeVersionIncompatibility,
 	SchemaDiscrepancyFieldLocation,
@@ -54,7 +60,7 @@ export function isSchemaUpgradeAllowed(
 	storedSchema: TreeStoredSchema,
 	candidate: TreeStoredSchema,
 ): boolean {
-	const comparisonMode = getSchemaUpgradeComparisonMode(storedSchema, candidate);
+	const comparisonMode = getSchemaUpgradeComparisonMode(viewSchema, storedSchema, candidate);
 	return (
 		comparisonMode !== undefined &&
 		allowsRepoSuperset(defaultSchemaPolicy, storedSchema, candidate, comparisonMode) &&
@@ -64,6 +70,7 @@ export function isSchemaUpgradeAllowed(
 }
 
 function getSchemaUpgradeComparisonMode(
+	viewSchema: TreeSchema,
 	storedSchema: TreeStoredSchema,
 	candidate: TreeStoredSchema,
 ): SchemaComparisonMode | undefined {
@@ -78,11 +85,24 @@ function getSchemaUpgradeComparisonMode(
 		return undefined;
 	}
 
-	return comparison === SchemaVersionComparison.Increase &&
+	// Composed versions must not authorize field-kind changes without an original requested increase.
+	const requestedComparison = compareSchemaVersions(
+		storedSchema.schemaVersion,
+		viewSchema.schemaVersion,
+	);
+	let comparisonMode =
+		storedSchema.schemaVersion === undefined
+			? SchemaComparisonMode.Monotonic
+			: SchemaComparisonMode.MonotonicWithoutVersionIncrease;
+	if (
+		comparison === SchemaVersionComparison.Increase &&
+		requestedComparison === SchemaVersionComparison.Increase &&
 		storedSchema.schemaVersion !== undefined &&
-		candidate.schemaVersion !== undefined
-		? SchemaComparisonMode.ContentOnly
-		: SchemaComparisonMode.Monotonic;
+		viewSchema.schemaVersion !== undefined
+	) {
+		comparisonMode = SchemaComparisonMode.ContentOnly;
+	}
+	return comparisonMode;
 }
 
 function formatSchemaVersionIncompatibility(
@@ -105,27 +125,40 @@ function formatSchemaVersionIncompatibility(
 	};
 }
 
-function formatViewIncompatibility(value: Incompatibility): SchemaViewIncompatibility {
+/**
+ * Explains why the view cannot read or write content that the stored schema allows.
+ * If `value` has `tolerated`, this function describes a difference that does not prevent viewing or upgrading.
+ *
+ * @param value - The difference found when comparing the view with the stored schema.
+ * @param storedSchema - The schema used in that comparison: the current document schema
+ * when checking access now, or the proposed schema when checking access after an upgrade.
+ */
+function formatViewIncompatibility(
+	value: Incompatibility,
+	storedSchema: TreeStoredSchema,
+): SchemaViewIncompatibility | SchemaViewToleratedDiscrepancy {
 	switch (value.mismatch) {
 		case "allowedTypes": {
 			const view = value.view.map(({ type }) => type.identifier).sort();
+			const stagedView = value.stagedView?.map(({ type }) => type.identifier).sort();
 			const stored = [...value.stored].sort();
 			return {
 				mismatch: value.mismatch,
 				location: formatIncompatibilityLocation(value),
 				view,
-				...(value.stagedView === undefined
-					? {}
-					: {
-							stagedView: value.stagedView.map(({ type }) => type.identifier).sort(),
-						}),
+				...(stagedView === undefined ? {} : { stagedView }),
 				stored,
 				...(value.viewIsStagedOptional === true
 					? { viewIsStagedOptional: value.viewIsStagedOptional }
 					: {}),
-				reason: `Cannot view ${describeFieldLocation(value)}: ${[
+				reason: `${value.tolerated === true ? "Can" : "Cannot"} view ${describeFieldLocation(value, storedSchema)}: ${[
 					view.length > 0
 						? `the view allows node types ${JSON.stringify(view)} that the stored schema does not allow`
+						: undefined,
+					// An entry that prevents viewing shows staged types only as context.
+					// Only an entry with `tolerated` describes them.
+					value.tolerated === true && stagedView !== undefined
+						? `the view allows staged node types ${JSON.stringify(stagedView)} that the stored schema does not allow`
 						: undefined,
 					stored.length > 0
 						? `the stored schema allows node types ${JSON.stringify(stored)} that the view does not allow`
@@ -144,7 +177,7 @@ function formatViewIncompatibility(value: Incompatibility): SchemaViewIncompatib
 				...(value.viewIsStagedOptional === true
 					? { viewIsStagedOptional: value.viewIsStagedOptional }
 					: {}),
-				reason: `Cannot view ${describeFieldLocation(value)}: the view permits ${describeFieldKind(value.view)}, but the stored schema permits ${describeFieldKind(value.stored)}.`,
+				reason: `${value.tolerated === true ? "Can" : "Cannot"} view ${describeFieldLocation(value, storedSchema)}: the view permits ${describeFieldKind(value.view)}, but the stored schema permits ${describeFieldKind(value.stored)}.`,
 			};
 		}
 		case "valueSchema": {
@@ -157,12 +190,18 @@ function formatViewIncompatibility(value: Incompatibility): SchemaViewIncompatib
 			};
 		}
 		case "nodeKind": {
+			const view = NodeKind[value.view];
+			const stored = getStoredNodeKind(value.stored);
+			const representation = describeNodeRepresentation(
+				stored,
+				storedSchema.nodeSchema.get(value.identifier),
+			);
 			return {
 				mismatch: value.mismatch,
 				nodeType: value.identifier,
-				view: NodeKind[value.view],
-				stored: getStoredNodeKind(value.stored),
-				reason: `Cannot view node type ${JSON.stringify(value.identifier)}: the stored node structure does not match the view's ${NodeKind[value.view]} definition (stored representation: ${getStoredNodeKind(value.stored)}).`,
+				view,
+				stored,
+				reason: `Cannot view node type ${JSON.stringify(value.identifier)}: the stored node structure does not match the view's ${view} definition (stored representation: ${representation}).`,
 			};
 		}
 		default: {
@@ -175,9 +214,13 @@ function formatViewIncompatibility(value: Incompatibility): SchemaViewIncompatib
  * Converts an internal upgrade incompatibility into a public incompatibility with a human-readable reason.
  *
  * @param value - The failed stored-schema upgrade requirement to describe.
+ * @param storedSchema - The document's stored schema before the upgrade.
+ * @param proposedSchema - The candidate stored schema after the upgrade.
  */
 function formatUpgradeIncompatibility(
 	value: StoredSchemaUpgradeIncompatibility,
+	storedSchema: TreeStoredSchema,
+	proposedSchema: TreeStoredSchema,
 ): SchemaUpgradeIncompatibility {
 	switch (value.mismatch) {
 		case "allowedTypes": {
@@ -187,7 +230,9 @@ function formatUpgradeIncompatibility(
 				location: formatIncompatibilityLocation(value),
 				proposed: [...value.proposed].filter((type) => !value.stored.has(type)).sort(),
 				stored,
-				reason: `Cannot upgrade ${describeFieldLocation(value)}: the proposed schema removes allowed node types ${JSON.stringify(stored)}.`,
+				reason:
+					describeRemovedArrayOrObjectField(value, stored, storedSchema, proposedSchema) ??
+					`Cannot upgrade ${describeFieldLocation(value, storedSchema, proposedSchema)}: the proposed schema removes allowed node types ${JSON.stringify(stored)}.`,
 			};
 		}
 		case "fieldKind": {
@@ -196,7 +241,7 @@ function formatUpgradeIncompatibility(
 				location: formatIncompatibilityLocation(value),
 				proposed: value.proposed,
 				stored: value.stored,
-				reason: `Cannot upgrade ${describeFieldLocation(value)}: changing from ${describeFieldKind(value.stored)} to ${describeFieldKind(value.proposed)} is not permitted by the schema upgrade rules.`,
+				reason: `Cannot upgrade ${describeFieldLocation(value, storedSchema, proposedSchema)}: changing from ${describeFieldKind(value.stored)} to ${describeFieldKind(value.proposed)} is not permitted by the schema upgrade rules.`,
 			};
 		}
 		case "valueSchema": {
@@ -209,12 +254,16 @@ function formatUpgradeIncompatibility(
 			};
 		}
 		case "nodeKind": {
+			const stored = getStoredNodeKind(value.stored);
+			const proposed = getStoredNodeKind(value.proposed);
+			const from = describeNodeRepresentation(stored, value.stored);
+			const to = describeNodeRepresentation(proposed, value.proposed);
 			return {
 				mismatch: value.mismatch,
 				nodeType: value.identifier,
-				proposed: getStoredNodeKind(value.proposed),
-				stored: getStoredNodeKind(value.stored),
-				reason: `Cannot upgrade node type ${JSON.stringify(value.identifier)}: changing the stored node representation from ${getStoredNodeKind(value.stored)} to ${getStoredNodeKind(value.proposed)} is not permitted.`,
+				proposed,
+				stored,
+				reason: `Cannot upgrade node type ${JSON.stringify(value.identifier)}: changing the stored node representation from ${from} to ${to} is not permitted.`,
 			};
 		}
 		case "missingNodeSchema": {
@@ -246,13 +295,18 @@ function formatUpgradeIncompatibility(
 
 /**
  * Explains the schema requirements that prevent upgrading `stored` to `proposed`.
+ *
+ * @param viewSchema - The view that must be able to read and write the document after the upgrade.
+ * @param stored - The document schema before the upgrade.
+ * @param proposed - The candidate schema to check against the upgrade rules and the view.
+ * @returns The reasons the upgrade is blocked, or `undefined` if it is allowed.
  */
 function getSchemaUpgradeIncompatibilityDetails(
 	viewSchema: TreeSchema,
 	stored: TreeStoredSchema,
 	proposed: TreeStoredSchema,
 ): readonly SchemaUpgradeIncompatibility[] | undefined {
-	const comparisonMode = getSchemaUpgradeComparisonMode(stored, proposed);
+	const comparisonMode = getSchemaUpgradeComparisonMode(viewSchema, stored, proposed);
 	if (comparisonMode === undefined) {
 		return [formatSchemaVersionIncompatibility(stored, proposed)];
 	}
@@ -267,7 +321,7 @@ function getSchemaUpgradeIncompatibilityDetails(
 		)
 	) {
 		return incompatibilities.map((incompatibility) =>
-			formatUpgradeIncompatibility(incompatibility),
+			formatUpgradeIncompatibility(incompatibility, stored, proposed),
 		);
 	}
 	return getPostUpgradeViewIncompatibilities(viewSchema, proposed);
@@ -275,6 +329,10 @@ function getSchemaUpgradeIncompatibilityDetails(
 
 /**
  * Explains why an otherwise permitted stored-schema upgrade would still prevent viewing.
+ *
+ * @param viewSchema - The view that requested the upgrade.
+ * @param candidate - The stored schema the view would use after the upgrade.
+ * @returns An upgrade incompatibility that lists the viewing failures, or `undefined` if the view can use the candidate.
  */
 function getPostUpgradeViewIncompatibilities(
 	viewSchema: TreeSchema,
@@ -282,7 +340,7 @@ function getPostUpgradeViewIncompatibilities(
 ): readonly SchemaUpgradeIncompatibility[] | undefined {
 	const incompatibilities = [
 		...getIncompatibilitiesInAllowedContent(viewSchema, candidate),
-	].map((incompatibility) => formatViewIncompatibility(incompatibility));
+	].map((incompatibility) => formatViewIncompatibility(incompatibility, candidate));
 	return incompatibilities.length === 0
 		? undefined
 		: [
@@ -307,12 +365,144 @@ function formatValueSchema(value: ValueSchema | undefined): string | undefined {
 	return value === undefined ? undefined : ValueSchema[value];
 }
 
-function describeFieldLocation(value: SchemaIncompatibilityLocation): string {
-	return value.identifier === undefined
-		? "the root field"
-		: value.fieldKey === undefined
+/**
+ * Names the field in a viewing or upgrade reason.
+ * An object field can also have an empty key, so the key identifies array elements
+ * only if the stored or proposed node has array structure.
+ *
+ * @param value - The location of the field, including its containing node type if it is not the root.
+ * @param storedSchema - The schema checked for viewing, or the document schema before an upgrade.
+ * @param proposedSchema - The candidate schema for an upgrade. Omit it for a viewing reason.
+ */
+function describeFieldLocation(
+	value: SchemaIncompatibilityLocation,
+	storedSchema: TreeStoredSchema,
+	proposedSchema?: TreeStoredSchema,
+): string {
+	if (value.identifier === undefined) {
+		return "the root field";
+	}
+	const storedIsArray = hasArrayStructure(storedSchema.nodeSchema.get(value.identifier));
+	const proposedIsArray = hasArrayStructure(proposedSchema?.nodeSchema.get(value.identifier));
+	const location =
+		value.fieldKey === undefined
 			? `map entries of node type ${JSON.stringify(value.identifier)}`
-			: `field ${JSON.stringify(value.fieldKey)} of node type ${JSON.stringify(value.identifier)}`;
+			: value.fieldKey === EmptyKey && (storedIsArray || proposedIsArray)
+				? `array elements of node type ${JSON.stringify(value.identifier)} (stored key "")`
+				: `field ${JSON.stringify(value.fieldKey)} of node type ${JSON.stringify(value.identifier)}`;
+	return proposedSchema !== undefined && storedIsArray !== proposedIsArray
+		? `${location} (${storedIsArray ? "stored" : "proposed"} schema has array structure)`
+		: location;
+}
+
+/**
+ * Describes the content lost when a change between an array and an object removes a field.
+ *
+ * @param location - The node type and field key where the allowed types differ.
+ * @param removedTypes - The child types the stored field allows but the proposed schema no longer allows at that key.
+ * @param storedSchema - The document schema that defines the field and its allowed child types.
+ * @param proposedSchema - The candidate schema that may omit the field.
+ * @returns A reason that names the lost array elements or object field,
+ * or `undefined` for other changes so the caller can report the removed types directly.
+ */
+function describeRemovedArrayOrObjectField(
+	location: SchemaIncompatibilityLocation,
+	removedTypes: readonly TreeNodeSchemaIdentifier[],
+	storedSchema: TreeStoredSchema,
+	proposedSchema: TreeStoredSchema,
+): string | undefined {
+	const { identifier, fieldKey } = location;
+	if (identifier === undefined || fieldKey === undefined) {
+		return undefined;
+	}
+	const stored = storedSchema.nodeSchema.get(identifier);
+	const proposed = proposedSchema.nodeSchema.get(identifier);
+	if (
+		!(stored instanceof ObjectNodeStoredSchema) ||
+		!(proposed instanceof ObjectNodeStoredSchema) ||
+		proposed.objectNodeFields.has(fieldKey)
+	) {
+		return undefined;
+	}
+	const storedIsArray = hasArrayStructure(stored);
+	const proposedIsArray = hasArrayStructure(proposed);
+	if (storedIsArray === proposedIsArray) {
+		return undefined;
+	}
+
+	const types = removedTypes
+		.map((type) => describeAllowedNodeType(type, storedSchema))
+		.join(", ");
+	const node = JSON.stringify(identifier);
+	const field = JSON.stringify(fieldKey);
+	return storedIsArray
+		? `Cannot upgrade node type ${node}: the stored array allows ${types} as elements, but the proposed object has no array elements.`
+		: `Cannot upgrade node type ${node}: the stored object allows ${types} in field ${field}, but the proposed array has no field ${field}.`;
+}
+
+/**
+ * Names the values a removed child type allowed. For leaves, the name describes the values
+ * rather than the schema identifier, for example, "strings". Other types keep their identifier.
+ *
+ * @param type - The identifier of a child type allowed by the stored field.
+ * @param storedSchema - The schema before the upgrade, where the child type's definition is looked up.
+ */
+function describeAllowedNodeType(
+	type: TreeNodeSchemaIdentifier,
+	storedSchema: TreeStoredSchema,
+): string {
+	const schema = storedSchema.nodeSchema.get(type);
+	if (!(schema instanceof LeafNodeStoredSchema)) {
+		return `nodes of type ${JSON.stringify(type)}`;
+	}
+	switch (schema.leafValue) {
+		case ValueSchema.Boolean: {
+			return "booleans";
+		}
+		case ValueSchema.FluidHandle: {
+			return "Fluid handles";
+		}
+		case ValueSchema.Null: {
+			return "null";
+		}
+		case ValueSchema.Number: {
+			return "numbers";
+		}
+		case ValueSchema.String: {
+			return "strings";
+		}
+		default: {
+			return unreachableCase(schema.leafValue);
+		}
+	}
+}
+
+/**
+ * Describes a stored node kind in a reason. Arrays have the stored kind `Object`,
+ * so the reason also identifies their array structure.
+ *
+ * @param kind - The stored kind reported in the structured incompatibility.
+ * @param schema - The node definition used to identify array structure. If absent, only the kind is reported.
+ */
+function describeNodeRepresentation(
+	kind: ReturnType<typeof getStoredNodeKind>,
+	schema: TreeNodeStoredSchema | undefined,
+): string {
+	return hasArrayStructure(schema) ? `${kind} (array structure)` : kind;
+}
+
+/**
+ * Tests whether a stored node has the shape of a simple-tree array:
+ * an object with a single sequence field at the empty key.
+ *
+ * @param schema - The stored node definition to check, or `undefined` if the schema has no definition for the node.
+ */
+function hasArrayStructure(schema: TreeNodeStoredSchema | undefined): boolean {
+	return (
+		schema instanceof ObjectNodeStoredSchema &&
+		schema.objectNodeFields.size === 1 &&
+		tryStoredSchemaAsArray(schema) !== undefined
+	);
 }
 
 function describeFieldKind(kind: string): string {
@@ -417,13 +607,20 @@ export function checkSchemaCompatibility(
 	// - fields with more allowed types in the stored schema than in the view schema have out-of-schema "unknown content" adapters
 	// Complete the full walk even after finding an incompatibility so incompatibility details and
 	// staged-upgrade status contain all available information for debugging.
+	// The same walk also finds the differences that do not prevent viewing or upgrading.
 	const viewIncompatibilities: SchemaViewIncompatibility[] = [];
-	for (const incompatibility of getIncompatibilitiesInAllowedContent(
+	const toleratedDiscrepancies: SchemaViewToleratedDiscrepancy[] = [];
+	for (const discrepancy of getDiscrepanciesInAllowedContent(
 		viewSchema,
 		stored,
 		upgradeCollector,
 	)) {
-		viewIncompatibilities.push(formatViewIncompatibility(incompatibility));
+		const entry = formatViewIncompatibility(discrepancy, stored);
+		if ("tolerated" in discrepancy) {
+			toleratedDiscrepancies.push(entry);
+		} else {
+			viewIncompatibilities.push(entry);
+		}
 	}
 	const canView = viewIncompatibilities.length === 0;
 
@@ -433,7 +630,7 @@ export function checkSchemaCompatibility(
 	const upgradeIncompatibilities: StoredSchemaUpgradeIncompatibility[] | undefined = canView
 		? undefined
 		: [];
-	const comparisonMode = getSchemaUpgradeComparisonMode(stored, wouldUpgradeTo);
+	const comparisonMode = getSchemaUpgradeComparisonMode(viewSchema, stored, wouldUpgradeTo);
 	// The upgrade must continue to allow all content permitted by the stored schema and let this view read and edit the resulting schema.
 	const canUpgradeStored =
 		comparisonMode !== undefined &&
@@ -490,7 +687,7 @@ export function checkSchemaCompatibility(
 					);
 					assert(
 						incompatibilities !== undefined,
-						"A blocked upgrade must have incompatibilities.",
+						0xe1d /* A blocked upgrade must have incompatibilities. */,
 					);
 				}
 				return incompatibilities;
@@ -503,11 +700,11 @@ export function checkSchemaCompatibility(
 				: canUpgradeStored
 					? postUpgradeViewIncompatibilities
 					: upgradeIncompatibilities.map((incompatibility) =>
-							formatUpgradeIncompatibility(incompatibility),
+							formatUpgradeIncompatibility(incompatibility, stored, wouldUpgradeTo),
 						);
 		assert(
 			incompatibilities !== undefined && incompatibilities.length > 0,
-			"A blocked upgrade must have incompatibilities.",
+			0xe1e /* A blocked upgrade must have incompatibilities. */,
 		);
 		upgradeResult = {
 			isCompatible: false,
@@ -522,6 +719,7 @@ export function checkSchemaCompatibility(
 		canUpgrade: upgradeResult.isCompatible,
 		isEquivalent,
 		discrepancies: view.isCompatible ? undefined : view.incompatibilities,
+		toleratedDiscrepancies,
 		enabledUpgrades,
 	};
 }

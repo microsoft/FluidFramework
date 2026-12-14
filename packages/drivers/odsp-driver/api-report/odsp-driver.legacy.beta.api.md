@@ -110,6 +110,7 @@ export interface IOdspPointInTimeDocumentServiceImplementationProps {
     readonly getStorageToken: TokenFetcher<OdspResourceTokenFetchOptions>;
     readonly logger?: ITelemetryBaseLogger;
     readonly persistedCache: IPersistedCache;
+    readonly propagateClaimsChallenges?: boolean;
     readonly requestHeaders?: Readonly<Record<string, string>>;
     readonly resolvedUrl: IResolvedUrl;
     readonly targetSequenceNumber: number;
@@ -187,9 +188,15 @@ export interface OdspCreateContainerRequestBaseOptions {
 export type OdspCreateContainerRequestOptions = OdspCreateContainerRequestBaseOptions & ({
     readonly filePath: string;
     readonly parentFolderId?: undefined;
+    readonly specialFolder?: undefined;
 } | {
     readonly parentFolderId: string;
     readonly filePath?: undefined;
+    readonly specialFolder?: undefined;
+} | {
+    readonly specialFolder: string;
+    readonly filePath?: string | undefined;
+    readonly parentFolderId?: undefined;
 });
 
 // @beta @legacy
@@ -214,6 +221,7 @@ export class OdspDocumentServiceFactoryCore implements IDocumentServiceFactory, 
     get IRelaySessionAwareDriverFactory(): this;
     // (undocumented)
     protected persistedCache: IPersistedCache;
+    readonly propagateClaimsChallenges?: boolean;
     // (undocumented)
     readonly requestHeaders?: Readonly<Record<string, string>>;
     // (undocumented)
