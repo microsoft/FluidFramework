@@ -397,6 +397,9 @@ interface AllowedTypesMetadataInternal extends AllowedTypesMetadata {
 	 * @remarks
 	 * This annotation affects only viewing and is not persisted.
 	 * It applies even to an empty set, but writes must still satisfy both schemas.
+	 *
+	 * @privateRemarks
+	 * TODO: This option is internal for now and will become a user API in a subsequent change.
 	 */
 	readonly allowUnknownTypes?: boolean;
 }
