@@ -10,19 +10,18 @@ Changing the return type from `string` to `string | undefined` breaks callers su
 
 The simplest solution is to add `getExplicitTitle()` and keep `getTitle()` unchanged.
 Prefer a name that describes the difference over a version suffix such as `getTitle2`.
-If you need the original name to have the new behavior, give callers a method that works on both sides of the breaking release.
+If you want to reuse the original method name with the new behavior, introduce a second method with the new signature.
+Keep both methods available until callers have had time to migrate.
 
-This example uses a non-legacy `@public` interface that was already [`@sealed`](../../Guidelines/Documentation-Guidelines/Documenting-TypeScript/TSDoc-Guidelines.md#sealed).
-The package controls all implementations.
-If consumers can implement the interface, adding a required method can itself break them.
-Consider a separate function or a new interface instead of retroactively sealing the old one.
-For other support levels, check the [release tags](../../Guidelines/Documentation-Guidelines/Documenting-TypeScript/Release-Tags.md) and the applicable [beta and legacy break process](./Beta-Break-Process.md).
+> This example uses a non-legacy `@public` interface that was already [`@sealed`](../../Guidelines/Documentation-Guidelines/Documenting-TypeScript/TSDoc-Guidelines.md#sealed), and therefore the package owns all implementations.
+> If the interface is _not_ sealed (consumers can implement the interface) adding e.g. a required method can itself break them.
+> Consider a separate function or a new interface instead of retroactively sealing the old one.
+> For other support levels, check the [release tags](../../Guidelines/Documentation-Guidelines/Documenting-TypeScript/Release-Tags.md) and the applicable [beta and legacy break process](./Beta-Break-Process.md).
 
-### Preview the new behavior
+### Add the new method directly
 
-Keep the public declaration and its behavior intact.
-If you need feedback before committing to the new contract, expose the additional method through the package's `/alpha` entry point.
-These are example declarations, not implementations:
+If the new contract is ready for public use, add `getExplicitTitle()` directly to `Note`.
+**Keep the signature and behavior of `getTitle()` unchanged.**
 
 ```typescript
 /**
@@ -33,8 +32,22 @@ These are example declarations, not implementations:
 export interface Note {
 	/** Returns the title, or an empty string if it is absent. */
 	getTitle(): string;
-}
 
+	/** Returns the title, or `undefined` if it is absent. */
+	getExplicitTitle(): string | undefined;
+}
+```
+
+Callers can use `note.getExplicitTitle()` through the package's public entry point.
+If you want to keep both methods, you can stop here.
+If you want to remove the original method, see **Deprecate the old behavior** below.
+
+### Alternative: Preview the new method in alpha first
+
+If you want feedback before making the method public, leave `Note` as it was, with only `getTitle()`.
+Instead, export `NoteAlpha` and `asAlpha` through the package's `/alpha` entry point:
+
+```typescript
 /**
  * A note with experimental title access.
  * @alpha
@@ -54,16 +67,17 @@ export interface NoteAlpha extends Note {
 export declare function asAlpha(note: Note): NoteAlpha;
 ```
 
-Use this [accessor pattern](../../../../packages/dds/tree/src/api.ts) only if every note the accessor can receive already implements the method.
-Changing the TypeScript type does not add a method to an older implementation.
+Preview users call `asAlpha(note).getExplicitTitle()` instead of `note.getExplicitTitle()`.
+Like [SharedTree's `asAlpha`](../../../../packages/dds/tree/src/api.ts), this function returns the same object with a different TypeScript type - that's it.
+It does not add methods at runtime, so every note it accepts must already implement `getExplicitTitle()`.
 
-### Make the replacement public
-
-Once the contract is stable, obtain API Council review and expose `getExplicitTitle()` on `Note` through the public entry point.
-Callers no longer need `asAlpha(note)`.
+Once the contract is stable, [add the new method directly](#add-the-new-method-directly) and have preview users switch to `note.getExplicitTitle()`.
 Coordinate the transition with preview users before removing any preview-only exports.
 
-If you plan to retire the old behavior, follow [API Deprecation](../API-Deprecation.md) for each deprecation below.
+### Deprecate the old behavior
+
+If you want to reuse the original name, wait until `getExplicitTitle()` is public before deprecating `getTitle()`.
+Follow [API Deprecation](../API-Deprecation.md) for each deprecation below.
 Check affected consumers, agree on a replacement and removal plan, and file a **Deprecated API** issue under the target major release's tracking issue.
 Update examples and internal callers, and announce the change through the [release group's changeset process](./Changesets.md).
 The versions and issue URLs in this example are illustrative.
