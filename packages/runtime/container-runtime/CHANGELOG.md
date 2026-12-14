@@ -1,5 +1,21 @@
 # @fluidframework/container-runtime
 
+## 3.17.0
+
+### Minor Changes
+
+#### Release runtime resources when container initialization fails ([#28947](https://github.com/microsoft/FluidFramework/pull/28947)) [7da9ab0120e](https://github.com/microsoft/FluidFramework/commit/7da9ab0120eb2fe5d9c709597d16c9846537a1dd)
+
+If base-state initialization or stashed-op application fails, the container runtime is disposed before the load rejects.
+This clears its garbage-collection timer and releases other runtime-owned resources while preserving the original load error.
+
+#### Stopped summarizers no longer remain in memory for up to two minutes ([#28933](https://github.com/microsoft/FluidFramework/pull/28933)) [8c89eda75d2](https://github.com/microsoft/FluidFramework/commit/8c89eda75d2d638a592c57bff5cb35289fb4acee)
+
+When a summarizer stopped, it could stay in memory for up to two minutes, along with its container runtime and the data that runtime held.
+This happened because the summarizer's internal two-minute timeouts were not cleared once they were no longer needed.
+The summarizer now clears them as soon as the operation they guard completes, so the summarizer and its runtime can be released immediately.
+Summarization behavior is unchanged.
+
 ## 3.16.0
 
 ### Minor Changes

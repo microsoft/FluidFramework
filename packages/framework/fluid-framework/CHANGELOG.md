@@ -1,5 +1,80 @@
 # fluid-framework
 
+## 3.17.0
+
+### Minor Changes
+
+#### Fix reads that returned a fork's root before it was merged ([#28912](https://github.com/microsoft/FluidFramework/pull/28912)) [66de5cad7c9](https://github.com/microsoft/FluidFramework/commit/66de5cad7c9d1f5662298204c37b18641acc6694)
+
+When using `ForestTypeOptimized`, reading the original view's root could return a value set only on a fork.
+For example, this could happen if you forked the view, ran a transaction on the original with a `nodeInDocument` precondition but no edits, and then replaced the fork's root.
+
+#### Preserve stored schema declarations when copying ([#28941](https://github.com/microsoft/FluidFramework/pull/28941)) [03d2257e112](https://github.com/microsoft/FluidFramework/commit/03d2257e112b5938d1c389fd43786d98096e7a8b)
+
+Stored simple-schema copying preserves all supplied definitions, including definitions that can describe detached content even when unreachable from the root.
+It also preserves allowed-type references without definitions, which permit no nodes of the missing type, and retains schema versions and persisted metadata.
+
+#### Make SchemaFactory alpha and beta APIs easier to access ([#28535](https://github.com/microsoft/FluidFramework/pull/28535)) [aa777a2b878](https://github.com/microsoft/FluidFramework/commit/aa777a2b8787d7d248568941836c766f313cbb77)
+
+Use `asBeta` and `asAlpha` to access experimental APIs on a factory created with the public `SchemaFactory` constructor.
+Both functions return the same factory, preserving its scope and cached schemas.
+You can keep using the public API elsewhere without changing the factory declaration.
+
+```typescript
+import { SchemaFactory } from "@fluidframework/tree";
+import { asBeta } from "@fluidframework/tree/beta";
+import { asAlpha } from "@fluidframework/tree/alpha";
+
+const factory = new SchemaFactory("com.example");
+const allowedTypes = asBeta(factory).types([factory.string, factory.number]);
+class Item extends asAlpha(factory).objectAlpha("Item", {
+  value: allowedTypes,
+  count: asAlpha(factory).withDefault(factory.required(factory.number), 0),
+}) {}
+```
+
+#### Dirty tracking and tree indexes now handle document root edits ([#28949](https://github.com/microsoft/FluidFramework/pull/28949)) [c8acb1cc413](https://github.com/microsoft/FluidFramework/commit/c8acb1cc41308a590b04a394795831a18c4902d3)
+
+When you clear or replace the document root, `trackDirtyNodes` marks the old root node as `"moved"` unless it is already marked `"new"` or `"changed"`.
+Setting the root to a newly created node marks that node as `"new"`.
+
+Indexes created with `createTreeIndex` also stay current when the root is cleared or replaced.
+Changing a node's indexed key before removing it no longer causes an error when SharedTree discards the removed node.
+
+#### Schema compatibility reports differences that do not prevent viewing or upgrading ([#28894](https://github.com/microsoft/FluidFramework/pull/28894)) [65856632d56](https://github.com/microsoft/FluidFramework/commit/65856632d569ce83d6da27604ded0ef778ccab0c)
+
+The new [`SchemaCompatibilityStatusBeta.toleratedDiscrepancies`](https://fluidframework.com/docs/api/fluid-framework/schemacompatibilitystatusbeta-interface#tolerateddiscrepancies-propertysignature) property lists the differences between the view schema and the stored schema that do not prevent viewing or upgrading.
+Examples are a [staged node type](https://fluidframework.com/docs/api/fluid-framework/schemafactorybeta-class#staged-property), a [staged optional field](https://fluidframework.com/docs/api/fluid-framework/schemafactoryalpha-class#stagedoptional-property), and an [unknown optional field](https://fluidframework.com/docs/api/fluid-framework/objectschemaoptions-interface#allowunknownoptionalfields-propertysignature).
+[`SchemaCompatibilityStatusBeta.view`](https://fluidframework.com/docs/api/fluid-framework/schemacompatibilitystatusbeta-interface#view-propertysignature) and [`SchemaCompatibilityStatusBeta.upgrade`](https://fluidframework.com/docs/api/fluid-framework/schemacompatibilitystatusbeta-interface#upgrade-propertysignature) do not change: their `incompatibilities` list only the differences that prevent viewing or upgrading.
+
+##### Example
+
+A document has a `Person` with an optional `nickname` field.
+The view does not declare `nickname`, but allows unknown optional fields:
+
+```typescript
+const sf = new SchemaFactoryBeta("com.example");
+class Person extends sf.object(
+  "Person",
+  { name: sf.string },
+  { allowUnknownOptionalFields: true },
+) {}
+
+const view = asBeta(
+  tree.viewWith(new TreeViewConfiguration({ schema: Person })),
+);
+const { compatibility } = view;
+// `compatibility.view.isCompatible` is true: no difference prevents viewing.
+// `compatibility.toleratedDiscrepancies` has one entry for the `nickname` field:
+// [{
+//   mismatch: "fieldKind",
+//   location: { nodeType: "com.example.Person", fieldKey: "nickname" },
+//   view: "Forbidden",
+//   stored: "Optional",
+//   reason: 'Can view field "nickname" of node type "com.example.Person": the view permits no children, but the stored schema permits zero or one child.',
+// }]
+```
+
 ## 3.16.0
 
 ### Minor Changes
