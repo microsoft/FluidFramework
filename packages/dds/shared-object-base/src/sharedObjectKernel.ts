@@ -29,7 +29,6 @@ import { extractTelemetryLoggerExt } from "@fluidframework/telemetry-utils/inter
 import type { IFluidSerializer } from "./serializer.js";
 import {
 	createSharedObjectKindAlpha,
-	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	SharedObject,
 	type ISharedObjectKind,
 	type SharedObjectKindAlpha,
@@ -53,7 +52,7 @@ import type { IChannelView } from "./utils.js";
  * {@link makeSharedObjectKind} is then used to wrap up the kernel into a full {@link ISharedObject} implementation.
  * The runtime specific APIs are then type erased into a {@link SharedObjectKind}.
  * @privateRemarks
- * Unlike the `SharedObject` class, this interface is internal, and thus can be adjusted more easily.
+ * This interface is internal, as are the `SharedObject` and `SharedObjectCore` classes.
  * Therefore this interface is not intended to address all needs, and will likely need small changes as it gets more adoption.
  *
  * @internal
@@ -115,7 +114,6 @@ export interface SharedKernel {
 class SharedObjectFromKernel<
 	TOut extends object,
 	TEvent extends ISharedObjectEvents,
-	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 > extends SharedObject<TEvent> {
 	/**
 	 * Lazy init here so kernel can be constructed in loadCore when loading from existing data.
