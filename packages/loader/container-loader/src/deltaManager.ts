@@ -213,9 +213,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	#prevEnqueueMessagesReason: string | undefined;
 	private previouslyProcessedMessage: ISequencedDocumentMessage | undefined;
 	/**
-	 * Last queued sequence number captured before requesting a new connection.
-	 * Undefined if sequence tracking was not initialized then. A snapshot loaded later may
-	 * postdate the connection's self-join, so it must not supply or advance this baseline.
+	 * The sequence number of the last op in the loaded snapshot or pending state,
+	 * or already queued for processing, when DeltaManager starts establishing this connection.
+	 * This value does not change when more ops arrive.
+	 *
+	 * This field is undefined if `attachOpHandler()` has not established the loaded sequence number when the connection starts.
+	 * We do not set it from a snapshot loaded later, because that snapshot can already include this connection's `ClientJoin`.
+	 * Comparing the join with the snapshot's sequence number would incorrectly reject a valid repeated delivery.
 	 */
 	private connectionSequenceBaseline: number | undefined;
 
