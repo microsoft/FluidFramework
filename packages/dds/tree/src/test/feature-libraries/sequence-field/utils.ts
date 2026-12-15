@@ -819,7 +819,9 @@ function newComposeManager(): TestComposeManager {
 			baseDetachId: ChangeAtomId,
 			count: number,
 		): RangeQueryResult<NodeId | undefined> {
-			throw new Error("Not implemented");
+			// These field-only inputs have no root renames or detached-root edits.
+			// A move's detach and attach share an ID, so look up edits sent from its destination.
+			return this.nodeChangeTable.getFirst(baseDetachId, count);
 		},
 
 		composeAttachDetach(

@@ -51,14 +51,6 @@ export function testCompose(): void {
 	describe("Compose", () => {
 		describe("associativity of triplets", () => {
 			const entries = Object.entries(cases);
-			// TODO: Update the field-only fixtures for detached-root changesets.
-			const skippedBaseCases = new Set([
-				"remove",
-				"pin",
-				"move",
-				"return",
-				"transient_insert",
-			]);
 			for (const a of entries) {
 				const taggedA = tagChangeInline(a[1], tag1);
 				for (const b of entries) {
@@ -82,12 +74,11 @@ export function testCompose(): void {
 								// This test fails due to the revive lacking tombstones about a detach in one of the prior edits
 							});
 						} else {
-							const hasRevive = a[0] === "revive" || b[0] === "revive";
+							// The two groupings still disagree on the child edit in these cases.
 							const skip =
-								skippedBaseCases.has(a[0]) ||
-								skippedBaseCases.has(b[0]) ||
-								(a[0] === "revive" && b[0] === "revive") ||
-								(hasRevive && (c[0] === "revive" || c[0] === "return"));
+								c[0] === "modify" &&
+								((b[0] === "return" && (a[0] === "modify_insert" || a[0] === "pin")) ||
+									(a[0] === "return" && b[0] === "pin"));
 							const itFn = skip ? it.skip : it;
 							itFn(title, () => {
 								const ab = composeNoVerify([taggedA, taggedB]);
@@ -171,7 +162,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("transient revive ○ modify", () => {
+		it("transient revive ○ modify", () => {
 			const inputId: ChangeAtomId = {
 				revision: tag1,
 				localId: brand(0),
@@ -244,7 +235,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("remove ○ modify", () => {
+		it("remove ○ modify", () => {
 			const deletion = Change.remove(0, 3, tag1);
 			const childChange = TestNodeId.create({ localId: brand(1) }, TestChange.mint([0, 1], 2));
 
@@ -439,7 +430,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("remove ○ remove", () => {
+		it("remove ○ remove", () => {
 			// Removes ABC-----IJKLM
 			const removeA = [Mark.detach(3, brand(0)), { count: 5 }, Mark.detach(5, brand(3))];
 			// Removes DEFG--OP
@@ -525,7 +516,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("remove ○ insert", () => {
+		it("remove ○ insert", () => {
 			const deletion = Change.remove(0, 3, tag1);
 			const insert = Change.insert(0, 1, tag2, { localId: brand(2), revision: tag2 });
 			// TODO: test with merge-right policy as well
@@ -592,7 +583,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("remove ○ revive (different earlier nodes)", () => {
+		it("remove ○ revive (different earlier nodes)", () => {
 			const deletion = tagChangeInline(Change.remove(0, 2, tag1), tag1);
 			const revive = makeAnonChange([
 				Mark.revive(2, { revision: tag2, localId: brand(0) }),
@@ -606,7 +597,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("remove ○ revive (different in-between nodes)", () => {
+		it("remove ○ revive (different in-between nodes)", () => {
 			const deletion = tagChangeInline(Change.remove(0, 2, tag1), tag1);
 			const revive = makeAnonChange([
 				Mark.tomb(tag1),
@@ -622,7 +613,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("remove ○ revive (different later nodes)", () => {
+		it("remove ○ revive (different later nodes)", () => {
 			const deletion = tagChangeInline(Change.remove(0, 2, tag1), tag1);
 			const revive = makeAnonChange([
 				Mark.tomb(tag1, brand(0), 2),
@@ -733,7 +724,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("move ○ modify", () => {
+		it("move ○ modify", () => {
 			const move = Change.move(0, 1, 2, tag1);
 			const changes = TestNodeId.create({ localId: brand(1) }, TestChange.mint([], 42));
 			const modify = Change.modify(1, changes);
@@ -744,6 +735,22 @@ export function testCompose(): void {
 			];
 			const actual = shallowCompose([makeAnonChange(move), makeAnonChange(modify)]);
 			assertChangesetsEqual(actual, expected);
+		});
+
+		it("composes an edit to the middle node of a move onto its source", () => {
+			const [source, destination] = Mark.move(3, { revision: tag1, localId: brand(0) });
+			const move = [source, Mark.skip(1), destination];
+			const child = TestNodeId.create({ localId: brand(1) }, TestChange.mint([], 42));
+			const modify = Change.modify(2, child);
+
+			const actual = shallowCompose([makeAnonChange(move), makeAnonChange(modify)]);
+			assertChangesetsEqual(actual, [
+				Mark.moveOut(1, { revision: tag1, localId: brand(0) }),
+				Mark.moveOut(1, { revision: tag1, localId: brand(1) }, { changes: child }),
+				Mark.moveOut(1, { revision: tag1, localId: brand(2) }),
+				Mark.skip(1),
+				destination,
+			]);
 		});
 
 		it.skip("move ○ modify and return", () => {
@@ -1155,7 +1162,7 @@ export function testCompose(): void {
 			assertChangesetsEqual(actual, expected);
 		});
 
-		it.skip("move1, move2, return2", () => {
+		it("move1, move2, return2", () => {
 			for (const [a, b, c] of [
 				[0, 1, 2],
 				[2, 1, 0],
@@ -1325,7 +1332,7 @@ export function testCompose(): void {
 		// 	assertChangesetsEqual(composed, expected);
 		// });
 
-		it.skip("[move1, move2] ○ [return2, move3]", () => {
+		it("[move1, move2] ○ [return2, move3]", () => {
 			for (const [a, b, c, d] of [
 				[0, 1, 2, 3],
 				[3, 2, 1, 0],
@@ -1451,7 +1458,7 @@ export function testCompose(): void {
 		// 	assertChangesetsEqual(composed, expected);
 		// });
 
-		it.skip("remove (rollback) ○ insert", () => {
+		it("remove (rollback) ○ insert", () => {
 			const insertA = tagChangeInline([Mark.attach(1, brand(0))], tag1);
 			const removeB = tagChangeInline(
 				[Mark.detach(1, brand(0), { cellRename: { revision: tag2, localId: brand(0) } })],
@@ -1497,7 +1504,7 @@ export function testCompose(): void {
 		// 	assertChangesetsEqual(actual, expected);
 		// });
 
-		it.skip("effect management for [move, modify, move]", () => {
+		it("effect management for [move, modify, move]", () => {
 			const changes = TestNodeId.create(
 				{ revision: tag2, localId: brand(0) },
 				TestChange.mint([], 42),
@@ -1675,7 +1682,7 @@ export function testCompose(): void {
 			});
 
 			describe("cell for later change named in base", () => {
-				it.skip("ABC ○ B", () => {
+				it("ABC ○ B", () => {
 					const changeX = tagChangeInline(
 						[
 							Mark.modify(nodeIdA, { revision: tag1, localId: brand(1) }),
@@ -1726,7 +1733,7 @@ export function testCompose(): void {
 					assertChangesetsEqual(composed, expected);
 				});
 
-				it.skip("A ○ C - with tombs for B on both changesets", () => {
+				it("A ○ C - with tombs for B on both changesets", () => {
 					const cellA = Mark.detach(
 						1,
 						{
@@ -1748,7 +1755,7 @@ export function testCompose(): void {
 					assertChangesetsEqual(composed, expected);
 				});
 
-				it.skip("C ○ A - with tombs for B on both changesets", () => {
+				it("C ○ A - with tombs for B on both changesets", () => {
 					const cellA = Mark.attach(1, { revision: tag4, localId: brand(1) });
 					const cellC = Mark.detach(
 						1,
@@ -1770,7 +1777,7 @@ export function testCompose(): void {
 					assertChangesetsEqual(composed, expected);
 				});
 
-				it.skip("A ○ C - with tomb for B", () => {
+				it("A ○ C - with tomb for B", () => {
 					const cellA = Mark.detach(1, { revision: tag2, localId: brand(1) });
 					const cellC = Mark.attach(1, { revision: tag3, localId: brand(3) });
 
@@ -1800,7 +1807,7 @@ export function testCompose(): void {
 			describe("both cells named in earlier change", () => {
 				// This is the only test that makes sense because the earlier change must include marks
 				// for all the cells that it names.
-				it.skip("ABC ○ B", () => {
+				it("ABC ○ B", () => {
 					const markABC = Mark.detach(3, { revision: tag1, localId: brand(1) });
 					const markB = Mark.modify(nodeIdB, { revision: tag1, localId: brand(2) });
 
@@ -1858,7 +1865,7 @@ export function testCompose(): void {
 
 			describe("cell for earlier change named earlier - cell for later change named after earlier change", () => {
 				describe("cell for later change named through removal", () => {
-					it.skip("A ○ B", () => {
+					it("A ○ B", () => {
 						const markA = Mark.modify(nodeIdA, {
 							revision: tag1,
 							localId: brand(1),
@@ -1881,7 +1888,7 @@ export function testCompose(): void {
 						assertChangesetsEqual(composedXY, expected);
 					});
 
-					it.skip("B ○ A", () => {
+					it("B ○ A", () => {
 						const markB = Mark.modify(nodeIdB, {
 							revision: tag1,
 							localId: brand(2),
