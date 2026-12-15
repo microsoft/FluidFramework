@@ -164,6 +164,22 @@ export interface ITreeViewConfigurationAlpha<
 	TSchema extends ImplicitFieldSchema = ImplicitFieldSchema,
 > extends ITreeViewConfiguration<TSchema> {
 	/**
+	 * Whether {@link ViewableTree.viewWith} automatically upgrades an initialized tree when required to make the view usable.
+	 *
+	 * @remarks
+	 * An upgrade changes the shared document and can affect other clients.
+	 * Already-viewable trees and uninitialized trees are left unchanged.
+	 * When this is `true`, opening an initialized tree that cannot be viewed or upgraded throws an error.
+	 * This option applies only when creating the view, not to later schema changes.
+	 * Set this to `true` to opt in to automatic upgrades.
+	 * This option is available only through {@link TreeViewConfigurationAlpha}.
+	 * When this is `false`, inspect compatibility and call {@link TreeView.upgradeSchema} explicitly.
+	 *
+	 * @defaultValue `false`
+	 */
+	readonly autoUpgradeSchema?: boolean;
+
+	/**
 	 * Policy selecting staged schema upgrades to enable when initializing or upgrading a document.
 	 *
 	 * @remarks
@@ -296,6 +312,11 @@ export class TreeViewConfigurationAlpha<
 	>;
 
 	/**
+	 * {@inheritDoc ITreeViewConfigurationAlpha.autoUpgradeSchema}
+	 */
+	public readonly autoUpgradeSchema: boolean;
+
+	/**
 	 * {@inheritDoc ITreeViewConfigurationAlpha.stagedUpgradePolicy}
 	 */
 	public readonly stagedUpgradePolicy: StagedSchemaUpgradePolicy;
@@ -320,6 +341,7 @@ export class TreeViewConfigurationAlpha<
 	// rather than introducing async creation solely for the bundle size savings.
 	public constructor(props: ITreeViewConfigurationAlpha<TSchema>) {
 		super(props);
+		this.autoUpgradeSchema = props.autoUpgradeSchema ?? false;
 		const { treeSchema } = getRootSchemaDerivedData(this.schema);
 		this.root = treeSchema.root;
 		this.definitions = treeSchema.definitions;

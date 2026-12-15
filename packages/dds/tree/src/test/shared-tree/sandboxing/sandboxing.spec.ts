@@ -43,6 +43,7 @@ import {
 	SchemaFactoryAlpha,
 	toInitialSchema,
 	TreeViewConfiguration,
+	TreeViewConfigurationAlpha,
 } from "../../../simple-tree/index.js";
 import { configuredSharedTree } from "../../../treeFactory.js";
 import { brand, hasSome, type JsonCompatibleReadOnly } from "../../../util/index.js";
@@ -594,6 +595,68 @@ describe("Host and Guest message protocol", () => {
 describe("Host and Guest correctness", () => {
 	afterEach(function () {
 		disposeActiveSessions(this.currentTest?.state === "failed");
+	});
+
+	for (const autoUpgradeSchema of [undefined, true, false]) {
+		it(`applies the Guest view's upgrade policy without taking ownership of its checkout (autoUpgradeSchema: ${autoUpgradeSchema})`, async () => {
+			const { guest, guestView, provider } = await setupCustom(
+				5,
+				new TreeViewConfiguration({ schema: SchemaFactoryAlpha.number }),
+				buildDirectSessionPorts,
+			);
+			guestView.dispose();
+			const config = new TreeViewConfigurationAlpha({
+				schema: [SchemaFactoryAlpha.number, SchemaFactoryAlpha.string],
+				autoUpgradeSchema,
+			});
+			const view = guest.tree.viewWith(config);
+			if (autoUpgradeSchema !== true) {
+				assert.equal(view.compatibility.canView, false);
+				assert.equal(view.compatibility.canUpgrade, true);
+				assert.equal(guest.updateHostPromise, undefined);
+				view.upgradeSchema();
+			}
+			assert.equal(view.compatibility.canView, true);
+			assert.equal(view.root, 5);
+			view.root = "Guest edit";
+			await guest.updateHostPromise;
+			assert.equal(provider.trees[1].exportVerbose(), "Guest edit");
+
+			view.dispose();
+			const reopened = guest.tree.viewWith(config);
+			assert.equal(reopened.root, "Guest edit");
+			reopened.root = 7;
+			await guest.updateHostPromise;
+			assert.equal(provider.trees[1].exportVerbose(), 7);
+		});
+	}
+
+	it("releases a Guest view after an impossible automatic upgrade without disposing its checkout", async () => {
+		const config = new TreeViewConfiguration({
+			schema: [SchemaFactoryAlpha.number, SchemaFactoryAlpha.string],
+		});
+		const { guest, guestView, provider } = await setupCustom(
+			"existing",
+			config,
+			buildDirectSessionPorts,
+		);
+		guestView.dispose();
+		assert.throws(
+			() =>
+				guest.tree.viewWith(
+					new TreeViewConfigurationAlpha({
+						schema: SchemaFactoryAlpha.number,
+						autoUpgradeSchema: true,
+					}),
+				),
+			validateUsageError(/cannot be upgraded/),
+		);
+		assert.equal(guest.error, undefined);
+		const reopened = guest.tree.viewWith(config);
+		assert.equal(reopened.root, "existing");
+		reopened.root = 7;
+		await guest.updateHostPromise;
+		assert.equal(provider.trees[1].exportVerbose(), 7);
 	});
 
 	it("initializes and synchronizes a Host backed by a retained checkout", async () => {

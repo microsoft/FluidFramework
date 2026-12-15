@@ -84,9 +84,17 @@ export interface ViewableTree {
 	 * Returns a {@link TreeView} using the provided schema.
 	 * If the stored schema is compatible with the view schema specified by `config`,
 	 * the returned {@link TreeView} will expose the root with a schema-aware API based on the provided view schema.
-	 * If the provided schema is incompatible with the stored schema, the view will instead expose a status indicating the incompatibility.
+	 * If the provided schema is incompatible with the stored schema, the view instead exposes a status indicating the incompatibility,
+	 * unless the alpha option {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is `true`.
 	 *
 	 * @remarks
+	 * Use {@link TreeViewConfigurationAlpha} with {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} set to `true` to opt in to automatic initial schema upgrades.
+	 * When enabled, an initialized tree that cannot be viewed is upgraded before returning.
+	 * If the tree cannot be upgraded, this throws instead of returning an incompatible view.
+	 * Upgrade errors propagate to the caller, and no view is retained.
+	 * These upgrades change the shared document and can affect other clients.
+	 * Already-viewable trees are not upgraded, and later schema changes still require application handling.
+	 *
 	 * If the tree is uninitialized (has no schema and no content), use {@link TreeView.initialize} on the returned view to set the schema and content together.
 	 * Using `viewWith` followed by {@link TreeView.upgradeSchema} to initialize only the schema for a document is technically valid when the schema
 	 * permits trees with no content.
@@ -97,6 +105,8 @@ export interface ViewableTree {
 	 * If creating a second, the first must be disposed before calling `viewWith` again.
 	 *
 	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree, or {@link (TreeViewAlpha:namespace).openExisting} to open an initialized one.
+	 *
+	 * @throws An error with `errorType: "usageError"` if automatic upgrades are enabled and an initialized tree cannot be viewed or upgraded.
 	 *
 	 * @privateRemarks
 	 * TODO: Support adapters for handling out-of-schema data.
@@ -808,13 +818,6 @@ export interface UntypedTreeViewAlpha
  *
  * See also {@link (TreeViewAlpha:interface) | TreeViewAlpha}, {@link TreeViewBeta} and {@link UntypedTreeView} for additional APIs that are in earlier stages of development.
  *
- * @privateRemarks
- * From an API design perspective, `upgradeSchema` could be merged into `viewWith` and/or `viewWith` could return errors explicitly on incompatible documents.
- * Such approaches would make it discoverable that out of schema handling may need to be done.
- * Doing that would however complicate trivial "hello world" style example slightly, as well as be a breaking API change.
- * It also seems more complex to handle invalidation with that pattern.
- * Thus this design was chosen at the risk of apps blindly accessing `root` then breaking unexpectedly when the document is incompatible.
- *
  * @see {@link (TreeViewAlpha:interface) | TreeViewAlpha}
  * @see {@link TreeViewBeta}
  * @see {@link (asAlpha:3)} to access alpha APIs on this view
@@ -852,6 +855,9 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 	 * When {@link SchemaCompatibilityStatus.canUpgrade} is true,
 	 * this can be used to modify the stored schema to make it compatible with the view.
 	 * @remarks
+	 * {@link ViewableTree.viewWith} applies required upgrades automatically when the alpha option {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is `true`.
+	 * Use this method for explicit upgrades, including upgrades made after a later schema change or to enable an optional staged upgrade.
+	 *
 	 * An upgrade makes the schema changes needed by this view while preserving content permitted by the existing stored schema.
 	 * For example, it can add an allowed type or make a required field optional, but cannot remove an allowed type that existing content may use.
 	 * Preserving content does not guarantee that other application versions can read newly allowed values, so check their compatibility before deploying the change.

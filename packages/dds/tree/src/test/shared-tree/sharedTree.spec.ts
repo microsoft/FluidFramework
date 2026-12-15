@@ -3887,6 +3887,49 @@ describe("SharedTree", () => {
 		);
 	});
 
+	it("rejects further edits after a rootChanged listener throws during root replacement", () => {
+		const provider = new TestTreeProviderLite(2);
+		const sf = new SchemaFactory("throwing-rootChanged");
+		class Root extends sf.object("Root", { a: sf.number, b: sf.number }) {}
+		const config = new TreeViewConfiguration({ schema: Root });
+		const local = provider.trees[0].viewWith(config);
+		local.initialize({ a: 1, b: 1 });
+		provider.synchronizeMessages();
+		const remote = provider.trees[1].viewWith(config);
+		const replacement = new Root({ a: 2, b: 1 });
+		const failure = new Error("rootChanged listener failed");
+		const unsubscribe = local.events.on("rootChanged", () => {
+			throw failure;
+		});
+		try {
+			assert.throws(
+				() => {
+					local.root = replacement;
+				},
+				(error) => error === failure,
+			);
+			unsubscribe();
+			assert.throws(
+				() => {
+					replacement.b = 3;
+				},
+				validateUsageError(/invalid state by another error/),
+			);
+			assert.throws(
+				() => {
+					local.root = { a: 4, b: 4 };
+				},
+				validateUsageError(/invalid state by another error/),
+			);
+			provider.synchronizeMessages();
+			assert.deepEqual({ a: remote.root.a, b: remote.root.b }, { a: 1, b: 1 });
+		} finally {
+			unsubscribe();
+			local.dispose();
+			remote.dispose();
+		}
+	});
+
 	it("exposes ViewableTreeAlpha", () => {
 		const stableTree: ViewableTree = treeTestFactory();
 		const tree = asAlpha(stableTree);
@@ -3903,6 +3946,62 @@ describe("SharedTree", () => {
 	});
 
 	describe("Shared Branches", () => {
+		it("keeps the tree and shared branch usable after an impossible automatic upgrade", () => {
+			const provider = new TestTreeProviderLite(
+				2,
+				configuredSharedTree({
+					jsonValidator: FormatValidatorBasic,
+					enableSharedBranches: true,
+				}).getFactory(),
+			);
+			const [tree1, tree2] = provider.trees;
+			const config = new TreeViewConfigurationAlpha({
+				schema: [SchemaFactory.number, SchemaFactory.string],
+				autoUpgradeSchema: true,
+			});
+			const mainView = tree1.viewWith(config);
+			mainView.initialize(5);
+			const branchId = tree1.createSharedBranch("automatic upgrade recovery");
+			provider.synchronizeMessages();
+			const before = tree1.exportSimpleSchema();
+
+			assert.throws(
+				() =>
+					tree1.viewSharedBranchWith(
+						branchId,
+						new TreeViewConfigurationAlpha({
+							schema: SchemaFactory.number,
+							autoUpgradeSchema: true,
+						}),
+					),
+				validateUsageError(/cannot be upgraded/),
+			);
+			assert.deepEqual(tree1.exportSimpleSchema(), before);
+			assert.equal(provider.peekNextMessage(), undefined);
+
+			const branchView = tree1.viewSharedBranchWith(branchId, config);
+			assert.equal(branchView.root, 5);
+			branchView.root = "branch edit";
+			mainView.root = 7;
+			provider.synchronizeMessages();
+			const remoteBranch = tree2.viewSharedBranchWith(branchId, config);
+			const remoteMain = tree2.viewWith(config);
+			assert.equal(remoteBranch.root, "branch edit");
+			assert.equal(remoteMain.root, 7);
+
+			branchView.dispose();
+			const reopened = tree1.viewSharedBranchWith(branchId, config);
+			assert.equal(reopened.root, "branch edit");
+			reopened.root = 9;
+			provider.synchronizeMessages();
+			assert.equal(remoteBranch.root, 9);
+			assert.equal(remoteMain.root, 7);
+			reopened.dispose();
+			remoteBranch.dispose();
+			remoteMain.dispose();
+			mainView.dispose();
+		});
+
 		it("supports multiple shared branches", () => {
 			const provider = new TestTreeProviderLite(
 				2,

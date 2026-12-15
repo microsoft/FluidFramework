@@ -51,8 +51,11 @@ import {
 	type TransactionPostProcessorInternal,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../shared-tree/transactionPostProcessor.js";
-// eslint-disable-next-line import-x/no-internal-modules
-import { SchematizingSimpleTreeView } from "../../shared-tree/schematizingTreeView.js";
+import {
+	SchematizingSimpleTreeView,
+	ViewSlot,
+	// eslint-disable-next-line import-x/no-internal-modules
+} from "../../shared-tree/schematizingTreeView.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import type { SharedTreeChangeProcessingContext } from "../../shared-tree/sharedTreeChangeFamily.js";
 import {
@@ -60,6 +63,7 @@ import {
 	SchemaFactory,
 	toUpgradeSchema,
 	TreeViewConfiguration,
+	TreeViewConfigurationAlpha,
 	type ImplicitFieldSchema,
 	type InsertableField,
 	type InsertableTreeFieldFromImplicitField,
@@ -537,6 +541,127 @@ describe("sharedTreeView", () => {
 	});
 
 	describe("Views", () => {
+		for (const event of ["beforeBatch", "afterBatch"] as const) {
+			for (const transactionDepth of [0, 1, 2]) {
+				it(`preserves an automatic-upgrade error and disposes its owned checkout when ${event} throws with ${transactionDepth} open transactions`, () => {
+					const provider = new TestTreeProviderLite();
+					const parent = provider.trees[0].viewWith(
+						new TreeViewConfiguration({ schema: SchemaFactory.number }),
+					);
+					parent.initialize(5);
+					const checkout = provider.trees[0].kernel.checkout.fork();
+					let transactionBranchDisposed = transactionDepth === 0;
+					const unsubscribeFork = checkout.mainBranch.events.on("fork", (branch) => {
+						branch.events.on("dispose", () => {
+							transactionBranchDisposed = true;
+						});
+					});
+					for (let depth = 0; depth < transactionDepth; depth++) {
+						checkout.transaction.start();
+					}
+					let checkoutDisposeEmitted = false;
+					checkout.events.on("dispose", () => {
+						checkoutDisposeEmitted = true;
+					});
+					const failure = new Error(`${event} upgrade failure`);
+					let failedView: unknown;
+					let callbackCount = 0;
+					const unsubscribe = checkout.events.on(event, () => {
+						callbackCount++;
+						failedView ??= checkout.forest.anchors.slots.get(ViewSlot);
+						assert.throws(
+							() => checkout.dispose(),
+							validateUsageError(/forbidden during a change event callback/),
+						);
+						throw failure;
+					});
+					try {
+						assert.throws(
+							() =>
+								checkout.viewWith(
+									new TreeViewConfigurationAlpha({
+										schema: [SchemaFactory.number, SchemaFactory.string],
+										autoUpgradeSchema: true,
+									}),
+								),
+							(error) => error === failure,
+						);
+						assert(failedView instanceof SchematizingSimpleTreeView);
+						assert.equal(failedView.disposed, true);
+						assert.equal(checkout.forest.anchors.slots.has(ViewSlot), false);
+						assert.equal(checkout.disposed, true);
+						assert.equal(checkout.breaker.isBroken, true);
+						assert.equal(callbackCount, 1);
+						assert.equal(transactionBranchDisposed, true);
+						assert.equal(checkoutDisposeEmitted, true);
+						assert.throws(
+							() => checkout.transaction.start(),
+							validateUsageError("Transactor is disposed"),
+						);
+						assert.equal(parent.root, 5);
+					} finally {
+						unsubscribe();
+						unsubscribeFork();
+						parent.dispose();
+					}
+				});
+			}
+		}
+
+		it("disposes a failed automatic upgrade with an incoming change in an open transaction", () => {
+			const provider = new TestTreeProviderLite(2);
+			const config = new TreeViewConfiguration({ schema: SchemaFactory.number });
+			const initial = provider.trees[0].viewWith(config);
+			initial.initialize(5);
+			provider.synchronizeMessages();
+			initial.dispose();
+			const remote = provider.trees[1].viewWith(config);
+			const checkout = provider.trees[0].kernel.checkout;
+			let transactionBranchDisposed = false;
+			const unsubscribeFork = checkout.mainBranch.events.on("fork", (branch) => {
+				branch.events.on("dispose", () => {
+					transactionBranchDisposed = true;
+				});
+			});
+			checkout.transaction.start();
+			remote.root = 6;
+			provider.synchronizeMessages();
+			let checkoutDisposeEmitted = false;
+			checkout.events.on("dispose", () => {
+				checkoutDisposeEmitted = true;
+			});
+			const failure = new Error("afterBatch upgrade failure with an incoming change");
+			const unsubscribe = checkout.events.on("afterBatch", () => {
+				throw failure;
+			});
+			try {
+				assert.throws(
+					() =>
+						checkout.viewWith(
+							new TreeViewConfigurationAlpha({
+								schema: [SchemaFactory.number, SchemaFactory.string],
+								autoUpgradeSchema: true,
+							}),
+							true,
+						),
+					(error) => error === failure,
+				);
+				assert.equal(checkout.forest.anchors.slots.has(ViewSlot), false);
+				assert.equal(checkout.disposed, true);
+				assert.equal(transactionBranchDisposed, true);
+				assert.equal(checkoutDisposeEmitted, true);
+				assert.throws(
+					() => checkout.transaction.start(),
+					validateUsageError("Transactor is disposed"),
+				);
+				assert.equal(remote.root, 6);
+			} finally {
+				unsubscribe();
+				unsubscribeFork();
+				remote.dispose();
+			}
+		});
+
 		for (const shared of [false, true]) {
 			for (const disposeCheckoutOnViewDispose of [undefined, false, true]) {
 				it(`disposes checkout according to view option ${disposeCheckoutOnViewDispose} (shared: ${shared})`, () => {

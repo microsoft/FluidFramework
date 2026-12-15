@@ -101,6 +101,7 @@ import {
 	type ReadSchema,
 	type TreeView,
 	type TreeViewConfiguration,
+	type TreeViewConfigurationAlpha,
 	type UnsafeUnknownSchema,
 	type ViewableTree,
 	type UntypedTreeView,
@@ -1050,6 +1051,10 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			// When each transaction is started, make a restorable checkpoint of the current state of removed roots
 			const restoreRemovedRoots = this.#removedRoots.createCheckpoint();
 			return (result, viewUpdate: SharedTreeChange | undefined) => {
+				// Disposal only needs to release transaction resources, not restore the discarded forest.
+				if (this.disposed) {
+					return;
+				}
 				const newHead = this.#transaction.branch.getHead();
 				switch (result) {
 					case InternalTransactionResult.Abort: {
@@ -1227,7 +1232,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	 * "forbidden during a change event" {@link UsageError} via {@link EditLock.checkUnlocked}.
 	 *
 	 * @remarks
-	 * Shared by both the local and remote `changed` emission paths in `CheckoutBase.#onAfterBranchChange`.
+	 * Shared by batch application and the local and remote `changed` emission paths.
 	 * The `try`/`finally` ensures the lock is released even if a listener throws.
 	 */
 	#emitChangedLocked(emit: () => void, reason: string = "a change event callback"): void {
@@ -1247,23 +1252,25 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	readonly #onAfterChange = (event: SharedTreeBranchChange<SharedTreeChange>): void => {
-		this.#editLock.lock("a change event callback");
-		this.#events.emit("beforeBatch", event);
-		if (event.change !== undefined) {
-			const revision =
-				event.type === "rebase"
-					? this.#transaction.activeBranch.getHead().revision
-					: event.change.revision;
+		this.breaker.run(() => {
+			this.#emitChangedLocked(() => {
+				this.#events.emit("beforeBatch", event);
+				if (event.change !== undefined) {
+					const revision =
+						event.type === "rebase"
+							? this.#transaction.activeBranch.getHead().revision
+							: event.change.revision;
 
-			this.#applyInternalChange(event.change.change, revision);
-		}
-		this.#events.emit("afterBatch");
-		this.#editLock.unlock();
-		if (event.type === "append") {
-			for (const commit of event.newCommits) {
-				this.#validateCommit(commit);
+					this.#applyInternalChange(event.change.change, revision);
+				}
+				this.#events.emit("afterBatch");
+			});
+			if (event.type === "append") {
+				for (const commit of event.newCommits) {
+					this.#validateCommit(commit);
+				}
 			}
-		}
+		});
 	};
 
 	/**
@@ -1644,19 +1651,50 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	// For the new TreeViewAlpha API
+	/**
+	 * Creates a view using the configured initial schema upgrade policy.
+	 * @param config - The schema and behavior configuration for the view.
+	 * @param disposeCheckoutOnViewDispose - Whether disposing the view also disposes this checkout.
+	 * Defaults to this checkout's {@link CheckoutBase.disposesWithView} policy.
+	 */
 	public viewWith<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
 		config: TreeViewConfiguration<ReadSchema<TRoot>>,
+		disposeCheckoutOnViewDispose?: boolean,
 	): SchematizingSimpleTreeView<TRoot>;
 
 	// For the old TreeView API
 	public viewWith<TRoot extends ImplicitFieldSchema>(
 		config: TreeViewConfiguration<TRoot>,
+		disposeCheckoutOnViewDispose?: boolean,
 	): TreeView<TRoot>;
 
 	public viewWith<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
 		config: TreeViewConfiguration<ReadSchema<TRoot>>,
+		disposeCheckoutOnViewDispose?: boolean,
 	): SchematizingSimpleTreeView<TRoot> {
-		return this.viewWithInternal(config);
+		const view = this.viewWithInternal(config, disposeCheckoutOnViewDispose);
+		try {
+			const configAlpha = config as TreeViewConfigurationAlpha<ReadSchema<TRoot>>;
+			const { canView, canUpgrade, canInitialize } = view.compatibility;
+			if (configAlpha.autoUpgradeSchema && !canView && !canInitialize) {
+				if (!canUpgrade) {
+					throw new UsageError(
+						"The stored schema cannot be upgraded to the configured view schema. Use a compatible view schema or explicitly migrate the document schema and data.",
+					);
+				}
+				view.upgradeSchema();
+				assert(
+					view.compatibility.canView,
+					"An automatic schema upgrade must make the view usable.",
+				);
+			}
+			return view;
+		} catch (error) {
+			if (!view.disposed) {
+				view.dispose();
+			}
+			throw error;
+		}
 	}
 
 	/**
@@ -1665,7 +1703,8 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	 * @param disposeCheckoutOnViewDispose - Whether disposing the view also disposes this checkout.
 	 * Defaults to this checkout's {@link CheckoutBase.disposesWithView} policy.
 	 * @remarks
-	 * Extends {@link ViewableTree.viewWith} to include the `disposeCheckoutOnViewDispose` parameter.
+	 * Unlike {@link ViewableTree.viewWith}, this does not automatically upgrade the schema.
+	 * It also supports the `disposeCheckoutOnViewDispose` parameter.
 	 */
 	@throwIfBroken
 	public viewWithInternal<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
@@ -2031,10 +2070,14 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	public [disposeSymbol](): void {
-		this.#checkNotDisposed(
-			"The branch has already been disposed and cannot be disposed again.",
-		);
+		// Disposal must remain available after a failed edit breaks the checkout.
+		if (this.disposed) {
+			throw new UsageError(
+				"The branch has already been disposed and cannot be disposed again.",
+			);
+		}
 		this.disposed = true;
+		this.#unregisterFromBranchEvents();
 		this.#transaction.branch.dispose();
 		this.#transaction.dispose();
 		this.#purgeRevertibles();

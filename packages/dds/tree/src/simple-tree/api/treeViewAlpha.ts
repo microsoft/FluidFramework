@@ -17,7 +17,7 @@ import type {
 } from "../fieldSchema.js";
 import type { UnsafeUnknownSchema } from "../unsafeUnknownSchema.js";
 
-import type { TreeViewConfiguration } from "./configuration.js";
+import { TreeViewConfigurationAlpha, type TreeViewConfiguration } from "./configuration.js";
 import type { StagedUpgradeStatus } from "./schemaCompatibilityTester.js";
 import type {
 	ITree,
@@ -174,6 +174,21 @@ export interface TreeViewAlpha<
 }
 
 /**
+ * Preserves configuration options while leaving initial upgrades to the lifecycle helper.
+ */
+function getManualUpgradeConfiguration<TRoot extends ImplicitFieldSchema>(
+	config: TreeViewConfiguration<TRoot>,
+): TreeViewConfiguration<TRoot> {
+	const configAlpha = config as TreeViewConfigurationAlpha<TRoot>;
+	return configAlpha.autoUpgradeSchema
+		? new TreeViewConfigurationAlpha({
+				...configAlpha,
+				autoUpgradeSchema: false,
+			})
+		: config;
+}
+
+/**
  * Operations for initializing or opening a schema-aware view of a SharedTree.
  *
  * @alpha
@@ -186,6 +201,8 @@ export namespace TreeViewAlpha {
 	 * If the tree is viewable as-is, this function does not make any changes to it.
 	 * Otherwise, if a schema upgrade is required to make the tree viewable with the client's view schema, an upgrade is applied immediately before returning the view to the caller.
 	 * Applying a schema upgrade results in an update to the underlying shared document, which can affect other clients.
+	 * Required upgrades are applied regardless of {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
+	 * If an upgrade is impossible, this returns incompatibility diagnostics regardless of that option.
 	 *
 	 * A successful result means the view is usable when this function returns.
 	 * Another client can later change the stored schema; this function does not automatically upgrade the tree again.
@@ -216,7 +233,7 @@ export namespace TreeViewAlpha {
 		tree: ITree,
 		config: TreeViewConfiguration<TRoot>,
 	): ViewExistingResult<TRoot> {
-		const view = asTreeViewAlpha(tree.viewWith(config));
+		const view = asTreeViewAlpha(tree.viewWith(getManualUpgradeConfiguration(config)));
 		try {
 			const status = view.compatibility;
 			if (status.canInitialize) {
@@ -257,6 +274,7 @@ export namespace TreeViewAlpha {
 	 *
 	 * An already-initialized tree is rejected without changing its schema or content.
 	 * If the initial content does not match the schema, no view is retained and you can retry with valid content.
+	 * This function does not upgrade existing trees, regardless of {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
 	 *
 	 * The returned view is ready to use, but another client can later change the stored schema.
 	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView}.
@@ -289,7 +307,7 @@ export namespace TreeViewAlpha {
 		config: TreeViewConfiguration<TRoot>,
 		initialContent: InsertableTreeFieldFromImplicitField<TRoot>,
 	): TreeViewAlpha<TRoot> {
-		const view = tree.viewWith(config);
+		const view = tree.viewWith(getManualUpgradeConfiguration(config));
 		try {
 			view.initialize(initialContent);
 			assert(
