@@ -115,18 +115,28 @@ export function assertSharedTreeReplayEqual(
 ): void {
 	const leftCheckout = initial.fork();
 	const rightCheckout = initial.fork();
-	for (const [checkout, path] of [
-		[leftCheckout, left],
-		[rightCheckout, right],
-	] as const) {
-		assert(path.filter((change) => change.revision === undefined).length <= 1);
-		for (const change of path) {
-			checkout.mainBranch.apply(change, CommitKind.Default, undefined);
+	try {
+		for (const [checkout, path] of [
+			[leftCheckout, left],
+			[rightCheckout, right],
+		] as const) {
+			assert(path.filter((change) => change.revision === undefined).length <= 1);
+			for (const change of path) {
+				checkout.mainBranch.apply(change, CommitKind.Default, undefined);
+			}
 		}
+		validateViewConsistency(leftCheckout, rightCheckout);
+	} finally {
+		disposeIfUnlocked(rightCheckout);
+		disposeIfUnlocked(leftCheckout);
 	}
-	validateViewConsistency(leftCheckout, rightCheckout);
-	rightCheckout.dispose();
-	leftCheckout.dispose();
+}
+
+/** Dispose usable checkouts without masking a failed edit with a lock error. */
+function disposeIfUnlocked(checkout: TreeCheckout): void {
+	if (!checkout.isLocked) {
+		checkout.dispose();
+	}
 }
 
 function createFamily(): SharedTreeChangeFamily {
@@ -258,7 +268,7 @@ export function testSharedTreeAxioms<TConfig>(
 		adapter = new SharedTreeAxiomAdapter(createFamily(), mintRevisionTag);
 	});
 	afterEach(() => {
-		parent.dispose();
+		disposeIfUnlocked(parent);
 	});
 
 	function historiesOfDepth(depth: number, checkout: TreeCheckout = parent) {
@@ -294,7 +304,7 @@ export function testSharedTreeAxioms<TConfig>(
 					}
 				} finally {
 					parent = initial;
-					seeded.dispose();
+					disposeIfUnlocked(seeded);
 				}
 			}
 			if (reason !== undefined) {
@@ -390,21 +400,24 @@ export function testSharedTreeAxioms<TConfig>(
 			let scenarioNumber = 0;
 			for (const [changeA] of historiesOfDepth(1)) {
 				const fork = parent.fork();
-				fork.mainBranch.apply(changeA, CommitKind.Default, undefined);
+				try {
+					fork.mainBranch.apply(changeA, CommitKind.Default, undefined);
 
-				const rollback = adapter.invert(changeA, true);
-				for (const [changeB] of historiesOfDepth(1, fork)) {
-					const metadata = defaultRevisionMetadataFromChanges([changeA, changeB]);
+					const rollback = adapter.invert(changeA, true);
+					for (const [changeB] of historiesOfDepth(1, fork)) {
+						const metadata = defaultRevisionMetadataFromChanges([changeA, changeB]);
 
-					// Act: (B ↷ A⁻¹) ↷ A
-					const rebasedOnce = adapter.rebase(changeB, rollback, metadata);
-					const rebasedTwice = adapter.rebase(rebasedOnce, changeA, metadata);
+						// Act: (B ↷ A⁻¹) ↷ A
+						const rebasedOnce = adapter.rebase(changeB, rollback, metadata);
+						const rebasedTwice = adapter.rebase(rebasedOnce, changeA, metadata);
 
-					// Verify (B ↷ A⁻¹) ↷ A <=> B
-					assertSharedTreeReplayEqual(fork, [rebasedTwice], [changeB]);
-					scenarioNumber++;
+						// Verify (B ↷ A⁻¹) ↷ A <=> B
+						assertSharedTreeReplayEqual(fork, [rebasedTwice], [changeB]);
+						scenarioNumber++;
+					}
+				} finally {
+					disposeIfUnlocked(fork);
 				}
-				fork.dispose();
 			}
 		});
 
@@ -451,19 +464,22 @@ export function testSharedTreeAxioms<TConfig>(
 			for (const trunkEdits of trunkHistories) {
 				const composed = adapter.compose(trunkEdits);
 				const fork = parent.fork();
-				fork.mainBranch.apply(composed, CommitKind.Default, undefined);
-				for (const [branchEdit] of branchHistories) {
-					const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
+				try {
+					fork.mainBranch.apply(composed, CommitKind.Default, undefined);
+					for (const [branchEdit] of branchHistories) {
+						const metadata = defaultRevisionMetadataFromChanges([...trunkEdits, branchEdit]);
 
-					// Act: B1 ↷ (T1 ○ T2)
-					const overComposed = adapter.rebase(branchEdit, composed, metadata);
+						// Act: B1 ↷ (T1 ○ T2)
+						const overComposed = adapter.rebase(branchEdit, composed, metadata);
 
-					// Verify B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2
-					const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
-					assertSharedTreeReplayEqual(fork, [overComposed], [overSingles]);
-					scenarioNumber++;
+						// Verify B1 ↷ (T1 ○ T2) <=> (B1 ↷ T1) ↷ T2
+						const overSingles = adapter.rebaseOverSingles(branchEdit, trunkEdits, metadata);
+						assertSharedTreeReplayEqual(fork, [overComposed], [overSingles]);
+						scenarioNumber++;
+					}
+				} finally {
+					disposeIfUnlocked(fork);
 				}
-				fork.dispose();
 			}
 		});
 
@@ -473,24 +489,27 @@ export function testSharedTreeAxioms<TConfig>(
 			let scenarioNumber = 1;
 			for (const [trunkEdit] of trunkHistories) {
 				const fork = parent.fork();
-				fork.mainBranch.apply(trunkEdit, CommitKind.Default, undefined);
-				for (const branchEdits of branchHistories) {
-					const metadata = defaultRevisionMetadataFromChanges([trunkEdit, ...branchEdits]);
+				try {
+					fork.mainBranch.apply(trunkEdit, CommitKind.Default, undefined);
+					for (const branchEdits of branchHistories) {
+						const metadata = defaultRevisionMetadataFromChanges([trunkEdit, ...branchEdits]);
 
-					// Act: (B1 ○ B2) ↷ T
-					const composed = adapter.compose(branchEdits);
-					const composedAndRebased = adapter.rebase(composed, trunkEdit, metadata);
+						// Act: (B1 ○ B2) ↷ T
+						const composed = adapter.compose(branchEdits);
+						const composedAndRebased = adapter.rebase(composed, trunkEdit, metadata);
 
-					// Verify: (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))
-					const b1Rebased = adapter.rebase(branchEdits[0], trunkEdit, metadata);
-					const b1Rollback = adapter.invert(branchEdits[0], true);
-					const sandwich = adapter.compose([b1Rollback, trunkEdit, b1Rebased]);
-					const b2Rebased = adapter.rebase(branchEdits[1], sandwich, metadata);
-					const rebasedAndComposed = adapter.compose([b1Rebased, b2Rebased]);
-					assertSharedTreeReplayEqual(fork, [composedAndRebased], [rebasedAndComposed]);
-					scenarioNumber++;
+						// Verify: (B1 ○ B2) ↷ T <=> (B1 ↷ T) ○ (B2 ↷ (B1⁻¹ ○ T ○ (B1 ↷ T)))
+						const b1Rebased = adapter.rebase(branchEdits[0], trunkEdit, metadata);
+						const b1Rollback = adapter.invert(branchEdits[0], true);
+						const sandwich = adapter.compose([b1Rollback, trunkEdit, b1Rebased]);
+						const b2Rebased = adapter.rebase(branchEdits[1], sandwich, metadata);
+						const rebasedAndComposed = adapter.compose([b1Rebased, b2Rebased]);
+						assertSharedTreeReplayEqual(fork, [composedAndRebased], [rebasedAndComposed]);
+						scenarioNumber++;
+					}
+				} finally {
+					disposeIfUnlocked(fork);
 				}
-				fork.dispose();
 			}
 		});
 

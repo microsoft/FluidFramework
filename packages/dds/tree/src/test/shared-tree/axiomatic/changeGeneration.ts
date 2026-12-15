@@ -62,12 +62,17 @@ export function* generateSharedTreeChanges(
 				change: tagChange(after.change, after.revision),
 			};
 		} finally {
-			try {
-				while (checkout.transaction.size > 0) {
-					checkout.transaction.abort();
+			// A failed edit can leave the lock held. Do not mask that failure during cleanup.
+			if (!checkout.isLocked) {
+				try {
+					while (checkout.transaction.size > 0) {
+						checkout.transaction.abort();
+					}
+				} finally {
+					if (!checkout.isLocked) {
+						checkout.dispose();
+					}
 				}
-			} finally {
-				checkout.dispose();
 			}
 		}
 	}

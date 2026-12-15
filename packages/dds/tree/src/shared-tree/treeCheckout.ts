@@ -2038,6 +2038,15 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.editor.schema.setStoredSchema(this.storedSchema.clone(), newSchema);
 	}
 
+	/**
+	 * Whether the edit lock currently prevents edits and disposal.
+	 * The lock can be held during normal change processing or remain held after a failed edit.
+	 * This getter remains readable after failure; an unlocked checkout is not necessarily safe to use.
+	 */
+	public get isLocked(): boolean {
+		return this.#editLock.isLocked;
+	}
+
 	public dispose(): void {
 		this.#editLock.checkUnlocked("Disposing a view");
 		this[disposeSymbol]();
