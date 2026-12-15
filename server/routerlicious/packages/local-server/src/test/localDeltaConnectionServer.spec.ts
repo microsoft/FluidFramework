@@ -490,6 +490,52 @@ describe("LocalDeltaConnectionServer", () => {
 			await deltaConnectionServer.close();
 		});
 
+		it("close does not run client disconnect handling inside the close call", async () => {
+			// Test drivers call close() without awaiting it from synchronous Mocha hooks, so any client work that
+			// close() runs synchronously counts against the hook's timeout.
+			const { loadSpy, closeSpy } = spyOnOrderers();
+			const clientCount = 50;
+			const clients = Array.from({ length: clientCount }, (_, i) =>
+				connectNewClient(i % 2 === 0 ? "write" : "read", `userId${i}`),
+			);
+			await Promise.all(clients.map(async ([, connectedP]) => connectedP));
+
+			let closeReturned = false;
+			let disconnectsDuringClose = 0;
+			let disconnects = 0;
+			for (const [socket] of clients) {
+				socket.on("disconnect", () => {
+					disconnects++;
+					if (!closeReturned) {
+						disconnectsDuringClose++;
+					}
+				});
+			}
+
+			const closeP = deltaConnectionServer.close();
+			closeReturned = true;
+
+			assert.equal(
+				disconnectsDuringClose,
+				0,
+				"close() should return before running any client disconnect handling",
+			);
+
+			await closeP;
+
+			assert.equal(disconnects, clientCount, "every client should observe a disconnect");
+			for (const [socket] of clients) {
+				assert.equal((socket as LocalWebSocket).connected, false);
+			}
+			let opsAfterClose = 0;
+			for (const [socket] of clients) {
+				socket.on("op", () => opsAfterClose++);
+			}
+			publishToDocumentRoom();
+			assert.equal(opsAfterClose, 0, "closed server should not deliver ops");
+			await assertCreatedOrderersClosed(loadSpy, closeSpy);
+		});
+
 		it("fails connections attempted after close promptly", async () => {
 			await deltaConnectionServer.close();
 
