@@ -10,6 +10,7 @@ import type {
 	IRuntime,
 } from "@fluidframework/container-definitions/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
+import { MockLogger } from "@fluidframework/telemetry-utils/internal";
 import Sinon from "sinon";
 
 import { RuntimeFactoryHelper } from "../runtimeFactoryHelper.js";
@@ -127,6 +128,31 @@ describe("RuntimeFactoryHelper", () => {
 			dispose,
 			Sinon.match.instanceOf(Error).and(Sinon.match({ message: rejection })),
 		);
+		unit.verify();
+	});
+
+	it("Preserves the initialization rejection and logs a disposal failure", async () => {
+		const logger = new MockLogger();
+		const contextWithLogger: Partial<IContainerContext> = { ...context, taggedLogger: logger };
+		const error = new Error("Initialization failed");
+		const disposalError = new Error("Disposal failed");
+		unit.expects("instantiateFirstTime").once();
+		unit.expects("hasInitialized").once().rejects(error);
+		dispose.throws(disposalError);
+
+		await assert.rejects(
+			helper.instantiateRuntime(contextWithLogger as IContainerContext, false),
+			(rejection: unknown) => rejection === error,
+		);
+
+		Sinon.assert.calledOnceWithExactly(dispose, Sinon.match({ message: error.message }));
+		logger.assertMatch([
+			{
+				eventName: "RuntimeFactoryHelperDisposeException",
+				category: "error",
+				error: disposalError.message,
+			},
+		]);
 		unit.verify();
 	});
 
