@@ -388,6 +388,10 @@ const stashedSessionId = '8477b8d5-cf6c-4673-8345-8f076a8f9bc6' as SessionId;
 
 /**
  * A {@link https://github.com/microsoft/FluidFramework/blob/main/experimental/dds/tree/README.md | distributed tree}.
+ * @deprecated This class will become internal in release 3.20.0.
+ * Use {@link ISharedTree} as the type of a tree instance.
+ * Use {@link createSharedTree} to create a tree instead of {@link SharedTree.create}.
+ * Use {@link SharedTreeFactory} to register the tree with a data store instead of {@link SharedTree.(getFactory:3)}.
  * @alpha
  */
 export class SharedTree extends SharedObject<ISharedTreeEvents> implements ISharedTree {
