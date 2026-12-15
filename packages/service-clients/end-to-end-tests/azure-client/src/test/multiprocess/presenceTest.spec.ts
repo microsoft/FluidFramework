@@ -11,6 +11,7 @@ import type { AttendeeId } from "@fluidframework/presence";
 import { timeoutAwait, timeoutPromise } from "@fluidframework/test-utils/internal";
 
 import type { MessageFromChild } from "./messageTypes.js";
+import { presenceDiagnosticsEnabled } from "./messageTypes.js";
 import {
 	connectAndListenForAttendees,
 	connectAndWaitForAttendees,
@@ -21,6 +22,7 @@ import {
 	getLatestValueResponses,
 	isBadGatewayError,
 	registerWorkspaceOnChildren,
+	reportPresenceFailure,
 	testConsole,
 	waitForLatestMapValueUpdates,
 	waitForLatestValueUpdates,
@@ -271,6 +273,9 @@ describe(`Presence with AzureClient`, () => {
 							durationMs: allAttendeesFullyJoinedTimeoutMs,
 							errorMsg: "Not all attendees fully joined",
 						}).catch(async (error) => {
+							const diagnosticReport = presenceDiagnosticsEnabled
+								? reportPresenceFailure(children, "allAttendeesFullyJoined")
+								: undefined;
 							// Ideally this information would just be in the timeout error message, but that
 							// must be a resolved string (not dynamic). So, just log it separately.
 							testConsole.log(
@@ -299,6 +304,10 @@ describe(`Presence with AzureClient`, () => {
 							// If there are less than 10 children, get all reports.
 							// Otherwise, just child 0 and those not fully joined.
 							setTestTimeout(this, 0); // Disable test timeout. Will throw within 20s below.
+							if (diagnosticReport !== undefined) {
+								await diagnosticReport;
+								throw error;
+							}
 							const childrenRequestedToReport =
 								children.length <= 10
 									? children

@@ -21,6 +21,7 @@ import type { PresenceStatesInternal } from "@fluid-internal/presence-definition
 import type { IAudience } from "@fluidframework/container-definitions";
 import type { IEmitter, Listenable } from "@fluidframework/core-interfaces/internal";
 import { assert } from "@fluidframework/core-utils/internal";
+import type { TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
 
 import { revealOpaqueJson, TimerManager } from "@fluid-internal/presence-runtime/utils";
 
@@ -104,6 +105,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		private readonly datastore: SystemWorkspaceDatastore,
 		public readonly events: Listenable<AttendeesEvents> & IEmitter<AttendeesEvents>,
 		private readonly audience: IAudience,
+		private readonly joinDiagnostics: TelemetryLoggerExt | undefined,
 	) {
 		this.#selfAttendee = new SessionClient(attendeeId);
 		this.attendees.set(attendeeId, this.#selfAttendee);
@@ -141,13 +143,33 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 			revealOpaqueJson(remoteDatastore.clientToSessionId),
 		)) {
 			const attendeeId = value.value;
+			const isSender = senderConnectionId === clientConnectionId;
+			const isInAudience = audienceMembers.has(clientConnectionId);
 			const { attendee, isJoining } = this.#ensureAttendee({
 				attendeeId,
 				clientConnectionId,
 				order: value.rev,
-				isSender: senderConnectionId === clientConnectionId,
-				isInAudience: audienceMembers.has(clientConnectionId),
+				isSender,
+				isInAudience,
 			});
+			if (
+				this.joinDiagnostics !== undefined &&
+				(isJoining || attendee.getConnectionStatus() !== AttendeeStatus.Connected)
+			) {
+				this.joinDiagnostics.sendTelemetryEvent({
+					eventName: "PresenceTestJoin",
+					details: {
+						phase: isJoining ? "attendeeJoined" : "attendeeStillDisconnected",
+						attendeeId,
+						connectionId: clientConnectionId,
+						senderConnectionId,
+						isSender,
+						isInAudience,
+						order: value.rev,
+						knownOrder: attendee.order,
+					},
+				});
+			}
 			// If the attendee is joining the session, add them to the list of joining attendees to be announced later.
 			if (isJoining) {
 				postUpdateActions.push(() => this.events.emit("attendeeConnected", attendee));
@@ -364,6 +386,7 @@ export function createSystemWorkspace(
 	datastore: SystemWorkspaceDatastore,
 	events: Listenable<AttendeesEvents> & IEmitter<AttendeesEvents>,
 	audience: IAudience,
+	joinDiagnostics?: TelemetryLoggerExt,
 ): {
 	workspace: SystemWorkspace;
 	statesEntry: {
@@ -371,7 +394,13 @@ export function createSystemWorkspace(
 		public: AnyWorkspace<StatesWorkspaceSchema>;
 	};
 } {
-	const workspace = new SystemWorkspaceImpl(attendeeId, datastore, events, audience);
+	const workspace = new SystemWorkspaceImpl(
+		attendeeId,
+		datastore,
+		events,
+		audience,
+		joinDiagnostics,
+	);
 	return {
 		workspace,
 		statesEntry: {

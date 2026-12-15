@@ -91,6 +91,7 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 	};
 
 	private readonly mc: MonitoringContext;
+	private readonly joinDiagnostics: TelemetryLoggerExt | undefined;
 
 	public constructor(
 		private readonly runtime: IEphemeralRuntime,
@@ -98,12 +99,17 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 	) {
 		this.mc = createChildMonitoringContext({ logger: runtime.logger, namespace: "Presence" });
 		this.mc.logger.sendTelemetryEvent({ eventName: "PresenceInstantiated" });
+		this.joinDiagnostics =
+			this.mc.config.getBoolean("Fluid.Presence.Test.Diagnostics") === true
+				? this.mc.logger
+				: undefined;
 
 		[this.#datastoreManager, this.#systemWorkspace] = setupSubComponents(
 			attendeeId,
 			runtime,
 			this.events,
 			this.mc.logger,
+			this.joinDiagnostics,
 			this,
 		);
 		this.attendees = this.#systemWorkspace;
@@ -129,7 +135,7 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 			runtime.getJoinedStatus() !== "disconnected" &&
 			audience.getMember(clientId) !== undefined
 		) {
-			this.#onJoin(clientId, /* alternateUpdateProvider */ undefined);
+			this.#onJoin(clientId, /* alternateUpdateProvider */ undefined, "alreadyInAudience");
 		}
 	}
 
@@ -137,7 +143,11 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 		// Check specifically for self join that indicates stable audience
 		// and is preferred trigger for presence join.
 		if (clientConnectionId === this.runtime.getClientId()) {
-			this.#onJoin(clientConnectionId, /* alternateUpdateProvider */ undefined);
+			this.#onJoin(
+				clientConnectionId,
+				/* alternateUpdateProvider */ undefined,
+				"selfAddedToAudience",
+			);
 		}
 	}
 
@@ -148,7 +158,19 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 	#onJoin(
 		clientConnectionId: ClientConnectionId,
 		alternateUpdateProvider: ClientConnectionId | undefined,
+		trigger: string,
 	): void {
+		this.joinDiagnostics?.sendTelemetryEvent({
+			eventName: "PresenceTestJoin",
+			details: {
+				phase: "selfJoin",
+				trigger,
+				connectionId: clientConnectionId,
+				alternateUpdateProvider,
+				alreadyJoined: this.joined,
+				audienceSize: this.runtime.getAudience().getMembers().size,
+			},
+		});
 		// System workspace is notified even if already "joined", to handle the
 		// audience -> attendee status updates.
 		this.#systemWorkspace.onConnectionAdded(
@@ -166,6 +188,10 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 	private onDisconnected(): void {
 		this.joined = false;
 		const currentClientId = this.runtime.getClientId();
+		this.joinDiagnostics?.sendTelemetryEvent({
+			eventName: "PresenceTestJoin",
+			details: { phase: "disconnected", connectionId: currentClientId },
+		});
 		if (currentClientId !== undefined) {
 			this.removeClientConnectionId(currentClientId);
 		}
@@ -197,7 +223,11 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 		if (!local && !this.joined) {
 			const selfClientId = this.runtime.getClientId();
 			assert(selfClientId !== undefined, 0xcbf /* Received signal without clientId */);
-			this.#onJoin(selfClientId, /* alternateUpdateProvider */ message.clientId);
+			this.#onJoin(
+				selfClientId,
+				/* alternateUpdateProvider */ message.clientId,
+				"remoteSignal",
+			);
 		}
 
 		this.#datastoreManager.processSignal(
@@ -224,6 +254,7 @@ function setupSubComponents(
 	events: Listenable<PresenceEvents & AttendeesEvents> &
 		IEmitter<PresenceEvents & AttendeesEvents>,
 	logger: TelemetryLoggerExt,
+	joinDiagnostics: TelemetryLoggerExt | undefined,
 	presence: Presence,
 ): [PresenceDatastoreManager, SystemWorkspace] {
 	const systemWorkspaceDatastore: SystemWorkspaceDatastore = {
@@ -234,6 +265,7 @@ function setupSubComponents(
 		systemWorkspaceDatastore,
 		events,
 		runtime.getAudience(),
+		joinDiagnostics,
 	);
 	const datastoreManager = new PresenceDatastoreManagerImpl(
 		attendeeId,
@@ -243,6 +275,7 @@ function setupSubComponents(
 		presence,
 		systemWorkspaceDatastore,
 		systemWorkspaceConfig.statesEntry,
+		joinDiagnostics,
 	);
 	return [datastoreManager, systemWorkspaceConfig.workspace];
 }

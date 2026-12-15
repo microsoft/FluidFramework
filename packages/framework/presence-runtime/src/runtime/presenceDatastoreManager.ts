@@ -243,6 +243,7 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 		private readonly presence: Presence,
 		systemWorkspaceDatastore: SystemWorkspaceDatastore,
 		systemWorkspace: AnyWorkspaceEntry<StatesWorkspaceSchema>,
+		private readonly joinDiagnostics?: TelemetryLoggerExt,
 	) {
 		// eslint-disable-next-line @typescript-eslint/consistent-type-assertions
 		this.datastore = { "system:presence": systemWorkspaceDatastore } as PresenceDatastore;
@@ -656,6 +657,16 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 
 		if (local) {
 			const deliveryDelta = received - message.content.sendTimestamp;
+			if (message.type === joinMessageType) {
+				this.joinDiagnostics?.sendTelemetryEvent({
+					eventName: "PresenceTestJoin",
+					details: {
+						phase: "joinRequestEcho",
+						connectionId: message.clientId,
+						elapsedMs: deliveryDelta,
+					},
+				});
+			}
 			// Limit returnedMessages count to 256 such that newest message
 			// always contributes at least 1/256th to the average. Older
 			// messages have more weight, but that diminishes as new messages
@@ -674,10 +685,21 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 		const postUpdateActions: PostUpdateAction[] = [];
 
 		if (message.type === joinMessageType) {
+			const joinedStatus = this.runtime.getJoinedStatus();
+			this.joinDiagnostics?.sendTelemetryEvent({
+				eventName: "PresenceTestJoin",
+				details: {
+					phase: "joinRequestReceived",
+					connectionId: this.runtime.getClientId(),
+					requestor: message.clientId,
+					providers: JSON.stringify(message.content.updateProviders),
+					joinedStatus,
+				},
+			});
 			// It is possible for some signals to come in while client is not connected due
 			// to how work is scheduled. If we are not connected, we can't respond to the
 			// join request. We will make our own Join request once we are connected.
-			if (this.runtime.getJoinedStatus() !== "disconnected") {
+			if (joinedStatus !== "disconnected") {
 				this.prepareJoinResponse(message.content.updateProviders, message.clientId);
 			}
 			// It is okay to continue processing the contained updates even if we are not
@@ -688,6 +710,16 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 			if (joinResponseFor) {
 				const selfClientId = this.runtime.getClientId();
 				assert(selfClientId !== undefined, 0xcbd /* Received signal without clientId */);
+				this.joinDiagnostics?.sendTelemetryEvent({
+					eventName: "PresenceTestJoin",
+					details: {
+						phase: "joinResponseReceived",
+						connectionId: selfClientId,
+						senderConnectionId: message.clientId,
+						responseFor: JSON.stringify(joinResponseFor),
+						snapshotReason: this.reasonForCompleteSnapshot,
+					},
+				});
 
 				let justGainedCompleteSnapshot = false;
 				if (joinResponseFor.includes(selfClientId)) {
@@ -798,6 +830,17 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 		for (const action of postUpdateActions) {
 			action();
 		}
+		if (message.type === datastoreUpdateMessageType && message.content.joinResponseFor) {
+			this.joinDiagnostics?.sendTelemetryEvent({
+				eventName: "PresenceTestJoin",
+				details: {
+					phase: "joinResponseApplied",
+					connectionId: this.runtime.getClientId(),
+					senderConnectionId: message.clientId,
+					snapshotReason: this.reasonForCompleteSnapshot,
+				},
+			});
+		}
 	}
 
 	/**
@@ -817,6 +860,16 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 			if (minResponseTime <= now) {
 				if (this.reasonForCompleteSnapshot) {
 					this.broadcastAllKnownState();
+				} else {
+					this.joinDiagnostics?.sendTelemetryEvent({
+						eventName: "PresenceTestJoin",
+						details: {
+							phase: "joinResponseDeferred",
+							connectionId: this.runtime.getClientId(),
+							pendingRequests: this.broadcastRequests.size,
+							reason: "incompleteSnapshot",
+						},
+					});
 				}
 			} else {
 				// No response needed yet - schedule a later attempt
@@ -917,7 +970,21 @@ export class PresenceDatastoreManagerImpl implements PresenceDatastoreManager {
 		// primary response, but do not yet have complete snapshot, we need to
 		// delay a full response, until we think we have complete snapshot. In
 		// the meantime we will send partial updates as usual.
-		if (this.reasonForCompleteSnapshot && updateProviders.includes(selfClientId)) {
+		const isPrimary = updateProviders.includes(selfClientId);
+		this.joinDiagnostics?.sendTelemetryEvent({
+			eventName: "PresenceTestJoin",
+			details: {
+				phase: "joinResponseScheduled",
+				connectionId: selfClientId,
+				requestor,
+				isPrimary,
+				delayMs: joinResponseDelayMs,
+				relativeResponseOrder,
+				snapshotReason: this.reasonForCompleteSnapshot,
+				pendingRequests: this.broadcastRequests.size,
+			},
+		});
+		if (this.reasonForCompleteSnapshot && isPrimary) {
 			// Use regular message queue to handle timing of the broadcast.
 			// Any more immediate broadcasts will accelerate the response time.
 			// As a primary responder, it is expected that broadcast will happen and

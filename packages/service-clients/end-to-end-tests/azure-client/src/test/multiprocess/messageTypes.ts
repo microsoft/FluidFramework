@@ -32,6 +32,17 @@ export interface EventEntry {
 	details?: string;
 }
 
+export const presenceDiagnosticsEnabled =
+	process.env.FLUID_TEST_PRESENCE_DIAGNOSTICS === "true";
+
+export interface PresenceDebugSnapshot {
+	phase: string;
+	phaseElapsedMs: number;
+	connectionState?: number;
+	attendees?: { id: AttendeeId; connected: boolean }[];
+	eventLoopUtilization: number;
+}
+
 /**
  * Message types sent from the orchestrator to the child processes
  */
@@ -213,6 +224,7 @@ interface ConnectedEvent {
 interface DebugReportCompleteEvent {
 	event: "debugReportComplete";
 	log?: EventEntry[];
+	presence?: PresenceDebugSnapshot;
 }
 
 /**
@@ -283,4 +295,5 @@ export interface ErrorEvent {
 	error: string;
 	errorType?: string;
 	statusCode?: number;
+	phase?: string;
 }

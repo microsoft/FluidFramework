@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import { RateLimiter } from "@fluidframework/driver-utils/internal";
-import { MockLogger } from "@fluidframework/telemetry-utils/internal";
+import { MockLogger, mixinMonitoringContext } from "@fluidframework/telemetry-utils/internal";
 import sinon from "sinon";
 
 import { DefaultTokenProvider } from "../defaultTokenProvider.js";
@@ -138,9 +138,9 @@ function createMockFetch(entries: MockFetchEntry[]): MockFetch {
 
 		// Simulate network error
 		if (entry.networkError) {
-			const err = new TypeError(`request to ${inputUrl} failed`);
-			(err as any).code = entry.networkError.code;
-			throw err;
+			throw new TypeError(`request to ${inputUrl} failed`, {
+				cause: { code: entry.networkError.code },
+			});
 		}
 
 		// Dynamic reply
@@ -228,6 +228,71 @@ describe("RouterliciousDriverRestWrapper", () => {
 	});
 
 	describe("get()", () => {
+		it("traces the underlying fetch error and next HTTP response without recording the URL", async () => {
+			const diagnosticLogger = new MockLogger();
+			const { logger: telemetryLogger } = mixinMonitoringContext(
+				diagnosticLogger.toTelemetryLogger(),
+				{
+					getRawConfig: (key) =>
+						key === "Fluid.Presence.Test.Diagnostics" ? true : undefined,
+				},
+			);
+			const diagnosticWrapper = RouterliciousOrdererRestWrapper.load(
+				async () => ({ jwt: token1 }),
+				telemetryLogger,
+				rateLimiter,
+				false,
+			);
+			const sessionPath = "/documents/test-tenant/session/test-document";
+			const sessionUrl = `${testHost}${sessionPath}`;
+			mockFetch = createMockFetch([
+				{ path: sessionPath, networkError: { code: "ECONNRESET" } },
+				{
+					path: sessionPath,
+					expectAnyQuery: true,
+					status: 502,
+					body: "Gateway response body",
+				},
+			]);
+
+			await assert.rejects(diagnosticWrapper.get(sessionUrl), {
+				canRetry: true,
+				errorType: RouterliciousErrorTypes.genericNetworkError,
+			});
+			await assert.rejects(diagnosticWrapper.get(sessionUrl), { statusCode: 502 });
+
+			diagnosticLogger.assertMatch(
+				[
+					{
+						eventName: "PresenceTestRequest",
+						requestKind: "sessionDiscovery",
+						outcome: "fetchError",
+						causeCodes: "ECONNRESET",
+						retryCount: 0,
+					},
+					{
+						eventName: "PresenceTestRequest",
+						outcome: "response",
+						statusCode: 502,
+						retryCount: 1,
+					},
+				],
+				undefined,
+				true,
+				false,
+			);
+			const trace = JSON.stringify(diagnosticLogger.events);
+			for (const excluded of [
+				testHost,
+				"test-tenant",
+				"test-document",
+				"Gateway response body",
+				token1,
+			]) {
+				assert(!trace.includes(excluded));
+			}
+		});
+
 		it("sends a request with auth headers", async () => {
 			mockFetch = createMockFetch([
 				{

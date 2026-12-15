@@ -10,7 +10,7 @@ import { ScopeType } from "@fluidframework/driver-definitions/legacy";
 import type { AttendeeId } from "@fluidframework/presence";
 import { timeoutAwait, timeoutPromise } from "@fluidframework/test-utils/internal";
 
-import { isObjectRecord } from "./messageTypes.js";
+import { isObjectRecord, presenceDiagnosticsEnabled } from "./messageTypes.js";
 import type {
 	ConnectCommand,
 	MessageFromChild,
@@ -86,6 +86,22 @@ interface ChildProcess extends AnyChildProcess {
 	send(message: MessageToChild): boolean;
 }
 
+interface ChildObservation {
+	index: number;
+	test: string;
+	forkedAt: number;
+	readyAt?: number;
+	connectSentAt?: number;
+	writer?: boolean;
+	connectedAt?: number;
+	attendeeId?: AttendeeId;
+	seen: Map<AttendeeId, { firstAt: number; count: number }>;
+	firstError?: Pick<ErrorEvent, "errorType" | "statusCode" | "phase"> & { at: number };
+	exit?: { code?: number; signal?: NodeJS.Signals; at: number };
+}
+
+const childObservations = new WeakMap<ChildProcess, ChildObservation>();
+
 /**
  * Fork child processes to simulate multiple Fluid clients.
  *
@@ -117,6 +133,56 @@ export async function forkChildProcesses(
 			`child ${i}` /* identifier passed to child process */,
 			childLoggingVerbosity /* console logging verbosity */,
 		]);
+		if (presenceDiagnosticsEnabled) {
+			const observed: ChildObservation = {
+				index: i,
+				test: testLabel,
+				forkedAt: Date.now(),
+				seen: new Map(),
+			};
+			childObservations.set(child, observed);
+			child.on("message", (msg: MessageFromChild) => {
+				switch (msg.event) {
+					case "ack": {
+						observed.readyAt ??= Date.now();
+						break;
+					}
+					case "connected": {
+						observed.connectedAt = Date.now();
+						observed.attendeeId = msg.attendeeId;
+						break;
+					}
+					case "attendeeConnected": {
+						const previous = observed.seen.get(msg.attendeeId);
+						if (previous === undefined) {
+							observed.seen.set(msg.attendeeId, { firstAt: Date.now(), count: 1 });
+						} else {
+							previous.count++;
+						}
+						break;
+					}
+					case "error": {
+						observed.firstError ??= {
+							at: Date.now(),
+							phase: msg.phase,
+							errorType: msg.errorType,
+							statusCode: msg.statusCode,
+						};
+						break;
+					}
+					default: {
+						break;
+					}
+				}
+			});
+			child.once("exit", (code, signal) => {
+				observed.exit = {
+					at: Date.now(),
+					code: code ?? undefined,
+					signal: signal ?? undefined,
+				};
+			});
+		}
 		cleanUpAccumulator.push(() => {
 			child.kill();
 			child.removeAllListeners();
@@ -158,6 +224,11 @@ export async function forkChildProcesses(
 export async function executeDebugReports(
 	childrenRequestedToReport: ChildProcess[],
 ): Promise<void> {
+	if (presenceDiagnosticsEnabled) {
+		await Promise.all(childrenRequestedToReport.map(collectPresenceDebugReport));
+		return;
+	}
+
 	const debugReportPromises: Promise<EventEntry[]>[] = [];
 	for (const child of childrenRequestedToReport) {
 		const debugReportPromise = new Promise<EventEntry[]>((resolve) => {
@@ -184,6 +255,96 @@ export async function executeDebugReports(
 			}`,
 		);
 	}
+}
+
+async function collectPresenceDebugReport(child: ChildProcess): Promise<void> {
+	const observed = childObservations.get(child);
+	type Report = Extract<MessageFromChild, { event: "debugReportComplete" }>;
+	const report = await new Promise<Report | undefined>((resolve) => {
+		function finish(result?: Report): void {
+			clearTimeout(timer);
+			child.off("message", onMessage);
+			resolve(result);
+		}
+		function onMessage(msg: MessageFromChild): void {
+			if (msg.event === "debugReportComplete") {
+				finish(msg);
+			}
+		}
+		const timer = setTimeout(finish, 2000);
+		if (!child.connected) {
+			finish();
+			return;
+		}
+		child.on("message", onMessage);
+		const channel: AnyChildProcess = child;
+		channel.send(
+			{ command: "debugReport", sendEventLog: true, reportAttendees: true },
+			(error) => {
+				if (error) {
+					finish();
+				}
+			},
+		);
+	});
+
+	testConsole.log(
+		`[PresenceDiagnostics] childReport ${JSON.stringify({
+			test: observed?.test,
+			child: observed?.index,
+			responded: report !== undefined,
+			snapshot: report?.presence,
+		})}`,
+	);
+	for (const entry of report?.log ?? []) {
+		testConsole.log(
+			`[PresenceDiagnostics] trace ${JSON.stringify({ test: observed?.test, ...entry })}`,
+		);
+	}
+}
+
+export async function reportPresenceFailure(
+	children: ChildProcess[],
+	check: string,
+): Promise<void> {
+	const observations = children.flatMap((child) => childObservations.get(child) ?? []);
+	const test = observations[0]?.test;
+	testConsole.log(
+		`[PresenceDiagnostics] joinFailure ${JSON.stringify({
+			test,
+			check,
+			at: Date.now(),
+			notConnected: observations
+				.filter(({ connectedAt }) => connectedAt === undefined)
+				.map(({ index }) => index),
+		})}`,
+	);
+	for (const { seen, ...observed } of observations) {
+		testConsole.log(
+			`[PresenceDiagnostics] childProgress ${JSON.stringify({
+				...observed,
+				seenAttendees: Array.from(seen, ([id, arrival]) => ({ id, ...arrival })),
+				missingConnectedPeers: observations
+					.filter(
+						(peer) =>
+							peer.index !== observed.index &&
+							peer.attendeeId !== undefined &&
+							!seen.has(peer.attendeeId),
+					)
+					.map(({ index }) => index),
+			})}`,
+		);
+	}
+	await executeDebugReports(children);
+}
+
+function sendConnectCommand(child: ChildProcess, message: ConnectCommand): void {
+	const observed = childObservations.get(child);
+	if (observed !== undefined) {
+		observed.connectSentAt = Date.now();
+		observed.writer = message.scopes.includes(ScopeType.DocWrite);
+	}
+	child.send(message);
 }
 
 /**
@@ -236,7 +397,10 @@ function listenForConnectedResponse({
 		} else if (msg.event === "error") {
 			child.off("message", listener);
 			reject(createChildProcessError(childId, msg));
-		} else if (msg.event !== "ack") {
+		} else if (
+			msg.event !== "ack" &&
+			!(presenceDiagnosticsEnabled && msg.event === "debugReportComplete")
+		) {
 			child.off("message", listener);
 			// This is not strictly required, but is current expectation.
 			reject(
@@ -301,7 +465,7 @@ export async function connectChildProcesses(
 			writeClients > 0 ? [ScopeType.DocWrite, ScopeType.DocRead] : [ScopeType.DocRead],
 			/* connectTimeoutMs */ readyTimeoutMs,
 		);
-		firstChild.send(connectContainerCreator);
+		sendConnectCommand(firstChild, connectContainerCreator);
 	}
 	const { containerCreatorAttendeeId, containerId } = await timeoutAwait(
 		containerReadyPromise,
@@ -310,7 +474,9 @@ export async function connectChildProcesses(
 			errorMsg: "did not receive 'connected' from child process",
 		},
 	).catch(async (error) => {
-		await executeDebugReports([firstChild]);
+		await (presenceDiagnosticsEnabled
+			? reportPresenceFailure(childProcesses, "containerCreator")
+			: executeDebugReports([firstChild]));
 		throw error;
 	});
 
@@ -338,7 +504,7 @@ export async function connectChildProcesses(
 				}),
 			),
 		);
-		child.send(message);
+		sendConnectCommand(child, message);
 	}
 	return { containerCreatorAttendeeId, attendeeIdPromises };
 }
@@ -402,9 +568,28 @@ export async function connectAndListenForAttendees(
 	// An "error" message is output, but the caller does not care about attendee
 	// ids and proceeds.
 	Promise.all(connectResult.attendeeIdPromises)
-		.then(() => console.log("All attendees connected."))
+		.then(() => {
+			if (presenceDiagnosticsEnabled) {
+				const connectMs = children.map((child) => {
+					const observed = childObservations.get(child);
+					return observed?.connectedAt === undefined || observed.connectSentAt === undefined
+						? undefined
+						: observed.connectedAt - observed.connectSentAt;
+				});
+				testConsole.log(
+					`[PresenceDiagnostics] containersConnected ${JSON.stringify({
+						test: childObservations.get(children[0])?.test,
+						connectMs,
+					})}`,
+				);
+			} else {
+				console.log("All attendees connected.");
+			}
+		})
 		.catch((error) => {
-			testConsole.error("Error connecting children:", error);
+			if (!presenceDiagnosticsEnabled) {
+				testConsole.error("Error connecting children:", error);
+			}
 		});
 
 	return { ...connectResult, attendeeCountRequiredPromises };
@@ -456,6 +641,11 @@ export async function connectAndWaitForAttendees(
 	await timeoutAwait(Promise.race([attendeeConnectedPromise, earlyExitPromise]), {
 		durationMs: allAttendeesJoinedTimeoutMs,
 		errorMsg: "child 0 did not receive all 'attendeeConnected' events",
+	}).catch(async (error) => {
+		if (presenceDiagnosticsEnabled) {
+			await reportPresenceFailure(children, "child0AttendeeConnected");
+		}
+		throw error;
 	});
 	return connectAndListenResult;
 }

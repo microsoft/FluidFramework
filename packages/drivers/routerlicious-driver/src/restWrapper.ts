@@ -15,7 +15,11 @@ import {
 	getAuthorizationTokenFromCredentials,
 } from "@fluidframework/server-services-client";
 import type { TelemetryLoggerExt } from "@fluidframework/telemetry-utils/internal";
-import { PerformanceEvent, numberFromString } from "@fluidframework/telemetry-utils/internal";
+import {
+	PerformanceEvent,
+	loggerToMonitoringContext,
+	numberFromString,
+} from "@fluidframework/telemetry-utils/internal";
 import safeStringify from "json-stringify-safe";
 
 import {
@@ -106,8 +110,43 @@ export function getPropsToLogFromResponse(headers: {
 	return additionalProps;
 }
 
+function getTestRequestKind(path: string): string {
+	if (/\/documents\/[^/]+\/session(?:\/|$)/.test(path)) {
+		return "sessionDiscovery";
+	}
+	if (/\/documents(?:\/|$)/.test(path)) {
+		return "document";
+	}
+	return /\/(summaries|blobs|trees|refs|commits|deltas)(?:\/|$)/.exec(path)?.[1] ?? "other";
+}
+
+function getTestErrorCodes(error: unknown): string[] {
+	const rootCause: unknown = error instanceof Error ? error.cause : undefined;
+	const nested: unknown[] =
+		rootCause instanceof AggregateError ? rootCause.errors.slice(0, 4) : [];
+	return [
+		...new Set(
+			[error, rootCause, ...nested].flatMap((cause) => {
+				if (typeof cause !== "object" || cause === null || !("code" in cause)) {
+					return [];
+				}
+				const { code } = cause;
+				return typeof code === "string" &&
+					/^(?:E[\dA-Z_]+|UND_ERR_[\dA-Z_]+|CERT_[\dA-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE)$/.test(
+						code,
+					)
+					? [code]
+					: [];
+			}),
+		),
+	];
+}
+
+let nextTestRequestId = 0;
+
 class RouterliciousRestWrapper extends RestWrapper {
 	readonly #restLess = new RestLessClient();
+	private readonly testDiagnostics: boolean;
 	private token: ITokenResponse | undefined;
 
 	/**
@@ -118,7 +157,7 @@ class RouterliciousRestWrapper extends RestWrapper {
 	readonly #retryCounter = new Map<string, number>();
 
 	constructor(
-		logger: TelemetryLoggerExt,
+		private readonly logger: TelemetryLoggerExt,
 		private readonly rateLimiter: RateLimiter,
 		private readonly fetchRefreshedToken: TokenFetcher,
 		private readonly getAuthorizationHeader: AuthorizationHeaderGetter,
@@ -128,6 +167,10 @@ class RouterliciousRestWrapper extends RestWrapper {
 		defaultQueryString: QueryStringType = {},
 	) {
 		super(baseurl, defaultQueryString);
+		this.testDiagnostics =
+			loggerToMonitoringContext(logger).config.getBoolean(
+				"Fluid.Presence.Test.Diagnostics",
+			) === true;
 	}
 
 	protected async request<T>(
@@ -156,6 +199,22 @@ class RouterliciousRestWrapper extends RestWrapper {
 			});
 		}
 
+		const testRequestStart = this.testDiagnostics ? performanceNow() : undefined;
+		const testRequestDetails =
+			testRequestStart === undefined
+				? undefined
+				: {
+						requestId: nextTestRequestId++,
+						requestKind: getTestRequestKind(completeRequestUrl.pathname),
+						method: requestConfig.method,
+						retryCount: requestRetryCount ?? 0,
+					};
+		if (testRequestDetails !== undefined) {
+			this.logger.sendTelemetryEvent({
+				eventName: "PresenceTestRequest",
+				details: { ...testRequestDetails, outcome: "requestStarted" },
+			});
+		}
 		const config: RequestConfig = {
 			...requestConfig,
 			headers: await this.generateHeaders(requestConfig.headers),
@@ -170,10 +229,31 @@ class RouterliciousRestWrapper extends RestWrapper {
 
 		const res = await this.rateLimiter.schedule(async () => {
 			const perfStart = performanceNow();
+			if (testRequestDetails !== undefined && testRequestStart !== undefined) {
+				this.logger.sendTelemetryEvent({
+					eventName: "PresenceTestRequest",
+					details: {
+						...testRequestDetails,
+						outcome: "fetchStarted",
+						setupElapsedMs: perfStart - testRequestStart,
+					},
+				});
+			}
 			const result = await fetch(completeRequestUrl, fetchRequestConfig).catch(
 				async (error) => {
 					// on failure, add the request entry into the retryCounter map to count the subsequent retries, if any
 					this.#retryCounter.set(requestKey, requestRetryCount ? requestRetryCount + 1 : 1);
+					if (testRequestDetails !== undefined) {
+						this.logger.sendTelemetryEvent({
+							eventName: "PresenceTestRequest",
+							details: {
+								...testRequestDetails,
+								outcome: "fetchError",
+								elapsedMs: performanceNow() - perfStart,
+								causeCodes: getTestErrorCodes(error).join(","),
+							},
+						});
+					}
 
 					const telemetryProps = {
 						driverVersion,
@@ -213,6 +293,22 @@ class RouterliciousRestWrapper extends RestWrapper {
 		});
 
 		const response = res.response;
+		if (testRequestDetails !== undefined) {
+			const correlationId = response.headers.get(CorrelationIdHeaderName);
+			this.logger.sendTelemetryEvent({
+				eventName: "PresenceTestRequest",
+				details: {
+					...testRequestDetails,
+					outcome: "response",
+					elapsedMs: res.duration,
+					statusCode: response.status,
+					requestCorrelationId:
+						correlationId !== null && /^[\w:-]{1,128}$/.test(correlationId)
+							? correlationId
+							: undefined,
+				},
+			});
+		}
 		const headers = headersToMap(response.headers);
 
 		let start = performanceNow();

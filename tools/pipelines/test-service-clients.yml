@@ -57,6 +57,7 @@ stages:
       env:
         FLUID_TEST_SCALE: true # run longer duration tests
         MOCHA_SPEC: lib/test/multiprocess/presenceTest.spec.js
+        FLUID_TEST_PRESENCE_DIAGNOSTICS: "true"
         FLUID_TEST_LOGGER_PKG_SPECIFIER: '@ff-internal/aria-logger' # Contains createTestLogger impl to inject
         FLUID_LOGGER_PROPS: '{ "displayName": "${{variables.pipelineIdentifierForTelemetry}}"}'
         azure__fluid__relay__service__tenantId: $(azure-fluid-relay-service-tenantId)

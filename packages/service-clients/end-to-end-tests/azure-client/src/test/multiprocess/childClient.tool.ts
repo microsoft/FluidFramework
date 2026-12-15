@@ -4,6 +4,7 @@
  */
 
 import { strict as assert } from "node:assert";
+import { performance } from "node:perf_hooks";
 
 import {
 	AzureClient,
@@ -33,7 +34,7 @@ import { createAzureTokenProvider } from "../AzureTokenFactory.js";
 import { TestDataObject } from "../TestDataObject.js";
 import { currentVersion } from "../utils.js";
 
-import { isObjectRecord } from "./messageTypes.js";
+import { isObjectRecord, presenceDiagnosticsEnabled } from "./messageTypes.js";
 import type {
 	MessageFromChild as MessageToParent,
 	MessageToChild as MessageFromParent,
@@ -99,6 +100,7 @@ function selectiveVerboseLog(
 const getOrCreateContainer = async (params: {
 	logger: ITelemetryBaseLogger;
 	onDisconnected: () => void;
+	onPhase: (phase: string) => void;
 	containerId?: string;
 	user: UserIdAndName;
 	scopes?: ScopeType[];
@@ -113,7 +115,8 @@ const getOrCreateContainer = async (params: {
 }> => {
 	let container: IFluidContainer<typeof containerSchema>;
 	let { containerId } = params;
-	const { logger, onDisconnected, user, scopes, createScopes, connectTimeoutMs } = params;
+	const { logger, onDisconnected, onPhase, user, scopes, createScopes, connectTimeoutMs } =
+		params;
 	const connectionProps: AzureRemoteConnectionConfig | AzureLocalConnectionConfig = useAzure
 		? {
 				tenantId,
@@ -141,15 +144,21 @@ const getOrCreateContainer = async (params: {
 				if (v === "Fluid.ContainerRuntime.Test.DisableSummaries") {
 					return true;
 				}
+				if (v === "Fluid.Presence.Test.Diagnostics" && presenceDiagnosticsEnabled) {
+					return true;
+				}
 				return undefined;
 			},
 		},
 	});
 	let services: AzureContainerServices;
 	if (containerId === undefined) {
+		onPhase("createContainer");
 		({ container, services } = await client.createContainer(containerSchema, currentVersion));
+		onPhase("attach");
 		containerId = await container.attach();
 	} else {
+		onPhase("getContainer");
 		({ container, services } = await client.getContainer(
 			containerId,
 			containerSchema,
@@ -256,18 +265,50 @@ class MessageHandler {
 	private container: IFluidContainer | undefined;
 	private presence: Presence | undefined;
 	private readonly workspaces = new Map<string, StatesWorkspace<WorkspaceSchema>>();
+	private phase = "ready";
+	private phaseStart = performance.now();
 
-	private send(msg: MessageToParent): void {
+	private record(eventCategory: string, eventName: string, details?: string): void {
+		if (presenceDiagnosticsEnabled && this.log.length >= 512) {
+			this.log.shift();
+		}
 		this.log.push({
 			timestamp: Date.now(),
 			agentId: process_id,
-			eventCategory: "messageSent",
-			eventName: msg.event,
-			details:
-				msg.event === "debugReportComplete" && msg.log
-					? JSON.stringify({ logLength: msg.log.length })
-					: JSON.stringify(msg),
+			eventCategory,
+			eventName,
+			details,
 		});
+	}
+
+	private readonly setPhase = (phase: string): void => {
+		if (presenceDiagnosticsEnabled) {
+			const now = performance.now();
+			this.record(
+				"lifecycle",
+				phase,
+				JSON.stringify({
+					previous: this.phase,
+					previousElapsedMs: Math.round(now - this.phaseStart),
+				}),
+			);
+			this.phase = phase;
+			this.phaseStart = now;
+		}
+	};
+
+	private send(msg: MessageToParent): void {
+		const details =
+			msg.event === "debugReportComplete" && msg.log
+				? { logLength: msg.log.length }
+				: presenceDiagnosticsEnabled
+					? msg.event === "error"
+						? { errorType: msg.errorType, statusCode: msg.statusCode, phase: msg.phase }
+						: "attendeeId" in msg
+							? { attendeeId: msg.attendeeId }
+							: undefined
+					: msg;
+		this.record("messageSent", msg.event, JSON.stringify(details));
 		send(msg);
 	}
 
@@ -301,18 +342,46 @@ class MessageHandler {
 				// Keep going
 			}
 
+			if (presenceDiagnosticsEnabled) {
+				if (
+					/:(PresenceTestJoin|PresenceTestRequest|JoinRequested|JoinResponse|JoinResponseWhenAlone)$/.test(
+						event.eventName,
+					)
+				) {
+					this.record(
+						"telemetry",
+						event.eventName,
+						typeof event.details === "string" ? event.details : JSON.stringify(event.details),
+					);
+				} else if (
+					/(ConnectionStateChange_|ConnectToDeltaStream|DeltaConnection|WaitBetweenConnectionAttempts|ConnectionReceived|FetchOrdererToken|FetchStorageToken|SkippedSelfJoin|PresenceInstantiated)/.test(
+						event.eventName,
+					)
+				) {
+					this.record(
+						"telemetry",
+						event.eventName,
+						JSON.stringify({
+							state: event.containerConnectionState,
+							duration: event.duration,
+							errorType: event.errorType,
+							statusCode: event.statusCode,
+							retryAfterMs: event.retryAfterMs,
+							clientId: event.clientId,
+						}),
+					);
+				}
+				return;
+			}
 			const interest = telemetryEventInterestLevel(event.eventName);
 			if (interest === "none") {
 				return;
 			}
-			this.log.push({
-				timestamp: Date.now(),
-				agentId: process_id,
-				eventCategory: "telemetry",
-				eventName: event.eventName,
-				details:
-					typeof event.details === "string" ? event.details : JSON.stringify(event.details),
-			});
+			this.record(
+				"telemetry",
+				event.eventName,
+				typeof event.details === "string" ? event.details : JSON.stringify(event.details),
+			);
 			if (verbosity.includes("telem")) {
 				selectiveVerboseLog(event, logLevel);
 			}
@@ -321,7 +390,11 @@ class MessageHandler {
 
 	private readonly onDisconnected = (): void => {
 		// Test state is a bit fragile and does not account for reconnections.
-		this.send({ event: "error", error: `${process_id}: Container disconnected` });
+		this.send({
+			event: "error",
+			error: `${process_id}: Container disconnected`,
+			phase: presenceDiagnosticsEnabled ? this.phase : undefined,
+		});
 	};
 
 	private registerWorkspace(
@@ -427,7 +500,12 @@ class MessageHandler {
 			return;
 		}
 
-		// All other message must wait if connect is in progress
+		if (presenceDiagnosticsEnabled && msg.command === "debugReport") {
+			this.handleDebugReport(msg);
+			return;
+		}
+
+		// All other messages must wait if connect is in progress.
 		if (this.msgQueue !== undefined) {
 			this.msgQueue.push(msg);
 			return;
@@ -505,18 +583,24 @@ class MessageHandler {
 				...msg,
 				logger: this.logger,
 				onDisconnected: this.onDisconnected,
+				onPhase: this.setPhase,
 			});
 			this.container = container;
+			this.setPhase("getPresence");
 			const presence = getPresence(container);
 			this.presence = presence;
 
 			// wait for 'ConnectionState.Connected'
+			this.setPhase("awaitContainerConnected");
 			await connected.catch((error) => {
-				(error as Error).message += `\nLog: ${JSON.stringify(this.log)}`;
+				if (!presenceDiagnosticsEnabled) {
+					(error as Error).message += `\nLog: ${JSON.stringify(this.log)}`;
+				}
 				throw error;
 			});
 
 			// Acknowledge connection before sending current attendee information
+			this.setPhase("containerConnected");
 			this.send({
 				event: "connected",
 				containerId,
@@ -534,6 +618,7 @@ class MessageHandler {
 			// Listen for presence events to notify parent/orchestrator when a new attendee joins or leaves the session.
 			presence.attendees.events.on("attendeeConnected", this.sendAttendeeConnected);
 			presence.attendees.events.on("attendeeDisconnected", this.sendAttendeeDisconnected);
+			this.setPhase("listeningForAttendees");
 		} finally {
 			// Process any queued messages received while connecting
 			for (const queuedMsg of this.msgQueue) {
@@ -546,6 +631,26 @@ class MessageHandler {
 	private handleDebugReport(
 		msg: Extract<MessageFromParent, { command: "debugReport" }>,
 	): void {
+		if (presenceDiagnosticsEnabled) {
+			this.send({
+				event: "debugReportComplete",
+				log: msg.sendEventLog ? [...this.log] : undefined,
+				presence: {
+					phase: this.phase,
+					phaseElapsedMs: Math.round(performance.now() - this.phaseStart),
+					connectionState: this.container?.connectionState,
+					attendees:
+						this.presence === undefined
+							? undefined
+							: Array.from(this.presence.attendees.getAttendees(), (attendee) => ({
+									id: attendee.attendeeId,
+									connected: attendee.getConnectionStatus() === "Connected",
+								})),
+					eventLoopUtilization: performance.eventLoopUtilization().utilization,
+				},
+			});
+			return;
+		}
 		if (msg.reportAttendees) {
 			if (this.presence) {
 				const attendees = this.presence.attendees.getAttendees();
@@ -568,6 +673,21 @@ class MessageHandler {
 			debugReport.log = this.log;
 		}
 		this.send(debugReport);
+	}
+
+	public reportError(error: Error): void {
+		const details = getErrorEventDetails(error);
+		const event = {
+			event: "error" as const,
+			error: `${process_id}: ${error.message}`,
+			...details,
+		};
+		if (presenceDiagnosticsEnabled) {
+			this.send({ ...event, phase: this.phase });
+		} else {
+			console.error(`[${testLabel}] Error in client ${process_id}`, error);
+			send(event);
+		}
 	}
 
 	private handleDisconnectSelf(): void {
@@ -753,12 +873,7 @@ function setupMessageHandler(): void {
 	const messageHandler = new MessageHandler();
 	process.on("message", (msg: MessageFromParent) => {
 		messageHandler.onMessage(msg).catch((error: Error) => {
-			console.error(`[${testLabel}] Error in client ${process_id}`, error);
-			send({
-				event: "error",
-				error: `${process_id}: ${error.message}`,
-				...getErrorEventDetails(error),
-			});
+			messageHandler.reportError(error);
 		});
 	});
 }
