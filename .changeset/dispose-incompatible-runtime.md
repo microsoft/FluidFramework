@@ -4,5 +4,5 @@
 ---
 Dispose incompatible runtimes when container creation or loading fails
 
-When the loader rejects a runtime because it is incompatible, it disposes that runtime.
-This releases resources, such as timers, that the runtime allocated before compatibility validation.
+The loader now disposes runtimes rejected by compatibility validation during container creation or loading.
+Previously, these runtimes were left undisposed, retaining resources such as timers after initialization failed.
