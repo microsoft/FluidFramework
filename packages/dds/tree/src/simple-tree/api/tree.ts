@@ -229,8 +229,8 @@ export interface ITreeAlpha extends ITree, ViewableTreeAlpha {
 	 * See {@link ViewableTree.viewWith}.
 	 *
 	 * @remarks
-	 * Known alpha limitation: edits using node types allowed by this branch's schema but absent from the main branch's schema
-	 * can fail and invalidate the tree. This also affects explicitly upgraded shared branches.
+	 * Known alpha limitation: edits using content that the main branch's schema does not allow (node types or fields)
+	 * can fail and invalidate the tree after explicit or automatic schema upgrades.
 	 */
 	viewSharedBranchWith<TRoot extends ImplicitFieldSchema>(
 		branchId: string,
@@ -879,7 +879,8 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 	 * {@link ViewableTree.viewWith} applies required upgrades automatically when the alpha option {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is `true`.
 	 * Use this method for explicit upgrades, including upgrades made after a later schema change or to enable an optional staged upgrade.
 	 *
-	 * Calls made from a change event callback on this branch throw, even when no upgrade is needed.
+	 * Calls made from a change event callback on this branch throw if they would change the stored schema.
+	 * No-op upgrades are allowed in these callbacks.
 	 * Catching this error inside the callback keeps the tree usable; letting an error escape a callback can invalidate the tree.
 	 *
 	 * An upgrade makes the schema changes needed by this view while preserving content permitted by the existing stored schema.

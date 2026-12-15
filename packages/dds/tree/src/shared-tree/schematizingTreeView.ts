@@ -415,11 +415,16 @@ export class SchematizingSimpleTreeView<
 
 	@throwIfBroken
 	public upgradeSchema(): void {
-		this.checkout.checkCanUpgradeSchema();
-		this.upgradeSchemaInternal();
+		const upgrade = this.getSchemaUpgrade();
+		if (upgrade !== undefined) {
+			this.checkout.checkCanUpgradeSchema();
+			this.upgradeSchemaInternal(upgrade.newSchema, upgrade.isAdditiveSchemaUpgrade);
+		}
 	}
 
-	private upgradeSchemaInternal(): void {
+	private getSchemaUpgrade():
+		| { newSchema: TreeStoredSchema; isAdditiveSchemaUpgrade: boolean }
+		| undefined {
 		this.ensureUndisposed();
 
 		const upgradePolicy = this.#stagedUpgradePolicy;
@@ -454,6 +459,13 @@ export class SchematizingSimpleTreeView<
 			return;
 		}
 
+		return { newSchema, isAdditiveSchemaUpgrade };
+	}
+
+	private upgradeSchemaInternal(
+		newSchema: TreeStoredSchema,
+		isAdditiveSchemaUpgrade: boolean,
+	): void {
 		const schemaHash = this.computeSchemaHash(newSchema);
 		this.runSchemaEdit(() =>
 			this.checkout.updateSchema(newSchema, isAdditiveSchemaUpgrade ? undefined : true),

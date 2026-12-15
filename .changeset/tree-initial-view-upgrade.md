@@ -19,8 +19,9 @@ With this option enabled, a call made from a change event callback on the branch
 Defer these calls until the callback returns.
 Catching this error inside the callback keeps the tree usable; letting an error escape a callback can invalidate the tree.
 
-The option also applies to the alpha `viewSharedBranchWith` and `independentInitializedView` APIs.
-Shared branches have a known alpha limitation: edits using node types absent from the main branch's schema can fail and invalidate the tree, including after explicit schema upgrades.
+The option also applies to the alpha `TreeBranchHandleAlpha.viewWith`, `viewSharedBranchWith`, and `independentInitializedView` APIs.
+On shared branches, an impossible automatic upgrade also leaves the tree usable.
+Shared branches have a known alpha limitation: edits using content that the main branch's schema does not allow (node types or fields) can fail and invalidate the tree after explicit or automatic schema upgrades.
 
 ```typescript
 import { TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";
@@ -37,3 +38,4 @@ Leave the option unset or set it to `false` to inspect compatibility and control
 `TreeViewAlpha.initializeNew` continues to reject initialized trees without upgrading them.
 `TreeViewAlpha.openExisting` continues to apply required upgrades and return diagnostics for impossible upgrades, regardless of `autoUpgradeSchema`.
 If an upgrade is required, calls made from change event callbacks on the branch being viewed throw before attempting the edit, regardless of that option.
+Explicit `upgradeSchema()` calls likewise reject schema edits from these callbacks, but remain allowed when the upgrade is a no-op.

@@ -217,12 +217,46 @@ describe("viewWith initial schema upgrades", () => {
 		}
 	}
 
-	for (const { rollback, catchError } of [
-		{ rollback: false, catchError: true },
-		{ rollback: true, catchError: true },
-		{ rollback: false, catchError: false },
+	it("allows a no-op explicit upgrade when another client applies the requested schema", () => {
+		const provider = new TestTreeProviderLite(2);
+		const [first, second] = provider.trees;
+		TreeViewAlpha.initializeNew(first, numberConfig, 5).dispose();
+		provider.synchronizeMessages();
+		const firstView = first.viewWith(unionConfig);
+		const secondView = second.viewWith(unionConfig);
+		let upgrades = 0;
+		const unsubscribe = secondView.events.on("schemaChanged", () => {
+			if (secondView.compatibility.canUpgrade) {
+				assert.equal(secondView.compatibility.canView, true);
+				secondView.upgradeSchema();
+				upgrades++;
+			}
+		});
+		try {
+			firstView.upgradeSchema();
+			provider.synchronizeMessages();
+			assert.equal(upgrades, 1);
+			assert.equal(provider.peekNextMessage(), undefined);
+			secondView.root = "new type";
+			provider.synchronizeMessages();
+			assert.equal(firstView.root, "new type");
+			firstView.root = 6;
+			provider.synchronizeMessages();
+			assert.equal(secondView.root, 6);
+		} finally {
+			unsubscribe();
+			secondView.dispose();
+			firstView.dispose();
+		}
+	});
+
+	for (const { rollback, catchError, dataOnly } of [
+		{ rollback: false, catchError: true, dataOnly: false },
+		{ rollback: true, catchError: true, dataOnly: false },
+		{ rollback: false, catchError: false, dataOnly: false },
+		{ rollback: true, catchError: true, dataOnly: true },
 	]) {
-		it(`prevents reentrant upgrades at async transaction completion (rollback: ${rollback}, catch: ${catchError})`, async () => {
+		it(`prevents reentrant upgrades at async transaction completion (rollback: ${rollback}, catch: ${catchError}, data only: ${dataOnly})`, async () => {
 			const provider = new TestTreeProviderLite(2);
 			const [local, remote] = provider.trees;
 			TreeViewAlpha.initializeNew(local, numberConfig, 5).dispose();
@@ -231,10 +265,16 @@ describe("viewWith initial schema upgrades", () => {
 				schema: [SchemaFactory.number, SchemaFactory.string, SchemaFactory.boolean],
 				autoUpgradeSchema: true,
 			});
-			const localView = asAlpha(local.viewWith(unionConfig));
+			const localView = dataOnly
+				? asAlpha(local.viewWith(numberConfig))
+				: asAlpha(local.viewWith(unionConfig));
 			const gate = new Deferred<void>();
 			const transaction = localView.runTransactionAsync(async () => {
-				localView.upgradeSchema();
+				if (dataOnly) {
+					localView.root = 6;
+				} else {
+					localView.upgradeSchema();
+				}
 				await gate.promise;
 				if (rollback) {
 					return { rollback: true };
@@ -243,7 +283,10 @@ describe("viewWith initial schema upgrades", () => {
 			let callbacks = 0;
 			let rejection: unknown;
 			const unsubscribe = localView.events.on("schemaChanged", () => {
-				if (!localView.compatibility.canView && localView.compatibility.canUpgrade) {
+				if (
+					dataOnly ||
+					(!localView.compatibility.canView && localView.compatibility.canUpgrade)
+				) {
 					callbacks++;
 					localView.dispose();
 					try {
@@ -274,6 +317,9 @@ describe("viewWith initial schema upgrades", () => {
 					return;
 				}
 				assert.deepEqual(await transaction, { success: !rollback });
+				if (dataOnly) {
+					assert.equal(local.exportVerbose(), 5);
+				}
 				assert.equal(callbacks, 1);
 				assert(rejection instanceof UsageError);
 				assert(expectedError(rejection));
@@ -320,12 +366,7 @@ describe("viewWith initial schema upgrades", () => {
 					result.view.dispose();
 				} else {
 					const view = second.viewWith(numberConfig);
-					assert.throws(
-						() => view.upgradeSchema(),
-						validateUsageError(
-							/Updating the schema is forbidden during a change event callback/,
-						),
-					);
+					view.upgradeSchema();
 					view.dispose();
 				}
 				callbacks++;

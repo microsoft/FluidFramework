@@ -178,8 +178,8 @@ export interface ITreeViewConfigurationAlpha<
 	 * This option is available only through {@link TreeViewConfigurationAlpha}.
 	 * When this is `false`, inspect compatibility and call {@link TreeView.upgradeSchema} explicitly.
 	 *
-	 * This option is honored by {@link ViewableTree.viewWith}, {@link ITreeAlpha.viewSharedBranchWith},
-	 * and {@link independentInitializedView}.
+	 * This option is honored by {@link ViewableTree.viewWith}, {@link TreeBranchHandleAlpha.viewWith},
+	 * {@link ITreeAlpha.viewSharedBranchWith}, and {@link independentInitializedView}.
 	 * {@link (TreeViewAlpha:namespace).openExisting} ignores it: required upgrades are always applied,
 	 * and impossible upgrades return incompatibility diagnostics instead of throwing.
 	 * {@link (TreeViewAlpha:namespace).initializeNew} also ignores it and never upgrades existing trees.
