@@ -290,7 +290,7 @@ const testObjectProviders: TestObjectProvider[] = [];
 afterEach(async () => {
 	for (const provider of testObjectProviders) {
 		const driver = provider.driver;
-		assert(driver instanceof LocalServerTestDriver, 'Expected a local test driver');
+		assert(driver instanceof LocalServerTestDriver, 0xea8 /* Expected a local test driver */);
 		try {
 			provider.reset();
 		} finally {
