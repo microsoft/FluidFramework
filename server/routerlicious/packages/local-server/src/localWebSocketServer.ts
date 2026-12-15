@@ -123,33 +123,29 @@ export class LocalWebSocketServer implements IWebSocketServer {
 	// Every socket is disconnected even if disconnecting another one fails; failures are then rethrown.
 	public async close(): Promise<void> {
 		if (this.closeP === undefined) {
-			let resolveClose: () => void = () => {};
-			let rejectClose: (error: unknown) => void = () => {};
-			// Assign closeP before disconnecting sockets, so that a close() call made from a "disconnect" listener
-			// returns the same result.
-			this.closeP = new Promise<void>((resolve, reject) => {
-				resolveClose = resolve;
-				rejectClose = reject;
-			});
 			this.closed = true;
 			this.events.removeAllListeners();
+			// Assign closeP before disconnecting sockets, so that a close() call made from a "disconnect" listener
+			// returns the same result.
+			this.closeP = (async () => {
+				// Disconnect sockets asynchronously, as a network transport would, so that the clients' disconnect
+				// handling never runs inside the close() call. Callers such as test drivers call close() without
+				// awaiting it from synchronous contexts, and client disconnect handling can take arbitrarily long.
+				// A microtask still runs before any timer or I/O callback scheduled by the caller.
+				await Promise.resolve();
 
-			const errors: unknown[] = [];
-			for (const socket of [...this.sockets]) {
-				try {
-					socket.disconnect();
-				} catch (error) {
-					errors.push(error);
+				const errors: unknown[] = [];
+				for (const socket of [...this.sockets]) {
+					try {
+						socket.disconnect();
+					} catch (error) {
+						errors.push(error);
+					}
 				}
-			}
-			this.sockets.clear();
+				this.sockets.clear();
 
-			try {
 				throwIfErrors(errors, "Errors occurred while closing the local web socket server");
-				resolveClose();
-			} catch (error) {
-				rejectClose(error);
-			}
+			})();
 		}
 		return this.closeP;
 	}
