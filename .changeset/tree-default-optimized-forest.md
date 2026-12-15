@@ -6,4 +6,4 @@
 Use the optimized SharedTree forest by default
 
 Tree-shaken default bundles omit the reference forest.
-Use `configuredSharedTreeBeta({ forest: ForestTypeReference })` to opt back in.
+To keep using `ObjectForest`, the previous default, use `configuredSharedTreeBeta({ forest: ForestTypeReference })`.
