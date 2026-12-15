@@ -39,3 +39,4 @@ Leave the option unset or set it to `false` to inspect compatibility and control
 `TreeViewAlpha.openExisting` continues to apply required upgrades and return diagnostics for impossible upgrades, regardless of `autoUpgradeSchema`.
 If an upgrade is required, calls made from change event callbacks on the branch being viewed throw before attempting the edit, regardless of that option.
 Explicit `upgradeSchema()` calls likewise reject schema edits from these callbacks, but remain allowed when the upgrade is a no-op.
+Catching the error from a rejected explicit `upgradeSchema()` call inside the callback now leaves the tree usable; previously, the rejected call invalidated the tree.

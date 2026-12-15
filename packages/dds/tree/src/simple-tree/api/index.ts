@@ -66,13 +66,13 @@ export type {
 } from "./tree.js";
 export {
 	asTreeViewAlpha,
-	upgradeSchemaIfNeeded,
 	TreeViewAlpha,
 	type ViewExistingFailure,
 	type ViewExistingResult,
 	type ViewExistingSuccess,
 	type ViewTreeIncompatibilities,
 } from "./treeViewAlpha.js";
+export { upgradeSchemaIfNeeded } from "./upgradeSchemaIfNeeded.js";
 export type {
 	TreeLocation,
 	TextLocationNode,

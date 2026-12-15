@@ -31,6 +31,7 @@ import type {
 	UntypedTreeView,
 	UntypedTreeViewAlpha,
 } from "./tree.js";
+import { upgradeSchemaIfNeeded } from "./upgradeSchemaIfNeeded.js";
 
 /**
  * Retrieve the {@link (TreeViewAlpha:interface) | alpha API} for a {@link TreeView}.
@@ -171,29 +172,6 @@ export interface TreeViewAlpha<
 	// Override the base fork method to return a TreeViewAlpha.
 	// Keep the alpha view first so event listeners infer alpha metadata.
 	fork(): TreeViewAlpha<TSchema> & ReturnType<UntypedTreeView["fork"]>;
-}
-
-/**
- * Upgrades an initialized tree only when required for viewing, returning diagnostics if impossible.
- */
-export function upgradeSchemaIfNeeded(
-	view: Pick<TreeViewBeta<ImplicitFieldSchema>, "compatibility" | "upgradeSchema">,
-): ViewTreeIncompatibilities | undefined {
-	const status = view.compatibility;
-	if (!status.canInitialize && !status.view.isCompatible) {
-		if (!status.upgrade.isCompatible) {
-			return {
-				view: status.view.incompatibilities,
-				upgrade: status.upgrade.incompatibilities,
-			};
-		}
-		view.upgradeSchema();
-		assert(
-			view.compatibility.canView,
-			0xe89 /* A permitted schema upgrade must make the view usable */,
-		);
-	}
-	return undefined;
 }
 
 // Reusing these immutable configurations avoids repeating deep schema validation.
