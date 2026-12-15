@@ -334,14 +334,14 @@ export function updateRefreshers(
 	// While for later data changes, we should not include refreshers that either:
 	// A) were already included in the earlier data changes
 	// B) correspond to trees that were removed by earlier data changes
-	// Set A is excluded by tracking which roots have already been included in the earlier data changes, and filtering
+	// Set A is excluded by tracking which roots have already been queried for earlier data changes, and filtering
 	// them out from the relevant removed roots.
 	// Set B is excluded because `getDetachedNodes` is bound to return an undefined value for them, which tells
 	// `defaultUpdateRefreshers` to ignore. One downside of this approach is that it prevents `defaultUpdateRefreshers`
 	// from detecting cases where a detached node is missing for another reason (which would be a bug).
 
-	// The roots that have been included as refreshers across all data changes so far.
-	const includedRoots = newChangeAtomIdRangeMap<boolean>();
+	// Roots already queried, including those for which no detached nodes were found.
+	const queriedRoots = newChangeAtomIdRangeMap<boolean>();
 	function getAndRememberDetachedNodes(
 		id: DeltaDetachedNodeId,
 		count: number,
@@ -351,14 +351,14 @@ export function updateRefreshers(
 			Number.isSafeInteger(result.length) && result.length > 0 && result.length <= count,
 			"Detached nodes must cover a nonempty prefix of the requested range",
 		);
-		includedRoots.set(makeChangeAtomId(brand(id.minor), id.major), result.length, true);
+		queriedRoots.set(makeChangeAtomId(brand(id.minor), id.major), result.length, true);
 		return result;
 	}
-	function* filterIncludedRoots(
+	function* filterQueriedRoots(
 		toFilter: Iterable<DetachedNodeRange>,
 	): Iterable<DetachedNodeRange> {
 		for (const { id, count } of toFilter) {
-			for (const entry of includedRoots.getAll(
+			for (const entry of queriedRoots.getAll(
 				makeChangeAtomId(brand(id.minor), id.major),
 				count,
 			)) {
@@ -386,7 +386,7 @@ export function updateRefreshers(
 			return updateDataChangeRefreshers(
 				dataChange,
 				getAndRememberDetachedNodes,
-				filterIncludedRoots(removedRoots),
+				filterQueriedRoots(removedRoots),
 				false,
 			);
 		}
