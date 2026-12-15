@@ -2178,5 +2178,8 @@ export const shortCodeMap = {
 	"0xe87": "Replacement lengths must match",
 	"0xe88": "There should be a cell rename for every root rename",
 	"0xe89": "A permitted schema upgrade must make the view usable",
-	"0xe8a": "A newly initialized tree must support its own view schema"
+	"0xe8a": "A newly initialized tree must support its own view schema",
+	"0xe8c": "Unsupported context implementation",
+	"0xe8d": "Cannot apply change. Invalid serialized change format.",
+	"0xe8e": "Cannot rewind to an unrecognized revision id."
 };

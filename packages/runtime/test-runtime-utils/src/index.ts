@@ -38,6 +38,7 @@ export {
 export {
 	validateAssertionError,
 	validateUsageError,
+	usageErrorMessageForTest,
 	validateTypeError,
 	validateError,
 } from "./validateAssertionError.js";

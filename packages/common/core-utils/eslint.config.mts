@@ -8,6 +8,7 @@ import { strict } from "@fluidframework/eslint-config-fluid/flat.mts";
 
 const config: Linter.Config[] = [
 	...strict,
+	{ ignores: ["src/generated/assertionShortCodesMap.ts"] },
 	{
 		rules: {
 			"unicorn/numeric-separators-style": "off",

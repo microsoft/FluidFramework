@@ -24,6 +24,10 @@
 		"./internal": {
 			"types": "./lib/internal.d.ts",
 			"default": "./lib/internal.js"
+		},
+		"./beta/usageErrorDiagnostics": {
+			"types": "./lib/usageErrorDiagnostics.d.ts",
+			"default": "./lib/usageErrorDiagnostics.js"
 		}
 	},
 	"scripts": {
@@ -31,6 +35,7 @@
 		"build:api-reports": "concurrently \"npm:build:api-reports:*\"",
 		"build:api-reports:current": "api-extractor run --local --config api-extractor/api-extractor-report.current.json",
 		"build:api-reports:legacy": "api-extractor run --local --config api-extractor/api-extractor-report.legacy.json",
+		"build:api-reports:usageErrorDiagnostics": "api-extractor run --local --config api-extractor/api-extractor-report.usageErrorDiagnostics.json",
 		"build:cjs": "fluid-tsc commonjs --project ./tsconfig.cjs.json && copyfiles -f ../../../common/build/build-common/src/cjs/package.json ./dist",
 		"build:commonjs": "fluid-build . --task commonjs",
 		"build:compile": "fluid-build . --task compile",
@@ -49,11 +54,13 @@
 		"check:exports:bundle-release-tags": "api-extractor run --config api-extractor/api-extractor-lint-bundle.json",
 		"check:exports:esm:legacy": "api-extractor run --config api-extractor/api-extractor-lint-legacy.esm.json",
 		"check:exports:esm:public": "api-extractor run --config api-extractor/api-extractor-lint-public.esm.json",
+		"check:exports:esm:usageErrorDiagnostics": "api-extractor run --config api-extractor/api-extractor-lint-usageErrorDiagnostics.esm.json",
 		"check:format": "npm run check:biome",
 		"check:types:inexactOptionalPropertyTypes": "tsc --project ./tsconfig.json --noEmit --exactOptionalPropertyTypes false --skipLibCheck --emitDeclarationOnly false --tsBuildInfoFile ./tsconfig.inexactOptionalPropertyTypes.tsbuildinfo",
 		"ci:build:api-reports": "concurrently \"npm:ci:build:api-reports:*\"",
 		"ci:build:api-reports:current": "api-extractor run --config api-extractor/api-extractor-report.current.json",
 		"ci:build:api-reports:legacy": "api-extractor run --config api-extractor/api-extractor-report.legacy.json",
+		"ci:build:api-reports:usageErrorDiagnostics": "api-extractor run --config api-extractor/api-extractor-report.usageErrorDiagnostics.json",
 		"ci:build:docs": "api-extractor run --config api-extractor/api-extractor-model.json",
 		"clean": "rimraf --glob dist lib {alpha,beta,internal,legacy}.d.ts \"**/*.tsbuildinfo\" \"**/*.build.log\" _api-extractor-temp nyc",
 		"eslint": "eslint --quiet --format stylish src",

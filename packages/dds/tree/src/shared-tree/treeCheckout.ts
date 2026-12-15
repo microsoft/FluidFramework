@@ -14,6 +14,7 @@ import type { IIdCompressor, StableId } from "@fluidframework/id-compressor";
 import {
 	type TelemetryLoggerExt,
 	UsageError,
+	usageError,
 	tagCodeArtifacts,
 } from "@fluidframework/telemetry-utils/internal";
 
@@ -478,7 +479,7 @@ function getCheckout(context: UntypedTreeView): CheckoutBase {
 	if (context instanceof SchematizingSimpleTreeView) {
 		return context.checkout;
 	}
-	throw new UsageError("Unsupported context implementation");
+	throw usageError(0xe8c /* Unsupported context implementation */);
 }
 
 /**
@@ -1326,8 +1327,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	@throwIfBroken
 	public applyChange(change: JsonCompatibleReadOnly): void {
 		this.applySerializedChange(change, this.#serializedChangeCodec, (message) => {
-			throw new UsageError(
-				message ?? "Cannot apply change. Invalid serialized change format.",
+			throw usageError(
+				0xe8d /* Cannot apply change. Invalid serialized change format. */,
+				() => message ?? "Cannot apply change. Invalid serialized change format.",
 			);
 		});
 	}
@@ -1831,7 +1833,10 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		}
 		const revision = this.idCompressor.tryRecompress(revisionString as StableId);
 		if (revision === undefined) {
-			throw new UsageError(`Unrecognized revision id: ${revisionString}`);
+			throw usageError(
+				0xe8e /* Cannot rewind to an unrecognized revision id. */,
+				() => `Unrecognized revision id: ${revisionString}`,
+			);
 		}
 		const targetCommit = findAncestor(
 			this.#transaction.branch.getHead(),

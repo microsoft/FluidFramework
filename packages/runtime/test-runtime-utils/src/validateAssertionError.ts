@@ -4,7 +4,12 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import {
+	getUsageErrorDebugDetail,
+	UsageError,
+} from "@fluidframework/telemetry-utils/internal";
+// eslint-disable-next-line import-x/no-internal-modules -- Use the version-matched catalog's opt-in package entry point.
+import { lookupUsageError } from "@fluidframework/telemetry-utils/beta/usageErrorDiagnostics";
 
 import { shortCodeMap } from "./assertionShortCodesMap.js";
 
@@ -54,6 +59,17 @@ export function validateUsageError(expectedErrorMsg: string | RegExp): (error: E
 	return validateError(expectedErrorMsg, UsageError);
 }
 
+/** Get the most detailed available local message for a usage error in a test. @internal */
+export function usageErrorMessageForTest(error: UsageError): string {
+	return (
+		getUsageErrorDebugDetail(error) ??
+		(typeof error.diagnosticCode === "string"
+			? lookupUsageError(error.diagnosticCode)
+			: undefined) ??
+		error.message
+	);
+}
+
 /**
  * {@link validateError} for `TypeError`.
  * @internal
@@ -79,7 +95,17 @@ export function validateError(
 			error instanceof errorType,
 			`Expected an error of type "${errorType.name}", but got "${error}"`,
 		);
-		if (testErrorMessage(error.message, expectedErrorMsg)) {
+		const messages = [error.message];
+		if (error instanceof UsageError) {
+			const explanation =
+				typeof error.diagnosticCode === "string"
+					? lookupUsageError(error.diagnosticCode)
+					: undefined;
+			const detail = getUsageErrorDebugDetail(error);
+			if (explanation !== undefined) messages.push(explanation);
+			if (detail !== undefined) messages.push(detail);
+		}
+		if (messages.every((message) => testErrorMessage(message, expectedErrorMsg))) {
 			throw new Error(
 				`Unexpected ${errorType.name} thrown\nActual: ${error.message}\nExpected: ${expectedErrorMsg}`,
 			);
