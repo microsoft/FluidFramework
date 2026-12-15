@@ -280,7 +280,10 @@ describe("ChannelConfigurationController", () => {
 		const order: string[] = [];
 		controller.events.on("changed", () => {
 			order.push("changed");
-			assert.throws(() => controller.assertCanSubmit(), /configuration callback/);
+			assert.throws(
+				() => controller.assertCanSubmit(),
+				validateAssertionError(/configuration callback/),
+			);
 		});
 		controller.events.on("processed", (result) => {
 			assert.equal(result.current, controller.current);
@@ -536,8 +539,14 @@ describe("ChannelConfigurationController", () => {
 	it("prohibits reentrant proposals and ordinary submission during callbacks", () => {
 		const { controller } = harness({ isAttached: () => false });
 		controller.events.on("changed", () => {
-			assert.throws(() => controller.set({}), /configuration callback/);
-			assert.throws(() => controller.assertCanSubmit(), /configuration callback/);
+			assert.throws(
+				() => controller.set({}),
+				validateAssertionError(/configuration callback/),
+			);
+			assert.throws(
+				() => controller.assertCanSubmit(),
+				validateAssertionError(/configuration callback/),
+			);
 		});
 		controller.set({});
 		assert.equal(controller.current.revision, 1);
@@ -626,13 +635,16 @@ describe("ChannelConfigurationController", () => {
 				expectedRevision: 0,
 				values: {},
 			};
-			assert.throws(() => {
-				if (lifecycle === "rollback") {
-					controller.rollback(untyped);
-				} else {
-					controller[lifecycle](untyped, undefined);
-				}
-			}, /operation kind/);
+			assert.throws(
+				() => {
+					if (lifecycle === "rollback") {
+						controller.rollback(untyped);
+					} else {
+						controller[lifecycle](untyped, undefined);
+					}
+				},
+				validateAssertionError(/operation kind/),
+			);
 			assert.throws(
 				() => controller.set({}),
 				(error) => error === disposals[0],
@@ -919,7 +931,7 @@ describe("ChannelConfigurationController", () => {
 					{ version: 1, isChannelConfigurationOp: true, type: "accept" },
 					context(false),
 				),
-			/operation kind/,
+			validateAssertionError(/operation kind/),
 		);
 		assert.throws(
 			() => controller.set({}),
@@ -996,9 +1008,12 @@ describe("channel configuration format", () => {
 		};
 		assert.throws(
 			() => parseChannelConfigurationState(state),
-			/Pending channel configuration is not supported/,
+			validateAssertionError(/Pending channel configuration is not supported/),
 		);
-		assert.throws(() => harness({ state }), /Pending channel configuration is not supported/);
+		assert.throws(
+			() => harness({ state }),
+			validateAssertionError(/Pending channel configuration is not supported/),
+		);
 	});
 
 	it("rejects extra fields and missing or unsupported operation kinds", () => {
@@ -1008,7 +1023,7 @@ describe("channel configuration format", () => {
 		for (const type of [undefined, "accept", "propose", 0]) {
 			assert.throws(
 				() => parseChannelConfigurationMessage({ ...proposal(0, {}), type }),
-				/operation kind/,
+				validateAssertionError(/operation kind/),
 			);
 		}
 		assert.throws(
@@ -1019,7 +1034,7 @@ describe("channel configuration format", () => {
 					expectedRevision: 0,
 					values: {},
 				}),
-			/operation kind/,
+			validateAssertionError(/operation kind/),
 		);
 	});
 

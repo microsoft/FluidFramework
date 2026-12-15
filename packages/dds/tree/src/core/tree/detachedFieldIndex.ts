@@ -320,34 +320,34 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			const start = Math.max(range.start, record.index);
 			const end = Math.min(range.end, recordEnd);
 			const count = end - start;
-			assert(start === position, "Forest field range contains untracked nodes");
+			assert(start === position, 0xe95 /* Forest field range contains untracked nodes */);
 			const startId = offsetDetachId(record.id, start - record.index);
 			result.append({ id: startId, count });
 
 			position = end;
 		}
-		assert(position === range.end, "Forest field range contains untracked nodes");
+		assert(position === range.end, 0xe96 /* Forest field range contains untracked nodes */);
 		return result.data;
 	}
 
 	public getFieldLength(root: ForestRootId): number {
 		const records = this.fieldToRanges.get(root);
-		assert(records !== undefined, "Unknown detached field");
+		assert(records !== undefined, 0xe97 /* Unknown detached field */);
 		const last = records[records.length - 1];
-		assert(last !== undefined, "Registered detached fields must not be empty");
+		assert(last !== undefined, 0xe98 /* Registered detached fields must not be empty */);
 		return last.index + last.count;
 	}
 
 	#getCheckedField(root: ForestRootId, range: Range): readonly DetachedFieldIndexRecord[] {
 		const records = this.fieldToRanges.get(root);
-		assert(records !== undefined, "Unknown detached field");
+		assert(records !== undefined, 0xe99 /* Unknown detached field */);
 		const last = records[records.length - 1];
 		assert(
 			range.start >= 0 &&
 				range.end >= range.start &&
 				last !== undefined &&
 				range.end <= last.index + last.count,
-			"Detached field range is out of bounds",
+			0xe9a /* Detached field range is out of bounds */,
 		);
 		return records;
 	}
@@ -395,7 +395,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	#assertValidCount(count: number): void {
-		assert(count > 0, "A range must contain a positive count");
+		assert(count > 0, 0xe9b /* A range must contain a positive count */);
 	}
 
 	#assertAvailableIdRange(id: Delta.DetachedNodeId, count: number): void {
@@ -403,7 +403,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		const first = this.detachedNodeToField.getFirst(id, count);
 		assert(
 			first.value === undefined && first.length === count,
-			"Detached node ID already exists in index",
+			0xe9c /* Detached node ID already exists in index */,
 		);
 	}
 
@@ -456,13 +456,16 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		this.#assertValidCount(count);
 		const roots = new Set<ForestRootId>();
 		for (const fragment of this.detachedNodeToField.getAll(id, count)) {
-			assert(fragment.value !== undefined, "Detached node ID does not exist in the index");
+			assert(
+				fragment.value !== undefined,
+				0xe9d /* Detached node ID does not exist in the index */,
+			);
 			roots.add(fragment.value.root);
 		}
 		const range = { id, count };
 		for (const root of roots) {
 			const records = this.fieldToRanges.get(root);
-			assert(records !== undefined, "Unknown detached field");
+			assert(records !== undefined, 0xe9e /* Unknown detached field */);
 			const updated: DetachedFieldIndexRecord[] = [];
 			for (const record of records) {
 				const parts = splitRecordByIdRange(record, range);
@@ -496,7 +499,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				previous.latestRelevantRevision,
 				previous,
 			);
-			assert(removed, "Missing detached field lifetime");
+			assert(removed, 0xe9f /* Missing detached field lifetime */);
 		}
 		const coalesced = createCoalescableRanges<DetachedFieldIndexRecord>(
 			(previous, next) =>
@@ -508,7 +511,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			coalesced.append(record);
 		}
 		if (coalesced.data.length === 0) {
-			assert(previousRecords !== undefined, "Unknown detached field");
+			assert(previousRecords !== undefined, 0xea0 /* Unknown detached field */);
 			this.fieldToRanges.delete(root);
 		} else {
 			this.fieldToRanges.set(root, coalesced.data);
@@ -531,7 +534,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		const fields: DetachedFieldSummary[] = [];
 		for (const [root, records] of this.fieldToRanges) {
 			const last = records[records.length - 1];
-			assert(last !== undefined, "Detached field must not be empty");
+			assert(last !== undefined, 0xea1 /* Detached field must not be empty */);
 			fields.push({
 				root,
 				ranges: this.getFieldRanges(root, {

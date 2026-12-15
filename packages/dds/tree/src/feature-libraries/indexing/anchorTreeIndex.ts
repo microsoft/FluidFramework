@@ -156,12 +156,12 @@ export class AnchorTreeIndex<TKey, TValue> implements TreeIndex<TKey, TValue> {
 				}),
 			afterAttach: () =>
 				run(() => {
-					assert(parentField !== undefined, "must be in a field to attach");
+					assert(parentField !== undefined, 0xea6 /* must be in a field to attach */);
 					this.#reIndexSpine(parent);
 				}),
 			afterDetach: (_source, _count_, _destination, isReplaced) =>
 				run(() => {
-					assert(parentField !== undefined, "must be in a field to detach");
+					assert(parentField !== undefined, 0xea7 /* must be in a field to detach */);
 					if (isReplaced) {
 						// If the node will be replaced, we defer re-indexing until the corresponding attach event.
 						// This has performance benefits but is also required to avoid experiencing the error case where the field that is used as the indexing key is empty.
