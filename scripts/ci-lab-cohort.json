@@ -2376,6 +2376,12 @@
 			"sourceBranch": "refs/heads/test/anthony-server7-perf-fix",
 			"sourceVersion": "ea6112cc2527c28dfb33728d90a7ee00e163b1b3",
 			"definitionId": 30
+		},
+		"0.0.0-437994-test": {
+			"id": 437994,
+			"sourceBranch": "refs/heads/test/anthony-server7-perf-fix",
+			"sourceVersion": "dd90ac2a308f911cbbe6dadeafedc4101bbac387",
+			"definitionId": 30
 		}
 	},
 	"publicationPackages": {
@@ -2563,6 +2569,99 @@
 				"tarballSha256": "df59283ebb69331fbbcec8b18ef2426f0548a3486f13dde17a0e87e7562b57d2",
 				"bytes": 92132,
 				"manifestSha256": "351e20c89639571e341dd59a10c42ecc03ed549d7861788cb7fe10ec252194ea"
+			}
+		},
+		"0.0.0-437994-test": {
+			"@fluidframework/gitresources": {
+				"name": "@fluidframework/gitresources",
+				"integrity": "sha512-3smBISWNfgC4n82Hyr0S5JTPooYPw0Muk5yCDWStXQ4WRQj+81S4TQDYtPQZUagFv6q+WtgsQ5T98HmDRbSfRA==",
+				"tarballSha256": "b3dfcdedee45b26817ec884a0a1ab61aeba01bf20acab74886645ba7a17e6fe8",
+				"bytes": 6121,
+				"manifestSha256": "f2701c4607bb08411579cb8316ed04293f46dff404ba407a7c90b6c624829399"
+			},
+			"@fluidframework/protocol-base": {
+				"name": "@fluidframework/protocol-base",
+				"integrity": "sha512-oE1d6TJjBlwHE0kjKbA1v+tbLhasMUuBh6uZ5CMROekD+F1A5iX1oVoEOpjo1579GW00hS2b9olXbfEaV+1CrA==",
+				"tarballSha256": "ea1dcc73db9425f1aa5573c36ef189f286cce8cc8325cf9963601def8f18bf61",
+				"bytes": 30775,
+				"manifestSha256": "aae162e8aa98ff819ce2efc17a2c44036acc9d11cdb273b6ebe95c1cc55c0d35"
+			},
+			"@fluidframework/server-lambdas": {
+				"name": "@fluidframework/server-lambdas",
+				"integrity": "sha512-J1K9h6YErGbga+BgXl1Zxz3RyNAhXNgULSatEAxh3HjSKGl8nuyNN0GYew2AyH5oOxd44tSaCt9/wyMoq+Fbkw==",
+				"tarballSha256": "d64912e371d7fad7014be8d4f436f1c478a0d9177d666314a22e18d6e613bc4c",
+				"bytes": 286629,
+				"manifestSha256": "87356b6ec7723062a2760992ddce585bd5443b85e4a743f8ac50b3a7f605ef6f"
+			},
+			"@fluidframework/server-lambdas-driver": {
+				"name": "@fluidframework/server-lambdas-driver",
+				"integrity": "sha512-sF32gB435TKaGzncKW8D5i3Avmr2372MKPCxBLsToMBO0F8oGiwcN73zYnJJHDSkylMzpY4VYDYeHfWBAopcDQ==",
+				"tarballSha256": "e8d4eb4046c98eaa2da33ce5170583b0491e2bafb91d2e01d2266c6572d2d621",
+				"bytes": 59304,
+				"manifestSha256": "ae022ee2aa8faa5153980a42985109b6648bb9fd3029f0c849adbe32921573cb"
+			},
+			"@fluidframework/server-local-server": {
+				"name": "@fluidframework/server-local-server",
+				"integrity": "sha512-0eZzNUz1FNzO3kHTi0H1pOZHqNmDSmCBroVUy2DmAxvtrhtezu4jSH1ALbNjUbKjhqK3UAjeQHUDJaX/K4a/jA==",
+				"tarballSha256": "bcaa3b564eede6930b21c7c2724c177d2991195fc6b59e42b37d784113014f82",
+				"bytes": 29208,
+				"manifestSha256": "4a9e63cb33056493a5414d333aa9841bc2054f49f4a3652e90b8c05df9fdd935"
+			},
+			"@fluidframework/server-memory-orderer": {
+				"name": "@fluidframework/server-memory-orderer",
+				"integrity": "sha512-gcawvPnvgWTdnPdgLFHxoOE8Sgvh4IafY25Q+E0o8YEqUerx53oHOalkQw0Hqx3SRcQ1obFzJmMbITRFTLeD7w==",
+				"tarballSha256": "858d12ee51ce5d596db04a5c51d01a961af6d13228e437920d2f240395e698ce",
+				"bytes": 91455,
+				"manifestSha256": "0cc6a0b0b6762388d5c0f82a2b4a0d1291b53674b9f9da8dfbb72e481e69d8ed"
+			},
+			"@fluidframework/server-services-client": {
+				"name": "@fluidframework/server-services-client",
+				"integrity": "sha512-Nc4Yuz/gELgvR7buLiwac6uAqY6+wQ8ebB3HrGpcTIv5fB/KERQAiMDSw73h0GERhtOgDUMuKLbkKr3+Bs5EHg==",
+				"tarballSha256": "c3320b4ae9b15d5cbdf324e567324fdafeb1cc1e5e9a49fc79d0b8e690667030",
+				"bytes": 111431,
+				"manifestSha256": "32e60380603293529dfa30130ac629d2f1f8ec5e2836d630f6a247a57e1bf536"
+			},
+			"@fluidframework/server-services-core": {
+				"name": "@fluidframework/server-services-core",
+				"integrity": "sha512-YElKNamYhVGDT4t2ExAw/yTasw68p4/bczeNL0pS5XCfvRIjTgjm0PiG9Pctc/arw+IDLByB9IxYL/VflcEAMQ==",
+				"tarballSha256": "80b8a372a43c3c8388cc48b3ae0ce2c7f8ba5ac892fdfe4b8eeb4a65d881caa2",
+				"bytes": 108207,
+				"manifestSha256": "7964948df5c15f766be4321b0237153fcd5b5579a22f679fb388a885787ee08e"
+			},
+			"@fluidframework/server-services-shared": {
+				"name": "@fluidframework/server-services-shared",
+				"integrity": "sha512-JDCTfjfr8rH9aGoyfs3WJm39Eeof9E16rvIVMVPwBarFWsrNxAlbc1k6eBkZnJGoaJhqjMbAx6jB1Emjt6FNKg==",
+				"tarballSha256": "e6b09a07b64c92493e1bd95db832c401a6137c27cc94bb79b5f32cbb97872aa1",
+				"bytes": 98635,
+				"manifestSha256": "4a50386eedd5c1d8a1096cdb8bb56d229cb6c1a0eac76b0c2b1bfbf0625fd894"
+			},
+			"@fluidframework/server-services-telemetry": {
+				"name": "@fluidframework/server-services-telemetry",
+				"integrity": "sha512-+xXt/k4zub30lXy/m31rzPMfMhbZVofibpg6fw+byAFTQ/IHtVSfQbMGIs+0tAQMZUMdwuZ5si74IRIvAzGFNw==",
+				"tarballSha256": "f694e60fba17ac8c89c5db709f69a8e13177398c1f05991a69bad6259d253e4b",
+				"bytes": 38527,
+				"manifestSha256": "5307300395279ed52d5579a1c6d2ec15b894d1df060f1153d3388ca52958f723"
+			},
+			"@fluidframework/server-services-utils": {
+				"name": "@fluidframework/server-services-utils",
+				"integrity": "sha512-g63B79njxqzVZNkpFpIFrBd6UMpBkzBck2twvoiKkJGIAqCHFCBTH6hdSOSUpub7n4xyRpw7muBEgGB+v67Xhw==",
+				"tarballSha256": "d60a30bdb6a307a3961687f883c22ae9059abf3a242f3b2368753bf085d8ac81",
+				"bytes": 93540,
+				"manifestSha256": "09c22dca0e81b45fb3bc8c87113520c8cdc60b7b8b52c6149812f9c1c2b69a39"
+			},
+			"@fluidframework/server-test-utils": {
+				"name": "@fluidframework/server-test-utils",
+				"integrity": "sha512-sizeU3FV5QN1D4jDmEoEp7SC8SK4fBNmuPLMFe1S8Mf5IZ7ffTvUGn5Hwn7W7PlxsTc1eMyONwdqglbpVKpyHQ==",
+				"tarballSha256": "9ad360ab5da5bcbeb23c1a2930c94045d61c15b423a0127b63f6dfc4bc6c0d2b",
+				"bytes": 65044,
+				"manifestSha256": "db4fa86843bedb8a55d7a78096bac84b7789b6fce38a33679e0b866b1bfaa525"
+			},
+			"tinylicious": {
+				"name": "tinylicious",
+				"integrity": "sha512-0FDkzhWPYt3cgo14SzzQAdrIsiTVz9xnGq0B+y7FZtGJ5CtKX2/VrDUzSWf+KrIcOCEyG6m6CJXsXRSp9hQ0AA==",
+				"tarballSha256": "5b86e15464eb560a1016e980c8282c06a1286635cdcb45b5d36013a6c6ff4a5f",
+				"bytes": 92133,
+				"manifestSha256": "eef688d8d90649d12db795a1f40175e148bb4eec85ea5cee72ae00cd7c9d7e38"
 			}
 		}
 	},
