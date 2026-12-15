@@ -413,7 +413,13 @@ export class SchematizingSimpleTreeView<
 		}
 	}
 
+	@throwIfBroken
 	public upgradeSchema(): void {
+		this.checkout.checkCanUpgradeSchema();
+		this.upgradeSchemaInternal();
+	}
+
+	private upgradeSchemaInternal(): void {
 		this.ensureUndisposed();
 
 		const upgradePolicy = this.#stagedUpgradePolicy;

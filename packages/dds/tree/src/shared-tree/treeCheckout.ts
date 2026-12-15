@@ -1057,29 +1057,30 @@ export abstract class CheckoutBase implements ITreeCheckout {
 				if (this.disposed) {
 					return;
 				}
-				const newHead = this.#transaction.branch.getHead();
-				switch (result) {
-					case InternalTransactionResult.Abort: {
-						restoreRemovedRoots();
-						if (viewUpdate !== undefined) {
+				this.breaker.run(() => {
+					const newHead = this.#transaction.branch.getHead();
+					switch (result) {
+						case InternalTransactionResult.Abort: {
+							restoreRemovedRoots();
+							break;
+						}
+						case InternalTransactionResult.Commit: {
+							break;
+						}
+						default: {
+							unreachableCase(result);
+						}
+					}
+					if (viewUpdate !== undefined) {
+						this.#emitChangedLocked(() => {
 							this.#applyInternalChange(viewUpdate, newHead.revision);
-						}
-						break;
+						});
 					}
-					case InternalTransactionResult.Commit: {
-						if (viewUpdate !== undefined) {
-							this.#applyInternalChange(viewUpdate, newHead.revision);
-						}
-						if (this.transaction.size === 0) {
-							// The changes in a transaction squash commit have already applied to the checkout and are known to be valid, so we can validate the squash commit automatically.
-							this.#validateCommit(newHead);
-						}
-						break;
+					if (result === InternalTransactionResult.Commit && this.transaction.size === 0) {
+						// The changes in a transaction squash commit have already applied to the checkout and are known to be valid, so we can validate the squash commit automatically.
+						this.#validateCommit(newHead);
 					}
-					default: {
-						unreachableCase(result);
-					}
-				}
+				});
 			};
 		});
 	}
@@ -1234,7 +1235,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	 * "forbidden during a change event" {@link UsageError} via {@link EditLock.checkUnlocked}.
 	 *
 	 * @remarks
-	 * Shared by batch application and the local and remote `changed` emission paths.
+	 * Shared by batch and transaction-end view application and local and remote `changed` emission.
 	 * The `try`/`finally` ensures the lock is released even if a listener throws.
 	 */
 	#emitChangedLocked(emit: () => void, reason: string = "a change event callback"): void {
@@ -1650,6 +1651,14 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		};
 
 		return revertible;
+	}
+
+	/**
+	 * Checks whether a schema upgrade is permitted before entering a breaking edit scope.
+	 */
+	@throwIfBroken
+	public checkCanUpgradeSchema(): void {
+		this.#editLock.checkUnlocked("Updating the schema");
 	}
 
 	// For the new TreeViewAlpha API

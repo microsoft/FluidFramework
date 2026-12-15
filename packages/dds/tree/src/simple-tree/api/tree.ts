@@ -95,8 +95,9 @@ export interface ViewableTree {
 	 * These upgrades change the shared document and can affect other clients.
 	 * Already-viewable trees are not upgraded, and later schema changes still require application handling.
 	 *
-	 * Calls with automatic upgrades enabled are potentially edits, even when no upgrade is needed.
-	 * They are forbidden during change event callbacks; defer them until the callback returns.
+	 * With automatic upgrades enabled, a call made from a change event callback on the branch being viewed throws,
+	 * even when no upgrade is needed. Defer the call until the callback returns.
+	 * Catching this error inside the callback keeps the tree usable; letting an error escape a callback can invalidate the tree.
 	 *
 	 * If the tree is uninitialized (has no schema and no content), use {@link TreeView.initialize} on the returned view to set the schema and content together.
 	 * Using `viewWith` followed by {@link TreeView.upgradeSchema} to initialize only the schema for a document is technically valid when the schema
@@ -111,10 +112,10 @@ export interface ViewableTree {
 	 *
 	 * @throws An error with `errorType: "usageError"` and `schemaUpgradeFailure: "incompatibleSchema"`
 	 * if automatic upgrades are enabled and an initialized tree cannot be viewed or upgraded.
-	 * Its `schemaViewIncompatibilityDetails` and `schemaUpgradeIncompatibilityDetails` properties contain
-	 * schema-artifact-tagged JSON snapshots of the view and upgrade incompatibilities.
-	 * @throws An error with `errorType: "usageError"` if automatic upgrades are enabled during a change event callback.
-	 * This rejection does not invalidate the tree or create a view.
+	 * Its `schemaViewIncompatibilityDetails` and `schemaUpgradeIncompatibilityDetails` properties are
+	 * `{ tag, value }` objects: `tag` marks schema artifacts, and `value` contains the JSON-encoded incompatibility list.
+	 * @throws An error with `errorType: "usageError"` if called from a change event callback on the branch being viewed
+	 * with automatic upgrades enabled. No new view is created by this rejection.
 	 *
 	 * @privateRemarks
 	 * TODO: Support adapters for handling out-of-schema data.
@@ -226,6 +227,10 @@ export interface ITreeAlpha extends ITree, ViewableTreeAlpha {
 	/**
 	 * Returns a view of the tree on the specified shared branch, using the provided schema.
 	 * See {@link ViewableTree.viewWith}.
+	 *
+	 * @remarks
+	 * Known alpha limitation: edits using node types allowed by this branch's schema but absent from the main branch's schema
+	 * can fail and invalidate the tree. This also affects explicitly upgraded shared branches.
 	 */
 	viewSharedBranchWith<TRoot extends ImplicitFieldSchema>(
 		branchId: string,
@@ -873,6 +878,9 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 	 * @remarks
 	 * {@link ViewableTree.viewWith} applies required upgrades automatically when the alpha option {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is `true`.
 	 * Use this method for explicit upgrades, including upgrades made after a later schema change or to enable an optional staged upgrade.
+	 *
+	 * Calls made from a change event callback on this branch throw, even when no upgrade is needed.
+	 * Catching this error inside the callback keeps the tree usable; letting an error escape a callback can invalidate the tree.
 	 *
 	 * An upgrade makes the schema changes needed by this view while preserving content permitted by the existing stored schema.
 	 * For example, it can add an allowed type or make a required field optional, but cannot remove an allowed type that existing content may use.

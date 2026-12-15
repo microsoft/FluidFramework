@@ -240,6 +240,10 @@ export namespace TreeViewAlpha {
 	 * Required upgrades are applied regardless of {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
 	 * If an upgrade is impossible, this returns incompatibility diagnostics regardless of that option.
 	 *
+	 * If an upgrade is required, a call made from a change event callback on the branch being viewed throws.
+	 * Defer calls that may require an upgrade until the callback returns.
+	 * Catching this error inside the callback keeps the tree usable; letting an error escape a callback can invalidate the tree.
+	 *
 	 * A successful result means the view is usable when this function returns.
 	 * Another client can later change the stored schema; this function does not automatically upgrade the tree again.
 	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView}.
@@ -253,6 +257,8 @@ export namespace TreeViewAlpha {
 	 * @typeParam TRoot - The schema for the root field of the tree.
 	 * @returns A result with `canView: true` and a view you own, or `canView: false` and diagnostics you can log.
 	 * @throws An error with `errorType: "usageError"` if the tree is uninitialized or already has an active view.
+	 * @throws An error with `errorType: "usageError"` if an upgrade is required and this is called
+	 * from a change event callback on the branch being viewed.
 	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree.
 	 *
 	 * @privateRemarks

@@ -130,7 +130,8 @@ export interface TreeBranchHandleAlpha extends IDisposable {
 	 *
 	 * @throws A `UsageError` if this branch has an active view or is disposed.
 	 * @throws A `UsageError` if automatic upgrades are enabled and the initialized branch cannot be viewed or upgraded.
-	 * @throws A `UsageError` if automatic upgrades are enabled during a change event callback.
+	 * @throws A `UsageError` if called from a change event callback on this branch with automatic upgrades enabled.
+	 * Catch this error inside the callback to keep the tree usable; an error escaping a callback can invalidate the tree.
 	 */
 	viewWith<TSchema extends ImplicitFieldSchema>(
 		config: TreeViewConfiguration<TSchema>,
