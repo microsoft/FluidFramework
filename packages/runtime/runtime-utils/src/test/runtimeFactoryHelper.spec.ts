@@ -3,6 +3,8 @@
  * Licensed under the MIT License.
  */
 
+import { strict as assert } from "node:assert";
+
 import type {
 	IContainerContext,
 	IRuntime,
@@ -28,15 +30,19 @@ class TestRuntimeFactoryHelper extends RuntimeFactoryHelper {
 describe("RuntimeFactoryHelper", () => {
 	const sandbox: Sinon.SinonSandbox = Sinon.createSandbox();
 	const context: Partial<IContainerContext> = {};
-	const runtime: Partial<IRuntime & IContainerRuntime> = {};
+	let runtime: Partial<IRuntime & IContainerRuntime>;
+	let dispose: Sinon.SinonStub;
 	let helper: TestRuntimeFactoryHelper;
 	let unit: Sinon.SinonMock;
+	let preInitialize: Sinon.SinonExpectation;
 
 	beforeEach(() => {
+		dispose = sandbox.stub();
+		runtime = { dispose };
 		helper = new TestRuntimeFactoryHelper(runtime as IRuntime & IContainerRuntime);
 		unit = sandbox.mock(helper);
-		unit.expects("preInitialize").once();
-		unit.expects("hasInitialized").once();
+		preInitialize = unit.expects("preInitialize").once();
+		preInitialize.resolves(runtime);
 	});
 
 	afterEach(() => {
@@ -46,16 +52,97 @@ describe("RuntimeFactoryHelper", () => {
 	it("Instantiate when existing flag is `true`", async () => {
 		unit.expects("instantiateFirstTime").never();
 		unit.expects("instantiateFromExisting").once();
-		await helper.instantiateRuntime(context as IContainerContext, /* existing */ true);
+		unit.expects("hasInitialized").once();
+		const result = await helper.instantiateRuntime(
+			context as IContainerContext,
+			/* existing */ true,
+		);
 
+		assert.equal(result, runtime);
+		Sinon.assert.notCalled(dispose);
 		unit.verify();
 	});
 
 	it("Instantiate when existing flag is `false`", async () => {
 		unit.expects("instantiateFirstTime").once();
 		unit.expects("instantiateFromExisting").never();
-		await helper.instantiateRuntime(context as IContainerContext, /* existing */ false);
+		unit.expects("hasInitialized").once();
+		const result = await helper.instantiateRuntime(
+			context as IContainerContext,
+			/* existing */ false,
+		);
 
+		assert.equal(result, runtime);
+		Sinon.assert.notCalled(dispose);
+		unit.verify();
+	});
+
+	for (const existing of [false, true]) {
+		const initializationHook = existing ? "instantiateFromExisting" : "instantiateFirstTime";
+		const unusedHook = existing ? "instantiateFirstTime" : "instantiateFromExisting";
+
+		it(`Disposes the runtime when ${initializationHook} rejects`, async () => {
+			const error = new Error("Initialization failed");
+			unit.expects(initializationHook).once().withExactArgs(runtime).rejects(error);
+			unit.expects(unusedHook).never();
+			unit.expects("hasInitialized").never();
+
+			await assert.rejects(
+				helper.instantiateRuntime(context as IContainerContext, existing),
+				(rejection: unknown) => rejection === error,
+			);
+
+			Sinon.assert.calledOnceWithExactly(dispose, Sinon.match({ message: error.message }));
+			unit.verify();
+		});
+
+		it(`Disposes the runtime when hasInitialized rejects with existing=${existing}`, async () => {
+			const error = new Error("Final initialization failed");
+			unit.expects(initializationHook).once().withExactArgs(runtime);
+			unit.expects(unusedHook).never();
+			unit.expects("hasInitialized").once().withExactArgs(runtime).rejects(error);
+
+			await assert.rejects(
+				helper.instantiateRuntime(context as IContainerContext, existing),
+				(rejection: unknown) => rejection === error,
+			);
+
+			Sinon.assert.calledOnceWithExactly(dispose, Sinon.match({ message: error.message }));
+			unit.verify();
+		});
+	}
+
+	it("Preserves non-Error rejections and normalizes the disposal error", async () => {
+		const rejection = "Initialization failed";
+		// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Hooks can reject with non-Error values.
+		unit.expects("instantiateFirstTime").once().returns(Promise.reject(rejection));
+		unit.expects("hasInitialized").never();
+
+		await assert.rejects(
+			helper.instantiateRuntime(context as IContainerContext, false),
+			(error: unknown) => error === rejection,
+		);
+
+		Sinon.assert.calledOnceWithExactly(
+			dispose,
+			Sinon.match.instanceOf(Error).and(Sinon.match({ message: rejection })),
+		);
+		unit.verify();
+	});
+
+	it("Propagates preInitialize rejection without disposing a runtime", async () => {
+		const error = new Error("Runtime creation failed");
+		preInitialize.rejects(error);
+		unit.expects("instantiateFirstTime").never();
+		unit.expects("instantiateFromExisting").never();
+		unit.expects("hasInitialized").never();
+
+		await assert.rejects(
+			helper.instantiateRuntime(context as IContainerContext, false),
+			(rejection: unknown) => rejection === error,
+		);
+
+		Sinon.assert.notCalled(dispose);
 		unit.verify();
 	});
 });
