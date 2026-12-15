@@ -2194,5 +2194,6 @@ export const shortCodeMap = {
 	"0xea4": "Attached detached nodes must exist",
 	"0xea5": "Cycle-closing attachments must consume an isolated root",
 	"0xea6": "must be in a field to attach",
-	"0xea7": "must be in a field to detach"
+	"0xea7": "must be in a field to detach",
+	"0xea8": "Expected a local test driver"
 };
