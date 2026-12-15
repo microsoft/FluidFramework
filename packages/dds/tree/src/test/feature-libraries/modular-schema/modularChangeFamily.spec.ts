@@ -27,6 +27,7 @@ import {
 	type DeltaRoot,
 	type DeltaDetachedNodeId,
 	type DetachedNodeRange,
+	mapCursorField,
 	type ChangeEncodingContext,
 	Multiplicity,
 	type RevisionInfo,
@@ -901,6 +902,42 @@ describe("ModularChangeFamily", () => {
 
 			assertEqual(composed, expected);
 		});
+
+		it("keeps the earliest refresher for each detached node ID across overlapping chunks", () => {
+			const earlier = newChangeAtomIdBTree<TreeChunk>([
+				[[tag3, brand(10)], chunkFromJsonTrees(["A"])],
+				[[tag3, brand(13)], chunkFromJsonTrees(["D", "E", "F"])],
+				[[tag3, brand(18)], chunkFromJsonTrees(["I"])],
+			]);
+			const later = newChangeAtomIdBTree<TreeChunk>([
+				[[tag3, brand(10)], chunkFromJsonTrees(["edited A", "B", "C"])],
+				[
+					[tag3, brand(14)],
+					chunkFromJsonTrees(["edited E", "edited F", "G", "H", "edited I", "J"]),
+				],
+			]);
+			const composed = family.compose(
+				[earlier, later].map((refreshers) =>
+					makeAnonChange({ ...Change.empty(), refreshers }),
+				),
+			);
+			assert.deepEqual(
+				composed.refreshers
+					?.toArray()
+					.map(([[, id], chunk]) => [
+						id,
+						mapCursorField(chunk.cursor(), (node) => node.value),
+					]),
+				[
+					[10, ["A"]],
+					[11, ["B", "C"]],
+					[13, ["D", "E", "F"]],
+					[16, ["G", "H"]],
+					[18, ["I"]],
+					[19, ["J"]],
+				],
+			);
+		});
 	});
 
 	describe("invert", () => {
@@ -1205,6 +1242,26 @@ describe("ModularChangeFamily", () => {
 					{ id: { major: tag1, minor: 7 }, count: 3 },
 					{ id: { major: tag2, minor: 0 }, count: 5 },
 				]),
+			);
+		});
+
+		it("excludes nodes detached by the change from the middle of a rename range", () => {
+			const change = Change.empty();
+			change.rootNodes.oldToNewId.set({ revision: tag1, localId: brand(10) }, 5, {
+				revision: tag1,
+				localId: brand(20),
+			});
+			change.crossFieldKeys.set(
+				{ revision: tag1, localId: brand(11), target: NodeMoveType.Detach },
+				2,
+				field,
+			);
+			assert.deepEqual(
+				[...relevantRemovedRoots(change)],
+				[
+					{ id: { major: tag1, minor: 10 }, count: 1 },
+					{ id: { major: tag1, minor: 13 }, count: 2 },
+				],
 			);
 		});
 	});

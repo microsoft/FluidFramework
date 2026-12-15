@@ -349,6 +349,35 @@ describe("chunkTree", () => {
 	});
 
 	describe("chunkRange", () => {
+		for (const skipLastNavigation of [false, true]) {
+			it(`reads from inside a chunk through a later chunk boundary (skipLastNavigation: ${skipLastNavigation})`, () => {
+				const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+				const chunks = [
+					[0, 1, 2],
+					[3, 4],
+					[5, 6],
+				].map((values) => new UniformChunk(shape.withTopLevelLength(values.length), values));
+				const source = new SequenceChunk(chunks);
+				const cursor = source.cursor();
+				cursor.enterNode(1);
+				const result = chunkRange(
+					cursor,
+					{ policy: defaultChunkPolicy, idCompressor: undefined },
+					4,
+					skipLastNavigation,
+				);
+				assert.equal(cursor.fieldIndex, skipLastNavigation ? 4 : 5);
+				assert.equal(result.at(-1), chunks[1]);
+				const output = combineChunks(result);
+				assert.deepEqual(
+					mapCursorField(output.cursor(), (node) => node.value),
+					[1, 2, 3, 4],
+				);
+				output.referenceRemoved();
+				source.referenceRemoved();
+			});
+		}
+
 		it("inlines a reused SequenceChunk without duplicating its nodes", () => {
 			const sequence = new SequenceChunk([
 				new BasicChunk(brand(numberSchema.identifier), new Map(), 0),

@@ -628,10 +628,12 @@ function newBasicChunkTree(
 /**
  * Chunk a portion of a field.
  *
- * @param cursor - cursor at the starting node in the field.
- * @param policy - heuristics to impact chunking
- * @param length - how many nodes to process (at the top level). When 0, the cursor is not moved, and may be at the end of the field (and thus in Fields mode)
- * @param skipLastNavigation - if true, leaves the cursor at the last node instead of moving off of it. Invalid if length is 0.
+ * @param cursor - For a nonempty range, starts on its first node, which need not be the first node of the field or of a chunk.
+ * @param chunkCompressor - Heuristics to use when chunking the range.
+ * @param length - Number of consecutive siblings to read, including the starting node.
+ * The range must fit within the field. For an empty range the cursor must be in field mode and is not moved.
+ * @param skipLastNavigation - If true, leaves the cursor on the last node read. Invalid for an empty range.
+ * Otherwise, advances past the range, returning to field mode if the range ends at the end of the field.
  */
 export function chunkRange(
 	cursor: ITreeCursorSynchronous,

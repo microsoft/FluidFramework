@@ -474,7 +474,11 @@ function addRenamesToSet(
 			// We only want to include renames of nodes which are detached in the input context of the changeset.
 			// So if there is a detach for the node, the rename is not relevant.
 			if (detachEntry.value === undefined) {
-				rootIds.set(renameEntry.start, renameEntry.length, true);
+				rootIds.set(
+					offsetChangeAtomId(renameEntry.start, detachEntry.offset),
+					detachEntry.length,
+					true,
+				);
 			}
 		}
 	}
