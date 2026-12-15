@@ -25,6 +25,10 @@ parameters:
   type: string
   default: ci:build
 
+- name: taskWebpack
+  type: boolean
+  default: true
+
 - name: taskBuildDocs
   type: boolean
   default: true
@@ -40,6 +44,10 @@ parameters:
 - name: taskLintName
   type: string
   default: lint
+
+- name: taskVerification
+  type: boolean
+  default: true
 
 - name: taskTest
   type: object
@@ -384,12 +392,13 @@ extends:
                   taskLintName: '${{ parameters.taskLintName }}'
                   buildDirectory: '${{ parameters.buildDirectory }}'
 
-              - task: Npm@1
-                displayName: 'npm run webpack'
-                inputs:
-                  command: custom
-                  workingDir: '$(Pipeline.Workspace)/${{ parameters.buildDirectory }}'
-                  customCommand: 'run webpack'
+              - ${{ if eq(parameters.taskWebpack, true) }}:
+                  - task: Npm@1
+                    displayName: 'npm run webpack'
+                    inputs:
+                      command: custom
+                      workingDir: '$(Pipeline.Workspace)/${{ parameters.buildDirectory }}'
+                      customCommand: 'run webpack'
 
               - task: Bash@3
                 displayName: Archive Build Output Content
@@ -575,6 +584,8 @@ extends:
       # Verification Stage
       - stage: verification
         displayName: Verification
+        ${{ if eq(parameters.taskVerification, false) }}:
+          condition: 'false'
         dependsOn:
           - build
         jobs:

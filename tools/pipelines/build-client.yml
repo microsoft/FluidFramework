@@ -56,6 +56,11 @@ parameters:
   type: boolean
   default: false
 
+- name: presenceOnly
+  displayName: Build only the Azure Presence E2E tests and their dependencies (test/* branches)
+  type: boolean
+  default: false
+
 trigger:
   branches:
     include:
@@ -189,10 +194,16 @@ pr:
     - tools/pipelines/templates/upload-telemetry/*
 
 variables:
+  - name: scopedPresenceBuild
+    value: ${{ and(parameters.presenceOnly, startsWith(variables['Build.SourceBranch'], 'refs/heads/test/')) }}
+  - name: clientPublishOverride
+    value: ${{ iif(eq(variables.scopedPresenceBuild, 'true'), 'skip', parameters.publishOverride) }}
+  - name: clientReleaseBuildOverride
+    value: ${{ iif(eq(variables.scopedPresenceBuild, 'true'), 'none', parameters.releaseBuildOverride) }}
   - template: /tools/pipelines/templates/include-vars.yml@self
     parameters:
-      publishOverride: '${{ parameters.publishOverride }}'
-      releaseBuildOverride: '${{ parameters.releaseBuildOverride }}'
+      publishOverride: ${{ variables.clientPublishOverride }}
+      releaseBuildOverride: ${{ variables.clientReleaseBuildOverride }}
 
 extends:
   template: /tools/pipelines/templates/build-npm-client-package.yml@self
@@ -201,8 +212,8 @@ extends:
     # Publishing is owned by the dedicated publish pipeline, which consumes
     # the packed tarballs and publish-metadata.json produced by this build.
     publishAsPartOfBuild: false
-    publishOverride: ${{ parameters.publishOverride }}
-    releaseBuildOverride: ${{ parameters.releaseBuildOverride }}
+    publishOverride: ${{ variables.clientPublishOverride }}
+    releaseBuildOverride: ${{ variables.clientReleaseBuildOverride }}
     packageTypesOverride: ${{ parameters.packageTypesOverride }}
     buildToolsVersionToInstall: ${{ parameters.buildToolsVersionToInstall }}
     installAllPlatforms: ${{ parameters.installAllPlatforms }}
@@ -216,14 +227,18 @@ extends:
     tagName: client
     poolBuild: Large-eastus2
     checkoutSubmodules: true
-    taskBundleAnalysis: true
+    taskBuild: ${{ iif(eq(variables.scopedPresenceBuild, 'true'), 'ci:build:presence', 'ci:build') }}
+    taskWebpack: ${{ ne(variables.scopedPresenceBuild, 'true') }}
+    taskPack: ${{ ne(variables.scopedPresenceBuild, 'true') }}
+    taskBundleAnalysis: ${{ ne(variables.scopedPresenceBuild, 'true') }}
     taskLint: false # Linting is captured by `ci:build` via fluid-build
-    taskBuildDocs: true
-    publishDocs: true
+    taskBuildDocs: ${{ ne(variables.scopedPresenceBuild, 'true') }}
+    publishDocs: ${{ ne(variables.scopedPresenceBuild, 'true') }}
+    taskVerification: ${{ ne(variables.scopedPresenceBuild, 'true') }}
     # We only care about pipeline run telemetry for the CI runs on the internal project, not for PR runs in the public
     # one. And since we don't batch commits for CI pipeline runs, the only reason we see for automated runs is IndividualCI.
     telemetry: ${{ eq(variables['Build.Reason'], 'IndividualCI') }}
-    shouldShip: ${{ or(eq(variables['release'], 'release'), eq(variables['release'], 'prerelease')) }}
+    shouldShip: ${{ and(ne(variables.scopedPresenceBuild, 'true'), or(eq(variables['release'], 'release'), eq(variables['release'], 'prerelease'))) }}
     taskTest:
     # This check must be run after the build, since it relies on built files being present. Eventually it might be moved
     # to the "pack" stage since it can use the already-packed packages in that case. As it is the pipeline packs some
