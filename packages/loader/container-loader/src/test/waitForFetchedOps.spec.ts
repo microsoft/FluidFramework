@@ -5,6 +5,8 @@
 
 import { strict as assert } from "node:assert";
 
+import { useFakeTimers } from "sinon";
+
 import { DeltaQueue } from "../deltaQueue.js";
 import {
 	waitForFetchedOpsToBeProcessed,
@@ -15,10 +17,13 @@ import {
  * What the simulated runtime does to the inbound queue after it processes an op.
  *
  * - `"yield"` pauses the queue and resumes it on a later macrotask, like container-runtime's `DeltaScheduler`.
+ * `resumeDelayMs` simulates a browser clamping that resume's nested timer.
  *
  * - `"hold"` pauses the queue after op `holdAfterSeq` and does not resume it.
  */
-type RuntimeBehavior = { kind: "yield" } | { kind: "hold"; holdAfterSeq: number };
+type RuntimeBehavior =
+	| { kind: "yield"; resumeDelayMs?: number }
+	| { kind: "hold"; holdAfterSeq: number };
 
 describe("waitForFetchedOpsToBeProcessed", () => {
 	interface TestRun {
@@ -53,7 +58,7 @@ describe("waitForFetchedOpsToBeProcessed", () => {
 					}
 					onResume?.();
 					queue.resume();
-				}, 0);
+				}, behavior.resumeDelayMs ?? 0);
 			} else if (seq === behavior.holdAfterSeq) {
 				// eslint-disable-next-line @typescript-eslint/no-floating-promises
 				queue.pause();
@@ -84,6 +89,23 @@ describe("waitForFetchedOpsToBeProcessed", () => {
 		assert.strictEqual(run.lastProcessedSeq, 10);
 		assert.strictEqual(result.remainingOps, 0);
 		assert.strictEqual(result.stoppedBecausePaused, false);
+	});
+
+	it("does not treat a resume delayed by the nested timer clamp as a hold", async () => {
+		// Fake timers make the order deterministic: the wait's first 0 ms yield runs before the 4 ms resume.
+		const clock = useFakeTimers();
+		try {
+			startProcessing(3, { kind: "yield", resumeDelayMs: 4 });
+
+			const resultP = wait(3);
+			await clock.tickAsync(100);
+			const result = await resultP;
+
+			assert.strictEqual(run.lastProcessedSeq, 3);
+			assert.strictEqual(result.stoppedBecausePaused, false);
+		} finally {
+			clock.restore();
+		}
 	});
 
 	it("returns at the target without waiting for ops queued after it", async () => {
