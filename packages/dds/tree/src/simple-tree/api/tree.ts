@@ -95,6 +95,9 @@ export interface ViewableTree {
 	 * These upgrades change the shared document and can affect other clients.
 	 * Already-viewable trees are not upgraded, and later schema changes still require application handling.
 	 *
+	 * Calls with automatic upgrades enabled are potentially edits, even when no upgrade is needed.
+	 * They are forbidden during change event callbacks; defer them until the callback returns.
+	 *
 	 * If the tree is uninitialized (has no schema and no content), use {@link TreeView.initialize} on the returned view to set the schema and content together.
 	 * Using `viewWith` followed by {@link TreeView.upgradeSchema} to initialize only the schema for a document is technically valid when the schema
 	 * permits trees with no content.
@@ -106,7 +109,12 @@ export interface ViewableTree {
 	 *
 	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree, or {@link (TreeViewAlpha:namespace).openExisting} to open an initialized one.
 	 *
-	 * @throws An error with `errorType: "usageError"` if automatic upgrades are enabled and an initialized tree cannot be viewed or upgraded.
+	 * @throws An error with `errorType: "usageError"` and `schemaUpgradeFailure: "incompatibleSchema"`
+	 * if automatic upgrades are enabled and an initialized tree cannot be viewed or upgraded.
+	 * Its `schemaViewIncompatibilityDetails` and `schemaUpgradeIncompatibilityDetails` properties contain
+	 * schema-artifact-tagged JSON snapshots of the view and upgrade incompatibilities.
+	 * @throws An error with `errorType: "usageError"` if automatic upgrades are enabled during a change event callback.
+	 * This rejection does not invalidate the tree or create a view.
 	 *
 	 * @privateRemarks
 	 * TODO: Support adapters for handling out-of-schema data.
@@ -817,6 +825,14 @@ export interface UntypedTreeViewAlpha
  * and choose a schema compatibility policy that aligns with their application's needs.
  *
  * See also {@link (TreeViewAlpha:interface) | TreeViewAlpha}, {@link TreeViewBeta} and {@link UntypedTreeView} for additional APIs that are in earlier stages of development.
+ *
+ * @privateRemarks
+ * From an API design perspective, `upgradeSchema` could be merged into `viewWith` and/or `viewWith` could return errors explicitly on incompatible documents by default.
+ * Such approaches would make it discoverable that out of schema handling may need to be done.
+ * Doing that by default would however complicate trivial "hello world" style examples slightly, as well as be a breaking API change.
+ * It also seems more complex to handle invalidation with that pattern.
+ * Thus the default design was chosen at the risk of apps blindly accessing `root` then breaking unexpectedly when the document is incompatible.
+ * The alpha `autoUpgradeSchema` option opts into initial upgrades and rejection of incompatible documents, but does not change subsequent invalidation handling.
  *
  * @see {@link (TreeViewAlpha:interface) | TreeViewAlpha}
  * @see {@link TreeViewBeta}

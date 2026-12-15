@@ -12,7 +12,7 @@ import type {
 	ISharedObjectKind,
 	SharedObjectKind,
 } from "@fluidframework/shared-object-base/internal";
-import { UsageError } from "@fluidframework/telemetry-utils/internal";
+import { TelemetryDataTag, UsageError } from "@fluidframework/telemetry-utils/internal";
 import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
 	TestContainerRuntimeFactory,
@@ -141,6 +141,100 @@ describe("viewWith initial schema upgrades", () => {
 		}
 	});
 
+	for (const autoUpgradeSchema of [false, true]) {
+		it(`can recover from reopening during schemaChanged (autoUpgradeSchema: ${autoUpgradeSchema})`, () => {
+			const provider = new TestTreeProviderLite(2);
+			const [first, second] = provider.trees;
+			TreeViewAlpha.initializeNew(first, numberConfig, 5).dispose();
+			provider.synchronizeMessages();
+			const firstView = first.viewWith(
+				new TreeViewConfigurationAlpha({ ...unionConfig, autoUpgradeSchema: true }),
+			);
+			const config = new TreeViewConfigurationAlpha({
+				schema: [SchemaFactory.number, SchemaFactory.string, SchemaFactory.boolean],
+				autoUpgradeSchema,
+			});
+			let secondView = second.viewWith(config);
+			if (!autoUpgradeSchema) {
+				secondView.upgradeSchema();
+			}
+			let reopenError: unknown;
+			let reopenAttempts = 0;
+			const unsubscribe = secondView.events.on("schemaChanged", () => {
+				if (!secondView.compatibility.canView && secondView.compatibility.canUpgrade) {
+					secondView.dispose();
+					reopenAttempts++;
+					try {
+						secondView = second.viewWith(config);
+					} catch (error) {
+						reopenError = error;
+					}
+				}
+			});
+			try {
+				provider.synchronizeMessages();
+				assert.equal(reopenAttempts, 1);
+				if (autoUpgradeSchema) {
+					assert(reopenError instanceof UsageError);
+					assert.match(
+						reopenError.message,
+						/Creating an automatically upgrading view is forbidden during a change event callback/,
+					);
+					assert.equal(reopenError.getTelemetryProperties().schemaUpgradeFailure, undefined);
+					secondView = second.viewWith(config);
+				} else {
+					assert.equal(reopenError, undefined);
+					assert.equal(secondView.compatibility.canView, false);
+					secondView.upgradeSchema();
+				}
+				provider.synchronizeMessages();
+				assert.equal(secondView.compatibility.canView, true);
+				secondView.root = true;
+				provider.synchronizeMessages();
+				assert.equal(first.exportVerbose(), true);
+			} finally {
+				unsubscribe();
+				secondView.dispose();
+				firstView.dispose();
+			}
+		});
+	}
+
+	it("rejects opted-in view creation during a change callback even when no upgrade is needed", () => {
+		const provider = new TestTreeProviderLite(2);
+		const [first, second] = provider.trees;
+		const firstView = TreeViewAlpha.initializeNew(first, numberConfig, 5);
+		provider.synchronizeMessages();
+		const config = new TreeViewConfigurationAlpha({
+			...numberConfig,
+			autoUpgradeSchema: true,
+		});
+		let rejected = false;
+		const unsubscribe = second.kernel.checkout.events.on("beforeBatch", () => {
+			assert.throws(
+				() => second.viewWith(config),
+				validateUsageError(
+					/Creating an automatically upgrading view is forbidden during a change event callback/,
+				),
+			);
+			rejected = true;
+		});
+		try {
+			firstView.root = 6;
+			provider.synchronizeMessages();
+		} finally {
+			unsubscribe();
+		}
+		assert(rejected);
+		const secondView = second.viewWith(config);
+		assert.equal(secondView.root, 6);
+		secondView.root = 7;
+		provider.synchronizeMessages();
+		assert.equal(firstView.root, 7);
+		secondView.dispose();
+		firstView.dispose();
+	});
+
 	it("allows an optional field to be added without an explicit upgrade", () => {
 		const factory = new SchemaFactory("automaticOptionalField");
 		class Before extends factory.object("Root", { title: factory.string }) {}
@@ -232,13 +326,33 @@ describe("viewWith initial schema upgrades", () => {
 			initial.initialize(5);
 			initial.dispose();
 			const before = tree.exportSimpleSchema();
+			const probe = asBeta(tree.viewWith(numberConfig));
+			const { view, upgrade } = probe.compatibility;
+			assert(!view.isCompatible && !upgrade.isCompatible);
+			probe.dispose();
 
 			assert.throws(
 				() =>
 					tree.viewWith(
 						new TreeViewConfigurationAlpha({ ...numberConfig, autoUpgradeSchema: true }),
 					),
-				validateUsageError(/cannot be upgraded/),
+				(error) => {
+					assert(error instanceof UsageError);
+					assert("schemaUpgradeFailure" in error);
+					assert.equal(error.schemaUpgradeFailure, "incompatibleSchema");
+					assert.deepEqual(error.getTelemetryProperties().schemaViewIncompatibilityDetails, {
+						tag: TelemetryDataTag.SchemaArtifact,
+						value: JSON.stringify(view.incompatibilities),
+					});
+					assert.deepEqual(
+						error.getTelemetryProperties().schemaUpgradeIncompatibilityDetails,
+						{
+							tag: TelemetryDataTag.SchemaArtifact,
+							value: JSON.stringify(upgrade.incompatibilities),
+						},
+					);
+					return true;
+				},
 			);
 			assert.deepEqual(tree.exportSimpleSchema(), before);
 			assert.equal(tree.exportVerbose(), 5);
@@ -250,6 +364,22 @@ describe("viewWith initial schema upgrades", () => {
 			reopened.dispose();
 		});
 	}
+
+	it("keeps the kernel usable after rejecting an impossible automatic upgrade", () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		TreeViewAlpha.initializeNew(tree, unionConfig, 5).dispose();
+		assert.throws(
+			() =>
+				tree.kernel.viewWith(
+					new TreeViewConfigurationAlpha({ ...numberConfig, autoUpgradeSchema: true }),
+				),
+			validateUsageError(/cannot be upgraded/),
+		);
+		const reopened = tree.viewWith(unionConfig);
+		reopened.root = "still usable";
+		assert.equal(reopened.root, "still usable");
+		reopened.dispose();
+	});
 
 	it("propagates an unexpected automatic-upgrade error and releases its view", () => {
 		const tree = new TestTreeProviderLite().trees[0];
@@ -372,6 +502,28 @@ describe("treeViewAlpha", () => {
 			>;
 		}
 	}
+
+	it("reuses the manual configuration across lifecycle helper calls", () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		const config = new TreeViewConfigurationAlpha({
+			...unionConfig,
+			autoUpgradeSchema: true,
+		});
+		const initial = TreeViewAlpha.initializeNew(tree, config, 5);
+		assert(initial instanceof SchematizingSimpleTreeView);
+		const manualConfig = initial.config;
+		assert.notEqual(manualConfig, config);
+		initial.dispose();
+
+		const result = TreeViewAlpha.openExisting(tree, config);
+		assert(result.canView);
+		result.view.root = "still usable";
+		assert.equal(result.view.root, "still usable");
+		assert(result.view instanceof SchematizingSimpleTreeView);
+		assert.equal(result.view.config, manualConfig);
+		assert.equal(config.autoUpgradeSchema, true);
+		result.view.dispose();
+	});
 
 	describe("TreeViewAlpha.openExisting", () => {
 		for (const autoUpgradeSchema of [undefined, false, true]) {

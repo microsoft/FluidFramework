@@ -112,9 +112,12 @@ export interface TreeBranchHandleAlpha extends IDisposable {
 	 * Creates a view of this branch with the specified schema configuration.
 	 *
 	 * @remarks
-	 * See {@link ViewableTree.viewWith} for the schema compatibility rules.
-	 * If the view schema is incompatible with the branch's stored schema, check {@link TreeView.compatibility | compatibility} for details.
-	 * Access to {@link TreeView.root | root} throws an error until the schemas are compatible.
+	 * See {@link ViewableTree.viewWith} for schema compatibility rules, automatic upgrade behavior, and error diagnostics.
+	 * When {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is enabled, required upgrades are applied before returning;
+	 * an impossible upgrade throws instead of returning an incompatible view.
+	 * Automatic upgrades affect only this branch until it is merged.
+	 * Otherwise, check {@link TreeView.compatibility | compatibility} for incompatibilities.
+	 * Access to {@link TreeView.root | root} throws until the schemas are compatible.
 	 *
 	 * Disposing the view preserves this branch so you can create another view.
 	 * However, disposing this branch also disposes its active view.
@@ -126,6 +129,8 @@ export interface TreeBranchHandleAlpha extends IDisposable {
 	 * @returns A view of this branch with the specified schema configuration.
 	 *
 	 * @throws A `UsageError` if this branch has an active view or is disposed.
+	 * @throws A `UsageError` if automatic upgrades are enabled and the initialized branch cannot be viewed or upgraded.
+	 * @throws A `UsageError` if automatic upgrades are enabled during a change event callback.
 	 */
 	viewWith<TSchema extends ImplicitFieldSchema>(
 		config: TreeViewConfiguration<TSchema>,

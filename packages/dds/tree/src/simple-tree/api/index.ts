@@ -66,6 +66,7 @@ export type {
 } from "./tree.js";
 export {
 	asTreeViewAlpha,
+	upgradeSchemaIfNeeded,
 	TreeViewAlpha,
 	type ViewExistingFailure,
 	type ViewExistingResult,

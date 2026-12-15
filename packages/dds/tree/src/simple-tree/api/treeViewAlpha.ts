@@ -174,18 +174,54 @@ export interface TreeViewAlpha<
 }
 
 /**
+ * Upgrades an initialized tree only when required for viewing, returning diagnostics if impossible.
+ */
+export function upgradeSchemaIfNeeded(
+	view: Pick<TreeViewBeta<ImplicitFieldSchema>, "compatibility" | "upgradeSchema">,
+): ViewTreeIncompatibilities | undefined {
+	const status = view.compatibility;
+	if (!status.canInitialize && !status.view.isCompatible) {
+		if (!status.upgrade.isCompatible) {
+			return {
+				view: status.view.incompatibilities,
+				upgrade: status.upgrade.incompatibilities,
+			};
+		}
+		view.upgradeSchema();
+		assert(
+			view.compatibility.canView,
+			0xe89 /* A permitted schema upgrade must make the view usable */,
+		);
+	}
+	return undefined;
+}
+
+// Reusing these immutable configurations avoids repeating deep schema validation.
+const manualUpgradeConfigurations = new WeakMap<
+	TreeViewConfiguration,
+	TreeViewConfiguration
+>();
+
+/**
  * Preserves configuration options while leaving initial upgrades to the lifecycle helper.
  */
 function getManualUpgradeConfiguration<TRoot extends ImplicitFieldSchema>(
 	config: TreeViewConfiguration<TRoot>,
 ): TreeViewConfiguration<TRoot> {
 	const configAlpha = config as TreeViewConfigurationAlpha<TRoot>;
-	return configAlpha.autoUpgradeSchema
-		? new TreeViewConfigurationAlpha({
-				...configAlpha,
-				autoUpgradeSchema: false,
-			})
-		: config;
+	if (!configAlpha.autoUpgradeSchema) {
+		return config;
+	}
+	let manualConfig = manualUpgradeConfigurations.get(config);
+	if (manualConfig === undefined) {
+		manualConfig = new TreeViewConfigurationAlpha({
+			...configAlpha,
+			autoUpgradeSchema: false,
+		});
+		manualUpgradeConfigurations.set(config, manualConfig);
+	}
+	// Each cached configuration has the same schema type as its key.
+	return manualConfig as TreeViewConfiguration<TRoot>;
 }
 
 /**
@@ -240,21 +276,10 @@ export namespace TreeViewAlpha {
 				throw new UsageError("Cannot view an existing tree before it has been initialized.");
 			}
 
-			// Upgrade the schema if it is required for the view to be compatible.
-			if (!status.view.isCompatible) {
-				if (!status.upgrade.isCompatible) {
-					const incompatibilities = {
-						view: status.view.incompatibilities,
-						upgrade: status.upgrade.incompatibilities,
-					};
-					view.dispose();
-					return { canView: false, incompatibilities };
-				}
-				view.upgradeSchema();
-				assert(
-					view.compatibility.canView,
-					0xe89 /* A permitted schema upgrade must make the view usable */,
-				);
+			const incompatibilities = upgradeSchemaIfNeeded(view);
+			if (incompatibilities !== undefined) {
+				view.dispose();
+				return { canView: false, incompatibilities };
 			}
 			return { canView: true, view };
 		} catch (error) {

@@ -15,6 +15,7 @@ import {
 	type TelemetryLoggerExt,
 	UsageError,
 	tagCodeArtifacts,
+	tagSchemaArtifacts,
 } from "@fluidframework/telemetry-utils/internal";
 
 import {
@@ -119,6 +120,7 @@ import {
 	customFromCursorStored,
 	type CustomTreeValue,
 	type CustomTreeNode,
+	upgradeSchemaIfNeeded,
 } from "../simple-tree/index.js";
 import {
 	Breakable,
@@ -1672,21 +1674,26 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		config: TreeViewConfiguration<ReadSchema<TRoot>>,
 		disposeCheckoutOnViewDispose?: boolean,
 	): SchematizingSimpleTreeView<TRoot> {
+		const configAlpha = config as TreeViewConfigurationAlpha<ReadSchema<TRoot>>;
+		if (configAlpha.autoUpgradeSchema) {
+			this.#editLock.checkUnlocked("Creating an automatically upgrading view");
+		}
 		const view = this.viewWithInternal(config, disposeCheckoutOnViewDispose);
 		try {
-			const configAlpha = config as TreeViewConfigurationAlpha<ReadSchema<TRoot>>;
-			const { canView, canUpgrade, canInitialize } = view.compatibility;
-			if (configAlpha.autoUpgradeSchema && !canView && !canInitialize) {
-				if (!canUpgrade) {
+			if (configAlpha.autoUpgradeSchema) {
+				const incompatibilities = upgradeSchemaIfNeeded(view);
+				if (incompatibilities !== undefined) {
 					throw new UsageError(
 						"The stored schema cannot be upgraded to the configured view schema. Use a compatible view schema or explicitly migrate the document schema and data.",
+						{
+							schemaUpgradeFailure: "incompatibleSchema",
+							...tagSchemaArtifacts({
+								schemaViewIncompatibilityDetails: JSON.stringify(incompatibilities.view),
+								schemaUpgradeIncompatibilityDetails: JSON.stringify(incompatibilities.upgrade),
+							}),
+						},
 					);
 				}
-				view.upgradeSchema();
-				assert(
-					view.compatibility.canView,
-					"An automatic schema upgrade must make the view usable.",
-				);
 			}
 			return view;
 		} catch (error) {

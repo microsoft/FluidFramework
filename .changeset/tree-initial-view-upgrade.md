@@ -10,9 +10,12 @@ The option is available only through the alpha configuration API.
 This option defaults to `false` to preserve existing behavior.
 Already-viewable trees and uninitialized trees remain unchanged.
 When enabled, an impossible upgrade throws a usage error instead of returning an incompatible view.
+The error has `schemaUpgradeFailure: "incompatibleSchema"` and includes schema-artifact-tagged view and upgrade incompatibility details.
 Other upgrade errors also propagate to the application, and the failed call releases its view.
 Automatic upgrades modify the shared document and can affect other clients.
 Later schema changes still require application handling.
+Calls with this option enabled are potentially edits and are rejected during change event callbacks without invalidating the tree.
+Defer these calls until the callback returns.
 
 ```typescript
 import { TreeViewConfigurationAlpha } from "@fluidframework/tree/alpha";

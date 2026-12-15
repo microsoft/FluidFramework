@@ -222,6 +222,7 @@ export {
 	conciseFromCursor,
 	createFromCursor,
 	asTreeViewAlpha,
+	upgradeSchemaIfNeeded,
 	customFromCursorStored,
 	type CustomTreeNode,
 	type CustomTreeValue,
