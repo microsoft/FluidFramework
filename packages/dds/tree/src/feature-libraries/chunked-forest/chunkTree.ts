@@ -270,6 +270,50 @@ export function chunkField(
 }
 
 /**
+ * Gets one owned chunk reference for a range of nodes in the current field.
+ * @remarks
+ * Borrows the cursor's content.
+ * Only chunks that intersect the range are read, and partial uniform chunks retain their shape and value encoding.
+ * @param cursor - Starts and ends in field mode.
+ * @param range - A half-open range within the current field, with nonnegative safe integer bounds.
+ * An empty range returns an empty chunk.
+ */
+export function chunkFieldRange(
+	cursor: ITreeCursorSynchronous,
+	policy: ChunkCompressor,
+	range: IndexRange,
+): TreeChunk {
+	assertNonNegativeSafeInteger(range.start);
+	assertNonNegativeSafeInteger(range.end);
+	assert(
+		range.start <= range.end && range.end <= cursor.getFieldLength(),
+		"Chunk range must be within the current field",
+	);
+	if (range.start === range.end) {
+		return combineChunks([]);
+	}
+
+	cursor.enterNode(range.start);
+	const firstChunkStart = cursor.chunkStart;
+	cursor.seekNodes(range.end - 1 - cursor.fieldIndex);
+	const lastChunkEnd = cursor.chunkStart + cursor.chunkLength;
+	cursor.seekNodes(firstChunkStart - cursor.fieldIndex);
+	const chunks = chunkRange(cursor, policy, lastChunkEnd - firstChunkStart, true);
+	cursor.exitNode();
+
+	// These are owned references, not a live forest field.
+	// Splitting the start first prevents the end split from shifting its saved chunk index.
+	const start = splitFieldAtIndex(chunks, range.start - firstChunkStart, policy);
+	const end = splitFieldAtIndex(chunks, range.end - firstChunkStart, policy);
+	for (const [index, chunk] of chunks.entries()) {
+		if (index < start || index >= end) {
+			chunk.referenceRemoved();
+		}
+	}
+	return combineChunks(chunks.slice(start, end));
+}
+
+/**
  * Get a TreeChunk for the current field (and its children) of cursor.
  * Like {@link chunkField}, but forces the results into a single TreeChunk.
  */
@@ -584,10 +628,12 @@ function newBasicChunkTree(
 /**
  * Chunk a portion of a field.
  *
- * @param cursor - cursor at the starting node in the field.
- * @param policy - heuristics to impact chunking
- * @param length - how many nodes to process (at the top level). When 0, the cursor is not moved, and may be at the end of the field (and thus in Fields mode)
- * @param skipLastNavigation - if true, leaves the cursor at the last node instead of moving off of it. Invalid if length is 0.
+ * @param cursor - For a nonempty range, starts on its first node, which need not be the first node of the field or of a chunk.
+ * @param chunkCompressor - Heuristics to use when chunking the range.
+ * @param length - Number of consecutive siblings to read, including the starting node.
+ * The range must fit within the field. For an empty range the cursor must be in field mode and is not moved.
+ * @param skipLastNavigation - If true, leaves the cursor on the last node read. Invalid for an empty range.
+ * Otherwise, advances past the range, returning to field mode if the range ends at the end of the field.
  */
 export function chunkRange(
 	cursor: ITreeCursorSynchronous,
