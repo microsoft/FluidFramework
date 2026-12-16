@@ -16,10 +16,13 @@ import {
 } from "@fluidframework/id-compressor/internal";
 
 import { FluidClientVersion } from "../../codec/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { ChunkedForest } from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
 	independentInitializedView,
 	createIndependentTreeAlpha,
 	createIndependentTreeBeta,
+	createIndependentTreeCheckout,
 	createIndependentTreeView,
 	createIndependentTreeViewAlpha,
 	independentView,
@@ -44,6 +47,19 @@ import { ajvValidator } from "../codec/index.js";
 import { testIdCompressor } from "../utils.js";
 
 describe("independentView", () => {
+	it("uses ChunkedForest by default", () => {
+		const checkout = createIndependentTreeCheckout();
+		assert(checkout.forest instanceof ChunkedForest);
+		const view = checkout.viewWith(
+			new TreeViewConfiguration({ schema: SchemaFactory.number }),
+		);
+		view.initialize(1);
+		view.root = 2;
+		assert.equal(view.root, 2);
+		view.dispose();
+		checkout.dispose();
+	});
+
 	it("createIndependentTreeViewAlpha", () => {
 		const config = new TreeViewConfiguration({ schema: SchemaFactory.number });
 		// Keep this deprecated call to verify compatibility with the previous API name.

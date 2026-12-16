@@ -239,6 +239,10 @@ function resolveObjectSchemaOptions(
  *
  * @see {@link SchemaFactoryAlpha}
  * @see {@link SchemaFactoryBeta}
+ * @see {@link (asAlpha:6)} to access alpha APIs on this factory
+ * @see {@link asBeta} to access beta APIs on this factory
+ * @see {@link https://fluidframework.com/docs/data-structures/tree/schema-patterns/ | Schema Patterns} for schema boundaries, package exports, and configurable models.
+ *
  * @sealed @public
  */
 export class SchemaFactory<
@@ -313,6 +317,15 @@ export class SchemaFactory<
 			typeof scopeOrOptions === "object"
 				? { objectOptions: scopeOrOptions.objectOptions }
 				: {};
+		if (new.target !== SchemaFactoryAlpha) {
+			// All supported factory instances implement the alpha API so conversions can preserve identity.
+			// Forward normalized settings to avoid reading user-provided accessors more than once.
+			return new SchemaFactoryAlpha<TScope, TName>(
+				typeof scopeOrOptions === "object"
+					? { ...this.settings, scope: this.scope }
+					: scopeOrOptions,
+			);
+		}
 	}
 
 	/**
@@ -895,8 +908,19 @@ export class SchemaFactory<
 
 /**
  * {@link SchemaFactory} with additional beta APIs.
- * @beta
+ *
+ * @remarks
+ * Use {@link asBeta} to access these APIs on an existing {@link SchemaFactory}.
+ * Use {@link SchemaStaticsBeta.types} to normalize allowed types and preserve their annotations.
+ *
+ * @see {@link SchemaFactoryAlpha}
+ * @see {@link (asAlpha:6)}
+ *
  * @privateRemarks
+ * The SchemaFactory constructor redirects construction to SchemaFactoryAlpha.
+ * If SchemaFactoryBeta adds constructor parameters for extra state, update SchemaFactory to forward that state to SchemaFactoryAlpha.
+ *
+ * @beta
  */
 export class SchemaFactoryBeta<
 	out TScope extends string | undefined = string | undefined,
@@ -905,7 +929,7 @@ export class SchemaFactoryBeta<
 	/**
 	 * This property stores factory options without the {@link SchemaFactory.scope | scope}.
 	 */
-	public override readonly settings: SchemaFactoryBetaOptions;
+	public declare readonly settings: SchemaFactoryBetaOptions;
 
 	/**
 	 * Creates a schema factory with optional defaults for object schemas.
@@ -915,11 +939,7 @@ export class SchemaFactoryBeta<
 	public constructor(
 		scopeOrOptions: TScope | (SchemaFactoryBetaOptions & { readonly scope: TScope }),
 	) {
-		super(typeof scopeOrOptions === "object" ? scopeOrOptions.scope : scopeOrOptions);
-		this.settings =
-			typeof scopeOrOptions === "object"
-				? { objectOptions: scopeOrOptions.objectOptions }
-				: {};
+		super(scopeOrOptions);
 	}
 
 	/**
@@ -1316,7 +1336,14 @@ export class SchemaFactoryBeta<
 /**
  * {@link SchemaFactory} with additional alpha APIs.
  *
+ * @remarks
+ * Use {@link (asAlpha:6)} to access these APIs on an existing factory.
+ *
+ * @see {@link SchemaFactoryBeta}
+ * @see {@link asBeta}
+ *
  * @alpha
+ *
  * @privateRemarks
  * When building schema, when `options` is not provided, `TCustomMetadata` is inferred as `unknown`.
  * If desired, this could be made to infer `undefined` instead by adding overloads for everything,
@@ -1329,7 +1356,7 @@ export class SchemaFactoryAlpha<
 	/**
 	 * This property stores factory options without the {@link SchemaFactory.scope | scope}.
 	 */
-	public override readonly settings: SchemaFactoryAlphaOptions;
+	public declare readonly settings: SchemaFactoryAlphaOptions;
 
 	/**
 	 * Creates a schema factory with optional defaults for object schemas.
@@ -1339,11 +1366,7 @@ export class SchemaFactoryAlpha<
 	public constructor(
 		scopeOrOptions: TScope | (SchemaFactoryAlphaOptions & { readonly scope: TScope }),
 	) {
-		super(typeof scopeOrOptions === "object" ? scopeOrOptions.scope : scopeOrOptions);
-		this.settings =
-			typeof scopeOrOptions === "object"
-				? { objectOptions: scopeOrOptions.objectOptions }
-				: {};
+		super(scopeOrOptions);
 	}
 
 	/**
@@ -1630,9 +1653,11 @@ export class SchemaFactoryAlpha<
 		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
 		const TCustomMetadata = unknown,
 	>(name: Name, allowedTypes: T, options?: NodeSchemaOptionsAlpha<TCustomMetadata>) {
-		return this.mapAlpha(
-			name,
+		return mapSchema(
+			scoped<TScope, TName, Name>(this, name),
 			allowedTypes as T & ImplicitAllowedTypes,
+			/* implicitlyConstructable */ false,
+			/* useMapPrototype */ false,
 			options,
 		) as unknown as MapNodeCustomizableSchemaUnsafe<
 			ScopedSchemaName<TScope, Name>,
@@ -1690,10 +1715,12 @@ export class SchemaFactoryAlpha<
 		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
 		const TCustomMetadata = unknown,
 	>(name: Name, allowedTypes: T, options?: NodeSchemaOptionsAlpha<TCustomMetadata>) {
-		return this.arrayAlpha(
-			name,
+		return arraySchema(
+			scoped<TScope, TName, Name>(this, name),
 			allowedTypes as T & ImplicitAllowedTypes,
-			options,
+			false,
+			true,
+			options ?? {},
 		) as unknown as ArrayNodeCustomizableSchemaUnsafe<
 			ScopedSchemaName<TScope, Name>,
 			T,
