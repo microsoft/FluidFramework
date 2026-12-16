@@ -14,6 +14,7 @@ import { validateAssertionError } from "@fluidframework/test-runtime-utils/inter
 
 import {
 	CursorLocationType,
+	cursorChunk,
 	EmptyKey,
 	type FieldKey,
 	type JsonableTree,
@@ -35,8 +36,10 @@ import {
 	basicChunkTree,
 	chunkField,
 	chunkFieldFromAdapter,
+	chunkFieldRange,
 	chunkFieldSingle,
 	chunkRange,
+	chunkTree,
 	coalesceUniformChunks,
 	tryCoalesceUniformChunks,
 	combineChunks,
@@ -55,6 +58,8 @@ import {
 import { emptyChunk } from "../../../feature-libraries/chunked-forest/emptyChunk.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { SequenceChunk } from "../../../feature-libraries/chunked-forest/sequenceChunk.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { getChunkSequence } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
 import {
 	TreeShape,
 	UniformChunk,
@@ -128,6 +133,43 @@ function assertChunksUnchanged(
  * BasicChunk reuse and reference ownership for `chunkTree` and {@link chunkField} are additionally tested in `basicChunk.spec.ts`.
  */
 describe("chunkTree", () => {
+	for (const count of [1, 3]) {
+		it(`extracts owned single-node chunks from ${count} compressed identifiers with the default policy`, () => {
+			const ids = makeArray(count, () => testIdCompressor.generateCompressedId());
+			const values = ids.map((id) => testIdCompressor.decompress(id));
+			const shape = new TreeShape(brand(stringSchema.identifier), true, [], true);
+			const input = new UniformChunk(shape.withTopLevelLength(count), ids, testIdCompressor);
+			const cursor = input.cursor();
+			const chunks: TreeChunk[] = [];
+			for (let index = 0; index < count; index++) {
+				cursor.enterNode(index);
+				const chunk = chunkTree(cursor, {
+					policy: defaultChunkPolicy,
+					idCompressor: undefined,
+				});
+				chunks.push(chunk);
+				assert.equal(chunk.topLevelLength, 1);
+				assert.equal(cursor.mode, CursorLocationType.Nodes);
+				assert.equal(cursor.fieldIndex, index);
+				assert.equal(cursor.value, values[index]);
+				assert.equal(chunk === input, count === 1);
+				cursor.exitNode();
+				assert.equal(cursor.mode, CursorLocationType.Fields);
+			}
+			assert.equal(input.isShared(), count === 1);
+			input.referenceRemoved();
+			for (const [index, chunk] of chunks.entries()) {
+				const output = chunk.cursor();
+				output.enterNode(0);
+				assert.deepEqual(jsonableTreeFromCursor(output), {
+					type: stringSchema.identifier,
+					value: values[index],
+				});
+				chunk.referenceRemoved();
+			}
+		});
+	}
+
 	// Ensure handling of various shapes works properly
 	describe("insertValues", () => {
 		for (const tree of testData) {
@@ -191,6 +233,26 @@ describe("chunkTree", () => {
 	});
 
 	describe("uniformChunkFromCursor", () => {
+		it("keeps the values array it builds instead of copying it", () => {
+			const cursor = fieldJsonCursor([10, 20, 30]);
+			cursor.firstNode();
+			const numberShape = new TreeShape(brand(numberSchema.identifier), true, []);
+			const takeValues = UniformChunk.takeValues;
+			let collectedValues: TreeValue[] | undefined;
+			UniformChunk.takeValues = (shape, values, idCompressor) => {
+				collectedValues = values;
+				return takeValues(shape, values, idCompressor);
+			};
+			try {
+				const chunk = uniformChunkFromCursor(cursor, numberShape, 3, true);
+				assert.equal(chunk.values, collectedValues);
+				assert.deepEqual(chunk.values, [10, 20, 30]);
+				chunk.referenceRemoved();
+			} finally {
+				UniformChunk.takeValues = takeValues;
+			}
+		});
+
 		it("maxTopLevelLength and skipLastNavigation are respected", () => {
 			const uniformPolygon = polygonTree.dataFactory();
 			const polygonReference = cursorForJsonableTreeNode(polygonTree.reference);
@@ -292,14 +354,48 @@ describe("chunkTree", () => {
 	});
 
 	describe("chunkRange", () => {
+		for (const skipLastNavigation of [false, true]) {
+			it(`reads from inside a chunk through a later chunk boundary (skipLastNavigation: ${skipLastNavigation})`, () => {
+				const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+				const chunks = [
+					[0, 1, 2],
+					[3, 4],
+					[5, 6],
+				].map((values) => new UniformChunk(shape.withTopLevelLength(values.length), values));
+				const source = new SequenceChunk(chunks);
+				const cursor = source.cursor();
+				cursor.enterNode(1);
+				const result = chunkRange(
+					cursor,
+					{ policy: defaultChunkPolicy, idCompressor: undefined },
+					4,
+					skipLastNavigation,
+				);
+				assert.equal(cursor.fieldIndex, skipLastNavigation ? 4 : 5);
+				assert.equal(result.at(-1), chunks[1]);
+				const output = combineChunks(result);
+				assert.deepEqual(
+					mapCursorField(output.cursor(), (node) => node.value),
+					[1, 2, 3, 4],
+				);
+				output.referenceRemoved();
+				source.referenceRemoved();
+			});
+		}
+
 		it("inlines a reused SequenceChunk without duplicating its nodes", () => {
-			// A chunk-backed cursor enables chunkRange's reuse path rather than rebuilding the nodes.
 			const sequence = new SequenceChunk([
 				new BasicChunk(brand(numberSchema.identifier), new Map(), 0),
 				new BasicChunk(brand(numberSchema.identifier), new Map(), 1),
 			]);
 			const cursor = sequence.cursor();
 			assert(cursor.firstNode());
+			// Expose the whole sequence, not just the leaf selected by ChunkCursor.
+			Object.defineProperties(cursor, {
+				[cursorChunk]: { value: sequence },
+				chunkStart: { value: 0 },
+				chunkLength: { value: sequence.topLevelLength },
+			});
 
 			const chunks = chunkRange(
 				cursor,
@@ -312,7 +408,42 @@ describe("chunkTree", () => {
 				chunks.reduce((length, chunk) => length + chunk.topLevelLength, 0),
 				sequence.topLevelLength,
 			);
-			assertChunkCursorEquals(new SequenceChunk(chunks), numberSequenceField(2));
+			const result = new SequenceChunk(chunks);
+			assertChunkCursorEquals(result, numberSequenceField(2));
+			result.referenceRemoved();
+			sequence.referenceRemoved();
+		});
+
+		it("keeps short fields flat and groups long fields with the default chunker", () => {
+			const policy = makeTreeChunker(
+				new TreeStoredSchemaRepository(schema),
+				defaultSchemaPolicy,
+				defaultIncrementalEncodingPolicy,
+			);
+			try {
+				for (const length of [1, 2, 3, 64, 65, 4097]) {
+					const expected = Array.from({ length }, () => ({
+						type: brand<TreeNodeSchemaIdentifier>(structOptional.identifier),
+					}));
+					const chunks = chunkField(cursorForJsonableTreeField(expected), {
+						policy,
+						idCompressor: undefined,
+					});
+					assert(chunks.length <= defaultChunkPolicy.sequenceChunkSplitThreshold);
+					assert(
+						chunks.every((chunk) =>
+							length <= defaultChunkPolicy.sequenceChunkSplitThreshold
+								? chunk instanceof BasicChunk
+								: chunk instanceof SequenceChunk,
+						),
+					);
+					const result = new SequenceChunk(chunks);
+					assertChunkCursorEquals(result, expected);
+					result.referenceRemoved();
+				}
+			} finally {
+				policy.dispose();
+			}
 		});
 
 		it("single basic chunk", () => {
@@ -440,7 +571,7 @@ describe("chunkTree", () => {
 					assert.equal(cursor.fieldIndex, fieldLength - 1);
 
 					function checkChunks(
-						innerChunks: TreeChunk[],
+						innerChunks: readonly TreeChunk[],
 						expectedDepthRemaining: number,
 					): void {
 						assert(innerChunks.length <= threshold);
@@ -492,6 +623,173 @@ describe("chunkTree", () => {
 				false,
 			);
 			assert.deepEqual(chunks, []);
+		});
+	});
+
+	describe("chunkFieldRange", () => {
+		it("retains compact uniform chunks at partial boundaries and releases excluded references", () => {
+			const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+			const chunks = [
+				new UniformChunk(shape.withTopLevelLength(4), [0, 1, 2, 3]),
+				new UniformChunk(shape.withTopLevelLength(4), [4, 5, 6, 7]),
+				new UniformChunk(shape.withTopLevelLength(4), [8, 9, 10, 11]),
+			];
+			const source = new SequenceChunk(chunks);
+			const cursor = source.cursor();
+			const slice = chunkFieldRange(
+				cursor,
+				{ policy: defaultChunkPolicy, idCompressor: undefined },
+				{ start: 2, end: 10 },
+			);
+			assert.equal(cursor.mode, CursorLocationType.Fields);
+			assert.equal(slice.topLevelLength, 8);
+			assert(slice instanceof SequenceChunk);
+			assert(slice.subChunks.every((chunk) => chunk instanceof UniformChunk));
+			assert.deepEqual(
+				slice.subChunks.flatMap((chunk) => chunk.values),
+				[2, 3, 4, 5, 6, 7, 8, 9],
+			);
+			assert.equal(slice.subChunks[1], chunks[1]);
+			assert.deepEqual(
+				chunks.map((chunk) => chunk.isShared()),
+				[false, true, false],
+			);
+			slice.referenceRemoved();
+			assert.deepEqual(
+				chunks.map((chunk) => chunk.isShared()),
+				[false, false, false],
+			);
+			source.referenceRemoved();
+			assert(chunks.every((chunk) => chunk.isUnreferenced()));
+		});
+
+		it("reuses a complete interior chunk without reading or retaining unrelated chunks", () => {
+			const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+			const chunks = [0, 1, 2].map(
+				(value) => new UniformChunk(shape.withTopLevelLength(2), [value, value]),
+			);
+			for (const index of [0, 2]) {
+				chunks[index].cursor = () => assert.fail("Unrelated chunk was read");
+			}
+			const source = new SequenceChunk(chunks);
+			const slice = chunkFieldRange(
+				source.cursor(),
+				{ policy: defaultChunkPolicy, idCompressor: undefined },
+				{ start: 2, end: 4 },
+			);
+			assert.equal(slice, chunks[1]);
+			assert.deepEqual(
+				chunks.map((chunk) => chunk.isShared()),
+				[false, true, false],
+			);
+			slice.referenceRemoved();
+			source.referenceRemoved();
+			assert(chunks.every((chunk) => chunk.isUnreferenced()));
+		});
+
+		for (const shared of [false, true]) {
+			it(`slices indexed sequences without changing borrowed content (shared: ${shared})`, () => {
+				const shape = new TreeShape(brand(numberSchema.identifier), true, []);
+				const chunks = Array.from(
+					{ length: 64 },
+					(_, i) =>
+						new UniformChunk(shape.withTopLevelLength(4), [
+							i * 4,
+							i * 4 + 1,
+							i * 4 + 2,
+							i * 4 + 3,
+						]),
+				);
+				const source = new SequenceChunk(chunks);
+				const fork = shared ? source : undefined;
+				fork?.referenceAdded();
+				assert.equal(source.isShared(), shared);
+				const index = getChunkSequence(source.subChunks)?.index;
+				assert(index !== undefined);
+				const originalEnds = [...index];
+				const cursor = source.cursor();
+				const slice = chunkFieldRange(
+					cursor,
+					{ policy: defaultChunkPolicy, idCompressor: undefined },
+					{ start: 65, end: 191 },
+				);
+				assert.equal(cursor.mode, CursorLocationType.Fields);
+				assert.deepEqual(
+					mapCursorField(slice.cursor(), (node) => node.value),
+					Array.from({ length: 126 }, (_, i) => i + 65),
+				);
+				for (const original of [source, ...(fork === undefined ? [] : [fork])]) {
+					assert.deepEqual(
+						mapCursorField(original.cursor(), (node) => node.value),
+						Array.from({ length: 256 }, (_, i) => i),
+					);
+				}
+				assert.deepEqual(index, originalEnds);
+				source.referenceRemoved();
+				fork?.referenceRemoved();
+				assert.deepEqual(
+					mapCursorField(slice.cursor(), (node) => node.value),
+					Array.from({ length: 126 }, (_, i) => i + 65),
+				);
+				slice.referenceRemoved();
+				assert(chunks.every((chunk) => chunk.isUnreferenced()));
+			});
+		}
+
+		it("preserves compressed identifier encoding when slicing a uniform chunk", () => {
+			const shape = new TreeShape(brand(stringSchema.identifier), true, [], true);
+			const values = Array.from({ length: 6 }, () => testIdCompressor.generateCompressedId());
+			const source = UniformChunk.takeValues(
+				shape.withTopLevelLength(6),
+				values,
+				testIdCompressor,
+			);
+			const cursor = source.cursor();
+			const slice = chunkFieldRange(
+				cursor,
+				{ policy: defaultChunkPolicy, idCompressor: undefined },
+				{ start: 1, end: 5 },
+			);
+			assert.equal(cursor.mode, CursorLocationType.Fields);
+			assert(slice instanceof UniformChunk);
+			assert.equal(slice.shape.treeShape, shape);
+			assert.equal(slice.idCompressor, testIdCompressor);
+			assert.deepEqual(slice.values, values.slice(1, 5));
+			assert.deepEqual(
+				mapCursorField(slice.cursor(), (node) => node.value),
+				values.slice(1, 5).map((id) => testIdCompressor.decompress(id)),
+			);
+			slice.referenceRemoved();
+			assert.equal(source.isShared(), false);
+			source.referenceRemoved();
+		});
+
+		it("supports empty ranges and rejects out-of-bounds ranges without moving the cursor", () => {
+			const source = cursorForJsonableTreeField(numberSequenceField(4));
+			for (const index of [0, 2, 4]) {
+				const slice = chunkFieldRange(
+					source,
+					{ policy: defaultChunkPolicy, idCompressor: undefined },
+					{ start: index, end: index },
+				);
+				assert.equal(slice.topLevelLength, 0);
+				assert.equal(source.mode, CursorLocationType.Fields);
+				slice.referenceRemoved();
+			}
+			for (const range of [
+				{ start: -1, end: 1 },
+				{ start: 2, end: 1 },
+				{ start: 0, end: 5 },
+			]) {
+				assert.throws(() =>
+					chunkFieldRange(
+						source,
+						{ policy: defaultChunkPolicy, idCompressor: undefined },
+						range,
+					),
+				);
+				assert.equal(source.mode, CursorLocationType.Fields);
+			}
 		});
 	});
 
@@ -1282,7 +1580,7 @@ describe("chunkTree", () => {
 			];
 			assert.throws(
 				() => splitFieldAtIndex(chunks, 5, compressor),
-				validateAssertionError("nodeIndex exceeds total node count in field"),
+				validateAssertionError("Node index exceeds field length"),
 			);
 		});
 
@@ -1724,10 +2022,10 @@ describe("chunkTree", () => {
 			const fromAdapter = chunkFieldFromAdapter(content, jsonableTreeAdapter, compressor);
 			const fromCursor = chunkField(cursorForJsonableTreeField(content), compressor);
 			const [adapterChunk] = fromAdapter;
-			const [cursorChunk] = fromCursor;
+			const [chunkFromCursor] = fromCursor;
 			assert(adapterChunk instanceof UniformChunk);
-			assert(cursorChunk instanceof UniformChunk);
-			assert.deepEqual(adapterChunk.values, cursorChunk.values);
+			assert(chunkFromCursor instanceof UniformChunk);
+			assert.deepEqual(adapterChunk.values, chunkFromCursor.values);
 			assert.equal(typeof adapterChunk.values[0], "number");
 		});
 	});

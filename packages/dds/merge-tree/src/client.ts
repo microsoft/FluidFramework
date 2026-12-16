@@ -171,8 +171,8 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 
 	private readonly _mergeTree: MergeTree;
 
-	private readonly clientNameToIds = new Map<string, number>();
-	private readonly shortClientIdMap: string[] = [];
+	readonly #clientNameToIds = new Map<string, number>();
+	readonly #shortClientIdMap: string[] = [];
 
 	/**
 	 * @param specToSegment - Rehydrates a segment from its JSON representation
@@ -257,7 +257,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		props: PropertySet,
 	): IMergeTreeAnnotateMsg | undefined {
 		const annotateOp = createAnnotateMarkerOp(marker, props)!;
-		this.applyAnnotateRangeOp({ op: annotateOp });
+		this.#applyAnnotateRangeOp({ op: annotateOp });
 		return annotateOp;
 	}
 
@@ -274,7 +274,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		props: PropertySet,
 	): IMergeTreeAnnotateMsg | undefined {
 		const annotateOp = createAnnotateRangeOp(start, end, props);
-		this.applyAnnotateRangeOp({ op: annotateOp });
+		this.#applyAnnotateRangeOp({ op: annotateOp });
 		return annotateOp;
 	}
 
@@ -294,7 +294,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			}
 		}
 
-		this.applyAnnotateRangeOp({ op: annotateOp });
+		this.#applyAnnotateRangeOp({ op: annotateOp });
 		return annotateOp;
 	}
 
@@ -306,7 +306,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	 */
 	public removeRangeLocal(start: number, end: number): IMergeTreeRemoveMsg {
 		const removeOp = createRemoveRangeOp(start, end);
-		this.applyRemoveRangeOp({ op: removeOp });
+		this.#applyRemoveRangeOp({ op: removeOp });
 		return removeOp;
 	}
 
@@ -334,7 +334,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			);
 			obliterateOp = createObliterateRangeOp(start, end);
 		}
-		this.applyObliterateRangeOp({ op: obliterateOp });
+		this.#applyObliterateRangeOp({ op: obliterateOp });
 		return obliterateOp;
 	}
 
@@ -348,7 +348,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			return undefined;
 		}
 		const insertOp = createInsertSegmentOp(pos, segment);
-		this.applyInsertOp({ op: insertOp });
+		this.#applyInsertOp({ op: insertOp });
 		return insertOp;
 	}
 
@@ -401,7 +401,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			handler,
 			perspective === undefined
 				? this.getCollabWindow().localPerspective
-				: this.getOperationPerspective(perspective),
+				: this.#getOperationPerspective(perspective),
 			accum,
 			start,
 			end,
@@ -553,30 +553,30 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		this._mergeTree.rollback(op as IMergeTreeDeltaOp, localOpMetadata as SegmentGroup);
 	}
 
-	private applyObliterateRangeOp(opArgs: IMergeTreeDeltaOpArgs): void {
+	#applyObliterateRangeOp(opArgs: IMergeTreeDeltaOpArgs): void {
 		const { op, sequencedMessage } = opArgs;
 		assert(
 			op.type === MergeTreeDeltaType.OBLITERATE ||
 				op.type === MergeTreeDeltaType.OBLITERATE_SIDED,
 			0x866 /* Unexpected op type on range obliterate! */,
 		);
-		const perspective = this.getOperationPerspective(sequencedMessage);
-		const stamp = this.getOperationStamp(sequencedMessage);
+		const perspective = this.#getOperationPerspective(sequencedMessage);
+		const stamp = this.#getOperationStamp(sequencedMessage);
 
 		if (this._mergeTree.options?.mergeTreeEnableSidedObliterate) {
-			const { start, end } = this.getValidSidedRange(op, perspective);
+			const { start, end } = this.#getValidSidedRange(op, perspective);
 			this._mergeTree.obliterateRange(start, end, perspective, stamp, opArgs);
 		} else {
 			assert(
 				op.type === MergeTreeDeltaType.OBLITERATE,
 				0xa43 /* Unexpected sided obliterate while mergeTreeEnableSidedObliterate is disabled */,
 			);
-			const { start, end } = this.getValidOpRange(op, perspective);
+			const { start, end } = this.#getValidOpRange(op, perspective);
 			this._mergeTree.obliterateRange(start, end, perspective, stamp, opArgs);
 		}
 	}
 
-	private getOperationPerspective(
+	#getOperationPerspective(
 		sequencedMessage:
 			| Pick<ISequencedDocumentMessage, "clientId" | "referenceSequenceNumber">
 			| undefined,
@@ -585,7 +585,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			return this._mergeTree.localPerspective;
 		}
 
-		const clientId = this.getOrAddShortClientIdFromMessage(sequencedMessage);
+		const clientId = this.#getOrAddShortClientIdFromMessage(sequencedMessage);
 		const { referenceSequenceNumber: refSeq } = sequencedMessage;
 		return new PriorPerspective(refSeq, clientId);
 	}
@@ -593,15 +593,13 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	/**
 	 * Returns the operation stamp to apply for a change, minting a new one local one if necessary.
 	 */
-	private getOperationStamp(
-		sequencedMessage: ISequencedDocumentMessage | undefined,
-	): OperationStamp {
+	#getOperationStamp(sequencedMessage: ISequencedDocumentMessage | undefined): OperationStamp {
 		if (!sequencedMessage) {
 			return this.getCollabWindow().mintNextLocalOperationStamp();
 		}
 
 		const { sequenceNumber: seq } = sequencedMessage;
-		const clientId = this.getOrAddShortClientIdFromMessage(sequencedMessage);
+		const clientId = this.#getOrAddShortClientIdFromMessage(sequencedMessage);
 		return {
 			seq,
 			clientId,
@@ -612,15 +610,15 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	 * Performs the remove based on the provided op
 	 * @param opArgs - The ops args for the op
 	 */
-	private applyRemoveRangeOp(opArgs: IMergeTreeDeltaOpArgs): void {
+	#applyRemoveRangeOp(opArgs: IMergeTreeDeltaOpArgs): void {
 		const { op, sequencedMessage } = opArgs;
 		assert(
 			op.type === MergeTreeDeltaType.REMOVE,
 			0x02d /* "Unexpected op type on range remove!" */,
 		);
-		const perspective = this.getOperationPerspective(sequencedMessage);
-		const stamp = this.getOperationStamp(sequencedMessage);
-		const range = this.getValidOpRange(op, perspective);
+		const perspective = this.#getOperationPerspective(sequencedMessage);
+		const stamp = this.#getOperationStamp(sequencedMessage);
+		const range = this.#getValidOpRange(op, perspective);
 
 		this._mergeTree.markRangeRemoved(range.start, range.end, perspective, stamp, opArgs);
 	}
@@ -629,15 +627,15 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	 * Performs the annotate based on the provided op
 	 * @param opArgs - The ops args for the op
 	 */
-	private applyAnnotateRangeOp(opArgs: IMergeTreeDeltaOpArgs): void {
+	#applyAnnotateRangeOp(opArgs: IMergeTreeDeltaOpArgs): void {
 		const { op, sequencedMessage } = opArgs;
 		assert(
 			op.type === MergeTreeDeltaType.ANNOTATE,
 			0x02e /* "Unexpected op type on range annotate!" */,
 		);
-		const perspective = this.getOperationPerspective(sequencedMessage);
-		const stamp = this.getOperationStamp(sequencedMessage);
-		const range = this.getValidOpRange(op, perspective);
+		const perspective = this.#getOperationPerspective(sequencedMessage);
+		const stamp = this.#getOperationStamp(sequencedMessage);
+		const range = this.#getValidOpRange(op, perspective);
 
 		this._mergeTree.annotateRange(range.start, range.end, op, perspective, stamp, opArgs);
 	}
@@ -647,15 +645,15 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	 * @param opArgs - The ops args for the op
 	 * @returns True if the insert was applied. False if it could not be.
 	 */
-	private applyInsertOp(opArgs: IMergeTreeDeltaOpArgs): void {
+	#applyInsertOp(opArgs: IMergeTreeDeltaOpArgs): void {
 		const { op, sequencedMessage } = opArgs;
 		assert(
 			op.type === MergeTreeDeltaType.INSERT,
 			0x02f /* "Unexpected op type on range insert!" */,
 		);
-		const perspective = this.getOperationPerspective(sequencedMessage);
-		const stamp = this.getOperationStamp(sequencedMessage);
-		const range = this.getValidOpRange(op, perspective);
+		const perspective = this.#getOperationPerspective(sequencedMessage);
+		const stamp = this.#getOperationStamp(sequencedMessage);
+		const range = this.#getValidOpRange(op, perspective);
 
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 		const segments = [this.specToSegment(op.seg)];
@@ -669,7 +667,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	 * @param clientArgs - The client args for the op
 	 * @throws LoggingError if the range is invalid
 	 */
-	private getValidSidedRange(
+	#getValidSidedRange(
 		// eslint-disable-next-line import-x/no-deprecated
 		op: IMergeTreeObliterateSidedMsg | IMergeTreeObliterateMsg,
 		perspective: Perspective,
@@ -744,7 +742,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	 * @param op - The op to generate the range for
 	 * @param clientArgs - The client args for the op
 	 */
-	private getValidOpRange(
+	#getValidOpRange(
 		op:
 			| IMergeTreeAnnotateMsg
 			| IMergeTreeAnnotateAdjustMsg
@@ -827,28 +825,26 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	}
 
 	getOrAddShortClientId(longClientId: string): number {
-		if (!this.clientNameToIds.has(longClientId)) {
+		if (!this.#clientNameToIds.has(longClientId)) {
 			this.addLongClientId(longClientId);
 		}
 		return this.getShortClientId(longClientId);
 	}
 
 	protected getShortClientId(longClientId: string): number {
-		return this.clientNameToIds.get(longClientId)!;
+		return this.#clientNameToIds.get(longClientId)!;
 	}
 
 	getLongClientId(shortClientId: number): string {
-		return shortClientId >= 0 ? this.shortClientIdMap[shortClientId] : "original";
+		return shortClientId >= 0 ? this.#shortClientIdMap[shortClientId] : "original";
 	}
 
 	addLongClientId(longClientId: string): void {
-		this.clientNameToIds.set(longClientId, this.shortClientIdMap.length);
-		this.shortClientIdMap.push(longClientId);
+		this.#clientNameToIds.set(longClientId, this.#shortClientIdMap.length);
+		this.#shortClientIdMap.push(longClientId);
 	}
 
-	private getOrAddShortClientIdFromMessage(
-		msg: Pick<ISequencedDocumentMessage, "clientId">,
-	): number {
+	#getOrAddShortClientIdFromMessage(msg: Pick<ISequencedDocumentMessage, "clientId">): number {
 		return this.getOrAddShortClientId(msg.clientId ?? "server");
 	}
 
@@ -877,7 +873,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	/**
 	 * Rebases a sided local reference to the best fitting position in the current tree.
 	 */
-	private rebaseSidedLocalReference(
+	#rebaseSidedLocalReference(
 		ref: LocalReferencePosition,
 		side: Side,
 		reconnectingPerspective: Perspective,
@@ -924,7 +920,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		return { segment: newSegment, offset: newOffset, side: newSide };
 	}
 
-	private computeNewObliterateEndpoints(
+	#computeNewObliterateEndpoints(
 		obliterateInfo: ObliterateInfo,
 		squash: boolean,
 	): {
@@ -939,13 +935,13 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			squash,
 		);
 
-		const newStart = this.rebaseSidedLocalReference(
+		const newStart = this.#rebaseSidedLocalReference(
 			obliterateInfo.start,
 			obliterateInfo.startSide,
 			reconnectingPerspective,
 			SlidingPreference.FORWARD,
 		);
-		const newEnd = this.rebaseSidedLocalReference(
+		const newEnd = this.#rebaseSidedLocalReference(
 			obliterateInfo.end,
 			obliterateInfo.endSide,
 			reconnectingPerspective,
@@ -958,14 +954,14 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		};
 	}
 
-	private resetPendingDeltaToOps(
+	#resetPendingDeltaToOps(
 		resetOp: IMergeTreeDeltaOp,
 
 		segmentGroup: SegmentGroup,
 		squash: boolean,
 	): IMergeTreeDeltaOp[] {
 		assert(!!segmentGroup, 0x033 /* "Segment group undefined" */);
-		const NACKedSegmentGroup = this.pendingRebase?.shift()?.data;
+		const NACKedSegmentGroup = this.#pendingRebase?.shift()?.data;
 		assert(
 			segmentGroup === NACKedSegmentGroup,
 			0x034 /* "Segment group not at head of pending rebase queue" */,
@@ -974,8 +970,8 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			segmentGroup.localSeq !== undefined,
 			0x867 /* expected segment group localSeq to be defined */,
 		);
-		if (this.pendingRebase?.empty) {
-			this.pendingRebase = undefined;
+		if (this.#pendingRebase?.empty) {
+			this.#pendingRebase = undefined;
 		}
 
 		if (
@@ -1000,7 +996,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 				0xb64 /* Local seq mismatch */,
 			);
 
-			const cachedNewPositions = this.cachedObliterateRebases.get(
+			const cachedNewPositions = this.#cachedObliterateRebases.get(
 				obliterateInfo.stamp.localSeq,
 			);
 			assert(
@@ -1214,7 +1210,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 								opstampUtils.isAcked(removeInfo.removes[removeInfo.removes.length - 2]),
 							0xbaf /* Expected only one local remove */,
 						);
-						this.squashInsertion(segment);
+						this.#squashInsertion(segment);
 						break;
 					} else if (removeInfo !== undefined && opstampUtils.isAcked(removeInfo.removes[0])) {
 						assert(
@@ -1286,31 +1282,31 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		return opList;
 	}
 
-	private applyRemoteOp(opArgs: IMergeTreeDeltaRemoteOpArgs): void {
+	#applyRemoteOp(opArgs: IMergeTreeDeltaRemoteOpArgs): void {
 		const op = opArgs.op;
 		const msg = opArgs.sequencedMessage;
-		this.getOrAddShortClientIdFromMessage(msg);
+		this.#getOrAddShortClientIdFromMessage(msg);
 		switch (op.type) {
 			case MergeTreeDeltaType.INSERT: {
-				this.applyInsertOp(opArgs);
+				this.#applyInsertOp(opArgs);
 				break;
 			}
 			case MergeTreeDeltaType.REMOVE: {
-				this.applyRemoveRangeOp(opArgs);
+				this.#applyRemoveRangeOp(opArgs);
 				break;
 			}
 			case MergeTreeDeltaType.ANNOTATE: {
-				this.applyAnnotateRangeOp(opArgs);
+				this.#applyAnnotateRangeOp(opArgs);
 				break;
 			}
 			case MergeTreeDeltaType.OBLITERATE:
 			case MergeTreeDeltaType.OBLITERATE_SIDED: {
-				this.applyObliterateRangeOp(opArgs);
+				this.#applyObliterateRangeOp(opArgs);
 				break;
 			}
 			case MergeTreeDeltaType.GROUP: {
 				for (const memberOp of op.ops) {
-					this.applyRemoteOp({
+					this.#applyRemoteOp({
 						op: memberOp,
 						groupOp: op,
 						sequencedMessage: msg,
@@ -1327,20 +1323,20 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 	public applyStashedOp(op: IMergeTreeOp): void {
 		switch (op.type) {
 			case MergeTreeDeltaType.INSERT: {
-				this.applyInsertOp({ op });
+				this.#applyInsertOp({ op });
 				break;
 			}
 			case MergeTreeDeltaType.REMOVE: {
-				this.applyRemoveRangeOp({ op });
+				this.#applyRemoveRangeOp({ op });
 				break;
 			}
 			case MergeTreeDeltaType.ANNOTATE: {
-				this.applyAnnotateRangeOp({ op });
+				this.#applyAnnotateRangeOp({ op });
 				break;
 			}
 			case MergeTreeDeltaType.OBLITERATE_SIDED:
 			case MergeTreeDeltaType.OBLITERATE: {
-				this.applyObliterateRangeOp({ op });
+				this.#applyObliterateRangeOp({ op });
 				break;
 			}
 			case MergeTreeDeltaType.GROUP: {
@@ -1355,7 +1351,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 
 	public applyMsg(msg: ISequencedDocumentMessage, local: boolean = false): void {
 		// Ensure client ID is registered
-		this.getOrAddShortClientIdFromMessage(msg);
+		this.#getOrAddShortClientIdFromMessage(msg);
 		// Apply if an operation message
 		if (msg.type === MessageType.Operation) {
 			const opArgs: IMergeTreeDeltaRemoteOpArgs = {
@@ -1365,7 +1361,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			if (opArgs.sequencedMessage?.clientId === this.longClientId || local) {
 				this.ackPendingSegment(opArgs);
 			} else {
-				this.applyRemoteOp(opArgs);
+				this.#applyRemoteOp(opArgs);
 			}
 		}
 
@@ -1373,10 +1369,10 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			this.getMinInFlightRefSeq() ?? Number.POSITIVE_INFINITY,
 			msg.minimumSequenceNumber,
 		);
-		this.updateSeqNumbers(min, msg.sequenceNumber);
+		this.#updateSeqNumbers(min, msg.sequenceNumber);
 	}
 
-	private updateSeqNumbers(min: number, seq: number): void {
+	#updateSeqNumbers(min: number, seq: number): void {
 		const collabWindow = this.getCollabWindow();
 		// Equal is fine here due to SharedSegmentSequence<>.snapshotContent() potentially updating with same #
 		assert(
@@ -1409,16 +1405,16 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		);
 	}
 
-	private lastNormalization: undefined | { refSeq: number; localRefSeq: number };
+	#lastNormalization: undefined | { refSeq: number; localRefSeq: number };
 
-	private pendingRebase: DoublyLinkedList<SegmentGroup> | undefined;
+	#pendingRebase: DoublyLinkedList<SegmentGroup> | undefined;
 
-	private readonly cachedObliterateRebases: Map<
+	readonly #cachedObliterateRebases: Map<
 		number, // obliterateInfo.stamp.localSeq
 		{ start: RebasedObliterateEndpoint; end: RebasedObliterateEndpoint }
 	> = new Map();
 
-	private squashInsertion(segment: ISegmentLeaf): void {
+	#squashInsertion(segment: ISegmentLeaf): void {
 		overwriteInfo<IHasInsertionInfo & IHasRemovalInfo>(segment, {
 			insert: {
 				type: "insert",
@@ -1453,7 +1449,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		squash: boolean,
 	): IMergeTreeOp {
 		const segmentGroup = localOpMetadata as SegmentGroup | SegmentGroup[];
-		if (this.pendingRebase === undefined || this.pendingRebase.empty) {
+		if (this.#pendingRebase === undefined || this.#pendingRebase.empty) {
 			let firstGroup: SegmentGroup;
 			if (Array.isArray(segmentGroup)) {
 				if (segmentGroup.length === 0) {
@@ -1472,33 +1468,33 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 				firstGroupNode !== undefined,
 				0x70e /* segment group must exist in pending list */,
 			);
-			this.pendingRebase = this._mergeTree.pendingSegments.splice(firstGroupNode);
+			this.#pendingRebase = this._mergeTree.pendingSegments.splice(firstGroupNode);
 		}
 
 		const collabWindow = this.getCollabWindow();
 		if (
 			// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- TODO: ADO#58520 Code owners should verify if this code change is safe and make it if so or update this comment otherwise
-			this.lastNormalization === undefined ||
-			collabWindow.currentSeq !== this.lastNormalization.refSeq ||
-			collabWindow.localSeq !== this.lastNormalization.localRefSeq
+			this.#lastNormalization === undefined ||
+			collabWindow.currentSeq !== this.#lastNormalization.refSeq ||
+			collabWindow.localSeq !== this.#lastNormalization.localRefSeq
 		) {
-			const allPendingSegments = [...this._mergeTree.pendingSegments, ...this.pendingRebase];
+			const allPendingSegments = [...this._mergeTree.pendingSegments, ...this.#pendingRebase];
 			// Compute obliterate endpoint destinations before segments are normalized.
 			// Segment normalization can affect what should be the semantically correct segments for the endpoints to be placed on.
-			this.cachedObliterateRebases.clear();
+			this.#cachedObliterateRebases.clear();
 			for (const group of allPendingSegments) {
 				const { obliterateInfo } = group.data;
 				if (obliterateInfo !== undefined) {
-					const { start, end } = this.computeNewObliterateEndpoints(obliterateInfo, squash);
+					const { start, end } = this.#computeNewObliterateEndpoints(obliterateInfo, squash);
 					const { localSeq } = obliterateInfo.stamp;
 					assert(localSeq !== undefined, 0xb6d /* Local seq must be defined */);
-					this.cachedObliterateRebases.set(localSeq, { start, end });
+					this.#cachedObliterateRebases.set(localSeq, { start, end });
 				}
 			}
 			this.emit("normalize", squash, this);
 
 			this._mergeTree.normalizeSegmentsOnRebase();
-			this.lastNormalization = {
+			this.#lastNormalization = {
 				refSeq: collabWindow.currentSeq,
 				localRefSeq: collabWindow.localSeq,
 			};
@@ -1513,7 +1509,9 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 				);
 
 				for (let i = 0; i < resetOp.ops.length; i++) {
-					opList.push(...this.resetPendingDeltaToOps(resetOp.ops[i], segmentGroup[i], squash));
+					opList.push(
+						...this.#resetPendingDeltaToOps(resetOp.ops[i], segmentGroup[i], squash),
+					);
 				}
 			} else {
 				// A group op containing a single op will pass a direct reference to 'segmentGroup'
@@ -1522,7 +1520,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 					resetOp.ops.length === 1,
 					0x03b /* "Number of ops in 'resetOp' must match the number of segment groups provided." */,
 				);
-				opList.push(...this.resetPendingDeltaToOps(resetOp.ops[0], segmentGroup, squash));
+				opList.push(...this.#resetPendingDeltaToOps(resetOp.ops[0], segmentGroup, squash));
 			}
 		} else {
 			assert(
@@ -1533,7 +1531,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 				!Array.isArray(segmentGroup),
 				0x03d /* "segmentGroup is array rather than singleton!" */,
 			);
-			opList.push(...this.resetPendingDeltaToOps(resetOp, segmentGroup, squash));
+			opList.push(...this.#resetPendingDeltaToOps(resetOp, segmentGroup, squash));
 		}
 
 		return opList.length === 1 ? opList[0] : createGroupOp(...opList);
@@ -1556,7 +1554,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		// Required for case where FluidDataStoreRuntime.attachChannel()
 		// generates summary right after loading data store.
 
-		this.updateSeqNumbers(minSeq, deltaManager.lastSequenceNumber);
+		this.#updateSeqNumbers(minSeq, deltaManager.lastSequenceNumber);
 
 		// One of the summaries (from SPO) I observed to have chunk.chunkSequenceNumber > minSeq!
 		// Not sure why - need to catch it sooner
@@ -1606,20 +1604,20 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 			};
 			switch (op.type) {
 				case MergeTreeDeltaType.INSERT: {
-					this.applyInsertOp(opArgs);
+					this.#applyInsertOp(opArgs);
 					break;
 				}
 				case MergeTreeDeltaType.ANNOTATE: {
-					this.applyAnnotateRangeOp(opArgs);
+					this.#applyAnnotateRangeOp(opArgs);
 					break;
 				}
 				case MergeTreeDeltaType.REMOVE: {
-					this.applyRemoveRangeOp(opArgs);
+					this.#applyRemoveRangeOp(opArgs);
 					break;
 				}
 				case MergeTreeDeltaType.OBLITERATE_SIDED:
 				case MergeTreeDeltaType.OBLITERATE: {
-					this.applyObliterateRangeOp(opArgs);
+					this.#applyObliterateRangeOp(opArgs);
 					break;
 				}
 				default: {
@@ -1647,7 +1645,7 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 		const clientId =
 			sequenceArgs === undefined
 				? this.getClientId()
-				: this.getOrAddShortClientIdFromMessage(sequenceArgs);
+				: this.#getOrAddShortClientIdFromMessage(sequenceArgs);
 		const refSeq = sequenceArgs?.referenceSequenceNumber ?? this.getCollabWindow().currentSeq;
 		if (localSeq !== undefined) {
 			perspective = new LocalReconnectingPerspective(refSeq, clientId, localSeq);
@@ -1719,10 +1717,10 @@ export class Client extends TypedEventEmitter<IClientEvents> {
 				);
 			} else {
 				const oldClientId = this.longClientId;
-				const oldData = this.clientNameToIds.get(oldClientId)!;
+				const oldData = this.#clientNameToIds.get(oldClientId)!;
 				this.longClientId = longClientId;
-				this.clientNameToIds.set(longClientId, oldData);
-				this.shortClientIdMap[oldData] = longClientId;
+				this.#clientNameToIds.set(longClientId, oldData);
+				this.#shortClientIdMap[oldData] = longClientId;
 			}
 		}
 	}

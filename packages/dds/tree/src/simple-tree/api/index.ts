@@ -35,6 +35,7 @@ export type {
 	SchemaCompatibilityStatusBeta,
 	CompatibilityResult,
 	SchemaViewIncompatibility,
+	SchemaViewToleratedDiscrepancy,
 	SchemaUpgradeIncompatibility,
 	SchemaDiscrepancy,
 	SchemaDiscrepancyFieldLocation,

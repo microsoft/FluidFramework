@@ -40,14 +40,14 @@ export class SessionInfoManager {
 	 * Key: URL for given session (see "getDiscoverSessionUrl")
 	 * Value: session info stored as an IResolvedUrl
 	 */
-	private readonly sessionInfoMap: Map<string, IResolvedUrl> = new Map();
+	readonly #sessionInfoMap: Map<string, IResolvedUrl> = new Map();
 
 	/**
 	 * Stored dates of when a session was last discovered/refreshed
 	 * Key: URL for given session (see "getDiscoverSessionUrl")
 	 * Value: date last discovered
 	 */
-	private readonly sessionLastDiscoveredMap: Map<string, number> = new Map();
+	readonly #sessionLastDiscoveredMap: Map<string, number> = new Map();
 
 	constructor(private readonly enableDiscovery: boolean) {}
 
@@ -61,17 +61,17 @@ export class SessionInfoManager {
 
 		const url = getDiscoverSessionUrl(params);
 		assert(
-			this.sessionInfoMap.has(url) === this.sessionLastDiscoveredMap.has(url),
+			this.#sessionInfoMap.has(url) === this.#sessionLastDiscoveredMap.has(url),
 			0xa2d /* Session map state mismatch */,
 		);
 
 		if (session !== undefined) {
-			this.sessionInfoMap.set(url, getDiscoveredFluidResolvedUrl(resolvedUrl, session));
-			this.sessionLastDiscoveredMap.set(url, Date.now());
-		} else if (!this.sessionInfoMap.has(url)) {
-			this.sessionInfoMap.set(url, resolvedUrl);
+			this.#sessionInfoMap.set(url, getDiscoveredFluidResolvedUrl(resolvedUrl, session));
+			this.#sessionLastDiscoveredMap.set(url, Date.now());
+		} else if (!this.#sessionInfoMap.has(url)) {
+			this.#sessionInfoMap.set(url, resolvedUrl);
 			// Force a refresh
-			this.sessionLastDiscoveredMap.set(url, 0);
+			this.#sessionLastDiscoveredMap.set(url, 0);
 		}
 
 		return (await this.getSessionInfo(params)).resolvedUrl;
@@ -85,18 +85,18 @@ export class SessionInfoManager {
 	): Promise<IGetSessionInfoResponse> {
 		const url = getDiscoverSessionUrl(params);
 		assert(
-			this.sessionInfoMap.has(url) && this.sessionLastDiscoveredMap.has(url),
+			this.#sessionInfoMap.has(url) && this.#sessionLastDiscoveredMap.has(url),
 			0xa2e /* Unexpected discover session URL */,
 		);
 
 		let refreshed = false;
 		const shouldRediscover =
-			Date.now() - this.sessionLastDiscoveredMap.get(url)! >
+			Date.now() - this.#sessionLastDiscoveredMap.get(url)! >
 			RediscoverAfterTimeSinceDiscoveryMs;
 		if (this.enableDiscovery && shouldRediscover) {
-			await this.fetchAndUpdateSessionInfo(params).catch((error) => {
+			await this.#fetchAndUpdateSessionInfo(params).catch((error) => {
 				// Undo discovery time set on failure, so that next check refreshes.
-				this.sessionLastDiscoveredMap.set(url, 0);
+				this.#sessionLastDiscoveredMap.set(url, 0);
 				throw error;
 			});
 			refreshed = true;
@@ -104,11 +104,11 @@ export class SessionInfoManager {
 		return {
 			refreshed,
 			// ! Shallow copy is important as some mechanisms may rely on object comparison
-			resolvedUrl: { ...this.sessionInfoMap.get(url)! },
+			resolvedUrl: { ...this.#sessionInfoMap.get(url)! },
 		};
 	}
 
-	private async fetchAndUpdateSessionInfo(params: IGetSessionInfoParams): Promise<void> {
+	async #fetchAndUpdateSessionInfo(params: IGetSessionInfoParams): Promise<void> {
 		const { documentId, ordererRestWrapper, logger, resolvedUrl } = params;
 
 		const url = getDiscoverSessionUrl(params);
@@ -128,11 +128,11 @@ export class SessionInfoManager {
 				return response.content;
 			},
 		);
-		this.sessionInfoMap.set(
+		this.#sessionInfoMap.set(
 			url,
 			getDiscoveredFluidResolvedUrl(resolvedUrl, discoveredSession),
 		);
-		this.sessionLastDiscoveredMap.set(url, Date.now());
+		this.#sessionLastDiscoveredMap.set(url, Date.now());
 	}
 }
 

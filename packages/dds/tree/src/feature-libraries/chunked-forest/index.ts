@@ -12,6 +12,7 @@ export {
 	type IChunker,
 	chunkFieldSingle,
 	chunkField,
+	chunkFieldRange,
 	combineChunks,
 } from "./chunkTree.js";
 export { buildChunkedForest, chunkFieldForForest } from "./chunkedForest.js";

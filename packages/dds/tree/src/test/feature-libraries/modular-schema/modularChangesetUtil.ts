@@ -20,6 +20,8 @@ import type {
 	RevisionInfo,
 	RevisionMetadataSource,
 } from "../../../core/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { MutableChunk } from "../../../feature-libraries/chunked-forest/chunkSequence.js";
 import {
 	chunkFieldSingle,
 	cursorForJsonableTreeField,
@@ -93,7 +95,12 @@ export interface NodeChangesetDescription {
 
 export function assertEqual<T>(actual: T, expected: T): void {
 	assertStructuralEquality(actual, expected, {
-		transform: (item) => (item instanceof BTree ? item.toArray() : item),
+		transform: (item) => {
+			if (item instanceof BTree) {
+				return item.toArray();
+			}
+			return item instanceof MutableChunk ? jsonableTreeFromFieldCursor(item.cursor()) : item;
+		},
 	});
 }
 

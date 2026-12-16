@@ -81,10 +81,10 @@ export {
 	type EditDescription,
 	type GlobalEditDescription,
 	type FieldEditDescription,
-	rebaseRevisionMetadataFromInfo,
 	relevantRemovedRoots,
 	updateRefreshers,
 } from "./modularChangeFamily.js";
+export { rebaseRevisionMetadataFromInfo } from "./rebase.js";
 export {
 	ModularChangeFormatVersion,
 	makeModularChangeCodecFamily,
