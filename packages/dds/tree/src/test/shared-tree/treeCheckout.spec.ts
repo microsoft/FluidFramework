@@ -38,6 +38,8 @@ import {
 	FieldKinds,
 	MockNodeIdentifierManager,
 } from "../../feature-libraries/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { ChunkedForest } from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
 	ChangeProcessorApplicability,
 	type BranchTrimmingEvents,
@@ -133,6 +135,21 @@ const checkoutForks: {
 ];
 
 describe("sharedTreeView", () => {
+	it("creates an editable ChunkedForest when no forest is supplied", () => {
+		const checkout = createTreeCheckout(
+			testIdCompressor,
+			mintRevisionTag,
+			testRevisionTagCodec,
+		);
+		assert(checkout.forest instanceof ChunkedForest);
+		const view = checkout.viewWith(new TreeViewConfiguration({ schema: StringArray }));
+		view.initialize(["a"]);
+		view.root.insertAtEnd("b");
+		assert.deepEqual([...view.root], ["a", "b"]);
+		view.dispose();
+		checkout.dispose();
+	});
+
 	describe("checkout extensibility", () => {
 		class RetainedCheckout extends TreeCheckout {
 			public override get disposesWithView(): boolean {
