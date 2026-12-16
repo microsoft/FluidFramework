@@ -124,6 +124,9 @@ describe("detachedFieldIndexCodec", () => {
 	});
 
 	for (const format of detachedFieldIndexCodecBuilder.registry) {
+		if (format.formatVersion === DetachedFieldIndexFormatVersion.v3) {
+			continue;
+		}
 		it(`rejects grouped fields only at legacy codec version ${format.formatVersion}`, () => {
 			const index = makeDetachedFieldIndex();
 			const revision = mintRevisionTag();
@@ -148,7 +151,7 @@ describe("detachedFieldIndexCodec", () => {
 	}
 
 	describe("detachedFieldIndex range codec", () => {
-		const version = DetachedFieldIndexFormatVersion.vRangeExperimental;
+		const version = DetachedFieldIndexFormatVersion.v3;
 		const rawCodec = makeDetachedNodeToFieldCodecRange(testRevisionTagCodec, testIdCompressor);
 		const codec = withSchemaValidation(FormatRange, rawCodec, FormatValidatorBasic);
 		const schema = extractJsonValidator(FormatValidatorBasic).compile(FormatRange);
@@ -278,11 +281,12 @@ describe("detachedFieldIndexCodec", () => {
 				idCompressor = testIdCompressor,
 			} of validCases) {
 				it(name, () => {
-					const inner = makeDetachedNodeToFieldCodecRange(
-						new RevisionTagCodec(idCompressor),
+					const caseCodec = detachedFieldIndexCodecBuilder.build({
+						revisionTagCodec: new RevisionTagCodec(idCompressor),
 						idCompressor,
-					);
-					const caseCodec = withSchemaValidation(FormatRange, inner, FormatValidatorBasic);
+						jsonValidator: FormatValidatorBasic,
+						minVersionForCollab: FluidClientVersion.v3_18,
+					});
 					const summary: DetachedFieldSummaryData = { fields, maxId: brand(maxId) };
 					const before = structuredClone(summary);
 					const encoded = caseCodec.encode(summary);
@@ -454,8 +458,10 @@ describe("detachedFieldIndexCodec", () => {
 		for (const [minVersionForCollab, expectedVersion] of [
 			[FluidClientVersion.v2_0, 1],
 			[FluidClientVersion.v2_52, 2],
+			["3.17.0", 2],
+			[FluidClientVersion.v3_18, 3],
 		] as const) {
-			it(`keeps production format ${expectedVersion} and does not expose a range override`, () => {
+			it(`selects format ${expectedVersion} for client ${minVersionForCollab} without restricting readers`, () => {
 				const options = {
 					minVersionForCollab,
 					jsonValidator: FormatValidatorBasic,
@@ -463,20 +469,72 @@ describe("detachedFieldIndexCodec", () => {
 					revisionTagCodec: testRevisionTagCodec,
 				};
 				const production = detachedFieldIndexCodecBuilder.build(options);
+				assert.equal(production.writeVersion, expectedVersion);
 				assert.deepEqual(production.encode({ fields: [], maxId: brand(-1) }), {
 					version: expectedVersion,
 					data: [],
 					maxId: -1,
 				});
-				assert.throws(() => production.decode({ version, data: [], maxId: -1 }));
+				assert.deepEqual(production.decode({ version, data: [], maxId: -1 }), {
+					fields: [],
+					maxId: -1,
+				});
+				assert.equal(production.writeVersion, expectedVersion);
 				assert.throws(() =>
-					detachedFieldIndexCodecBuilder.build({
-						...options,
-						writeVersionOverrides: new Map([[detachedFieldIndexCodecBuilder.name, version]]),
-						allowPossiblyIncompatibleWriteVersionOverrides: true,
-					}),
+					production.decode({ version: "vRangeExperimental", data: [], maxId: -1 }),
 				);
 			});
 		}
+
+		it("validates range overrides and honors explicit compatibility acknowledgment", () => {
+			const options = {
+				minVersionForCollab: FluidClientVersion.v2_52,
+				jsonValidator: FormatValidatorBasic,
+				idCompressor: testIdCompressor,
+				revisionTagCodec: testRevisionTagCodec,
+				writeVersionOverrides: new Map([[detachedFieldIndexCodecBuilder.name, version]]),
+			};
+			assert.throws(
+				() => detachedFieldIndexCodecBuilder.build(options),
+				/only compatible back to client version/,
+			);
+			for (const compatibleOptions of [
+				{ ...options, minVersionForCollab: FluidClientVersion.v3_18 },
+				{ ...options, allowPossiblyIncompatibleWriteVersionOverrides: true },
+			]) {
+				assert.equal(
+					detachedFieldIndexCodecBuilder.build(compatibleOptions).writeVersion,
+					version,
+				);
+			}
+			for (const legacy of [
+				DetachedFieldIndexFormatVersion.v1,
+				DetachedFieldIndexFormatVersion.v2,
+			]) {
+				assert.equal(
+					detachedFieldIndexCodecBuilder.build({
+						...options,
+						minVersionForCollab: FluidClientVersion.v3_18,
+						writeVersionOverrides: new Map([[detachedFieldIndexCodecBuilder.name, legacy]]),
+					}).writeVersion,
+					legacy,
+				);
+			}
+		});
+
+		it("rejects the unpublished experimental writer even with compatibility acknowledgment", () => {
+			assert.throws(() =>
+				detachedFieldIndexCodecBuilder.build({
+					minVersionForCollab: FluidClientVersion.v3_18,
+					jsonValidator: FormatValidatorBasic,
+					idCompressor: testIdCompressor,
+					revisionTagCodec: testRevisionTagCodec,
+					writeVersionOverrides: new Map([
+						[detachedFieldIndexCodecBuilder.name, "vRangeExperimental"],
+					]),
+					allowPossiblyIncompatibleWriteVersionOverrides: true,
+				}),
+			);
+		});
 	});
 });

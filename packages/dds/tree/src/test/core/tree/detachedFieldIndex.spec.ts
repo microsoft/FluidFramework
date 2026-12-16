@@ -224,7 +224,10 @@ function generateTestCases(
 		},
 		{
 			name: "Unfinalized id",
-			validFor: new Set([DetachedFieldIndexFormatVersion.v2]),
+			validFor: new Set([
+				DetachedFieldIndexFormatVersion.v2,
+				DetachedFieldIndexFormatVersion.v3,
+			]),
 			data: {
 				maxId,
 				fields: makeFields(unfinalizedRevision, [[0, 1]]),
@@ -347,6 +350,28 @@ describe("DetachedFieldIndex Codecs", () => {
 				idCompressor: testIdCompressor,
 			});
 
+			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
+				const majorA = mintRevisionTag();
+				const majorB = mintRevisionTag();
+				const fields: DetachedFieldSummary[] = [
+					{ root: brand(2), ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
+					{ root: brand(0), ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
+					{ root: brand(1), ranges: [{ id: makeDetachedNodeId(majorA, 1), count: 1 }] },
+				];
+				const decoded = codec.decode(codec.encode({ fields, maxId: brand(5) }));
+				assert.deepEqual(new Set(decoded.fields), new Set(fields));
+				assert.equal(decoded.maxId, 5);
+				const loaded = makeDetachedFieldIndex();
+				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
+				assert.deepEqual(new Set(loaded.getSummaryData().fields), new Set(fields));
+			});
+
+			// The raw payloads and singleton-only restrictions below belong to the legacy formats.
+			// The range codec's validation is covered in detachedFieldIndexCodec.spec.ts.
+			if (format.formatVersion === DetachedFieldIndexFormatVersion.v3) {
+				continue;
+			}
+
 			describe(`loads version ${format.formatVersion} independently of entry order`, () => {
 				const expected = new Map([
 					[makeDetachedNodeId(mintedTag, 2), 5],
@@ -389,22 +414,6 @@ describe("DetachedFieldIndex Codecs", () => {
 						assert.equal(index.getSummaryData().maxId, 7);
 					});
 				}
-			});
-
-			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
-				const majorA = mintRevisionTag();
-				const majorB = mintRevisionTag();
-				const fields: DetachedFieldSummary[] = [
-					{ root: brand(2), ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
-					{ root: brand(0), ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
-					{ root: brand(1), ranges: [{ id: makeDetachedNodeId(majorA, 1), count: 1 }] },
-				];
-				const decoded = codec.decode(codec.encode({ fields, maxId: brand(5) }));
-				assert.deepEqual(new Set(decoded.fields), new Set(fields));
-				assert.equal(decoded.maxId, 5);
-				const loaded = makeDetachedFieldIndex();
-				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
-				assert.deepEqual(new Set(loaded.getSummaryData().fields), new Set(fields));
 			});
 
 			describe(`rejects invalid fields when encoding version ${format.formatVersion}`, () => {
