@@ -1,5 +1,17 @@
 # @fluid-example/app-integration-container-views
 
+## 3.15.0
+
+Dependency updates only.
+
+## 3.14.0
+
+Dependency updates only.
+
+## 3.13.0
+
+Dependency updates only.
+
 ## 3.12.0
 
 Dependency updates only.

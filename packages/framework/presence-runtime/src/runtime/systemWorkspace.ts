@@ -27,7 +27,7 @@ import { revealOpaqueJson, TimerManager } from "@fluid-internal/presence-runtime
 import type { SystemWorkspaceDatastore } from "./protocol.js";
 
 class SessionClient implements Attendee {
-	private connectionStatus: AttendeeStatus = AttendeeStatus.Disconnected;
+	#connectionStatus: AttendeeStatus = AttendeeStatus.Disconnected;
 
 	public constructor(
 		public readonly attendeeId: AttendeeId,
@@ -47,15 +47,15 @@ class SessionClient implements Attendee {
 	}
 
 	public getConnectionStatus(): AttendeeStatus {
-		return this.connectionStatus;
+		return this.#connectionStatus;
 	}
 
 	public setConnected(): void {
-		this.connectionStatus = AttendeeStatus.Connected;
+		this.#connectionStatus = AttendeeStatus.Connected;
 	}
 
 	public setDisconnected(): void {
-		this.connectionStatus = AttendeeStatus.Disconnected;
+		this.#connectionStatus = AttendeeStatus.Disconnected;
 	}
 }
 
@@ -83,7 +83,7 @@ export interface SystemWorkspace
 }
 
 class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
-	private readonly selfAttendee: SessionClient;
+	readonly #selfAttendee: SessionClient;
 	/**
 	 * `attendees` is this client's understanding of the attendees in the
 	 * session. The map covers entries for both session ids and connection
@@ -95,9 +95,9 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 
 	// When local client disconnects, we lose the connectivity status updates for remote attendees in the session.
 	// Upon reconnect, we mark all other attendees connections as stale and update their status to disconnected after 30 seconds of inactivity.
-	private readonly staleConnectionClients = new Set<SessionClient>();
+	readonly #staleConnectionClients = new Set<SessionClient>();
 
-	private readonly staleConnectionTimer = new TimerManager();
+	readonly #staleConnectionTimer = new TimerManager();
 
 	public constructor(
 		attendeeId: AttendeeId,
@@ -105,8 +105,8 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		public readonly events: Listenable<AttendeesEvents> & IEmitter<AttendeesEvents>,
 		private readonly audience: IAudience,
 	) {
-		this.selfAttendee = new SessionClient(attendeeId);
-		this.attendees.set(attendeeId, this.selfAttendee);
+		this.#selfAttendee = new SessionClient(attendeeId);
+		this.attendees.set(attendeeId, this.#selfAttendee);
 	}
 
 	public ensureContent<TSchemaAdditional extends StatesWorkspaceSchema>(
@@ -141,7 +141,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 			revealOpaqueJson(remoteDatastore.clientToSessionId),
 		)) {
 			const attendeeId = value.value;
-			const { attendee, isJoining } = this.ensureAttendee({
+			const { attendee, isJoining } = this.#ensureAttendee({
 				attendeeId,
 				clientConnectionId,
 				order: value.rev,
@@ -169,7 +169,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		audienceOutOfDate: boolean,
 	): void {
 		assert(
-			this.selfAttendee.getConnectionStatus() === AttendeeStatus.Disconnected,
+			this.#selfAttendee.getConnectionStatus() === AttendeeStatus.Disconnected,
 			0xaad /* Local client should be 'Disconnected' before adding new connection. */,
 		);
 
@@ -181,9 +181,9 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 
 		if (!(clientConnectionId in this.datastore.clientToSessionId)) {
 			this.datastore.clientToSessionId[clientConnectionId] = {
-				rev: this.selfAttendee.order++,
+				rev: this.#selfAttendee.order++,
 				timestamp: Date.now(),
-				value: this.selfAttendee.attendeeId,
+				value: this.#selfAttendee.attendeeId,
 			};
 		}
 
@@ -192,8 +192,8 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		// see later. It is only once our connection is known to audience that
 		// audience can be used to track other attendees' connection statuses
 		// and we seek to present a consistent view locally.
-		this.selfAttendee.connectionId = clientConnectionId;
-		this.attendees.set(clientConnectionId, this.selfAttendee);
+		this.#selfAttendee.connectionId = clientConnectionId;
+		this.attendees.set(clientConnectionId, this.#selfAttendee);
 
 		if (selfInAudience) {
 			// Mark 'Connected' remote attendees connections as stale
@@ -201,23 +201,23 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 			// attendee map has attendeeIds and connectionIds entries that point to
 			// the same attendee. But the getConnectionStatus check is cheap and
 			// staleConnectionClients.add will handle duplicates.
-			this.staleConnectionClients.clear();
+			this.#staleConnectionClients.clear();
 			for (const staleConnectionClient of this.attendees.values()) {
 				if (staleConnectionClient.getConnectionStatus() === AttendeeStatus.Connected) {
-					this.staleConnectionClients.add(staleConnectionClient);
+					this.#staleConnectionClients.add(staleConnectionClient);
 				}
 			}
 
-			this.staleConnectionTimer.setTimeout(this.resolveStaleConnections.bind(this), 30_000);
+			this.#staleConnectionTimer.setTimeout(this.#resolveStaleConnections.bind(this), 30_000);
 
-			this.selfAttendee.setConnected();
-			this.events.emit("attendeeConnected", this.selfAttendee);
+			this.#selfAttendee.setConnected();
+			this.events.emit("attendeeConnected", this.#selfAttendee);
 		}
 	}
 
-	private resolveStaleConnections(): void {
+	#resolveStaleConnections(): void {
 		const consideredDisconnected = [];
-		for (const client of this.staleConnectionClients) {
+		for (const client of this.#staleConnectionClients) {
 			// Confirm that audience no longer has connection. It is possible
 			// but unlikely that no one mentioned the attendee in this period
 			// and that they were never disconnected.
@@ -229,7 +229,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		for (const client of consideredDisconnected) {
 			this.events.emit("attendeeDisconnected", client);
 		}
-		this.staleConnectionClients.clear();
+		this.#staleConnectionClients.clear();
 	}
 
 	public removeClientConnectionId(clientConnectionId: ClientConnectionId): void {
@@ -239,13 +239,13 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		}
 
 		// If the local connection is being removed, clear the stale connection timer
-		if (attendee === this.selfAttendee) {
-			this.staleConnectionTimer.clearTimeout();
+		if (attendee === this.#selfAttendee) {
+			this.#staleConnectionTimer.clearTimeout();
 		} else {
 			// When self is not connected, audience may go through a refresh that
 			// removes members and adds them back. Defer any removals until self
 			// is connected implying audience is stable.
-			if (this.selfAttendee.getConnectionStatus() !== AttendeeStatus.Connected) {
+			if (this.#selfAttendee.getConnectionStatus() !== AttendeeStatus.Connected) {
 				return;
 			}
 		}
@@ -257,7 +257,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 		if (!attendeeReconnected && connected) {
 			attendee.setDisconnected();
 			this.events.emit("attendeeDisconnected", attendee);
-			this.staleConnectionClients.delete(attendee);
+			this.#staleConnectionClients.delete(attendee);
 		}
 	}
 
@@ -279,7 +279,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 	}
 
 	public getMyself(): Attendee {
-		return this.selfAttendee;
+		return this.#selfAttendee;
 	}
 
 	/**
@@ -287,7 +287,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 	 * in the attendee map. If not present, SessionClient is created and added
 	 * to map. If present, make sure the current connection ID is updated.
 	 */
-	private ensureAttendee({
+	#ensureAttendee({
 		attendeeId,
 		clientConnectionId,
 		order,
@@ -346,7 +346,7 @@ class SystemWorkspaceImpl implements PresenceStatesInternal, SystemWorkspace {
 
 		if (isConnected) {
 			// If the attendee is connected, remove them from the stale connection set
-			this.staleConnectionClients.delete(attendee);
+			this.#staleConnectionClients.delete(attendee);
 		}
 
 		// Always update entry for the connection ID. (Okay if already set.)

@@ -11,14 +11,10 @@ import {
 	MockFluidDataStoreRuntime,
 	validateTypeError,
 } from "@fluidframework/test-runtime-utils/internal";
+import type { ObjectSchemaOptions } from "@fluidframework/tree";
+import { SchemaFactory } from "@fluidframework/tree";
+import type { ObjectSchemaOptionsBeta } from "@fluidframework/tree/beta";
 
-// eslint-disable-next-line import-x/no-internal-modules
-import type { ObjectSchemaOptionsBeta } from "../../../entrypoints/beta.js";
-import {
-	SchemaFactory,
-	type ObjectSchemaOptions,
-	// eslint-disable-next-line import-x/no-internal-modules
-} from "../../../entrypoints/public.js";
 import {
 	allowUnused,
 	type ValidateRecursiveSchema,

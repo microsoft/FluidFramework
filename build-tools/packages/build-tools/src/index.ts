@@ -10,6 +10,15 @@ export {
 	Package,
 	type PackageJson,
 } from "./common/npmPackage.js";
+export {
+	getEntrypointSourcesOutputConfiguration,
+	getGenerateEntrypointSourcesOutput,
+} from "./common/packageEntrypoints.js";
+export {
+	type ExportData,
+	findExportPathsMatching,
+	queryResolutionPathsFromPackageExports,
+} from "./common/packageExports.js";
 /**
  * Long term these types should move to build-cli as there is no use in build-tools.
  */
@@ -30,6 +39,10 @@ export {
 	normalizeGlobalTaskDefinitions,
 } from "./fluidBuild/fluidTaskDefinitions.js";
 export { getFluidBuildConfig, getResolvedFluidRoot } from "./fluidBuild/fluidUtils.js";
+export {
+	isConcurrentlyCommand,
+	parseConcurrentlyCommand,
+} from "./fluidBuild/parseCommands.js";
 export {
 	getApiExtractorConfigFilePath,
 	getEsLintConfigFilePath,

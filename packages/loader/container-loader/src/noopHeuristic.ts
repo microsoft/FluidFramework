@@ -36,7 +36,7 @@ export interface INoopSenderEvents extends IEvent {
 // 2. If there are more than 50 ops received without sending any ops, send noop to keep collab window small.
 //    Note that system ops (including noops themselves) are excluded, so it's 1 noop per 50 real ops.
 export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
-	private opsProcessedSinceOpSent = 0;
+	#opsProcessedSinceOpSent = 0;
 	private readonly timer: Timer | undefined;
 
 	constructor(
@@ -48,7 +48,7 @@ export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
 			this.timer = new Timer(NoopTimeFrequency, () => {
 				// We allow the timer to expire even if an op is sent or we disconnect.
 				// This condition is to guard against trying to send a noop anyway in that case.
-				if (this.opsProcessedSinceOpSent !== 0) {
+				if (this.#opsProcessedSinceOpSent !== 0) {
 					this.emit("wantsNoop");
 				}
 			});
@@ -67,16 +67,16 @@ export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
 			return;
 		}
 
-		this.opsProcessedSinceOpSent++;
-		if (this.opsProcessedSinceOpSent === this.NoopCountFrequency) {
+		this.#opsProcessedSinceOpSent++;
+		if (this.#opsProcessedSinceOpSent === this.NoopCountFrequency) {
 			// Wait to send a noop if we are still synchronously processing ops.  This guards against two things:
 			// 1. If we're processing many ops, we may pass the frequency threshold many times.  We only need to send one noop at the very end in this case.
 			// 2. We may send another (non-noop) op in response to processing those ops, e.g. an Accept op.
 			queueMicrotask(() => {
-				if (this.opsProcessedSinceOpSent >= this.NoopCountFrequency) {
+				if (this.#opsProcessedSinceOpSent >= this.NoopCountFrequency) {
 					this.emit("wantsNoop");
 					assert(
-						this.opsProcessedSinceOpSent === 0,
+						this.#opsProcessedSinceOpSent === 0,
 						0x243 /* "Expected a noop to be synchronously sent" */,
 					);
 				}
@@ -87,7 +87,7 @@ export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
 		if (this.timer !== undefined) {
 			// Start the timer if we newly have ops that want a noop.
 			// If the timer was already running (e.g. we surpassed the op count and sent a noop) this will reset it to its full duration.
-			if (this.opsProcessedSinceOpSent === 1) {
+			if (this.#opsProcessedSinceOpSent === 1) {
 				this.timer.restart();
 			}
 
@@ -97,11 +97,11 @@ export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
 
 	public notifyDisconnect(): void {
 		// No need to noop for any ops processed prior to disconnect - we are already removed from MSN calculation.
-		this.opsProcessedSinceOpSent = 0;
+		this.#opsProcessedSinceOpSent = 0;
 	}
 
 	public notifyMessageSent(): void {
 		// Sending any message is as good as a noop for updating MSN.
-		this.opsProcessedSinceOpSent = 0;
+		this.#opsProcessedSinceOpSent = 0;
 	}
 }

@@ -42,7 +42,7 @@ export class SharedSummaryBlockClass extends SharedObject implements ISharedSumm
 	/**
 	 * The data held by this object.
 	 */
-	private readonly data = new Map<string, Jsonable<unknown>>();
+	readonly #data = new Map<string, Jsonable<unknown>>();
 
 	/**
 	 * Constructs a new SharedSummaryBlock. If the object is non-local, an id and service interfaces will
@@ -57,18 +57,18 @@ export class SharedSummaryBlockClass extends SharedObject implements ISharedSumm
 	}
 
 	public get<T>(key: string): Jsonable<T> {
-		return this.data.get(key) as Jsonable<T>;
+		return this.#data.get(key) as Jsonable<T>;
 	}
 
 	public set<T>(key: string, value: Jsonable<T>): void {
-		this.data.set(key, value);
+		this.#data.set(key, value);
 		// Set this object as dirty so that it is part of the next summary.
 		this.dirty();
 	}
 
 	protected summarizeCore(serializer: IFluidSerializer): ISummaryTreeWithStats {
 		const contentsBlob: ISharedSummaryBlockDataSerializable = {};
-		for (const [key, value] of this.data.entries()) {
+		for (const [key, value] of this.#data.entries()) {
 			contentsBlob[key] = value;
 		}
 		return createSingleBlobSummary(snapshotFileName, JSON.stringify(contentsBlob));
@@ -80,7 +80,7 @@ export class SharedSummaryBlockClass extends SharedObject implements ISharedSumm
 			snapshotFileName,
 		);
 		for (const [key, value] of Object.entries(contents)) {
-			this.data.set(key, value);
+			this.#data.set(key, value);
 		}
 	}
 

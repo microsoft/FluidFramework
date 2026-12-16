@@ -14,10 +14,12 @@ import {
 	ContainerErrorTypes,
 	isIDeltaManagerFull,
 	type IDeltaManagerFull,
+	type IContainer,
 	type IContainerContext,
 	type IContainerContextInternal,
 	type IBatchMessage,
 	type IContainerStorageService,
+	type ILoader,
 } from "@fluidframework/container-definitions/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
 import type {
@@ -34,7 +36,11 @@ import type {
 	OpaqueJsonDeserialized,
 } from "@fluidframework/core-interfaces/internal";
 import { Deferred } from "@fluidframework/core-utils/internal";
-import type { ISummaryTree, SummaryObject } from "@fluidframework/driver-definitions";
+import type {
+	ISequencedClient,
+	ISummaryTree,
+	SummaryObject,
+} from "@fluidframework/driver-definitions";
 import {
 	type ISnapshot,
 	type ISummaryContext,
@@ -122,6 +128,7 @@ import {
 	metadataBlobName,
 	recentBatchInfoBlobName,
 	type IRefreshSummaryAckOptions,
+	summarizerClientType,
 } from "../summary/index.js";
 
 type Patch<T, U> = Omit<T, keyof U> & U;
@@ -312,13 +319,18 @@ describe("Runtime", () => {
 			updateDirtyContainerState: (_dirty: boolean) => {},
 			updatePendingOpState,
 			getLoadedFromVersion: () => loadedFromVersion,
-			submitFn: (
-				_type: MessageType,
-				contents: object,
-				_batch: boolean,
-				metadata?: unknown,
-			) => {
-				submittedOps.push({ ...contents, metadata }); // Note: this object shape is for testing only. Not representative of real ops.
+			submitBatchFn: (messages: IBatchMessage[]) => {
+				for (const message of messages) {
+					submittedOps.push({
+						...JSON.parse(message.contents ?? "{}"),
+						metadata: message.metadata,
+					});
+					opFakeSequenceNumber++;
+				}
+				return opFakeSequenceNumber - 1;
+			},
+			submitSummaryFn: (contents) => {
+				submittedOps.push({ ...contents, metadata: undefined }); // Note: this object shape is for testing only. Not representative of real ops.
 				return opFakeSequenceNumber++;
 			},
 			submitSignalFn: (content: unknown, targetClientId?: string) => {
@@ -354,6 +366,137 @@ describe("Runtime", () => {
 	});
 
 	describe("Container Runtime", () => {
+		describe("Summarizer creation telemetry", () => {
+			const requestEvent =
+				"ContainerRuntime:SummarizerCreationRequestedWithSummarizerInQuorum";
+			const initialDelayMs = 10;
+			const parent: ISequencedClient = {
+				sequenceNumber: 0,
+				client: {
+					details: { capabilities: { interactive: true } },
+					mode: "write",
+					permission: [],
+					scopes: [],
+					user: { id: "parent" },
+				},
+			};
+			const child: ISequencedClient = {
+				sequenceNumber: 1,
+				client: {
+					...parent.client,
+					details: { type: summarizerClientType, capabilities: { interactive: false } },
+				},
+			};
+			let logger: MockLogger;
+			let quorum: MockQuorumClients;
+			let deltaManager: MockDeltaManager;
+			let childLoad: Deferred<IContainer>;
+			let resolve: Sinon.SinonStub<Parameters<ILoader["resolve"]>, Promise<IContainer>>;
+			let runtime: ContainerRuntime | undefined;
+
+			beforeEach(async () => {
+				logger = new MockLogger();
+				childLoad = new Deferred<IContainer>();
+				resolve = sandbox
+					.stub<Parameters<ILoader["resolve"]>, Promise<IContainer>>()
+					.returns(childLoad.promise);
+				const context = getMockContext({ logger });
+				assert(context.quorum instanceof MockQuorumClients);
+				assert(context.deltaManager instanceof MockDeltaManager);
+				quorum = context.quorum;
+				deltaManager = context.deltaManager;
+				quorum.addMember(mockClientId, parent);
+				quorum.addMember("incumbent", child);
+				const contextWithLoader: Partial<IContainerContext> = {
+					...context,
+					loader: { resolve },
+				};
+				({ runtime } = await ContainerRuntime.loadRuntime2({
+					context: contextWithLoader as IContainerContext,
+					registry: new FluidDataStoreRegistry([]),
+					existing: false,
+					runtimeOptions: { summaryOptions: { initialSummarizerDelayMs: initialDelayMs } },
+					provideEntryPoint: mockProvideEntryPoint,
+				}));
+			});
+
+			afterEach(async () => {
+				runtime?.dispose();
+				runtime = undefined;
+				if (resolve.called) {
+					childLoad.reject(new Error("Test ended before the child loaded"));
+					await clock.tickAsync(0);
+				}
+			});
+
+			function removeIncumbent(): void {
+				assert(deltaManager.lastMessage !== undefined);
+				deltaManager.lastSequenceNumber = 3;
+				deltaManager.lastMessage = {
+					...deltaManager.lastMessage,
+					sequenceNumber: 3,
+					timestamp: 1000,
+				};
+				quorum.removeMember("incumbent");
+			}
+
+			function requestEventCount(): number {
+				return logger.events.filter(({ eventName }) => eventName === requestEvent).length;
+			}
+
+			it("reports the request after the startup delay when another summarizer remains", async () => {
+				deltaManager.lastSequenceNumber = 2;
+				quorum.addMember("remaining", { ...child, sequenceNumber: 2 });
+				removeIncumbent();
+				assert.equal(resolve.callCount, 0);
+				assert.equal(requestEventCount(), 0);
+				logger.assertMatch([{ eventName: "SummaryManager:CreatingSummarizer" }]);
+
+				await clock.tickAsync(initialDelayMs);
+
+				assert.equal(resolve.callCount, 1);
+				assert.equal(requestEventCount(), 1);
+				logger.assertMatch([
+					{
+						eventName: requestEvent,
+						trigger: "creationRequest",
+						requestingClientId: mockClientId,
+						sequenceNumber: 3,
+						sequencedTimestamp: 1000,
+						summarizerCount: 1,
+						summarizerClientIds: '["remaining"]',
+						electedParentId: mockClientId,
+						electedClientId: mockClientId,
+						presenceRuleWouldPreventCreation: true,
+					},
+				]);
+			});
+
+			it("requests a child without reporting the event when no summarizer remains", async () => {
+				removeIncumbent();
+
+				await clock.tickAsync(initialDelayMs);
+
+				assert.equal(resolve.callCount, 1);
+				assert.equal(requestEventCount(), 0);
+			});
+
+			it("reports intent but no request when the election changes during the startup delay", async () => {
+				deltaManager.lastSequenceNumber = 2;
+				quorum.addMember("remaining", { ...child, sequenceNumber: 2 });
+				removeIncumbent();
+				assert.equal(requestEventCount(), 0);
+				logger.assertMatch([{ eventName: "SummaryManager:CreatingSummarizer" }]);
+
+				deltaManager.lastSequenceNumber = 4;
+				quorum.addMember("new-incumbent", { ...child, sequenceNumber: 4 });
+				await clock.tickAsync(initialDelayMs);
+
+				assert.equal(resolve.callCount, 0);
+				assert.equal(requestEventCount(), 0);
+			});
+		});
+
 		describe("legacy loader compatibility", () => {
 			for (const [name, settings] of [
 				["strict compatibility enabled by default", {}],
@@ -957,24 +1100,22 @@ describe("Runtime", () => {
 								}
 							},
 							updateDirtyContainerState: (_dirty: boolean) => {},
-							submitFn: (
-								_type: MessageType,
-								// eslint-disable-next-line @typescript-eslint/no-explicit-any
-								contents: any,
-								_batch: boolean,
-								appData?: unknown,
-							) => {
-								// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-								if (contents.type === "groupedBatch") {
-									// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-									for (const subMessage of contents.contents) {
-										// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-										submittedOpsMetadata.push(subMessage.metadata);
+							submitBatchFn: (messages: IBatchMessage[]) => {
+								for (const message of messages) {
+									const contents = JSON.parse(message.contents ?? "{}") as {
+										type?: string;
+										contents: { metadata?: unknown }[];
+									};
+									if (contents.type === "groupedBatch") {
+										for (const subMessage of contents.contents) {
+											submittedOpsMetadata.push(subMessage.metadata);
+										}
+									} else {
+										submittedOpsMetadata.push(message.metadata);
 									}
-								} else {
-									submittedOpsMetadata.push(appData);
+									opFakeSequenceNumber++;
 								}
-								return opFakeSequenceNumber++;
+								return opFakeSequenceNumber - 1;
 							},
 							connected: true,
 							clientId: fakeClientId,
@@ -1205,8 +1346,9 @@ describe("Runtime", () => {
 								containerErrors.push(error);
 							}
 						},
-						submitFn: (...args) => {
-							return ++submittedOpsCount; // clientSequenceNumber
+						submitBatchFn: (messages) => {
+							submittedOpsCount += messages.length;
+							return submittedOpsCount; // clientSequenceNumber
 						},
 						updateDirtyContainerState: (dirty: boolean) => {},
 						getLoadedFromVersion: () => undefined,

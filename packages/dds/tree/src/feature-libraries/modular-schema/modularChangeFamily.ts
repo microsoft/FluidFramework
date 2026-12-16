@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { assert, fail } from "@fluidframework/core-utils/internal";
+import { assert } from "@fluidframework/core-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 import { BTree } from "@tylerbu/sorted-btree-es6";
 import { lt } from "semver-ts";
@@ -14,76 +14,54 @@ import {
 	type ICodecFamily,
 } from "../../codec/index.js";
 import {
-	type ChangeEncodingContext,
+	EditBuilder,
+	isDetachedUpPathRoot,
+	makeAnonChange,
+	makeDetachedNodeId,
+	newChangeAtomIdRangeMap,
+	offsetChangeAtomId,
+	strictRebaseValidation,
+	tagChange,
+	type ChangeAtomId,
+	type ChangeAtomIdRangeMap,
 	type ChangeDecodingContext,
+	type ChangeEncodingContext,
 	type ChangeFamily,
 	type ChangeRebaser,
 	type ChangesetLocalId,
-	type DeltaDetachedNodeBuild,
-	type DeltaDetachedNodeDestruction,
 	type DeltaDetachedNodeId,
-	type DeltaFieldChanges,
-	type DeltaFieldMap,
-	type DeltaRoot,
-	EditBuilder,
-	type FieldKey,
 	type FieldKindIdentifier,
-	type FieldUpPath,
-	type RevisionInfo,
+	type NormalizedFieldUpPath,
+	type NormalizedUpPath,
+	type ProcessChangeFn,
 	type RevisionMetadataSource,
+	type RevisionReplacer,
 	type RevisionTag,
 	type TaggedChange,
-	type UpPath,
-	makeDetachedNodeId,
-	revisionMetadataSourceFromInfo,
-	areEqualChangeAtomIds,
-	type ChangeAtomId,
-	tagChange,
-	makeAnonChange,
-	type DeltaDetachedNodeChanges,
-	type DeltaDetachedNodeRename,
-	mapTaggedChange,
-	type RevisionReplacer,
-	comparePartialRevisions,
-	comparePartialChangesetLocalIds,
-	type ProcessChangeFn,
-	makeChangeAtomId,
-	strictRebaseValidation,
 } from "../../core/index.js";
 import {
-	type IdAllocationState,
+	brand,
+	getOrCreate,
+	idAllocatorFromMaxId,
 	type IdAllocator,
 	type Mutable,
-	brand,
-	idAllocatorFromMaxId,
-	idAllocatorFromState,
-	getOrCreate,
-	mergeTupleBTrees,
-	type TupleBTree,
-	RangeMap,
-	balancedReduce,
-	newTupleBTree,
-	compareStrings,
-	createTupleComparator,
+	type RangeQueryResult,
 } from "../../util/index.js";
 import {
-	getFromChangeAtomIdMap,
 	newChangeAtomIdBTree,
 	setInChangeAtomIdMap,
 	type ChangeAtomIdBTree,
 } from "../changeAtomIdBTree.js";
 import type { TreeChunk } from "../chunked-forest/index.js";
 
-import type { CrossFieldTarget } from "./crossFieldQueries.js";
-import {
-	type FieldChangeHandler,
-	NodeAttachState,
-	type RebaseRevisionMetadata,
-} from "./fieldChangeHandler.js";
+import { composeModularChange } from "./compose.js";
+import { NodeMoveType } from "./crossFieldQueries.js";
+import type { FieldChangeHandler } from "./fieldChangeHandler.js";
 import type { FlexFieldKind } from "./fieldKind.js";
-import { convertGenericChange, genericFieldKind } from "./genericFieldKind.js";
-import type { GenericChangeset } from "./genericFieldKindTypes.js";
+import { genericFieldKind } from "./genericFieldKind.js";
+import { invertModularChange } from "./invert.js";
 import {
+	newCrossFieldRangeTable,
 	type CrossFieldKey,
 	type CrossFieldKeyRange,
 	type CrossFieldKeyTable,
@@ -92,32 +70,25 @@ import {
 	type FieldChangeset,
 	type FieldId,
 	type ModularChangeset,
-	newCrossFieldKeyTable,
 	type NodeChangeset,
 	type NodeId,
+	type NodeLocation,
+	type RebaseVersion,
+	type RootNodeTable,
 } from "./modularChangeTypes.js";
 import {
-	CrossFieldManagerI,
+	addNodeRename,
+	debugOnlyChangesetValidator,
+	firstDetachIdFromAttachId,
 	getChangeHandler,
-	getFieldsForCrossFieldKey,
-	getParentFieldId,
-	getRevInfoFromTaggedChanges,
-	hasConflicts,
+	isChangesetValid,
 	makeModularChangeset,
-	newConstraintState,
-	newCrossFieldTable,
-	nodeChangeFromId,
+	newRootTable,
 	normalizeFieldId,
 	normalizeNodeId,
-	revisionInfoFromTaggedChange,
-	updateConstraintsForFields,
-	type CrossFieldTable,
-	isChangesetValid,
-	debugOnlyChangesetValidator,
+	normalizeNodeLocation,
 } from "./modularChangeUtils.js";
-import { invertModularChange } from "./invert.js";
-import { pruneChangeset } from "./prune.js";
-import { removeAllAttachesFilter, removeAllDetachesFilter } from "./filterEdits.js";
+import { rebaseModularChange } from "./rebase.js";
 
 /**
  * Implementation of ChangeFamily which delegates work in a given field to the appropriate FieldKind
@@ -171,586 +142,8 @@ export class ModularChangeFamily
 		};
 	}
 
-	/**
-	 * Produces an equivalent list of `FieldChangeset`s that all target the same {@link FlexFieldKind}.
-	 * @param changes - The list of `FieldChange`s whose `FieldChangeset`s needs to be normalized.
-	 * @returns An object that contains both the equivalent list of `FieldChangeset`s that all
-	 * target the same {@link FlexFieldKind}, and the `FieldKind` that they target.
-	 * The returned `FieldChangeset`s may be a shallow copy of the input `FieldChange`s.
-	 */
-	private normalizeFieldChanges(
-		change1: FieldChange,
-		change2: FieldChange,
-	): {
-		fieldKind: FieldKindIdentifier;
-		changeHandler: FieldChangeHandler<unknown>;
-		change1: FieldChangeset;
-		change2: FieldChangeset;
-	} {
-		// TODO: Handle the case where changes have conflicting field kinds
-		const kind =
-			change1.fieldKind === genericFieldKind.identifier
-				? change2.fieldKind
-				: change1.fieldKind;
-
-		if (kind === genericFieldKind.identifier) {
-			// Both changes are generic
-			return {
-				fieldKind: genericFieldKind.identifier,
-				changeHandler: genericFieldKind.changeHandler,
-				change1: change1.change,
-				change2: change2.change,
-			};
-		}
-
-		const changeHandler = getChangeHandler(this.fieldKinds, kind);
-		const normalizedChange1 = this.normalizeFieldChange(change1, changeHandler);
-		const normalizedChange2 = this.normalizeFieldChange(change2, changeHandler);
-		return {
-			fieldKind: kind,
-			changeHandler,
-			change1: normalizedChange1,
-			change2: normalizedChange2,
-		};
-	}
-
-	private normalizeFieldChange<T>(
-		fieldChange: FieldChange,
-		handler: FieldChangeHandler<T>,
-	): FieldChangeset {
-		if (fieldChange.fieldKind !== genericFieldKind.identifier) {
-			return fieldChange.change;
-		}
-
-		// The cast is based on the `fieldKind` check above
-		const genericChange = fieldChange.change as unknown as GenericChangeset;
-		const convertedChange = convertGenericChange(genericChange, handler) as FieldChangeset;
-
-		return convertedChange;
-	}
-
 	public compose(changes: TaggedChange<ModularChangeset>[]): ModularChangeset {
-		const { revInfos, maxId } = getRevInfoFromTaggedChanges(changes);
-		const idState: IdAllocationState = { maxId };
-
-		const pairwiseDelegate = (
-			left: ModularChangeset,
-			right: ModularChangeset,
-		): ModularChangeset => {
-			return this.composePair(left, right, revInfos, idState);
-		};
-
-		const innerChanges = changes.map((change) => change.change);
-		return balancedReduce(innerChanges, pairwiseDelegate, makeModularChangeset);
-	}
-
-	private composePair(
-		change1: ModularChangeset,
-		change2: ModularChangeset,
-		revInfos: RevisionInfo[],
-		idState: IdAllocationState,
-	): ModularChangeset {
-		strictRebaseValidation("Malformed composePair input1", () =>
-			isChangesetValid(change1, this.fieldKinds),
-		);
-		strictRebaseValidation("Malformed composePair input2", () =>
-			isChangesetValid(change2, this.fieldKinds),
-		);
-
-		const { fieldChanges, nodeChanges, nodeToParent, nodeAliases, crossFieldKeys } =
-			this.composeAllFields(change1, change2, revInfos, idState);
-
-		const { allBuilds, allDestroys, allRefreshers } = composeBuildsDestroysAndRefreshers(
-			change1,
-			change2,
-		);
-
-		// The composed changeset has a "no change" constraint if either change has one
-		const noChangeConstraint = change1.noChangeConstraint ?? change2.noChangeConstraint;
-		const noChangeConstraintOnRevert =
-			change1.noChangeConstraintOnRevert ?? change2.noChangeConstraintOnRevert;
-
-		const composed = makeModularChangeset({
-			fieldChanges,
-			nodeChanges,
-			nodeToParent,
-			nodeAliases,
-			crossFieldKeys,
-			maxId: idState.maxId,
-			revisions: revInfos,
-			noChangeConstraint,
-			noChangeConstraintOnRevert,
-			builds: allBuilds,
-			destroys: allDestroys,
-			refreshers: allRefreshers,
-		});
-
-		strictRebaseValidation("Malformed composePair output", () =>
-			isChangesetValid(composed, this.fieldKinds),
-		);
-		return composed;
-	}
-
-	private composeAllFields(
-		potentiallyConflictedChange1: ModularChangeset,
-		potentiallyConflictedChange2: ModularChangeset,
-		revInfos: RevisionInfo[],
-		idState: IdAllocationState,
-	): ModularChangesetContent {
-		// Our current cell ordering scheme in sequences depends on being able to rebase over a change with conflicts.
-		// This means that compose must preserve declarations (e.g., new cells) made by conflicted changes (so that we can rebase over the composition).
-		// TODO: remove once AB#46104 is completed
-		const change1 = this.getEffectiveChange(potentiallyConflictedChange1);
-		const change2 = this.getEffectiveChange(potentiallyConflictedChange2);
-
-		const genId: IdAllocator = idAllocatorFromState(idState);
-		const revisionMetadata: RevisionMetadataSource = revisionMetadataSourceFromInfo(revInfos);
-
-		// We merge nodeChanges, nodeToParent, and nodeAliases from the two changesets.
-		// The merged tables will have correct entries for all nodes which are only referenced in one of the input changesets.
-		// During composeFieldMaps and composeInvalidatedElements we will find all nodes referenced in both input changesets
-		// and adjust these tables as necessary.
-		// Note that when merging these tables we may encounter key collisions and will arbitrarily drop values in that case.
-		// A collision for a node ID means that that node is referenced in both changesets
-		// (since we assume that if two changesets use the same node ID they are referring to the same node),
-		// therefore all collisions will be addressed when processing the intersection of the changesets.
-		const composedNodeChanges: ChangeAtomIdBTree<NodeChangeset> = brand(
-			mergeTupleBTrees(change1.nodeChanges, change2.nodeChanges),
-		);
-
-		const composedNodeToParent: ChangeAtomIdBTree<FieldId> = brand(
-			mergeTupleBTrees(change1.nodeToParent, change2.nodeToParent),
-		);
-
-		const crossFieldTable = newComposeTable(change1, change2, composedNodeToParent);
-
-		const composedFields = this.composeFieldMaps(
-			change1.fieldChanges,
-			change2.fieldChanges,
-			undefined,
-			genId,
-			crossFieldTable,
-			revisionMetadata,
-		);
-
-		this.composeInvalidatedElements(
-			crossFieldTable,
-			composedFields,
-			composedNodeChanges,
-			composedNodeToParent,
-			genId,
-			revisionMetadata,
-		);
-
-		// Currently no field kinds require making changes to cross-field keys during composition, so we can just merge the two tables.
-		const composedCrossFieldKeys = RangeMap.union(
-			change1.crossFieldKeys,
-			change2.crossFieldKeys,
-		);
-
-		const composedNodeAliases = composeNodeAliases(
-			change1.nodeAliases,
-			change2.nodeAliases,
-			crossFieldTable.newToBaseNodeId,
-		);
-
-		return {
-			fieldChanges: composedFields,
-			nodeChanges: composedNodeChanges,
-			nodeToParent: composedNodeToParent,
-			nodeAliases: composedNodeAliases,
-			crossFieldKeys: composedCrossFieldKeys,
-		};
-	}
-
-	private composeInvalidatedField(
-		fieldChange: FieldChange,
-		crossFieldTable: ComposeTable,
-		genId: IdAllocator,
-		revisionMetadata: RevisionMetadataSource,
-	): void {
-		const context = crossFieldTable.fieldToContext.get(fieldChange);
-		assert(context !== undefined, 0x8cc /* Should have context for every invalidated field */);
-		const { fieldId, change1: fieldChange1, change2: fieldChange2, composedChange } = context;
-
-		const rebaser = getChangeHandler(this.fieldKinds, composedChange.fieldKind).rebaser;
-		const composeNodes = (child1: NodeId | undefined, child2: NodeId | undefined): NodeId => {
-			if (
-				child1 !== undefined &&
-				child2 !== undefined &&
-				getFromChangeAtomIdMap(crossFieldTable.newToBaseNodeId, child2) === undefined
-			) {
-				setInChangeAtomIdMap(crossFieldTable.newToBaseNodeId, child2, child1);
-				crossFieldTable.pendingCompositions.nodeIdsToCompose.push([child1, child2]);
-			}
-
-			return child1 ?? child2 ?? fail(0xb22 /* Should not compose two undefined nodes */);
-		};
-
-		const amendedChange = rebaser.compose(
-			fieldChange1,
-			fieldChange2,
-			composeNodes,
-			genId,
-			new ComposeManager(crossFieldTable, fieldChange, fieldId, false),
-			revisionMetadata,
-		);
-		composedChange.change = brand(amendedChange);
-	}
-
-	/**
-	 * Updates everything in the composed output which may no longer be valid.
-	 * This could be due to
-	 * - discovering that two node changesets refer to the same node (`nodeIdsToCompose`)
-	 * - a previously composed field being invalidated by a cross field effect (`invalidatedFields`)
-	 * - a field which was copied directly from an input changeset being invalidated by a cross field effect
-	 * (`affectedBaseFields` and `affectedNewFields`)
-	 *
-	 * Updating an element may invalidate further elements. This function runs until there is no more invalidation.
-	 */
-	private composeInvalidatedElements(
-		table: ComposeTable,
-		composedFields: FieldChangeMap,
-		composedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		composedNodeToParent: ChangeAtomIdBTree<FieldId>,
-		genId: IdAllocator,
-		metadata: RevisionMetadataSource,
-	): void {
-		const pending = table.pendingCompositions;
-		while (
-			table.invalidatedFields.size > 0 ||
-			pending.nodeIdsToCompose.length > 0 ||
-			pending.affectedBaseFields.length > 0 ||
-			pending.affectedNewFields.length > 0
-		) {
-			// Note that the call to `composeNodesById` can add entries to `crossFieldTable.nodeIdPairs`.
-			for (const [id1, id2] of pending.nodeIdsToCompose) {
-				this.composeNodesById(
-					table.baseChange.nodeChanges,
-					table.newChange.nodeChanges,
-					composedNodes,
-					composedNodeToParent,
-					id1,
-					id2,
-					genId,
-					table,
-					metadata,
-				);
-			}
-
-			pending.nodeIdsToCompose.length = 0;
-
-			this.composeAffectedFields(
-				table,
-				table.baseChange,
-				true,
-				pending.affectedBaseFields,
-				composedFields,
-				composedNodes,
-				genId,
-				metadata,
-			);
-
-			this.composeAffectedFields(
-				table,
-				table.newChange,
-				false,
-				pending.affectedNewFields,
-				composedFields,
-				composedNodes,
-				genId,
-				metadata,
-			);
-
-			this.processInvalidatedCompositions(table, genId, metadata);
-		}
-	}
-
-	private processInvalidatedCompositions(
-		table: ComposeTable,
-		genId: IdAllocator,
-		metadata: RevisionMetadataSource,
-	): void {
-		const fieldsToUpdate = table.invalidatedFields;
-		table.invalidatedFields = new Set();
-		for (const fieldChange of fieldsToUpdate) {
-			this.composeInvalidatedField(fieldChange, table, genId, metadata);
-		}
-	}
-
-	/**
-	 * Ensures that each field in `affectedFields` has been updated in the composition output.
-	 * Any field which has already been composed is ignored.
-	 * All other fields are optimistically assumed to not have any changes in the other input changeset.
-	 *
-	 * @param change - The changeset which contains the affected fields.
-	 * This should be one of the two changesets being composed.
-	 * @param areBaseFields - Whether the affected fields are part of the base changeset.
-	 * If not, they are assumed to be part of the new changeset.
-	 * @param affectedFields - The set of fields to process.
-	 */
-	private composeAffectedFields(
-		table: ComposeTable,
-		change: ModularChangeset,
-		areBaseFields: boolean,
-		affectedFields: BTree<FieldIdKey, true>,
-		composedFields: FieldChangeMap,
-		composedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		genId: IdAllocator,
-		metadata: RevisionMetadataSource,
-	): void {
-		for (const fieldIdKey of affectedFields.keys()) {
-			const fieldId = normalizeFieldId(fieldIdFromFieldIdKey(fieldIdKey), change.nodeAliases);
-			const fieldChange = fieldChangeFromId(
-				change.fieldChanges,
-				change.nodeChanges,
-				change.nodeAliases,
-				fieldId,
-			);
-
-			if (
-				table.fieldToContext.has(fieldChange) ||
-				table.newFieldToBaseField.has(fieldChange)
-			) {
-				// This function handles fields which were not part of the intersection of the two changesets but which need to be updated anyway.
-				// If we've already processed this field then either it is up to date
-				// or there is pending inval which will be handled in processInvalidatedCompositions.
-				continue;
-			}
-
-			const emptyChange = this.createEmptyFieldChange(fieldChange.fieldKind);
-			const [change1, change2] = areBaseFields
-				? [fieldChange, emptyChange]
-				: [emptyChange, fieldChange];
-
-			const composedField = this.composeFieldChanges(
-				fieldId,
-				change1,
-				change2,
-				genId,
-				table,
-				metadata,
-			);
-
-			if (fieldId.nodeId === undefined) {
-				composedFields.set(fieldId.field, composedField);
-				continue;
-			}
-
-			const nodeId =
-				getFromChangeAtomIdMap(table.newToBaseNodeId, fieldId.nodeId) ?? fieldId.nodeId;
-
-			let nodeChangeset = nodeChangeFromId(
-				composedNodes,
-				nodeId,
-				table.baseChange.nodeAliases,
-			);
-			if (!table.composedNodes.has(nodeChangeset)) {
-				nodeChangeset = cloneNodeChangeset(nodeChangeset);
-				setInChangeAtomIdMap(composedNodes, nodeId, nodeChangeset);
-			}
-
-			// eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- using ??= could change behavior if value is falsy
-			if (nodeChangeset.fieldChanges === undefined) {
-				nodeChangeset.fieldChanges = new Map();
-			}
-
-			nodeChangeset.fieldChanges.set(fieldId.field, composedField);
-		}
-
-		affectedFields.clear();
-	}
-
-	private composeFieldMaps(
-		change1: FieldChangeMap | undefined,
-		change2: FieldChangeMap | undefined,
-		parentId: NodeId | undefined,
-		genId: IdAllocator,
-		crossFieldTable: ComposeTable,
-		revisionMetadata: RevisionMetadataSource,
-	): FieldChangeMap {
-		const composedFields: FieldChangeMap = new Map();
-		if (change1 === undefined || change2 === undefined) {
-			return change1 ?? change2 ?? composedFields;
-		}
-
-		for (const [field, fieldChange1] of change1) {
-			const fieldId: FieldId = { nodeId: parentId, field };
-			const fieldChange2 = change2.get(field);
-			const composedField =
-				fieldChange2 === undefined
-					? fieldChange1
-					: this.composeFieldChanges(
-							fieldId,
-							fieldChange1,
-							fieldChange2,
-							genId,
-							crossFieldTable,
-							revisionMetadata,
-						);
-
-			composedFields.set(field, composedField);
-		}
-
-		for (const [field, fieldChange2] of change2) {
-			if (!change1?.has(field)) {
-				composedFields.set(field, fieldChange2);
-			}
-		}
-
-		return composedFields;
-	}
-
-	/**
-	 * Returns the composition of the two input fields.
-	 *
-	 * Any nodes in this field which were modified by both changesets
-	 * will be added to `crossFieldTable.pendingCompositions.nodeIdsToCompose`.
-	 *
-	 * Any fields which had cross-field information sent to them as part of this field composition
-	 * will be added to either `affectedBaseFields` or `affectedNewFields` in `crossFieldTable.pendingCompositions`.
-	 *
-	 * Any composed `FieldChange` which is invalidated by new cross-field information will be added to `crossFieldTable.invalidatedFields`.
-	 */
-	private composeFieldChanges(
-		fieldId: FieldId,
-		change1: FieldChange,
-		change2: FieldChange,
-		idAllocator: IdAllocator,
-		crossFieldTable: ComposeTable,
-		revisionMetadata: RevisionMetadataSource,
-	): FieldChange {
-		const {
-			fieldKind,
-			changeHandler,
-			change1: change1Normalized,
-			change2: change2Normalized,
-		} = this.normalizeFieldChanges(change1, change2);
-
-		const manager = new ComposeManager(crossFieldTable, change1, fieldId);
-
-		const composedChange = changeHandler.rebaser.compose(
-			change1Normalized,
-			change2Normalized,
-			(child1, child2) => {
-				if (child1 !== undefined && child2 !== undefined) {
-					setInChangeAtomIdMap(crossFieldTable.newToBaseNodeId, child2, child1);
-					crossFieldTable.pendingCompositions.nodeIdsToCompose.push([child1, child2]);
-				}
-				return child1 ?? child2 ?? fail(0xb23 /* Should not compose two undefined nodes */);
-			},
-			idAllocator,
-			manager,
-			revisionMetadata,
-		);
-
-		const composedField: FieldChange = {
-			fieldKind,
-			change: brand(composedChange),
-		};
-
-		crossFieldTable.fieldToContext.set(change1, {
-			fieldId,
-			change1: change1Normalized,
-			change2: change2Normalized,
-			composedChange: composedField,
-		});
-
-		crossFieldTable.newFieldToBaseField.set(change2, change1);
-		return composedField;
-	}
-
-	private composeNodesById(
-		nodeChanges1: ChangeAtomIdBTree<NodeChangeset>,
-		nodeChanges2: ChangeAtomIdBTree<NodeChangeset>,
-		composedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		composedNodeToParent: ChangeAtomIdBTree<FieldId>,
-		id1: NodeId,
-		id2: NodeId,
-		idAllocator: IdAllocator,
-		crossFieldTable: ComposeTable,
-		revisionMetadata: RevisionMetadataSource,
-	): void {
-		const normalizedId1 = normalizeNodeId(id1, crossFieldTable.baseChange.nodeAliases);
-		const normalizedId2 = normalizeNodeId(id2, crossFieldTable.newChange.nodeAliases);
-		const nodeChangeset1 = nodeChangeFromId(
-			nodeChanges1,
-			normalizedId1,
-			crossFieldTable.baseChange.nodeAliases,
-		);
-		const nodeChangeset2 = nodeChangeFromId(
-			nodeChanges2,
-			normalizedId2,
-			crossFieldTable.newChange.nodeAliases,
-		);
-		const composedNodeChangeset = this.composeNodeChanges(
-			normalizedId1,
-			nodeChangeset1,
-			nodeChangeset2,
-			idAllocator,
-			crossFieldTable,
-			revisionMetadata,
-		);
-
-		const parentFieldId = getParentFieldId(crossFieldTable.baseChange, normalizedId1);
-		const composedId = id1;
-		composedNodes.delete([normalizedId1.revision, normalizedId1.localId]);
-		composedNodes.delete([normalizedId2.revision, normalizedId2.localId]);
-		composedNodeToParent.delete([normalizedId1.revision, normalizedId1.localId]);
-		composedNodeToParent.delete([normalizedId2.revision, normalizedId2.localId]);
-		setInChangeAtomIdMap(composedNodes, composedId, composedNodeChangeset);
-		setInChangeAtomIdMap(composedNodeToParent, composedId, parentFieldId);
-
-		crossFieldTable.composedNodes.add(composedNodeChangeset);
-	}
-
-	private composeNodeChanges(
-		nodeId: NodeId,
-		change1: NodeChangeset,
-		change2: NodeChangeset,
-		genId: IdAllocator,
-		crossFieldTable: ComposeTable,
-		revisionMetadata: RevisionMetadataSource,
-	): NodeChangeset {
-		// WARNING: this composition logic assumes that we never make compositions of the following form:
-		// change1: a changeset that impact the existence of a node
-		// change2: a node-exists constraint on that node.
-		// This is currently enforced by the fact that constraints which apply to the input context are included first in the composition.
-		// If that weren't the case, we would need to rebase the status of the constraint backward over the changes from change1.
-		const nodeExistsConstraint = change1.nodeExistsConstraint ?? change2.nodeExistsConstraint;
-
-		// WARNING: this composition logic assumes that we never make compositions of the following form:
-		// change1: a node-exists-on-revert constraint on a node
-		// change2: a changeset that impacts the existence of that node
-		// This is currently enforced by the fact that constraints which apply to the revert are included last in the composition.
-		// If that weren't the case, we would need to rebase the status of the constraint forward over the changes from change2.
-		const nodeExistsConstraintOnRevert =
-			change1.nodeExistsConstraintOnRevert ?? change2.nodeExistsConstraintOnRevert;
-
-		const composedFieldChanges = this.composeFieldMaps(
-			change1.fieldChanges,
-			change2.fieldChanges,
-			nodeId,
-			genId,
-			crossFieldTable,
-			revisionMetadata,
-		);
-
-		const composedNodeChange: NodeChangeset = {};
-
-		if (composedFieldChanges.size > 0) {
-			composedNodeChange.fieldChanges = composedFieldChanges;
-		}
-
-		if (nodeExistsConstraint !== undefined) {
-			composedNodeChange.nodeExistsConstraint = nodeExistsConstraint;
-		}
-
-		if (nodeExistsConstraintOnRevert !== undefined) {
-			composedNodeChange.nodeExistsConstraintOnRevert = nodeExistsConstraintOnRevert;
-		}
-
-		return composedNodeChange;
+		return composeModularChange(changes, this.fieldKinds);
 	}
 
 	public invert(
@@ -767,549 +160,13 @@ export class ModularChangeFamily
 		revisionMetadata: RevisionMetadataSource,
 		ignoreNoChangeViolation: boolean = false,
 	): ModularChangeset {
-		strictRebaseValidation("Malformed rebase input change", () =>
-			isChangesetValid(taggedChange.change, this.fieldKinds),
-		);
-		strictRebaseValidation("Malformed rebase input base", () =>
-			isChangesetValid(potentiallyConflictedOver.change, this.fieldKinds),
-		);
-
-		// Our current cell ordering scheme in sequences depends on being able to rebase over a change with conflicts.
-		// This means that we must rebase over a muted version of the conflicted changeset.
-		// That is, a version that includes its declarations (e.g., new cells) but not its changes.
-		// TODO: remove once AB#46104 is completed
-		const over = mapTaggedChange(
+		return rebaseModularChange(
+			taggedChange,
 			potentiallyConflictedOver,
-			this.getEffectiveChange(potentiallyConflictedOver.change),
-		);
-
-		const change = taggedChange.change;
-		const maxId = Math.max(change.maxId ?? -1, over.change.maxId ?? -1);
-		const idState: IdAllocationState = { maxId };
-		const genId: IdAllocator = idAllocatorFromState(idState);
-
-		const crossFieldTable: RebaseTable = {
-			...newCrossFieldTable<FieldChange>(),
-			newChange: change,
-			baseChange: over.change,
-			baseFieldToContext: new Map(),
-			baseToRebasedNodeId: newChangeAtomIdBTree(),
-			rebasedFields: new Set(),
-			rebasedNodeToParent: brand(change.nodeToParent.clone()),
-			rebasedCrossFieldKeys: change.crossFieldKeys.clone(),
-			nodeIdPairs: [],
-			affectedBaseFields: newFieldIdKeyBTree(),
-			fieldsWithUnattachedChild: new Set(),
-		};
-
-		const getBaseRevisions = (): RevisionTag[] =>
-			revisionInfoFromTaggedChange(over).map((info) => info.revision);
-
-		const rebaseMetadata: RebaseRevisionMetadata = {
-			...revisionMetadata,
-			getRevisionToRebase: () => taggedChange.revision,
-			getBaseRevisions,
-		};
-
-		const rebasedNodes: ChangeAtomIdBTree<NodeChangeset> = brand(change.nodeChanges.clone());
-
-		const rebasedFields = this.rebaseIntersectingFields(
-			crossFieldTable,
-			rebasedNodes,
-			genId,
-			rebaseMetadata,
-		);
-
-		this.rebaseInvalidatedElements(
-			rebasedFields,
-			rebasedNodes,
-			crossFieldTable,
-			rebaseMetadata,
-			genId,
-		);
-
-		const constraintState = newConstraintState(change.constraintViolationCount ?? 0);
-
-		let noChangeConstraint = change.noChangeConstraint;
-		if (
-			noChangeConstraint !== undefined &&
-			!noChangeConstraint.violated &&
-			!ignoreNoChangeViolation
-		) {
-			noChangeConstraint = { violated: true };
-			constraintState.violationCount += 1;
-		}
-
-		updateConstraintsForFields(
-			rebasedFields,
-			NodeAttachState.Attached,
-			constraintState,
-			rebasedNodes,
-			change.nodeAliases,
+			revisionMetadata,
 			this.fieldKinds,
+			ignoreNoChangeViolation,
 		);
-
-		const rebased = makeModularChangeset({
-			fieldChanges: rebasedFields,
-			nodeChanges: rebasedNodes,
-			nodeToParent: crossFieldTable.rebasedNodeToParent,
-			nodeAliases: change.nodeAliases,
-			crossFieldKeys: crossFieldTable.rebasedCrossFieldKeys,
-			maxId: idState.maxId,
-			revisions: change.revisions,
-			constraintViolationCount: constraintState.violationCount,
-			noChangeConstraint,
-			noChangeConstraintOnRevert: change.noChangeConstraintOnRevert,
-			builds: change.builds,
-			destroys: change.destroys,
-			refreshers: change.refreshers,
-		});
-
-		return pruneChangeset(rebased, this.fieldKinds);
-	}
-
-	// This performs a first pass on all fields which have both new and base changes.
-	// TODO: Can we also handle additional passes in this method?
-	private rebaseIntersectingFields(
-		crossFieldTable: RebaseTable,
-		rebasedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		genId: IdAllocator,
-		metadata: RebaseRevisionMetadata,
-	): FieldChangeMap {
-		const change = crossFieldTable.newChange;
-		const baseChange = crossFieldTable.baseChange;
-		const rebasedFields = this.rebaseFieldMap(
-			change.fieldChanges,
-			baseChange.fieldChanges,
-			undefined,
-			genId,
-			crossFieldTable,
-			metadata,
-		);
-
-		// This loop processes all fields which have both base and new changes.
-		// Note that the call to `rebaseNodeChange` can add entries to `crossFieldTable.nodeIdPairs`.
-		for (const [newId, baseId, _attachState] of crossFieldTable.nodeIdPairs) {
-			const rebasedNode = this.rebaseNodeChange(
-				newId,
-				baseId,
-				genId,
-				crossFieldTable,
-				metadata,
-			);
-
-			const normalizedNewId = normalizeNodeId(newId, crossFieldTable.newChange.nodeAliases);
-			setInChangeAtomIdMap(rebasedNodes, normalizedNewId, rebasedNode);
-		}
-
-		return rebasedFields;
-	}
-
-	// This processes fields which have no new changes but have been invalidated by another field.
-	private rebaseFieldsWithoutNewChanges(
-		rebasedFields: FieldChangeMap,
-		rebasedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		crossFieldTable: RebaseTable,
-		genId: IdAllocator,
-		metadata: RebaseRevisionMetadata,
-	): void {
-		const baseChange = crossFieldTable.baseChange;
-		for (const [revision, localId, fieldKey] of crossFieldTable.affectedBaseFields.keys()) {
-			const baseNodeId =
-				localId === undefined
-					? undefined
-					: normalizeNodeId({ revision, localId }, baseChange.nodeAliases);
-
-			const baseFieldChange = fieldMapFromNodeId(
-				baseChange.fieldChanges,
-				baseChange.nodeChanges,
-				baseChange.nodeAliases,
-				baseNodeId,
-			).get(fieldKey);
-
-			assert(
-				baseFieldChange !== undefined,
-				0x9c2 /* Cross field key registered for empty field */,
-			);
-			if (crossFieldTable.baseFieldToContext.has(baseFieldChange)) {
-				// This field has already been processed because there were changes to rebase.
-				continue;
-			}
-
-			// This field has no changes in the new changeset, otherwise it would have been added to
-			// `crossFieldTable.baseFieldToContext` when processing fields with both base and new changes.
-			const handler = getChangeHandler(this.fieldKinds, baseFieldChange.fieldKind);
-			const fieldChange: FieldChange = {
-				...baseFieldChange,
-				change: brand(handler.createEmpty()),
-			};
-
-			const rebasedNodeId =
-				baseNodeId === undefined
-					? undefined
-					: rebasedNodeIdFromBaseNodeId(crossFieldTable, baseNodeId);
-
-			const fieldId: FieldId = { nodeId: rebasedNodeId, field: fieldKey };
-			const rebasedField: unknown = handler.rebaser.rebase(
-				fieldChange.change,
-				baseFieldChange.change,
-				noNewChangesRebaseChild,
-				genId,
-				new RebaseManager(crossFieldTable, baseFieldChange, fieldId),
-				metadata,
-			);
-
-			const rebasedFieldChange: FieldChange = {
-				...baseFieldChange,
-				change: brand(rebasedField),
-			};
-
-			// TODO: Deduplicate
-			crossFieldTable.baseFieldToContext.set(baseFieldChange, {
-				newChange: fieldChange,
-				baseChange: baseFieldChange,
-				rebasedChange: rebasedFieldChange,
-				fieldId,
-				baseNodeIds: [],
-			});
-			crossFieldTable.rebasedFields.add(rebasedFieldChange);
-
-			this.attachRebasedField(
-				rebasedFields,
-				rebasedNodes,
-				crossFieldTable,
-				rebasedFieldChange,
-				fieldId,
-				genId,
-				metadata,
-			);
-		}
-	}
-
-	private rebaseInvalidatedElements(
-		rebasedFields: FieldChangeMap,
-		rebasedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		table: RebaseTable,
-		metadata: RebaseRevisionMetadata,
-		idAllocator: IdAllocator,
-	): void {
-		this.rebaseFieldsWithoutNewChanges(
-			rebasedFields,
-			rebasedNodes,
-			table,
-			idAllocator,
-			metadata,
-		);
-
-		this.rebaseFieldsWithUnattachedChild(table, metadata, idAllocator);
-		this.rebaseInvalidatedFields(table, metadata, idAllocator);
-	}
-
-	private rebaseInvalidatedFields(
-		crossFieldTable: RebaseTable,
-		rebaseMetadata: RebaseRevisionMetadata,
-		genId: IdAllocator,
-	): void {
-		const fieldsToUpdate = crossFieldTable.invalidatedFields;
-		crossFieldTable.invalidatedFields = new Set();
-		for (const field of fieldsToUpdate) {
-			this.rebaseInvalidatedField(field, crossFieldTable, rebaseMetadata, genId);
-		}
-	}
-
-	private rebaseFieldsWithUnattachedChild(
-		table: RebaseTable,
-		metadata: RebaseRevisionMetadata,
-		idAllocator: IdAllocator,
-	): void {
-		for (const field of table.fieldsWithUnattachedChild) {
-			table.invalidatedFields.delete(field);
-			this.rebaseInvalidatedField(field, table, metadata, idAllocator, true);
-		}
-	}
-
-	private rebaseInvalidatedField(
-		baseField: FieldChange,
-		crossFieldTable: RebaseTable,
-		rebaseMetadata: RebaseRevisionMetadata,
-		genId: IdAllocator,
-		allowInval = false,
-	): void {
-		const context = crossFieldTable.baseFieldToContext.get(baseField);
-		assert(context !== undefined, 0x852 /* Every field should have a context */);
-		const {
-			changeHandler,
-			change1: fieldChangeset,
-			change2: baseChangeset,
-		} = this.normalizeFieldChanges(context.newChange, context.baseChange);
-
-		const rebaseChild = (
-			curr: NodeId | undefined,
-			base: NodeId | undefined,
-		): NodeId | undefined => {
-			if (curr !== undefined) {
-				return curr;
-			}
-
-			if (base !== undefined) {
-				const normalizedBase = normalizeNodeId(base, crossFieldTable.baseChange.nodeAliases);
-				for (const id of context.baseNodeIds) {
-					if (areEqualChangeAtomIds(normalizedBase, id)) {
-						return normalizedBase;
-					}
-				}
-			}
-
-			return undefined;
-		};
-
-		context.rebasedChange.change = brand(
-			changeHandler.rebaser.rebase(
-				fieldChangeset,
-				baseChangeset,
-				rebaseChild,
-				genId,
-				new RebaseManager(crossFieldTable, baseField, context.fieldId, allowInval),
-				rebaseMetadata,
-			),
-		);
-	}
-
-	private attachRebasedField(
-		rebasedFields: FieldChangeMap,
-		rebasedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		table: RebaseTable,
-		rebasedField: FieldChange,
-		{ nodeId, field: fieldKey }: FieldId,
-		idAllocator: IdAllocator,
-		metadata: RebaseRevisionMetadata,
-	): void {
-		if (nodeId === undefined) {
-			rebasedFields.set(fieldKey, rebasedField);
-			return;
-		}
-		const rebasedNode = getFromChangeAtomIdMap(rebasedNodes, nodeId);
-		if (rebasedNode !== undefined) {
-			if (rebasedNode.fieldChanges === undefined) {
-				rebasedNode.fieldChanges = new Map([[fieldKey, rebasedField]]);
-				return;
-			}
-
-			assert(!rebasedNode.fieldChanges.has(fieldKey), 0x9c4 /* Expected an empty field */);
-			rebasedNode.fieldChanges.set(fieldKey, rebasedField);
-			return;
-		}
-
-		const newNode: NodeChangeset = {
-			fieldChanges: new Map([[fieldKey, rebasedField]]),
-		};
-
-		setInChangeAtomIdMap(rebasedNodes, nodeId, newNode);
-		setInChangeAtomIdMap(table.baseToRebasedNodeId, nodeId, nodeId);
-
-		const parentFieldId = getParentFieldId(table.baseChange, nodeId);
-
-		this.attachRebasedNode(
-			rebasedFields,
-			rebasedNodes,
-			table,
-			nodeId,
-			parentFieldId,
-			idAllocator,
-			metadata,
-		);
-	}
-
-	private attachRebasedNode(
-		rebasedFields: FieldChangeMap,
-		rebasedNodes: ChangeAtomIdBTree<NodeChangeset>,
-		table: RebaseTable,
-		baseNodeId: NodeId,
-		parentFieldIdBase: FieldId,
-		idAllocator: IdAllocator,
-		metadata: RebaseRevisionMetadata,
-	): void {
-		const baseFieldChange = fieldChangeFromId(
-			table.baseChange.fieldChanges,
-			table.baseChange.nodeChanges,
-			table.baseChange.nodeAliases,
-			parentFieldIdBase,
-		);
-
-		const rebasedFieldId = rebasedFieldIdFromBaseId(table, parentFieldIdBase);
-		setInChangeAtomIdMap(table.rebasedNodeToParent, baseNodeId, rebasedFieldId);
-
-		const context = table.baseFieldToContext.get(baseFieldChange);
-		if (context !== undefined) {
-			// We've already processed this field.
-			// The new child node will be attached in rebaseFieldsWithUnattachedChild.
-			context.baseNodeIds.push(baseNodeId);
-			table.fieldsWithUnattachedChild.add(baseFieldChange);
-			return;
-		}
-
-		const handler = getChangeHandler(this.fieldKinds, baseFieldChange.fieldKind);
-
-		const fieldChange: FieldChange = {
-			...baseFieldChange,
-			change: brand(handler.createEmpty()),
-		};
-
-		const rebasedChangeset = handler.rebaser.rebase(
-			handler.createEmpty(),
-			baseFieldChange.change,
-			(_idNew, idBase) => {
-				if (idBase === undefined) {
-					return undefined;
-				}
-				const normalizedBase = normalizeNodeId(idBase, table.baseChange.nodeAliases);
-				return areEqualChangeAtomIds(normalizedBase, baseNodeId) ? baseNodeId : undefined;
-			},
-			idAllocator,
-			new RebaseManager(table, baseFieldChange, rebasedFieldId),
-			metadata,
-		);
-
-		const rebasedField: FieldChange = { ...baseFieldChange, change: brand(rebasedChangeset) };
-		table.rebasedFields.add(rebasedField);
-		table.baseFieldToContext.set(baseFieldChange, {
-			newChange: fieldChange,
-			baseChange: baseFieldChange,
-			rebasedChange: rebasedField,
-			fieldId: rebasedFieldId,
-			baseNodeIds: [],
-		});
-
-		this.attachRebasedField(
-			rebasedFields,
-			rebasedNodes,
-			table,
-			rebasedField,
-			rebasedFieldId,
-			idAllocator,
-			metadata,
-		);
-	}
-
-	private rebaseFieldMap(
-		change: FieldChangeMap,
-		over: FieldChangeMap,
-		parentId: NodeId | undefined,
-		genId: IdAllocator,
-		crossFieldTable: RebaseTable,
-		revisionMetadata: RebaseRevisionMetadata,
-	): FieldChangeMap {
-		const rebasedFields: FieldChangeMap = new Map();
-		const rebaseChild = (
-			child: NodeId | undefined,
-			baseChild: NodeId | undefined,
-			stateChange: NodeAttachState | undefined,
-		): NodeId | undefined => {
-			if (child !== undefined && baseChild !== undefined) {
-				crossFieldTable.nodeIdPairs.push([child, baseChild, stateChange]);
-			}
-			return child;
-		};
-
-		for (const [field, fieldChange] of change) {
-			const fieldId: FieldId = { nodeId: parentId, field };
-			const baseChange = over.get(field);
-			if (baseChange === undefined) {
-				rebasedFields.set(field, fieldChange);
-				continue;
-			}
-
-			const {
-				fieldKind,
-				changeHandler,
-				change1: fieldChangeset,
-				change2: baseChangeset,
-			} = this.normalizeFieldChanges(fieldChange, baseChange);
-
-			const manager = new RebaseManager(crossFieldTable, baseChange, fieldId);
-
-			const rebasedField = changeHandler.rebaser.rebase(
-				fieldChangeset,
-				baseChangeset,
-				rebaseChild,
-				genId,
-				manager,
-				revisionMetadata,
-			);
-
-			const rebasedFieldChange: FieldChange = {
-				fieldKind,
-				change: brand(rebasedField),
-			};
-
-			rebasedFields.set(field, rebasedFieldChange);
-
-			crossFieldTable.baseFieldToContext.set(baseChange, {
-				baseChange,
-				newChange: fieldChange,
-				rebasedChange: rebasedFieldChange,
-				fieldId,
-				baseNodeIds: [],
-			});
-
-			crossFieldTable.rebasedFields.add(rebasedFieldChange);
-		}
-
-		return rebasedFields;
-	}
-
-	private rebaseNodeChange(
-		newId: NodeId,
-		baseId: NodeId,
-		genId: IdAllocator,
-		crossFieldTable: RebaseTable,
-		revisionMetadata: RebaseRevisionMetadata,
-	): NodeChangeset {
-		const change = nodeChangeFromId(
-			crossFieldTable.newChange.nodeChanges,
-			newId,
-			crossFieldTable.newChange.nodeAliases,
-		);
-		const over = nodeChangeFromId(
-			crossFieldTable.baseChange.nodeChanges,
-			baseId,
-			crossFieldTable.baseChange.nodeAliases,
-		);
-
-		const baseMap: FieldChangeMap = over?.fieldChanges ?? new Map<FieldKey, FieldChange>();
-
-		const fieldChanges =
-			change.fieldChanges !== undefined && over.fieldChanges !== undefined
-				? this.rebaseFieldMap(
-						change?.fieldChanges ?? new Map(),
-						baseMap,
-						newId,
-						genId,
-						crossFieldTable,
-						revisionMetadata,
-					)
-				: change.fieldChanges;
-
-		const rebasedChange: NodeChangeset = {};
-
-		if (fieldChanges !== undefined && fieldChanges.size > 0) {
-			rebasedChange.fieldChanges = fieldChanges;
-		}
-
-		if (change?.nodeExistsConstraint !== undefined) {
-			rebasedChange.nodeExistsConstraint = change.nodeExistsConstraint;
-		}
-
-		if (change?.nodeExistsConstraintOnRevert !== undefined) {
-			rebasedChange.nodeExistsConstraintOnRevert = change.nodeExistsConstraintOnRevert;
-		}
-
-		setInChangeAtomIdMap(
-			crossFieldTable.baseToRebasedNodeId,
-			normalizeNodeId(baseId, crossFieldTable.baseChange.nodeAliases),
-			newId,
-		);
-		return rebasedChange;
 	}
 
 	public getRevisions(change: ModularChangeset): Set<RevisionTag | undefined> {
@@ -1323,6 +180,71 @@ export class ModularChangeFamily
 		return aggregated;
 	}
 
+	public ensureCompatibility(change: ModularChangeset): ModularChangeset {
+		const getInputRootId = (id: ChangeAtomId, count: number): RangeQueryResult<ChangeAtomId> =>
+			firstDetachIdFromAttachId(change.rootNodes, id, count);
+
+		return {
+			...change,
+			fieldChanges: this.#ensureCompatForFieldChanges(
+				change.fieldChanges,
+				change.rebaseVersion,
+				getInputRootId,
+			),
+			nodeChanges: brand(
+				change.nodeChanges.mapValues((nodeChange) =>
+					this.#ensureCompatForNodeChangeset(nodeChange, change.rebaseVersion, getInputRootId),
+				),
+			),
+		};
+	}
+
+	#ensureCompatForFieldChanges(
+		change: FieldChangeMap,
+		rebaseVersion: RebaseVersion,
+		getInputRootId: (id: ChangeAtomId, count: number) => RangeQueryResult<ChangeAtomId>,
+	): FieldChangeMap {
+		const updated: FieldChangeMap = new Map();
+		for (const [field, fieldChange] of change.entries()) {
+			updated.set(
+				field,
+				this.#ensureCompatForFieldChange(fieldChange, rebaseVersion, getInputRootId),
+			);
+		}
+
+		return updated;
+	}
+
+	#ensureCompatForFieldChange(
+		change: FieldChange,
+		rebaseVersion: RebaseVersion,
+		getInputRootId: (id: ChangeAtomId, count: number) => RangeQueryResult<ChangeAtomId>,
+	): FieldChange {
+		const updatedChange = this.#getChangeHandler(change.fieldKind).ensureCompatibility(
+			change.change,
+			rebaseVersion,
+			getInputRootId,
+		);
+		return { ...change, change: brand(updatedChange) };
+	}
+
+	#ensureCompatForNodeChangeset(
+		change: NodeChangeset,
+		rebaseVersion: RebaseVersion,
+		getInputRootId: (id: ChangeAtomId, count: number) => RangeQueryResult<ChangeAtomId>,
+	): NodeChangeset {
+		return change.fieldChanges === undefined
+			? change
+			: {
+					...change,
+					fieldChanges: this.#ensureCompatForFieldChanges(
+						change.fieldChanges,
+						rebaseVersion,
+						getInputRootId,
+					),
+				};
+	}
+
 	public changeRevision(
 		change: ModularChangeset,
 		replacer: RevisionReplacer,
@@ -1331,15 +253,18 @@ export class ModularChangeFamily
 			isChangesetValid(change, this.fieldKinds),
 		);
 
-		const updatedFields = this.replaceFieldMapRevisions(change.fieldChanges, replacer);
+		const updatedFields = this.#replaceFieldMapRevisions(change.fieldChanges, replacer);
 		const updatedNodes = replaceIdMapRevisions(change.nodeChanges, replacer, (nodeChangeset) =>
-			this.replaceNodeChangesetRevisions(nodeChangeset, replacer),
+			this.#replaceNodeChangesetRevisions(nodeChangeset, replacer),
 		);
 		const updatedNodeToParent = replaceIdMapRevisions(
 			change.nodeToParent,
 			replacer,
-			(fieldId) =>
-				replaceFieldIdRevision(normalizeFieldId(fieldId, change.nodeAliases), replacer),
+			(location) =>
+				replaceNodeLocationRevision(
+					normalizeNodeLocation(location, change.nodeAliases),
+					replacer,
+				),
 		);
 
 		const updated: Mutable<ModularChangeset> = {
@@ -1347,6 +272,7 @@ export class ModularChangeFamily
 			fieldChanges: updatedFields,
 			nodeChanges: updatedNodes,
 			nodeToParent: updatedNodeToParent,
+			rootNodes: replaceRootTableRevision(change.rootNodes, replacer, change.nodeAliases),
 
 			// We've updated all references to old node IDs, so we no longer need an alias table.
 			nodeAliases: newChangeAtomIdBTree(),
@@ -1377,13 +303,17 @@ export class ModularChangeFamily
 		return updated;
 	}
 
-	private replaceNodeChangesetRevisions(
+	#getChangeHandler(fieldKind: FieldKindIdentifier): FieldChangeHandler<unknown> {
+		return getChangeHandler(this.fieldKinds, fieldKind);
+	}
+
+	#replaceNodeChangesetRevisions(
 		nodeChangeset: NodeChangeset,
 		replacer: RevisionReplacer,
 	): NodeChangeset {
 		const updated = { ...nodeChangeset };
 		if (nodeChangeset.fieldChanges !== undefined) {
-			updated.fieldChanges = this.replaceFieldMapRevisions(
+			updated.fieldChanges = this.#replaceFieldMapRevisions(
 				nodeChangeset.fieldChanges,
 				replacer,
 			);
@@ -1392,7 +322,7 @@ export class ModularChangeFamily
 		return updated;
 	}
 
-	private replaceFieldMapRevisions(
+	#replaceFieldMapRevisions(
 		fields: FieldChangeMap,
 		replacer: RevisionReplacer,
 	): FieldChangeMap {
@@ -1412,74 +342,15 @@ export class ModularChangeFamily
 	public buildEditor(
 		mintRevisionTag: () => RevisionTag,
 		changeReceiver: (change: TaggedChange<ModularChangeset>) => void,
+		rebaseVersion: RebaseVersion = 1,
 	): ModularEditBuilder {
 		return new ModularEditBuilder(
 			this.rebaser,
 			this.fieldKinds,
 			changeReceiver,
 			this.codecOptions,
+			rebaseVersion,
 		);
-	}
-
-	private createEmptyFieldChange(fieldKind: FieldKindIdentifier): FieldChange {
-		const emptyChange = getChangeHandler(this.fieldKinds, fieldKind).createEmpty();
-		return { fieldKind, change: brand(emptyChange) };
-	}
-
-	private getEffectiveChange(change: ModularChangeset): ModularChangeset {
-		if (hasConflicts(change)) {
-			return this.muteChange(change);
-		}
-		return change;
-	}
-
-	/**
-	 * Returns a copy of the given changeset with the same declarations (e.g., new cells) but no actual changes.
-	 */
-	private muteChange(change: ModularChangeset): ModularChangeset {
-		strictRebaseValidation("Malformed muteChange input", () =>
-			isChangesetValid(change, this.fieldKinds),
-		);
-		const muted: Mutable<ModularChangeset> = {
-			...change,
-			crossFieldKeys: newCrossFieldKeyTable(),
-			fieldChanges: this.muteFieldChanges(change.fieldChanges),
-			nodeChanges: brand(change.nodeChanges.mapValues((v) => this.muteNodeChange(v))),
-		};
-		strictRebaseValidation("Malformed muteChange output", () =>
-			isChangesetValid(muted, this.fieldKinds),
-		);
-		return muted;
-	}
-
-	private muteNodeChange(change: NodeChangeset): NodeChangeset {
-		if (change.fieldChanges === undefined) {
-			return change;
-		}
-		return {
-			...change,
-			fieldChanges: this.muteFieldChanges(change.fieldChanges),
-		};
-	}
-
-	private muteFieldChanges(change: FieldChangeMap): FieldChangeMap {
-		return new Map(
-			Array.from(change.entries(), ([key, value]) => [key, this.muteFieldChange(value)]),
-		);
-	}
-
-	private muteFieldChange(change: FieldChange): FieldChange {
-		const handler = getChangeHandler(this.fieldKinds, change.fieldKind);
-		return {
-			fieldKind: change.fieldKind,
-			change: brand(
-				handler.rebaser.filterEdits(change.change, {
-					filterDetach: removeAllDetachesFilter,
-					filterAttach: removeAllAttachesFilter,
-					preserveOtherEdits: false,
-				}),
-			),
-		};
 	}
 }
 
@@ -1488,7 +359,7 @@ function replaceCrossFieldKeyTableRevisions(
 	replacer: RevisionReplacer,
 	nodeAliases: ChangeAtomIdBTree<NodeId>,
 ): CrossFieldKeyTable {
-	const updated: CrossFieldKeyTable = newCrossFieldKeyTable();
+	const updated: CrossFieldKeyTable = newCrossFieldRangeTable();
 	for (const entry of table.entries()) {
 		const key = entry.start;
 		const updatedKey: CrossFieldKey = replacer.getUpdatedAtomId(key, entry.length);
@@ -1525,82 +396,6 @@ function replaceIdMapRevisions<T>(
 	return updated;
 }
 
-interface BuildsDestroysAndRefreshers {
-	readonly allBuilds: ChangeAtomIdBTree<TreeChunk>;
-	readonly allDestroys: ChangeAtomIdBTree<number>;
-	readonly allRefreshers: ChangeAtomIdBTree<TreeChunk>;
-}
-
-function composeBuildsDestroysAndRefreshers(
-	change1: ModularChangeset,
-	change2: ModularChangeset,
-): BuildsDestroysAndRefreshers {
-	// Duplicate builds can happen in compositions of commits that needed to include detached tree refreshers (e.g., undos):
-	// In that case, it's possible for the refreshers to contain different trees because the latter
-	// refresher may already reflect the changes made by the commit that includes the earlier
-	// refresher. This composition includes the changes made by the commit that includes the
-	// earlier refresher, so we need to include the build for the earlier refresher, otherwise
-	// the produced changeset will build a tree one which those changes have already been applied
-	// and also try to apply the changes again, effectively applying them twice.
-	// Note that it would in principle be possible to adopt the later build and exclude from the
-	// composition all the changes already reflected on the tree, but that is not something we
-	// care to support at this time.
-	const allBuilds: ChangeAtomIdBTree<TreeChunk> = brand(
-		mergeTupleBTrees(
-			change1.builds ?? newChangeAtomIdBTree(),
-			change2.builds ?? newChangeAtomIdBTree(),
-			true,
-		),
-	);
-
-	const allDestroys: ChangeAtomIdBTree<number> = brand(
-		mergeTupleBTrees(
-			change1.destroys ?? newChangeAtomIdBTree(),
-			change2.destroys ?? newChangeAtomIdBTree(),
-		),
-	);
-
-	const allRefreshers: ChangeAtomIdBTree<TreeChunk> = brand(
-		mergeTupleBTrees(
-			change1.refreshers ?? newChangeAtomIdBTree(),
-			change2.refreshers ?? newChangeAtomIdBTree(),
-			true,
-		),
-	);
-
-	if (change1.destroys !== undefined && change2.builds !== undefined) {
-		for (const [key, chunk] of change2.builds.entries()) {
-			const destroyCount = change1.destroys.get(key);
-			if (destroyCount !== undefined) {
-				assert(
-					destroyCount === chunk.topLevelLength,
-					0x89b /* Expected build and destroy to have the same length */,
-				);
-
-				allBuilds.delete(key);
-				allDestroys.delete(key);
-			}
-		}
-	}
-
-	if (change1.builds !== undefined && change2.destroys !== undefined) {
-		for (const [key, chunk] of change1.builds.entries()) {
-			const destroyCount = change2.destroys.get(key);
-			if (destroyCount !== undefined) {
-				assert(
-					destroyCount === chunk.topLevelLength,
-					0x9f0 /* Expected build and destroy to have the same length */,
-				);
-
-				allBuilds.delete(key);
-				allDestroys.delete(key);
-			}
-		}
-	}
-
-	return { allBuilds, allDestroys, allRefreshers };
-}
-
 /**
  * Returns the set of removed roots that should be in memory for the given change to be applied.
  * A removed root is relevant if any of the following is true:
@@ -1618,44 +413,70 @@ function composeBuildsDestroysAndRefreshers(
  */
 export function* relevantRemovedRoots(
 	change: ModularChangeset,
-	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
 ): Iterable<DeltaDetachedNodeId> {
-	yield* relevantRemovedRootsFromFields(
-		change.fieldChanges,
-		change.nodeChanges,
-		change.nodeAliases,
-		fieldKinds,
-	);
-}
+	const rootIds: ChangeAtomIdRangeMap<boolean> = newChangeAtomIdRangeMap();
+	addAttachesToSet(change, rootIds);
+	addRenamesToSet(change, rootIds);
 
-function* relevantRemovedRootsFromNode(
-	node: NodeId,
-	nodeChanges: ChangeAtomIdBTree<NodeChangeset>,
-	nodeAliases: ChangeAtomIdBTree<NodeId>,
-	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
-): Iterable<DeltaDetachedNodeId> {
-	const nodeChangeset = nodeChangeFromId(nodeChanges, node, nodeAliases);
-	if (nodeChangeset.fieldChanges !== undefined) {
-		yield* relevantRemovedRootsFromFields(
-			nodeChangeset.fieldChanges,
-			nodeChanges,
-			nodeAliases,
-			fieldKinds,
-		);
+	for (const [[revision, localId]] of change.rootNodes.nodeChanges.entries()) {
+		rootIds.set({ revision, localId }, 1, true);
+	}
+
+	for (const entry of rootIds.entries()) {
+		for (let offset = 0; offset < entry.length; offset++) {
+			const detachId = offsetChangeAtomId(entry.start, offset);
+			yield makeDetachedNodeId(detachId.revision, detachId.localId);
+		}
 	}
 }
 
-function* relevantRemovedRootsFromFields(
-	change: FieldChangeMap,
-	nodeChanges: ChangeAtomIdBTree<NodeChangeset>,
-	nodeAliases: ChangeAtomIdBTree<NodeId>,
-	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
-): Iterable<DeltaDetachedNodeId> {
-	const delegate = (node: NodeId): Iterable<DeltaDetachedNodeId> =>
-		relevantRemovedRootsFromNode(node, nodeChanges, nodeAliases, fieldKinds);
-	for (const [_, fieldChange] of change) {
-		const handler = getChangeHandler(fieldKinds, fieldChange.fieldKind);
-		yield* handler.relevantRemovedRoots(fieldChange.change, delegate);
+function addAttachesToSet(
+	change: ModularChangeset,
+	rootIds: ChangeAtomIdRangeMap<boolean>,
+): void {
+	// This includes each attach which does not have a corresponding detach.
+	for (const entry of change.crossFieldKeys.entries()) {
+		if (entry.start.target !== NodeMoveType.Attach) {
+			continue;
+		}
+
+		for (const detachIdEntry of change.rootNodes.newToOldId.getAll(
+			entry.start,
+			entry.length,
+		)) {
+			const detachId =
+				detachIdEntry.value ?? offsetChangeAtomId(entry.start, detachIdEntry.offset);
+			for (const detachEntry of change.crossFieldKeys.getAll(
+				{ ...detachId, target: NodeMoveType.Detach },
+				detachIdEntry.length,
+			)) {
+				if (detachEntry.value === undefined) {
+					rootIds.set(
+						offsetChangeAtomId(detachId, detachEntry.offset),
+						detachEntry.length,
+						true,
+					);
+				}
+			}
+		}
+	}
+}
+
+function addRenamesToSet(
+	change: ModularChangeset,
+	rootIds: ChangeAtomIdRangeMap<boolean>,
+): void {
+	for (const renameEntry of change.rootNodes.oldToNewId.entries()) {
+		for (const detachEntry of change.crossFieldKeys.getAll(
+			{ ...renameEntry.start, target: NodeMoveType.Detach },
+			renameEntry.length,
+		)) {
+			// We only want to include renames of nodes which are detached in the input context of the changeset.
+			// So if there is a detach for the node, the rename is not relevant.
+			if (detachEntry.value === undefined) {
+				rootIds.set(renameEntry.start, renameEntry.length, true);
+			}
+		}
 	}
 }
 
@@ -1719,460 +540,18 @@ export function updateRefreshers(
 	});
 }
 
-/**
- * Converts a change into the delta format.
- *
- * @param change - The change to convert into a delta.
- * @param fieldKinds - The field kinds to delegate to.
- */
-export function intoDelta(
-	taggedChange: TaggedChange<ModularChangeset>,
-	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
-): DeltaRoot {
-	const change = taggedChange.change;
-	const rootDelta: Mutable<DeltaRoot> = {};
-	const global: DeltaDetachedNodeChanges[] = [];
-	const rename: DeltaDetachedNodeRename[] = [];
-
-	if (!hasConflicts(change)) {
-		// If there are no constraint violations, then tree changes apply.
-		const fieldDeltas = intoDeltaImpl(
-			change.fieldChanges,
-			change.nodeChanges,
-			change.nodeAliases,
-			fieldKinds,
-			global,
-			rename,
-		);
-		if (fieldDeltas.size > 0) {
-			rootDelta.fields = fieldDeltas;
-		}
-		if (global.length > 0) {
-			rootDelta.global = global;
-		}
-		if (rename.length > 0) {
-			rootDelta.rename = rename;
-		}
-	}
-
-	// Constraint violations should not prevent nodes from being built
-	if (change.builds && change.builds.size > 0) {
-		rootDelta.build = copyDetachedNodes(change.builds);
-	}
-	if (change.destroys !== undefined && change.destroys.size > 0) {
-		const destroys: DeltaDetachedNodeDestruction[] = [];
-		for (const [[major, minor], count] of change.destroys.entries()) {
-			destroys.push({
-				id: makeDetachedNodeId(major, minor),
-				count,
-			});
-		}
-		rootDelta.destroy = destroys;
-	}
-	if (change.refreshers && change.refreshers.size > 0) {
-		rootDelta.refreshers = copyDetachedNodes(change.refreshers);
-	}
-	return rootDelta;
-}
-
-function copyDetachedNodes(
-	detachedNodes: ChangeAtomIdBTree<TreeChunk>,
-): DeltaDetachedNodeBuild[] | undefined {
-	const copiedDetachedNodes: DeltaDetachedNodeBuild[] = [];
-	for (const [[major, minor], chunk] of detachedNodes.entries()) {
-		if (chunk.topLevelLength > 0) {
-			chunk.referenceAdded();
-			copiedDetachedNodes.push({
-				id: makeDetachedNodeId(major, minor),
-				trees: chunk,
-			});
-		}
-	}
-	return copiedDetachedNodes.length > 0 ? copiedDetachedNodes : undefined;
-}
-
-/**
- * @param change - The change to convert into a delta.
- */
-function intoDeltaImpl(
-	change: FieldChangeMap,
-	nodeChanges: ChangeAtomIdBTree<NodeChangeset>,
-	nodeAliases: ChangeAtomIdBTree<NodeId>,
-	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
-	global: DeltaDetachedNodeChanges[],
-	rename: DeltaDetachedNodeRename[],
-): Map<FieldKey, DeltaFieldChanges> {
-	const delta: Map<FieldKey, DeltaFieldChanges> = new Map();
-
-	for (const [field, fieldChange] of change) {
-		const {
-			local: fieldChanges,
-			global: fieldGlobal,
-			rename: fieldRename,
-		} = getChangeHandler(fieldKinds, fieldChange.fieldKind).intoDelta(
-			fieldChange.change,
-			(childChange): DeltaFieldMap => {
-				const nodeChange = nodeChangeFromId(nodeChanges, childChange, nodeAliases);
-				return deltaFromNodeChange(
-					nodeChange,
-					nodeChanges,
-					nodeAliases,
-					fieldKinds,
-					global,
-					rename,
-				);
-			},
-		);
-		if (fieldChanges !== undefined && fieldChanges.marks.length > 0) {
-			delta.set(field, fieldChanges);
-		}
-		for (const c of fieldGlobal ?? []) {
-			global.push(c);
-		}
-		for (const r of fieldRename ?? []) {
-			rename.push(r);
-		}
-	}
-	return delta;
-}
-
-function deltaFromNodeChange(
-	change: NodeChangeset,
-	nodeChanges: ChangeAtomIdBTree<NodeChangeset>,
-	nodeAliases: ChangeAtomIdBTree<NodeId>,
-	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
-	global: DeltaDetachedNodeChanges[],
-	rename: DeltaDetachedNodeRename[],
-): DeltaFieldMap {
-	if (change.fieldChanges !== undefined) {
-		return intoDeltaImpl(
-			change.fieldChanges,
-			nodeChanges,
-			nodeAliases,
-			fieldKinds,
-			global,
-			rename,
-		);
-	}
-	// TODO: update the API to allow undefined to be returned here
-	return new Map();
-}
-
-/**
- * @param revInfos - This should describe the revision being rebased and all revisions in the rebase path,
- * even if not part of the current base changeset.
- * For example, when rebasing change B from a local branch [A, B, C] over a branch [X, Y], the `revInfos` must include
- * the changes [A⁻¹ X, Y, A, B] for each rebase step of B.
- * @param revisionToRebase - The revision of the changeset which is being rebased.
- * @param baseRevisions - The set of revisions in the changeset being rebased over.
- * For example, when rebasing change B from a local branch [A, B, C] over a branch [X, Y], the `baseRevisions` must include
- * revisions [A⁻¹ X, Y, A] if rebasing over the composition of all those changes, or
- * revision [A⁻¹] for the first rebase, then [X], etc. if rebasing over edits individually.
- * @returns RebaseRevisionMetadata to be passed to `FieldChangeRebaser.rebase`*
- */
-export function rebaseRevisionMetadataFromInfo(
-	revInfos: readonly RevisionInfo[],
-	revisionToRebase: RevisionTag | undefined,
-	baseRevisions: (RevisionTag | undefined)[],
-): RebaseRevisionMetadata {
-	const filteredRevisions: RevisionTag[] = [];
-	for (const revision of baseRevisions) {
-		if (revision !== undefined) {
-			filteredRevisions.push(revision);
-		}
-	}
-
-	const getBaseRevisions = (): RevisionTag[] => filteredRevisions;
-	return {
-		...revisionMetadataSourceFromInfo(revInfos),
-		getRevisionToRebase: () => revisionToRebase,
-		getBaseRevisions,
-	};
-}
-
-interface RebaseTable extends CrossFieldTable<FieldChange> {
-	readonly baseChange: ModularChangeset;
-	readonly newChange: ModularChangeset;
-
-	/**
-	 * Maps from the FieldChange key used for the CrossFieldTable (which is the base FieldChange)
-	 * to the context for the field.
-	 */
-	readonly baseFieldToContext: Map<FieldChange, RebaseFieldContext>;
-	readonly baseToRebasedNodeId: ChangeAtomIdBTree<NodeId>;
-	readonly rebasedFields: Set<FieldChange>;
-	readonly rebasedNodeToParent: ChangeAtomIdBTree<FieldId>;
-	readonly rebasedCrossFieldKeys: CrossFieldKeyTable;
-
-	/**
-	 * List of unprocessed (newId, baseId) pairs encountered so far.
-	 */
-	readonly nodeIdPairs: [NodeId, NodeId, NodeAttachState | undefined][];
-	readonly affectedBaseFields: TupleBTree<FieldIdKey, boolean>;
-
-	/**
-	 * Set of base fields which contain a node which needs to be attached in the rebased changeset.
-	 */
-	readonly fieldsWithUnattachedChild: Set<FieldChange>;
-}
-
-type FieldIdKey = readonly [RevisionTag | undefined, ChangesetLocalId | undefined, FieldKey];
-
-interface RebaseFieldContext {
-	baseChange: FieldChange;
-	newChange: FieldChange;
-	rebasedChange: FieldChange;
-	fieldId: FieldId;
-
-	/**
-	 * The set of node IDs in the base changeset which should be included in the rebased field,
-	 * even if there is no corresponding node changeset in the new change.
-	 */
-	baseNodeIds: NodeId[];
-}
-
-function newComposeTable(
-	baseChange: ModularChangeset,
-	newChange: ModularChangeset,
-	composedNodeToParent: ChangeAtomIdBTree<FieldId>,
-): ComposeTable {
-	return {
-		...newCrossFieldTable<FieldChange>(),
-		baseChange,
-		newChange,
-		fieldToContext: new Map(),
-		newFieldToBaseField: new Map(),
-		newToBaseNodeId: newChangeAtomIdBTree(),
-		composedNodes: new Set(),
-		composedNodeToParent,
-		pendingCompositions: {
-			nodeIdsToCompose: [],
-			affectedBaseFields: newFieldIdKeyBTree(),
-			affectedNewFields: newFieldIdKeyBTree(),
-		},
-	};
-}
-
-interface ComposeTable extends CrossFieldTable<FieldChange> {
-	readonly baseChange: ModularChangeset;
-	readonly newChange: ModularChangeset;
-
-	/**
-	 * Maps from an input changeset for a field (from change1 if it has one, from change2 otherwise) to the context for that field.
-	 */
-	readonly fieldToContext: Map<FieldChange, ComposeFieldContext>;
-	readonly newFieldToBaseField: Map<FieldChange, FieldChange>;
-	readonly newToBaseNodeId: ChangeAtomIdBTree<NodeId>;
-	readonly composedNodes: Set<NodeChangeset>;
-	readonly composedNodeToParent: ChangeAtomIdBTree<FieldId>;
-	readonly pendingCompositions: PendingCompositions;
-}
-
-interface PendingCompositions {
-	/**
-	 * Each entry in this list represents a node with both base and new changes which have not yet been composed.
-	 * Entries are of the form [baseId, newId].
-	 */
-	readonly nodeIdsToCompose: [NodeId, NodeId][];
-
-	/**
-	 * The set of fields in the base changeset which have been affected by a cross field effect.
-	 */
-	readonly affectedBaseFields: BTree<FieldIdKey, true>;
-
-	/**
-	 * The set of fields in the new changeset which have been affected by a cross field effect.
-	 */
-	readonly affectedNewFields: BTree<FieldIdKey, true>;
-}
-
-interface ComposeFieldContext {
-	/**
-	 * The field ID for this field in the composed changeset.
-	 */
-	fieldId: FieldId;
-	change1: FieldChangeset;
-	change2: FieldChangeset;
-	composedChange: FieldChange;
-}
-
-class RebaseManager extends CrossFieldManagerI<FieldChange> {
-	public constructor(
-		table: RebaseTable,
-		currentField: FieldChange,
-		private readonly fieldId: FieldId,
-		allowInval = true,
-	) {
-		super(table, currentField, allowInval);
-	}
-
-	public override set(
-		target: CrossFieldTarget,
-		revision: RevisionTag | undefined,
-		id: ChangesetLocalId,
-		count: number,
-		newValue: unknown,
-		invalidateDependents: boolean,
-	): void {
-		if (invalidateDependents && this.allowInval) {
-			const newFieldIds = getFieldsForCrossFieldKey(
-				this.table.newChange,
-				{
-					target,
-					revision,
-					localId: id,
-				},
-				count,
-			);
-
-			assert(
-				newFieldIds.length === 0,
-				0x9c6 /* TODO: Modifying a cross-field key from the new changeset is currently unsupported */,
-			);
-
-			const baseFieldIds = getFieldsForCrossFieldKey(
-				this.table.baseChange,
-				{
-					target,
-					revision,
-					localId: id,
-				},
-				count,
-			);
-
-			assert(
-				baseFieldIds.length > 0,
-				0x9c7 /* Cross field key not registered in base or new change */,
-			);
-
-			for (const baseFieldId of baseFieldIds) {
-				this.table.affectedBaseFields.set(
-					[baseFieldId.nodeId?.revision, baseFieldId.nodeId?.localId, baseFieldId.field],
-					true,
-				);
-			}
-		}
-
-		super.set(target, revision, id, count, newValue, invalidateDependents);
-	}
-
-	public override onMoveIn(id: ChangeAtomId): void {
-		setInChangeAtomIdMap(this.table.rebasedNodeToParent, id, this.fieldId);
-	}
-
-	public override moveKey(
-		target: CrossFieldTarget,
-		revision: RevisionTag | undefined,
-		id: ChangesetLocalId,
-		count: number,
-	): void {
-		this.table.rebasedCrossFieldKeys.set(
-			{ target, revision, localId: id },
-			count,
-			this.fieldId,
-		);
-	}
-
-	private get table(): RebaseTable {
-		return this.crossFieldTable as RebaseTable;
-	}
-}
-
-// TODO: Deduplicate this with RebaseTable
-class ComposeManager extends CrossFieldManagerI<FieldChange> {
-	public constructor(
-		table: ComposeTable,
-		currentField: FieldChange,
-		private readonly fieldId: FieldId,
-		allowInval = true,
-	) {
-		super(table, currentField, allowInval);
-	}
-
-	public override set(
-		target: CrossFieldTarget,
-		revision: RevisionTag | undefined,
-		id: ChangesetLocalId,
-		count: number,
-		newValue: unknown,
-		invalidateDependents: boolean,
-	): void {
-		if (invalidateDependents && this.allowInval) {
-			const newFieldIds = getFieldsForCrossFieldKey(
-				this.table.newChange,
-				{
-					target,
-					revision,
-					localId: id,
-				},
-				count,
-			);
-
-			if (newFieldIds.length > 0) {
-				for (const newFieldId of newFieldIds) {
-					this.table.pendingCompositions.affectedNewFields.set(
-						[newFieldId.nodeId?.revision, newFieldId.nodeId?.localId, newFieldId.field],
-						true,
-					);
-				}
-			} else {
-				const baseFieldIds = getFieldsForCrossFieldKey(
-					this.table.baseChange,
-					{
-						target,
-						revision,
-						localId: id,
-					},
-					count,
-				);
-
-				assert(
-					baseFieldIds.length > 0,
-					0x9c8 /* Cross field key not registered in base or new change */,
-				);
-
-				for (const baseFieldId of baseFieldIds) {
-					this.table.pendingCompositions.affectedBaseFields.set(
-						[baseFieldId.nodeId?.revision, baseFieldId.nodeId?.localId, baseFieldId.field],
-						true,
-					);
-				}
-			}
-		}
-
-		super.set(target, revision, id, count, newValue, invalidateDependents);
-	}
-
-	public override onMoveIn(id: ChangeAtomId): void {
-		if (getFromChangeAtomIdMap(this.table.newToBaseNodeId, id) === undefined) {
-			setInChangeAtomIdMap(this.table.composedNodeToParent, id, this.fieldId);
-		}
-	}
-
-	public override moveKey(
-		target: CrossFieldTarget,
-		revision: RevisionTag | undefined,
-		id: ChangesetLocalId,
-		count: number,
-	): void {
-		throw new Error("Moving cross-field keys during compose is currently unsupported");
-	}
-
-	private get table(): ComposeTable {
-		return this.crossFieldTable as ComposeTable;
-	}
-}
-
 export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 	private transactionDepth: number = 0;
 	private idAllocator: IdAllocator;
 	private readonly codecOptions: CodecWriteOptions;
+	public readonly rebaseVersion: RebaseVersion;
 
 	public constructor(
 		private readonly rebaser: ChangeRebaser<ModularChangeset>,
 		private readonly fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
 		changeReceiver: (change: TaggedChange<ModularChangeset>) => void,
 		codecOptions: CodecWriteOptions,
+		rebaseVersionOverride?: RebaseVersion,
 	) {
 		super((change: TaggedChange<ModularChangeset>) => {
 			strictRebaseValidation("Malformed built change", () =>
@@ -2182,6 +561,8 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		});
 		this.idAllocator = idAllocatorFromMaxId();
 		this.codecOptions = codecOptions;
+		// TODO: make this dependent on the CodecWriteOptions
+		this.rebaseVersion = rebaseVersionOverride ?? 1;
 	}
 
 	public override enterTransaction(): void {
@@ -2238,7 +619,7 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 	 * @param revision - the revision of the change
 	 */
 	public submitChange(
-		field: FieldUpPath,
+		field: NormalizedFieldUpPath,
 		fieldKind: FieldKindIdentifier,
 		change: FieldChangeset,
 		revision: RevisionTag,
@@ -2248,11 +629,13 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		);
 
 		const modularChange = buildModularChangesetFromField({
+			rebaseVersion: this.rebaseVersion,
 			path: field,
 			fieldChange: { fieldKind, change },
 			nodeChanges: newChangeAtomIdBTree(),
 			nodeToParent: newChangeAtomIdBTree(),
-			crossFieldKeys: newCrossFieldKeyTable(),
+			crossFieldKeys: newCrossFieldRangeTable(),
+			rootNodes: newRootTable(),
 			idAllocator: this.idAllocator,
 			localCrossFieldKeys,
 			revision,
@@ -2265,18 +648,24 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		this.applyChange(tagChange(modularChange, revision));
 	}
 
-	public buildChanges(changes: EditDescription[]): ModularChangeset {
+	public buildChanges(
+		changes: EditDescription[],
+		maxIdOpt?: ChangesetLocalId,
+	): ModularChangeset {
 		const revisions: Set<RevisionTag> = new Set();
 		const changeMaps = changes.map((change) => {
 			revisions.add(change.revision);
 			return makeAnonChange(
 				change.type === "global"
 					? makeModularChangeset({
+							rebaseVersion: this.rebaseVersion,
 							maxId: this.idAllocator.getMaxId(),
 							builds: change.builds,
+							rootNodes: renameTableFromRenameDescriptions(change.renames ?? []),
 							revisions: [{ revision: change.revision }],
 						})
 					: buildModularChangesetFromField({
+							rebaseVersion: this.rebaseVersion,
 							path: change.field,
 							fieldChange: {
 								fieldKind: change.fieldKind,
@@ -2284,7 +673,8 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 							},
 							nodeChanges: newChangeAtomIdBTree(),
 							nodeToParent: newChangeAtomIdBTree(),
-							crossFieldKeys: newCrossFieldKeyTable(),
+							crossFieldKeys: newCrossFieldRangeTable(),
+							rootNodes: newRootTable(),
 							idAllocator: this.idAllocator,
 							localCrossFieldKeys: getChangeHandler(
 								this.fieldKinds,
@@ -2300,7 +690,7 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 			revisions: revInfo,
 		};
 
-		const maxId: ChangesetLocalId = brand(this.idAllocator.getMaxId());
+		const maxId: ChangesetLocalId = maxIdOpt ?? brand(this.idAllocator.getMaxId());
 		if (maxId >= 0) {
 			composedChange.maxId = maxId;
 		}
@@ -2311,7 +701,7 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		return brand(this.idAllocator.allocate(count));
 	}
 
-	public addNodeExistsConstraint(path: UpPath, revision: RevisionTag): void {
+	public addNodeExistsConstraint(path: NormalizedUpPath, revision: RevisionTag): void {
 		const nodeChange: NodeChangeset = {
 			nodeExistsConstraint: { violated: false },
 		};
@@ -2319,11 +709,13 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		this.applyChange(
 			tagChange(
 				buildModularChangesetFromNode({
+					rebaseVersion: this.rebaseVersion,
 					path,
 					nodeChange,
 					nodeChanges: newChangeAtomIdBTree(),
 					nodeToParent: newChangeAtomIdBTree(),
-					crossFieldKeys: newCrossFieldKeyTable(),
+					crossFieldKeys: newCrossFieldRangeTable(),
+					rootNodes: newRootTable(),
 					idAllocator: this.idAllocator,
 					revision,
 				}),
@@ -2332,7 +724,7 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		);
 	}
 
-	public addNodeExistsConstraintOnRevert(path: UpPath, revision: RevisionTag): void {
+	public addNodeExistsConstraintOnRevert(path: NormalizedUpPath, revision: RevisionTag): void {
 		const nodeChange: NodeChangeset = {
 			nodeExistsConstraintOnRevert: { violated: false },
 		};
@@ -2340,11 +732,13 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		this.applyChange(
 			tagChange(
 				buildModularChangesetFromNode({
+					rebaseVersion: this.rebaseVersion,
 					path,
 					nodeChange,
 					nodeChanges: newChangeAtomIdBTree(),
 					nodeToParent: newChangeAtomIdBTree(),
-					crossFieldKeys: newCrossFieldKeyTable(),
+					crossFieldKeys: newCrossFieldRangeTable(),
+					rootNodes: newRootTable(),
 					idAllocator: this.idAllocator,
 					revision,
 				}),
@@ -2361,6 +755,7 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		}
 
 		const changeset = makeModularChangeset({
+			rebaseVersion: this.rebaseVersion,
 			maxId: -1,
 			noChangeConstraint: { violated: false },
 		});
@@ -2376,6 +771,7 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 		}
 
 		const changeset = makeModularChangeset({
+			rebaseVersion: this.rebaseVersion,
 			maxId: -1,
 			noChangeConstraintOnRevert: { violated: false },
 		});
@@ -2384,23 +780,27 @@ export class ModularEditBuilder extends EditBuilder<ModularChangeset> {
 	}
 }
 
-function buildModularChangesetFromField(props: {
-	path: FieldUpPath;
+export function buildModularChangesetFromField(props: {
+	rebaseVersion: RebaseVersion;
+	path: NormalizedFieldUpPath;
 	fieldChange: FieldChange;
 	nodeChanges: ChangeAtomIdBTree<NodeChangeset>;
-	nodeToParent: ChangeAtomIdBTree<FieldId>;
+	nodeToParent: ChangeAtomIdBTree<NodeLocation>;
 	crossFieldKeys: CrossFieldKeyTable;
+	rootNodes: RootNodeTable;
 	localCrossFieldKeys?: CrossFieldKeyRange[];
 	revision: RevisionTag;
 	idAllocator?: IdAllocator;
 	childId?: NodeId;
 }): ModularChangeset {
 	const {
+		rebaseVersion,
 		path,
 		fieldChange,
 		nodeChanges,
 		nodeToParent,
 		crossFieldKeys,
+		rootNodes,
 		idAllocator = idAllocatorFromMaxId(),
 		localCrossFieldKeys = [],
 		childId,
@@ -2409,22 +809,27 @@ function buildModularChangesetFromField(props: {
 	const fieldChanges: FieldChangeMap = new Map([[path.field, fieldChange]]);
 
 	if (path.parent === undefined) {
+		const field = { nodeId: undefined, field: path.field };
 		for (const { key, count } of localCrossFieldKeys) {
-			crossFieldKeys.set(key, count, { nodeId: undefined, field: path.field });
+			crossFieldKeys.set(key, count, field);
 		}
 
 		if (childId !== undefined) {
 			setInChangeAtomIdMap(nodeToParent, childId, {
-				nodeId: undefined,
-				field: path.field,
+				field: {
+					nodeId: undefined,
+					field: path.field,
+				},
 			});
 		}
 
 		return makeModularChangeset({
+			rebaseVersion,
 			fieldChanges,
 			nodeChanges,
 			nodeToParent,
 			crossFieldKeys,
+			rootNodes,
 			maxId: idAllocator.getMaxId(),
 			revisions: [{ revision }],
 		});
@@ -2435,6 +840,7 @@ function buildModularChangesetFromField(props: {
 	};
 
 	const parentId: NodeId = { localId: brand(idAllocator.allocate()), revision };
+	const fieldId = { nodeId: parentId, field: path.field };
 
 	for (const { key, count } of localCrossFieldKeys) {
 		crossFieldKeys.set(key, count, { nodeId: parentId, field: path.field });
@@ -2442,17 +848,18 @@ function buildModularChangesetFromField(props: {
 
 	if (childId !== undefined) {
 		setInChangeAtomIdMap(nodeToParent, childId, {
-			nodeId: parentId,
-			field: path.field,
+			field: fieldId,
 		});
 	}
 
 	return buildModularChangesetFromNode({
+		rebaseVersion,
 		path: path.parent,
 		nodeChange: nodeChangeset,
 		nodeChanges,
 		nodeToParent,
 		crossFieldKeys,
+		rootNodes,
 		idAllocator,
 		revision,
 		nodeId: parentId,
@@ -2460,11 +867,13 @@ function buildModularChangesetFromField(props: {
 }
 
 function buildModularChangesetFromNode(props: {
-	path: UpPath;
+	rebaseVersion: RebaseVersion;
+	path: NormalizedUpPath;
 	nodeChange: NodeChangeset;
 	nodeChanges: ChangeAtomIdBTree<NodeChangeset>;
-	nodeToParent: ChangeAtomIdBTree<FieldId>;
+	nodeToParent: ChangeAtomIdBTree<NodeLocation>;
 	crossFieldKeys: CrossFieldKeyTable;
+	rootNodes: RootNodeTable;
 	idAllocator: IdAllocator;
 	revision: RevisionTag;
 	nodeId?: NodeId;
@@ -2478,27 +887,54 @@ function buildModularChangesetFromNode(props: {
 		nodeId = { localId: brand(idAllocator.allocate()), revision },
 	} = props;
 	setInChangeAtomIdMap(nodeChanges, nodeId, nodeChange);
-	const fieldChangeset = genericFieldKind.changeHandler.editor.buildChildChanges([
-		[path.parentIndex, nodeId],
-	]);
 
-	const fieldChange: FieldChange = {
-		fieldKind: genericFieldKind.identifier,
-		change: fieldChangeset,
-	};
+	if (isDetachedUpPathRoot(path)) {
+		const rootId: ChangeAtomId = {
+			revision: path.detachedNodeId.major,
+			localId: brand(path.detachedNodeId.minor),
+		};
 
-	return buildModularChangesetFromField({
-		...props,
-		path: { parent: path.parent, field: path.parentField },
-		fieldChange,
-		localCrossFieldKeys: [],
-		childId: nodeId,
-	});
+		props.rootNodes.nodeChanges.set(
+			[path.detachedNodeId.major, brand(path.detachedNodeId.minor)],
+			nodeId,
+		);
+
+		setInChangeAtomIdMap(props.nodeToParent, nodeId, {
+			root: rootId,
+		});
+
+		return makeModularChangeset({
+			rebaseVersion: props.rebaseVersion,
+			rootNodes: props.rootNodes,
+			nodeChanges: props.nodeChanges,
+			nodeToParent: props.nodeToParent,
+			crossFieldKeys: props.crossFieldKeys,
+			maxId: props.idAllocator.getMaxId(),
+			revisions: [{ revision: props.revision }],
+		});
+	} else {
+		const fieldChangeset = genericFieldKind.changeHandler.editor.buildChildChanges([
+			[path.parentIndex, nodeId],
+		]);
+
+		const fieldChange: FieldChange = {
+			fieldKind: genericFieldKind.identifier,
+			change: fieldChangeset,
+		};
+
+		return buildModularChangesetFromField({
+			...props,
+			path: { parent: path.parent, field: path.parentField },
+			fieldChange,
+			localCrossFieldKeys: [],
+			childId: nodeId,
+		});
+	}
 }
 
 export interface FieldEditDescription {
 	type: "field";
-	field: FieldUpPath;
+	field: NormalizedFieldUpPath;
 	fieldKind: FieldKindIdentifier;
 	change: FieldChangeset;
 	revision: RevisionTag;
@@ -2508,58 +944,34 @@ export interface GlobalEditDescription {
 	type: "global";
 	revision: RevisionTag;
 	builds?: ChangeAtomIdBTree<TreeChunk>;
+	renames?: RenameDescription[];
+}
+
+export interface RenameDescription {
+	count: number;
+	oldId: ChangeAtomId;
+	newId: ChangeAtomId;
+	detachLocation: FieldId | undefined;
+}
+
+function renameTableFromRenameDescriptions(renames: RenameDescription[]): RootNodeTable {
+	const table = newRootTable();
+	for (const rename of renames) {
+		addNodeRename(table, rename.oldId, rename.newId, rename.count, rename.detachLocation);
+	}
+
+	return table;
 }
 
 export type EditDescription = FieldEditDescription | GlobalEditDescription;
 
-function fieldChangeFromId(
-	fields: FieldChangeMap,
-	nodes: ChangeAtomIdBTree<NodeChangeset>,
-	nodeAliases: ChangeAtomIdBTree<NodeId>,
-	id: FieldId,
-): FieldChange {
-	const fieldMap = fieldMapFromNodeId(fields, nodes, nodeAliases, id.nodeId);
-	return fieldMap.get(id.field) ?? fail(0xb25 /* No field exists for the given ID */);
-}
-
-function fieldMapFromNodeId(
-	rootFieldMap: FieldChangeMap,
-	nodes: ChangeAtomIdBTree<NodeChangeset>,
-	nodeAliases: ChangeAtomIdBTree<NodeId>,
-	nodeId: NodeId | undefined,
-): FieldChangeMap {
-	if (nodeId === undefined) {
-		return rootFieldMap;
-	}
-
-	const node = nodeChangeFromId(nodes, nodeId, nodeAliases);
-	assert(node.fieldChanges !== undefined, 0x9c9 /* Expected node to have field changes */);
-	return node.fieldChanges;
-}
-
-function rebasedFieldIdFromBaseId(table: RebaseTable, baseId: FieldId): FieldId {
-	if (baseId.nodeId === undefined) {
-		return baseId;
-	}
-
-	return { ...baseId, nodeId: rebasedNodeIdFromBaseNodeId(table, baseId.nodeId) };
-}
-
-function rebasedNodeIdFromBaseNodeId(table: RebaseTable, baseId: NodeId): NodeId {
-	return getFromChangeAtomIdMap(table.baseToRebasedNodeId, baseId) ?? baseId;
-}
-
-function fieldIdFromFieldIdKey([revision, localId, field]: FieldIdKey): FieldId {
-	const nodeId = localId === undefined ? undefined : { revision, localId };
-	return { nodeId, field };
-}
-
-function cloneNodeChangeset(nodeChangeset: NodeChangeset): NodeChangeset {
-	if (nodeChangeset.fieldChanges !== undefined) {
-		return { ...nodeChangeset, fieldChanges: new Map(nodeChangeset.fieldChanges) };
-	}
-
-	return { ...nodeChangeset };
+function replaceNodeLocationRevision(
+	location: NodeLocation,
+	replacer: RevisionReplacer,
+): NodeLocation {
+	return location.field === undefined
+		? { root: replacer.getUpdatedAtomId(location.root) }
+		: { field: replaceFieldIdRevision(location.field, replacer) };
 }
 
 function replaceFieldIdRevision(fieldId: FieldId, replacer: RevisionReplacer): FieldId {
@@ -2573,58 +985,48 @@ function replaceFieldIdRevision(fieldId: FieldId, replacer: RevisionReplacer): F
 	};
 }
 
-/**
- * A rebaseChild callback for fields with no new changes.
- * Asserts that there are no new changes and returns undefined.
- */
-function noNewChangesRebaseChild(
-	child: NodeId | undefined,
-	_baseChild: NodeId | undefined,
-	_stateChange: NodeAttachState | undefined,
-): NodeId | undefined {
-	assert(child === undefined, 0x9c3 /* There should be no new changes in this field */);
-	return undefined;
-}
-
-interface ModularChangesetContent {
-	fieldChanges: FieldChangeMap;
-	nodeChanges: ChangeAtomIdBTree<NodeChangeset>;
-	nodeToParent: ChangeAtomIdBTree<FieldId>;
-	nodeAliases: ChangeAtomIdBTree<NodeId>;
-	crossFieldKeys: CrossFieldKeyTable;
-}
-
-function newFieldIdKeyBTree<V>(): TupleBTree<FieldIdKey, V> {
-	return newTupleBTree(compareFieldIdKeys);
-}
-
-const compareFieldIdKeys = createTupleComparator([
-	comparePartialRevisions,
-	comparePartialChangesetLocalIds,
-	compareStrings<FieldKey>,
-]);
-
-/**
- * Composes the node aliases for two changesets.
- * @param aliases1 - The node aliases from the first changeset.
- * @param aliases2 - The node aliases from the second changeset.
- * @param nodeId2ToId1 - A mapping from canonical node ID in the second changeset to the corresponding canonical ID in the first changeset.
- */
-function composeNodeAliases(
-	aliases1: ChangeAtomIdBTree<NodeId>,
-	aliases2: ChangeAtomIdBTree<NodeId>,
-	nodeId2ToId1: ChangeAtomIdBTree<NodeId>,
-): ChangeAtomIdBTree<NodeId> {
-	const composedNodeAliases: ChangeAtomIdBTree<NodeId> = brand(
-		mergeTupleBTrees(aliases1, aliases2),
+function replaceRootTableRevision(
+	table: RootNodeTable,
+	replacer: RevisionReplacer,
+	nodeAliases: ChangeAtomIdBTree<NodeId>,
+): RootNodeTable {
+	const oldToNewId = table.oldToNewId.mapEntries(
+		(id) => replacer.getUpdatedAtomId(id),
+		(id) => replacer.getUpdatedAtomId(id),
 	);
 
-	for (const [id2Key, id1] of nodeId2ToId1.entries()) {
-		const id2 = makeChangeAtomId(id2Key[1], id2Key[0]);
-		if (!areEqualChangeAtomIds(id2, id1)) {
-			setInChangeAtomIdMap(composedNodeAliases, id2, id1);
-			composedNodeAliases.delete([id1.revision, id1.localId]);
-		}
-	}
-	return composedNodeAliases;
+	const newToOldId = table.newToOldId.mapEntries(
+		(id) => replacer.getUpdatedAtomId(id),
+		(id) => replacer.getUpdatedAtomId(id),
+	);
+
+	const firstIntermediateRenames = table.firstIntermediateRenames.mapEntries(
+		(id) => replacer.getUpdatedAtomId(id),
+		(id) => replacer.getUpdatedAtomId(id),
+	);
+
+	const nodeChanges: ChangeAtomIdBTree<NodeId> = replaceIdMapRevisions(
+		table.nodeChanges,
+		replacer,
+		(nodeId) => replacer.getUpdatedAtomId(normalizeNodeId(nodeId, nodeAliases)),
+	);
+
+	const detachLocations = table.detachLocations.mapEntries(
+		(id) => replacer.getUpdatedAtomId(id),
+		(fieldId) => replaceFieldIdRevision(normalizeFieldId(fieldId, nodeAliases), replacer),
+	);
+
+	const outputDetachLocations = table.outputDetachLocations.mapEntries(
+		(id) => replacer.getUpdatedAtomId(id),
+		(fieldId) => replaceFieldIdRevision(normalizeFieldId(fieldId, nodeAliases), replacer),
+	);
+
+	return {
+		oldToNewId,
+		newToOldId,
+		firstIntermediateRenames,
+		nodeChanges,
+		detachLocations,
+		outputDetachLocations,
+	};
 }

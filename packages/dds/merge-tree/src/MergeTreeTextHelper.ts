@@ -31,7 +31,7 @@ export class MergeTreeTextHelper implements IMergeTreeTextHelper {
 		start?: number,
 		end?: number,
 	): string {
-		const range = this.getValidRange(start, end, perspective);
+		const range = this.#getValidRange(start, end, perspective);
 
 		const accum: ITextAccumulator = { textSegment: new TextSegment(""), placeholder };
 
@@ -45,7 +45,7 @@ export class MergeTreeTextHelper implements IMergeTreeTextHelper {
 		return accum.textSegment.text;
 	}
 
-	private getValidRange(
+	#getValidRange(
 		start: number | undefined,
 		end: number | undefined,
 		perspective: Perspective,

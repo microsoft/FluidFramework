@@ -77,11 +77,11 @@ export interface VersionMarkResolverRuntimeHooks {
  * @internal
  */
 export class VersionMarkResolver implements IVersionMarkResolver {
-	private readonly resolvedBatchById = new Map<
+	readonly #resolvedBatchById = new Map<
 		string,
 		{ readonly sequenceNumber: number; readonly timestamp: number }
 	>();
-	private readonly batchListeners = new Set<
+	readonly #batchListeners = new Set<
 		(batchId: string, sequenceNumber: number, timestamp: number) => void
 	>();
 	/**
@@ -89,32 +89,35 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 	 * While false the runtime skips all per-inbound-batch tracking, so a container that never uses version
 	 * marks pays nothing on the hot path (mirrors #22497 gating `DuplicateBatchDetector` on offline load).
 	 */
-	private tracking = false;
+	#tracking = false;
+	readonly #hooks: VersionMarkResolverRuntimeHooks;
 
-	public constructor(private readonly hooks: VersionMarkResolverRuntimeHooks) {}
+	public constructor(hooks: VersionMarkResolverRuntimeHooks) {
+		this.#hooks = hooks;
+	}
 
-	/** Whether inbound batches need tracking (see {@link tracking}). Read by the runtime to gate the hot path. */
+	/** Whether inbound batches need tracking. Read by the runtime to gate the hot path. */
 	public get isTracking(): boolean {
-		return this.tracking;
+		return this.#tracking;
 	}
 
 	public sealAndCaptureVersionMark(): VersionMarkCapture {
 		// Seal the current batch so a just-submitted local edit is flushed into the pending state with a
 		// stable batchId (which is only assigned at flush) before we read it.
-		this.hooks.flushPendingBatch();
-		const referenceSequenceNumber = this.hooks.getCurrentSequenceNumber();
-		const batchId = this.hooks.getCurrentPendingBatchId();
+		this.#hooks.flushPendingBatch();
+		const referenceSequenceNumber = this.#hooks.getCurrentSequenceNumber();
+		const batchId = this.#hooks.getCurrentPendingBatchId();
 		let result: VersionMarkCapture;
 		if (batchId === undefined) {
 			// No unacked local batch: the mark already points at a durable sequence number.
 			result = {
 				kind: "resolved",
 				sequenceNumber: referenceSequenceNumber,
-				timestamp: this.hooks.getCurrentTimestamp(),
+				timestamp: this.#hooks.getCurrentTimestamp(),
 			};
 		} else {
 			// A pending mark needs its batch tracked so resolve() can promote it from the live map.
-			this.tracking = true;
+			this.#tracking = true;
 			// The pending batch is sequenced after the reference point, so its first possible sequence
 			// number is `referenceSequenceNumber + 1`. Store that as an inclusive lower bound so resolve()
 			// scans directly from it.
@@ -124,7 +127,7 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 				sequenceNumberLowerBound: referenceSequenceNumber + 1,
 			};
 		}
-		this.hooks.logger.sendTelemetryEvent({
+		this.#hooks.logger.sendTelemetryEvent({
 			eventName: "Capture",
 			kind: result.kind,
 		});
@@ -138,7 +141,7 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 		const startTime = performanceNow();
 		// Track from here so inbound batches are recorded even without a prior capture/subscribe; otherwise
 		// a batch sequencing during the scan (or live, in the no-reader case) is skipped and unrecoverable.
-		this.tracking = true;
+		this.#tracking = true;
 		// Defaults cover the throw path (only the history scan can throw — e.g. an unpacker
 		// DataCorruptionError or the 0xd1c reader-contract assert), with outcome "error".
 		let path: "session" | "history" | "noReader" = "history";
@@ -162,9 +165,9 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 		let result: ResolveResult;
 		try {
 			// Fast path: batch sequenced live this session.
-			const resolvedBatch = this.sessionResolutionFor(batchId);
+			const resolvedBatch = this.#sessionResolutionFor(batchId);
 			if (resolvedBatch === undefined) {
-				const reader = this.hooks.getHistoricalOpReader?.();
+				const reader = this.#hooks.getHistoricalOpReader?.();
 				if (reader === undefined) {
 					// No reader: the batch may still sequence live, so report pending. The current loader
 					// does not provide the historical-op capability, so retrying with this pairing will not
@@ -177,11 +180,11 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 					// Otherwise scan history from the mark's reference point.
 					path = "history";
 					historyAttempted = true;
-					result = await this.resolveFromHistory(reader, batchId, sequenceNumberLowerBound);
+					result = await this.#resolveFromHistory(reader, batchId, sequenceNumberLowerBound);
 					if (result.kind !== "resolved") {
 						// The batch may have sequenced live while the history scan was in progress. Prefer that
 						// authoritative in-session result over a stale history miss.
-						const liveResult = this.sessionResolutionFor(batchId);
+						const liveResult = this.#sessionResolutionFor(batchId);
 						if (liveResult !== undefined) {
 							path = "session";
 							result = { kind: "resolved", ...liveResult };
@@ -201,10 +204,10 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 				result = { kind: "resolved", ...resolvedBatch };
 			}
 		} catch (error) {
-			this.hooks.logger.sendErrorEvent(createEvent(), error);
+			this.#hooks.logger.sendErrorEvent(createEvent(), error);
 			throw error;
 		}
-		this.hooks.logger.sendTelemetryEvent(createEvent());
+		this.#hooks.logger.sendTelemetryEvent(createEvent());
 		return result;
 	}
 
@@ -214,16 +217,16 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 	 * the same unpack pipeline the live inbound path uses (chunk reassembly, ungroup, decompress) and
 	 * {@link inboundVersionMarkUpdate} derives its batch identity, so virtualized batches resolve here too.
 	 * The injected historical unpacker owns virtualization details, including tolerating a requested range
-	 * that begins within an incomplete chunk stream. On a miss, {@link classifyMiss} distinguishes
+	 * that begins within an incomplete chunk stream. On a miss, `#classifyMiss` distinguishes
 	 * diagnostic reasons for keeping the mark pending.
 	 */
-	private async resolveFromHistory(
+	async #resolveFromHistory(
 		reader: IHistoricalOpReader,
 		batchId: string,
 		sequenceNumberLowerBound: number,
 	): Promise<ResolveResult> {
 		const from = sequenceNumberLowerBound;
-		const unpack = this.hooks.createHistoricalOpUnpacker?.();
+		const unpack = this.#hooks.createHistoricalOpUnpacker?.();
 		const abortController = new AbortController();
 		try {
 			const stream = await reader.fetchMessages(from, undefined, abortController.signal);
@@ -255,7 +258,7 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 				}
 			}
 			// Not found: keep the mark pending and report what the scan observed.
-			return this.classifyMiss(from, firstScannedSequenceNumber);
+			return this.#classifyMiss(from, firstScannedSequenceNumber);
 		} finally {
 			// Cancel any in-flight fetch once we stop reading (found or exhausted).
 			abortController.abort();
@@ -263,18 +266,15 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 	}
 
 	/**
-	 * Classifies the diagnostic reason for a pending history-scan miss. See {@link resolveFromHistory}.
+	 * Classifies the diagnostic reason for a pending history-scan miss in `#resolveFromHistory`.
 	 */
-	private classifyMiss(
-		from: number,
-		firstScannedSequenceNumber: number | undefined,
-	): ResolveResult {
+	#classifyMiss(from: number, firstScannedSequenceNumber: number | undefined): ResolveResult {
 		// Invariant: a reader must never return an op before the requested range start.
 		assert(
 			firstScannedSequenceNumber === undefined || firstScannedSequenceNumber >= from,
 			0xd1c /* historical op reader returned an op before the requested range start */,
 		);
-		const tip = this.hooks.getCurrentSequenceNumber();
+		const tip = this.#hooks.getCurrentSequenceNumber();
 		if (from > tip) {
 			// Nothing is sequenced at/after the mark's lower bound yet, so the batch cannot have landed.
 			return { kind: "pending", reason: "awaitingSequence" };
@@ -298,18 +298,18 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 		listener: (batchId: string, sequenceNumber: number, timestamp?: number) => void,
 	): () => void {
 		// A subscriber wants live promotions, so start tracking inbound batches from here on.
-		this.tracking = true;
-		this.batchListeners.add(listener);
+		this.#tracking = true;
+		this.#batchListeners.add(listener);
 		return () => {
-			this.batchListeners.delete(listener);
+			this.#batchListeners.delete(listener);
 		};
 	}
 
 	/** The resolved point for a batch seen live this session, or undefined. */
-	private sessionResolutionFor(
+	#sessionResolutionFor(
 		batchId: string,
 	): { readonly sequenceNumber: number; readonly timestamp: number } | undefined {
-		return this.resolvedBatchById.get(batchId);
+		return this.#resolvedBatchById.get(batchId);
 	}
 
 	/** Records an inbound batch and notifies listeners so any client can promote matching pending marks. */
@@ -318,7 +318,7 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 		sequenceNumber: number,
 		timestamp: number,
 	): void {
-		const existingResolution = this.resolvedBatchById.get(batchId);
+		const existingResolution = this.#resolvedBatchById.get(batchId);
 		if (existingResolution !== undefined) {
 			// NOTE: It's possible (but exceedingly rare) that this is a spurious duplicated batch,
 			// with a different sequence number/timestamp.
@@ -326,16 +326,16 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 			return;
 		}
 
-		this.resolvedBatchById.set(batchId, { sequenceNumber, timestamp });
-		this.evictBelowMinimumSequenceNumber();
-		for (const listener of this.batchListeners) {
+		this.#resolvedBatchById.set(batchId, { sequenceNumber, timestamp });
+		this.#evictBelowMinimumSequenceNumber();
+		for (const listener of this.#batchListeners) {
 			try {
 				listener(batchId, sequenceNumber, timestamp);
 			} catch (error) {
 				// Isolate each app listener (like the container's EventEmitterWithErrorHandling): one throw
 				// must not abort op processing or starve the rest. Log and continue rather than fault the
 				// container — a missed promotion is recoverable via resolve()'s history scan.
-				this.hooks.logger.sendErrorEvent(
+				this.#hooks.logger.sendErrorEvent(
 					{
 						eventName: "ListenerException",
 					},
@@ -351,13 +351,13 @@ export class VersionMarkResolver implements IVersionMarkResolver {
 	 * `onBatchSequenced` already fired; a dropped entry falls back to the history scan. Entries insert in
 	 * sequence order, so iteration stops at the first retained one.
 	 */
-	private evictBelowMinimumSequenceNumber(): void {
-		const minimumSequenceNumber = this.hooks.getCurrentMinimumSequenceNumber();
-		for (const [id, resolution] of this.resolvedBatchById) {
+	#evictBelowMinimumSequenceNumber(): void {
+		const minimumSequenceNumber = this.#hooks.getCurrentMinimumSequenceNumber();
+		for (const [id, resolution] of this.#resolvedBatchById) {
 			if (resolution.sequenceNumber >= minimumSequenceNumber) {
 				break;
 			}
-			this.resolvedBatchById.delete(id);
+			this.#resolvedBatchById.delete(id);
 		}
 	}
 }

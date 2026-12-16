@@ -75,10 +75,10 @@ export class ContainerRuntimeDevtools extends BaseDevtools<DecomposedContainer> 
 	 * The registered container runtime's decomposed container.
 	 */
 	protected override get container(): DecomposedContainer {
-		return this._container;
+		return this.#container;
 	}
 
-	private readonly _container: DecomposedContainer;
+	readonly #container: DecomposedContainer;
 
 	public constructor(props: ContainerRuntimeDevtoolsConstructorProps) {
 		// Container runtimes don't support connection operations, so pass empty handlers
@@ -86,7 +86,7 @@ export class ContainerRuntimeDevtools extends BaseDevtools<DecomposedContainer> 
 
 		super(props.containerKey, specificHandlers, props.containerData);
 
-		this._container = props.container;
+		this.#container = props.container;
 
 		// Bind container and audience events after container is set
 		this.bindContainerEvents();
@@ -119,59 +119,58 @@ export class DecomposedContainerForContainerRuntime
 	extends TypedEventEmitter<IContainerEvents>
 	implements DecomposedContainer
 {
-	private _disposed = false; // Track actual disposed state
+	#disposed = false; // Track actual disposed state
 
 	public constructor(runtime: IContainerRuntime) {
 		super();
-		this.runtime = runtime;
+		this.#runtime = runtime;
 		// Note: IContainerRuntime doesn't emit "closed" events like IContainer does
 		// Only bind to events that IContainerRuntime actually supports
-		runtime.on("attached", this.attachedHandler);
-		runtime.on("connected", this.connectedHandler);
-		runtime.on("disconnected", this.disconnectedHandler);
-		runtime.on("dispose", this.disposedHandler);
+		runtime.on("attached", this.#attachedHandler);
+		runtime.on("connected", this.#connectedHandler);
+		runtime.on("disconnected", this.#disconnectedHandler);
+		runtime.on("dispose", this.#disposedHandler);
 	}
 
-	private readonly attachedHandler = (): boolean => this.emit("attached");
-	private readonly connectedHandler = (clientId: string): boolean =>
-		this.emit("connected", clientId);
-	private readonly disconnectedHandler = (): boolean => this.emit("disconnected");
-	private readonly disposedHandler = (): boolean => {
+	readonly #attachedHandler = (): boolean => this.emit("attached");
+	readonly #connectedHandler = (clientId: string): boolean => this.emit("connected", clientId);
+	readonly #disconnectedHandler = (): boolean => this.emit("disconnected");
+	readonly #disposedHandler = (): boolean => {
 		// IContainerRuntime emits "dispose" (no error) but we emit "disposed" to match IContainerEvents
 		// Since IContainerRuntime doesn't provide error info, we emit without error parameter
-		this._disposed = true; // Mark as disposed when dispose event occurs
+		this.#disposed = true; // Mark as disposed when dispose event occurs
 		return this.emit("disposed");
 	};
 
-	private readonly runtime: IContainerRuntime;
+	readonly #runtime: IContainerRuntime;
 
 	public get audience(): IAudience {
-		return this.runtime.getAudience();
+		return this.#runtime.getAudience();
 	}
 
 	public get clientId(): string | undefined {
-		return this.runtime.clientId;
+		return this.#runtime.clientId;
 	}
 
 	public get attachState(): AttachState {
-		return this.runtime.attachState;
+		return this.#runtime.attachState;
 	}
 
 	public get connectionState(): ConnectionState {
 		// Normal connection state logic - readonly state is handled separately via readOnlyInfo
-		return this.runtime.connected ? ConnectionState.Connected : ConnectionState.Disconnected;
+		return this.#runtime.connected ? ConnectionState.Connected : ConnectionState.Disconnected;
 	}
 
 	public get closed(): boolean {
-		return this._disposed; // IContainerRuntime doesn't have a "closed" state - only "disconnected" (reconnectable) and "disposed" (permanent)
+		return this.#disposed; // IContainerRuntime doesn't have a "closed" state - only "disconnected" (reconnectable) and "disposed" (permanent)
 	}
 
 	public get readOnlyInfo(): { readonly readonly?: boolean } {
 		// IContainerRuntime doesn't expose readonly in its interface, but the implementation has isReadOnly()
 		assert(
-			this.runtime instanceof ContainerRuntime,
+			this.#runtime instanceof ContainerRuntime,
 			0xc2e /* DecomposedContainerForContainerRuntime is not a ContainerRuntime */,
 		);
-		return { readonly: this.runtime.isReadOnly() };
+		return { readonly: this.#runtime.isReadOnly() };
 	}
 }
