@@ -4,8 +4,18 @@
  */
 
 import { strict as assert } from "node:assert";
+import { mock } from "node:test";
 
-import { makeStubDataStoreKind } from "@fluidframework/shared-object-base/internal";
+import { ContainerRuntime } from "@fluidframework/container-runtime/internal";
+import type { IFluidLoadable } from "@fluidframework/core-interfaces";
+import {
+	createSingleBlobSummary,
+	defineDataStore,
+	makeSharedObjectKind,
+	makeStubDataStoreKind,
+	sharedObjectRegistryFromIterable,
+	type SharedKernel,
+} from "@fluidframework/shared-object-base/internal";
 
 import {
 	cleanupEphemeralService,
@@ -30,6 +40,7 @@ describe("EphemeralService", () => {
 		return service;
 	}
 	afterEach(async () => {
+		mock.restoreAll();
 		for (const service of services.splice(0)) {
 			await service.close();
 		}
@@ -51,6 +62,91 @@ describe("EphemeralService", () => {
 	});
 
 	describe("LocalServiceClient", () => {
+		for (const phase of ["create", "load"] as const) {
+			it(`releases resources when its entry point fails during ${phase}`, async () => {
+				const events: string[] = [];
+				const service = newService();
+				const client = service.newClient({
+					...options,
+					logger: { send: (event) => events.push(event.eventName) },
+				});
+				// The root must support both creation and loading; only its application view should fail.
+				const createKernel = (): { kernel: SharedKernel; view: object } => ({
+					kernel: {
+						summarizeCore: () => createSingleBlobSummary("header", "{}"),
+						onDisconnect: () => {},
+						reSubmitCore: () => {},
+						applyStashedOp: () => {},
+						processMessagesCore: () => {},
+					},
+					view: {},
+				});
+				const sharedObject = makeSharedObjectKind<IFluidLoadable>({
+					type: "failing-entry-point-root",
+					attributes: { type: "failing-entry-point-root", snapshotFormatVersion: "1" },
+					telemetryContextPrefix: "test_entry_point_",
+					factory: {
+						create: createKernel,
+						loadCore: async () => createKernel(),
+					},
+				});
+				const error = new Error("Application view failed");
+				let fail = phase === "create";
+				const kind = defineDataStore({
+					type: "failing-entry-point",
+					registry: sharedObjectRegistryFromIterable([sharedObject]),
+					instantiateFirstTime: async (creator) => creator.createSharedObject(sharedObject),
+					async view(root) {
+						if (fail) {
+							throw error;
+						}
+						return root;
+					},
+				});
+				let id: string | undefined;
+				if (phase === "load") {
+					// Publish a healthy container before enabling the failure for the loading client.
+					const container = await client.createAttachedContainer(kind);
+					id = container.id;
+					await service.synchronize();
+					fail = true;
+				}
+				events.length = 0;
+				const dispose = mock.method(ContainerRuntime.prototype, "dispose");
+				await assert.rejects(
+					id === undefined ? client.createContainer(kind) : client.loadContainer(id, kind),
+					/Application view failed/,
+				);
+				assert.equal(dispose.mock.callCount(), 1, "The failed runtime must be disposed");
+				// Create fails during root initialization; load closes an already constructed container.
+				assert.equal(
+					events.filter(
+						(event) =>
+							event ===
+							`fluid:telemetry:Container:Container${phase === "load" ? "Close" : "Dispose"}`,
+					).length,
+					1,
+				);
+			});
+		}
+
+		it("closes and disposes a detached container when entry-point retrieval fails", async () => {
+			const events: string[] = [];
+			const client = newService().newClient({
+				...options,
+				logger: { send: (event) => events.push(event.eventName) },
+			});
+			const error = new Error("Detached entry point failed");
+			mock.method(ContainerRuntime.prototype, "getEntryPoint", async () => {
+				throw error;
+			});
+			const dispose = mock.method(ContainerRuntime.prototype, "dispose");
+
+			await assert.rejects(client.createContainer(stubFactory), (cause) => cause === error);
+			assert(events.includes("fluid:telemetry:Container:ContainerClose"));
+			assert.equal(dispose.mock.callCount(), 1, "The detached runtime must be disposed");
+		});
+
 		it("forwards telemetry from created and loaded containers to the configured logger", async () => {
 			const events: string[] = [];
 			const client = newService().newClient({
@@ -91,6 +187,16 @@ describe("EphemeralService", () => {
 			const container1 = await detached.attach();
 			const container2 = await client.loadContainer(container1.id, stubFactory);
 			assert.strictEqual(container2.id, container1.id);
+		});
+
+		it("loadContainer rejects a different root kind even when its layout matches", async () => {
+			const client = newService().newClient(options);
+			const container = await client.createAttachedContainer(stubFactory);
+			const otherKind = makeStubDataStoreKind("other-stub");
+			await assert.rejects(client.loadContainer(container.id, otherKind), {
+				errorType: "usageError",
+				message: `Mismatched data store type. Expected: ${otherKind.type}, got: ${stubFactory.type}`,
+			});
 		});
 
 		it("attach throws UsageError when container is already attached", async () => {

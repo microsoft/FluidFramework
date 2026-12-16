@@ -62,7 +62,7 @@ interface ISignalTelemetryTracking {
 }
 
 export class SignalTelemetryManager {
-	private readonly signalTracking: ISignalTelemetryTracking = {
+	readonly #signalTracking: ISignalTelemetryTracking = {
 		totalSignalsSentInLatencyWindow: 0,
 		signalsLost: 0,
 		signalsOutOfOrder: 0,
@@ -77,20 +77,20 @@ export class SignalTelemetryManager {
 	 * Identifier to track broadcast signals being submitted in order to
 	 * allow collection of data around the roundtrip of signal messages.
 	 */
-	private broadcastSignalSequenceNumber: number = 0;
+	#broadcastSignalSequenceNumber: number = 0;
 
 	/**
 	 * Resets the signal tracking state in the {@link SignalTelemetryManager}.
 	 */
 	public resetTracking(): void {
-		this.signalTracking.signalsLost = 0;
-		this.signalTracking.signalsOutOfOrder = 0;
-		this.signalTracking.signalTimestamp = 0;
-		this.signalTracking.signalsSentSinceLastLatencyMeasurement = 0;
-		this.signalTracking.totalSignalsSentInLatencyWindow = 0;
-		this.signalTracking.roundTripSignalSequenceNumber = undefined;
-		this.signalTracking.trackingSignalSequenceNumber = undefined;
-		this.signalTracking.minimumTrackingSignalSequenceNumber = undefined;
+		this.#signalTracking.signalsLost = 0;
+		this.#signalTracking.signalsOutOfOrder = 0;
+		this.#signalTracking.signalTimestamp = 0;
+		this.#signalTracking.signalsSentSinceLastLatencyMeasurement = 0;
+		this.#signalTracking.totalSignalsSentInLatencyWindow = 0;
+		this.#signalTracking.roundTripSignalSequenceNumber = undefined;
+		this.#signalTracking.trackingSignalSequenceNumber = undefined;
+		this.#signalTracking.minimumTrackingSignalSequenceNumber = undefined;
 	}
 
 	/**
@@ -116,40 +116,41 @@ export class SignalTelemetryManager {
 
 		// If no tracking window has been set, nothing to do
 		if (
-			this.signalTracking.trackingSignalSequenceNumber === undefined ||
-			this.signalTracking.minimumTrackingSignalSequenceNumber === undefined
+			this.#signalTracking.trackingSignalSequenceNumber === undefined ||
+			this.#signalTracking.minimumTrackingSignalSequenceNumber === undefined
 		) {
 			return undefined;
 		}
 
 		if (
-			clientBroadcastSignalSequenceNumber >= this.signalTracking.trackingSignalSequenceNumber
+			clientBroadcastSignalSequenceNumber >= this.#signalTracking.trackingSignalSequenceNumber
 		) {
 			// Calculate the number of signals lost and log the event.
 			const signalsLost =
-				clientBroadcastSignalSequenceNumber - this.signalTracking.trackingSignalSequenceNumber;
+				clientBroadcastSignalSequenceNumber -
+				this.#signalTracking.trackingSignalSequenceNumber;
 			if (signalsLost > 0) {
-				this.signalTracking.signalsLost += signalsLost;
+				this.#signalTracking.signalsLost += signalsLost;
 				logger.sendErrorEvent({
 					eventName: "SignalLost",
 					details: {
 						signalsLost, // Number of lost signals detected.
-						expectedSequenceNumber: this.signalTracking.trackingSignalSequenceNumber, // The next expected signal sequence number.
+						expectedSequenceNumber: this.#signalTracking.trackingSignalSequenceNumber, // The next expected signal sequence number.
 						clientBroadcastSignalSequenceNumber, // Actual signal sequence number received.
 					},
 				});
 			}
 			// Update the tracking signal sequence number to the next expected signal in the sequence.
-			this.signalTracking.trackingSignalSequenceNumber =
+			this.#signalTracking.trackingSignalSequenceNumber =
 				clientBroadcastSignalSequenceNumber + 1;
 		} else if (
 			// Check if this is a signal in range of interest.
 			clientBroadcastSignalSequenceNumber >=
-			this.signalTracking.minimumTrackingSignalSequenceNumber
+			this.#signalTracking.minimumTrackingSignalSequenceNumber
 		) {
-			this.signalTracking.signalsOutOfOrder++;
+			this.#signalTracking.signalsOutOfOrder++;
 			const details: TelemetryEventPropertyTypeExt = {
-				expectedSequenceNumber: this.signalTracking.trackingSignalSequenceNumber, // The next expected signal sequence number.
+				expectedSequenceNumber: this.#signalTracking.trackingSignalSequenceNumber, // The next expected signal sequence number.
 				clientBroadcastSignalSequenceNumber, // Sequence number of the out of order signal.
 			};
 			// Only log `contents.type` when address is for container to avoid chance that contents type is customer data.
@@ -163,34 +164,34 @@ export class SignalTelemetryManager {
 		}
 
 		if (
-			this.signalTracking.roundTripSignalSequenceNumber !== undefined &&
-			clientBroadcastSignalSequenceNumber >= this.signalTracking.roundTripSignalSequenceNumber
+			this.#signalTracking.roundTripSignalSequenceNumber !== undefined &&
+			clientBroadcastSignalSequenceNumber >= this.#signalTracking.roundTripSignalSequenceNumber
 		) {
 			if (
 				clientBroadcastSignalSequenceNumber ===
-				this.signalTracking.roundTripSignalSequenceNumber
+				this.#signalTracking.roundTripSignalSequenceNumber
 			) {
 				// Latency tracked signal has been received.
 				// We now emit telemetry with the roundtrip duration of the tracked signal.
 				// The telemetry event also includes metrics for broadcast signals (sent, lost, and out of order),
 				// and these metrics are reset after emitting the event.
-				const duration = Date.now() - this.signalTracking.signalTimestamp;
+				const duration = Date.now() - this.#signalTracking.signalTimestamp;
 				logger.sendPerformanceEvent({
 					eventName: "SignalLatency",
 					details: {
 						duration, // Roundtrip duration of the tracked signal in milliseconds.
-						sent: this.signalTracking.totalSignalsSentInLatencyWindow, // Signals sent since the last logged SignalLatency event.
-						lost: this.signalTracking.signalsLost, // Signals lost since the last logged SignalLatency event.
-						outOfOrder: this.signalTracking.signalsOutOfOrder, // Out of order signals since the last logged SignalLatency event.
+						sent: this.#signalTracking.totalSignalsSentInLatencyWindow, // Signals sent since the last logged SignalLatency event.
+						lost: this.#signalTracking.signalsLost, // Signals lost since the last logged SignalLatency event.
+						outOfOrder: this.#signalTracking.signalsOutOfOrder, // Out of order signals since the last logged SignalLatency event.
 						reconnectCount: consecutiveReconnects, // Container reconnect count.
 					},
 				});
-				this.signalTracking.signalsLost = 0;
-				this.signalTracking.signalsOutOfOrder = 0;
-				this.signalTracking.signalTimestamp = 0;
-				this.signalTracking.totalSignalsSentInLatencyWindow = 0;
+				this.#signalTracking.signalsLost = 0;
+				this.#signalTracking.signalsOutOfOrder = 0;
+				this.#signalTracking.signalTimestamp = 0;
+				this.#signalTracking.totalSignalsSentInLatencyWindow = 0;
 			}
-			this.signalTracking.roundTripSignalSequenceNumber = undefined;
+			this.#signalTracking.roundTripSignalSequenceNumber = undefined;
 		}
 	}
 
@@ -201,33 +202,33 @@ export class SignalTelemetryManager {
 	 * @param envelope - The signal envelope to process.
 	 */
 	public applyTrackingToBroadcastSignalEnvelope(envelope: ISignalEnvelope): void {
-		const broadcastSignalSequenceNumber = ++this.broadcastSignalSequenceNumber;
+		const broadcastSignalSequenceNumber = ++this.#broadcastSignalSequenceNumber;
 
 		// Stamp with the broadcast signal sequence number.
 		envelope.clientBroadcastSignalSequenceNumber = broadcastSignalSequenceNumber;
 
-		this.signalTracking.signalsSentSinceLastLatencyMeasurement++;
+		this.#signalTracking.signalsSentSinceLastLatencyMeasurement++;
 
 		// If we don't have a signal monitoring window yet,
 		// initialize tracking to expect the next signal sent by the connected client.
 		if (
-			this.signalTracking.minimumTrackingSignalSequenceNumber === undefined ||
-			this.signalTracking.trackingSignalSequenceNumber === undefined
+			this.#signalTracking.minimumTrackingSignalSequenceNumber === undefined ||
+			this.#signalTracking.trackingSignalSequenceNumber === undefined
 		) {
-			this.signalTracking.minimumTrackingSignalSequenceNumber = broadcastSignalSequenceNumber;
-			this.signalTracking.trackingSignalSequenceNumber = broadcastSignalSequenceNumber;
+			this.#signalTracking.minimumTrackingSignalSequenceNumber = broadcastSignalSequenceNumber;
+			this.#signalTracking.trackingSignalSequenceNumber = broadcastSignalSequenceNumber;
 		}
 
 		// Start tracking roundtrip for a new signal only if we are not tracking one already (and sampling logic is met)
 		if (
-			this.signalTracking.roundTripSignalSequenceNumber === undefined &&
+			this.#signalTracking.roundTripSignalSequenceNumber === undefined &&
 			broadcastSignalSequenceNumber % defaultTelemetrySignalSampleCount === 1
 		) {
-			this.signalTracking.signalTimestamp = Date.now();
-			this.signalTracking.roundTripSignalSequenceNumber = broadcastSignalSequenceNumber;
-			this.signalTracking.totalSignalsSentInLatencyWindow +=
-				this.signalTracking.signalsSentSinceLastLatencyMeasurement;
-			this.signalTracking.signalsSentSinceLastLatencyMeasurement = 0;
+			this.#signalTracking.signalTimestamp = Date.now();
+			this.#signalTracking.roundTripSignalSequenceNumber = broadcastSignalSequenceNumber;
+			this.#signalTracking.totalSignalsSentInLatencyWindow +=
+				this.#signalTracking.signalsSentSinceLastLatencyMeasurement;
+			this.#signalTracking.signalsSentSinceLastLatencyMeasurement = 0;
 		}
 	}
 }

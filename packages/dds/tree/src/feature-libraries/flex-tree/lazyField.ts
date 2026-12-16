@@ -150,14 +150,14 @@ export abstract class LazyField extends LazyEntity<FieldAnchor> implements FlexT
 	 * If this field ends its lifetime before the Anchor does, this needs to be invoked to avoid a double free
 	 * if/when the Anchor is destroyed.
 	 */
-	private readonly offAfterDestroy?: () => void;
+	readonly #offAfterDestroy?: () => void;
 
 	/**
 	 * The anchor node of the node which contains this field, or undefined for a root field.
 	 * @remarks
 	 * The field holds an anchor to it, so it stays the same object, following the node through edits, for the field's lifetime.
 	 */
-	private readonly parentAnchorNode: AnchorNode | undefined;
+	readonly #parentAnchorNode: AnchorNode | undefined;
 
 	public constructor(
 		context: Context,
@@ -174,8 +174,8 @@ export abstract class LazyField extends LazyEntity<FieldAnchor> implements FlexT
 			const anchorNode =
 				context.checkout.forest.anchors.locate(fieldAnchor.parent) ??
 				fail(0xb11 /* parent anchor node should always exist since field is under a node */);
-			this.parentAnchorNode = anchorNode;
-			this.offAfterDestroy = anchorNode.events.on("afterDestroy", () => {
+			this.#parentAnchorNode = anchorNode;
+			this.#offAfterDestroy = anchorNode.events.on("afterDestroy", () => {
 				this[disposeSymbol]();
 			});
 		}
@@ -248,7 +248,7 @@ export abstract class LazyField extends LazyEntity<FieldAnchor> implements FlexT
 	}
 
 	protected override forgetAnchor(): void {
-		this.offAfterDestroy?.();
+		this.#offAfterDestroy?.();
 		if (this.anchor.parent === undefined) return;
 		this.context.checkout.forest.anchors.forget(this.anchor.parent);
 	}
@@ -274,7 +274,7 @@ export abstract class LazyField extends LazyEntity<FieldAnchor> implements FlexT
 	 * A node anchored at `index` is in the field, so this does not need the field's length.
 	 */
 	public knownNodeAt(index: number): LazyTreeNode | undefined {
-		const parent = this.parentAnchorNode;
+		const parent = this.#parentAnchorNode;
 		if (parent === undefined) {
 			return undefined;
 		}
@@ -384,10 +384,10 @@ export class LazySequence extends LazyField implements FlexTreeSequenceField {
 	 * An own property avoids a WeakMap lookup on every length read without adding storage to chunks.
 	 * Activated entries and their subscriptions are retained until field disposal, even if the field shrinks.
 	 */
-	private lengthCache: SequenceLengthCache | undefined;
+	#lengthCache: SequenceLengthCache | undefined;
 
 	public override get length(): number {
-		const cached = this.lengthCache;
+		const cached = this.#lengthCache;
 		if (cached?.length !== undefined) {
 			return cached.length;
 		}
@@ -412,7 +412,7 @@ export class LazySequence extends LazyField implements FlexTreeSequenceField {
 					entry.length = undefined;
 				}),
 			};
-			this.lengthCache = entry;
+			this.#lengthCache = entry;
 		} else if (cached !== undefined) {
 			cached.length = length;
 		}
@@ -420,8 +420,8 @@ export class LazySequence extends LazyField implements FlexTreeSequenceField {
 	}
 
 	protected override forgetAnchor(): void {
-		this.lengthCache?.unsubscribe();
-		this.lengthCache = undefined;
+		this.#lengthCache?.unsubscribe();
+		this.#lengthCache = undefined;
 		super.forgetAnchor();
 	}
 
@@ -440,14 +440,14 @@ export class LazySequence extends LazyField implements FlexTreeSequenceField {
 
 	public editor: SequenceFieldEditBuilder<FlexibleFieldContent> = {
 		insert: (index, newContent) => {
-			this.sequenceEditor().insert(index, cursorForMapTreeField(newContent));
+			this.#sequenceEditor().insert(index, cursorForMapTreeField(newContent));
 		},
 		remove: (index, count) => {
-			this.sequenceEditor().remove(index, count);
+			this.#sequenceEditor().remove(index, count);
 		},
 	};
 
-	private sequenceEditor(): SequenceFieldEditBuilder<ITreeCursorSynchronous> {
+	#sequenceEditor(): SequenceFieldEditBuilder<ITreeCursorSynchronous> {
 		const fieldPath = this.getFieldPathForEditing();
 		return this.getEditor().sequenceField(fieldPath);
 	}
@@ -456,11 +456,11 @@ export class LazySequence extends LazyField implements FlexTreeSequenceField {
 export class LazyValueField extends LazyField implements FlexTreeRequiredField {
 	public editor: ValueFieldEditBuilder<FlexibleNodeContent> = {
 		set: (newContent) => {
-			this.valueFieldEditor().set(cursorForMapTreeField([newContent]));
+			this.#valueFieldEditor().set(cursorForMapTreeField([newContent]));
 		},
 	};
 
-	private valueFieldEditor(): ValueFieldEditBuilder<ITreeCursorSynchronous> {
+	#valueFieldEditor(): ValueFieldEditBuilder<ITreeCursorSynchronous> {
 		const fieldPath = this.getFieldPathForEditing();
 		const fieldEditor = this.getEditor().valueField(fieldPath);
 		return fieldEditor;
@@ -474,14 +474,14 @@ export class LazyValueField extends LazyField implements FlexTreeRequiredField {
 export class LazyOptionalField extends LazyField implements FlexTreeOptionalField {
 	public editor: OptionalFieldEditBuilder<ExclusiveMapTree> = {
 		set: (newContent, wasEmpty) => {
-			this.optionalEditor().set(
+			this.#optionalEditor().set(
 				newContent === undefined ? newContent : cursorForMapTreeField([newContent]),
 				wasEmpty,
 			);
 		},
 	};
 
-	private optionalEditor(): OptionalFieldEditBuilder<ITreeCursorSynchronous> {
+	#optionalEditor(): OptionalFieldEditBuilder<ITreeCursorSynchronous> {
 		const fieldPath = this.getFieldPathForEditing();
 		const fieldEditor = this.getEditor().optionalField(fieldPath);
 		return fieldEditor;

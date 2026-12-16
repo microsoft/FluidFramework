@@ -31,11 +31,14 @@ export function createLangchainChatModel(langchainModel: BaseChatModel): SharedT
  */
 class LangchainChatModel implements SharedTreeChatModel {
 	public readonly editToolName = "GenerateTreeEditingCode";
+	readonly #model: BaseChatModel;
 
-	public constructor(private readonly model: BaseChatModel) {}
+	public constructor(model: BaseChatModel) {
+		this.#model = model;
+	}
 
 	public get name(): string | undefined {
-		const name = this.model.metadata?.modelName;
+		const name = this.#model.metadata?.modelName;
 		return typeof name === "string" ? name : undefined;
 	}
 
@@ -53,7 +56,7 @@ class LangchainChatModel implements SharedTreeChatModel {
 			description: "Invokes a JavaScript code snippet to edit a tree of application data.",
 		});
 
-		const runnable = this.model.bindTools?.([editingTool], {
+		const runnable = this.#model.bindTools?.([editingTool], {
 			tool_choice: "auto",
 		});
 		if (runnable === undefined) {

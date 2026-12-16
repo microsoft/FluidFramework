@@ -17,7 +17,7 @@ import type { SchematizingSimpleTreeView } from "../../shared-tree/index.js";
 import { TreeNode, treeNodeFromAnchor } from "../core/index.js";
 import type { ImplicitFieldSchema } from "../fieldSchema.js";
 
-import type { TreeViewAlpha } from "./tree.js";
+import type { TreeViewAlpha } from "./treeViewAlpha.js";
 
 /**
  * The status of a node in a that has been {@link trackDirtyNodes | tracked for changes}.
@@ -107,7 +107,7 @@ function createDirtyVisitor(forest: IEditableForest, dirty: DirtyTreeMap): Annou
 				}
 			}
 		},
-		afterAttach: (_, dst) => {
+		afterAttach: (_, _sourceRange, dst) => {
 			assert(parent !== undefined, 0xc4a /* Expected node */);
 			assert(parentField !== undefined, 0xc4b /* Expected field */);
 			for (let parentIndex = dst.start; parentIndex < dst.end; parentIndex++) {

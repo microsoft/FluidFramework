@@ -74,15 +74,15 @@ interface IOpPerfTimings {
 }
 
 class OpPerfTelemetry {
-	private pingLatency: number | undefined;
+	#pingLatency: number | undefined;
 
 	// Collab window tracking. This is timestamp of %1000 message.
-	private sequenceNumberForMsnTracking: number | undefined;
-	private msnTrackingTimestamp: number = 0;
+	#sequenceNumberForMsnTracking: number | undefined;
+	#msnTrackingTimestamp: number = 0;
 	// To track round trip time for every %500 client message.
-	private clientSequenceNumberForLatencyStatistics: number | undefined;
+	#clientSequenceNumberForLatencyStatistics: number | undefined;
 	// Performance Data to be reported for ops round trips and processing.
-	private readonly latencyStatistics = new Map<
+	readonly #latencyStatistics = new Map<
 		number,
 		{
 			opProcessingTimes: Partial<IOpPerfTimings>;
@@ -90,30 +90,30 @@ class OpPerfTelemetry {
 		}
 	>();
 
-	private firstConnection = true;
-	private connectionOpSeqNumber: number | undefined;
-	private readonly bootTime = performanceNow();
-	private connectionStartTime = 0;
-	private gap = 0;
+	#firstConnection = true;
+	#connectionOpSeqNumber: number | undefined;
+	readonly #bootTime = performanceNow();
+	#connectionStartTime = 0;
+	#gap = 0;
 
 	/**
 	 * Count of no-ops sent by this client. This variable is reset everytime the OpStats sampled event is logged
 	 */
-	private noOpCountForTelemetry = 0;
+	#noOpCountForTelemetry = 0;
 	/**
 	 * Cumulative size of the ops processed by this client. This variable is reset everytime the OpStats sampled event is logged
 	 */
-	private processedOpSizeForTelemetry = 0;
+	#processedOpSizeForTelemetry = 0;
 
-	private readonly logger: TelemetryLoggerExt;
+	readonly #logger: TelemetryLoggerExt;
 
-	private static readonly OP_LATENCY_SAMPLE_RATE = 500;
-	private readonly opLatencyLogger: ISampledTelemetryLogger;
+	static readonly #OP_LATENCY_SAMPLE_RATE = 500;
+	readonly #opLatencyLogger: ISampledTelemetryLogger;
 
-	private static readonly DELTA_LATENCY_SAMPLE_RATE = 100;
-	private readonly deltaLatencyLogger: ISampledTelemetryLogger;
+	static readonly #DELTA_LATENCY_SAMPLE_RATE = 100;
+	readonly #deltaLatencyLogger: ISampledTelemetryLogger;
 
-	private static readonly PROCESSED_OPS_SAMPLE_RATE = 500;
+	static readonly #PROCESSED_OPS_SAMPLE_RATE = 500;
 
 	/**
 	 * A sampled logger to log Ops that have been processed by the current client, the NoOp sent and the
@@ -121,7 +121,13 @@ class OpPerfTelemetry {
 	 * The data from this logger will be used to monitor the efficiency of NoOp-heuristics or to get approximate collab window size.
 	 * Note: no log events are sent when sampling is disabled, because logging at every op will be too noisy.
 	 */
-	private readonly opsLogger: ISampledTelemetryLogger;
+	readonly #opsLogger: ISampledTelemetryLogger;
+
+	/**
+	 * The client ID is undefined until the first connection and may be the last known ID while disconnected.
+	 */
+	#clientId: string | undefined;
+	readonly #deltaManager: IDeltaManagerFull;
 
 	/**
 	 * Create an instance of OpPerfTelemetry which starts monitoring and generating telemetry related to op performance.
@@ -132,18 +138,8 @@ class OpPerfTelemetry {
 	 * @param logger - Telemetry logger to write events to.
 	 */
 	public constructor(
-		/**
-		 * The clientId of the current container.
-		 *
-		 * @remarks Until the container connects to the server and receives an ack for its own join op, this can be undefined.
-		 * It gets updated in response to event changes once the value provided by the server is available.
-		 * If the container loses its connection, this could be the last known clientId.
-		 */
-		private clientId: string | undefined,
-		/**
-		 * DeltaManager instance to monitor.
-		 */
-		private readonly deltaManager: IDeltaManagerFull,
+		clientId: string | undefined,
+		deltaManager: IDeltaManagerFull,
 		/**
 		 * Emitter of events for the container runtime.
 		 */
@@ -153,14 +149,16 @@ class OpPerfTelemetry {
 		 */
 		logger: TelemetryLoggerExt,
 	) {
-		this.logger = createChildLogger({ logger, namespace: "OpPerf" });
+		this.#clientId = clientId;
+		this.#deltaManager = deltaManager;
+		this.#logger = createChildLogger({ logger, namespace: "OpPerf" });
 
 		const deltaLatencyEventSampler: IEventSampler = (() => {
 			let eventCount = -1;
 			return {
 				sample: () => {
 					eventCount++;
-					const shouldSample = eventCount % OpPerfTelemetry.DELTA_LATENCY_SAMPLE_RATE === 0;
+					const shouldSample = eventCount % OpPerfTelemetry.#DELTA_LATENCY_SAMPLE_RATE === 0;
 					if (shouldSample) {
 						eventCount = 0;
 					}
@@ -169,66 +167,66 @@ class OpPerfTelemetry {
 			};
 		})();
 
-		this.deltaLatencyLogger = createSampledLogger(logger, deltaLatencyEventSampler);
+		this.#deltaLatencyLogger = createSampledLogger(logger, deltaLatencyEventSampler);
 
 		// The SampledLogger here is used get access to the isSamplingDisabled property derived from
 		// telemetry config properties. The actual sampling logic for op messages happens outside this SampledLogger
 		// due to complexity of the different asynchronus scenarios of the op message lifecycle.
-		this.opLatencyLogger = createSampledLogger(logger);
+		this.#opLatencyLogger = createSampledLogger(logger);
 
 		const opsEventSampler: IEventSampler = (() => {
 			let eventCount = 0;
 			return {
 				sample: () => {
 					eventCount++;
-					const shouldSample = eventCount % OpPerfTelemetry.PROCESSED_OPS_SAMPLE_RATE === 0;
+					const shouldSample = eventCount % OpPerfTelemetry.#PROCESSED_OPS_SAMPLE_RATE === 0;
 					if (shouldSample) {
 						eventCount = 0;
-						this.noOpCountForTelemetry = 0;
-						this.processedOpSizeForTelemetry = 0;
+						this.#noOpCountForTelemetry = 0;
+						this.#processedOpSizeForTelemetry = 0;
 					}
 					return shouldSample;
 				},
 			};
 		})();
-		this.opsLogger = createSampledLogger(
+		this.#opsLogger = createSampledLogger(
 			logger,
 			opsEventSampler,
 			true /* skipLoggingWhenSamplingIsDisabled */,
 		);
 
-		this.deltaManager.on("pong", (latency) => this.recordPingTime(latency));
-		this.deltaManager.on("submitOp", (message) => this.beforeOpSubmit(message));
-		this.deltaManager.on("op", (message) => this.afterProcessingOp(message));
-		this.deltaManager.on("connect", (details, opsBehind) => {
+		this.#deltaManager.on("pong", (latency) => this.#recordPingTime(latency));
+		this.#deltaManager.on("submitOp", (message) => this.#beforeOpSubmit(message));
+		this.#deltaManager.on("op", (message) => this.#afterProcessingOp(message));
+		this.#deltaManager.on("connect", (details, opsBehind) => {
 			if (opsBehind !== undefined) {
-				this.connectionOpSeqNumber = this.deltaManager.lastKnownSeqNumber;
-				this.gap = opsBehind;
-				this.connectionStartTime = performanceNow();
+				this.#connectionOpSeqNumber = this.#deltaManager.lastKnownSeqNumber;
+				this.#gap = opsBehind;
+				this.#connectionStartTime = performanceNow();
 
 				// We might be already up-today. If so, report it right away.
-				if (this.gap <= 0) {
-					this.reportGettingUpToDate();
+				if (this.#gap <= 0) {
+					this.#reportGettingUpToDate();
 				}
 			}
 		});
-		this.deltaManager.on("disconnect", () => {
-			this.sequenceNumberForMsnTracking = undefined;
-			this.clientSequenceNumberForLatencyStatistics = undefined;
-			this.connectionOpSeqNumber = undefined;
-			this.firstConnection = false;
-			this.latencyStatistics.clear();
+		this.#deltaManager.on("disconnect", () => {
+			this.#sequenceNumberForMsnTracking = undefined;
+			this.#clientSequenceNumberForLatencyStatistics = undefined;
+			this.#connectionOpSeqNumber = undefined;
+			this.#firstConnection = false;
+			this.#latencyStatistics.clear();
 		});
 
-		this.deltaManager.outbound.on("push", (messages) => {
+		this.#deltaManager.outbound.on("push", (messages) => {
 			for (const msg of messages) {
 				if (
 					msg.type === MessageType.Operation &&
-					(this.opLatencyLogger.isSamplingDisabled ||
-						this.clientSequenceNumberForLatencyStatistics === msg.clientSequenceNumber)
+					(this.#opLatencyLogger.isSamplingDisabled ||
+						this.#clientSequenceNumberForLatencyStatistics === msg.clientSequenceNumber)
 				) {
 					// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-					const latencyStats = this.latencyStatistics.get(msg.clientSequenceNumber)!;
+					const latencyStats = this.#latencyStatistics.get(msg.clientSequenceNumber)!;
 					assert(latencyStats !== undefined, 0x7c2 /* Latency stats for op should exist */);
 					assert(
 						latencyStats.opProcessingTimes.outboundPushEventTime === undefined,
@@ -257,39 +255,37 @@ class OpPerfTelemetry {
 			}
 		});
 
-		this.deltaManager.inbound.on("push", (message: ISequencedDocumentMessage) => {
+		this.#deltaManager.inbound.on("push", (message: ISequencedDocumentMessage) => {
 			if (
-				this.clientId === message.clientId &&
+				this.#clientId === message.clientId &&
 				message.type === MessageType.Operation &&
-				(this.opLatencyLogger.isSamplingDisabled ||
-					this.clientSequenceNumberForLatencyStatistics === message.clientSequenceNumber)
+				(this.#opLatencyLogger.isSamplingDisabled ||
+					this.#clientSequenceNumberForLatencyStatistics === message.clientSequenceNumber)
 			) {
 				// We do an explicit check for undefined right after this
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-				const latencyStats = this.latencyStatistics.get(message.clientSequenceNumber)!;
+				const latencyStats = this.#latencyStatistics.get(message.clientSequenceNumber)!;
 				assert(latencyStats !== undefined, 0x7c3 /* Latency stats for op should exist */);
 				if (latencyStats.opProcessingTimes.outboundPushEventTime !== undefined) {
 					latencyStats.opProcessingTimes.inboundPushEventTime = Date.now();
 					latencyStats.opPerfData.durationNetwork =
 						latencyStats.opProcessingTimes.inboundPushEventTime -
 						latencyStats.opProcessingTimes.outboundPushEventTime;
-					latencyStats.opPerfData.lengthInboundQueue = this.deltaManager.inbound.length;
+					latencyStats.opPerfData.lengthInboundQueue = this.#deltaManager.inbound.length;
 				}
 			}
 			if (isRuntimeMessage(message) && typeof message.contents === "string") {
-				this.processedOpSizeForTelemetry += message.contents.length;
+				this.#processedOpSizeForTelemetry += message.contents.length;
 			}
 		});
 
-		this.deltaManager.inbound.on("idle", (count: number, duration: number) => {
+		this.#deltaManager.inbound.on("idle", (count: number, duration: number) => {
 			// Do not want to log zero for sure.
 			// We are more interested in aggregates, so logging only if we are processing some number of ops
 			// Cut-off is arbitrary - can be increased or decreased based on amount of data collected and questions we
 			// want to get answered
-			// back-compat: Once 0.36 loader version saturates (count & duration args were added there),
-			// we can remove typeof check.
-			if (typeof count === "number" && count >= 100) {
-				this.logger.sendPerformanceEvent({
+			if (count >= 100) {
+				this.#logger.sendPerformanceEvent({
 					eventName: "GetDeltas_OpProcessing",
 					count,
 					duration,
@@ -298,61 +294,61 @@ class OpPerfTelemetry {
 		});
 
 		containerRuntimeEvents.on("connected", (newClientId) => {
-			this.clientId = newClientId;
+			this.#clientId = newClientId;
 		});
 	}
 
-	private reportGettingUpToDate(): void {
-		this.connectionOpSeqNumber = undefined;
-		this.logger.sendPerformanceEvent(
+	#reportGettingUpToDate(): void {
+		this.#connectionOpSeqNumber = undefined;
+		this.#logger.sendPerformanceEvent(
 			{
 				eventName: "ConnectionSpeed",
-				duration: performanceNow() - this.connectionStartTime,
-				ops: this.gap,
+				duration: performanceNow() - this.#connectionStartTime,
+				ops: this.#gap,
 				// track time to connect only for first connection.
-				timeToConnect: this.firstConnection
-					? formatTick(this.connectionStartTime - this.bootTime)
+				timeToConnect: this.#firstConnection
+					? formatTick(this.#connectionStartTime - this.#bootTime)
 					: undefined,
-				firstConnection: this.firstConnection,
+				firstConnection: this.#firstConnection,
 			},
 			undefined, // error
 			LogLevel.info,
 		);
 	}
 
-	private recordPingTime(latency: number): void {
-		this.pingLatency = latency;
+	#recordPingTime(latency: number): void {
+		this.#pingLatency = latency;
 
 		// Log if latency is longer than 1 min
 		if (latency > 1000 * 60) {
-			this.logger.sendErrorEvent({
+			this.#logger.sendErrorEvent({
 				eventName: "LatencyTooLong",
 				duration: latency,
 			});
 		}
 
 		// logging one in every DELTA_LATENCY_SAMPLE_RATE pongs, including the first time, if it is a "write" client.
-		if (this.deltaManager.active) {
-			this.deltaLatencyLogger.sendPerformanceEvent({
+		if (this.#deltaManager.active) {
+			this.#deltaLatencyLogger.sendPerformanceEvent({
 				eventName: "DeltaLatency",
 				duration: latency,
 			});
 		}
 	}
 
-	private beforeOpSubmit(message: IDocumentMessage): void {
+	#beforeOpSubmit(message: IDocumentMessage): void {
 		// start with first client op and measure latency every 500 client ops
 		if (
-			this.opLatencyLogger.isSamplingDisabled ||
-			(this.clientSequenceNumberForLatencyStatistics === undefined &&
-				message.clientSequenceNumber % OpPerfTelemetry.OP_LATENCY_SAMPLE_RATE === 1)
+			this.#opLatencyLogger.isSamplingDisabled ||
+			(this.#clientSequenceNumberForLatencyStatistics === undefined &&
+				message.clientSequenceNumber % OpPerfTelemetry.#OP_LATENCY_SAMPLE_RATE === 1)
 		) {
 			assert(
-				this.latencyStatistics.get(message.clientSequenceNumber) === undefined,
+				this.#latencyStatistics.get(message.clientSequenceNumber) === undefined,
 				0x7c4 /* Existing op perf data for client sequence number */,
 			);
-			this.clientSequenceNumberForLatencyStatistics = message.clientSequenceNumber;
-			this.latencyStatistics.set(message.clientSequenceNumber, {
+			this.#clientSequenceNumberForLatencyStatistics = message.clientSequenceNumber;
+			this.#latencyStatistics.set(message.clientSequenceNumber, {
 				opProcessingTimes: {
 					submitOpEventTime: Date.now(),
 				},
@@ -363,48 +359,48 @@ class OpPerfTelemetry {
 		if (message.type === MessageType.NoOp) {
 			// Count the number of no-ops submitted by this client.
 			// The value is reset when we log the OpStats sampled event.
-			this.noOpCountForTelemetry++;
+			this.#noOpCountForTelemetry++;
 		}
 	}
 
-	private afterProcessingOp(message: ISequencedDocumentMessage): void {
+	#afterProcessingOp(message: ISequencedDocumentMessage): void {
 		const sequenceNumber = message.sequenceNumber;
 
-		if (sequenceNumber === this.connectionOpSeqNumber) {
-			this.reportGettingUpToDate();
+		if (sequenceNumber === this.#connectionOpSeqNumber) {
+			this.#reportGettingUpToDate();
 		}
 
 		// Record collab window max size after every 1000th op.
-		if (this.sequenceNumberForMsnTracking === undefined && sequenceNumber % 1000 === 0) {
-			this.sequenceNumberForMsnTracking = sequenceNumber;
-			this.msnTrackingTimestamp = message.timestamp;
+		if (this.#sequenceNumberForMsnTracking === undefined && sequenceNumber % 1000 === 0) {
+			this.#sequenceNumberForMsnTracking = sequenceNumber;
+			this.#msnTrackingTimestamp = message.timestamp;
 		}
 		if (
-			this.sequenceNumberForMsnTracking !== undefined &&
-			message.minimumSequenceNumber >= this.sequenceNumberForMsnTracking
+			this.#sequenceNumberForMsnTracking !== undefined &&
+			message.minimumSequenceNumber >= this.#sequenceNumberForMsnTracking
 		) {
 			assert(
-				this.msnTrackingTimestamp !== undefined,
+				this.#msnTrackingTimestamp !== undefined,
 				0x2ce /* "msnTrackingTimestamp should not be undefined" */,
 			);
-			this.logger.sendPerformanceEvent({
+			this.#logger.sendPerformanceEvent({
 				eventName: "MsnStatistics",
 				sequenceNumber,
-				msnDistance: sequenceNumber - this.sequenceNumberForMsnTracking,
-				duration: message.timestamp - this.msnTrackingTimestamp,
+				msnDistance: sequenceNumber - this.#sequenceNumberForMsnTracking,
+				duration: message.timestamp - this.#msnTrackingTimestamp,
 			});
-			this.sequenceNumberForMsnTracking = undefined;
+			this.#sequenceNumberForMsnTracking = undefined;
 		}
 
 		if (
-			this.clientId === message.clientId &&
+			this.#clientId === message.clientId &&
 			message.type === MessageType.Operation &&
-			(this.opLatencyLogger.isSamplingDisabled ||
-				this.clientSequenceNumberForLatencyStatistics === message.clientSequenceNumber)
+			(this.#opLatencyLogger.isSamplingDisabled ||
+				this.#clientSequenceNumberForLatencyStatistics === message.clientSequenceNumber)
 		) {
 			// We do an explicit check for undefined right after this
 			// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-			const latencyData = this.latencyStatistics.get(message.clientSequenceNumber)!;
+			const latencyData = this.#latencyStatistics.get(message.clientSequenceNumber)!;
 			assert(latencyData !== undefined, 0x7c5 /* Undefined latency statistics for op */);
 			assert(
 				latencyData.opProcessingTimes.submitOpEventTime !== undefined,
@@ -425,37 +421,37 @@ class OpPerfTelemetry {
 			// The threshold could be adjusted, but ideally it stays  workload-agnostic, as service
 			// performance impacts all workloads relying on service.
 			const category = duration > latencyThreshold ? "error" : "performance";
-			this.opLatencyLogger.sendPerformanceEvent({
+			this.#opLatencyLogger.sendPerformanceEvent({
 				eventName: "OpRoundtripTime",
 				sequenceNumber,
 				referenceSequenceNumber: message.referenceSequenceNumber,
 				duration,
 				category,
-				pingLatency: this.pingLatency,
+				pingLatency: this.#pingLatency,
 				msnDistance:
-					this.deltaManager.lastSequenceNumber - this.deltaManager.minimumSequenceNumber,
+					this.#deltaManager.lastSequenceNumber - this.#deltaManager.minimumSequenceNumber,
 				...latencyData.opPerfData,
 			});
 
-			this.clientSequenceNumberForLatencyStatistics = undefined;
-			this.latencyStatistics.delete(message.clientSequenceNumber);
+			this.#clientSequenceNumberForLatencyStatistics = undefined;
+			this.#latencyStatistics.delete(message.clientSequenceNumber);
 		}
 
 		if (isRuntimeMessage(message)) {
 			// Sampled logging of Ops that have been processed by the current client, the NoOp sent and the
 			// size of the ops processed within one sampling window of this log event.
 			// This data will be used to monitor the efficiency of NoOp-heuristics or to get approximate collab window size.
-			this.opsLogger.sendPerformanceEvent({
+			this.#opsLogger.sendPerformanceEvent({
 				eventName: "OpStats",
 				// Logging as 'details' property to avoid adding new column name to the log tables */
 				details: {
 					// Count of the ops processed by the current client. Note: these counts are after
 					// compression/grouping/chunking (if enabled) of the ops.
-					processedOpCount: OpPerfTelemetry.PROCESSED_OPS_SAMPLE_RATE,
+					processedOpCount: OpPerfTelemetry.#PROCESSED_OPS_SAMPLE_RATE,
 					// Cumulative size of all the ops processed by the current client since the last OpStats event log
-					processedOpSize: this.processedOpSizeForTelemetry,
+					processedOpSize: this.#processedOpSizeForTelemetry,
 					// Count of all the NoOp sent by the current client since the last OpStats event log
-					submitedNoOpCount: this.noOpCountForTelemetry,
+					submitedNoOpCount: this.#noOpCountForTelemetry,
 				},
 			});
 		}

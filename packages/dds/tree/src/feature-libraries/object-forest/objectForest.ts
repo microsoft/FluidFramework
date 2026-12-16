@@ -37,12 +37,12 @@ import {
 	type Value,
 	aboveRootPlaceholder,
 	combineVisitors,
+	createSourceValidationVisitor,
 	deepCopyMapTree,
 	makeBreakingVisitor,
 	rootFieldKey,
 } from "../../core/index.js";
 import {
-	assertNonNegativeSafeInteger,
 	assertValidIndex,
 	assertValidRange,
 	brand,
@@ -81,11 +81,11 @@ function getOrCreateField(mapTree: MutableMapTree, key: FieldKey): MutableMapTre
  * It does not use compressed chunks: instead nodes are implemented using objects.
  */
 export class ObjectForest implements IEditableForest, WithBreakable {
-	private activeVisitor?: DeltaVisitor;
+	#activeVisitor?: DeltaVisitor;
 
 	// All cursors that are in the "Current" state. Must be empty when editing.
 	public readonly currentCursors: Set<Cursor> = new Set();
-	private readonly deltaVisitors: Set<() => AnnouncedVisitor> = new Set();
+	readonly #deltaVisitors: Set<() => AnnouncedVisitor> = new Set();
 
 	readonly #events = createEmitter<ForestEvents>();
 	public readonly events: Listenable<ForestEvents> = this.#events;
@@ -182,7 +182,7 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 	public acquireVisitor(): DeltaVisitor {
 		this.breaker.use();
 		assert(
-			this.activeVisitor === undefined,
+			this.#activeVisitor === undefined,
 			0x76c /* Must release existing visitor before acquiring another */,
 		);
 
@@ -223,22 +223,26 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 			public free(): void {
 				cursor.free();
 				assert(
-					this.forest.activeVisitor !== undefined,
+					this.forest.#activeVisitor !== undefined,
 					0x76d /* Multiple free calls for same visitor */,
 				);
-				this.forest.activeVisitor = undefined;
+				this.forest.#activeVisitor = undefined;
 				if (this.forest.additionalAsserts) {
 					// Schema validation:
 					// When doing "additionalAsserts", validate the content against the schema after every batch of edits.
 					this.forest.checkSchema();
 				}
 			}
-			public destroy(detachedField: FieldKey, count: number): void {
+			public destroy(detachedField: FieldKey, range: Range): void {
 				preEdit();
 				const field = this.forest.#roots.fields.get(detachedField);
 				assert(field !== undefined, 0xd28 /* Destroyed field must exist */);
-				assert(field.length === count, 0xd29 /* Destroy count must match field length */);
-				this.forest.delete(detachedField);
+				assertValidRange(range, field);
+				if (range.start === 0 && range.end === field.length) {
+					this.forest.#delete(detachedField);
+				} else {
+					field.splice(range.start, range.end - range.start);
+				}
 			}
 			public create(content: readonly ITreeCursorSynchronous[], destination: FieldKey): void {
 				preEdit();
@@ -246,38 +250,44 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 					!this.forest.#roots.fields.has(destination),
 					0xd2a /* Create destination must be a new empty field */,
 				);
-				this.forest.add(content, destination);
+				this.forest.#add(content, destination);
 				this.forest.#events.emit("afterRootFieldCreated", destination);
 			}
-			public attach(source: FieldKey, count: number, destination: PlaceIndex): void {
+			public attach(source: FieldKey, sourceRange: Range, destination: PlaceIndex): void {
 				preEdit();
-				this.attachEdit(source, count, destination);
+				this.#attachEdit(source, sourceRange, destination);
 			}
 			public detach(source: Range, destination: FieldKey, id: DeltaDetachedNodeId): void {
 				preEdit();
-				this.detachEdit(source, destination);
+				this.#detachEdit(source, destination);
 			}
 			public replace(
 				source: FieldKey,
+				sourceRange: Range,
 				range: Range,
 				destination: FieldKey,
 				id: DeltaDetachedNodeId,
 			): void {
 				preEdit();
-				assert(source !== destination, "Replacement source and destination must differ");
-				this.detachEdit(range, destination);
-				this.attachEdit(source, range.end - range.start, range.start);
+				assert(
+					source !== destination,
+					0xdc1 /* Replacement source and destination must differ */,
+				);
+				assert(
+					sourceRange.end - sourceRange.start === range.end - range.start,
+					0xe87 /* Replacement lengths must match */,
+				);
+				this.#detachEdit(range, destination);
+				this.#attachEdit(source, sourceRange, range.start);
 			}
 			/**
-			 * Attaches the nodes from the given source field into the current field.
+			 * Attaches a range of nodes from the given source field into the current field.
 			 * Does not invalidate dependents.
-			 * @param source - The the range to be attached.
-			 * @param count - The number of nodes being attached.
-			 * Expected to match the number of nodes in the source detached field.
+			 * @param source - The detached field containing the nodes to attach.
+			 * @param sourceRange - The range of nodes to attach from the source field.
 			 * @param destination - The index in the current field at which to attach the content.
 			 */
-			private attachEdit(source: FieldKey, count: number, destination: PlaceIndex): void {
-				assertNonNegativeSafeInteger(count);
+			#attachEdit(source: FieldKey, sourceRange: Range, destination: PlaceIndex): void {
 				const [parent, key] = cursor.getParent();
 				assert(
 					parent !== this.forest.roots || key !== source,
@@ -285,10 +295,7 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 				);
 				const sourceField = this.forest.#roots.fields.get(source);
 				assert(sourceField !== undefined, 0xd2c /* Attach source field must exist */);
-				assert(
-					sourceField.length === count,
-					0xd2d /* Attach must consume all nodes in source field */,
-				);
+				assertValidRange(sourceRange, sourceField);
 				const existingDestinationField = parent.fields.get(key) ?? [];
 				assert(
 					destination <= existingDestinationField.length,
@@ -296,8 +303,14 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 				);
 				assertValidIndex(destination, existingDestinationField, true);
 				const currentField = getOrCreateField(parent, key);
-				replaceArrayRange(currentField, destination, destination, sourceField);
-				this.forest.delete(source);
+				let content: MutableMapTree[];
+				if (sourceRange.start === 0 && sourceRange.end === sourceField.length) {
+					content = sourceField;
+					this.forest.#delete(source);
+				} else {
+					content = sourceField.splice(sourceRange.start, sourceRange.end - sourceRange.start);
+				}
+				replaceArrayRange(currentField, destination, destination, content);
 			}
 			/**
 			 * Detaches the range from the current field and transfers it to the given destination if any.
@@ -306,7 +319,7 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 			 * @param destination - If specified, the destination to transfer the detached range to.
 			 * If not specified, the detached range is destroyed.
 			 */
-			private detachEdit(source: Range, destination: FieldKey | undefined): void {
+			#detachEdit(source: Range, destination: FieldKey | undefined): void {
 				const [parent, key] = cursor.getParent();
 				assert(
 					destination === undefined || parent !== this.forest.roots || key !== destination,
@@ -327,7 +340,7 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 				}
 				const content = currentField.splice(source.start, source.end - source.start);
 				if (destination !== undefined) {
-					this.forest.addFieldAsDetached(content, destination);
+					this.forest.#addFieldAsDetached(content, destination);
 				}
 				// This check is performed after the transfer to ensure that the field is not removed in scenarios
 				// where the source and destination are the same.
@@ -351,45 +364,46 @@ export class ObjectForest implements IEditableForest, WithBreakable {
 
 		const forestVisitor = new Visitor(this);
 		const announcedVisitors: AnnouncedVisitor[] = [];
-		for (const getVisitor of this.deltaVisitors) {
+		for (const getVisitor of this.#deltaVisitors) {
 			announcedVisitors.push(getVisitor());
 		}
 		const visitor = combineVisitors([
+			createSourceValidationVisitor(),
 			makeBreakingVisitor(forestVisitor, this.breaker),
 			...announcedVisitors,
 		]);
-		this.activeVisitor = visitor;
+		this.#activeVisitor = visitor;
 		return visitor;
 	}
 
 	public registerAnnouncedVisitor(visitor: () => AnnouncedVisitor): void {
-		this.deltaVisitors.add(visitor);
+		this.#deltaVisitors.add(visitor);
 	}
 
 	public deregisterAnnouncedVisitor(visitor: () => AnnouncedVisitor): void {
-		this.deltaVisitors.delete(visitor);
+		this.#deltaVisitors.delete(visitor);
 	}
 
-	private nextRange = 0;
+	#nextRange = 0;
 	public newDetachedField(): DetachedField {
-		const range: DetachedField = brand(String(this.nextRange));
-		this.nextRange += 1;
+		const range: DetachedField = brand(String(this.#nextRange));
+		this.#nextRange += 1;
 		return range;
 	}
 
-	private add(nodes: Iterable<ITreeCursor>, key: FieldKey): void {
+	#add(nodes: Iterable<ITreeCursor>, key: FieldKey): void {
 		const field = Array.from(nodes, mapTreeFromCursor) as MutableMapTree[];
-		this.addFieldAsDetached(field, key);
+		this.#addFieldAsDetached(field, key);
 	}
 
-	private addFieldAsDetached(field: MutableMapTree[], key: FieldKey): void {
+	#addFieldAsDetached(field: MutableMapTree[], key: FieldKey): void {
 		assert(!this.roots.fields.has(key), 0x370 /* new range must not already exist */);
 		if (field.length > 0) {
 			this.#roots.fields.set(key, field);
 		}
 	}
 
-	private delete(field: FieldKey): void {
+	#delete(field: FieldKey): void {
 		this.#roots.fields.delete(field);
 	}
 

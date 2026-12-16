@@ -80,7 +80,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 	// Using JS private here prevents it from showing up as a enumerable own property, or conflicting with struct fields.
 	readonly #removeDeleteCallback: () => void;
 
-	private readonly storedSchema: TreeNodeStoredSchema;
+	readonly #storedSchema: TreeNodeStoredSchema;
 
 	public constructor(
 		context: Context,
@@ -90,7 +90,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		anchor: Anchor,
 	) {
 		super(context, cursor, anchor);
-		this.storedSchema =
+		this.#storedSchema =
 			context.schema.nodeSchema.get(this.type) ?? fail(0xb14 /* missing schema */);
 		assert(cursor.mode === CursorLocationType.Nodes, 0x783 /* must be in nodes mode */);
 		anchorNode.slots.set(flexTreeSlot, this);
@@ -109,7 +109,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 	public static cachedNonLeaf(anchorNode: AnchorNode | undefined): LazyTreeNode | undefined {
 		const cached = anchorNode?.slots.get(flexTreeSlot);
 		return cached instanceof LazyTreeNode &&
-			!(cached.storedSchema instanceof LeafNodeStoredSchema)
+			!(cached.#storedSchema instanceof LeafNodeStoredSchema)
 			? cached
 			: undefined;
 	}
@@ -222,7 +222,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 			const key: FieldKey = cursor.getFieldKey();
 			const pair: [FieldKey, FlexTreeField] = [
 				key,
-				makeField(this.context, this.storedSchema.getFieldSchema(key).kind, cursor),
+				makeField(this.context, this.#storedSchema.getFieldSchema(key).kind, cursor),
 			];
 			return pair;
 		}).values();
@@ -240,7 +240,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 			}
 		}
 
-		const schema = this.storedSchema.getFieldSchema(fieldKey);
+		const schema = this.#storedSchema.getFieldSchema(fieldKey);
 		return inCursorField(this.cursor, fieldKey, (cursor) => {
 			if (cursor.getFieldLength() === 0) {
 				return undefined;
@@ -288,7 +288,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		const cached = LazyTreeNode.cachedNonLeaf(this.anchorNode.childIfAnchored(key, 0));
 		if (
 			cached === undefined ||
-			this.storedSchema.getFieldSchema(key).kind === FieldKinds.sequence.identifier
+			this.#storedSchema.getFieldSchema(key).kind === FieldKinds.sequence.identifier
 		) {
 			return undefined;
 		}
@@ -305,7 +305,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 			return cached;
 		}
 
-		const fieldSchema = this.storedSchema.getFieldSchema(key);
+		const fieldSchema = this.#storedSchema.getFieldSchema(key);
 		return inCursorField(this.cursor, key, (cursor) => {
 			return makeField(this.context, fieldSchema.kind, cursor);
 		});
@@ -315,7 +315,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		return mapCursorFields(this.cursor, (cursor) =>
 			makeField(
 				this.context,
-				this.storedSchema.getFieldSchema(cursor.getFieldKey()).kind,
+				this.#storedSchema.getFieldSchema(cursor.getFieldKey()).kind,
 				cursor,
 			),
 		).values();
@@ -395,13 +395,17 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 class LazyNodeFields
 	implements Pick<Map<FieldKey, FlexTreeField>, typeof Symbol.iterator | "get">
 {
-	public constructor(private readonly node: LazyTreeNode) {}
+	readonly #node: LazyTreeNode;
+
+	public constructor(node: LazyTreeNode) {
+		this.#node = node;
+	}
 
 	public get(key: FieldKey): FlexTreeField | undefined {
-		return this.node.tryGetField(key);
+		return this.#node.tryGetField(key);
 	}
 
 	public [Symbol.iterator](): IterableIterator<[FieldKey, FlexTreeField]> {
-		return this.node.fieldEntries();
+		return this.#node.fieldEntries();
 	}
 }

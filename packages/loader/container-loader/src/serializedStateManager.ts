@@ -30,6 +30,7 @@ import {
 	createChildMonitoringContext,
 } from "@fluidframework/telemetry-utils/internal";
 
+import type { ContainerSerializationOptions } from "./container.js";
 import {
 	getBlobContentsFromTree,
 	type ContainerStorageAdapter,
@@ -179,7 +180,7 @@ export class SerializedStateManager implements IDisposable {
 	private readonly mc: MonitoringContext;
 	private snapshotInfo: ISnapshotInfo | undefined;
 	private latestSnapshot: ISnapshotInfo | undefined;
-	private lastSavedOpSequenceNumber: number = 0;
+	#lastSavedOpSequenceNumber: number = 0;
 	private readonly snapshotRefresher: SnapshotRefresher | undefined;
 	#disposed: boolean = false;
 
@@ -211,12 +212,12 @@ export class SerializedStateManager implements IDisposable {
 					this.storageAdapter,
 					this.offlineLoadEnabled,
 					this.supportGetSnapshotApi,
-					(snapshot: ISnapshotInfo) => this.handleSnapshotRefreshed(snapshot),
+					(snapshot: ISnapshotInfo) => this.#handleSnapshotRefreshed(snapshot),
 					snapshotRefreshTimeoutMs,
 				)
 			: undefined;
 
-		pendingOpEvent.on("saved", () => this.updateSnapshotAndProcessedOpsMaybe());
+		pendingOpEvent.on("saved", () => this.#updateSnapshotAndProcessedOpsMaybe());
 	}
 	public get disposed(): boolean {
 		return this.#disposed;
@@ -226,7 +227,7 @@ export class SerializedStateManager implements IDisposable {
 		this.snapshotRefresher?.dispose();
 	}
 
-	private verifyNotDisposed(): void {
+	#verifyNotDisposed(): void {
 		if (this.#disposed) {
 			throw new Error("SerializedStateManager used after dispose.");
 		}
@@ -247,7 +248,7 @@ export class SerializedStateManager implements IDisposable {
 	public addProcessedOp(message: ISequencedDocumentMessage): void {
 		if (this.offlineLoadEnabled) {
 			this.processedOps.push(message);
-			this.updateSnapshotAndProcessedOpsMaybe();
+			this.#updateSnapshotAndProcessedOpsMaybe();
 		}
 	}
 
@@ -269,7 +270,7 @@ export class SerializedStateManager implements IDisposable {
 		version: IVersion | undefined;
 		attributes: IDocumentAttributes;
 	}> {
-		this.verifyNotDisposed();
+		this.#verifyNotDisposed();
 		if (pendingLocalState === undefined) {
 			const { snapshot, version } = await getSnapshot(
 				this.mc,
@@ -322,7 +323,7 @@ export class SerializedStateManager implements IDisposable {
 				// a subsequent stashing to have a newer snapshot than allowed.
 				if (savedOps.length > 0) {
 					const savedOpsSize = savedOps.length;
-					this.lastSavedOpSequenceNumber = savedOps[savedOpsSize - 1].sequenceNumber;
+					this.#lastSavedOpSequenceNumber = savedOps[savedOpsSize - 1].sequenceNumber;
 				}
 
 				this.snapshotInfo = {
@@ -340,22 +341,22 @@ export class SerializedStateManager implements IDisposable {
 	 * Decides whether to accept the new snapshot based on processed ops.
 	 * @returns The snapshot sequence number if updated, -1 otherwise
 	 */
-	private handleSnapshotRefreshed(latestSnapshot: ISnapshotInfo): number {
+	#handleSnapshotRefreshed(latestSnapshot: ISnapshotInfo): number {
 		this.latestSnapshot = latestSnapshot;
-		return this.updateSnapshotAndProcessedOpsMaybe();
+		return this.#updateSnapshotAndProcessedOpsMaybe();
 	}
 
 	/**
 	 * Updates class snapshot and processedOps if we have a new snapshot and it's among processedOps range.
 	 */
-	private updateSnapshotAndProcessedOpsMaybe(): number {
+	#updateSnapshotAndProcessedOpsMaybe(): number {
 		const snapshotSequenceNumber = this.latestSnapshot?.snapshotSequenceNumber;
 		if (
 			this.#disposed ||
 			snapshotSequenceNumber === undefined ||
 			this.processedOps.length === 0 ||
 			this.processedOps[this.processedOps.length - 1].sequenceNumber <
-				this.lastSavedOpSequenceNumber ||
+				this.#lastSavedOpSequenceNumber ||
 			this.hasPendingOps()
 		) {
 			// can't refresh latest snapshot until we have processed the ops up to it.
@@ -405,7 +406,7 @@ export class SerializedStateManager implements IDisposable {
 	 * @param snapshot - snapshot and blobs collected while attaching (a form of the attach summary)
 	 */
 	public setInitialSnapshot(snapshot: ISnapshot): void {
-		this.verifyNotDisposed();
+		this.#verifyNotDisposed();
 		if (this.offlineLoadEnabled) {
 			this.snapshotInfo = {
 				snapshot,
@@ -425,10 +426,23 @@ export class SerializedStateManager implements IDisposable {
 		runtime: Pick<IRuntime, "getPendingLocalState">,
 		resolvedUrl: IResolvedUrl,
 	): Promise<string> {
-		this.verifyNotDisposed();
+		return this.serialize(clientId, runtime, resolvedUrl, { includePendingLocalState: true });
+	}
+
+	/**
+	 * Serializes a base snapshot and sequenced operations, optionally including local session state.
+	 */
+	public async serialize(
+		clientId: string | undefined,
+		runtime: Pick<IRuntime, "getPendingLocalState">,
+		resolvedUrl: IResolvedUrl,
+		options: ContainerSerializationOptions,
+	): Promise<string> {
+		this.#verifyNotDisposed();
 		if (!this.offlineLoadEnabled) {
 			throw new UsageError("Can't get pending local state unless offline load is enabled");
 		}
+		const { includePendingLocalState } = options;
 
 		return PerformanceEvent.timedExecAsync(
 			this.mc.logger,
@@ -444,11 +458,18 @@ export class SerializedStateManager implements IDisposable {
 			},
 			async () => {
 				assert(this.snapshotInfo !== undefined, 0x8e5 /* no base data */);
-				const pendingRuntimeState = await runtime.getPendingLocalState({
-					notifyImminentClosure: false,
-					snapshotSequenceNumber: this.snapshotInfo.snapshotSequenceNumber,
-					sessionExpiryTimerStarted: this.snapshotInfo.snapshotFetchedTime,
-				});
+				const pendingRuntimeState = includePendingLocalState
+					? await runtime.getPendingLocalState({
+							notifyImminentClosure: false,
+							snapshotSequenceNumber: this.snapshotInfo.snapshotSequenceNumber,
+							sessionExpiryTimerStarted: this.snapshotInfo.snapshotFetchedTime,
+						})
+					: undefined;
+				// Capture a consistent snapshot and trailing-op list before blob reads yield.
+				// Snapshot refresh replaces the snapshot and trims processedOps in place; mixing the old
+				// snapshot with the trimmed list would omit operations during reload.
+				const snapshotInfo = this.snapshotInfo;
+				const savedOps = [...this.processedOps];
 				// This conversion is required because ArrayBufferLike doesn't survive JSON.stringify
 				const loadedGroupIdSnapshots: Record<string, SerializedSnapshotInfo> = {};
 				let hasGroupIdSnapshots = false;
@@ -461,11 +482,11 @@ export class SerializedStateManager implements IDisposable {
 				}
 
 				const snapshotWithBlobs: SnapshotWithBlobs = isInstanceOfISnapshot(
-					this.snapshotInfo.snapshot,
+					snapshotInfo.snapshot,
 				)
-					? convertISnapshotToSnapshotWithBlobs(this.snapshotInfo.snapshot)
+					? convertISnapshotToSnapshotWithBlobs(snapshotInfo.snapshot)
 					: await convertSnapshotTreeToSnapshotWithBlobs(
-							this.snapshotInfo.snapshot,
+							snapshotInfo.snapshot,
 							this.storageAdapter,
 						);
 
@@ -474,9 +495,9 @@ export class SerializedStateManager implements IDisposable {
 					pendingRuntimeState,
 					...snapshotWithBlobs,
 					loadedGroupIdSnapshots: hasGroupIdSnapshots ? loadedGroupIdSnapshots : undefined,
-					savedOps: this.processedOps,
+					savedOps,
 					url: resolvedUrl.url,
-					clientId,
+					clientId: includePendingLocalState ? clientId : undefined,
 				};
 
 				return JSON.stringify(pendingState);
