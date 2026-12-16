@@ -82,22 +82,23 @@ branch.dispose();
 Applications can retain editable alternatives, recreate typed access, and fork descendants.
 Merge and rebase remain available through existing view APIs, but public branch handles do not yet expose those operations, history, or events.
 
-## 2. Provide access to existing branches
+## 2. Provide access to the main branch
 
-Applications need a way to access an existing branch without creating a fork.
+Applications need a way to access the main branch without creating a fork.
+Explictly forked branches already provide handles, but the main branch does not currently have a dedicated entry point.
 An application might display an editable preview while a background component observes the main branch.
 That component needs access to the existing main branch without creating another fork or a typed view.
 
 An explicit adapter could distinguish access to the main branch from creation of an independent branch:
 
 ```typescript
-const mainBranch: TreeBranchAlpha = asAlphaBranchModel(tree); // Access the existing branch.
+const mainBranch: TreeBranchAlpha = asAlphaBranchModel(tree); // Access the tree's main branch.
 const alternative: TreeBranchHandleAlpha = mainBranch.fork(); // Create an independent branch.
 ```
 
 The adapter would not create a view and would signal use of an experimental API.
 
-Views should also provide access to their associated branch:
+Views should also provide access to their associated branch, whether that is the main branch or an independently owned branch:
 
 ```typescript
 const branch: TreeBranchAlpha = view.branch;
@@ -178,9 +179,9 @@ These ownership rules describe views that remain associated with their original 
 
 The implemented milestone permits one active view per branch.
 
-### Long-term proposal
+### Explicit branch ownership
 
-Once views expose their associated branch through `view.branch`, prefer `view.branch.fork()` followed by `branch.viewWith(config)` for new code.
+When an application needs to manage branch lifetime independently of a view, use `view.branch.fork()` followed by `branch.viewWith(config)`. The `view.fork()` API must be retained for backward compatibility, but has a less clear ownership model compared to the explicit branch fork approach.
 The application owns the returned branch, and the view borrows it:
 
 ```typescript
@@ -202,31 +203,7 @@ The existing `view.fork()` API would retain its current branch-owning behavior; 
 Whether to deprecate that convenience API is a separate decision, not part of this proposal.
 Supporting switching for existing branch-owning views would still require the [ownership contract](#view-switching).
 
-## 5. Allow merge and rebase without creating views
-
-The long-term API should expose merge and rebase directly on branches, with the same direction as the existing view APIs.
-`destination.merge(source)` applies the source branch's changes to the destination:
-
-```typescript
-main.merge(branch);
-```
-
-By contrast, `local.rebaseOnto(target)` updates the local branch to include the target's history, then reapplies the local branch's unique changes on top.
-For example, to bring an independently owned branch up to date with the main branch while preserving its own edits:
-
-```typescript
-branch.rebaseOnto(main);
-```
-
-Only `branch` changes; `main` is unchanged, and neither branch is disposed.
-The branch remains an independent alternative: its edits do not become part of `main` until explicitly merged.
-
-These are separate examples, not a sequence of calls.
-Both operations use SharedTree’s existing rules for combining changes.
-
-The proposed operations retain the [ownership and disposal rules](#4-keep-ownership-rules-clear) and [transaction restrictions](#8-keep-transactions-as-a-separate-feature).
-
-## 6. Move views between branches
+## 5. Move views between branches
 
 The following example illustrates proposed view switching.
 A branch-bound checkout keeps the same underlying branch, so switching should move the view rather than replace the checkout's branch.
@@ -249,15 +226,15 @@ This example uses a borrowed view, consistent with the [long-term ownership prop
 Switching should neither merge changes nor dispose either branch.
 The [view-switching questions](#view-switching) cover the remaining contracts, including whether and how existing branch-owning views could switch.
 
-## 7. Show unsupported operations in the types
+## 6. Throw on unsupported operations
 
 The implemented branch handle does not expose `rewindTo()`, but `viewWith()` returns a `TreeViewAlpha` whose type includes it.
-Calling `rewindTo()` on that view, or on a fork of that view, throws a `UsageError` because its checkout does not support replacing the underlying branch.
+Calling `rewindTo()` on that view, or on a fork of that view, throws a `UsageError` because its checkout does not yet support replacing the underlying branch. Once `switchTo()` is implemented to handle branch replacement, this restriction may be lifted.
 
 The proposed API should express that restriction in its types rather than presenting an unsupported operation as generally available.
 This refinement preserves branch identity.
 
-## 8. Keep transactions as a separate feature
+## 7. Keep transactions as a separate feature
 
 Transactions still provide constraints, rollback, nesting, and grouped commits.
 A transaction can be explained as using a temporary branch, but ordinary `fork()` and `merge()` operations do not provide all transaction guarantees.
@@ -266,17 +243,17 @@ The core branch API does not require a public squash operation.
 The implemented `tree.forkBranch()` and `branch.fork()` APIs reject pending source transactions, while merge and rebase reject pending transactions on either participating branch.
 Callers must finish transactions before invoking these operations.
 The proposed branch API should preserve these restrictions unless a behavior change is designed separately.
-Exposing branch access would not, by itself, expose transaction-local branches; the transaction-access questions are collected in [Section 11](#11-additional-considerations).
+Exposing branch access would not, by itself, expose transaction-local branches; the transaction-access questions are collected in [Section 10](#10-additional-considerations).
 
-## 9. Separate branch events from view observation
+## 8. Separate branch events from view observation
 
 Proposed branch events would describe changes even when no typed view is attached, while view-level observation would follow the branch associated with the view.
 This separation would let applications observe the main branch independently of a view accessing another branch.
 Internal checkout events could supply the implementation without being exposed directly.
 
-The branch-event contracts must be defined before those events are exposed; see [Section 11](#11-additional-considerations).
+The branch-event contracts must be defined before those events are exposed; see [Section 10](#10-additional-considerations).
 
-## 10. Delivery sequence
+## 9. Delivery sequence
 
 The proposed delivery order allows branch-level operations and capability refinements to ship without waiting for view switching.
 
@@ -287,7 +264,7 @@ The proposed delivery order allows branch-level operations and capability refine
 
 The [future extensions](#future-extensions) are outside this sequence.
 
-## 11. Additional considerations
+## 10. Additional considerations
 
 ### Open questions
 
@@ -298,6 +275,8 @@ Each capability needs its own contracts, but not every question blocks the initi
 
 - **Entry points and naming:** Should existing-branch access use an explicit adapter such as `asAlphaBranchModel(tree)` or a property such as `tree.branch`?
   The public interface names also remain open.
+- **View creation through `view.branch`:** What should `view.branch.viewWith(config)` do when the branch already has an active view: return that view, reject the call, or create a second view of the same branch?
+  The implemented milestone permits only one active view per branch; creating a second view would require the multiple-view extension described below, not a new branch.
 - **Transaction access:** What does `view.branch` represent during a transaction, and does its association change on commit or rollback?
   Can transaction-local state be accessed or forked, and how would such forks interact with commit and rollback?
   These contracts must be settled before exposing branch access during transactions.
@@ -316,8 +295,10 @@ Each capability needs its own contracts, but not every question blocks the initi
 #### View switching
 
 - **Existing branch-owning views:** Should views created through the current `view.fork()` API support switching?
-  If so, who owns the original branch after switching, and which branch, if any, is disposed when the view is disposed?
-  Possible policies include rejecting switching for branch-owning views or requiring an explicit ownership handoff.
+  If so, should `switchTo()` dispose the original branch or preserve it?
+  Should callers be required to pass an explicit boolean that selects whether to dispose the original branch, trading API simplicity for explicit caller responsibility?
+  If the original branch is preserved, who owns it after switching, and which branch, if any, is disposed when the view is disposed?
+  Other possible policies include rejecting switching for branch-owning views or requiring an explicit ownership handoff.
   No policy is selected here.
   Switching must not leave the original branch without an owner or implicitly transfer ownership of the destination.
 - **Eligible branches:** Which branches can a view switch between?
@@ -339,7 +320,8 @@ ownedView.dispose();
 
 ### Future extensions
 
-Multiple active views and historical branch creation are possible extensions, not commitments or prerequisites for the proposed delivery sequence.
+Multiple active views per branch and historical branch creation are possible extensions, not commitments or prerequisites for the proposed delivery sequence.
+One potential motivation for multiple views per branch is to let components use different schema versions to access the same branch state, such as one view using a slightly updated schema while another retains the earlier version.
 If multiple views are supported later, they should share branch state rather than create independent forks.
 Disposing one borrowed view must preserve the others, while disposing the branch should dispose all attached views.
 
