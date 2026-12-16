@@ -49,6 +49,11 @@ describe("GitRepo", () => {
 		assert.deepEqual(files, ["dir with space/file.txt"]);
 	});
 
+	it("getFiles returns all files when the directory is empty", async () => {
+		const files = await gitRepo.getFiles("");
+		assert.deepEqual(files.sort(), ["dir with space/file.txt", "other.txt"]);
+	});
+
 	it("getCurrentSha returns the SHA of HEAD", async () => {
 		const sha = await gitRepo.getCurrentSha();
 		assert.match(sha, /^[\da-f]{40}$/);

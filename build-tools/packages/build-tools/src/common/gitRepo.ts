@@ -67,7 +67,8 @@ export class GitRepo {
 			"--exclude-standard",
 			"--full-name",
 			"--",
-			directory,
+			// Git rejects an empty pathspec. An empty directory is the repository root, so use ".".
+			directory === "" ? "." : directory,
 		];
 		const [fileResults, deletedFiles] = await Promise.all([
 			this.exec(args, `get files`),
