@@ -18,6 +18,7 @@ import {
 	SerializationVersion,
 } from "@fluidframework/id-compressor/internal";
 
+import { currentVersion } from "../../../codec/index.js";
 import {
 	type Anchor,
 	type Revertible,
@@ -190,6 +191,7 @@ export class SharedTreeFuzzTestFactory extends SharedTreeTestFactory {
 		options: SharedTreeOptionsInternal = {},
 	): SharedTreeFuzzTestFactory {
 		return SharedTreeTestFactory.build(onCreate, onLoad, {
+			minVersionForCollab: currentVersion,
 			...options,
 			jsonValidator: FormatValidatorBasic,
 		});
