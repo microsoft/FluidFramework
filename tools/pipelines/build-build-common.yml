@@ -98,5 +98,6 @@ extends:
     taskBuildDocs: false
     taskLint: false
     taskTest: [] # no tests
+    poolBuild: Large-tests-eastus2
     checks:
     - prettier
