@@ -11,3 +11,4 @@ export {
 	testSchemaCompatibilitySnapshots,
 	snapshotCodecFormats,
 } from "./snapshotTools.js";
+export { ComposedSchemaHistory, snapshotComposedSchema } from "./composedSchema.js";

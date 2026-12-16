@@ -8,7 +8,11 @@ import { selectVersionRoundedDown } from "@fluidframework/runtime-utils/internal
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 import * as semver from "semver-ts";
 
+import { FormatValidatorBasic } from "../../external-utilities/index.js";
 import type { JsonCompatibleReadOnly } from "../../util/index.js";
+import { ExpectStored } from "../core/index.js";
+import type { SchemaType, SimpleTreeSchema } from "../simpleSchema.js";
+import { simpleStoredSchemaToStoredSchema, transformSimpleSchema } from "../toStoredSchema.js";
 import { getRootSchemaDerivedData, toInitialSchema } from "../treeSchema.js";
 
 import type { ITreeViewConfigurationAlpha, TreeViewConfiguration } from "./configuration.js";
@@ -34,6 +38,7 @@ import type {
  * while the client configuration supplies the schema and versions the application now expects.
  * The comparison uses those definitions rather than inspecting document content.
  * The document schema is initialized from its configuration and staged upgrade policy; previously composed upgrades are not reconstructed.
+ * Use {@link checkStoredSchemaCompatibility} to compare an existing document state instead.
  * Schema metadata does not affect content compatibility.
  * Application-defined versions additionally constrain which upgrades are allowed.
  *
@@ -81,6 +86,7 @@ import type {
  *
  * @param documentViewConfiguration - Configuration whose schema and application-defined versions represent the stored schema in the document.
  * The stored schema is initialized using this configuration's staged upgrade policy.
+ * For an existing document, use {@link checkStoredSchemaCompatibility} instead.
  * @param clientViewConfiguration - Configuration with the view schema being used by the current client.
  * Its staged upgrade policy selects which new upgrades the client may enable.
  *
@@ -109,11 +115,98 @@ export function checkCompatibility(
 }
 
 /**
+ * Snapshots the compatibility constraints of an actual document's stored schema.
+ *
+ * @param schema - The stored schema, for example from {@link ViewableTreeAlpha.exportSimpleSchema}.
+ * View schemas are rejected.
+ * @returns A JSON-compatible stored-document snapshot.
+ * @remarks
+ * Unlike {@link exportCompatibilitySchemaSnapshot}, this records the document's composed state,
+ * not a view declaration or a new document initialized from that view.
+ * It retains all stored definitions, allowed-type references, and application-defined versions, but omits metadata.
+ * Definitions unreachable from the root can still describe detached content.
+ * References without definitions remain unresolved: they do not permit any nodes of that type.
+ * It does not record view policies, callbacks, or upgrade token identities.
+ *
+ * @example
+ * ```typescript
+ * const snapshot = exportStoredSchemaSnapshot(asAlpha(tree).exportSimpleSchema());
+ * const result = checkStoredSchemaCompatibility(snapshot, configuredClient);
+ * // Require access now, or an upgrade that would allow access.
+ * assert(result.view.isCompatible || result.upgrade.isCompatible);
+ * ```
+ *
+ * @alpha
+ */
+export function exportStoredSchemaSnapshot(schema: SimpleTreeSchema): JsonCompatibleReadOnly {
+	return {
+		format: "StoredSchemaCompatibilitySnapshot",
+		version: 1,
+		schema: encodeSchemaCompatibilitySnapshot(transformSimpleSchema(schema, ExpectStored)),
+	};
+}
+
+/**
+ * Restores a stored-document snapshot created by {@link exportStoredSchemaSnapshot}.
+ *
+ * @param snapshot - The stored-document snapshot, not a view-configuration snapshot.
+ * @returns The stored schema, without reconstructing a view or staged upgrade policy.
+ * @throws A usage error if the snapshot has an unsupported format or contains view-only schema.
+ * @alpha
+ */
+export function importStoredSchemaSnapshot(
+	snapshot: JsonCompatibleReadOnly,
+): SimpleTreeSchema<SchemaType.Stored> {
+	if (
+		typeof snapshot !== "object" ||
+		snapshot === null ||
+		Array.isArray(snapshot) ||
+		!("format" in snapshot) ||
+		snapshot.format !== "StoredSchemaCompatibilitySnapshot" ||
+		!("version" in snapshot) ||
+		snapshot.version !== 1 ||
+		!("schema" in snapshot) ||
+		snapshot.schema === undefined
+	) {
+		throw new UsageError("Expected a stored schema compatibility snapshot with version 1.");
+	}
+	return transformSimpleSchema(
+		decodeSchemaCompatibilitySnapshot(snapshot.schema, FormatValidatorBasic),
+		ExpectStored,
+	);
+}
+
+/**
+ * Checks whether a configured client can view or upgrade a snapshotted document.
+ *
+ * @param snapshot - An actual stored-document snapshot from {@link exportStoredSchemaSnapshot}.
+ * @param client - The client's view schema, staged upgrade policy, and schema identity.
+ * @returns Directional compatibility, including separate viewing and upgrade diagnostics.
+ * @remarks
+ * Uses the current runtime's rules. Comparing a historical view does not test its deployed runtime.
+ * No document content is inspected, and no proposed upgrade is applied.
+ * @alpha
+ */
+export function checkStoredSchemaCompatibility(
+	snapshot: JsonCompatibleReadOnly,
+	client: ITreeViewConfigurationAlpha,
+): Omit<SchemaCompatibilityStatusBeta, "canInitialize"> {
+	const config = new TreeViewConfigurationAlpha(client);
+	return checkSchemaCompatibility(
+		config,
+		simpleStoredSchemaToStoredSchema(importStoredSchemaSnapshot(snapshot)),
+		config.stagedUpgradePolicy,
+	);
+}
+
+/**
  * Captures a configuration's schema and application-defined versions for snapshot compatibility checking.
  *
  * @remarks
  * The returned JSON-compatible value can be saved to compare a later application configuration with this version of its schema.
  * Snapshots preserve application-defined versions from `schemaIdentity`, but not runtime hash checks or telemetry.
+ * They describe view declarations, not stored documents or staged upgrade policies.
+ * Use {@link exportStoredSchemaSnapshot} to record a document after composed upgrades.
  * They can be loaded by the same or newer package versions, but not necessarily older versions.
  *
  * @see {@link importCompatibilitySchemaSnapshot} which loads these snapshots.
@@ -159,6 +252,8 @@ export function exportCompatibilitySchemaSnapshot(
  * The returned configuration contains the snapshotted schema and any application-defined versions,
  * so it can serve as the historical configuration in {@link checkCompatibility}.
  * Hash checks and hash telemetry are not restored because they are not part of the snapshot.
+ * Staged upgrade policies and upgrade token identities are not restored.
+ * Pass explicitly configured clients to {@link checkStoredSchemaCompatibility} when testing those policies.
  * This function can load snapshots created by the same or older package versions, but not necessarily newer versions.
  *
  * @see {@link exportCompatibilitySchemaSnapshot} which creates these snapshots.
