@@ -101,3 +101,4 @@ extends:
     taskLint: false
     taskTest:
       - test
+    poolBuild: Large-tests-eastus2
