@@ -19,10 +19,12 @@ import {
 	type TelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
 
+import { ClpCompliantAppHeader } from "../contractsPublic.js";
 import { createOdspCacheAndTracker, type EpochTracker } from "../epochTracker.js";
 import { NonPersistentCache } from "../odspCache.js";
-import { OdspDriverUrlResolver } from "../odspDriverUrlResolver.js";
+import type { PointInTimeDocumentServiceProps } from "../odspDocumentServiceFactory.js";
 import type { IOdspPointInTimeDocumentServiceImplementationProps } from "../odspDocumentServiceFactoryCore.js";
+import { OdspDriverUrlResolver } from "../odspDriverUrlResolver.js";
 import {
 	createOdspLogger,
 	getOdspResolvedUrl,
@@ -31,8 +33,8 @@ import {
 import {
 	createOdspVersionManager,
 	type IOdspVersionManager,
-	// eslint-disable-next-line import-x/no-internal-modules -- the feature implementation owns version selection
-} from "../odspVersionManager/odspVersionManager.js";
+	SealedVersionCache,
+} from "../odspVersionManager/index.js";
 
 import { OdspPointInTimeDocumentService } from "./odspPointInTimeDocumentService.js";
 
@@ -41,6 +43,7 @@ interface IPointInTimeDocumentServiceDependencies {
 		odspResolvedUrl: IOdspResolvedUrl,
 		logger: TelemetryLoggerExt,
 		epochTracker: EpochTracker,
+		props: PointInTimeDocumentServiceProps,
 	) => IOdspVersionManager | Promise<IOdspVersionManager>;
 	readonly resolveFileVersion?: (
 		resolvedUrl: IResolvedUrl,
@@ -48,14 +51,17 @@ interface IPointInTimeDocumentServiceDependencies {
 	) => IResolvedUrl | Promise<IResolvedUrl>;
 }
 
-async function createVersionManager(
+function createVersionManager(
 	odspResolvedUrl: IOdspResolvedUrl,
 	logger: TelemetryLoggerExt,
 	epochTracker: EpochTracker,
-	getStorageToken: IOdspPointInTimeDocumentServiceImplementationProps["getStorageToken"],
-	requestHeaders?: Readonly<Record<string, string>>,
-	propagateClaimsChallenges?: boolean,
-): Promise<IOdspVersionManager> {
+	{
+		getStorageToken,
+		requestHeaders,
+		propagateClaimsChallenges,
+		sealedVersionCaches,
+	}: PointInTimeDocumentServiceProps,
+): IOdspVersionManager {
 	const urlParts: IOdspUrlParts = {
 		siteUrl: odspResolvedUrl.siteUrl,
 		driveId: odspResolvedUrl.driveId,
@@ -67,13 +73,24 @@ async function createVersionManager(
 		getStorageToken,
 		propagateClaimsChallenges,
 	);
-	return createOdspVersionManager({
-		urlParts,
-		getAuthHeader,
-		epochTracker,
-		logger,
-		requestHeaders,
-	});
+	// Key by the file that the version requests address.
+	const cacheKey = JSON.stringify([urlParts.siteUrl, urlParts.driveId, urlParts.itemId]);
+	let cache = sealedVersionCaches?.get(cacheKey);
+	if (cache === undefined) {
+		cache = new SealedVersionCache();
+		sealedVersionCaches?.set(cacheKey, cache);
+	}
+	return createOdspVersionManager(
+		{
+			urlParts,
+			getAuthHeader,
+			epochTracker,
+			logger,
+			requestHeaders,
+			isClpCompliantApp: odspResolvedUrl.isClpCompliantApp,
+		},
+		cache,
+	);
 }
 
 async function resolveFileVersion(
@@ -94,6 +111,7 @@ async function resolveFileVersion(
 	}
 	return new OdspDriverUrlResolver().resolve({
 		url: `${odspResolvedUrl.siteUrl}?${query.toString()}`,
+		headers: { [ClpCompliantAppHeader.isClpCompliantApp]: odspResolvedUrl.isClpCompliantApp },
 	});
 }
 
@@ -119,19 +137,18 @@ export async function createPointInTimeDocumentService(
  * @internal
  */
 export async function createPointInTimeDocumentServiceCore(
-	{
+	props: PointInTimeDocumentServiceProps,
+	dependencies: IPointInTimeDocumentServiceDependencies = {},
+): Promise<OdspPointInTimeDocumentService> {
+	const {
 		resolvedUrl,
 		targetSequenceNumber,
 		logger,
 		clientIsSummarizer,
 		persistedCache,
-		getStorageToken,
 		requestHeaders,
-		propagateClaimsChallenges,
 		createDocumentService,
-	}: IOdspPointInTimeDocumentServiceImplementationProps,
-	dependencies: IPointInTimeDocumentServiceDependencies = {},
-): Promise<OdspPointInTimeDocumentService> {
+	} = props;
 	const odspLogger = createOdspLogger(logger);
 	const extLogger = createChildLogger({ logger: odspLogger });
 	const odspResolvedUrl = getOdspResolvedUrl(resolvedUrl);
@@ -151,18 +168,12 @@ export async function createPointInTimeDocumentServiceCore(
 	const baseSelectionStartTime = performanceNow();
 	let baseResult: Awaited<ReturnType<IOdspVersionManager["findBaseForSeq"]>>;
 	try {
-		const versionManager = await (
-			dependencies.createVersionManager ??
-			(async (url, versionLogger, epochTracker) =>
-				createVersionManager(
-					url,
-					versionLogger,
-					epochTracker,
-					getStorageToken,
-					requestHeaders,
-					propagateClaimsChallenges,
-				))
-		)(odspResolvedUrl, extLogger, cacheAndTracker.epochTracker);
+		const versionManager = await (dependencies.createVersionManager ?? createVersionManager)(
+			odspResolvedUrl,
+			extLogger,
+			cacheAndTracker.epochTracker,
+			props,
+		);
 		baseResult = await versionManager.findBaseForSeq(targetSequenceNumber);
 	} catch (error) {
 		extLogger.sendErrorEvent(

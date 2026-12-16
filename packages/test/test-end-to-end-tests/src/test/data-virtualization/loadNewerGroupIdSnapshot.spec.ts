@@ -134,6 +134,8 @@ describeCompat(
 		};
 
 		const persistedCache = new TestPersistedCache();
+		// Summarizer containers are not tracked by the test object provider, so close them here.
+		const summarizersToClose: { close(): void }[] = [];
 		beforeEach("setup", async function () {
 			provider = getTestObjectProvider({ persistedCache });
 			if (!supportsDataVirtualization(provider)) {
@@ -141,6 +143,9 @@ describeCompat(
 			}
 		});
 		afterEach(async () => {
+			for (const summarizer of summarizersToClose.splice(0)) {
+				summarizer.close();
+			}
 			persistedCache.reset();
 		});
 
@@ -180,6 +185,7 @@ describeCompat(
 					"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 				}),
 			);
+			summarizersToClose.push(summarizer);
 			const { summaryVersion } = await summarizeNow(summarizer);
 			clearCacheIfOdsp(provider, persistedCache);
 			const container2 = await provider.loadContainer(
@@ -269,6 +275,7 @@ describeCompat(
 						"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 					}),
 				);
+			summarizersToClose.push(summarizer);
 			const { summaryVersion } = await summarizeNow(summarizer);
 			// Work around getEntryPoint returning the summarizer instead of a datastore
 			const runtimeS = (summarizingContainer as any).runtime as ContainerRuntime;
@@ -375,6 +382,7 @@ describeCompat(
 						"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 					}),
 				);
+				summarizersToClose.push(summarizer);
 
 				await provider.ensureSynchronized();
 				const { summaryVersion } = await summarizeNow(summarizer);
@@ -394,6 +402,7 @@ describeCompat(
 						"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 					}),
 				);
+				summarizersToClose.push(summarizer1);
 
 				const { summarizer: summarizer2, container: container2 } =
 					await createSummarizerFromFactory(
@@ -408,6 +417,7 @@ describeCompat(
 							"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 						}),
 					);
+				summarizersToClose.push(summarizer2);
 				await provider.ensureSynchronized();
 				// Pause the summarizer2 so we can generate a summary in the future
 				// Note: The summarizing containers don't get added to the loader container tracker, so we manually pause here
@@ -495,6 +505,7 @@ describeCompat(
 					"Fluid.Container.UseLoadingGroupIdForSnapshotFetch2": true,
 				}),
 			);
+			summarizersToClose.push(summarizer);
 
 			// Summarize
 			await provider.ensureSynchronized();
