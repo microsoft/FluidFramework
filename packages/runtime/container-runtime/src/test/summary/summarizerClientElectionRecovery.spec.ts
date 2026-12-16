@@ -22,6 +22,7 @@ describe("Summarizer Client Election Recovery", () => {
 	const testQuorum = new TestQuorumClients();
 	let currentSequenceNumber: number = 0;
 	const testDeltaManager = {
+		lastMessage: undefined,
 		get lastSequenceNumber() {
 			return currentSequenceNumber;
 		},

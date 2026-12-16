@@ -91,6 +91,10 @@ The tool adds these items to each generated region:
 3. The serialized transform output.
 4. A `prettier-ignore-end` comment.
 
+For MDX, the ignore-range comments have blank-line boundaries so Prettier recognizes the range.
+This keeps generated code and other content unchanged when formatting the destination, while authored content outside the region remains formattable.
+Markdown destinations retain their HTML-comment boundaries.
+
 The tool uses remark and GitHub Flavored Markdown to serialize generated content.
 The serializer can normalize lists, links, tables, and whitespace inside a generated region.
 

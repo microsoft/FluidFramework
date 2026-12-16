@@ -47,9 +47,9 @@ import { normalizeTransportData } from "./transport.js";
  * Implementation of {@link Sandboxing.Guest}.
  */
 export class GuestImplementation implements Sandboxing.Guest {
-	private readonly codec: GuestTransportCodec;
-	private readonly session: SandboxSessionEndpoint;
-	private readonly treeOptions: ForestOptions & ICodecOptions;
+	readonly #codec: GuestTransportCodec;
+	readonly #session: SandboxSessionEndpoint;
+	readonly #treeOptions: ForestOptions & ICodecOptions;
 
 	/**
 	 * The port connecting this Guest to the Host.
@@ -58,48 +58,46 @@ export class GuestImplementation implements Sandboxing.Guest {
 	 * The odd typing here is intentional and important.
 	 * Without it, we take an implicit dependency on DOM types, which may not be available in all environments.
 	 */
-	private readonly port: InstanceType<typeof MessagePort>;
+	readonly #port: InstanceType<typeof MessagePort>;
 
-	private readonly logger: TelemetryLoggerExt;
+	readonly #logger: TelemetryLoggerExt;
 	#synchronization: GuestSynchronization | undefined;
-	private viewableTree: ViewableTree | undefined;
-	private readonly initialized = makePromiseWithResolvers();
-	private disposed = false;
+	#viewableTree: ViewableTree | undefined;
+	readonly #initialized = makePromiseWithResolvers();
+	#disposed = false;
 
-	private readonly messageDispatcher = new DiscriminatedUnionDispatcher<
-		HostToGuestMessage,
-		[],
-		void
-	>({
-		hostInitialization: (message) => {
-			this.initialize(message);
+	readonly #messageDispatcher = new DiscriminatedUnionDispatcher<HostToGuestMessage, [], void>(
+		{
+			hostInitialization: (message) => {
+				this.#initialize(message);
+			},
+			hostUpdate: (message) => {
+				this.#getSynchronizationForMessage("Host update").receiveHostUpdate(message);
+			},
+			hostIdRange: (message) => {
+				this.#getSynchronizationForMessage("Host ID range").receiveHostIdRange(message);
+			},
+			guestChangeAck: (message) => {
+				this.#getSynchronizationForMessage("change acknowledgment").receiveChangeAck(message);
+			},
+			blobResponse: (message) => {
+				this.#getSynchronizationForMessage("blob response");
+				const blob = getTransportBuffer(message.blob);
+				assert(
+					blob !== undefined,
+					0xd6b /* Validated blob placeholder must have a registered buffer */,
+				);
+				this.#codec.receiveBlobResponse(message.requestId, blob);
+			},
+			blobResponseError: (message) => {
+				this.#getSynchronizationForMessage("blob response error");
+				this.#codec.receiveBlobResponseError(message.requestId, message.error);
+			},
+			sessionFailure: (message) => {
+				this.#session.fail(SandboxProtocolError.fromPeerMessage(message, "Host"), false);
+			},
 		},
-		hostUpdate: (message) => {
-			this.getSynchronizationForMessage("Host update").receiveHostUpdate(message);
-		},
-		hostIdRange: (message) => {
-			this.getSynchronizationForMessage("Host ID range").receiveHostIdRange(message);
-		},
-		guestChangeAck: (message) => {
-			this.getSynchronizationForMessage("change acknowledgment").receiveChangeAck(message);
-		},
-		blobResponse: (message) => {
-			this.getSynchronizationForMessage("blob response");
-			const blob = getTransportBuffer(message.blob);
-			assert(
-				blob !== undefined,
-				0xd6b /* Validated blob placeholder must have a registered buffer */,
-			);
-			this.codec.receiveBlobResponse(message.requestId, blob);
-		},
-		blobResponseError: (message) => {
-			this.getSynchronizationForMessage("blob response error");
-			this.codec.receiveBlobResponseError(message.requestId, message.error);
-		},
-		sessionFailure: (message) => {
-			this.session.fail(SandboxProtocolError.fromPeerMessage(message, "Host"), false);
-		},
-	});
+	);
 
 	/** Internal synchronization state exposed for testing. */
 	public get synchronization(): GuestSynchronization {
@@ -107,21 +105,21 @@ export class GuestImplementation implements Sandboxing.Guest {
 	}
 
 	public get tree(): ViewableTree {
-		return this.viewableTree ?? fail(0xd5a /* Guest accessed before initialization */);
+		return this.#viewableTree ?? fail(0xd5a /* Guest accessed before initialization */);
 	}
 
 	/** Receives and routes protocol messages from the Host. */
-	private readonly onMessage = (event: MessageEvent<unknown>): void => {
-		this.session.run(() => {
-			const normalized = this.codec.decode(event.data);
+	readonly #onMessage = (event: MessageEvent<unknown>): void => {
+		this.#session.run(() => {
+			const normalized = this.#codec.decode(event.data);
 			if (!hostToGuestMessageValidator.check(normalized)) {
 				throw new SandboxProtocolError("Invalid Host and Guest protocol message.");
 			}
-			this.messageDispatcher.dispatch(normalized);
+			this.#messageDispatcher.dispatch(normalized);
 		});
 	};
 
-	private getSynchronizationForMessage(messageName: string): GuestSynchronization {
+	#getSynchronizationForMessage(messageName: string): GuestSynchronization {
 		if (this.#synchronization === undefined) {
 			throw new SandboxProtocolError(
 				`The Guest received a ${messageName} before initialization.`,
@@ -131,8 +129,8 @@ export class GuestImplementation implements Sandboxing.Guest {
 	}
 
 	/** Reports a protocol message that the platform cannot deserialize. */
-	private readonly onMessageError = (): void => {
-		this.session.fail(
+	readonly #onMessageError = (): void => {
+		this.#session.fail(
 			new SandboxProtocolError("The Guest could not deserialize a protocol message."),
 		);
 	};
@@ -143,26 +141,26 @@ export class GuestImplementation implements Sandboxing.Guest {
 		logger,
 		handleProtocolError = throwProtocolError,
 	}: Sandboxing.GuestOptions) {
-		this.treeOptions = treeOptions;
-		this.port = port;
-		this.logger = createChildLogger({ logger, namespace: "Guest" });
-		this.session = new SandboxSessionEndpoint(
+		this.#treeOptions = treeOptions;
+		this.#port = port;
+		this.#logger = createChildLogger({ logger, namespace: "Guest" });
+		this.#session = new SandboxSessionEndpoint(
 			port,
 			(error) => {
 				// A failure can occur during a tree event. Do not dispose the views in this callback.
 				// Guest.dispose() releases them when the application cleans up.
 				this.#synchronization?.stop(error);
-				this.codec.dispose(error);
-				this.initialized.rejecter(error);
+				this.#codec.dispose(error);
+				this.#initialized.rejecter(error);
 			},
 			handleProtocolError,
 		);
-		this.codec = new GuestTransportCodec((message) =>
-			this.session.run(() => this.postMessage(message)),
+		this.#codec = new GuestTransportCodec((message) =>
+			this.#session.run(() => this.#postMessage(message)),
 		);
-		this.port.addEventListener("message", this.onMessage);
-		this.port.addEventListener("messageerror", this.onMessageError);
-		this.port.start();
+		this.#port.addEventListener("message", this.#onMessage);
+		this.#port.addEventListener("messageerror", this.#onMessageError);
+		this.#port.start();
 	}
 
 	/**
@@ -173,11 +171,11 @@ export class GuestImplementation implements Sandboxing.Guest {
 	 */
 	public static async create(options: Sandboxing.GuestOptions): Promise<GuestImplementation> {
 		const guest = new GuestImplementation(options);
-		await guest.initialized.promise;
+		await guest.#initialized.promise;
 		return guest;
 	}
 
-	private initialize(message: HostInitializationMessage): void {
+	#initialize(message: HostInitializationMessage): void {
 		if (this.#synchronization !== undefined) {
 			throw new SandboxProtocolError("The Guest received duplicate initialization.");
 		}
@@ -205,7 +203,7 @@ export class GuestImplementation implements Sandboxing.Guest {
 			idCompressor,
 		};
 		const hostTree = createIndependentTreeCheckout({
-			...this.treeOptions,
+			...this.#treeOptions,
 			content,
 		});
 		const synchronization = new GuestSynchronization(
@@ -217,13 +215,13 @@ export class GuestImplementation implements Sandboxing.Guest {
 				commits: message.commits,
 			},
 			idCompressor,
-			(protocolMessage) => this.postMessage(protocolMessage),
-			(action) => this.session.run(action),
-			(error) => this.session.fail(error),
-			this.logger,
+			(protocolMessage) => this.#postMessage(protocolMessage),
+			(action) => this.#session.run(action),
+			(error) => this.#session.fail(error),
+			this.#logger,
 		);
 		this.#synchronization = synchronization;
-		this.viewableTree = {
+		this.#viewableTree = {
 			viewWith<TRoot extends ImplicitFieldSchema>(
 				config: TreeViewConfiguration<TRoot>,
 			): TreeView<TRoot> {
@@ -234,39 +232,39 @@ export class GuestImplementation implements Sandboxing.Guest {
 				return view as TreeView<TRoot>;
 			},
 		};
-		this.initialized.resolver();
+		this.#initialized.resolver();
 	}
 
 	public dispose(): void {
-		if (this.disposed) {
+		if (this.#disposed) {
 			return;
 		}
-		this.disposed = true;
+		this.#disposed = true;
 		try {
-			this.session.dispose();
+			this.#session.dispose();
 		} finally {
 			// Even if stopping pending work fails, remove the listeners and release both
 			// checkouts before propagating the error.
-			this.port.removeEventListener("message", this.onMessage);
-			this.port.removeEventListener("messageerror", this.onMessageError);
+			this.#port.removeEventListener("message", this.#onMessage);
+			this.#port.removeEventListener("messageerror", this.#onMessageError);
 			this.#synchronization?.dispose();
 		}
 	}
 
 	public get error(): Error | undefined {
-		return this.session.error;
+		return this.#session.error;
 	}
 
-	private postMessage(message: GuestToHostMessage): void {
+	#postMessage(message: GuestToHostMessage): void {
 		const normalized = normalizeTransportData(message);
 		if (!guestToHostMessageValidator.check(normalized)) {
 			throw new SandboxProtocolError("Invalid Host and Guest protocol message.");
 		}
-		this.port.postMessage(this.codec.encode(normalized));
+		this.#port.postMessage(this.#codec.encode(normalized));
 	}
 
 	public get updateHostPromise(): Promise<void> | undefined {
-		this.session.breaker.use();
+		this.#session.breaker.use();
 		return this.#synchronization?.updateHostPromise;
 	}
 }

@@ -96,19 +96,19 @@ export class TaskManagerClass
 	private readonly taskQueues = new Map<string, string[]>();
 
 	// opWatcher emits for every op on this data store.  This is just a repackaging of processMessagesCore into events.
-	private readonly opWatcher: EventEmitter = new EventEmitter();
+	readonly #opWatcher: EventEmitter = new EventEmitter();
 	// queueWatcher emits an event whenever the consensus state of the task queues changes
-	private readonly queueWatcher: EventEmitter = new EventEmitter();
+	readonly #queueWatcher: EventEmitter = new EventEmitter();
 	// abandonWatcher emits an event whenever the local client calls abandon() on a task.
-	private readonly abandonWatcher: EventEmitter = new EventEmitter();
+	readonly #abandonWatcher: EventEmitter = new EventEmitter();
 	// connectionWatcher emits an event whenever we get connected or disconnected.
-	private readonly connectionWatcher: EventEmitter = new EventEmitter();
+	readonly #connectionWatcher: EventEmitter = new EventEmitter();
 	// completedWatcher emits an event whenever the local client receives a completed op.
-	private readonly completedWatcher: EventEmitter = new EventEmitter();
+	readonly #completedWatcher: EventEmitter = new EventEmitter();
 	// rollbackWatcher emits an event whenever a pending op is rolled back.
-	private readonly rollbackWatcher: EventEmitter = new EventEmitter();
+	readonly #rollbackWatcher: EventEmitter = new EventEmitter();
 	// attachedWatcher emits an event whenever the client becomes attached.
-	private readonly attachedWatcher: EventEmitter = new EventEmitter();
+	readonly #attachedWatcher: EventEmitter = new EventEmitter();
 
 	private nextPendingMessageId: number = 0;
 	/**
@@ -119,7 +119,7 @@ export class TaskManagerClass
 	/**
 	 * Tracks tasks that are this client is currently subscribed to.
 	 */
-	private readonly subscribedTasks = new Set<string>();
+	readonly #subscribedTasks = new Set<string>();
 
 	/**
 	 * Returns the clientId. Will return a placeholder if the runtime is detached and not yet assigned a clientId.
@@ -149,7 +149,7 @@ export class TaskManagerClass
 	) {
 		super(id, runtime, attributes, "fluid_taskManager_");
 
-		this.opWatcher.on(
+		this.#opWatcher.on(
 			"volunteer",
 			(taskId: string, clientId: string, local: boolean, messageId: number | undefined) => {
 				if (local) {
@@ -166,11 +166,11 @@ export class TaskManagerClass
 					}
 				}
 
-				this.addClientToQueue(taskId, clientId);
+				this.#addClientToQueue(taskId, clientId);
 			},
 		);
 
-		this.opWatcher.on(
+		this.#opWatcher.on(
 			"abandon",
 			(taskId: string, clientId: string, local: boolean, messageId: number | undefined) => {
 				if (local) {
@@ -185,14 +185,14 @@ export class TaskManagerClass
 					if (latestPendingOps.length === 0) {
 						this.latestPendingOps.delete(taskId);
 					}
-					this.abandonWatcher.emit("abandon", taskId, messageId);
+					this.#abandonWatcher.emit("abandon", taskId, messageId);
 				}
 
-				this.removeClientFromQueue(taskId, clientId);
+				this.#removeClientFromQueue(taskId, clientId);
 			},
 		);
 
-		this.opWatcher.on(
+		this.#opWatcher.on(
 			"complete",
 			(taskId: string, clientId: string, local: boolean, messageId: number | undefined) => {
 				if (local) {
@@ -210,16 +210,16 @@ export class TaskManagerClass
 				}
 
 				this.taskQueues.delete(taskId);
-				this.completedWatcher.emit("completed", taskId, messageId);
+				this.#completedWatcher.emit("completed", taskId, messageId);
 				this.emit("completed", taskId);
 			},
 		);
 
 		runtime.getQuorum().on("removeMember", (clientId: string) => {
-			this.removeClientFromAllQueues(clientId);
+			this.#removeClientFromAllQueues(clientId);
 		});
 
-		this.queueWatcher.on(
+		this.#queueWatcher.on(
 			"queueChange",
 			(taskId: string, oldLockHolder: string, newLockHolder: string) => {
 				// If oldLockHolder is placeholderClientId we need to emit the task was lost during the attach process
@@ -236,7 +236,7 @@ export class TaskManagerClass
 			},
 		);
 
-		this.connectionWatcher.on("disconnect", () => {
+		this.#connectionWatcher.on("disconnect", () => {
 			// Emit "lost" for any tasks we were assigned to.
 			for (const [taskId, clientQueue] of this.taskQueues.entries()) {
 				if (this.isAttached() && clientQueue[0] === this.clientId) {
@@ -246,7 +246,7 @@ export class TaskManagerClass
 
 			// Remove this client from all queues to reflect the new state, since being disconnected automatically removes
 			// this client from all queues.
-			this.removeClientFromAllQueues(this.clientId);
+			this.#removeClientFromAllQueues(this.clientId);
 		});
 	}
 
@@ -268,7 +268,7 @@ export class TaskManagerClass
 		}
 	}
 
-	private submitAbandonOp(taskId: string): void {
+	#submitAbandonOp(taskId: string): void {
 		const op: ITaskManagerAbandonOperation = {
 			type: "abandon",
 			taskId,
@@ -286,7 +286,7 @@ export class TaskManagerClass
 		}
 	}
 
-	private submitCompleteOp(taskId: string): void {
+	#submitCompleteOp(taskId: string): void {
 		const op: ITaskManagerCompletedOperation = {
 			type: "complete",
 			taskId,
@@ -309,7 +309,7 @@ export class TaskManagerClass
 		// If we are both queued and assigned, then we have the lock and do not
 		// have any pending abandon/complete ops. In this case we can resolve
 		// true immediately.
-		if (this.queuedOptimistically(taskId) && this.assigned(taskId)) {
+		if (this.#queuedOptimistically(taskId) && this.assigned(taskId)) {
 			return true;
 		}
 
@@ -323,7 +323,7 @@ export class TaskManagerClass
 
 		if (this.isDetached()) {
 			// Simulate auto-ack in detached scenario
-			this.addClientToQueue(taskId, this.clientId);
+			this.#addClientToQueue(taskId, this.clientId);
 			return true;
 		}
 
@@ -339,18 +339,18 @@ export class TaskManagerClass
 			// acquired the lock.
 			const nextPendingMessageId = this.nextPendingMessageId;
 			const setupListeners = (): void => {
-				this.queueWatcher.on("queueChange", checkIfAcquiredLock);
-				this.abandonWatcher.on("abandon", checkIfAbandoned);
-				this.connectionWatcher.on("disconnect", rejectOnDisconnect);
-				this.completedWatcher.on("completed", checkIfCompleted);
-				this.rollbackWatcher.on("rollback", checkIfRolledBack);
+				this.#queueWatcher.on("queueChange", checkIfAcquiredLock);
+				this.#abandonWatcher.on("abandon", checkIfAbandoned);
+				this.#connectionWatcher.on("disconnect", rejectOnDisconnect);
+				this.#completedWatcher.on("completed", checkIfCompleted);
+				this.#rollbackWatcher.on("rollback", checkIfRolledBack);
 			};
 			const removeListeners = (): void => {
-				this.queueWatcher.off("queueChange", checkIfAcquiredLock);
-				this.abandonWatcher.off("abandon", checkIfAbandoned);
-				this.connectionWatcher.off("disconnect", rejectOnDisconnect);
-				this.completedWatcher.off("completed", checkIfCompleted);
-				this.rollbackWatcher.off("rollback", checkIfRolledBack);
+				this.#queueWatcher.off("queueChange", checkIfAcquiredLock);
+				this.#abandonWatcher.off("abandon", checkIfAbandoned);
+				this.#connectionWatcher.off("disconnect", rejectOnDisconnect);
+				this.#completedWatcher.off("completed", checkIfCompleted);
+				this.#rollbackWatcher.off("rollback", checkIfRolledBack);
 			};
 
 			const checkIfAcquiredLock = (eventTaskId: string): void => {
@@ -408,7 +408,7 @@ export class TaskManagerClass
 			setupListeners();
 		});
 
-		if (!this.queuedOptimistically(taskId)) {
+		if (!this.#queuedOptimistically(taskId)) {
 			// Only send the volunteer op if we are not already queued.
 			this.submitVolunteerOp(taskId);
 		}
@@ -433,22 +433,22 @@ export class TaskManagerClass
 		};
 
 		const setupListeners = (): void => {
-			this.abandonWatcher.on("abandon", checkIfAbandoned);
-			this.connectionWatcher.on("disconnect", disconnectHandler);
-			this.completedWatcher.on("completed", checkIfCompleted);
-			this.rollbackWatcher.on("rollback", checkIfRolledBack);
+			this.#abandonWatcher.on("abandon", checkIfAbandoned);
+			this.#connectionWatcher.on("disconnect", disconnectHandler);
+			this.#completedWatcher.on("completed", checkIfCompleted);
+			this.#rollbackWatcher.on("rollback", checkIfRolledBack);
 		};
 		const removeListeners = (): void => {
-			this.abandonWatcher.off("abandon", checkIfAbandoned);
-			this.connectionWatcher.off("disconnect", disconnectHandler);
-			this.completedWatcher.off("completed", checkIfCompleted);
-			this.rollbackWatcher.off("rollback", checkIfRolledBack);
+			this.#abandonWatcher.off("abandon", checkIfAbandoned);
+			this.#connectionWatcher.off("disconnect", disconnectHandler);
+			this.#completedWatcher.off("completed", checkIfCompleted);
+			this.#rollbackWatcher.off("rollback", checkIfRolledBack);
 		};
 		const disconnectHandler = (): void => {
 			// If we are disconnected and have not already sent a volunteer op, then we should
 			// submit another volunteer op while disconnected. This will allow the op to be
 			// picked up by resubmitCore() and resubmitted when we reconnect.
-			if (!this.queuedOptimistically(taskId)) {
+			if (!this.#queuedOptimistically(taskId)) {
 				submitVolunteerOp();
 			}
 		};
@@ -472,7 +472,7 @@ export class TaskManagerClass
 				return;
 			}
 			removeListeners();
-			this.subscribedTasks.delete(taskId);
+			this.#subscribedTasks.delete(taskId);
 			abandoned = true;
 		};
 
@@ -489,7 +489,7 @@ export class TaskManagerClass
 				return;
 			}
 			removeListeners();
-			this.subscribedTasks.delete(taskId);
+			this.#subscribedTasks.delete(taskId);
 			abandoned = true;
 		};
 
@@ -499,7 +499,7 @@ export class TaskManagerClass
 			}
 
 			removeListeners();
-			this.subscribedTasks.delete(taskId);
+			this.#subscribedTasks.delete(taskId);
 			abandoned = true;
 		};
 
@@ -507,42 +507,42 @@ export class TaskManagerClass
 
 		if (this.isDetached()) {
 			// Simulate auto-ack in detached scenario
-			this.addClientToQueue(taskId, this.clientId);
+			this.#addClientToQueue(taskId, this.clientId);
 			// Because we volunteered with placeholderClientId, we need to wait for when we attach and are assigned
 			// a real clientId. At that point we should re-enter the queue with a real volunteer op (assuming we are
 			// connected).
-			this.attachedWatcher.once("attached", () => {
+			this.#attachedWatcher.once("attached", () => {
 				// We call scrubClientsNotInQuorum() in case our clientId changed during the attach process.
-				this.scrubClientsNotInQuorum();
+				this.#scrubClientsNotInQuorum();
 				// Make sure abandon() was not called while we were detached.
 				if (!abandoned) {
 					submitVolunteerOp();
 				}
 			});
-		} else if (!this.queuedOptimistically(taskId)) {
+		} else if (!this.#queuedOptimistically(taskId)) {
 			// We don't need to send a second volunteer op if we just sent one.
 			submitVolunteerOp();
 		}
-		this.subscribedTasks.add(taskId);
+		this.#subscribedTasks.add(taskId);
 	}
 
 	public abandon(taskId: string): void {
 		// Always allow abandon if the client is subscribed to allow clients to unsubscribe while disconnected.
 		// Otherwise, we should check to make sure the client is optimistically queued for the task before trying to abandon.
-		if (!this.queuedOptimistically(taskId) && !this.subscribed(taskId)) {
+		if (!this.#queuedOptimistically(taskId) && !this.subscribed(taskId)) {
 			// Nothing to do
 			return;
 		}
 
 		if (this.isDetached()) {
 			// Simulate auto-ack in detached scenario
-			this.removeClientFromQueue(taskId, this.clientId);
-			this.abandonWatcher.emit("abandon", taskId);
+			this.#removeClientFromQueue(taskId, this.clientId);
+			this.#abandonWatcher.emit("abandon", taskId);
 			return;
 		}
 
-		this.submitAbandonOp(taskId);
-		this.abandonWatcher.emit("abandon", taskId);
+		this.#submitAbandonOp(taskId);
+		this.#abandonWatcher.emit("abandon", taskId);
 	}
 
 	public assigned(taskId: string): boolean {
@@ -563,7 +563,7 @@ export class TaskManagerClass
 	}
 
 	public subscribed(taskId: string): boolean {
-		return this.subscribedTasks.has(taskId);
+		return this.#subscribedTasks.has(taskId);
 	}
 
 	public complete(taskId: string): void {
@@ -575,7 +575,7 @@ export class TaskManagerClass
 		// we are attached. Additionally, we don't need to check if we are connected while detached.
 		if (this.isDetached()) {
 			this.taskQueues.delete(taskId);
-			this.completedWatcher.emit("completed", taskId);
+			this.#completedWatcher.emit("completed", taskId);
 			this.emit("completed", taskId);
 			return;
 		}
@@ -583,7 +583,7 @@ export class TaskManagerClass
 		if (!this.connected) {
 			throw new Error("Attempted to complete task in disconnected state");
 		}
-		this.submitCompleteOp(taskId);
+		this.#submitCompleteOp(taskId);
 	}
 
 	public canVolunteer(): boolean {
@@ -604,11 +604,11 @@ export class TaskManagerClass
 			// If the runtime has still not been assigned a clientId, we should not summarize with the placeholder
 			// clientIds and instead remove them from the queues and require the client to re-volunteer when assigned
 			// a new clientId.
-			this.removeClientFromAllQueues(placeholderClientId);
+			this.#removeClientFromAllQueues(placeholderClientId);
 		} else {
 			// If the runtime has been assigned an actual clientId by now, we can replace the placeholder clientIds
 			// and maintain the task assignment.
-			this.replacePlaceholderInAllQueues();
+			this.#replacePlaceholderInAllQueues();
 		}
 
 		// Only include tasks if there are clients in the queue.
@@ -627,18 +627,18 @@ export class TaskManagerClass
 		for (const [taskId, clientIdQueue] of content) {
 			this.taskQueues.set(taskId, clientIdQueue);
 		}
-		this.scrubClientsNotInQuorum();
+		this.#scrubClientsNotInQuorum();
 	}
 
 	/***/
 	protected initializeLocalCore(): void {}
 
 	protected onDisconnect(): void {
-		this.connectionWatcher.emit("disconnect");
+		this.#connectionWatcher.emit("disconnect");
 	}
 
 	protected onConnect(): void {
-		this.connectionWatcher.emit("connect");
+		this.#connectionWatcher.emit("connect");
 	}
 
 	/**
@@ -685,7 +685,7 @@ export class TaskManagerClass
 
 			switch (op.type) {
 				case "volunteer": {
-					this.opWatcher.emit(
+					this.#opWatcher.emit(
 						"volunteer",
 						op.taskId,
 						messageEnvelope.clientId,
@@ -696,7 +696,7 @@ export class TaskManagerClass
 				}
 
 				case "abandon": {
-					this.opWatcher.emit(
+					this.#opWatcher.emit(
 						"abandon",
 						op.taskId,
 						messageEnvelope.clientId,
@@ -707,7 +707,7 @@ export class TaskManagerClass
 				}
 
 				case "complete": {
-					this.opWatcher.emit(
+					this.#opWatcher.emit(
 						"complete",
 						op.taskId,
 						messageEnvelope.clientId,
@@ -724,7 +724,7 @@ export class TaskManagerClass
 		}
 	}
 
-	private addClientToQueue(taskId: string, clientId: string): void {
+	#addClientToQueue(taskId: string, clientId: string): void {
 		// Ensure that the clientId exists in the quorum, or it is placeholderClientId (detached scenario)
 		if (
 			this.runtime.getQuorum().getMembers().has(clientId) ||
@@ -748,12 +748,12 @@ export class TaskManagerClass
 			clientQueue.push(clientId);
 			const newLockHolder = clientQueue[0];
 			if (newLockHolder !== oldLockHolder) {
-				this.queueWatcher.emit("queueChange", taskId, oldLockHolder, newLockHolder);
+				this.#queueWatcher.emit("queueChange", taskId, oldLockHolder, newLockHolder);
 			}
 		}
 	}
 
-	private removeClientFromQueue(taskId: string, clientId: string): void {
+	#removeClientFromQueue(taskId: string, clientId: string): void {
 		const clientQueue = this.taskQueues.get(taskId);
 		if (clientQueue === undefined) {
 			return;
@@ -771,13 +771,13 @@ export class TaskManagerClass
 		}
 		const newLockHolder = clientQueue[0];
 		if (newLockHolder !== oldLockHolder) {
-			this.queueWatcher.emit("queueChange", taskId, oldLockHolder, newLockHolder);
+			this.#queueWatcher.emit("queueChange", taskId, oldLockHolder, newLockHolder);
 		}
 	}
 
-	private removeClientFromAllQueues(clientId: string): void {
+	#removeClientFromAllQueues(clientId: string): void {
 		for (const taskId of this.taskQueues.keys()) {
-			this.removeClientFromQueue(taskId, clientId);
+			this.#removeClientFromQueue(taskId, clientId);
 		}
 	}
 
@@ -785,7 +785,7 @@ export class TaskManagerClass
 	 * Will replace all instances of the placeholderClientId with the current clientId. This should only be called when
 	 * transitioning from detached to attached and this.runtime.clientId is defined.
 	 */
-	private replacePlaceholderInAllQueues(): void {
+	#replacePlaceholderInAllQueues(): void {
 		assert(
 			this.runtime.clientId !== undefined,
 			0x475 /* this.runtime.clientId should be defined */,
@@ -805,7 +805,7 @@ export class TaskManagerClass
 
 	// This seems like it should be unnecessary if we can trust to receive the join/leave messages and
 	// also have an accurate snapshot.
-	private scrubClientsNotInQuorum(): void {
+	#scrubClientsNotInQuorum(): void {
 		const quorum = this.runtime.getQuorum();
 		for (const [taskId, clientQueue] of this.taskQueues) {
 			const filteredClientQueue = clientQueue.filter(
@@ -817,7 +817,7 @@ export class TaskManagerClass
 				} else {
 					this.taskQueues.set(taskId, filteredClientQueue);
 				}
-				this.queueWatcher.emit("queueChange", taskId);
+				this.#queueWatcher.emit("queueChange", taskId);
 			}
 		}
 	}
@@ -826,7 +826,7 @@ export class TaskManagerClass
 	 * Checks whether this client is currently assigned or in queue to become assigned, while also accounting
 	 * for the latest pending ops.
 	 */
-	private queuedOptimistically(taskId: string): boolean {
+	#queuedOptimistically(taskId: string): boolean {
 		const inQueue = this.taskQueues.get(taskId)?.includes(this.clientId) ?? false;
 		const latestPendingOps = this.latestPendingOps.get(taskId);
 
@@ -876,10 +876,10 @@ export class TaskManagerClass
 		if (latestPendingOps.length === 0) {
 			this.latestPendingOps.delete(content.taskId);
 		}
-		this.rollbackWatcher.emit("rollback", content.taskId);
+		this.#rollbackWatcher.emit("rollback", content.taskId);
 	}
 
 	protected didAttach(): void {
-		this.attachedWatcher.emit("attached");
+		this.#attachedWatcher.emit("attached");
 	}
 }
