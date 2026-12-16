@@ -236,7 +236,7 @@ export namespace TreeViewAlpha {
 				view.upgradeSchema();
 				assert(
 					view.compatibility.canView,
-					"A permitted schema upgrade must make the view usable",
+					0xe89 /* A permitted schema upgrade must make the view usable */,
 				);
 			}
 			return { canView: true, view };
@@ -294,7 +294,7 @@ export namespace TreeViewAlpha {
 			view.initialize(initialContent);
 			assert(
 				view.compatibility.canView,
-				"A newly initialized tree must support its own view schema",
+				0xe8a /* A newly initialized tree must support its own view schema */,
 			);
 			return asTreeViewAlpha(view);
 		} catch (error) {

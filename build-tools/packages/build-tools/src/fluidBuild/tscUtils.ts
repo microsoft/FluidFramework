@@ -232,6 +232,10 @@ export type UnionToIntersection<T> = (T extends T ? (k: T) => unknown : never) e
  */
 export interface TscUtil<TSTypes extends tsTypes = tsTypes> {
 	tsLib: TSTypes;
+	/**
+	 * Parses a compiler command.
+	 * @throws Throws an error if the command requests unsupported TypeScript build mode.
+	 */
 	parseCommandLine: (command: string) => ReturnType<TSTypes["parseCommandLine"]> | undefined;
 	findConfigFile: (
 		directory: string,
@@ -270,52 +274,29 @@ function createTscUtil<TSTypes extends tsTypes>(tsLib: TSTypes): TscUtil<TSTypes
 		parseCommandLine: (
 			command: string,
 		): ReturnType<TSTypes["parseCommandLine"]> | undefined => {
-			// TODO: parse the command line for real, split space for now.
+			// TODO: parse the command line for real, split on whitespace for now.
 			// In case of fluid-tsc, replace those parts with 'tsc' before split.
-			const args = command.replace(fluidTscRegEx, "tsc").split(" ");
+			const args = command.trim().replace(fluidTscRegEx, "tsc").split(/\s+/);
 			if (command.includes("&&")) {
 				console.warn("Warning: '&&' is not supported in tsc command.");
 			}
 
 			const slicedArgs = args.slice(1);
-
-			// TypeScript uses a separate parseBuildCommand() API for `tsc -b`.
-			// In TS <5.9, parseCommandLine() also accepted `-b`, but 5.9 removed
-			// that. Use isBuildCommand/parseBuildCommand when available (TS 5.9+),
-			// otherwise fall back to parseCommandLine which handles it.
-			if ("isBuildCommand" in tsLib && tsLib.isBuildCommand(slicedArgs)) {
-				const buildResult = tsLib.parseBuildCommand(slicedArgs);
-				if (buildResult.errors.length) {
-					console.error(
-						`Error parsing tsc build command: ${command} (split into ${JSON.stringify(slicedArgs)}).`,
-					);
-					for (const error of buildResult.errors) {
-						console.error(error);
-					}
-					return undefined;
-				}
-				// Map parseBuildCommand result to ParsedCommandLine shape so
-				// callers can check options.build and use fileNames for projects.
-				const result = {
-					options: { build: true },
-					fileNames: buildResult.projects,
-					errors: [],
-				} satisfies ts54Types.ParsedCommandLine satisfies ts59Types.ParsedCommandLine satisfies ts60Types.ParsedCommandLine;
-				return result as ReturnType<TSTypes["parseCommandLine"]>;
+			const parsedCommand = tsLib.parseCommandLine(slicedArgs);
+			if (
+				("isBuildCommand" in tsLib && tsLib.isBuildCommand(slicedArgs)) ||
+				parsedCommand.options.build
+			) {
+				// Build mode ignores imported package changes outside tsconfig project references.
+				// https://github.com/microsoft/TypeScript/issues/57780
+				throw new Error(
+					`TypeScript build mode (--build/-b) is not supported. Use --project with incremental compilation instead: ${command}`,
+				);
 			}
-
-			let filteredArgs = slicedArgs;
-			// workaround for https://github.com/microsoft/TypeScript/issues/59095
-			// TODO: This breaks --force (by removing it). Find a way to fix --force.
-			// See code in leaf/tscTask.ts which adds --force.
-			if (filteredArgs.at(-1) === "--force") {
-				filteredArgs = filteredArgs.slice(0, filteredArgs.length - 1);
-			}
-			const parsedCommand = tsLib.parseCommandLine(filteredArgs);
 
 			if (parsedCommand.errors.length) {
 				console.error(
-					`Error parsing tsc command: ${command} (split into ${JSON.stringify(filteredArgs)}).`,
+					`Error parsing tsc command: ${command} (split into ${JSON.stringify(slicedArgs)}).`,
 				);
 				for (const error of parsedCommand.errors) {
 					console.error(error);

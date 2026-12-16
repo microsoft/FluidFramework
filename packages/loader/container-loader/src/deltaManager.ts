@@ -163,7 +163,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	public get disposed(): boolean {
-		return this._closed;
+		return this.#_closed;
 	}
 
 	public get IDeltaSender(): IDeltaSender {
@@ -174,7 +174,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private fetchReason: string | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
-	private currentlyProcessingOps: boolean = false;
+	#currentlyProcessingOps: boolean = false;
 
 	// The minimum sequence number and last sequence number received from the server
 	private minSequenceNumber: number = 0;
@@ -187,7 +187,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	//   It's never less than lastQueuedSequenceNumber
 	// * lastProcessedSequenceNumber - last processed sequence number
 	private lastQueuedSequenceNumber: number = 0;
-	private lastObservedSeqNumber: number = 0;
+	#lastObservedSeqNumber: number = 0;
 	private lastProcessedSequenceNumber: number = 0;
 	private lastProcessedMessage: ISequencedDocumentMessage | undefined;
 
@@ -195,51 +195,61 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	 * Map of clientId to the last observed message from that client. This is used to validate
 	 * that clientSequenceNumbers are always increasing for a given clientId.
 	 */
-	private readonly lastObservedMessageByClient = new Map<string, ISequencedDocumentMessage>();
+	readonly #lastObservedMessageByClient = new Map<string, ISequencedDocumentMessage>();
 
 	/**
 	 * Count the number of noops sent by the client which may not be acked
 	 */
-	private noOpCount: number = 0;
+	#noOpCount: number = 0;
 	/**
 	 * Track clientSequenceNumber of the last op
 	 */
-	private lastClientSequenceNumber: number = 0;
+	#lastClientSequenceNumber: number = 0;
 
 	/**
 	 * Track down the ops size.
 	 */
 	private opsSize: number = 0;
-	private prevEnqueueMessagesReason: string | undefined;
+	#prevEnqueueMessagesReason: string | undefined;
 	private previouslyProcessedMessage: ISequencedDocumentMessage | undefined;
+	/**
+	 * The sequence number of the last op in the loaded snapshot or pending state,
+	 * or already queued for processing, when DeltaManager starts establishing this connection.
+	 * This value does not change when more ops arrive.
+	 *
+	 * This field is undefined if `attachOpHandler()` has not established the loaded sequence number when the connection starts.
+	 * We do not set it from a snapshot loaded later, because that snapshot can already include this connection's `ClientJoin`.
+	 * Comparing the join with the snapshot's sequence number would incorrectly reject a valid repeated delivery.
+	 */
+	private connectionSequenceBaseline: number | undefined;
 
 	// The sequence number we initially loaded from
 	// In case of reading from a snapshot or pending state, its value will be equal to
 	// the last message that got serialized.
-	private initSequenceNumber: number = 0;
+	#initSequenceNumber: number = 0;
 
 	private readonly _inbound: DeltaQueue<ISequencedDocumentMessage>;
 	private readonly _inboundSignal: DeltaQueue<
 		ISignalMessage<{ type: never; content: JsonString<unknown> }>
 	>;
 
-	private _closed = false;
+	#_closed = false;
 	private _disposed = false;
 
 	private handler: IDeltaHandlerStrategy | undefined;
 	private deltaStorage: IDocumentDeltaStorageService | undefined;
 
-	private readonly throttlingIdSet = new Set<string>();
-	private timeTillThrottling: number = 0;
+	readonly #throttlingIdSet = new Set<string>();
+	#timeTillThrottling: number = 0;
 
 	public readonly closeAbortController = new AbortController();
 
-	private readonly deltaStorageDelayId = uuid();
-	private readonly deltaStreamDelayId = uuid();
+	readonly #deltaStorageDelayId = uuid();
+	readonly #deltaStreamDelayId = uuid();
 
 	private messageBuffer: IDocumentMessage[] = [];
 
-	private _checkpointSequenceNumber: number | undefined;
+	#_checkpointSequenceNumber: number | undefined;
 
 	public get inbound(): IDeltaQueue<ISequencedDocumentMessage> {
 		return this._inbound;
@@ -250,7 +260,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	public get initialSequenceNumber(): number {
-		return this.initSequenceNumber;
+		return this.#initSequenceNumber;
 	}
 
 	public get lastSequenceNumber(): number {
@@ -262,7 +272,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	public get lastKnownSeqNumber(): number {
-		return this.lastObservedSeqNumber;
+		return this.#lastObservedSeqNumber;
 	}
 
 	public get minimumSequenceNumber(): number {
@@ -276,7 +286,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	public get hasCheckpointSequenceNumber(): boolean {
 		// Valid to be called only if we have active connection.
 		assert(this.connectionManager.connected, 0x0df /* "Missing active connection" */);
-		return this._checkpointSequenceNumber !== undefined;
+		return this.#_checkpointSequenceNumber !== undefined;
 	}
 
 	// Forwarding connection manager properties / IDeltaManager implementation
@@ -334,7 +344,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		this.messageBuffer.push(message);
 
 		if (message.type === MessageType.NoOp) {
-			this.noOpCount++;
+			this.#noOpCount++;
 		}
 
 		this.emit("submitOp", message);
@@ -385,7 +395,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		return {
 			sequenceNumber: this.lastSequenceNumber,
 			opsSize: this.opsSize > 0 ? this.opsSize : undefined,
-			deltaManagerState: this._disposed ? "disposed" : this._closed ? "closed" : "open",
+			deltaManagerState: this._disposed ? "disposed" : this.#_closed ? "closed" : "open",
 			...this.connectionManager.connectionProps,
 		};
 	}
@@ -408,7 +418,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// A bunch of useful sequence numbers to understand if we are holding some ops from processing
 			lastQueuedSequenceNumber: this.lastQueuedSequenceNumber, // last sequential op
 			lastProcessedSequenceNumber: this.lastProcessedSequenceNumber, // same as above, but after processing
-			lastObserved: this.lastObservedSeqNumber, // last sequence we ever saw; may have gaps with above.
+			lastObserved: this.#lastObservedSeqNumber, // last sequence we ever saw; may have gaps with above.
 			// connection info
 			...this.connectionManager.connectionVerboseProps,
 			pendingOps: this.pending.length, // Do we have any pending ops?
@@ -452,7 +462,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				}
 			},
 			reconnectionDelayHandler: (delayMs: number, error: unknown) =>
-				this.emitDelayInfo(this.deltaStreamDelayId, delayMs, error),
+				this.emitDelayInfo(this.#deltaStreamDelayId, delayMs, error),
 			closeHandler: (error: ICriticalContainerError | undefined) => this.close(error),
 			disconnectHandler: (reason: IConnectionStateChangeReason) =>
 				this.disconnectHandler(reason),
@@ -473,7 +483,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 		this.connectionManager = createConnectionManager(props);
 		this._inbound = new DeltaQueue<ISequencedDocumentMessage>((op) => {
-			this.processInboundMessage(op);
+			this.#processInboundMessage(op);
 		});
 
 		this._inbound.on("error", (error) => {
@@ -510,24 +520,27 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private cancelEstablishingConnection(reason: IConnectionStateChangeReason): void {
+		this.connectionSequenceBaseline = undefined;
 		this.emit("cancelEstablishingConnection", reason);
 	}
 
 	private establishingConnection(reason: IConnectionStateChangeReason): void {
+		this.connectionSequenceBaseline =
+			this.handler === undefined ? undefined : this.lastQueuedSequenceNumber;
 		this.emit("establishingConnection", reason);
 	}
 
 	private connectHandler(connection: IConnectionDetailsInternal): void {
-		this.refreshDelayInfo(this.deltaStreamDelayId);
+		this.refreshDelayInfo(this.#deltaStreamDelayId);
 
 		const props = this.connectionManager.connectionVerboseProps;
 		props.connectionLastQueuedSequenceNumber = this.lastQueuedSequenceNumber;
-		props.connectionLastObservedSeqNumber = this.lastObservedSeqNumber;
+		props.connectionLastObservedSeqNumber = this.#lastObservedSeqNumber;
 
 		const checkpointSequenceNumber = connection.checkpointSequenceNumber;
-		this._checkpointSequenceNumber = checkpointSequenceNumber;
+		this.#_checkpointSequenceNumber = checkpointSequenceNumber;
 		if (checkpointSequenceNumber !== undefined) {
-			this.updateLatestKnownOpSeqNumber(checkpointSequenceNumber);
+			this.#updateLatestKnownOpSeqNumber(checkpointSequenceNumber);
 		}
 
 		// We cancel all ops on lost of connectivity, and rely on DDSes to resubmit them.
@@ -541,14 +554,14 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		);
 
 		this.opsSize = 0;
-		this.noOpCount = 0;
+		this.#noOpCount = 0;
 
 		this.emit(
 			"connect",
 			connection,
 			checkpointSequenceNumber === undefined
 				? undefined
-				: this.lastObservedSeqNumber - this.lastSequenceNumber,
+				: this.#lastObservedSeqNumber - this.lastSequenceNumber,
 		);
 
 		// If we got some initial ops, then we know the gap and call above fetched ops to fill it.
@@ -558,11 +571,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		if (checkpointSequenceNumber !== undefined) {
 			// We know how far we are behind (roughly). If it's non-zero gap, fetch ops right away.
 			if (checkpointSequenceNumber > this.lastQueuedSequenceNumber) {
-				this.fetchMissingDeltas("AfterConnection");
+				this.#fetchMissingDeltas("AfterConnection");
 			}
 			// we do not know the gap, and we will not learn about it if socket is quite - have to ask.
 		} else if (connection.mode === "read") {
-			this.fetchMissingDeltas("AfterReadConnection");
+			this.#fetchMissingDeltas("AfterReadConnection");
 		}
 	}
 
@@ -591,12 +604,12 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		prefetchType: "cached" | "all" | "none" = "none",
 		lastProcessedSequenceNumber: number = snapshotSequenceNumber,
 	): Promise<void> {
-		this.initSequenceNumber = snapshotSequenceNumber;
+		this.#initSequenceNumber = snapshotSequenceNumber;
 		this.lastProcessedSequenceNumber = lastProcessedSequenceNumber;
 		this.minSequenceNumber = minSequenceNumber;
 		this.lastQueuedSequenceNumber = lastProcessedSequenceNumber;
 		// The connection may already have supplied a checkpoint newer than the loaded state.
-		this.updateLatestKnownOpSeqNumber(lastProcessedSequenceNumber);
+		this.#updateLatestKnownOpSeqNumber(lastProcessedSequenceNumber);
 
 		// We will use same check in other places to make sure all the seq number above are set properly.
 		assert(
@@ -617,7 +630,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			0x268 /* "There can't be pending fetch that early in boot sequence!" */,
 		);
 
-		if (this._closed) {
+		if (this.#_closed) {
 			return;
 		}
 
@@ -626,7 +639,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 		if (prefetchType !== "none") {
 			const cacheOnly = prefetchType === "cached";
-			await this.fetchMissingDeltasCore(`DocumentOpen_${prefetchType}`, cacheOnly);
+			await this.#fetchMissingDeltasCore(`DocumentOpen_${prefetchType}`, cacheOnly);
 
 			// Keep going with fetching ops from storage once we have all cached ops in.
 			// But do not block load and make this request async / not blocking this api.
@@ -634,7 +647,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// (which in most cases will happen when we are done processing cached ops)
 			if (cacheOnly) {
 				// fire and forget
-				this.fetchMissingDeltas("PostDocumentOpen");
+				this.#fetchMissingDeltas("PostDocumentOpen");
 			}
 		}
 
@@ -664,7 +677,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		// on the wire, we might be always behind.
 		// See comment at the end of "connect" handler
 		if (fetchOpsFromStorage) {
-			this.fetchMissingDeltas(args.reason.text);
+			this.#fetchMissingDeltas(args.reason.text);
 		}
 
 		this.connectionManager.connect(args.reason, args.mode);
@@ -695,7 +708,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// Once we have any op coming in from socket, we can cancel it as it's not needed any more.
 			// That said, if we have socket connection, make sure we got ops up to checkpointSequenceNumber!
 			cancelFetch = (op: ISequencedDocumentMessage): boolean =>
-				op.sequenceNumber >= this.lastObservedSeqNumber;
+				op.sequenceNumber >= this.#lastObservedSeqNumber;
 		} else {
 			const lastExpectedOp = to - 1; // make it inclusive!
 
@@ -788,13 +801,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	 * - close cannot be called after dispose
 	 */
 	public close(error?: ICriticalContainerError): void {
-		if (this._closed) {
+		if (this.#_closed) {
 			return;
 		}
-		this._closed = true;
+		this.#_closed = true;
 
 		this.connectionManager.dispose(error, true /* switchToReadonly */);
-		this.clearQueues();
+		this.#clearQueues();
 		this.emit("closed", error);
 	}
 
@@ -815,10 +828,10 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		}
 
 		this._disposed = true;
-		this._closed = true; // We consider "disposed" as a further state than "closed"
+		this.#_closed = true; // We consider "disposed" as a further state than "closed"
 
 		this.connectionManager.dispose(error, false /* switchToReadonly */);
-		this.clearQueues();
+		this.#clearQueues();
 
 		// This needs to be the last thing we do (before removing listeners), as it causes
 		// Container to dispose context and break ability of data stores / runtime to "hear" from delta manager.
@@ -826,7 +839,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		this.removeAllListeners();
 	}
 
-	private clearQueues(): void {
+	#clearQueues(): void {
 		this.closeAbortController.abort("DeltaManager is closed");
 
 		this._inbound.clear();
@@ -842,14 +855,15 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	public refreshDelayInfo(id: string): void {
-		this.throttlingIdSet.delete(id);
-		if (this.throttlingIdSet.size === 0) {
-			this.timeTillThrottling = 0;
+		this.#throttlingIdSet.delete(id);
+		if (this.#throttlingIdSet.size === 0) {
+			this.#timeTillThrottling = 0;
 		}
 	}
 
 	private disconnectHandler(reason: IConnectionStateChangeReason): void {
 		this.messageBuffer.length = 0;
+		this.connectionSequenceBaseline = undefined;
 		this.emit("disconnect", reason.text, reason.error);
 	}
 
@@ -861,9 +875,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	 */
 	public emitDelayInfo(id: string, delayMs: number, error: unknown): void {
 		const timeNow = Date.now();
-		this.throttlingIdSet.add(id);
-		if (delayMs > 0 && timeNow + delayMs > this.timeTillThrottling) {
-			this.timeTillThrottling = timeNow + delayMs;
+		this.#throttlingIdSet.add(id);
+		if (delayMs > 0 && timeNow + delayMs > this.#timeTillThrottling) {
+			this.#timeTillThrottling = timeNow + delayMs;
 
 			const throttlingWarning: IThrottlingWarning = ThrottlingWarning.wrap(
 				error,
@@ -881,7 +895,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	// reuse.
 	// Also payload goes to telemetry, so no content or anything else that shouldn't be logged for privacy reasons
 	// Note: It's possible for a duplicate op to be broadcasted and have everything the same except the timestamp.
-	private comparableMessagePayload(m: ISequencedDocumentMessage): string {
+	#comparableMessagePayload(m: ISequencedDocumentMessage): string {
 		return `${m.clientId}-${m.type}-${m.minimumSequenceNumber}-${m.referenceSequenceNumber}-${m.timestamp}`;
 	}
 
@@ -889,19 +903,19 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	 * Validates that the clientSequenceNumber for a given clientId is always increasing.
 	 * @param message - The message to validate.
 	 */
-	private validateClientSequenceNumberConsistency(message: ISequencedDocumentMessage): void {
+	#validateClientSequenceNumberConsistency(message: ISequencedDocumentMessage): void {
 		// Once client leaves, we no longer need to track its last observed message as the client won't send messages.
 		if (message.type === MessageType.ClientLeave) {
 			const systemLeaveMessage = message as ISequencedDocumentSystemMessage;
 			const clientId = JSON.parse(systemLeaveMessage.data) as string;
-			this.lastObservedMessageByClient.delete(clientId);
+			this.#lastObservedMessageByClient.delete(clientId);
 		}
 
 		if (message.clientId === null) {
 			return;
 		}
 
-		const lastObservedClientMessage = this.lastObservedMessageByClient.get(message.clientId);
+		const lastObservedClientMessage = this.#lastObservedMessageByClient.get(message.clientId);
 		if (
 			lastObservedClientMessage !== undefined &&
 			message.clientSequenceNumber <= lastObservedClientMessage.clientSequenceNumber
@@ -930,7 +944,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			);
 			this.close(error);
 		}
-		this.lastObservedMessageByClient.set(message.clientId, message);
+		this.#lastObservedMessageByClient.set(message.clientId, message);
 	}
 
 	private enqueueMessages(
@@ -942,7 +956,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// We did not setup handler yet.
 			// This happens when we connect to web socket faster than we get attributes for container
 			// and thus faster than attachOpHandler() is called
-			// this.lastProcessedSequenceNumber is still zero, so we can't rely on this.fetchMissingDeltas()
+			// this.lastProcessedSequenceNumber is still zero, so we can't rely on this.#fetchMissingDeltas()
 			// to do the right thing.
 			this.pending = [...this.pending, ...messages];
 			return;
@@ -1017,7 +1031,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				this.logger.sendPerformanceEvent({
 					eventName,
 					reason,
-					previousReason: this.prevEnqueueMessagesReason,
+					previousReason: this.#prevEnqueueMessagesReason,
 					from,
 					to: last + 1, // exclusive, being consistent with the other telemetry / APIs
 					length: messages.length,
@@ -1032,7 +1046,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			}
 		}
 
-		this.updateLatestKnownOpSeqNumber(messages[messages.length - 1].sequenceNumber);
+		this.#updateLatestKnownOpSeqNumber(messages[messages.length - 1].sequenceNumber);
 
 		const n = this.previouslyProcessedMessage?.sequenceNumber;
 		assert(
@@ -1043,11 +1057,14 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		for (const message of messages) {
 			// Check that the messages are arriving in the expected order
 			if (message.sequenceNumber <= this.lastQueuedSequenceNumber) {
+				if (this.validateSelfJoinSequenceNumber(message)) {
+					return;
+				}
 				// Validate that we do not have data loss, i.e. sequencing is reset and started again
 				// with numbers that this client already observed before.
 				if (this.previouslyProcessedMessage?.sequenceNumber === message.sequenceNumber) {
-					const message1 = this.comparableMessagePayload(this.previouslyProcessedMessage);
-					const message2 = this.comparableMessagePayload(message);
+					const message1 = this.#comparableMessagePayload(this.previouslyProcessedMessage);
+					const message2 = this.#comparableMessagePayload(message);
 					if (message1 !== message2) {
 						const error = new NonRetryableError(
 							// This looks like a data corruption but the culprit was that the file was overwritten
@@ -1072,26 +1089,89 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 					}
 				}
 			} else if (message.sequenceNumber === this.lastQueuedSequenceNumber + 1) {
-				this.validateClientSequenceNumberConsistency(message);
+				this.#validateClientSequenceNumberConsistency(message);
 				this.lastQueuedSequenceNumber = message.sequenceNumber;
 				this.previouslyProcessedMessage = message;
 				this._inbound.push(message);
 			} else {
 				this.pending.push(message);
-				this.fetchMissingDeltas(reason, message.sequenceNumber);
+				this.#fetchMissingDeltas(reason, message.sequenceNumber);
 			}
 		}
 
 		// When / if we report a gap in ops in the future, we want telemetry to correctly reflect source
 		// of prior ops. But if we have some out of order ops (this.pending), then reporting current reason
 		// becomes not accurate, as the gap existed before current batch, so we should just report "unknown".
-		this.prevEnqueueMessagesReason = this.pending.length > 0 ? "unknown" : reason;
+		this.#prevEnqueueMessagesReason = this.pending.length > 0 ? "unknown" : reason;
 	}
 
-	private processInboundMessage(message: ISequencedDocumentMessage): void {
+	/**
+	 * Logs discarded self-joins and checks them against state known before connecting.
+	 *
+	 * A discarded join may be valid storage/socket overlap. Log it even without a baseline
+	 * so a later NoJoinOp can be distinguished from a join that never arrived.
+	 *
+	 * @param message - An op being discarded because its sequence number is already queued.
+	 * Only ClientJoin messages naming the active connection are logged and checked.
+	 * @returns true if invalid join data or a self-join at or below the pre-connection baseline
+	 * closes the DeltaManager; the caller must stop processing.
+	 * Returns false otherwise, including when initialization occurred after connection start.
+	 */
+	private validateSelfJoinSequenceNumber(message: ISequencedDocumentMessage): boolean {
+		const clientId = this.connectionManager.clientId;
+		if (clientId === undefined || message.type !== MessageType.ClientJoin) {
+			return false;
+		}
+		let joiningClientId: unknown;
+		try {
+			const systemJoinMessage = message as ISequencedDocumentSystemMessage;
+			const join = JSON.parse(systemJoinMessage.data) as { clientId: unknown };
+			joiningClientId = join.clientId;
+		} catch (error) {
+			// Buffered joins are also inspected during attachment, outside incomingOpHandler.
+			this.logger.sendErrorEvent({ eventName: "EnqueueMessages_Exception" }, error);
+			this.close(normalizeError(error));
+			return true;
+		}
+		if (joiningClientId !== clientId) {
+			return false;
+		}
+
+		const telemetryProps = {
+			clientId,
+			selfJoinSequenceNumber: message.sequenceNumber,
+			connectionSequenceBaseline: this.connectionSequenceBaseline,
+			snapshotSequenceNumber: this.#initSequenceNumber,
+			lastProcessedSequenceNumber: this.lastProcessedSequenceNumber,
+			lastQueuedSequenceNumber: this.lastQueuedSequenceNumber,
+			lastKnownSequenceNumber: this.#lastObservedSeqNumber,
+		};
+		this.logger.sendTelemetryEvent({ eventName: "SkippedSelfJoin", ...telemetryProps });
+
+		if (
+			this.connectionSequenceBaseline === undefined ||
+			message.sequenceNumber > this.connectionSequenceBaseline
+		) {
+			return false;
+		}
+
+		this.close(
+			new NonRetryableError(
+				"The current connection's self-join predates the client's pre-connection state",
+				DriverErrorTypes.fileOverwrittenInStorage,
+				{
+					...telemetryProps,
+					driverVersion: undefined,
+				},
+			),
+		);
+		return true;
+	}
+
+	#processInboundMessage(message: ISequencedDocumentMessage): void {
 		const startTime = Date.now();
-		assert(!this.currentlyProcessingOps, 0x3af /* Already processing ops. */);
-		this.currentlyProcessingOps = true;
+		assert(!this.#currentlyProcessingOps, 0x3af /* Already processing ops. */);
+		this.#currentlyProcessingOps = true;
 		this.lastProcessedMessage = message;
 
 		const isString = typeof message.clientId === "string";
@@ -1114,14 +1194,15 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			this.connectionManager.clientId === message.clientId
 		) {
 			if (message.type === MessageType.NoOp) {
-				this.noOpCount--;
+				this.#noOpCount--;
 			}
-			const clientSeqNumGap = message.clientSequenceNumber - this.lastClientSequenceNumber - 1;
-			this.noOpCount -= clientSeqNumGap;
-			if (this.noOpCount < 0) {
+			const clientSeqNumGap =
+				message.clientSequenceNumber - this.#lastClientSequenceNumber - 1;
+			this.#noOpCount -= clientSeqNumGap;
+			if (this.#noOpCount < 0) {
 				throw new Error(`gap in client sequence number: ${clientSeqNumGap}`);
 			}
-			this.lastClientSequenceNumber = message.clientSequenceNumber;
+			this.#lastClientSequenceNumber = message.clientSequenceNumber;
 		}
 
 		this.connectionManager.beforeProcessingIncomingOp(message);
@@ -1171,7 +1252,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 		// a bunch of code assumes that this is true
 		assert(
-			this.lastProcessedSequenceNumber <= this.lastObservedSeqNumber,
+			this.lastProcessedSequenceNumber <= this.#lastObservedSeqNumber,
 			0x267 /* "lastObservedSeqNumber should be updated first" */,
 		);
 
@@ -1179,7 +1260,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			throw new Error("Attempted to process an inbound message without a handler attached");
 		}
 		this.handler.process(message);
-		this.currentlyProcessingOps = false;
+		this.#currentlyProcessingOps = false;
 		const endTime = Date.now();
 
 		// Should be last, after changing this.lastProcessedSequenceNumber above, as many callers
@@ -1190,8 +1271,8 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	/**
 	 * Retrieves the missing deltas between the given sequence numbers
 	 */
-	private fetchMissingDeltas(reasonArg: string, to?: number): void {
-		this.fetchMissingDeltasCore(reasonArg, false /* cacheOnly */, to).catch((error) => {
+	#fetchMissingDeltas(reasonArg: string, to?: number): void {
+		this.#fetchMissingDeltasCore(reasonArg, false /* cacheOnly */, to).catch((error) => {
 			this.logger.sendErrorEvent({ eventName: "fetchMissingDeltasException" }, error);
 		});
 	}
@@ -1199,7 +1280,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	/**
 	 * Retrieves the missing deltas between the given sequence numbers
 	 */
-	private async fetchMissingDeltasCore(
+	async #fetchMissingDeltasCore(
 		reason: string,
 		cacheOnly: boolean,
 		to?: number,
@@ -1209,7 +1290,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			return;
 		}
 
-		if (this._closed) {
+		if (this.#_closed) {
 			this.logger.sendTelemetryEvent({
 				eventName: "fetchMissingDeltasClosedConnection",
 				reason,
@@ -1246,7 +1327,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				to,
 				fetchReason,
 				(messages) => {
-					this.refreshDelayInfo(this.deltaStorageDelayId);
+					this.refreshDelayInfo(this.#deltaStorageDelayId);
 					this.enqueueMessages(messages, fetchReason);
 				},
 				cacheOnly,
@@ -1255,7 +1336,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			this.logger.sendErrorEvent({ eventName: "GetDeltas_Exception" }, error);
 			this.close(normalizeError(error));
 		} finally {
-			this.refreshDelayInfo(this.deltaStorageDelayId);
+			this.refreshDelayInfo(this.#deltaStorageDelayId);
 			this.fetchReason = undefined;
 			this.processPendingOps(reason);
 		}
@@ -1265,7 +1346,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	 * Sorts pending ops and attempts to apply them
 	 */
 	private processPendingOps(reason?: string): void {
-		if (this._closed) {
+		if (this.#_closed) {
 			return;
 		}
 
@@ -1291,15 +1372,15 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// (the other 50%), and thus these errors below should be looked at even if code below results in
 			// recovery.
 			// eslint-disable-next-line unicorn/no-lonely-if -- Docs make more sense like this
-			if (this.lastQueuedSequenceNumber < this.lastObservedSeqNumber) {
-				this.fetchMissingDeltas("OpsBehind");
+			if (this.lastQueuedSequenceNumber < this.#lastObservedSeqNumber) {
+				this.#fetchMissingDeltas("OpsBehind");
 			}
 		}
 	}
 
-	private updateLatestKnownOpSeqNumber(seq: number): void {
-		if (this.lastObservedSeqNumber < seq) {
-			this.lastObservedSeqNumber = seq;
+	#updateLatestKnownOpSeqNumber(seq: number): void {
+		if (this.#lastObservedSeqNumber < seq) {
+			this.#lastObservedSeqNumber = seq;
 		}
 	}
 }

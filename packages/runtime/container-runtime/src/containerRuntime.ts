@@ -1326,16 +1326,22 @@ export class ContainerRuntime
 			recentBatchInfo,
 		);
 
-		runtime.sharePendingBlobs();
+		try {
+			runtime.sharePendingBlobs();
 
-		// Initialize the base state of the runtime before it's returned.
-		await runtime.initializeBaseState(context.loader);
+			// Initialize the base state of the runtime before it's returned.
+			await runtime.initializeBaseState(context.loader);
 
-		// Apply stashed ops with a reference sequence number equal to the sequence number of the snapshot,
-		// or zero. This must be done before Container replays saved ops.
-		await runtime.pendingStateManager.applyStashedOpsAt(runtimeSequenceNumber ?? 0);
+			// Apply stashed ops with a reference sequence number equal to the sequence number of the snapshot,
+			// or zero. This must be done before Container replays saved ops.
+			await runtime.pendingStateManager.applyStashedOpsAt(runtimeSequenceNumber ?? 0);
 
-		return { runtime };
+			return { runtime };
+		} catch (error) {
+			// The loader cannot dispose this runtime until initialization returns it.
+			runtime.dispose(normalizeError(error));
+			throw error;
+		}
 	}
 
 	public readonly options: Record<string | number, unknown>;
@@ -2494,7 +2500,7 @@ export class ContainerRuntime
 			SummarizerClientElection.clientDetailsPermitElection(this.clientDetails)
 		) {
 			// Interactive clients coordinate automatic summarizer creation.
-			this.summarizerClientElection = new SummarizerClientElection(
+			const election = new SummarizerClientElection(
 				this.baseLogger,
 				this.innerDeltaManager,
 				this._quorum,
@@ -2502,6 +2508,8 @@ export class ContainerRuntime
 				maxOpsSinceLastSummary,
 				this.electedSummarizerData ?? this.innerDeltaManager.lastSequenceNumber,
 			);
+
+			this.summarizerClientElection = election;
 
 			const defaultAction = (): void => {
 				if (summaryCollection.opsSinceLastAck > maxOpsSinceLastSummary) {
@@ -2527,12 +2535,24 @@ export class ContainerRuntime
 			summaryCollection.on("default", defaultAction);
 
 			// Create the SummaryManager and mark the initial state
+			const createSummarizer = formCreateSummarizerFn(loader);
 			this.summaryManager = new SummaryManager(
-				this.summarizerClientElection,
+				election,
 				this, // IConnectedState
 				summaryCollection,
 				this.baseLogger,
-				formCreateSummarizerFn(loader),
+				async () => {
+					const quorumTelemetry = election.getSummarizerQuorumTelemetry();
+					if (quorumTelemetry.summarizerCount > 0) {
+						this.mc.logger.sendTelemetryEvent({
+							...quorumTelemetry,
+							eventName: "SummarizerCreationRequestedWithSummarizerInQuorum",
+							trigger: "creationRequest",
+							requestingClientId: this.clientId,
+						});
+					}
+					return createSummarizer();
+				},
 				new Throttler(
 					60 * 1000, // 60 sec delay window
 					30 * 1000, // 30 sec max delay

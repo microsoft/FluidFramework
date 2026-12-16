@@ -109,17 +109,21 @@ function generateNoOpWithCellId(mark: Mark): CellMark<NoopMark> {
 }
 
 class RebaseQueue {
-	private readonly baseMarks: MarkQueue;
-	private readonly newMarks: MarkQueue;
-	private readonly baseMarksCellSources: ReadonlySet<RevisionTag | undefined>;
-	private readonly newMarksCellSources: ReadonlySet<RevisionTag | undefined>;
+	readonly #baseMarks: MarkQueue;
+	readonly #newMarks: MarkQueue;
+	readonly #baseMarksCellSources: ReadonlySet<RevisionTag | undefined>;
+	readonly #newMarksCellSources: ReadonlySet<RevisionTag | undefined>;
+	readonly #metadata: RevisionMetadataSource;
+	readonly #moveEffects: RebaseNodeManager;
 
 	public constructor(
 		baseMarks: Changeset,
 		newMarks: Changeset,
-		private readonly metadata: RevisionMetadataSource,
-		private readonly moveEffects: RebaseNodeManager,
+		metadata: RevisionMetadataSource,
+		moveEffects: RebaseNodeManager,
 	) {
+		this.#metadata = metadata;
+		this.#moveEffects = moveEffects;
 		const baseQueryFunc: NodeRangeQueryFunc = (mark) => {
 			let count = mark.count;
 			if (isAttach(mark)) {
@@ -143,32 +147,32 @@ class RebaseQueue {
 				: moveEffects.doesBaseAttachNodes(mark.cellId, count).length;
 		};
 
-		this.baseMarks = new MarkQueue(baseMarks, baseQueryFunc);
-		this.newMarks = new MarkQueue(newMarks, (mark) => mark.count);
-		this.baseMarksCellSources = cellSourcesFromMarks(baseMarks, getInputCellId);
-		this.newMarksCellSources = cellSourcesFromMarks(newMarks, getInputCellId);
+		this.#baseMarks = new MarkQueue(baseMarks, baseQueryFunc);
+		this.#newMarks = new MarkQueue(newMarks, (mark) => mark.count);
+		this.#baseMarksCellSources = cellSourcesFromMarks(baseMarks, getInputCellId);
+		this.#newMarksCellSources = cellSourcesFromMarks(newMarks, getInputCellId);
 	}
 
 	public isEmpty(): boolean {
-		return this.baseMarks.isEmpty() && this.newMarks.isEmpty();
+		return this.#baseMarks.isEmpty() && this.#newMarks.isEmpty();
 	}
 
 	public pop(): RebaseMarks {
-		const baseMark = this.baseMarks.peek();
-		const newMark = this.newMarks.peek();
+		const baseMark = this.#baseMarks.peek();
+		const newMark = this.#newMarks.peek();
 		assert(
 			!(baseMark === undefined && newMark === undefined),
 			0x722 /* Cannot pop from empty queue */,
 		);
 
 		if (baseMark === undefined) {
-			const dequeuedNewMark = this.newMarks.dequeue();
+			const dequeuedNewMark = this.#newMarks.dequeue();
 			return {
 				baseMark: generateNoOpWithCellId(dequeuedNewMark),
 				newMark: dequeuedNewMark,
 			};
 		} else if (newMark === undefined) {
-			return this.dequeueBase();
+			return this.#dequeueBase();
 		} else if (areInputCellsEmpty(baseMark) && areInputCellsEmpty(newMark)) {
 			const baseId = getInputCellId(baseMark);
 			const newId = getInputCellId(newMark);
@@ -179,40 +183,40 @@ class RebaseQueue {
 			const comparison = compareCellPositionsUsingTombstones(
 				baseId,
 				newId,
-				this.baseMarksCellSources,
-				this.newMarksCellSources,
-				this.metadata,
+				this.#baseMarksCellSources,
+				this.#newMarksCellSources,
+				this.#metadata,
 			);
 			switch (comparison) {
 				case CellOrder.SameCell: {
-					return this.dequeueBoth();
+					return this.#dequeueBoth();
 				}
 				case CellOrder.OldThenNew: {
-					return this.dequeueBase();
+					return this.#dequeueBase();
 				}
 				case CellOrder.NewThenOld: {
-					return this.dequeueNew();
+					return this.#dequeueNew();
 				}
 				default: {
 					unreachableCase(comparison);
 				}
 			}
 		} else if (areInputCellsEmpty(newMark)) {
-			return this.dequeueNew();
+			return this.#dequeueNew();
 		} else if (areInputCellsEmpty(baseMark)) {
-			return this.dequeueBase();
+			return this.#dequeueBase();
 		} else {
-			return this.dequeueBoth();
+			return this.#dequeueBoth();
 		}
 	}
 
-	private dequeueBase(length?: number): RebaseMarks {
+	#dequeueBase(length?: number): RebaseMarks {
 		const baseMark =
-			length === undefined ? this.baseMarks.dequeue() : this.baseMarks.dequeueUpTo(length);
+			length === undefined ? this.#baseMarks.dequeue() : this.#baseMarks.dequeueUpTo(length);
 
 		let newMark: Mark = generateNoOpWithCellId(baseMark);
 
-		const movedEffect = getMovedEffectFromBaseMark(this.moveEffects, baseMark);
+		const movedEffect = getMovedEffectFromBaseMark(this.#moveEffects, baseMark);
 
 		if (movedEffect !== undefined) {
 			newMark = addMovedMarkEffect(newMark, movedEffect);
@@ -224,22 +228,22 @@ class RebaseQueue {
 		};
 	}
 
-	private dequeueNew(): RebaseMarks {
-		const newMark = this.newMarks.dequeue();
+	#dequeueNew(): RebaseMarks {
+		const newMark = this.#newMarks.dequeue();
 		return { newMark, baseMark: generateNoOpWithCellId(newMark) };
 	}
 
-	private dequeueBoth(): RebaseMarks {
-		const baseMark = this.baseMarks.peek();
-		const newMark = this.newMarks.peek();
+	#dequeueBoth(): RebaseMarks {
+		const baseMark = this.#baseMarks.peek();
+		const newMark = this.#newMarks.peek();
 		assert(
 			baseMark !== undefined && newMark !== undefined,
 			0x69c /* Cannot dequeue both unless both mark queues are non-empty */,
 		);
 		const length = Math.min(newMark.count, baseMark.count);
-		const sizedBaseMark = this.baseMarks.dequeueUpTo(length);
-		const sizedNewMark = this.newMarks.dequeueUpTo(length);
-		const movedMark = getMovedEffectFromBaseMark(this.moveEffects, sizedBaseMark);
+		const sizedBaseMark = this.#baseMarks.dequeueUpTo(length);
+		const sizedNewMark = this.#newMarks.dequeueUpTo(length);
+		const movedMark = getMovedEffectFromBaseMark(this.#moveEffects, sizedBaseMark);
 		return {
 			baseMark: sizedBaseMark,
 			newMark:
