@@ -567,44 +567,44 @@ Only the last column describes what SharedTree actually supports.
 
 - **A** is the old stored representation. **B** is the representation proposed for coexistence. **Keep** means B retains A's storage rules, even where the new view hides something. **Change** means the rules differ. It does _not_ assert that A can be upgraded in place.
 - **Old reads/writes B** asks about the old client on the proposed representation. **New reads/writes A** asks about the new client on an _unchanged_ historical document. Neither side gets a free conversion first. A new writer may need to change the stored schema even when the new reader could make sense of every old value.
-- **● Yes** means the operation works across the full stated domain. **◐ Part** means the mechanism gives a useful but incomplete view (a projection or placeholder), or permits only some edits. **○ No** means there's no such fallback for the affected value. **Open** marks an unresolved design question. A write result concerns the edits themselves, given a target; it doesn't imply that the writer could read that target.
-- For writes, assume precise edits that preserve unrelated, hidden content. **● Yes** includes creating instances of the writer's own types; it doesn't grant the ability to invent unknown values. A copy that promises fidelity must also preserve hidden content. Unless stated otherwise, keys, identities, meanings and merge rules stay fixed.
+- **✅ Yes** means the operation works across the full stated domain. **🟡 Part** means the mechanism gives a useful but incomplete view (a projection or placeholder), or permits only some edits. **❌ No** means there's no such fallback for the affected value. **Open** marks an unresolved design question. A write result concerns the edits themselves, given a target; it doesn't imply that the writer could read that target.
+- For writes, assume precise edits that preserve unrelated, hidden content. **✅ Yes** includes creating instances of the writer's own types; it doesn't grant the ability to invent unknown values. A copy that promises fidelity must also preserve hidden content. Unless stated otherwise, keys, identities, meanings and merge rules stay fixed.
 
-For example, in the required-to-optional row an old writer can still supply a name (●) even though its reader can't display every nameless dog (○).
-A new reader can display every old dog (●), but its writer can't clear the name in A (◐).
+For example, in the required-to-optional row an old writer can still supply a name (✅) even though its reader can't display every nameless dog (❌).
+A new reader can display every old dog (✅), but its writer can't clear the name in A (🟡).
 Today's typed view does not expose those four permissions separately.
 
-| Change | Mechanism and necessary assumption | Old reads B | Old writes B | New reads A | New writes A | Storage | SharedTree at the snapshot |
+| Change | Notes | Old reads B | Old writes B | New reads A | New writes A | Storage | Current support (12/15/2026) |
 | --- | --- | :---: | :---: | :---: | :---: | --- | --- |
-| Change local metadata | No persisted meaning changes | ● | ● | ● | ● | Keep | Supported for client-local metadata. |
-| Rename a property | Both names address the same stored key | ● | ● | ● | ● | Keep | Supported by `FieldProps.key`. |
-| Rename a type in source | Retain the factory scope and type identifier | ● | ● | ● | ● | Keep | Supported. |
-| Give a type a different view identifier | Translate identifiers in both directions, including reflection | ● | ● | ● | ● | Keep | No general identifier alias. Changing the stored identifier is breaking. |
-| Replace a stored key or type identifier outright | No alias; each view expects its own required key or sole type | ○ | ○ | ○ | ○ | Change | Not a supported rename. Copying data once doesn't synchronize edits. |
-| Reuse a retired key for an incompatible value | A permits strings, B permits only arrays; no translation | ○ | ○ | ○ | ○ | Change | Rejected even if the field is currently empty. |
-| Add an allowed type, including at the root | Ordinary closed union; old reader has no fallback | ○ | ● | ● | ◐ | Change | Widening can upgrade A. The unprepared old view rejects B. |
-| Add an allowed type known in advance | Old client already understands it; don't enable new writes on A | ● | ● | ● | ◐ | Change | Beta `staged()` prepares that intermediate client. |
-| Add an unforeseen type | Old reader already supports opaque children and preserves their identity | ◐ | ● | ● | ◐ | Change | Beta `ExtensibleUnionNode` approximates this with a preexisting wrapper. |
-| Filter unknown sequence children | Hidden entries survive; positions and ranges need a translation rule | ◐ | Open | ● | ◐ | Change | Research idea. Cannot hide the sole required child this way. |
-| Stop interpreting an allowed type | New view treats legacy children as opaque; old writers may still create them | ● | ● | ◐ | ● | Keep | No general opaque fallback for an ordinary union. Retaining type support is different from deleting it. |
-| Forbid a formerly allowed type | B has no such children; new reader has no legacy handler | ● | ◐ | ○ | ● | Change | Existing allowed types cannot be narrowed away by a normal upgrade. |
-| Replace `Dog` with `Dog2` alongside old data | B permits both; each reader can preserve an unfamiliar type opaquely | ◐ | ● | ◐ | ◐ | Change | Staging the addition is possible. Automatic conversion and identity preservation are not supplied. |
-| Cancel a never-enabled type | Neither stored schema ever permitted it; no existing writer could insert it | ● | ● | ● | ● | Keep | Supported for a never-enabled staged declaration, not an enabled but unused one. |
-| Add an optional field to a closed object | Old reader rejects any unknown key, but writers can omit the new field | ○ | ● | ● | ◐ | Change | A strict old view rejects B. Enabling tolerance only in the new client doesn't help. |
-| Add an optional field to a tolerant object | Old view already tolerates unknown fields; omission is valid | ◐ | ● | ● | ◐ | Change | Supported with tolerance. The new typed view needs an upgrade on A. |
-| Hide an optional field | New view preserves hidden values and can omit the field on creation | ● | ● | ◐ | ● | Keep | Supported with tolerance. Later upgrades retain it in 3.14 and above. |
-| Omit the same field from newly created documents | B has no declaration for the key; the new view tolerates it on A | ● | ◐ | ◐ | ● | Change | Old clients must add the field by upgrading fresh B documents. This does not shrink existing A documents. |
-| Restore a hidden optional field | The document retained its key, type and data; old view tolerates it | ◐ | ● | ● | ● | Keep | Direct on retained documents. On a fresh document without that key this is an addition. |
-| Add a sequence field | An empty sequence is valid; old code can ignore it | ◐ | ● | ● | ◐ | Change | Conceptual field case. An optional array property also introduces an array node. |
-| Hide a sequence field | Preserve the old sequence; a new parent may have zero children there | ● | ● | ◐ | ● | Keep | No arbitrary sequence-valued object property in the typed API. |
-| Add a required field | Old code can rename an existing dog but can't create one; no default for A | ◐ | ◐ | ○ | ◐ | Change | Blocked in place. The old typed view doesn't get partial access to B. |
-| Hide a required field | A still requires it; new code has no way to supply it on creation | ● | ● | ◐ | ◐ | Keep | Unknown optional field support does not cover required fields. |
-| Remove a required field from storage | B forbids the key; no side channel for its previous value | ○ | ◐ | ◐ | ◐ | Change | Blocked in place. Hiding the field and erasing it are different operations. |
-| Make a required field optional | Old writers still supply a value; new writers can clear it only on B | ○ | ● | ● | ◐ | Change | Relaxation can be staged with alpha `stagedOptional()`. |
-| Make an optional field required | No assumed value for an absent field | ● | ◐ | ○ | ● | Change | Not a safe narrowing. An old client's possible relaxation of B doesn't fix the new reader on A. |
-| Expose a required value over an optional field | Missing has an agreed meaning; present values are stored normally | ● | ● | ● | ● | Keep | Application-level derived value, not a stored requirement. Construction defaults alone don't adapt old data. |
-| Change a singleton to a list | A holds zero or one; B permits many; preserve the original child | ○ | ◐ | ● | ◐ | Change | No general edit adapter. Concurrent assignments need not mean sequence insertions. |
-| Change merge behavior at the same key | Same readable values; no agreed translation of concurrent operations | ● | Open | ● | Open | Change | Shape compatibility alone is insufficient. |
-| Object to map | Old view projects known keys; map accepts every old field's values | ◐ | ● | ● | ◐ | Change | A compatible map can upgrade the object, not directly view it. Old object views reject the map. |
-| Map to object | New view projects fixed optional keys; their values fit the old map | ● | ◐ | ◐ | ● | Change | Map-to-object upgrade is rejected, even with optional properties. |
-| Present the same keyed data as either interface | Both sides accept exactly the same keys, values, presence and edit rules | ● | ● | ● | ● | Keep | Map and record share a stored model. This is not a general map/object alias. |
+| Change local metadata | No persisted meaning changes | ✅ | ✅ | ✅ | ✅ | Keep | Supported for client-local metadata. |
+| Rename a property | Both names address the same stored key | ✅ | ✅ | ✅ | ✅ | Keep | Supported by `FieldProps.key`. |
+| Rename a type in source | Retain the factory scope and type identifier | ✅ | ✅ | ✅ | ✅ | Keep | Supported. |
+| Give a type a different view identifier | Translate identifiers in both directions, including reflection | ✅ | ✅ | ✅ | ✅ | Keep | No general identifier alias. Changing the stored identifier is breaking. |
+| Replace a stored key or type identifier outright | No alias; each view expects its own required key or sole type | ❌ | ❌ | ❌ | ❌ | Change | Not a supported rename. Copying data once doesn't synchronize edits. |
+| Reuse a retired key for an incompatible value | A permits strings, B permits only arrays; no translation | ❌ | ❌ | ❌ | ❌ | Change | Rejected even if the field is currently empty. |
+| Add an allowed type, including at the root | Ordinary closed union; old reader has no fallback | ❌ | ✅ | ✅ | 🟡 | Change | Widening can upgrade A. The unprepared old view rejects B. |
+| Add an allowed type known in advance | Old client already understands it; don't enable new writes on A | ✅ | ✅ | ✅ | 🟡 | Change | Beta `staged()` prepares that intermediate client. |
+| Add an unforeseen type | Old reader already supports opaque children and preserves their identity | 🟡 | ✅ | ✅ | 🟡 | Change | Beta `ExtensibleUnionNode` approximates this with a preexisting wrapper. |
+| Filter unknown sequence children | Hidden entries survive; positions and ranges need a translation rule | 🟡 | Open | ✅ | 🟡 | Change | Research idea. Cannot hide the sole required child this way. |
+| Stop interpreting an allowed type | New view treats legacy children as opaque; old writers may still create them | ✅ | ✅ | 🟡 | ✅ | Keep | No general opaque fallback for an ordinary union. Retaining type support is different from deleting it. |
+| Forbid a formerly allowed type | B has no such children; new reader has no legacy handler | ✅ | 🟡 | ❌ | ✅ | Change | Existing allowed types cannot be narrowed away by a normal upgrade. |
+| Replace `Dog` with `Dog2` alongside old data | B permits both; each reader can preserve an unfamiliar type opaquely | 🟡 | ✅ | 🟡 | 🟡 | Change | Staging the addition is possible. Automatic conversion and identity preservation are not supplied. |
+| Cancel a never-enabled type | Neither stored schema ever permitted it; no existing writer could insert it | ✅ | ✅ | ✅ | ✅ | Keep | Supported for a never-enabled staged declaration, not an enabled but unused one. |
+| Add an optional field to a closed object | Old reader rejects any unknown key, but writers can omit the new field | ❌ | ✅ | ✅ | 🟡 | Change | A strict old view rejects B. Enabling tolerance only in the new client doesn't help. |
+| Add an optional field to a tolerant object | Old view already tolerates unknown fields; omission is valid | 🟡 | ✅ | ✅ | 🟡 | Change | Supported with tolerance. The new typed view needs an upgrade on A. |
+| Hide an optional field | New view preserves hidden values and can omit the field on creation | ✅ | ✅ | 🟡 | ✅ | Keep | Supported with tolerance. Later upgrades retain it in 3.14 and above. |
+| Omit the same field from newly created documents | B has no declaration for the key; the new view tolerates it on A | ✅ | 🟡 | 🟡 | ✅ | Change | Old clients must add the field by upgrading fresh B documents. This does not shrink existing A documents. |
+| Restore a hidden optional field | The document retained its key, type and data; old view tolerates it | 🟡 | ✅ | ✅ | ✅ | Keep | Direct on retained documents. On a fresh document without that key this is an addition. |
+| Add a sequence field | An empty sequence is valid; old code can ignore it | 🟡 | ✅ | ✅ | 🟡 | Change | Conceptual field case. An optional array property also introduces an array node. |
+| Hide a sequence field | Preserve the old sequence; a new parent may have zero children there | ✅ | ✅ | 🟡 | ✅ | Keep | No arbitrary sequence-valued object property in the typed API. |
+| Add a required field | Old code can rename an existing dog but can't create one; no default for A | 🟡 | 🟡 | ❌ | 🟡 | Change | Blocked in place. The old typed view doesn't get partial access to B. |
+| Hide a required field | A still requires it; new code has no way to supply it on creation | ✅ | ✅ | 🟡 | 🟡 | Keep | Unknown optional field support does not cover required fields. |
+| Remove a required field from storage | B forbids the key; no side channel for its previous value | ❌ | 🟡 | 🟡 | 🟡 | Change | Blocked in place. Hiding the field and erasing it are different operations. |
+| Make a required field optional | Old writers still supply a value; new writers can clear it only on B | ❌ | ✅ | ✅ | 🟡 | Change | Relaxation can be staged with alpha `stagedOptional()`. |
+| Make an optional field required | No assumed value for an absent field | ✅ | 🟡 | ❌ | ✅ | Change | Not a safe narrowing. An old client's possible relaxation of B doesn't fix the new reader on A. |
+| Expose a required value over an optional field | Missing has an agreed meaning; present values are stored normally | ✅ | ✅ | ✅ | ✅ | Keep | Application-level derived value, not a stored requirement. Construction defaults alone don't adapt old data. |
+| Change a singleton to a list | A holds zero or one; B permits many; preserve the original child | ❌ | 🟡 | ✅ | 🟡 | Change | No general edit adapter. Concurrent assignments need not mean sequence insertions. |
+| Change merge behavior at the same key | Same readable values; no agreed translation of concurrent operations | ✅ | Open | ✅ | Open | Change | Shape compatibility alone is insufficient. |
+| Object to map | Old view projects known keys; map accepts every old field's values | 🟡 | ✅ | ✅ | 🟡 | Change | A compatible map can upgrade the object, not directly view it. Old object views reject the map. |
+| Map to object | New view projects fixed optional keys; their values fit the old map | ✅ | 🟡 | 🟡 | ✅ | Change | Map-to-object upgrade is rejected, even with optional properties. |
+| Present the same keyed data as either interface | Both sides accept exactly the same keys, values, presence and edit rules | ✅ | ✅ | ✅ | ✅ | Keep | Map and record share a stored model. This is not a general map/object alias. |
