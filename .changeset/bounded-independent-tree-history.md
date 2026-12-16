@@ -25,5 +25,5 @@ view.events.on("changed", (metadata, getRevertible) => {
 });
 ```
 
-In a document of 200 sections, each loaded by its own commit and then edited once, the 10th, 50th and 200th consecutive undo take 7, 14 and 61 ms without a bound, since each undo is rebased over every later commit.
-With `maxRevertibles: 20`, no undo takes more than 14 ms, and the heap retained after the edits falls from 53.7 to 37.6 MB.
+In a document of 200 sections, each loaded by its own commit and then edited once, the 10th, 50th and 200th consecutive undo take 7, 17 and 72 ms without a bound, since each undo is rebased over every later commit.
+With `maxRevertibles: 20`, no undo takes more than 16 ms, and the heap retained after the edits falls from 43.0 to 39.8 MB with the default forest (from 54.7 to 37.8 MB with `ForestTypeReference`).
