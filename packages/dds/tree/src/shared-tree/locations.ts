@@ -354,7 +354,7 @@ export class DefaultTreeLocationResolver implements TreeLocationResolver {
 		try {
 			const detached = this.checkout.removedRoots.clone();
 			for (const entry of commits) {
-				rewindDetachedRoots(detached, entry, this.rebaser, this.mintRevisionTag());
+				rewindDetachedRoots(detached, entry, this.rebaser, this.mintRevisionTag);
 			}
 			for (const entry of commits.reverse()) {
 				for (const change of entry.change.changes) {

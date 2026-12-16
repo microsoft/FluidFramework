@@ -25,6 +25,7 @@ const arg1: any = "arg1";
 const arg2: any = "arg2";
 const arg3: any = "arg3";
 /* eslint-enable @typescript-eslint/no-explicit-any */
+const getInverseRevision = (revision: RevisionTag): RevisionTag => revision;
 
 const throwingFamily: ChangeFamily<ChangeFamilyEditor, string, unknown> = {
 	validator: () => {
@@ -60,6 +61,9 @@ const throwingFamily: ChangeFamily<ChangeFamilyEditor, string, unknown> = {
 			assert.equal(change, arg1);
 			throw new Error("getRevisions");
 		},
+		getRevisionInfos: () => {
+			throw new Error("getRevisionInfos");
+		},
 		changeRevision: (change: string, replacer: RevisionReplacer): string => {
 			assert.equal(change, arg1);
 			assert.equal(replacer, arg2);
@@ -92,9 +96,15 @@ const returningFamily: ChangeFamily<ChangeFamilyEditor, string, unknown> = {
 			assert.equal(changes, arg1);
 			return "compose";
 		},
-		invert: (change: TaggedChange<string>, isRollback: boolean): string => {
+		invert: (
+			change: TaggedChange<string>,
+			isRollback: boolean,
+			revision: RevisionTag,
+			getInverseRevisionArg?: (originalRevision: RevisionTag) => RevisionTag,
+		): string => {
 			assert.equal(change, arg1);
 			assert.equal(isRollback, arg2);
+			assert.equal(getInverseRevisionArg, getInverseRevision);
 			return "invert";
 		},
 		rebase: (change: TaggedChange<string>, over: TaggedChange<string>): string => {
@@ -106,6 +116,8 @@ const returningFamily: ChangeFamily<ChangeFamilyEditor, string, unknown> = {
 			assert.equal(change, arg1);
 			return "getRevisions" as unknown as Set<RevisionTag | undefined>;
 		},
+		getRevisionInfos: (change) =>
+			change.revision === undefined ? [] : [{ revision: change.revision }],
 		changeRevision: (change: string, replacer: RevisionReplacer): string => {
 			assert.equal(change, arg1);
 			assert.equal(replacer, arg2);
@@ -151,13 +163,18 @@ describe("makeMitigatedChangeFamily", () => {
 		);
 		const revision = mintRevisionTag();
 		assert.equal(
-			mitigatedReturningRebaser.invert(arg1, arg2, revision),
-			returningRebaser.invert(arg1, arg2, revision),
+			mitigatedReturningRebaser.invert(arg1, arg2, revision, getInverseRevision),
+			returningRebaser.invert(arg1, arg2, revision, getInverseRevision),
 		);
 		assert.equal(mitigatedReturningRebaser.compose(arg1), returningRebaser.compose(arg1));
 		assert.equal(
 			mitigatedReturningRebaser.getRevisions(arg1),
 			returningRebaser.getRevisions(arg1),
+		);
+		const tagged = { change: "change", revision };
+		assert.deepEqual(
+			mitigatedReturningRebaser.getRevisionInfos(tagged),
+			returningRebaser.getRevisionInfos(tagged),
 		);
 		assert.equal(
 			mitigatedReturningRebaser.changeRevision(arg1, arg2),
@@ -187,6 +204,11 @@ describe("makeMitigatedChangeFamily", () => {
 			errorLog.length = 0;
 			assert.deepEqual(mitigatedThrowingRebaser.getRevisions(arg1), new Set());
 			assert.deepEqual(errorLog, ["getRevisions"]);
+		});
+		it("getRevisionInfos", () => {
+			errorLog.length = 0;
+			assert.deepEqual(mitigatedThrowingRebaser.getRevisionInfos(arg1), []);
+			assert.deepEqual(errorLog, ["getRevisionInfos"]);
 		});
 		it("changeRevision", () => {
 			errorLog.length = 0;

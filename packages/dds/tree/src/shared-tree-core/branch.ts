@@ -25,7 +25,7 @@ import {
 	makeAnonChange,
 	mintCommit,
 	rebaseBranch,
-	tagRollbackInverse,
+	rollbackFromCommit,
 	type RebaseStatsWithDuration,
 } from "../core/index.js";
 import { hasSome, defineLazyCachedProperty } from "../util/index.js";
@@ -398,9 +398,7 @@ export class SharedTreeBranch<
 		findAncestor([this.head, removedCommits], (c) => {
 			// TODO: Pull this side effect out if/when more diverse ancestry walking helpers are available
 			if (c !== commit) {
-				const revision = this.mintRevisionTag();
-				const inverse = this.changeFamily.rebaser.invert(c, true, revision);
-				inverses.push(tagRollbackInverse(inverse, revision, c.revision));
+				inverses.push(rollbackFromCommit(this.changeFamily.rebaser, c, this.mintRevisionTag));
 				return false;
 			}
 

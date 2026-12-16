@@ -23,6 +23,7 @@ import {
 	type RevisionTag,
 	findAncestor,
 	findCommonAncestor,
+	invalidateRollbackCache,
 	mintCommit,
 	type RebaseStatsWithDuration,
 	tagChange,
@@ -423,7 +424,14 @@ export class EditManager<
 		const trimmedCommits = getPathFromBase(newTrunkBase, this.#trunkBase) as Mutable<
 			GraphCommit<TChangeset>
 		>[];
-		const trimmedRevisions = trimmedCommits.map((c) => c.revision);
+		const trimmedRevisions = [
+			...new Set(
+				trimmedCommits.flatMap((commit) => [
+					commit.revision,
+					...this.changeFamily.rebaser.getRevisionInfos(commit).map((info) => info.revision),
+				]),
+			),
+		];
 
 		// The minimum sequence number informs us that all peer branches are at least caught up to the tail commit,
 		// so rebase them accordingly. This is necessary to prevent peer branches from referencing any evicted commits.
@@ -463,7 +471,7 @@ export class EditManager<
 		delete newTrunkBase.parent;
 		newTrunkBase.wasTrimmed = true;
 		this.#trunkBase = newTrunkBase;
-		this.#trimState.trimmedCommitCount += trimmedRevisions.length;
+		this.#trimState.trimmedCommitCount += trimmedCommits.length;
 
 		this.#trimmer.emit("ancestryTrimmed", trimmedRevisions);
 	}
@@ -1131,7 +1139,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	 * Keeps the target's object, revision, and sequence ID.
 	 * Metadata is combined in commit order.
 	 * @remarks
-	 * Does not invalidate cached rollback data or notify checkouts.
+	 * Invalidates the survivor's cached rollback. Does not notify checkouts.
 	 */
 	public compactTrunkCommits(
 		target: GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
@@ -1144,8 +1152,13 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 			"Only sequenced trunk commits can be composed",
 		);
 
+		// Compose before changing anything; if it throws, the pair is left untouched
+		const composedChange = this.changeFamily.rebaser.compose([parent, target]);
+
 		const composed = target as Mutable<GraphCommit<TChangeset>>;
-		composed.change = this.changeFamily.rebaser.compose([parent, target]);
+		composed.change = composedChange;
+		invalidateRollbackCache(composed); // target stays on the trunk, so its stale entry would never be collected
+		invalidateRollbackCache(parent); // no longer on the trunk; drop its entry now
 		composed.customMetadata = composeCustomMetadata(
 			parent.customMetadata,
 			target.customMetadata,
@@ -1444,5 +1457,12 @@ function composeCustomMetadata(
 	if (after === undefined) {
 		return before;
 	}
-	return { metadata: undefined, children: [before, after] };
+	return {
+		metadata: undefined,
+		children: [...metadataGroupMembers(before), ...metadataGroupMembers(after)],
+	};
+}
+
+function metadataGroupMembers(tree: CustomMetadataTree): readonly CustomMetadataTree[] {
+	return tree.metadata === undefined ? tree.children : [tree];
 }

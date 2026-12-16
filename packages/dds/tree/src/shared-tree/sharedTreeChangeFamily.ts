@@ -16,6 +16,7 @@ import {
 	type RevisionMetadataSource,
 	type RevisionReplacer,
 	type RevisionTag,
+	type RevisionInfo,
 	type RevisionTagCodec,
 	type TaggedChange,
 	mapTaggedChange,
@@ -153,6 +154,7 @@ export class SharedTreeChangeFamily
 		change: TaggedChange<SharedTreeChange>,
 		isRollback: boolean,
 		revision: RevisionTag,
+		getInverseRevision?: (originalRevision: RevisionTag) => RevisionTag,
 	): SharedTreeChange {
 		const invertInnerChange: (
 			innerChange: SharedTreeChange["changes"][number],
@@ -165,6 +167,7 @@ export class SharedTreeChangeFamily
 							mapTaggedChange(change, innerChange.innerChange),
 							isRollback,
 							revision,
+							getInverseRevision,
 						),
 					};
 				}
@@ -247,6 +250,23 @@ export class SharedTreeChangeFamily
 			}
 		}
 		return aggregated;
+	}
+
+	public getRevisionInfos(change: TaggedChange<SharedTreeChange>): readonly RevisionInfo[] {
+		const infos: RevisionInfo[] = [];
+		for (const inner of change.change.changes) {
+			if (inner.type === "data") {
+				infos.push(
+					...this.#modularChangeFamily.getRevisionInfos(
+						mapTaggedChange(change, inner.innerChange),
+					),
+				);
+			}
+		}
+		if (infos.length === 0 && change.revision !== undefined) {
+			infos.push({ revision: change.revision, rollbackOf: change.rollbackOf });
+		}
+		return infos;
 	}
 
 	public changeRevision(

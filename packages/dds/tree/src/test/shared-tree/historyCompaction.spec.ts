@@ -1117,8 +1117,7 @@ describe("SharedTree history compaction", () => {
 				return [...fixture.view.root];
 			}
 
-			// Re-enable when rewinding across compacted history no longer hits assertion 0xdad.
-			it.skip("rewindTo on main-branch forks restores the same revision before and after compaction", () => {
+			it("rewindTo on main-branch forks restores the same revision before and after compaction", () => {
 				// Example: rewind to initialization A before and after compacting inserts x/y into BC.
 				// Setup: establish the uncompacted rewind result and release its protecting fork.
 				const { fixture, b, c, targets } = setupHistory("insert+insert");

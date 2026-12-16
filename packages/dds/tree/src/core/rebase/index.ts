@@ -70,8 +70,10 @@ export {
 	type RebaseStats,
 	type RebaseStatsWithDuration,
 	replaceChange,
+	invalidateRollbackCache,
 	isAncestor,
 	diffHistories,
+	rollbackFromCommit,
 } from "./utils.js";
 export {
 	cheapRebaseValidation,
