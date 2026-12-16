@@ -287,15 +287,9 @@ export interface LocalServerSharedTreeTestingOptions {
 }
 
 const testObjectProviders: TestObjectProvider[] = [];
-afterEach(async () => {
+afterEach(() => {
 	for (const provider of testObjectProviders) {
-		const driver = provider.driver;
-		assert(driver instanceof LocalServerTestDriver, 0xea8 /* Expected a local test driver */);
-		try {
-			provider.reset();
-		} finally {
-			await driver.server.close();
-		}
+		provider.reset();
 	}
 	testObjectProviders.length = 0;
 });
@@ -376,12 +370,10 @@ export async function setUpLocalServerTestSharedTree(
 
 	if (testObjectProvider !== undefined) {
 		provider = testObjectProvider;
+		const driver = new LocalServerTestDriver();
 		const loader = makeTestLoader(provider);
 		// Once ILoaderOptions is specificable, this should use `provider.loadTestContainer` instead.
-		container = await loader.resolve(
-			{ url: await provider.driver.createContainerUrl(treeId), headers },
-			pendingLocalState
-		);
+		container = await loader.resolve({ url: await driver.createContainerUrl(treeId), headers }, pendingLocalState);
 		await waitContainerToCatchUp(container);
 	} else {
 		const driver = new LocalServerTestDriver();
