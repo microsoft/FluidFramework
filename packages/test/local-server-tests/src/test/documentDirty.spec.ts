@@ -189,8 +189,9 @@ describe("Document Dirty", () => {
 			registerDirtyContainerHandler();
 		});
 
-		afterEach(() => {
+		afterEach(async () => {
 			loaderContainerTracker.reset();
+			await deltaConnectionServer.close();
 		});
 
 		function checkDirtyState(
@@ -516,10 +517,6 @@ describe("Document Dirty", () => {
 				checkDirtyState("after processing replayed ops", false, 1);
 			});
 		});
-
-		afterEach(async () => {
-			await deltaConnectionServer.webSocketServer.close();
-		});
 	});
 
 	describe("Detached Container", () => {
@@ -668,8 +665,9 @@ describe("Document Dirty", () => {
 			return;
 		});
 
-		afterEach(() => {
+		afterEach(async () => {
 			loaderContainerTracker.reset();
+			await deltaConnectionServer.close();
 		});
 
 		it("clears the dirty flag after container is attached", async () => {

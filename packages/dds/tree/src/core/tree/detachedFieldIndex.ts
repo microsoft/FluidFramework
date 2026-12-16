@@ -6,34 +6,32 @@
 import { assert, oob } from "@fluidframework/core-utils/internal";
 import {
 	type IdAllocator,
-	type NestedMap,
+	type RangeQueryResult,
+	MapOfSets,
+	RangeMap,
+	areAdjacentIntegerRanges,
 	brand,
-	deleteFromNestedMap,
-	forEachInNestedMap,
-	hasSingle,
+	createCoalescableRanges,
 	idAllocatorFromMaxId,
-	populateNestedMap,
-	setInNestedMap,
-	tryGetFromNestedMap,
 } from "../../util/index.js";
 import type { RevisionTag } from "../rebase/index.js";
 import type { FieldKey } from "../schema-stored/index.js";
 
 import type * as Delta from "./delta.js";
 import type {
-	DetachedField,
 	DetachedFieldIndexRecord,
 	DetachedFieldSummaryData,
 	DetachedFieldSummary,
 	DetachedNodeLocation,
+	DetachedNodeRange,
 	ForestRootId,
-	Major,
-	Minor,
 } from "./detachedFieldIndexTypes.js";
-import { offsetDetachId } from "./deltaUtil.js";
+import { makeDetachedNodeId, offsetDetachId, subtractDetachedNodeId } from "./deltaUtil.js";
+import type { Range } from "./pathTree.js";
 
 /**
- * Readonly interface for {@link DetachedFieldIndex}.
+ * Readonly view of the detached-node identity and forest-location mapping described by {@link DetachedFieldIndex}.
+ * Queries use either detached node IDs or forest field IDs and node indices; these are distinct coordinate systems.
  */
 export interface ReadOnlyDetachedFieldIndex {
 	/**
@@ -43,7 +41,7 @@ export interface ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Returns a field key for the given ID.
-	 * This does not save the field key on the index. To do so, call {@link createEntry}.
+	 * This does not save the field key on the index. To do so, call {@link DetachedFieldIndex.createRange}.
 	 */
 	toFieldKey(id: ForestRootId): FieldKey;
 
@@ -58,6 +56,33 @@ export interface ReadOnlyDetachedFieldIndex {
 	 * Use this when a missing ID should throw.
 	 */
 	getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation;
+
+	/**
+	 * Returns the number of nodes in a registered forest field, including nonconsecutive ID runs.
+	 * Fails if the field is unknown.
+	 */
+	getFieldLength(root: ForestRootId): number;
+
+	/**
+	 * Returns the maximal prefix of the query at consecutive node indices in one forest field,
+	 * or the maximal missing prefix if the first ID is unknown.
+	 * Lifetime boundaries do not split the result.
+	 * Within a present prefix, incrementing the detached node ID's minor component increments the node index by the same amount.
+	 * @param id - The first detached node ID to query.
+	 * @param count - The number of detached node IDs to query. Must be a positive integer.
+	 */
+	getFirst(
+		id: Delta.DetachedNodeId,
+		count: number,
+	): RangeQueryResult<DetachedNodeLocation | undefined>;
+
+	/**
+	 * Returns runs of detached node IDs for a range of node indices in a forest field, in field order.
+	 * Empty intervals return an empty array without validating the field or bounds.
+	 * Nonempty intervals fail for unknown fields, out-of-bounds intervals, or untracked nodes.
+	 * Run lengths sum to the interval's length, and adjacent runs with consecutive detached node IDs are combined.
+	 */
+	getFieldRanges(root: ForestRootId, range: Range): readonly DetachedNodeRange[];
 
 	/**
 	 * Enumerates the detached nodes tracked by this index as range records.
@@ -102,25 +127,82 @@ export interface DetachedFieldIndexRestorePoint {
 }
 
 /**
- * The tree index records detached field IDs and associates them with a change atom ID.
+ * Tracks the identities, forest locations, and retention revisions of detached root nodes.
+ * @remarks
+ * A detached node ID combines an optional revision (`major`) with a node identifier scoped to that revision (`minor`).
+ * A forest location is a field ID (`root`) and a zero-based node index within that field (`index`).
+ * The field ID identifies the entire detached field, not an individual node or chunk.
+ * {@link toFieldKey} converts it to the key used by forest visitors and cursors.
+ *
+ * A range record starting at `id`, with location `(root, index)` and length `count`,
+ * maps each `{ major: id.major, minor: id.minor + offset }` to `(root, index + offset)` for `0 <= offset < count`.
+ * Every node in a tracked field has exactly one detached node ID, and the records for that field cover its node indices without gaps or overlaps.
+ * The index tracks only registered detached fields, not the document's root field or descendants within the detached subtrees.
+ *
+ * {@link createRange} reserves one new field ID and registers the whole field as one consecutive ID range starting at node index zero.
+ * Removing nodes compacts the remaining field indices without renumbering surviving detached node IDs.
+ * Consequently, a field can contain several ID runs, such as `[a, d, e]` after removing `[b, c]` from `[a, b, c, d, e]`.
+ * Note that those IDs are actually represented as runs.
+ * Concretely, this kind of thing can occur in the following user scenario: client A removes 5 nodes from a field,
+ * and client B concurrently removes 2 of the nodes in the middle of that range. A's edit is applied first, followed by B's rebased edit.
+ * Each edit allocates a new detached field for the removed nodes.
+ * The detached field index after A's edit conceptually associates forest location "detachedFieldA" with minor ids [0, 1, 2, 3, 4].
+ * This is represented with the range `[{ major: revisionA, minor: 0, count: 5 }]`.
+ * B's edit then associates forest location "detachedFieldB" with `[{ major: B, minor: 0, count: 2 }]`, and also updates "detachedFieldA"'s mapping to
+ * `[{ major: A, minor: 0, count: 1 }, { major: A, minor: 3, count: 2 }]`
+ *
+ * Updating retention revisions can also split records without moving nodes.
+ * Range records are bookkeeping boundaries, not forest chunk boundaries.
+ *
+ * This index owns neither forest content nor chunk references and never edits the forest.
+ * Callers coordinate forest edits with matching index updates; saved forest locations must be resolved again after edits that can move nodes.
+ * This index supports ranges independently of how callers create forest fields.
+ * Serialization codecs enforce their own format restrictions.
+ *
+ * @privateRemarks
+ * This range design aims to make DetachedFieldIndex's asymptotics depend on number of edits in the collab window (counting e.g. squashed transactions of many edits as multiple edits rather than 1)
+ * rather than the number of nodes edited. It is an improvement over previous implementations that required unique forest ids for each detached node.
  */
 export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	/**
-	 * A mapping from detached node ids to detached fields.
+	 * A mapping from detached node IDs to forest locations.
+	 * Values are offset to the queried node's index within its forest field.
 	 */
-	private detachedNodeToField: NestedMap<Major, Minor, DetachedField> = new Map();
+	private readonly detachedNodeToField = new RangeMap<
+		Delta.DetachedNodeId,
+		DetachedNodeLocation
+	>(offsetDetachId, subtractDetachedNodeId, (location, offset) => ({
+		root: location.root,
+		index: location.index + offset,
+	}));
+
 	/**
-	 * A map from revisions to all detached fields for which the revision is the latest relevant revision.
-	 * See {@link DetachedField.latestRelevantRevision}.
+	 * The contents of each tracked forest field, described by concatenating its immutable runs in array order.
+	 * The runs are in node-index order and cover the field without gaps.
 	 *
 	 * @remarks
+	 * This reverse mapping supports {@link getFieldRanges} and identifies the IDs whose locations in
+	 * {@link detachedNodeToField} must shift when earlier nodes are removed from a field.
+	 */
+	private readonly fieldToRanges = new Map<
+		ForestRootId,
+		readonly DetachedFieldIndexRecord[]
+	>();
+
+	/**
+	 * A map from revisions to all detached spans for which the revision is the latest relevant revision.
+	 * See {@link DetachedFieldIndexRecord.latestRelevantRevision}.
+	 *
+	 * @remarks
+	 * These sets contain the same immutable record instances as {@link fieldToRanges}.
+	 * `#replaceField` removes those instances before inserting their replacements; queries return copies.
+	 *
 	 * undefined revisions are tolerated but any roots not associated with a revision must be disposed manually
 	 */
-	private latestRelevantRevisionToFields: NestedMap<
+	private readonly latestRelevantRevisionToFields = new MapOfSets<
 		RevisionTag | undefined,
-		ForestRootId,
-		Delta.DetachedNodeId
-	> = new Map();
+		DetachedFieldIndexRecord
+	>();
 
 	/**
 	 * The process for loading `DetachedFieldIndex` data from a summary is split into two steps:
@@ -144,16 +226,17 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	readonly #restorePointStarts: number[] = [];
 
 	/**
-	 * For each map of the index (at either level) which has had an entry deleted while a restore point is open,
-	 * the record in {@link DetachedFieldIndex.#undoLog} which restores all its entries, in order.
+	 * Whether the index is being restored to a restore point, in which case its changes are not recorded.
+	 */
+	#restoring = false;
+
+	/**
+	 * The record in {@link DetachedFieldIndex.#undoLog} which restores the order of the fields in {@link DetachedFieldIndex.fieldToRanges}, if any.
 	 * @remarks
-	 * One such record, made after the newest open restore point started, is enough to undo any number of deletions from the map:
+	 * One such record, made after the newest open restore point started, is enough to undo the removal of any number of fields:
 	 * the records of later changes are undone first.
 	 */
-	readonly #mapRestores = new WeakMap<
-		ReadonlyMap<unknown, unknown>,
-		{ readonly index: number; readonly undo: () => void }
-	>();
+	#fieldOrderRestore: { readonly index: number; readonly undo: () => void } | undefined;
 
 	/**
 	 * @param name - A name for the index, used as a prefix for the generated field keys.
@@ -169,12 +252,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			this.name,
 			idAllocatorFromMaxId(this.rootIdAllocator.getMaxId()) as IdAllocator<ForestRootId>,
 		);
-		populateNestedMap(this.detachedNodeToField, clone.detachedNodeToField, true);
-		populateNestedMap(
-			this.latestRelevantRevisionToFields,
-			clone.latestRelevantRevisionToFields,
-			true,
-		);
+		clone.#copyFrom(this);
 		return clone;
 	}
 
@@ -184,17 +262,22 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	public createCheckpoint(): DetachedFieldIndexCheckpoint {
 		const clone = this.clone();
 		return () => {
-			this.purge();
-			populateNestedMap(clone.detachedNodeToField, this.detachedNodeToField, true);
-			populateNestedMap(
-				clone.latestRelevantRevisionToFields,
-				this.latestRelevantRevisionToFields,
-				true,
-			);
-			this.rootIdAllocator = idAllocatorFromMaxId(
-				clone.rootIdAllocator.getMaxId(),
-			) as IdAllocator<ForestRootId>;
+			this.#copyFrom(clone);
 		};
+	}
+
+	#copyFrom(source: DetachedFieldIndex): void {
+		this.purge();
+		for (const [root, records] of source.fieldToRanges) {
+			this.#replaceField(
+				root,
+				records.map((record) => ({ ...record, id: { ...record.id } })),
+			);
+		}
+		this.rootIdAllocator = idAllocatorFromMaxId(
+			source.rootIdAllocator.getMaxId(),
+		) as IdAllocator<ForestRootId>;
+		this.isFullyLoaded = source.isFullyLoaded;
 	}
 
 	/**
@@ -219,8 +302,13 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 					current !== undefined && current.length >= start,
 					"Restore points must be restored in the reverse order of their creation",
 				);
-				for (let index = current.length - 1; index >= start; index--) {
-					(current[index] ?? oob())();
+				this.#restoring = true;
+				try {
+					for (let index = current.length - 1; index >= start; index--) {
+						(current[index] ?? oob())();
+					}
+				} finally {
+					this.#restoring = false;
 				}
 				current.length = start;
 				this.rootIdAllocator = idAllocatorFromMaxId(maxId) as IdAllocator<ForestRootId>;
@@ -232,110 +320,99 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				starts.splice(starts.lastIndexOf(start), 1);
 				if (starts.length === 0) {
 					this.#undoLog = undefined;
+					this.#fieldOrderRestore = undefined;
 				}
 			},
 		};
 	}
 
 	/**
-	 * {@link setInNestedMap}, recording how to undo it while a restore point is open.
+	 * The log to record how to undo a change to the index in, or undefined if the change need not be recorded.
 	 */
-	#setInNestedMap<K1, K2, V>(map: NestedMap<K1, K2, V>, key1: K1, key2: K2, value: V): void {
-		const log = this.#undoLog;
-		if (log !== undefined) {
-			const inner = map.get(key1);
-			if (inner === undefined) {
-				log.push(() => map.delete(key1));
-			} else if (inner.has(key2)) {
-				const previous = inner.get(key2) as V;
-				log.push(() => inner.set(key2, previous));
-			} else {
-				log.push(() => inner.delete(key2));
-			}
-		}
-		setInNestedMap(map, key1, key2, value);
+	#recordingLog(): (() => void)[] | undefined {
+		return this.#restoring ? undefined : this.#undoLog;
 	}
 
 	/**
-	 * {@link deleteFromNestedMap}, recording how to undo it while a restore point is open.
-	 * @remarks
-	 * Undoing restores the iteration order of both levels of the map, which summaries depend on.
+	 * Records how to undo {@link DetachedFieldIndex.#replaceField}, while a restore point is open.
 	 */
-	#deleteFromNestedMap<K1, K2, V>(map: NestedMap<K1, K2, V>, key1: K1, key2: K2): boolean {
-		const inner = map.get(key1);
-		if (inner?.has(key2) === true) {
-			if (inner.size === 1) {
-				// The inner map is removed from `map`, so its position in `map` must be restored too.
-				this.#recordMapEntries(map);
-			}
-			this.#recordMapEntries(inner);
+	#recordFieldChange(root: ForestRootId, records: readonly DetachedFieldIndexRecord[]): void {
+		const log = this.#recordingLog();
+		if (log === undefined) {
+			return;
 		}
-		return deleteFromNestedMap(map, key1, key2);
+		const previous = this.fieldToRanges.get(root);
+		if (previous === undefined) {
+			if (records.length > 0) {
+				log.push(() => this.#replaceField(root, []));
+			}
+		} else {
+			if (records.length === 0) {
+				// The field is removed from `fieldToRanges`, so its position there must be restored too.
+				this.#recordFieldOrder(log);
+			}
+			log.push(() => this.#replaceField(root, previous));
+		}
 	}
 
 	/**
-	 * Records how to restore all the entries of `map`, in order, before an entry is deleted from it while a restore point is open,
+	 * Records how to restore the order of the fields in {@link DetachedFieldIndex.fieldToRanges}, which summaries follow,
 	 * unless that is already recorded since the newest open restore point started.
 	 * @remarks
-	 * Copying the map for each deletion would make deleting many of its entries quadratic.
+	 * Recording the order for each removed field would make removing many fields quadratic.
 	 */
-	#recordMapEntries<K, V>(map: Map<K, V>): void {
-		const log = this.#undoLog;
-		if (log === undefined) {
-			return;
-		}
-		const restore = this.#mapRestores.get(map);
+	#recordFieldOrder(log: (() => void)[]): void {
+		const restore = this.#fieldOrderRestore;
 		const newestStart = Math.max(...this.#restorePointStarts);
 		if (
-			restore === undefined ||
-			restore.index < newestStart ||
-			log[restore.index] !== restore.undo
+			restore !== undefined &&
+			restore.index >= newestStart &&
+			log[restore.index] === restore.undo
 		) {
-			const undo = restoreMapEntries(map);
-			this.#mapRestores.set(map, { index: log.length, undo });
-			log.push(undo);
+			return;
 		}
+		const roots = [...this.fieldToRanges.keys()];
+		const undo = (): void => {
+			// The records of later changes have been undone, so the same fields are present, possibly in a different order.
+			const fields = new Map(this.fieldToRanges);
+			assert(fields.size === roots.length, "Restored fields must match the recorded fields");
+			this.fieldToRanges.clear();
+			for (const root of roots) {
+				this.fieldToRanges.set(root, fields.get(root) ?? oob());
+			}
+		};
+		this.#fieldOrderRestore = { index: log.length, undo };
+		log.push(undo);
 	}
 
 	/**
-	 * Records how to undo a change to the index which replaces or clears its maps, while a restore point is open.
+	 * Records how to undo a change to the index which clears it, while a restore point is open.
 	 */
 	#recordWholeIndexChange(): void {
-		const log = this.#undoLog;
+		const log = this.#recordingLog();
 		if (log === undefined) {
 			return;
 		}
-		const detachedNodeToField = this.detachedNodeToField;
-		const latestRelevantRevisionToFields = this.latestRelevantRevisionToFields;
-		// The maps are restored as the same objects, since the records of earlier changes refer to them.
-		const restoreDetachedNodeToField = restoreNestedMapEntries(detachedNodeToField);
-		const restoreLatestRelevantRevisionToFields = restoreNestedMapEntries(
-			latestRelevantRevisionToFields,
-		);
+		const fields = [...this.fieldToRanges];
 		const isFullyLoaded = this.isFullyLoaded;
 		log.push(() => {
-			restoreDetachedNodeToField();
-			restoreLatestRelevantRevisionToFields();
-			this.detachedNodeToField = detachedNodeToField;
-			this.latestRelevantRevisionToFields = latestRelevantRevisionToFields;
+			this.purge();
+			for (const [root, records] of fields) {
+				this.#replaceField(root, records);
+			}
 			this.isFullyLoaded = isFullyLoaded;
 		});
 	}
 
 	public *ranges(): Iterable<DetachedFieldIndexRecord> {
-		for (const [major, innerMap] of this.detachedNodeToField) {
-			if (major === undefined) {
-				for (const [minor, { root, latestRelevantRevision }] of innerMap) {
-					yield latestRelevantRevision === undefined
-						? { id: { minor }, root, index: 0, count: 1 }
-						: { id: { minor }, root, index: 0, count: 1, latestRelevantRevision };
-				}
-			} else {
-				for (const [minor, { root, latestRelevantRevision }] of innerMap) {
-					yield latestRelevantRevision === undefined
-						? { id: { major, minor }, root, index: 0, count: 1 }
-						: { id: { major, minor }, root, index: 0, count: 1, latestRelevantRevision };
-				}
+		for (const records of this.fieldToRanges.values()) {
+			for (const { id, latestRelevantRevision, ...range } of records) {
+				// Copy the record and its ID to avoid exposing index-owned objects.
+				// The conditional only omits the optional revision property when undefined.
+				const record = { ...range, id: { ...id } };
+				yield latestRelevantRevision === undefined
+					? record
+					: { ...record, latestRelevantRevision };
 			}
 		}
 	}
@@ -346,6 +423,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	public purge(): void {
 		this.#recordWholeIndexChange();
 		this.detachedNodeToField.clear();
+		this.fieldToRanges.clear();
 		this.latestRelevantRevisionToFields.clear();
 	}
 
@@ -354,8 +432,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	public tryGetLocation(id: Delta.DetachedNodeId): DetachedNodeLocation | undefined {
-		const entry = tryGetFromNestedMap(this.detachedNodeToField, id.major, id.minor);
-		return entry === undefined ? undefined : { root: entry.root, index: 0 };
+		return this.detachedNodeToField.getFirst(id, 1).value;
 	}
 
 	public getLocation(id: Delta.DetachedNodeId): DetachedNodeLocation {
@@ -364,111 +441,274 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		return location;
 	}
 
-	/**
-	 * Returns the detached root IDs for all the trees that were detached or last modified by the given revision.
-	 */
-	public *getRootsLastTouchedByRevision(revision: RevisionTag): Iterable<ForestRootId> {
-		const roots = this.latestRelevantRevisionToFields.get(revision);
-		if (roots !== undefined) {
-			yield* roots.keys();
+	public getFirst(
+		id: Delta.DetachedNodeId,
+		count: number,
+	): RangeQueryResult<DetachedNodeLocation | undefined> {
+		this.#assertValidCount(count);
+		const first = this.detachedNodeToField.getFirst(id, count);
+		if (first.value === undefined) {
+			return { value: undefined, length: first.length };
 		}
+		const location = first.value;
+		let length = first.length;
+		while (length < count) {
+			const nextId = offsetDetachId(id, length);
+			const next = this.detachedNodeToField.getFirst(nextId, count - length);
+			if (next.value?.root !== location.root || next.value.index !== location.index + length) {
+				break;
+			}
+			length += next.length;
+		}
+		return { value: location, length };
+	}
+
+	public getFieldRanges(root: ForestRootId, range: Range): readonly DetachedNodeRange[] {
+		if (range.start === range.end) {
+			return [];
+		}
+
+		// Records with consecutive IDs can be split when they have different retention revisions.
+		// That doesn't matter for this API, thus combining them in this case can be more efficient.
+		const result = createCoalescableRanges<DetachedNodeRange>((previous, next) =>
+			areAdjacentIdRanges(previous.id, previous.count, next.id),
+		);
+		let position = range.start;
+		for (const record of this.#getCheckedField(root, range)) {
+			const recordEnd = record.index + record.count;
+			if (recordEnd <= range.start) {
+				continue;
+			}
+			if (record.index >= range.end) {
+				break;
+			}
+
+			const start = Math.max(range.start, record.index);
+			const end = Math.min(range.end, recordEnd);
+			const count = end - start;
+			assert(start === position, 0xe95 /* Forest field range contains untracked nodes */);
+			const startId = offsetDetachId(record.id, start - record.index);
+			result.append({ id: startId, count });
+
+			position = end;
+		}
+		assert(position === range.end, 0xe96 /* Forest field range contains untracked nodes */);
+		return result.data;
+	}
+
+	public getFieldLength(root: ForestRootId): number {
+		const records = this.fieldToRanges.get(root);
+		assert(records !== undefined, 0xe97 /* Unknown detached field */);
+		const last = records[records.length - 1];
+		assert(last !== undefined, 0xe98 /* Registered detached fields must not be empty */);
+		return last.index + last.count;
+	}
+
+	#getCheckedField(root: ForestRootId, range: Range): readonly DetachedFieldIndexRecord[] {
+		const records = this.fieldToRanges.get(root);
+		assert(records !== undefined, 0xe99 /* Unknown detached field */);
+		const last = records[records.length - 1];
+		assert(
+			range.start >= 0 &&
+				range.end >= range.start &&
+				last !== undefined &&
+				range.end <= last.index + last.count,
+			0xe9a /* Detached field range is out of bounds */,
+		);
+		return records;
 	}
 
 	/**
-	 * Removes the detached roots for all the trees that were detached or last modified by the given revision.
+	 * Returns a snapshot array of detached node ID ranges last detached or modified by the given revision.
+	 * Detached node IDs remain valid when earlier ranges are removed from the same forest field.
 	 */
-	public deleteRootsLastTouchedByRevision(revision: RevisionTag): void {
-		const entries = this.latestRelevantRevisionToFields.get(revision);
-		if (entries === undefined) {
-			return;
-		}
-
-		this.#recordMapEntries(this.latestRelevantRevisionToFields);
-		this.latestRelevantRevisionToFields.delete(revision);
-		for (const detachedNodeId of entries.values()) {
-			const found = this.#deleteFromNestedMap(
-				this.detachedNodeToField,
-				detachedNodeId.major,
-				detachedNodeId.minor,
-			);
-			assert(found, 0x9ba /* Unable to delete unknown entry */);
-		}
+	public getRangesLastTouchedByRevision(revision: RevisionTag): readonly DetachedNodeRange[] {
+		return Array.from(this.latestRelevantRevisionToFields.get(revision) ?? [], (record) => ({
+			id: { ...record.id },
+			count: record.count,
+		}));
 	}
 
-	public deleteEntry(nodeId: Delta.DetachedNodeId): void {
-		const entry = tryGetFromNestedMap(this.detachedNodeToField, nodeId.major, nodeId.minor);
-		assert(entry !== undefined, 0x9bb /* Unable to delete unknown entry */);
-		this.#deleteFromNestedMap(this.detachedNodeToField, nodeId.major, nodeId.minor);
-		this.#deleteFromNestedMap(
-			this.latestRelevantRevisionToFields,
-			entry.latestRelevantRevision,
-			entry.root,
+	/**
+	 * Registers consecutive detached node IDs under one newly allocated forest field ID.
+	 * This only registers the mapping; the caller must create or transfer the corresponding forest content.
+	 * @param id - The first detached node ID. The next `count - 1` IDs have the same major component and increasing minor components.
+	 * None of these IDs may already be registered.
+	 * @param revision - The latest relevant revision for every registered node, used for retention.
+	 * This is independent of the major component of `id`.
+	 * If omitted, the nodes are not associated with a retention revision.
+	 * @param count - The positive integer number of nodes in the new field.
+	 * @returns The new field ID. Its nodes occupy indices `[0, count)` in detached node ID order.
+	 * This does not append to an existing field or allocate new detached node IDs; the caller supplies those IDs.
+	 */
+	public createRange(
+		id: Delta.DetachedNodeId,
+		revision?: RevisionTag,
+		count: number = 1,
+	): ForestRootId {
+		this.#assertAvailableIdRange(id, count);
+		const root = this.rootIdAllocator.allocate(1);
+		this.#replaceField(root, [
+			{
+				id: makeDetachedNodeId(id.major, id.minor),
+				count,
+				root,
+				index: 0,
+				latestRelevantRevision: revision,
+			},
+		]);
+		return root;
+	}
+
+	#assertValidCount(count: number): void {
+		assert(count > 0, 0xe9b /* A range must contain a positive count */);
+	}
+
+	#assertAvailableIdRange(id: Delta.DetachedNodeId, count: number): void {
+		this.#assertValidCount(count);
+		const first = this.detachedNodeToField.getFirst(id, count);
+		assert(
+			first.value === undefined && first.length === count,
+			0xe9c /* Detached node ID already exists in index */,
 		);
 	}
 
 	/**
-	 * Associates the DetachedNodeId with a field key and creates an entry for it in the index.
-	 * @param nodeId - The ID of the detached node.
-	 * @param revision - The revision that last detached the root.
-	 * See {@link DetachedField.latestRelevantRevision} for details.
-	 * @param count - The number of entries to create. These entries will have consecutive minor IDs.
-	 * @returns The atomic ID that the `DetachedFieldIndex` uses to uniquely identify the first root.
+	 * Records the removal of nodes from a forest field, using pre-removal node indices.
+	 * Surviving nodes keep their detached node IDs and lifetimes, but suffix positions shift left.
+	 * This does not edit the forest.
+	 * @param root - The ID of the tracked field from which nodes are removed.
+	 * @param range - The half-open interval of node indices before removal, not a detached node ID range.
+	 * The interval must be within the tracked field and can cross several ID runs or retention revisions.
+	 * @remarks
+	 * Removes the mappings and retention records for the selected nodes.
+	 * Each surviving node at or after `range.end` has its index reduced by `range.end - range.start`.
+	 * Removing the entire field removes its records from the index; an empty interval leaves the index unchanged.
 	 */
-	public createEntry(
-		nodeId?: Delta.DetachedNodeId,
-		revision?: RevisionTag,
-		count: number = 1,
-	): ForestRootId {
-		const root = this.rootIdAllocator.allocate(count);
-		if (nodeId !== undefined) {
-			for (let i = 0; i < count; i++) {
-				assert(
-					tryGetFromNestedMap(this.detachedNodeToField, nodeId.major, nodeId.minor + i) ===
-						undefined,
-					0x7ce /* Detached node ID already exists in index */,
-				);
-				this.#setInNestedMap(this.detachedNodeToField, nodeId.major, nodeId.minor + i, {
-					root: brand<ForestRootId>(root + i),
-					latestRelevantRevision: revision,
-				});
-				this.#setInNestedMap(this.latestRelevantRevisionToFields, revision, root + i, {
-					major: nodeId.major,
-					minor: nodeId.minor + i,
+	public deleteRange(root: ForestRootId, range: Range): void {
+		const records = this.#getCheckedField(root, range);
+		const count = range.end - range.start;
+		if (count === 0) {
+			return;
+		}
+		const remaining: DetachedFieldIndexRecord[] = [];
+		for (const record of records) {
+			const end = record.index + record.count;
+			if (record.index < range.start) {
+				remaining.push({ ...record, count: Math.min(end, range.start) - record.index });
+			}
+			if (end > range.end) {
+				const start = Math.max(record.index, range.end);
+				remaining.push({
+					...record,
+					id: offsetDetachId(record.id, start - record.index),
+					count: end - start,
+					index: start - count,
 				});
 			}
 		}
-		return root;
+		this.#replaceField(root, remaining);
 	}
 
 	/**
-	 * Updates the latest revision that is relevant to the provided root
+	 * Updates the latest revision that is relevant to exactly the provided detached node ID range.
+	 * Fails without changing the index if any ID in the interval is unknown.
 	 */
 	public updateLatestRevision(
 		id: Delta.DetachedNodeId,
 		revision: RevisionTag | undefined,
+		count: number = 1,
 	): void {
-		const fieldEntry = tryGetFromNestedMap(this.detachedNodeToField, id.major, id.minor);
-		assert(
-			fieldEntry !== undefined,
-			0x9bc /* detached node id does not exist in the detached field index */,
-		);
-		const { root, latestRelevantRevision: previousRevision } = fieldEntry;
-
-		// remove this root from the set of roots for the previous latest revision
-		this.#deleteFromNestedMap(this.latestRelevantRevisionToFields, previousRevision, root);
-
-		// add this root to the set of roots for the new latest revision
-		this.#setInNestedMap(this.latestRelevantRevisionToFields, revision, root, id);
-		this.#setInNestedMap(this.detachedNodeToField, id.major, id.minor, {
-			root,
-			latestRelevantRevision: revision,
-		});
+		this.#assertValidCount(count);
+		const roots = new Set<ForestRootId>();
+		for (const fragment of this.detachedNodeToField.getAll(id, count)) {
+			assert(
+				fragment.value !== undefined,
+				0xe9d /* Detached node ID does not exist in the index */,
+			);
+			roots.add(fragment.value.root);
+		}
+		const range = { id, count };
+		for (const root of roots) {
+			const records = this.fieldToRanges.get(root);
+			assert(records !== undefined, 0xe9e /* Unknown detached field */);
+			const updated: DetachedFieldIndexRecord[] = [];
+			for (const record of records) {
+				const parts = splitRecordByIdRange(record, range);
+				if (parts === undefined) {
+					updated.push(record);
+					continue;
+				}
+				if (parts.before !== undefined) {
+					updated.push(parts.before);
+				}
+				updated.push({ ...parts.overlap, latestRelevantRevision: revision });
+				if (parts.after !== undefined) {
+					updated.push(parts.after);
+				}
+			}
+			this.#replaceField(root, updated);
+		}
 	}
 
+	/**
+	 * Replaces one field's records in every index view, coalescing compatible neighbors.
+	 *
+	 * @remarks
+	 * Work is proportional to the field's fragmentation, not its node count.
+	 */
+	#replaceField(root: ForestRootId, records: readonly DetachedFieldIndexRecord[]): void {
+		this.#recordFieldChange(root, records);
+		const previousRecords = this.fieldToRanges.get(root);
+		for (const previous of previousRecords ?? []) {
+			this.detachedNodeToField.delete(previous.id, previous.count);
+			const removed = this.latestRelevantRevisionToFields.delete(
+				previous.latestRelevantRevision,
+				previous,
+			);
+			assert(removed, 0xe9f /* Missing detached field lifetime */);
+		}
+		const coalesced = createCoalescableRanges<DetachedFieldIndexRecord>(
+			(previous, next) =>
+				areAdjacentIdRanges(previous.id, previous.count, next.id) &&
+				areAdjacentIntegerRanges(previous.index, previous.count, next.index) &&
+				previous.latestRelevantRevision === next.latestRelevantRevision,
+		);
+		for (const record of records) {
+			coalesced.append(record);
+		}
+		if (coalesced.data.length === 0) {
+			assert(previousRecords !== undefined, 0xea0 /* Unknown detached field */);
+			this.fieldToRanges.delete(root);
+		} else {
+			this.fieldToRanges.set(root, coalesced.data);
+		}
+		for (const record of coalesced.data) {
+			const { id, count, root: recordRoot, index, latestRelevantRevision } = record;
+			this.detachedNodeToField.set(id, count, {
+				root: recordRoot,
+				index,
+			});
+			this.latestRelevantRevisionToFields.add(latestRelevantRevision, record);
+		}
+	}
+
+	/**
+	 * Returns compact summary records without persisting lifetime boundaries.
+	 * Field order is unspecified; ranges within each field are in node-index order.
+	 */
 	public getSummaryData(): DetachedFieldSummaryData {
 		const fields: DetachedFieldSummary[] = [];
-		for (const { id, root, count } of this.ranges()) {
-			fields.push({ root, ranges: [{ id, count }] });
+		for (const [root, records] of this.fieldToRanges) {
+			const last = records[records.length - 1];
+			assert(last !== undefined, 0xea1 /* Detached field must not be empty */);
+			fields.push({
+				root,
+				ranges: this.getFieldRanges(root, {
+					start: 0,
+					end: last.index + last.count,
+				}),
+			});
 		}
 		return {
 			fields,
@@ -478,34 +718,30 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 
 	/**
 	 * Loads the tree index from summary data, this overrides any existing data.
+	 * @remarks
+	 * Summary data must come from a codec or {@link getSummaryData}.
 	 */
 	public loadData(detachedFieldIndex: DetachedFieldSummaryData): void {
-		const detachedNodeToField: NestedMap<Major, Minor, DetachedField> = new Map();
-		const rootMap = new Map<ForestRootId, Delta.DetachedNodeId>();
-		for (const { root, ranges } of detachedFieldIndex.fields) {
-			assert(
-				hasSingle(ranges) && ranges[0].count === 1,
-				0xe24 /* Detached field index only supports singleton fields */,
-			);
-			const { id } = ranges[0];
-			assert(!rootMap.has(root), 0xe25 /* Summary contains a duplicate forest field ID */);
-			assert(
-				tryGetFromNestedMap(detachedNodeToField, id.major, id.minor) === undefined,
-				0xe26 /* Summary contains a duplicate detached node ID */,
-			);
-			setInNestedMap(detachedNodeToField, id.major, id.minor, { root });
-			rootMap.set(root, id);
-		}
-
-		this.#recordWholeIndexChange();
 		this.rootIdAllocator = idAllocatorFromMaxId(
 			detachedFieldIndex.maxId,
 		) as IdAllocator<ForestRootId>;
 
-		this.detachedNodeToField = detachedNodeToField;
-		this.latestRelevantRevisionToFields = new Map();
+		this.purge();
 		this.isFullyLoaded = false;
-		this.latestRelevantRevisionToFields.set(undefined, rootMap);
+		for (const { root, ranges } of detachedFieldIndex.fields) {
+			const records: DetachedFieldIndexRecord[] = [];
+			let index = 0;
+			for (const { id, count } of ranges) {
+				records.push({
+					id: makeDetachedNodeId(id.major, id.minor),
+					root,
+					index,
+					count,
+				});
+				index += count;
+			}
+			this.#replaceField(root, records);
+		}
 	}
 
 	/**
@@ -518,51 +754,18 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 			!this.isFullyLoaded,
 			0x9bd /* revisions should only be set once using this function after loading data from a summary */,
 		);
-		this.#recordWholeIndexChange();
 
-		const newDetachedNodeToField: NestedMap<Major, Minor, DetachedField> = new Map();
-		const rootMap = new Map();
-		forEachInNestedMap(this.detachedNodeToField, ({ root }, major, minor) => {
-			setInNestedMap(newDetachedNodeToField, major, minor, {
+		for (const [root, records] of this.fieldToRanges) {
+			this.#replaceField(
 				root,
-				latestRelevantRevision: latestRevision,
-			});
-			rootMap.set(root, { major, minor });
+				records.map((record) => ({ ...record, latestRelevantRevision: latestRevision })),
+			);
+		}
+		this.#recordingLog()?.push(() => {
+			this.isFullyLoaded = false;
 		});
-
-		this.detachedNodeToField = newDetachedNodeToField;
-		this.latestRelevantRevisionToFields.delete(undefined);
-		this.latestRelevantRevisionToFields.set(latestRevision, rootMap);
 		this.isFullyLoaded = true;
 	}
-}
-
-/**
- * Returns a function which puts back the entries `map` has now, in their current order.
- */
-function restoreMapEntries<K, V>(map: Map<K, V>): () => void {
-	const entries = [...map];
-	return () => {
-		map.clear();
-		for (const [key, value] of entries) {
-			map.set(key, value);
-		}
-	};
-}
-
-/**
- * Returns a function which puts back the entries `map` and each of its inner maps have now, in their current order,
- * keeping the same inner map objects.
- */
-function restoreNestedMapEntries<K1, K2, V>(map: NestedMap<K1, K2, V>): () => void {
-	const restoreInnerMaps = [...map.values()].map((inner) => restoreMapEntries(inner));
-	const restoreOuterMap = restoreMapEntries(map);
-	return () => {
-		for (const restoreInnerMap of restoreInnerMaps) {
-			restoreInnerMap();
-		}
-		restoreOuterMap();
-	};
 }
 
 /**
@@ -582,4 +785,60 @@ export function* expandDetachedFieldRanges(
 				: { ...entry, latestRelevantRevision };
 		}
 	}
+}
+
+interface SplitDetachedFieldRecord {
+	readonly before?: DetachedFieldIndexRecord;
+	readonly overlap: DetachedFieldIndexRecord;
+	readonly after?: DetachedFieldIndexRecord;
+}
+
+/**
+ * Splits a record around its overlap with a detached node ID range without changing the input.
+ * @returns The nonempty pieces, or undefined if the ID ranges do not overlap.
+ * Empty before and after pieces are undefined.
+ * Each piece preserves its nodes' IDs, forest locations, and retention revision.
+ */
+function splitRecordByIdRange(
+	record: DetachedFieldIndexRecord,
+	range: DetachedNodeRange,
+): SplitDetachedFieldRecord | undefined {
+	const recordEnd = record.id.minor + record.count;
+	const start = Math.max(range.id.minor, record.id.minor);
+	const end = Math.min(range.id.minor + range.count, recordEnd);
+	if (record.id.major !== range.id.major || start >= end) {
+		return undefined;
+	}
+	return {
+		before:
+			record.id.minor < start ? { ...record, count: start - record.id.minor } : undefined,
+		overlap: {
+			...record,
+			id: offsetDetachId(record.id, start - record.id.minor),
+			count: end - start,
+			index: record.index + start - record.id.minor,
+		},
+		after:
+			end < recordEnd
+				? {
+						...record,
+						id: offsetDetachId(record.id, end - record.id.minor),
+						count: recordEnd - end,
+						index: record.index + end - record.id.minor,
+					}
+				: undefined,
+	};
+}
+
+/**
+ * Whether the second ID starts immediately after the first ID range, within the same major ID.
+ */
+function areAdjacentIdRanges(
+	first: Delta.DetachedNodeId,
+	count: number,
+	second: Delta.DetachedNodeId,
+): boolean {
+	return (
+		first.major === second.major && areAdjacentIntegerRanges(first.minor, count, second.minor)
+	);
 }
