@@ -174,7 +174,6 @@ describe("Schema erasure library walkthrough", () => {
 		const observationCount = observed.length;
 		view.root.item.replaceText("After unsubscribe");
 		assert.equal(observed.length, observationCount);
-		view.dispose();
 	});
 
 	it("reuses the application schema without sharing document state", () => {
@@ -185,8 +184,6 @@ describe("Schema erasure library walkthrough", () => {
 		first.root.item.replaceText("Changed");
 		assert.equal(first.root.item.text, "Changed");
 		assert.equal(second.root.item.text, "Second");
-		first.dispose();
-		second.dispose();
 	});
 });
 
@@ -312,7 +309,6 @@ describe("Encapsulated text schema rollout", () => {
 			view.root.item.setRgbColor(255, 0, 0);
 			assert.equal(view.root.item.text, state === "new" ? "New text" : "Existing text");
 			assert.equal(view.root.item.getCssColor(), "rgb(255, 0, 0)");
-			view.dispose();
 		});
 	}
 
@@ -358,7 +354,6 @@ describe("Encapsulated text schema rollout", () => {
 					item.replaceText("Edited");
 					assert.equal(item.text, "Edited");
 				}
-				view.dispose();
 			}
 		});
 	}
@@ -368,7 +363,6 @@ describe("Encapsulated text schema rollout", () => {
 		view.initialize(RgbTextItem.create("Staged"));
 		assert.equal(view.root.getCssColor(), "black");
 		assert.throws(() => view.root.setRgbColor(255, 0, 0));
-		view.dispose();
 	});
 
 	it("observes descendant edits with upgrades disabled on an already-upgraded document", () => {
@@ -400,7 +394,6 @@ describe("Encapsulated text schema rollout", () => {
 		const observationCount = observed.length;
 		view.root.setRgbColor(64, 0, 0);
 		assert.equal(observed.length, observationCount);
-		view.dispose();
 	});
 });
 

@@ -56,8 +56,6 @@ describe("independentView", () => {
 		view.initialize(1);
 		view.root = 2;
 		assert.equal(view.root, 2);
-		view.dispose();
-		checkout.dispose();
 	});
 
 	it("createIndependentTreeViewAlpha", () => {
@@ -70,7 +68,6 @@ describe("independentView", () => {
 
 		const renamedView = createIndependentTreeViewAlpha(config);
 		assert(renamedView.compatibility.canInitialize);
-		renamedView.dispose();
 	});
 
 	describe("independentInitializedView", () => {
@@ -121,8 +118,6 @@ describe("independentView", () => {
 				filledSchema.root.simpleAllowedTypes,
 				new Map([[SchemaFactory.number.identifier, { isStaged: undefined }]]),
 			);
-
-			view.dispose();
 		});
 
 		it("exposes view and stored schema versions", () => {
@@ -161,7 +156,6 @@ describe("independentView", () => {
 				assert.deepEqual(view.schemaVersion, { view: versions, stored: undefined });
 				view.initialize(1);
 				assert.deepEqual(view.schemaVersion, { view: versions, stored: versions });
-				view.dispose();
 			});
 		}
 
@@ -175,28 +169,21 @@ describe("independentView", () => {
 			const view = asTreeViewAlpha(tree.viewWith(config(1)));
 			view.initialize(1);
 			const branch = tree.forkBranch();
-			try {
-				const branchView = branch.viewWith(config(2));
-				branchView.upgradeSchema();
-				let observedVersion: number | undefined;
-				view.events.on("schemaChanged", () => {
-					observedVersion = view.schemaVersion.stored?.get("test");
-				});
-				view.merge(branchView);
-				assert.equal(observedVersion, 2);
-				assert.deepEqual(view.schemaVersion, {
-					view: new Map([["test", 1]]),
-					stored: new Map([["test", 2]]),
-				});
-				assert.equal(view.compatibility.canUpgrade, true);
-				view.upgradeSchema();
-				assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
-			} finally {
-				if (!branch.disposed) {
-					branch.dispose();
-				}
-				view.dispose();
-			}
+			const branchView = branch.viewWith(config(2));
+			branchView.upgradeSchema();
+			let observedVersion: number | undefined;
+			view.events.on("schemaChanged", () => {
+				observedVersion = view.schemaVersion.stored?.get("test");
+			});
+			view.merge(branchView);
+			assert.equal(observedVersion, 2);
+			assert.deepEqual(view.schemaVersion, {
+				view: new Map([["test", 1]]),
+				stored: new Map([["test", 2]]),
+			});
+			assert.equal(view.compatibility.canUpgrade, true);
+			view.upgradeSchema();
+			assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 2]]));
 		});
 
 		it("upgrades stored application versions without hashing", () => {
@@ -252,7 +239,6 @@ describe("independentView", () => {
 			view.initialize(1);
 			assert.deepEqual(tree.storedSchemaVersion, new Map([["test", 1]]));
 			assert.equal(view.root, 1);
-			view.dispose();
 		});
 
 		it("applies a versioned non-monotonic schema upgrade", () => {
@@ -348,7 +334,6 @@ describe("independentView", () => {
 				older.upgradeSchema();
 				assert.equal(olderChanges, 0);
 				assert.deepEqual(tree.exportSimpleSchema().root.persistedMetadata, { app: "B" });
-				older.dispose();
 			});
 		}
 
@@ -465,7 +450,6 @@ describe("independentView", () => {
 				const view = tree.viewWith(beforeConfig);
 				assert.equal(view.compatibility.canView, false);
 				assert.equal(view.compatibility.canUpgrade, false);
-				view.dispose();
 			}
 		});
 
@@ -581,7 +565,6 @@ describe("independentView", () => {
 		);
 		view.initialize(42);
 		assert.equal(view.root, 42);
-		view.dispose();
 	});
 
 	it("createIndependentTreeView", () => {
@@ -591,7 +574,6 @@ describe("independentView", () => {
 		assert(view.compatibility.canInitialize);
 		view.initialize(42);
 		assert.equal(view.root, 42);
-		view.dispose();
 	});
 
 	it("staged schema example", () => {
@@ -626,7 +608,6 @@ describe("independentView", () => {
 		{
 			const view = tree.viewWith(stagedConfig);
 			assert.equal(view.root, "A");
-			view.dispose();
 		}
 	});
 });

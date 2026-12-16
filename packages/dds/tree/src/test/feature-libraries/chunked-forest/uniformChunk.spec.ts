@@ -128,7 +128,6 @@ describe("uniformChunk", () => {
 					}
 					assert.equal(emptyChild.isUnreferenced(), true);
 					cursor.release();
-					chunk.referenceRemoved();
 				}
 			});
 		}
@@ -168,9 +167,7 @@ describe("uniformChunk", () => {
 			assert(removed?.[0] instanceof UniformChunk);
 			assert.deepEqual(chunk.values, [1, 2, 3, 4, 5, 99]);
 			assert.deepEqual(removed[0].values, [6]);
-			removed[0].referenceRemoved();
 			cursor.release();
-			chunk.referenceRemoved();
 		});
 		it("replaces a range of root leaves", () => {
 			// The range starts inside the chunk and leaves values on both sides, checking the root-field offset calculation.

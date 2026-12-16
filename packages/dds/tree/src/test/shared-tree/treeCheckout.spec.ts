@@ -146,8 +146,6 @@ describe("sharedTreeView", () => {
 		view.initialize(["a"]);
 		view.root.insertAtEnd("b");
 		assert.deepEqual([...view.root], ["a", "b"]);
-		view.dispose();
-		checkout.dispose();
 	});
 
 	describe("checkout extensibility", () => {
@@ -461,8 +459,6 @@ describe("sharedTreeView", () => {
 					["A", "D"],
 				);
 				unsubscribe();
-				forkView.dispose();
-				view.dispose();
 			});
 		}
 
@@ -523,7 +519,6 @@ describe("sharedTreeView", () => {
 				}
 				assert.equal(detachedFieldCount, 1);
 				unsubscribe();
-				view.dispose();
 			});
 		}
 
@@ -565,8 +560,6 @@ describe("sharedTreeView", () => {
 
 			trimmer.emit("ancestryTrimmed", [retainedRevision]);
 			assert.deepEqual(checkout.getRemovedRoots(), []);
-			fork.dispose();
-			view.dispose();
 		});
 
 		for (const event of ["beforeChange", "afterChange"] as const) {
@@ -593,16 +586,12 @@ describe("sharedTreeView", () => {
 						mapCursorField(chunk.cursor(), (cursor) => cursor.value),
 					);
 					assert.deepEqual(values.sort(), content);
-					for (const chunk of refreshers.values()) {
-						chunk.referenceRemoved();
-					}
 				});
 				(undoStack.pop() ?? assert.fail("Expected deletion revertible")).revert();
 				assert.equal(callCount, 1);
 				assert.deepEqual([...view.root], content);
 				stop();
 				unsubscribe();
-				view.dispose();
 			});
 		}
 	});
@@ -1868,7 +1857,6 @@ describe("sharedTreeView", () => {
 				view.root.insertAtEnd("E");
 				provider.synchronizeMessages();
 				assert.equal(view.branchHistory.length, 1);
-				view.dispose();
 			});
 		}
 	});
@@ -1970,7 +1958,6 @@ describe("sharedTreeView", () => {
 			assert.throws(() => tree.viewWith(config), validateUsageError(/second tree view/));
 			replacement.root = 2;
 			assert.equal(replacement.root, 2);
-			replacement.dispose();
 		});
 
 		it("views should not be double-disposed on schema upgrade", () => {

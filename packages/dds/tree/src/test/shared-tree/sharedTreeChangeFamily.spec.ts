@@ -498,11 +498,6 @@ describe("SharedTreeChangeFamily", () => {
 				refreshed.map((change) => change.innerChange.refreshers?.size ?? 0),
 				[1, 2, 0],
 			);
-			for (const change of refreshed) {
-				for (const chunk of change.innerChange.refreshers?.values() ?? []) {
-					chunk.referenceRemoved();
-				}
-			}
 		});
 	});
 

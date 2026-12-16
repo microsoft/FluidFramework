@@ -71,9 +71,7 @@ describe("basicChunk", () => {
 			assert.equal(parent.fields.has(EmptyKey), false);
 			assert.equal(cursor.getFieldLength(), 0);
 			assert.equal(child.isUnreferenced(), false);
-			child.referenceRemoved();
 			cursor.release();
-			parent.referenceRemoved();
 		});
 	});
 

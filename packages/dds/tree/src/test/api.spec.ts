@@ -276,7 +276,6 @@ describe("API conversions", () => {
 			return asBeta(input);
 		}
 		assert.equal(convertView(view), view);
-		view.dispose();
 
 		const MapSchema = factory.map("Map", factory.number);
 		const map = new MapSchema({ first: 1 });
@@ -310,7 +309,6 @@ describe("API conversions", () => {
 		type _alpha = requireTrue<areSafelyAssignable<typeof alpha, TreeViewAlpha<typeof schema>>>;
 		assert.equal(beta, view);
 		assert.equal(alpha, view);
-		view.dispose();
 
 		const ArraySchema = factory.array("Array", factory.number);
 		const array = new ArraySchema([1, 2]);
