@@ -224,7 +224,7 @@ class SubscriptionTracker {
 	/**
 	 * Hook subscriptions to be trigger by `inner`.
 	 */
-	private readonly toInvalidate = new Set<() => void>();
+	readonly #toInvalidate = new Set<() => void>();
 
 	private disposed: boolean = false;
 
@@ -232,24 +232,24 @@ class SubscriptionTracker {
 		this.inner = { unsubscribe };
 	}
 
-	private assertNotDisposed(): void {
+	#assertNotDisposed(): void {
 		if (this.disposed) {
 			throw new Error("Already disposed");
 		}
 	}
 
 	public readonly invalidate = (): void => {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 		if (this.inner.unsubscribe === undefined) {
 			throw new Error("Already invalidated");
 		}
 
 		this.inner.unsubscribe = undefined;
 
-		for (const invalidate of this.toInvalidate) {
+		for (const invalidate of this.#toInvalidate) {
 			invalidate();
 		}
-		this.toInvalidate.clear();
+		this.#toInvalidate.clear();
 	};
 
 	public static create(unsubscribe: () => void): SubscriptionTracker {
@@ -259,8 +259,8 @@ class SubscriptionTracker {
 	}
 
 	public subscribe(callback: () => void): () => void {
-		this.assertNotDisposed();
-		if (this.toInvalidate.has(callback)) {
+		this.#assertNotDisposed();
+		if (this.#toInvalidate.has(callback)) {
 			throw new Error("Already subscribed");
 		}
 
@@ -270,24 +270,24 @@ class SubscriptionTracker {
 			return () => {};
 		}
 
-		this.toInvalidate.add(callback);
+		this.#toInvalidate.add(callback);
 
 		return () => {
-			this.assertNotDisposed();
-			if (!this.toInvalidate.has(callback)) {
+			this.#assertNotDisposed();
+			if (!this.#toInvalidate.has(callback)) {
 				throw new Error("Not subscribed");
 			}
-			this.toInvalidate.delete(callback);
+			this.#toInvalidate.delete(callback);
 		};
 	}
 
 	public dispose(): void {
-		this.assertNotDisposed();
+		this.#assertNotDisposed();
 		this.disposed = true;
 		this.inner.unsubscribe?.();
 		this.inner.unsubscribe = undefined;
 
-		if (this.toInvalidate.size > 0) {
+		if (this.#toInvalidate.size > 0) {
 			throw new Error("Invalid disposal before unsubscribing all listeners");
 		}
 

@@ -71,14 +71,14 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * As we don't delete the entries once created, deletion or move to another position needs no special
 	 * handling for this data structure
 	 */
-	private readonly idToEntryMap: Map<string, SharedArrayEntry<T>>;
+	readonly #idToEntryMap: Map<string, SharedArrayEntry<T>>;
 
 	/**
 	 * Set of entry IDs that are marked for deletion by remote clients, but have local pending deletes.
 	 * Used to prevent resuscitating entries while rolling back a delete operation.
 	 * We should not rollback to life an entry that was deleted by remote clients.
 	 */
-	private readonly remoteDeleteWithLocalPendingDelete: Set<string> = new Set<string>();
+	readonly #remoteDeleteWithLocalPendingDelete: Set<string> = new Set<string>();
 
 	/**
 	 * Create a new shared array
@@ -118,7 +118,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	) {
 		super(id, runtime, attributes, "loop_sharedArray_" /* telemetryContextPrefix */);
 		this.sharedArray = [];
-		this.idToEntryMap = new Map<string, SharedArrayEntry<T>>();
+		this.#idToEntryMap = new Map<string, SharedArrayEntry<T>>();
 	}
 
 	/**
@@ -147,7 +147,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		// Assumption : This should happen only for offline client creating the array. All other scenarios should
 		//              get to MSN - where there can be no local pending possible.
 		for (const entry of this.sharedArray) {
-			this.unsetLocalFlags(entry);
+			this.#unsetLocalFlags(entry);
 		}
 		const contents: SnapshotFormat<SharedArrayEntryCore<T>> = {
 			dataArray: dataArrayCopy,
@@ -192,7 +192,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 
 		// Insert new elements
 		for (const value of values) {
-			this.insertCore(itemIndex, value);
+			this.#insertCore(itemIndex, value);
 			itemIndex += 1;
 		}
 	}
@@ -201,13 +201,13 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		if (index < 0) {
 			throw new Error("Invalid input: Insertion index provided is less than 0.");
 		}
-		this.insertCore(this.findInternalInsertionIndex(index), value);
+		this.#insertCore(this.#findInternalInsertionIndex(index), value);
 	}
 
-	private insertCore<TWrite>(indexInternal: number, value: Serializable<TWrite> & T): void {
+	#insertCore<TWrite>(indexInternal: number, value: Serializable<TWrite> & T): void {
 		const insertAfterEntryId =
 			indexInternal >= 1 ? this.sharedArray[indexInternal - 1]?.entryId : undefined;
-		const newEntryId = this.createAddEntry(indexInternal, value);
+		const newEntryId = this.#createAddEntry(indexInternal, value);
 
 		const op = {
 			type: OperationType.insertEntry,
@@ -216,8 +216,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			insertAfterEntryId,
 		};
 
-		this.emitValueChangedEvent(op, true /* isLocal */);
-		this.emitRevertibleEvent(op);
+		this.#emitValueChangedEvent(op, true /* isLocal */);
+		this.#emitRevertibleEvent(op);
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -232,7 +232,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			throw new Error("Invalid input: Deletion index provided is less than 0.");
 		}
 
-		const indexInternal: number = this.findInternalDeletionIndex(index);
+		const indexInternal: number = this.#findInternalDeletionIndex(index);
 
 		const entry = this.sharedArray[indexInternal];
 		assert(entry !== undefined, 0xb90 /* Invalid index */);
@@ -243,8 +243,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			type: OperationType.deleteEntry,
 			entryId,
 		};
-		this.emitValueChangedEvent(op, true /* isLocal */);
-		this.emitRevertibleEvent(op);
+		this.#emitValueChangedEvent(op, true /* isLocal */);
+		this.#emitRevertibleEvent(op);
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -271,7 +271,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 					// Moving the same entry from current location to its immediate next makes no sense so noOp
 					toIndex !== fromIndex + 1
 				) {
-					this.moveCore(fromIndex, toIndex);
+					this.#moveCore(fromIndex, toIndex);
 				}
 				break;
 			}
@@ -301,18 +301,18 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		) {
 			return;
 		}
-		const fromIndexInternal: number = this.findInternalDeletionIndex(fromIndex);
-		const toIndexInternal: number = this.findInternalInsertionIndex(toIndex);
+		const fromIndexInternal: number = this.#findInternalDeletionIndex(fromIndex);
+		const toIndexInternal: number = this.#findInternalInsertionIndex(toIndex);
 
-		this.moveCore(fromIndexInternal, toIndexInternal);
+		this.#moveCore(fromIndexInternal, toIndexInternal);
 	}
 
-	private moveCore(fromIndexInternal: number, toIndexInternal: number): void {
+	#moveCore(fromIndexInternal: number, toIndexInternal: number): void {
 		const insertAfterEntryId =
 			toIndexInternal >= 1 ? this.sharedArray[toIndexInternal - 1]?.entryId : undefined;
 		const entryId = this.sharedArray[fromIndexInternal]?.entryId;
 		assert(entryId !== undefined, 0xb92 /* Invalid index */);
-		const changedToEntryId = this.createMoveEntry(fromIndexInternal, toIndexInternal);
+		const changedToEntryId = this.#createMoveEntry(fromIndexInternal, toIndexInternal);
 
 		const op: IMoveOperation = {
 			type: OperationType.moveEntry,
@@ -320,8 +320,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			insertAfterEntryId,
 			changedToEntryId,
 		};
-		this.emitValueChangedEvent(op, true /* isLocal */);
-		this.emitRevertibleEvent(op);
+		this.#emitValueChangedEvent(op, true /* isLocal */);
+		this.#emitRevertibleEvent(op);
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -339,14 +339,14 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * @param entryId - Entry Id for which the the undo/redo operation is to be applied
 	 */
 	public toggle(entryId: string): void {
-		const liveEntry = this.getLiveEntry(entryId);
+		const liveEntry = this.#getLiveEntry(entryId);
 		if (liveEntry?.isRollback === true) {
 			return;
 		}
 		const isDeleted = !liveEntry.isDeleted;
 
 		// Adding local pending counter
-		this.getEntryForId(entryId).isLocalPendingDelete += 1;
+		this.#getEntryForId(entryId).isLocalPendingDelete += 1;
 
 		// Toggling the isDeleted flag to undo the last operation for the skip list payload/value
 		liveEntry.isDeleted = isDeleted;
@@ -356,8 +356,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			entryId,
 			isDeleted,
 		};
-		this.emitValueChangedEvent(op, true /* isLocal */);
-		this.emitRevertibleEvent(op);
+		this.#emitValueChangedEvent(op, true /* isLocal */);
+		this.#emitRevertibleEvent(op);
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -376,26 +376,26 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * @param newEntryId - EntryId of the to be live entry
 	 */
 	public toggleMove(oldEntryId: string, newEntryId: string): void {
-		const liveEntry = this.getLiveEntry(newEntryId);
+		const liveEntry = this.#getLiveEntry(newEntryId);
 		if (liveEntry?.isRollback === true) {
 			return;
 		}
-		if (this.getEntryForId(newEntryId).isDeleted) {
+		if (this.#getEntryForId(newEntryId).isDeleted) {
 			return;
 		}
 
 		// Adding local pending counter
-		this.getEntryForId(oldEntryId).isLocalPendingMove += 1;
+		this.#getEntryForId(oldEntryId).isLocalPendingMove += 1;
 
-		this.updateLiveEntry(newEntryId, oldEntryId);
+		this.#updateLiveEntry(newEntryId, oldEntryId);
 
 		const op: IToggleMoveOperation = {
 			type: OperationType.toggleMove,
 			entryId: oldEntryId,
 			changedToEntryId: newEntryId,
 		};
-		this.emitValueChangedEvent(op, true /* isLocal */);
-		this.emitRevertibleEvent(op);
+		this.#emitValueChangedEvent(op, true /* isLocal */);
+		this.#emitRevertibleEvent(op);
 
 		// If we are not attached, don't submit the op.
 		if (!this.isAttached()) {
@@ -409,23 +409,23 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		const arrayOp = op as ISharedArrayOperation<T>;
 		switch (arrayOp.type) {
 			case OperationType.insertEntry: {
-				const liveEntry = this.getLiveEntry(arrayOp.entryId);
+				const liveEntry = this.#getLiveEntry(arrayOp.entryId);
 				liveEntry.isDeleted = true;
 				liveEntry.isRollback = true;
 				const deleteOp: IDeleteOperation = {
 					type: OperationType.deleteEntry,
 					entryId: arrayOp.entryId,
 				};
-				this.emitValueChangedEvent(deleteOp, true /* isLocal */);
+				this.#emitValueChangedEvent(deleteOp, true /* isLocal */);
 				break;
 			}
 			case OperationType.deleteEntry: {
-				if (this.remoteDeleteWithLocalPendingDelete.has(arrayOp.entryId)) {
+				if (this.#remoteDeleteWithLocalPendingDelete.has(arrayOp.entryId)) {
 					// If remote already deleted the entry, we should not resurrect it.
 					// Just remove the local pending delete.
-					this.remoteDeleteWithLocalPendingDelete.delete(arrayOp.entryId);
+					this.#remoteDeleteWithLocalPendingDelete.delete(arrayOp.entryId);
 				} else {
-					const liveEntry = this.getLiveEntry(arrayOp.entryId);
+					const liveEntry = this.#getLiveEntry(arrayOp.entryId);
 					liveEntry.isDeleted = false;
 					liveEntry.isRollback = true;
 					const insertOp = {
@@ -433,8 +433,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 						entryId: arrayOp.entryId,
 						value: liveEntry.value,
 					};
-					this.emitValueChangedEvent(insertOp, true /* isLocal */);
-					const entry = this.getEntryForId(arrayOp.entryId);
+					this.#emitValueChangedEvent(insertOp, true /* isLocal */);
+					const entry = this.#getEntryForId(arrayOp.entryId);
 					if (entry !== undefined && entry.isLocalPendingDelete > 0) {
 						entry.isLocalPendingDelete -= 1;
 					}
@@ -443,12 +443,12 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			}
 			case OperationType.moveEntry: {
 				const { entryId: oldEntryId, changedToEntryId: newEntryId } = arrayOp;
-				if (this.getEntryForId(newEntryId).isDeleted) {
+				if (this.#getEntryForId(newEntryId).isDeleted) {
 					return;
 				}
-				this.getEntryForId(oldEntryId).isRollback = true;
-				this.updateLiveEntry(newEntryId, oldEntryId);
-				const inputEntry = this.getEntryForId(oldEntryId);
+				this.#getEntryForId(oldEntryId).isRollback = true;
+				this.#updateLiveEntry(newEntryId, oldEntryId);
+				const inputEntry = this.#getEntryForId(oldEntryId);
 				inputEntry.prevEntryId = undefined;
 				inputEntry.nextEntryId = undefined;
 				inputEntry.isLocalPendingMove = 0;
@@ -457,12 +457,12 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 					entryId: newEntryId,
 					changedToEntryId: oldEntryId,
 				};
-				this.emitValueChangedEvent(moveOp, true /* isLocal */);
+				this.#emitValueChangedEvent(moveOp, true /* isLocal */);
 				break;
 			}
 			case OperationType.toggle: {
 				const entryId = arrayOp.entryId;
-				const liveEntry = this.getLiveEntry(entryId);
+				const liveEntry = this.#getLiveEntry(entryId);
 				const isDeleted = liveEntry.isDeleted;
 
 				// Toggling the isDeleted flag to undo the last operation for the skip list payload/value
@@ -475,21 +475,21 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 					entryId,
 					isDeleted: liveEntry.isDeleted,
 				};
-				this.emitValueChangedEvent(toggleOp, true /* isLocal */);
+				this.#emitValueChangedEvent(toggleOp, true /* isLocal */);
 				break;
 			}
 			case OperationType.toggleMove: {
 				const { entryId: oldEntryId, changedToEntryId: newEntryId } = arrayOp;
-				this.getEntryForId(oldEntryId).isLocalPendingMove -= 1;
-				this.getEntryForId(newEntryId).isRollback = true;
-				this.updateLiveEntry(oldEntryId, newEntryId);
+				this.#getEntryForId(oldEntryId).isLocalPendingMove -= 1;
+				this.#getEntryForId(newEntryId).isRollback = true;
+				this.#updateLiveEntry(oldEntryId, newEntryId);
 
 				const toggleMoveOp: IToggleMoveOperation = {
 					type: OperationType.toggleMove,
 					entryId: newEntryId,
 					changedToEntryId: oldEntryId,
 				};
-				this.emitValueChangedEvent(toggleMoveOp, true /* isLocal */);
+				this.#emitValueChangedEvent(toggleMoveOp, true /* isLocal */);
 				break;
 			}
 			default: {
@@ -516,8 +516,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		this.sharedArray = deserializedSharedArray.dataArray;
 		// Initializing the idToEntryMap optimizer data set
 		for (const entry of this.sharedArray) {
-			this.idToEntryMap.set(entry.entryId, entry);
-			this.unsetLocalFlags(entry);
+			this.#idToEntryMap.set(entry.entryId, entry);
+			this.#unsetLocalFlags(entry);
 		}
 	}
 
@@ -534,10 +534,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * @param entryId - id for which counter attribute is to be tracked in chian.
 	 * @param counterAttribute - flag or property name from SharedArrayEntry whose counter is to be tracked.
 	 */
-	private isLocalPending(
-		entryId: string,
-		counterAttribute: keyof SharedArrayEntry<T>,
-	): boolean {
+	#isLocalPending(entryId: string, counterAttribute: keyof SharedArrayEntry<T>): boolean {
 		const getCounterAttributeValue = (
 			entry: SharedArrayEntry<T>,
 			counterAttr: keyof SharedArrayEntry<T>,
@@ -545,7 +542,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			return entry[counterAttr] as number;
 		};
 
-		const inputEntry = this.getEntryForId(entryId);
+		const inputEntry = this.#getEntryForId(entryId);
 		let prevEntryId = inputEntry.prevEntryId;
 		let nextEntryId = inputEntry.nextEntryId;
 		if (getCounterAttributeValue(inputEntry, counterAttribute) > 0) {
@@ -553,7 +550,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		}
 		// track back in chain
 		while (prevEntryId !== undefined && prevEntryId) {
-			const prevEntry = this.getEntryForId(prevEntryId);
+			const prevEntry = this.#getEntryForId(prevEntryId);
 			if (getCounterAttributeValue(prevEntry, counterAttribute)) {
 				return true;
 			}
@@ -562,7 +559,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 
 		// track forward in the chain
 		while (nextEntryId !== undefined && nextEntryId) {
-			const nextEntry = this.getEntryForId(nextEntryId);
+			const nextEntry = this.#getEntryForId(nextEntryId);
 			if (getCounterAttributeValue(nextEntry, counterAttribute)) {
 				return true;
 			}
@@ -572,8 +569,8 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		return false;
 	}
 
-	private getEntryForId(entryId: string): SharedArrayEntry<T> {
-		return this.idToEntryMap.get(entryId) as SharedArrayEntry<T>;
+	#getEntryForId(entryId: string): SharedArrayEntry<T> {
+		return this.#idToEntryMap.get(entryId) as SharedArrayEntry<T>;
 	}
 
 	protected override processMessagesCore(messagesCollection: IRuntimeMessageCollection): void {
@@ -593,7 +590,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			const op = messageContent.contents as ISharedArrayOperation<T>;
 			switch (op.type) {
 				case OperationType.insertEntry: {
-					this.handleInsertOp<SerializableTypeForSharedArray>(
+					this.#handleInsertOp<SerializableTypeForSharedArray>(
 						op.entryId,
 						op.insertAfterEntryId,
 						local,
@@ -602,19 +599,19 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 					break;
 				}
 				case OperationType.deleteEntry: {
-					this.handleDeleteOp(op, local);
+					this.#handleDeleteOp(op, local);
 					break;
 				}
 				case OperationType.moveEntry: {
-					this.handleMoveOp(op, local);
+					this.#handleMoveOp(op, local);
 					break;
 				}
 				case OperationType.toggle: {
-					this.handleToggleOp(op, local);
+					this.#handleToggleOp(op, local);
 					break;
 				}
 				case OperationType.toggleMove: {
-					this.handleToggleMoveOp(op, local);
+					this.#handleToggleMoveOp(op, local);
 					break;
 				}
 
@@ -623,12 +620,12 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 				}
 			}
 			if (!local) {
-				this.emitValueChangedEvent(op, local);
+				this.#emitValueChangedEvent(op, local);
 			}
 		}
 	}
 
-	private handleInsertOp<TWrite>(
+	#handleInsertOp<TWrite>(
 		entryId: string,
 		insertAfterEntryId: string | undefined,
 		local: boolean,
@@ -636,36 +633,39 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	): void {
 		let index = 0;
 		if (local) {
-			this.getEntryForId(entryId).isAckPending = false;
+			this.#getEntryForId(entryId).isAckPending = false;
 		} else {
 			if (insertAfterEntryId !== undefined) {
-				index = this.findIndexOfEntryId(insertAfterEntryId) + 1;
+				index = this.#findIndexOfEntryId(insertAfterEntryId) + 1;
 			}
-			const newEntry = this.createNewEntry(entryId, value);
+			const newEntry = this.#createNewEntry(entryId, value);
 			newEntry.isAckPending = false;
-			this.addEntry(this.getInternalInsertIndexByIgnoringLocalPendingInserts(index), newEntry);
+			this.#addEntry(
+				this.#getInternalInsertIndexByIgnoringLocalPendingInserts(index),
+				newEntry,
+			);
 		}
 	}
 
-	private handleDeleteOp(op: IDeleteOperation, local: boolean): void {
-		const opEntry = this.getEntryForId(op.entryId);
+	#handleDeleteOp(op: IDeleteOperation, local: boolean): void {
+		const opEntry = this.#getEntryForId(op.entryId);
 		if (local) {
 			// Decrementing local pending counter as op is already applied to local state
 			opEntry.isLocalPendingDelete -= 1;
-			this.remoteDeleteWithLocalPendingDelete.delete(op.entryId);
+			this.#remoteDeleteWithLocalPendingDelete.delete(op.entryId);
 		} else {
-			if (this.isLocalPending(op.entryId, "isLocalPendingDelete")) {
-				this.remoteDeleteWithLocalPendingDelete.add(op.entryId);
+			if (this.#isLocalPending(op.entryId, "isLocalPendingDelete")) {
+				this.#remoteDeleteWithLocalPendingDelete.add(op.entryId);
 			} else {
 				// last element in skip list is the most recent and live entry, so marking it deleted
-				this.getLiveEntry(op.entryId).isDeleted = true;
+				this.#getLiveEntry(op.entryId).isDeleted = true;
 			}
 		}
 	}
 
-	private handleMoveOp(op: IMoveOperation, local: boolean): void {
-		const opEntry = this.getEntryForId(op.entryId);
-		this.handleInsertOp<SerializableTypeForSharedArray>(
+	#handleMoveOp(op: IMoveOperation, local: boolean): void {
+		const opEntry = this.#getEntryForId(op.entryId);
+		this.#handleInsertOp<SerializableTypeForSharedArray>(
 			op.changedToEntryId,
 			op.insertAfterEntryId,
 			local,
@@ -676,18 +676,18 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 			opEntry.isLocalPendingMove -= 1;
 		} else {
 			const newElementEntryId = op.changedToEntryId;
-			const newElement = this.getEntryForId(newElementEntryId);
+			const newElement = this.#getEntryForId(newElementEntryId);
 			// If local pending then simply mark the new location dead as finally the local op will win
 			if (
-				this.isLocalPending(op.entryId, "isLocalPendingDelete") ||
-				this.isLocalPending(op.entryId, "isLocalPendingMove")
+				this.#isLocalPending(op.entryId, "isLocalPendingDelete") ||
+				this.#isLocalPending(op.entryId, "isLocalPendingMove")
 			) {
-				this.updateDeadEntry(op.entryId, newElementEntryId);
+				this.#updateDeadEntry(op.entryId, newElementEntryId);
 			} else {
 				// move the element
-				const liveEntry = this.getLiveEntry(op.entryId);
+				const liveEntry = this.#getLiveEntry(op.entryId);
 				const isDeleted = liveEntry.isDeleted;
-				this.updateLiveEntry(liveEntry.entryId, newElementEntryId);
+				this.#updateLiveEntry(liveEntry.entryId, newElementEntryId);
 				// mark newly added element as deleted if existing live element was already deleted
 				if (isDeleted) {
 					newElement.isDeleted = isDeleted;
@@ -696,37 +696,37 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		}
 	}
 
-	private handleToggleOp(op: IToggleOperation, local: boolean): void {
-		const opEntry = this.getEntryForId(op.entryId);
+	#handleToggleOp(op: IToggleOperation, local: boolean): void {
+		const opEntry = this.#getEntryForId(op.entryId);
 		if (local) {
 			// decrement the local pending delete op as its already applied to local state
 			if (opEntry.isLocalPendingDelete) {
 				opEntry.isLocalPendingDelete -= 1;
 			}
 		} else {
-			if (!this.isLocalPending(op.entryId, "isLocalPendingDelete")) {
-				this.getLiveEntry(op.entryId).isDeleted = op.isDeleted;
+			if (!this.#isLocalPending(op.entryId, "isLocalPendingDelete")) {
+				this.#getLiveEntry(op.entryId).isDeleted = op.isDeleted;
 			}
 		}
 	}
 
-	private handleToggleMoveOp(op: IToggleMoveOperation, local: boolean): void {
-		const opEntry = this.getEntryForId(op.entryId);
+	#handleToggleMoveOp(op: IToggleMoveOperation, local: boolean): void {
+		const opEntry = this.#getEntryForId(op.entryId);
 		if (local) {
 			// decrement the local pending move op as its already applied to local state
 			if (opEntry.isLocalPendingMove) {
 				opEntry.isLocalPendingMove -= 1;
 			}
 		} else if (
-			!this.isLocalPending(op.entryId, "isLocalPendingDelete") &&
-			!this.isLocalPending(op.entryId, "isLocalPendingMove") &&
-			this.getLiveEntry(op.entryId).isDeleted === false
+			!this.#isLocalPending(op.entryId, "isLocalPendingDelete") &&
+			!this.#isLocalPending(op.entryId, "isLocalPendingMove") &&
+			this.#getLiveEntry(op.entryId).isDeleted === false
 		) {
-			this.updateLiveEntry(this.getLiveEntry(op.entryId).entryId, op.entryId);
+			this.#updateLiveEntry(this.#getLiveEntry(op.entryId).entryId, op.entryId);
 		}
 	}
 
-	private findInternalIndex(countEntries: number): number {
+	#findInternalIndex(countEntries: number): number {
 		if (countEntries < 0) {
 			throw new Error("Input count is zero");
 		}
@@ -746,21 +746,21 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		throw new Error(`Count of live entries is less than required`);
 	}
 
-	private findInternalInsertionIndex(index: number): number {
-		return index === 0 ? index : this.findInternalIndex(index - 1) + 1;
+	#findInternalInsertionIndex(index: number): number {
+		return index === 0 ? index : this.#findInternalIndex(index - 1) + 1;
 	}
 
-	private findInternalDeletionIndex(index: number): number {
-		return this.findInternalIndex(index);
+	#findInternalDeletionIndex(index: number): number {
+		return this.#findInternalIndex(index);
 	}
 
-	private createAddEntry<TWrite>(index: number, value: Serializable<TWrite> & T): string {
-		const newEntry = this.createNewEntry(uuid(), value);
-		this.addEntry(index, newEntry);
+	#createAddEntry<TWrite>(index: number, value: Serializable<TWrite> & T): string {
+		const newEntry = this.#createNewEntry(uuid(), value);
+		this.#addEntry(index, newEntry);
 		return newEntry.entryId;
 	}
 
-	private addEntry(insertIndex: number, newEntry: SharedArrayEntry<T>): void {
+	#addEntry(insertIndex: number, newEntry: SharedArrayEntry<T>): void {
 		// in scenario where we populate 100K rows, we insert them all at the end of array.
 		// slicing array is way slower than pushing elements.
 		if (insertIndex === this.sharedArray.length) {
@@ -770,14 +770,14 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		}
 
 		// Updating the idToEntryMap optimizer data set as new entry has been added
-		this.idToEntryMap.set(newEntry.entryId, newEntry);
+		this.#idToEntryMap.set(newEntry.entryId, newEntry);
 	}
 
-	private emitValueChangedEvent(op: ISharedArrayOperation, isLocal: boolean): void {
+	#emitValueChangedEvent(op: ISharedArrayOperation, isLocal: boolean): void {
 		this.emit("valueChanged", op, isLocal, this);
 	}
 
-	private emitRevertibleEvent(op: ISharedArrayOperation): void {
+	#emitRevertibleEvent(op: ISharedArrayOperation): void {
 		const revertible = new SharedArrayRevertible(this, op);
 		this.emit("revertible", revertible);
 	}
@@ -795,10 +795,10 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		entry.isLocalPendingDelete += 1;
 	}
 
-	private createMoveEntry(oldIndex: number, newIndex: number): string {
+	#createMoveEntry(oldIndex: number, newIndex: number): string {
 		const oldEntry = this.sharedArray[oldIndex];
 		assert(oldEntry !== undefined, 0xb95 /* Invalid index */);
-		const newEntry = this.createNewEntry<SerializableTypeForSharedArray>(
+		const newEntry = this.#createNewEntry<SerializableTypeForSharedArray>(
 			uuid(),
 			oldEntry.value,
 			oldEntry.entryId,
@@ -810,7 +810,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		// Adding local pending counter
 		oldEntry.isLocalPendingMove += 1;
 
-		this.addEntry(newIndex /* insertIndex */, newEntry);
+		this.#addEntry(newIndex /* insertIndex */, newEntry);
 
 		return newEntry.entryId;
 	}
@@ -821,7 +821,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * @param value - value for the new entry
 	 * @param prevEntryId - prevEntryId if exists to update the previous pointer of double ended linked list
 	 */
-	private createNewEntry<TWrite>(
+	#createNewEntry<TWrite>(
 		entryId: string,
 		value: Serializable<TWrite> & T,
 		prevEntryId?: string,
@@ -843,7 +843,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * local flags are initialized for use by the DDS.
 	 * @param entry - Entry for which the local flags have to be cleaned up
 	 */
-	private unsetLocalFlags(entry: SharedArrayEntry<T>): void {
+	#unsetLocalFlags(entry: SharedArrayEntry<T>): void {
 		entry.isAckPending = false;
 		entry.isLocalPendingDelete = 0;
 		entry.isLocalPendingMove = 0;
@@ -852,7 +852,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	/**
 	 * Returns the index of the first entry starting with startIndex that does not have the isAckPending flag
 	 */
-	private getInternalInsertIndexByIgnoringLocalPendingInserts(startIndex: number): number {
+	#getInternalInsertIndexByIgnoringLocalPendingInserts(startIndex: number): number {
 		let localOpsIterator = startIndex;
 		for (
 			;
@@ -868,7 +868,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		return localOpsIterator;
 	}
 
-	private findIndexOfEntryId(entryId: string | undefined): number {
+	#findIndexOfEntryId(entryId: string | undefined): number {
 		for (let index = 0; index < this.sharedArray.length; index = index + 1) {
 			if (this.sharedArray[index]?.entryId === entryId) {
 				return index;
@@ -877,9 +877,9 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		return -1;
 	}
 
-	private prepareToMakeEntryIdLive(entry: SharedArrayEntry<T>): void {
-		const prevIndex = this.findIndexOfEntryId(entry.prevEntryId);
-		const nextIndex = this.findIndexOfEntryId(entry.nextEntryId);
+	#prepareToMakeEntryIdLive(entry: SharedArrayEntry<T>): void {
+		const prevIndex = this.#findIndexOfEntryId(entry.prevEntryId);
+		const nextIndex = this.#findIndexOfEntryId(entry.nextEntryId);
 		if (prevIndex !== -1) {
 			const prevEntry = this.sharedArray[prevIndex];
 			assert(prevEntry !== undefined, 0xb97 /* Invalid index */);
@@ -904,10 +904,10 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 *
 	 * @param entryId - Entry id of any node in the skip list for the same payload/value
 	 */
-	private getLiveEntry(entryId: string): SharedArrayEntry<T> {
-		let liveEntry = this.getEntryForId(entryId);
+	#getLiveEntry(entryId: string): SharedArrayEntry<T> {
+		let liveEntry = this.#getEntryForId(entryId);
 		while (liveEntry.nextEntryId !== undefined && liveEntry.nextEntryId) {
-			liveEntry = this.getEntryForId(liveEntry.nextEntryId);
+			liveEntry = this.#getEntryForId(liveEntry.nextEntryId);
 		}
 		return liveEntry;
 	}
@@ -918,13 +918,13 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * at previous position deleted and appending the entry at the new position at the end of the double linked
 	 * list for that entry.value.
 	 */
-	private updateLiveEntry(oldLiveEntryEntryId: string, newLiveEntryEntryId: string): void {
-		const oldLiveEntry = this.getEntryForId(oldLiveEntryEntryId);
-		const newLiveEntry = this.getEntryForId(newLiveEntryEntryId);
+	#updateLiveEntry(oldLiveEntryEntryId: string, newLiveEntryEntryId: string): void {
+		const oldLiveEntry = this.#getEntryForId(oldLiveEntryEntryId);
+		const newLiveEntry = this.#getEntryForId(newLiveEntryEntryId);
 		if (oldLiveEntryEntryId === newLiveEntryEntryId) {
 			oldLiveEntry.isDeleted = false;
 		} else {
-			this.prepareToMakeEntryIdLive(newLiveEntry);
+			this.#prepareToMakeEntryIdLive(newLiveEntry);
 			// Make entryId live
 			oldLiveEntry.nextEntryId = newLiveEntryEntryId;
 			newLiveEntry.prevEntryId = oldLiveEntryEntryId;
@@ -938,15 +938,15 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 	 * This utility function helps to insert the new entry as dead entry and reconnecting the double linked list with
 	 * existingEntry -\> deadeEntry(appended) -\> existing chain(if any).
 	 */
-	private updateDeadEntry(existingEntryId: string, deadEntryId: string): void {
-		const existingEntry = this.getEntryForId(existingEntryId);
-		const deadEntry = this.getEntryForId(deadEntryId);
+	#updateDeadEntry(existingEntryId: string, deadEntryId: string): void {
+		const existingEntry = this.#getEntryForId(existingEntryId);
+		const deadEntry = this.#getEntryForId(deadEntryId);
 
 		// update dead entry's next to existingEntry's next, if existingEntry's next entry exists.
 		// It can be undefined if the exiting element is the last element (or only element) of chain.
 		if (existingEntry.nextEntryId !== undefined) {
 			deadEntry.nextEntryId = existingEntry.nextEntryId;
-			this.getEntryForId(existingEntry.nextEntryId).prevEntryId = deadEntryId;
+			this.#getEntryForId(existingEntry.nextEntryId).prevEntryId = deadEntryId;
 		}
 
 		// update current entry's next pointer to dead entry and vice versa.
@@ -955,18 +955,18 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 		deadEntry.isDeleted = true;
 	}
 
-	private handleStashedInsert(
+	#handleStashedInsert(
 		entryId: string,
 		insertAfterEntryId: string | undefined,
 		value: Serializable<SerializableTypeForSharedArray> & T,
 	): void {
 		let index = 0;
 		if (insertAfterEntryId !== undefined) {
-			index = this.findIndexOfEntryId(insertAfterEntryId) + 1;
+			index = this.#findIndexOfEntryId(insertAfterEntryId) + 1;
 		}
-		const newEntry = this.createNewEntry<SerializableTypeForSharedArray>(entryId, value);
+		const newEntry = this.#createNewEntry<SerializableTypeForSharedArray>(entryId, value);
 		newEntry.isAckPending = true;
-		this.addEntry(index, newEntry);
+		this.#addEntry(index, newEntry);
 	}
 
 	protected applyStashedOp(content: unknown): void {
@@ -974,7 +974,7 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 
 		switch (op.type) {
 			case OperationType.insertEntry: {
-				this.handleStashedInsert(
+				this.#handleStashedInsert(
 					op.entryId,
 					op.insertAfterEntryId,
 					op.value as Serializable<SerializableTypeForSharedArray> & T,
@@ -982,30 +982,30 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 				break;
 			}
 			case OperationType.deleteEntry: {
-				this.getLiveEntry(op.entryId).isDeleted = true;
-				this.getEntryForId(op.entryId).isLocalPendingDelete += 1;
+				this.#getLiveEntry(op.entryId).isDeleted = true;
+				this.#getEntryForId(op.entryId).isLocalPendingDelete += 1;
 				break;
 			}
 			case OperationType.moveEntry: {
-				const opEntry = this.getEntryForId(op.entryId);
-				this.handleStashedInsert(
+				const opEntry = this.#getEntryForId(op.entryId);
+				this.#handleStashedInsert(
 					op.changedToEntryId,
 					op.insertAfterEntryId,
 					opEntry.value as Serializable<SerializableTypeForSharedArray> & T,
 				);
 
 				const newElementEntryId = op.changedToEntryId;
-				const newElement = this.getEntryForId(newElementEntryId);
+				const newElement = this.#getEntryForId(newElementEntryId);
 				if (
-					this.isLocalPending(op.entryId, "isLocalPendingDelete") ||
-					this.isLocalPending(op.entryId, "isLocalPendingMove")
+					this.#isLocalPending(op.entryId, "isLocalPendingDelete") ||
+					this.#isLocalPending(op.entryId, "isLocalPendingMove")
 				) {
-					this.updateDeadEntry(op.entryId, newElementEntryId);
+					this.#updateDeadEntry(op.entryId, newElementEntryId);
 				} else {
 					// move the element
-					const liveEntry = this.getLiveEntry(op.entryId);
+					const liveEntry = this.#getLiveEntry(op.entryId);
 					const isDeleted = liveEntry.isDeleted;
-					this.updateLiveEntry(liveEntry.entryId, newElementEntryId);
+					this.#updateLiveEntry(liveEntry.entryId, newElementEntryId);
 					// mark newly added element as deleted if existing live element was already deleted
 					if (isDeleted) {
 						newElement.isDeleted = isDeleted;
@@ -1015,13 +1015,13 @@ export class SharedArrayClass<T extends SerializableTypeForSharedArray>
 				break;
 			}
 			case OperationType.toggle: {
-				this.getLiveEntry(op.entryId).isDeleted = op.isDeleted;
-				this.getEntryForId(op.entryId).isLocalPendingDelete += 1;
+				this.#getLiveEntry(op.entryId).isDeleted = op.isDeleted;
+				this.#getEntryForId(op.entryId).isLocalPendingDelete += 1;
 				break;
 			}
 			case OperationType.toggleMove: {
-				this.updateLiveEntry(this.getLiveEntry(op.entryId).entryId, op.entryId);
-				this.getEntryForId(op.entryId).isLocalPendingMove += 1;
+				this.#updateLiveEntry(this.#getLiveEntry(op.entryId).entryId, op.entryId);
+				this.#getEntryForId(op.entryId).isLocalPendingMove += 1;
 				break;
 			}
 			default: {

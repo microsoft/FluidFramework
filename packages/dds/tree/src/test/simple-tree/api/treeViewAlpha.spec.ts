@@ -531,6 +531,29 @@ describe("view creation compatibility", () => {
 			view.dispose();
 		});
 
+		it("updates the index when the document root is cleared and set", () => {
+			const config = new TreeViewConfiguration({ schema: factory.optional(Note) });
+			const original = new Note({ title: "Draft" });
+			const view = TreeViewAlpha.initializeNew(tree, config, original);
+			const index = createTreeIndex(
+				view,
+				() => "title",
+				(nodes) => nodes[0],
+				(key): key is string => typeof key === "string",
+				[Note],
+			);
+
+			assert.equal(index.get("Draft"), original);
+			view.root = undefined;
+			assert.equal(index.has("Draft"), false);
+
+			const next = new Note({ title: "Next" });
+			view.root = next;
+			assert.equal(index.get("Next"), next);
+			index.dispose();
+			view.dispose();
+		});
+
 		it("indexes identifiers on the view returned by initialization", () => {
 			class Identified extends factory.object("Identified", { id: factory.identifier }) {}
 			const view = TreeViewAlpha.initializeNew(

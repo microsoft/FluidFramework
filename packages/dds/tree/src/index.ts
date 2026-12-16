@@ -129,6 +129,7 @@ export {
 	type SchemaCompatibilityStatusBeta,
 	type CompatibilityResult,
 	type SchemaViewIncompatibility,
+	type SchemaViewToleratedDiscrepancy,
 	type SchemaUpgradeIncompatibility,
 	type SchemaDiscrepancy,
 	type SchemaDiscrepancyFieldLocation,

@@ -430,7 +430,7 @@ export class Container
 
 	// Tells if container can reconnect on losing fist connection
 	// If false, container gets closed on loss of connection.
-	private readonly _canReconnect: boolean;
+	readonly #_canReconnect: boolean;
 	private readonly clientDetailsOverride: IClientDetails | undefined;
 	private readonly urlResolver: IUrlResolver;
 	private readonly serviceFactory: IDocumentServiceFactory;
@@ -468,23 +468,18 @@ export class Container
 	 * closed: Container has closed
 	 * disposed: Container has been disposed
 	 */
-	private _lifecycleState:
-		| "loading"
-		| "loaded"
-		| "closing"
-		| "disposing"
-		| "closed"
-		| "disposed" = "loading";
+	#_lifecycleState: "loading" | "loaded" | "closing" | "disposing" | "closed" | "disposed" =
+		"loading";
 
 	private setLoaded(): void {
 		// It's conceivable the container could be closed when this is called
 		// Only transition states if currently loading
-		if (this._lifecycleState === "loading") {
-			this._lifecycleState = "loaded";
+		if (this.#_lifecycleState === "loading") {
+			this.#_lifecycleState = "loaded";
 
 			// Connections transitions are delayed till we are loaded.
 			// This is done by holding ops and signals until the end of load sequence
-			// (calling this.handleDeltaConnectionArg() after setLoaded() call)
+			// (calling this.#handleDeltaConnectionArg() after setLoaded() call)
 			// If this assert fires, it means our logic managing connection flow is wrong, and the logic below is also wrong.
 			assert(
 				this.connectionState !== ConnectionState.Connected,
@@ -525,16 +520,18 @@ export class Container
 
 	public get closed(): boolean {
 		return (
-			this._lifecycleState === "closing" || this._lifecycleState === "closed" || this.disposed
+			this.#_lifecycleState === "closing" ||
+			this.#_lifecycleState === "closed" ||
+			this.disposed
 		);
 	}
 
 	protected get loaded(): boolean {
-		return this._lifecycleState === "loaded";
+		return this.#_lifecycleState === "loaded";
 	}
 
 	public get disposed(): boolean {
-		return this._lifecycleState === "disposing" || this._lifecycleState === "disposed";
+		return this.#_lifecycleState === "disposing" || this.#_lifecycleState === "disposed";
 	}
 
 	private readonly storageAdapter: ContainerStorageAdapter;
@@ -560,38 +557,38 @@ export class Container
 		}
 		return this._runtime;
 	}
-	private _protocolHandler: ProtocolHandlerInternal | undefined;
+	#_protocolHandler: ProtocolHandlerInternal | undefined;
 	private get protocolHandler(): ProtocolHandlerInternal {
-		if (this._protocolHandler === undefined) {
+		if (this.#_protocolHandler === undefined) {
 			throw new Error("Attempted to access protocolHandler before it was defined");
 		}
-		return this._protocolHandler;
+		return this.#_protocolHandler;
 	}
 
 	/**
 	 * During initialization we pause the inbound queues. We track this state to ensure we only call resume once
 	 */
-	private inboundQueuePausedFromInit = true;
+	#inboundQueuePausedFromInit = true;
 	private connectionCount = 0;
-	private readonly connectionTransitionTimes: number[] = [];
-	private _loadedFromVersion: IVersion | undefined;
-	private _dirtyContainer = false;
-	private _hasPendingOps = false;
-	private hasSeparatePendingOpState = false;
+	readonly #connectionTransitionTimes: number[] = [];
+	#_loadedFromVersion: IVersion | undefined;
+	#_dirtyContainer = false;
+	#_hasPendingOps = false;
+	#hasSeparatePendingOpState = false;
 	private readonly pendingOpStateEvents = new TypedEventEmitter<IPendingOpStateEvents>();
 	private attachmentData: AttachmentData = { state: AttachState.Detached };
 	private readonly serializedStateManager: SerializedStateManager;
-	private readonly _containerId: string;
+	readonly #_containerId: string;
 
 	private lastVisible: number | undefined;
-	private readonly visibilityEventHandler: (() => void) | undefined;
+	readonly #visibilityEventHandler: (() => void) | undefined;
 	private readonly connectionStateHandler: IConnectionStateHandler;
-	private readonly clientsWhoShouldHaveLeft = new Set<string>();
-	private _containerMetadata: Readonly<Record<string, string>> = {};
+	readonly #clientsWhoShouldHaveLeft = new Set<string>();
+	#_containerMetadata: Readonly<Record<string, string>> = {};
 
-	private setAutoReconnectTime = performanceNow();
+	#setAutoReconnectTime = performanceNow();
 
-	private noopHeuristic: NoopHeuristic | undefined;
+	#noopHeuristic: NoopHeuristic | undefined;
 
 	private get connectionMode(): ConnectionMode {
 		return this._deltaManager.connectionManager.connectionMode;
@@ -617,7 +614,7 @@ export class Container
 	}
 
 	public get containerMetadata(): Record<string, string> {
-		return this._containerMetadata;
+		return this.#_containerMetadata;
 	}
 
 	/**
@@ -678,20 +675,20 @@ export class Container
 	 * @returns The current code details if any are specified, undefined if none are specified.
 	 */
 	public getSpecifiedCodeDetails(): IFluidCodeDetails | undefined {
-		return this.getCodeDetailsFromQuorum();
+		return this.#getCodeDetailsFromQuorum();
 	}
 
-	private _loadedCodeDetails: IFluidCodeDetails | undefined;
+	#_loadedCodeDetails: IFluidCodeDetails | undefined;
 	/**
 	 * Get the code details that were used to load the container.
 	 * @returns The code details that were used to load the container if it is loaded, undefined if it is not yet
 	 * loaded.
 	 */
 	public getLoadedCodeDetails(): IFluidCodeDetails | undefined {
-		return this._loadedCodeDetails;
+		return this.#_loadedCodeDetails;
 	}
 
-	private _loadedModule: IFluidModuleWithDetails | undefined;
+	#_loadedModule: IFluidModuleWithDetails | undefined;
 
 	/**
 	 * Retrieves the audience associated with the document
@@ -706,7 +703,7 @@ export class Container
 	 * Most likely that happens when there is no network connection to Relay Service
 	 */
 	public get isDirty(): boolean {
-		return this._dirtyContainer;
+		return this.#_dirtyContainer;
 	}
 
 	/**
@@ -726,18 +723,18 @@ export class Container
 					0x5a3 /* runtimeInstantiated fired but runtime is still undefined */,
 				);
 				resolve(this._runtime.getEntryPoint());
-				this._lifecycleEvents.off("disposed", disposedHandler);
+				this.#_lifecycleEvents.off("disposed", disposedHandler);
 			};
 			const disposedHandler = (): void => {
 				reject(new Error("ContainerContext was disposed"));
-				this._lifecycleEvents.off("runtimeInstantiated", runtimeInstantiatedHandler);
+				this.#_lifecycleEvents.off("runtimeInstantiated", runtimeInstantiatedHandler);
 			};
-			this._lifecycleEvents.once("runtimeInstantiated", runtimeInstantiatedHandler);
-			this._lifecycleEvents.once("disposed", disposedHandler);
+			this.#_lifecycleEvents.once("runtimeInstantiated", runtimeInstantiatedHandler);
+			this.#_lifecycleEvents.once("disposed", disposedHandler);
 		});
 	}
 
-	private readonly _lifecycleEvents = new TypedEventEmitter<IContainerLifecycleEvents>();
+	readonly #_lifecycleEvents = new TypedEventEmitter<IContainerLifecycleEvents>();
 
 	constructor(
 		createProps: IContainerCreateProps,
@@ -792,10 +789,10 @@ export class Container
 			driverCompatMonitoringContext,
 		);
 
-		this.connectionTransitionTimes[ConnectionState.Disconnected] = performanceNow();
+		this.#connectionTransitionTimes[ConnectionState.Disconnected] = performanceNow();
 		const pendingLocalState = loadProps?.pendingLocalState;
 
-		this._canReconnect = canReconnect ?? true;
+		this.#_canReconnect = canReconnect ?? true;
 		this.clientDetailsOverride = clientDetailsOverride;
 		this.urlResolver = urlResolver;
 		this.serviceFactory = documentServiceFactory;
@@ -817,7 +814,7 @@ export class Container
 						quorumSnapshot,
 						sendProposal,
 						new Audience(),
-						(clientId: string) => this.clientsWhoShouldHaveLeft.has(clientId),
+						(clientId: string) => this.#clientsWhoShouldHaveLeft.has(clientId),
 					)),
 			this.signalAudience,
 		);
@@ -833,10 +830,10 @@ export class Container
 			});
 		};
 
-		this._containerId = uuid();
+		this.#_containerId = uuid();
 
 		this.client = Container.setupClient(
-			this._containerId,
+			this.#_containerId,
 			options.client,
 			this.clientDetailsOverride,
 		);
@@ -855,10 +852,10 @@ export class Container
 			properties: {
 				all: {
 					clientType, // Differentiating summarizer container from main container
-					containerId: this._containerId,
+					containerId: this.#_containerId,
 					docId: () => this.resolvedUrl?.id,
 					containerAttachState: () => this.attachState,
-					containerLifecycleState: () => this._lifecycleState,
+					containerLifecycleState: () => this.#_lifecycleState,
 					containerConnectionState: () => ConnectionState[this.connectionState],
 					serializedContainer: pendingLocalState !== undefined,
 				},
@@ -870,8 +867,8 @@ export class Container
 					dmInitialSeqNumber: () => this._deltaManager?.initialSequenceNumber,
 					dmLastProcessedSeqNumber: () => this._deltaManager?.lastSequenceNumber,
 					dmLastKnownSeqNumber: () => this._deltaManager?.lastKnownSeqNumber,
-					containerLoadedFromVersionId: () => this._loadedFromVersion?.id,
-					containerLoadedFromVersionDate: () => this._loadedFromVersion?.date,
+					containerLoadedFromVersionId: () => this.#_loadedFromVersion?.id,
+					containerLoadedFromVersionDate: () => this.#_loadedFromVersion?.date,
 					// message information to associate errors with the specific execution state
 					// dmLastMsqSeqNumber: if present, same as dmLastProcessedSeqNumber
 					dmLastMsqSeqNumber: () => this.deltaManager?.lastMessage?.sequenceNumber,
@@ -882,7 +879,7 @@ export class Container
 							: this.deltaManager?.lastMessage?.clientId,
 					dmLastMsgClientSeq: () => this.deltaManager?.lastMessage?.clientSequenceNumber,
 					connectionStateDuration: () =>
-						performanceNow() - this.connectionTransitionTimes[this.connectionState],
+						performanceNow() - this.#connectionTransitionTimes[this.connectionState],
 				},
 			},
 		});
@@ -899,9 +896,9 @@ export class Container
 				// as that will result in attempt to dereference this.connectionStateHandler from this call while it's still undefined.
 				mc: loggerToMonitoringContext(extractTelemetryLoggerExt(subLogger)),
 				connectionStateChanged: (value, oldState, reason) => {
-					this.logConnectionStateChangeTelemetry(value, oldState, reason);
+					this.#logConnectionStateChangeTelemetry(value, oldState, reason);
 					if (this.loaded) {
-						this.propagateConnectionState(
+						this.#propagateConnectionState(
 							value === ConnectionState.Disconnected
 								? reason
 								: undefined /* disconnectedReason */,
@@ -924,9 +921,9 @@ export class Container
 					this._deltaManager.logConnectionIssue({
 						eventName,
 						mode,
-						category: this._lifecycleState === "loading" ? "generic" : category,
+						category: this.#_lifecycleState === "loading" ? "generic" : category,
 						duration:
-							performanceNow() - this.connectionTransitionTimes[ConnectionState.CatchingUp],
+							performanceNow() - this.#connectionTransitionTimes[ConnectionState.CatchingUp],
 						...(details === undefined ? {} : { details: JSON.stringify(details) }),
 					});
 
@@ -951,12 +948,12 @@ export class Container
 					// Attempt to recover by reconnecting.
 					if (mode === "read" && category === "error") {
 						const reason = { text: "NoJoinSignal" };
-						this.disconnectInternal(reason);
+						this.#disconnectInternal(reason);
 						this.connectInternal({ reason, fetchOpsFromStorage: false });
 					}
 				},
 				clientShouldHaveLeft: (clientId: string) => {
-					this.clientsWhoShouldHaveLeft.add(clientId);
+					this.#clientsWhoShouldHaveLeft.add(clientId);
 				},
 				onCriticalError: (error: unknown) => {
 					this.close(normalizeError(error));
@@ -974,7 +971,7 @@ export class Container
 		): CombinedAppAndProtocolSummary =>
 			isCombinedAppAndProtocolSummary(summaryTree) === true
 				? summaryTree
-				: combineAppAndProtocolSummary(summaryTree, this.captureProtocolSummary());
+				: combineAppAndProtocolSummary(summaryTree, this.#captureProtocolSummary());
 
 		// Feature gate to enable single-commit summaries. The expected enablement is through driver layer's policies,
 		// but here we also specify config setting to use for testing purposes.
@@ -1016,7 +1013,7 @@ export class Container
 		// keep track of last time page was visible for telemetry (on interactive clients only)
 		if (isDomAvailable && interactive) {
 			this.lastVisible = document.hidden ? performanceNow() : undefined;
-			this.visibilityEventHandler = (): void => {
+			this.#visibilityEventHandler = (): void => {
 				if (document.hidden) {
 					this.lastVisible = performanceNow();
 				} else {
@@ -1026,7 +1023,7 @@ export class Container
 					}, 0);
 				}
 			};
-			document.addEventListener("visibilitychange", this.visibilityEventHandler);
+			document.addEventListener("visibilitychange", this.#visibilityEventHandler);
 		}
 	}
 
@@ -1038,7 +1035,7 @@ export class Container
 	}
 
 	public dispose(error?: ICriticalContainerError): void {
-		this.verifyClosedAfter(() => this._deltaManager.dispose(error));
+		this.#verifyClosedAfter(() => this._deltaManager.dispose(error));
 	}
 
 	public close(error?: ICriticalContainerError): void {
@@ -1046,33 +1043,33 @@ export class Container
 		// 2. We need to ensure that we deliver disconnect event to runtime properly. See connectionStateChanged
 		//    handler. We only deliver events if container fully loaded. Transitioning from "loading" ->
 		//    "closing" will lose that info (can also solve by tracking extra state).
-		this.verifyClosedAfter(() => this._deltaManager.close(error));
+		this.#verifyClosedAfter(() => this._deltaManager.close(error));
 	}
 
-	private verifyClosedAfterCalls = 0;
-	private verifyClosedAfter(callback: () => void): void {
-		this.verifyClosedAfterCalls++;
+	#verifyClosedAfterCalls = 0;
+	#verifyClosedAfter(callback: () => void): void {
+		this.#verifyClosedAfterCalls++;
 		try {
 			callback();
 		} finally {
-			this.verifyClosedAfterCalls--;
+			this.#verifyClosedAfterCalls--;
 		}
 
 		// We only want to verify connectionState and lifecycleState after close/dispose has fully finished
-		if (this.verifyClosedAfterCalls === 0) {
+		if (this.#verifyClosedAfterCalls === 0) {
 			assert(
 				this.connectionState === ConnectionState.Disconnected,
 				0x0cf /* "disconnect event was not raised!" */,
 			);
 
 			assert(
-				this._lifecycleState === "closed" || this._lifecycleState === "disposed",
+				this.#_lifecycleState === "closed" || this.#_lifecycleState === "disposed",
 				0x314 /* Container properly closed */,
 			);
 		}
 	}
 
-	private closeCore(error?: ICriticalContainerError): void {
+	#closeCore(error?: ICriticalContainerError): void {
 		assert(!this.closed, 0x315 /* re-entrancy */);
 
 		try {
@@ -1091,14 +1088,14 @@ export class Container
 					error,
 				);
 
-				this._lifecycleState = "closing";
+				this.#_lifecycleState = "closing";
 
 				// Back-compat for Old driver
 				if (this.service?.off !== undefined) {
 					this.service?.off("metadataUpdate", this.metadataUpdateHandler);
 				}
 
-				this._protocolHandler?.close();
+				this.#_protocolHandler?.close();
 
 				this.connectionStateHandler.dispose();
 				this.serializedStateManager.dispose();
@@ -1109,11 +1106,11 @@ export class Container
 
 			this.emit("closed", error);
 
-			if (this.visibilityEventHandler !== undefined) {
-				document.removeEventListener("visibilitychange", this.visibilityEventHandler);
+			if (this.#visibilityEventHandler !== undefined) {
+				document.removeEventListener("visibilitychange", this.#visibilityEventHandler);
 			}
 		} finally {
-			this._lifecycleState = "closed";
+			this.#_lifecycleState = "closed";
 
 			// There is no user for summarizer, so we need to ensure dispose is called
 			if (this.client.details.type === summarizerClientType) {
@@ -1123,7 +1120,7 @@ export class Container
 	}
 
 	private _disposed = false;
-	private disposeCore(error?: ICriticalContainerError): void {
+	#disposeCore(error?: ICriticalContainerError): void {
 		assert(!this._disposed, 0x54c /* Container already disposed */);
 		this._disposed = true;
 
@@ -1138,24 +1135,23 @@ export class Container
 						// Only log error if container isn't closed
 						category: !this.closed && error !== undefined ? "error" : "generic",
 						isDirty: this.isDirty,
-						hasPendingOps: this._hasPendingOps,
+						hasPendingOps: this.#_hasPendingOps,
 						lastSequenceNumber: this._deltaManager.lastSequenceNumber,
 					},
 					error,
 				);
 
 				// ! Progressing from "closed" to "disposing" is not allowed
-				if (this._lifecycleState !== "closed") {
-					this._lifecycleState = "disposing";
+				if (this.#_lifecycleState !== "closed") {
+					this.#_lifecycleState = "disposing";
 				}
 
-				this._protocolHandler?.close();
+				this.#_protocolHandler?.close();
 
 				this.connectionStateHandler.dispose();
 				this.serializedStateManager.dispose();
 
-				const maybeError = error === undefined ? undefined : new Error(error.message);
-				this._runtime?.dispose(maybeError);
+				this._runtime?.dispose(error === undefined ? undefined : normalizeError(error));
 
 				this.storageAdapter.dispose();
 
@@ -1170,12 +1166,12 @@ export class Container
 			this.emit("disposed", error);
 
 			this.removeAllListeners();
-			if (this.visibilityEventHandler !== undefined) {
-				document.removeEventListener("visibilitychange", this.visibilityEventHandler);
+			if (this.#visibilityEventHandler !== undefined) {
+				document.removeEventListener("visibilitychange", this.#visibilityEventHandler);
 			}
 		} finally {
-			this._lifecycleState = "disposed";
-			this._lifecycleEvents.emit("disposed");
+			this.#_lifecycleState = "disposed";
+			this.#_lifecycleEvents.emit("disposed");
 		}
 	}
 
@@ -1253,7 +1249,7 @@ export class Container
 			attachingData?.summary ??
 			combineAppAndProtocolSummary(
 				this.runtime.createSummary(),
-				this.captureProtocolSummary(),
+				this.#captureProtocolSummary(),
 			);
 
 		const snapshot = getISnapshotFromSerializedContainer(combinedSummary);
@@ -1282,12 +1278,12 @@ export class Container
 				{ eventName: "Attach" },
 				async () => {
 					if (
-						this._lifecycleState !== "loaded" ||
+						this.#_lifecycleState !== "loaded" ||
 						this.attachmentData.state === AttachState.Attached
 					) {
 						// pre-0.58 error message: containerNotValidForAttach
 						throw new UsageError(
-							`The Container is not in a valid state for attach [${this._lifecycleState}] and [${this.attachState}]`,
+							`The Container is not in a valid state for attach [${this.#_lifecycleState}] and [${this.attachState}]`,
 						);
 					}
 
@@ -1327,7 +1323,7 @@ export class Container
 							);
 							return combineAppAndProtocolSummary(
 								this.runtime.createSummary(redirectTable),
-								this.captureProtocolSummary(),
+								this.#captureProtocolSummary(),
 							);
 						} catch (error) {
 							throw normalizeErrorAndClose(error);
@@ -1375,7 +1371,7 @@ export class Container
 					this.serializedStateManager.setInitialSnapshot(snapshotWithBlobs);
 					if (!this.closed) {
 						this.detachedBlobStorage?.dispose?.();
-						this.handleDeltaConnectionArg(attachProps?.deltaConnection, {
+						this.#handleDeltaConnectionArg(attachProps?.deltaConnection, {
 							fetchOpsFromStorage: false,
 							reason: { text: "createDetached" },
 						});
@@ -1386,10 +1382,7 @@ export class Container
 		},
 	);
 
-	private setAutoReconnectInternal(
-		mode: ReconnectMode,
-		reason: IConnectionStateChangeReason,
-	): void {
+	#setAutoReconnectInternal(mode: ReconnectMode, reason: IConnectionStateChangeReason): void {
 		const currentMode = this._deltaManager.connectionManager.reconnectMode;
 
 		if (currentMode === mode) {
@@ -1397,8 +1390,8 @@ export class Container
 		}
 
 		const now = performanceNow();
-		const duration = now - this.setAutoReconnectTime;
-		this.setAutoReconnectTime = now;
+		const duration = now - this.#setAutoReconnectTime;
+		this.#setAutoReconnectTime = now;
 
 		this.mc.logger.sendTelemetryEvent({
 			eventName:
@@ -1436,40 +1429,40 @@ export class Container
 
 		// Set Auto Reconnect Mode
 		const mode = ReconnectMode.Enabled;
-		this.setAutoReconnectInternal(mode, args.reason);
+		this.#setAutoReconnectInternal(mode, args.reason);
 
 		// Resume processing ops and connect to delta stream
-		this.resumeInternal(args);
+		this.#resumeInternal(args);
 	}
 
 	public disconnect(): void {
 		if (this.closed) {
 			throw new UsageError(`The Container is closed and cannot be disconnected`);
 		} else {
-			this.disconnectInternal({ text: "DocumentDisconnect" });
+			this.#disconnectInternal({ text: "DocumentDisconnect" });
 		}
 	}
 
-	private disconnectInternal(reason: IConnectionStateChangeReason): void {
+	#disconnectInternal(reason: IConnectionStateChangeReason): void {
 		assert(!this.closed, 0x2c7 /* "Attempting to disconnect() a closed Container" */);
 
 		// Set Auto Reconnect Mode
 		const mode = ReconnectMode.Disabled;
-		this.setAutoReconnectInternal(mode, reason);
+		this.#setAutoReconnectInternal(mode, reason);
 	}
 
-	private resumeInternal(args: IConnectionArgs): void {
+	#resumeInternal(args: IConnectionArgs): void {
 		assert(!this.closed, 0x0d9 /* "Attempting to connect() a closed DeltaManager" */);
 
 		// Resume processing ops
-		if (this.inboundQueuePausedFromInit) {
+		if (this.#inboundQueuePausedFromInit) {
 			// This assert guards against possibility of ops/signals showing up too soon, while
 			// container is not ready yet to receive them. We can hit it only if some internal code call into here,
 			// as public API like Container.connect() can be only called when user got back container object, i.e.
 			// it is already fully loaded.
 			assert(this.loaded, 0x96c /* connect() can be called only in fully loaded state */);
 
-			this.inboundQueuePausedFromInit = false;
+			this.#inboundQueuePausedFromInit = false;
 			this._deltaManager.inbound.resume();
 			this._deltaManager.inboundSignal.resume();
 		}
@@ -1488,7 +1481,7 @@ export class Container
 		return this.urlResolver.getAbsoluteUrl(
 			this.resolvedUrl,
 			relativeUrl,
-			getPackageName(this._loadedCodeDetails),
+			getPackageName(this.#_loadedCodeDetails),
 		);
 	};
 
@@ -1500,7 +1493,7 @@ export class Container
 		if (this.codeLoader.IFluidCodeDetailsComparer) {
 			const comparison = await this.codeLoader.IFluidCodeDetailsComparer.compare(
 				codeDetails,
-				this.getCodeDetailsFromQuorum(),
+				this.#getCodeDetailsFromQuorum(),
 			);
 			if (comparison !== undefined && comparison <= 0) {
 				throw new Error("Proposed code details should be greater than the current");
@@ -1513,8 +1506,8 @@ export class Container
 			.catch(() => false);
 	}
 
-	private async processCodeProposal(): Promise<void> {
-		const codeDetails = this.getCodeDetailsFromQuorum();
+	async #processCodeProposal(): Promise<void> {
+		const codeDetails = this.#getCodeDetailsFromQuorum();
 
 		await Promise.all([
 			this._deltaManager.inbound.pause(),
@@ -1537,7 +1530,7 @@ export class Container
 	 */
 	private async satisfies(constraintCodeDetails: IFluidCodeDetails): Promise<boolean> {
 		// If we have no module, it can't satisfy anything.
-		if (this._loadedModule === undefined) {
+		if (this.#_loadedModule === undefined) {
 			return false;
 		}
 
@@ -1549,7 +1542,7 @@ export class Container
 		}
 
 		const maybeCompareExport: Partial<IProvideFluidCodeDetailsComparer> | undefined =
-			this._loadedModule?.module.fluidExport;
+			this.#_loadedModule?.module.fluidExport;
 		if (maybeCompareExport?.IFluidCodeDetailsComparer !== undefined) {
 			comparers.push(maybeCompareExport.IFluidCodeDetailsComparer);
 		}
@@ -1563,7 +1556,7 @@ export class Container
 
 		for (const comparer of comparers) {
 			const satisfies = await comparer.satisfies(
-				this._loadedModule?.details,
+				this.#_loadedModule?.details,
 				constraintCodeDetails,
 			);
 			if (satisfies === false) {
@@ -1575,7 +1568,7 @@ export class Container
 
 	private connectToDeltaStream(args: IConnectionArgs): void {
 		// All agents need "write" access, including summarizer.
-		if (!this._canReconnect || !this.client.details.capabilities.interactive) {
+		if (!this.#_canReconnect || !this.client.details.capabilities.interactive) {
 			args.mode = "write";
 		}
 
@@ -1583,7 +1576,7 @@ export class Container
 	}
 
 	private readonly metadataUpdateHandler = (metadata: Record<string, string>): void => {
-		this._containerMetadata = { ...this._containerMetadata, ...metadata };
+		this.#_containerMetadata = { ...this.#_containerMetadata, ...metadata };
 		this.emit("metadataUpdate", metadata);
 	};
 
@@ -1691,7 +1684,7 @@ export class Container
 			attributes,
 		} = await this.serializedStateManager.fetchSnapshot(specifiedVersion, pendingLocalState);
 		const baseSnapshotTree: ISnapshotTree | undefined = getSnapshotTree(baseSnapshot);
-		this._loadedFromVersion = version;
+		this.#_loadedFromVersion = version;
 
 		// If we saved ops, we will replay them and don't need DeltaManager to fetch them
 		const lastProcessedSequenceNumber =
@@ -1705,7 +1698,7 @@ export class Container
 			case undefined: {
 				// Start prefetch, but not set opsBeforeReturnP - boot is not blocked by it!
 				// eslint-disable-next-line @typescript-eslint/no-floating-promises
-				this.attachDeltaManagerOpHandler(
+				this.#attachDeltaManagerOpHandler(
 					attributes,
 					loadMode.deltaConnection === "none" ? "none" : "all",
 					lastProcessedSequenceNumber,
@@ -1714,7 +1707,7 @@ export class Container
 			}
 			case "cached":
 			case "all": {
-				opsBeforeReturnP = this.attachDeltaManagerOpHandler(
+				opsBeforeReturnP = this.#attachDeltaManagerOpHandler(
 					attributes,
 					loadMode.opsBeforeReturn,
 					lastProcessedSequenceNumber,
@@ -1728,7 +1721,7 @@ export class Container
 
 		// ...load in the existing quorum
 		// Initialize the protocol handler
-		await this.initializeProtocolStateFromSnapshot(
+		await this.#initializeProtocolStateFromSnapshot(
 			attributes,
 			this.storageAdapter,
 			baseSnapshotTree,
@@ -1742,7 +1735,7 @@ export class Container
 		}
 
 		timings.phase3 = performanceNow();
-		const codeDetails = this.getCodeDetailsFromQuorum();
+		const codeDetails = this.#getCodeDetailsFromQuorum();
 		await this.instantiateRuntime(
 			codeDetails,
 			baseSnapshotTree,
@@ -1788,11 +1781,11 @@ export class Container
 			}
 
 			// Internal context is fully loaded at this point
-			// Move to loaded before calling this.handleDeltaConnectionArg() - latter allows ops & signals in, which
+			// Move to loaded before calling this.#handleDeltaConnectionArg() - latter allows ops & signals in, which
 			// may result in container moving to "connected" state. Such transitions are allowed only in loaded state.
 			this.setLoaded();
 
-			this.handleDeltaConnectionArg(loadMode.deltaConnection);
+			this.#handleDeltaConnectionArg(loadMode.deltaConnection);
 		}
 
 		// Safety net: static version of Container.load() should have learned about it through "closed" handler.
@@ -1833,11 +1826,11 @@ export class Container
 			minimumSequenceNumber: 0,
 		};
 
-		await this.attachDeltaManagerOpHandler(attributes);
+		await this.#attachDeltaManagerOpHandler(attributes);
 
 		// Need to just seed the source data in the code quorum. Quorum itself is empty
 		const qValues = initQuorumValuesFromCodeDetails(codeDetails);
-		this.initializeProtocolState(
+		this.#initializeProtocolState(
 			attributes,
 			{
 				members: [],
@@ -1881,7 +1874,7 @@ export class Container
 		this.storageAdapter.cacheSnapshotBlobs(snapshot.blobContents);
 		const attributes = await getDocumentAttributes(this.storageAdapter, snapshot.snapshotTree);
 
-		await this.attachDeltaManagerOpHandler(attributes);
+		await this.#attachDeltaManagerOpHandler(attributes);
 
 		// Initialize the protocol handler
 		const baseTree = getProtocolSnapshotTree(snapshot.snapshotTree);
@@ -1889,7 +1882,7 @@ export class Container
 			this.storageAdapter,
 			baseTree.blobs.quorumValues,
 		);
-		this.initializeProtocolState(
+		this.#initializeProtocolState(
 			attributes,
 			{
 				members: [],
@@ -1897,7 +1890,7 @@ export class Container
 				values: qValues,
 			}, // IQuorumSnapShot
 		);
-		const codeDetails = this.getCodeDetailsFromQuorum();
+		const codeDetails = this.#getCodeDetailsFromQuorum();
 
 		await this.instantiateRuntime(
 			codeDetails,
@@ -1909,7 +1902,7 @@ export class Container
 		this.setLoaded();
 	}
 
-	private async initializeProtocolStateFromSnapshot(
+	async #initializeProtocolStateFromSnapshot(
 		attributes: IDocumentAttributes,
 		storage: IContainerStorageService,
 		snapshot: ISnapshotTree | undefined,
@@ -1933,10 +1926,10 @@ export class Container
 				]);
 		}
 
-		this.initializeProtocolState(attributes, quorumSnapshot);
+		this.#initializeProtocolState(attributes, quorumSnapshot);
 	}
 
-	private initializeProtocolState(
+	#initializeProtocolState(
 		attributes: IDocumentAttributes,
 		quorumSnapshot: IQuorumSnapshot,
 	): void {
@@ -1967,7 +1960,7 @@ export class Container
 						eventName: "CodeProposalNotIFluidCodeDetails",
 					});
 				}
-				this.processCodeProposal().catch((error) => {
+				this.#processCodeProposal().catch((error) => {
 					const normalizedError = normalizeError(error);
 					this.close(normalizedError);
 					throw error;
@@ -1978,10 +1971,10 @@ export class Container
 		// or other things can happen after the object that will be set is created, but not yet set
 		// this was breaking this._initialClients handling
 		//
-		this._protocolHandler = protocol;
+		this.#_protocolHandler = protocol;
 	}
 
-	private captureProtocolSummary(): ISummaryTree {
+	#captureProtocolSummary(): ISummaryTree {
 		const quorumSnapshot = this.protocolHandler.snapshot();
 		const summary: ISummaryTree = {
 			tree: {
@@ -2008,7 +2001,7 @@ export class Container
 		return summary;
 	}
 
-	private getCodeDetailsFromQuorum(): IFluidCodeDetails {
+	#getCodeDetailsFromQuorum(): IFluidCodeDetails {
 		const quorum = this.protocolHandler.quorum;
 
 		const pkg = getCodeProposal(quorum);
@@ -2059,7 +2052,7 @@ export class Container
 	 * This happens after client received its own joinOp and thus is in the quorum.
 	 * If it's not true, runtime is not in position to send ops.
 	 */
-	private activeConnection(): boolean {
+	#activeConnection(): boolean {
 		return (
 			this.connectionState === ConnectionState.Connected && this.connectionMode === "write"
 		);
@@ -2072,11 +2065,11 @@ export class Container
 		const deltaManager = createDeltaManager({
 			serviceProvider,
 			logger: this.subLogger,
-			active: () => this.activeConnection(),
+			active: () => this.#activeConnection(),
 			containerDirty: () => this.isDirty,
-			containerOpDirty: () => this._hasPendingOps,
+			containerOpDirty: () => this.#_hasPendingOps,
 			client: this.client,
-			reconnectAllowed: this._canReconnect,
+			reconnectAllowed: this.#_canReconnect,
 			maxInitialConnectionAttempts: disableLoadConnectionRetries ? 1 : undefined,
 		});
 
@@ -2115,7 +2108,7 @@ export class Container
 		});
 
 		deltaManager.on("disconnect", (text, error) => {
-			this.noopHeuristic?.notifyDisconnect();
+			this.#noopHeuristic?.notifyDisconnect();
 			const reason = { text, error };
 			// Symmetry with "connect" events
 			if (this.loaded) {
@@ -2144,17 +2137,17 @@ export class Container
 		});
 
 		deltaManager.on("closed", (error?: ICriticalContainerError) => {
-			this.closeCore(error);
+			this.#closeCore(error);
 		});
 
 		deltaManager.on("disposed", (error?: ICriticalContainerError) => {
-			this.disposeCore(error);
+			this.#disposeCore(error);
 		});
 
 		return deltaManager;
 	}
 
-	private async attachDeltaManagerOpHandler(
+	async #attachDeltaManagerOpHandler(
 		attributes: IDocumentAttributes,
 		prefetchType?: "cached" | "all" | "none",
 		lastProcessedSequenceNumber?: number,
@@ -2173,15 +2166,15 @@ export class Container
 		);
 	}
 
-	private logConnectionStateChangeTelemetry(
+	#logConnectionStateChangeTelemetry(
 		value: ConnectionState,
 		oldState: ConnectionState,
 		reason?: IConnectionStateChangeReason,
 	): void {
 		// Log actual event
 		const time = performanceNow();
-		this.connectionTransitionTimes[value] = time;
-		const duration = time - this.connectionTransitionTimes[oldState];
+		this.#connectionTransitionTimes[value] = time;
+		const duration = time - this.#connectionTransitionTimes[oldState];
 
 		let durationFromDisconnected: number | undefined;
 		let autoReconnect: ReconnectMode | undefined;
@@ -2192,7 +2185,7 @@ export class Container
 		} else {
 			if (value === ConnectionState.Connected) {
 				durationFromDisconnected =
-					time - this.connectionTransitionTimes[ConnectionState.Disconnected];
+					time - this.#connectionTransitionTimes[ConnectionState.Disconnected];
 				durationFromDisconnected = formatTick(durationFromDisconnected);
 			} else if (value === ConnectionState.CatchingUp) {
 				// This info is of most interesting while Catching Up.
@@ -2220,8 +2213,8 @@ export class Container
 				lastVisible:
 					this.lastVisible === undefined ? undefined : performanceNow() - this.lastVisible,
 				checkpointSequenceNumber,
-				quorumSize: this._protocolHandler?.quorum.getMembers().size,
-				audienceSize: this._protocolHandler?.audience.getMembers().size,
+				quorumSize: this.#_protocolHandler?.quorum.getMembers().size,
+				audienceSize: this.#_protocolHandler?.audience.getMembers().size,
 				isDirty: this.isDirty,
 				...this._deltaManager.connectionProps,
 			},
@@ -2233,7 +2226,7 @@ export class Container
 		}
 	}
 
-	private propagateConnectionState(disconnectedReason?: IConnectionStateChangeReason): void {
+	#propagateConnectionState(disconnectedReason?: IConnectionStateChangeReason): void {
 		const connected = this.connectionState === ConnectionState.Connected;
 
 		if (connected) {
@@ -2276,7 +2269,7 @@ export class Container
 	}
 
 	// back-compat: ADO #1385: Remove in the future, summary op should come through submitSummaryMessage()
-	private submitContainerMessage(
+	#submitContainerMessage(
 		type: MessageType,
 		contents: unknown,
 		batch?: boolean,
@@ -2304,7 +2297,7 @@ export class Container
 	/**
 	 * Gets the `clientSequenceNumber` of last message in a batch.
 	 */
-	private submitBatch(batch: IBatchMessage[], referenceSequenceNumber?: number): number {
+	#submitBatch(batch: IBatchMessage[], referenceSequenceNumber?: number): number {
 		let clientSequenceNumber = -1;
 		for (const message of batch) {
 			clientSequenceNumber = this.submitMessage(
@@ -2355,7 +2348,7 @@ export class Container
 			return -1;
 		}
 
-		this.noopHeuristic?.notifyMessageSent();
+		this.#noopHeuristic?.notifyMessageSent();
 		return this._deltaManager.submit(
 			type,
 			contents,
@@ -2380,8 +2373,8 @@ export class Container
 		this.runtime.process(message, local);
 		this.serializedStateManager.addProcessedOp(message);
 		// Inactive (not in quorum or not writers) clients don't take part in the minimum sequence number calculation.
-		if (this.activeConnection()) {
-			if (this.noopHeuristic === undefined) {
+		if (this.#activeConnection()) {
+			if (this.#noopHeuristic === undefined) {
 				const serviceConfiguration = this.deltaManager.serviceConfiguration;
 				// Note that config from first connection will be used for this container's lifetime.
 				// That means that if relay service changes settings, such changes will impact only newly booted
@@ -2391,22 +2384,22 @@ export class Container
 					serviceConfiguration !== undefined,
 					0x2e4 /* "there should be service config for active connection" */,
 				);
-				this.noopHeuristic = new NoopHeuristic(
+				this.#noopHeuristic = new NoopHeuristic(
 					serviceConfiguration.noopTimeFrequency,
 					serviceConfiguration.noopCountFrequency,
 				);
-				this.noopHeuristic.on("wantsNoop", () => {
+				this.#noopHeuristic.on("wantsNoop", () => {
 					// On disconnect we notify the heuristic which should prevent it from wanting a noop.
 					// Hitting this assert would imply we lost activeConnection between notifying the heuristic of a processed message and
 					// running the microtask that the heuristic queued in response.
 					assert(
-						this.activeConnection(),
+						this.#activeConnection(),
 						0x241 /* "Trying to send noop without active connection" */,
 					);
 					this.submitMessage(MessageType.NoOp);
 				});
 			}
-			this.noopHeuristic.notifyMessageProcessed(message);
+			this.#noopHeuristic.notifyMessageProcessed(message);
 			// The contract with the protocolHandler is that returning "immediateNoOp" is equivalent to "please immediately accept the proposal I just processed".
 			if (result.immediateNoOp === true) {
 				this.submitMessage(MessageType.Accept);
@@ -2462,7 +2455,7 @@ export class Container
 				LogLevel.info,
 			);
 
-			this._loadedModule = {
+			this.#_loadedModule = {
 				module: loadCodeResult.module,
 				// An older interface ICodeLoader could return an IFluidModule which didn't have details.
 				// If we're using one of those older ICodeLoaders, then we fix up the module with the specified details here.
@@ -2471,7 +2464,7 @@ export class Container
 			};
 
 			const fluidExport: FluidObject<IProvideRuntimeFactory> | undefined =
-				this._loadedModule.module.fluidExport;
+				this.#_loadedModule.module.fluidExport;
 			const runtimeFactory = fluidExport?.IRuntimeFactory;
 			if (runtimeFactory === undefined) {
 				throw new Error(packageNotFactoryError);
@@ -2483,7 +2476,7 @@ export class Container
 				options: this.options,
 				scope: this.scope,
 				baseSnapshot: snapshotTree,
-				version: this._loadedFromVersion,
+				version: this.#_loadedFromVersion,
 				deltaManager: this._deltaManager,
 				storage: this.storageAdapter,
 				quorum: this.protocolHandler.quorum,
@@ -2491,11 +2484,11 @@ export class Container
 				signalAudience: this.signalAudience,
 				loader,
 				submitFn: (type, contents, batch, metadata) =>
-					this.submitContainerMessage(type, contents, batch, metadata),
+					this.#submitContainerMessage(type, contents, batch, metadata),
 				submitSummaryFn: (summaryOp: ISummaryContent, referenceSequenceNumber?: number) =>
 					this.submitSummaryMessage(summaryOp, referenceSequenceNumber),
 				submitBatchFn: (batch: IBatchMessage[], referenceSequenceNumber?: number) =>
-					this.submitBatch(batch, referenceSequenceNumber),
+					this.#submitBatch(batch, referenceSequenceNumber),
 				submitSignalFn: (content, targetClientId) =>
 					this.submitSignal(content, targetClientId),
 				fetchOps: this.fetchOps,
@@ -2527,8 +2520,8 @@ export class Container
 			validateRuntimeCompatibility(maybeRuntimeCompatDetails.ILayerCompatDetails, this.mc);
 
 			this._runtime = runtime;
-			this._lifecycleEvents.emit("runtimeInstantiated");
-			this._loadedCodeDetails = codeDetails;
+			this.#_lifecycleEvents.emit("runtimeInstantiated");
+			this.#_loadedCodeDetails = codeDetails;
 		} catch (error) {
 			this.dispose(normalizeError(error));
 			throw error;
@@ -2536,9 +2529,9 @@ export class Container
 	}
 
 	private readonly updateDirtyContainerState = (dirty: boolean): void => {
-		if (this.hasSeparatePendingOpState) {
-			if (this._dirtyContainer !== dirty) {
-				this._dirtyContainer = dirty;
+		if (this.#hasSeparatePendingOpState) {
+			if (this.#_dirtyContainer !== dirty) {
+				this.#_dirtyContainer = dirty;
 				this.emit(dirty ? dirtyContainerEvent : savedContainerEvent);
 			}
 			return;
@@ -2547,8 +2540,8 @@ export class Container
 		// Older runtimes only report the original op-only dirty state. Going dirty cannot release any
 		// callbacks, so commit both states before notifying the host.
 		if (dirty) {
-			const dirtyChanged = !this._dirtyContainer;
-			this._dirtyContainer = true;
+			const dirtyChanged = !this.#_dirtyContainer;
+			this.#_dirtyContainer = true;
 			this.setPendingOpState(true);
 			if (dirtyChanged) {
 				this.emit(dirtyContainerEvent);
@@ -2560,25 +2553,25 @@ export class Container
 		// submit another op. Keep the public dirty state unchanged until that callback returns; a reentrant
 		// dirty update restores _hasPendingOps and prevents a stale "saved" event.
 		this.setPendingOpState(false);
-		if (!this._hasPendingOps && this._dirtyContainer) {
-			this._dirtyContainer = false;
+		if (!this.#_hasPendingOps && this.#_dirtyContainer) {
+			this.#_dirtyContainer = false;
 			this.emit(savedContainerEvent);
 		}
 	};
 
 	private readonly updatePendingOpState = (pending: boolean): void => {
-		this.hasSeparatePendingOpState = true;
+		this.#hasSeparatePendingOpState = true;
 		this.setPendingOpState(pending);
 	};
 
 	private readonly setPendingOpState = (pending: boolean): void => {
-		if (this._hasPendingOps === pending) {
+		if (this.#_hasPendingOps === pending) {
 			return;
 		}
-		this._hasPendingOps = pending;
+		this.#_hasPendingOps = pending;
 		if (!pending) {
 			this.connectionStateHandler.pendingOpsSaved();
-			if (!this._hasPendingOps) {
+			if (!this.#_hasPendingOps) {
 				this.pendingOpStateEvents.emit("saved");
 			}
 		}
@@ -2674,7 +2667,7 @@ export class Container
 		}
 	}
 
-	private handleDeltaConnectionArg(
+	#handleDeltaConnectionArg(
 		deltaConnectionArg?: "none" | "delayed",
 		connectionArgs?: IConnectionArgs,
 	): void {
@@ -2697,10 +2690,10 @@ export class Container
 			// intentional fallthrough
 			case "delayed": {
 				assert(
-					this.inboundQueuePausedFromInit,
+					this.#inboundQueuePausedFromInit,
 					0x346 /* inboundQueuePausedFromInit should be true */,
 				);
-				this.inboundQueuePausedFromInit = false;
+				this.#inboundQueuePausedFromInit = false;
 				this._deltaManager.inbound.resume();
 				this._deltaManager.inboundSignal.resume();
 				break;

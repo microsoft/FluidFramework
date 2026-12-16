@@ -19,8 +19,8 @@ import {
 	NackErrorType,
 } from "@fluidframework/driver-definitions/internal";
 import { NonRetryableError, RetryableError } from "@fluidframework/driver-utils/internal";
-import { MockLogger } from "@fluidframework/telemetry-utils/internal";
-import { stub, type SinonFakeTimers, useFakeTimers } from "sinon";
+import { isFluidError, MockLogger } from "@fluidframework/telemetry-utils/internal";
+import { spy, stub, type SinonFakeTimers, useFakeTimers } from "sinon";
 
 import { ConnectionManager } from "../connectionManager.js";
 import { type IConnectionManagerFactoryArgs, ReconnectMode } from "../contracts.js";
@@ -165,7 +165,13 @@ describe("connectionManager", () => {
 
 	it("reconnectOnError - error, disconnect, and nack handling", async () => {
 		// Arrange
-		const connectionManager = createConnectionManager();
+		const connectionManager = createConnectionManager({
+			...props,
+			closeHandler: (closeError) => {
+				props.closeHandler(closeError);
+				connectionManager.dispose(closeError);
+			},
+		});
 		connectionManager.connect({ text: "test:reconnectOnError" }, "write");
 		let connection = await waitForConnection();
 
@@ -176,10 +182,13 @@ describe("connectionManager", () => {
 			{ driverVersion: pkgVersion },
 		);
 		let oldConnection = connection;
+		const disposeAfterError = spy(oldConnection, "dispose");
 		connection.emitError(error);
 		connection = await waitForConnection();
 
 		// Assert I
+		assert.strictEqual(disposeAfterError.callCount, 1);
+		assert.strictEqual(disposeAfterError.firstCall.args[0], error);
 		assert(
 			oldConnection.disposed,
 			"Old connection should be disposed after emitting an error",
@@ -204,10 +213,13 @@ describe("connectionManager", () => {
 			{ driverVersion: pkgVersion },
 		);
 		oldConnection = connection;
-		connection.emitDisconnect(disconnectReason);
+		const disposeAfterDisconnect = spy(oldConnection, "dispose");
+		connection.emit("disconnect", disconnectReason);
 		connection = await waitForConnection();
 
 		// Assert II
+		assert.strictEqual(disposeAfterDisconnect.callCount, 1);
+		assert.strictEqual(disposeAfterDisconnect.firstCall.args[0], disconnectReason);
 		assert(
 			oldConnection.disposed,
 			"Old connection should be disposed after emitting disconnect",
@@ -241,14 +253,21 @@ describe("connectionManager", () => {
 			content: { code: 403, type: NackErrorType.BadRequestError, message: "fatalNack" },
 		};
 		oldConnection = connection;
+		const disposeAfterNack = spy(oldConnection, "dispose");
 		connection.emitNack("docId", [nack]);
 
 		// Assert III
 		assert(closed, "closeHandler should be called in response to 403 nack");
-		assert(
-			!oldConnection.disposed,
-			"connection shouldn't be disposed since mock closeHandler doesn't do it - don't expect it here after fatal nack",
+		assert(oldConnection.disposed, "The close handler should dispose the connection");
+		assert.strictEqual(disposeAfterNack.callCount, 1);
+		assert.strictEqual(disconnectCount, 3, "The close handler should notify disconnect once");
+		const fatalNackCause = disposeAfterNack.firstCall.args[0];
+		assert(isFluidError(fatalNackCause));
+		assert.strictEqual(
+			fatalNackCause.message,
+			`Nack (${NackErrorType.BadRequestError}): fatalNack`,
 		);
+		assert.strictEqual(fatalNackCause.getTelemetryProperties().canRetry, false);
 		assert(
 			!mockLogger.matchEvents([{ eventName: "reconnectingDespiteFatalError" }]),
 			"Should not see reconnectingDespiteFatalError event after fatal nack",
@@ -259,6 +278,7 @@ describe("connectionManager", () => {
 		const connectionManager = createConnectionManager();
 		connectionManager.connect({ text: "test:reconnectOnError" }, "write");
 		let connection = await waitForConnection();
+		const dispose = spy(connection, "dispose");
 
 		const nack: Partial<INack> = {
 			content: {
@@ -273,6 +293,13 @@ describe("connectionManager", () => {
 		assert(!closed, "Don't expect closeHandler to be called with retryable Nack");
 		assert(connection.disposed, "Expect connection to be disconnected");
 		assert.strictEqual(disconnectCount, 1, "Expect 1 disconnect from emitting a Nack");
+		assert.strictEqual(dispose.callCount, 1);
+		const cause = dispose.firstCall.args[0];
+		assert(isFluidError(cause), "Expected a normalized Nack error");
+		assert.strictEqual(cause.errorType, DriverErrorTypes.throttlingError);
+		assert.strictEqual(cause.message, `Nack (${NackErrorType.ThrottlingError}): throttled`);
+		assert.strictEqual(cause.getTelemetryProperties().canRetry, true);
+		assert.strictEqual(cause.getTelemetryProperties().retryAfterSeconds, 0.5);
 
 		// Async test we aren't connected within 300 ms
 		clock.tick(300);
@@ -280,6 +307,33 @@ describe("connectionManager", () => {
 		clock.tick(200);
 		connection = await waitForConnection();
 		assert.strictEqual(connectionCount, 2, "Expect there to be a connection after waiting");
+		const disposeAfterReconnect = spy(connection, "dispose");
+		connectionManager.dispose();
+		connectionManager.dispose();
+		assert.strictEqual(disposeAfterReconnect.callCount, 1);
+		assert.strictEqual(disposeAfterReconnect.firstCall.args[0], undefined);
+	});
+
+	it("normalizes a plain driver error before passing it to disposal", async () => {
+		const connectionManager = createConnectionManager();
+		connectionManager.connect({ text: "test:reconnectOnError" }, "write");
+		const connection = await waitForConnection();
+		const dispose = spy(connection, "dispose");
+		const error = {
+			message: "Driver lost connection",
+			errorType: DriverErrorTypes.genericNetworkError,
+			canRetry: true,
+			payload: { untrusted: true },
+		};
+		connection.emitError(error);
+		await waitForConnection();
+
+		const cause = dispose.firstCall.args[0];
+		assert(isFluidError(cause));
+		assert.strictEqual(cause.message, error.message);
+		assert.strictEqual(cause.getTelemetryProperties().canRetry, true);
+		assert(!("payload" in cause));
+		connectionManager.dispose();
 	});
 
 	it("Does not re-try connection on error if ReconnectMode=Disabled", async () => {

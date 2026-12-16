@@ -179,7 +179,7 @@ describe("Document Staged Changes", () => {
 
 	afterEach(async () => {
 		loaderContainerTracker.reset();
-		await deltaConnectionServer.webSocketServer.close();
+		await deltaConnectionServer.close();
 	});
 
 	it("remains false before entering staging mode and while ordinary ops are sent", async () => {

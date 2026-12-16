@@ -155,6 +155,7 @@ export {
   SchemaUpgradeViewIncompatibility,
   SchemaValueSchemaDiscrepancy,
   SchemaViewIncompatibility,
+  SchemaViewToleratedDiscrepancy,
   SharedTreeOptionsBeta,
   SnapshotFileSystem,
   SnapshotSchemaCompatibilityOptions,

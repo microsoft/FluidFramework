@@ -939,16 +939,20 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 }
 
 /**
- * A schema difference that prevents the view from reading or writing a document.
+ * A difference between the view schema and the stored schema of a document.
  *
  * @remarks
- * These entries explain why {@link SchemaCompatibilityStatusBeta.view} does not permit access to the document.
+ * In {@link SchemaCompatibilityStatusBeta.view}, these entries explain why the view cannot access the document.
+ * In {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}, these entries describe differences that do not prevent access.
  * They compare the view schema with the document's current stored schema.
  * They do not check the document's content or a proposed upgrade.
  *
  * Use `mismatch` to identify the failed schema requirement and the fields that describe it.
  * Some entries also describe staged schema changes: `stagedView` lists staged node types, and `viewIsStagedOptional` marks a staged optional field.
- * These details describe the schema change, but `view` and `stored` show the difference that prevents access.
+ * In an entry that prevents access, these details describe the schema change.
+ * `view` and `stored` show the difference that prevents access.
+ * In an entry that does not prevent access, `view` and `stored` can be empty.
+ * Then `stagedView` shows the difference.
  *
  * @sealed @beta
  */
@@ -982,7 +986,8 @@ export type SchemaDiscrepancyFieldLocation =
 	  };
 
 /**
- * A human-readable explanation of a schema requirement that prevents viewing or upgrading.
+ * A human-readable explanation of a schema difference.
+ * Some differences prevent viewing or upgrading, and some differences do not prevent viewing or upgrading.
  *
  * @remarks
  * Use this text for logging and debugging.
@@ -1042,7 +1047,7 @@ export type SchemaAllowedTypesDiscrepancy = {
 };
 
 /**
- * A difference between the view and stored field kinds that prevents viewing.
+ * A difference between the view and stored field kinds.
  *
  * @remarks
  * A field's kind specifies how many children it permits, not which node types those children can have.
@@ -1051,7 +1056,7 @@ export type SchemaAllowedTypesDiscrepancy = {
  * If you change between these field kinds, you change whether a child can be absent.
  *
  * A staged optional field in the view is compatible with a required field in the stored schema.
- * This transition does not produce a field-kind discrepancy.
+ * {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies} reports this transition.
  * Differences in allowed node types can still prevent viewing and are reported separately.
  * Whether an upgrade is permitted is checked separately and reported through {@link SchemaUpgradeIncompatibility}.
  * @sealed @beta
@@ -1421,6 +1426,22 @@ export type SchemaViewIncompatibility = SchemaDiscrepancy & {
 };
 
 /**
+ * A difference between the view schema and the stored schema that does not prevent read/write access to a document.
+ *
+ * @remarks
+ * This combines the structured details from {@link SchemaDiscrepancy} with a human-readable reason.
+ * For guidance about the reason, see {@link SchemaIncompatibilityReason}.
+ *
+ * @sealed @beta
+ */
+export type SchemaViewToleratedDiscrepancy = SchemaDiscrepancy & {
+	/**
+	 * Describes the difference and its location.
+	 */
+	readonly reason: SchemaIncompatibilityReason;
+};
+
+/**
  * Whether a schema operation is permitted, including its blocking incompatibilities when it is not.
  *
  * @typeParam TIncompatibility - The incompatibilities that can prevent the operation.
@@ -1474,6 +1495,7 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 *
 	 * Because this result concerns viewing, it does not list every schema difference or determine whether an upgrade is permitted.
 	 * To check whether upgrading is an option, use {@link SchemaCompatibilityStatusBeta.upgrade}.
+	 * To get the differences that do not prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
 	 *
 	 * @example Interpreting an allowed-types incompatibility
 	 *
@@ -1525,8 +1547,31 @@ export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus
 	 * @remarks
 	 * When {@link SchemaCompatibilityStatus.canView} is false, this is the same nonempty list
 	 * exposed by {@link SchemaCompatibilityStatusBeta.view} as `incompatibilities`.
+	 *
+	 * This list contains only the differences that prevent viewing.
+	 * For the differences that do not prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.toleratedDiscrepancies}.
 	 */
 	readonly discrepancies: readonly SchemaDiscrepancy[] | undefined;
+
+	/**
+	 * Differences between the view schema and the stored schema of the document that do not prevent viewing or upgrading.
+	 *
+	 * @remarks
+	 * This list contains only the differences that do not prevent viewing or upgrading.
+	 * For the differences that prevent viewing or upgrading, use {@link SchemaCompatibilityStatusBeta.view} and {@link SchemaCompatibilityStatusBeta.upgrade}.
+	 *
+	 * These are the differences that do not prevent viewing or upgrading:
+	 *
+	 * - The view allows a staged node type that the stored schema does not allow.
+	 * - The view makes a field optional with a staged upgrade, and the stored schema requires the field.
+	 * - The stored schema has an optional field that the view does not declare, and the view allows unknown optional fields.
+	 *
+	 * If there are no such differences, the list is empty.
+	 *
+	 * If `view.isCompatible` is true and this list is empty, the schemas can still be different.
+	 * Neither this list nor `view.incompatibilities` includes unreferenced stored node schemas, schema versions, or metadata.
+	 */
+	readonly toleratedDiscrepancies: readonly SchemaViewToleratedDiscrepancy[];
 }
 
 /**

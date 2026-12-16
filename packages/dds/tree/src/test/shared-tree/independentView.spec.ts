@@ -19,6 +19,8 @@ import { validateUsageError } from "@fluidframework/test-runtime-utils/internal"
 
 import { FluidClientVersion } from "../../codec/index.js";
 import { CommitKind, type RevertibleAlpha, RevertibleStatus } from "../../core/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { ChunkedForest } from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
 	independentInitializedView,
 	createIndependentTreeAlpha,
@@ -53,6 +55,19 @@ import { ajvValidator } from "../codec/index.js";
 import { createTestUndoRedoStacks, testIdCompressor } from "../utils.js";
 
 describe("independentView", () => {
+	it("uses ChunkedForest by default", () => {
+		const checkout = createIndependentTreeCheckout();
+		assert(checkout.forest instanceof ChunkedForest);
+		const view = checkout.viewWith(
+			new TreeViewConfiguration({ schema: SchemaFactory.number }),
+		);
+		view.initialize(1);
+		view.root = 2;
+		assert.equal(view.root, 2);
+		view.dispose();
+		checkout.dispose();
+	});
+
 	it("createIndependentTreeViewAlpha", () => {
 		const config = new TreeViewConfiguration({ schema: SchemaFactory.number });
 		// Keep this deprecated call to verify compatibility with the previous API name.
@@ -849,15 +864,32 @@ describe("independentView", () => {
 			assert.deepEqual([...view.root], ["A", "B"]);
 		});
 
-		it("releases the commit events of trimmed commits", () => {
+		it("releases the commit events of trimmed commits", async function () {
+			const gc = (globalThis as { gc?: () => void }).gc;
+			if (gc === undefined) {
+				this.skip();
+			}
 			const { checkout, view } = createView(1);
+			const settledListeners: WeakRef<() => void>[] = [];
+			view.events.on("changed", (data) => {
+				if (data.isLocal) {
+					const listener = (): void => {};
+					data.events.on("settled", listener);
+					settledListeners.push(new WeakRef(listener));
+				}
+			});
 			for (let i = 0; i < 10; i++) {
 				view.root.insertAtEnd(`${i}`);
 			}
 			assert.equal(checkout.mainBranch.getCommitCount(), 1);
-			// Only the retained commit can still emit commit events.
-			// eslint-disable-next-line @typescript-eslint/dot-notation -- The emitters are private.
-			assert.equal(checkout["localCommitEventEmitters"].size, 1);
+			// Objects observed through a WeakRef stay alive until the current job ends.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			gc();
+			// Only the retained commit can still emit commit events, so only its listener is still referenced.
+			assert.equal(
+				settledListeners.filter((listener) => listener.deref() !== undefined).length,
+				1,
+			);
 		});
 
 		it("does not search retained history again after each commit", () => {

@@ -43,21 +43,22 @@ import {
 import type { ISharedObjectRegistry } from "./dataStoreRuntime.js";
 
 export class RemoteChannelContext implements IChannelContext {
-	private isLoaded = false;
+	#isLoaded = false;
 	/**
 	 * Tracks the messages for this channel that are sent while it's not loaded
 	 */
-	private pendingMessagesState: IPendingMessagesState | undefined = {
+	#pendingMessagesState: IPendingMessagesState | undefined = {
 		messageCollections: [],
 		pendingCount: 0,
 	};
-	private readonly channelP: Promise<IChannel>;
-	private channel: IChannel | undefined;
-	private readonly services: ChannelServiceEndpoints;
-	private readonly summarizerNode: ISummarizerNodeWithGC;
-	private readonly subLogger: TelemetryLoggerExt;
-	private readonly thresholdOpsCounter: ThresholdCounter;
-	private static readonly pendingOpsCountThreshold = 1000;
+	readonly #channelP: Promise<IChannel>;
+	#channel: IChannel | undefined;
+	readonly #services: ChannelServiceEndpoints;
+	readonly #summarizerNode: ISummarizerNodeWithGC;
+	readonly #subLogger: TelemetryLoggerExt;
+	readonly #thresholdOpsCounter: ThresholdCounter;
+	static readonly #pendingOpsCountThreshold = 1000;
+	readonly #id: string;
 
 	constructor(
 		runtime: IFluidDataStoreRuntime,
@@ -65,49 +66,50 @@ export class RemoteChannelContext implements IChannelContext {
 		storageService: IRuntimeStorageService,
 		submitFn: (content: unknown, localOpMetadata: unknown) => void,
 		dirtyFn: (address: string) => void,
-		private readonly id: string,
+		id: string,
 		baseSnapshot: ISnapshotTree,
 		registry: ISharedObjectRegistry,
 		extraBlobs: Map<string, ArrayBufferLike> | undefined,
 		createSummarizerNode: CreateChildSummarizerNodeFn,
 		attachMessageType?: string,
 	) {
-		assert(!this.id.includes("/"), 0x310 /* Channel context ID cannot contain slashes */);
+		this.#id = id;
+		assert(!this.#id.includes("/"), 0x310 /* Channel context ID cannot contain slashes */);
 
 		// `channelType` is not known until the LazyPromise body runs `loadChannelFactoryAndAttributes`.
 		// Pass a getter to `tagCodeArtifacts` so events log the type as soon as it's available.
 		let channelType: string | undefined;
 
-		this.subLogger = createChildLogger({
+		this.#subLogger = createChildLogger({
 			logger: runtime.logger,
 			namespace: "RemoteChannelContext",
 			properties: {
 				all: {
 					...tagCodeArtifacts({
-						channelId: this.id,
+						channelId: this.#id,
 						channelType: () => channelType,
 					}),
 				},
 			},
 		});
 
-		this.services = createChannelServiceEndpoints(
+		this.#services = createChannelServiceEndpoints(
 			dataStoreContext.connected,
 			submitFn,
-			() => dirtyFn(this.id),
+			() => dirtyFn(this.#id),
 			() => runtime.attachState !== AttachState.Detached,
 			storageService,
-			this.subLogger,
+			this.#subLogger,
 			baseSnapshot,
 			extraBlobs,
 		);
 
-		this.channelP = new LazyPromise<IChannel>(async () => {
+		this.#channelP = new LazyPromise<IChannel>(async () => {
 			try {
 				const { attributes, factory } = await loadChannelFactoryAndAttributes(
 					dataStoreContext,
-					this.services,
-					this.id,
+					this.#services,
+					this.#id,
 					registry,
 					attachMessageType,
 				);
@@ -117,32 +119,32 @@ export class RemoteChannelContext implements IChannelContext {
 					runtime,
 					attributes,
 					factory,
-					this.services,
-					this.subLogger,
-					this.id,
+					this.#services,
+					this.#subLogger,
+					this.#id,
 				);
 
 				assert(
-					this.pendingMessagesState !== undefined,
+					this.#pendingMessagesState !== undefined,
 					0xa6c /* pending messages state is undefined */,
 				);
-				for (const messageCollection of this.pendingMessagesState.messageCollections) {
-					this.services.deltaConnection.processMessages(messageCollection);
+				for (const messageCollection of this.#pendingMessagesState.messageCollections) {
+					this.#services.deltaConnection.processMessages(messageCollection);
 				}
-				this.thresholdOpsCounter.send(
+				this.#thresholdOpsCounter.send(
 					"ProcessPendingOps",
-					this.pendingMessagesState.pendingCount,
+					this.#pendingMessagesState.pendingCount,
 				);
 
 				// Commit changes.
-				this.channel = channel;
-				this.pendingMessagesState = undefined;
-				this.isLoaded = true;
+				this.#channel = channel;
+				this.#pendingMessagesState = undefined;
+				this.#isLoaded = true;
 
 				// Because have some await between we created the service and here, the connection state might have changed
 				// and we don't propagate the connection state when we are not loaded.  So we have to set it again here.
-				this.services.deltaConnection.setConnectionState(dataStoreContext.connected);
-				return this.channel;
+				this.#services.deltaConnection.setConnectionState(dataStoreContext.connected);
+				return this.#channel;
 			} catch (error) {
 				const errorWrapped = DataProcessingError.wrapIfUnrecognized(
 					error,
@@ -154,50 +156,50 @@ export class RemoteChannelContext implements IChannelContext {
 				});
 
 				// "Realize" is another name for instantiating the channel for a context
-				this.subLogger.sendErrorEvent({ eventName: "RealizeError" }, errorWrapped);
+				this.#subLogger.sendErrorEvent({ eventName: "RealizeError" }, errorWrapped);
 				throw errorWrapped;
 			}
 		});
 
-		this.summarizerNode = createSummarizerNode(
+		this.#summarizerNode = createSummarizerNode(
 			async (
 				fullTree,
 				trackState,
 				telemetryContext,
 				incrementalSummaryContext,
 			): Promise<ISummarizeInternalResult> =>
-				this.summarizeInternal(
+				this.#summarizeInternal(
 					fullTree,
 					trackState,
 					telemetryContext,
 					incrementalSummaryContext,
 				),
-			async (fullGC?: boolean) => this.getGCDataInternal(fullGC),
+			async (fullGC?: boolean) => this.#getGCDataInternal(fullGC),
 		);
 
-		this.thresholdOpsCounter = new ThresholdCounter(
-			RemoteChannelContext.pendingOpsCountThreshold,
-			this.subLogger,
+		this.#thresholdOpsCounter = new ThresholdCounter(
+			RemoteChannelContext.#pendingOpsCountThreshold,
+			this.#subLogger,
 		);
 	}
 
 	// eslint-disable-next-line @typescript-eslint/promise-function-async
 	public getChannel(): Promise<IChannel> {
-		return this.channelP;
+		return this.#channelP;
 	}
 
 	public setConnectionState(connected: boolean, clientId?: string): void {
 		// Connection events are ignored if the data store is not yet loaded
-		if (!this.isLoaded) {
+		if (!this.#isLoaded) {
 			return;
 		}
 
-		this.services.deltaConnection.setConnectionState(connected);
+		this.#services.deltaConnection.setConnectionState(connected);
 	}
 
 	public applyStashedOp(content: unknown): unknown {
-		assert(this.isLoaded, 0x194 /* "Remote channel must be loaded when rebasing op" */);
-		return this.services.deltaConnection.applyStashedOp(content);
+		assert(this.#isLoaded, 0x194 /* "Remote channel must be loaded when rebasing op" */);
+		return this.#services.deltaConnection.applyStashedOp(content);
 	}
 
 	/**
@@ -206,38 +208,38 @@ export class RemoteChannelContext implements IChannelContext {
 	 */
 	public processMessages(messageCollection: IRuntimeMessageCollection): void {
 		const { envelope, messagesContent, local } = messageCollection;
-		this.summarizerNode.invalidate(envelope.sequenceNumber);
+		this.#summarizerNode.invalidate(envelope.sequenceNumber);
 
-		if (this.isLoaded) {
-			this.services.deltaConnection.processMessages(messageCollection);
+		if (this.#isLoaded) {
+			this.#services.deltaConnection.processMessages(messageCollection);
 		} else {
 			assert(!local, 0x195 /* "Remote channel must not be local when processing op" */);
 			assert(
-				this.pendingMessagesState !== undefined,
+				this.#pendingMessagesState !== undefined,
 				0xa6d /* pending messages queue is undefined */,
 			);
-			this.pendingMessagesState.messageCollections.push({
+			this.#pendingMessagesState.messageCollections.push({
 				...messageCollection,
 				messagesContent: [...messagesContent],
 			});
-			this.pendingMessagesState.pendingCount += messagesContent.length;
-			this.thresholdOpsCounter.sendIfMultiple(
+			this.#pendingMessagesState.pendingCount += messagesContent.length;
+			this.#thresholdOpsCounter.sendIfMultiple(
 				"StorePendingOps",
-				this.pendingMessagesState.pendingCount,
+				this.#pendingMessagesState.pendingCount,
 			);
 		}
 	}
 
 	public reSubmit(content: unknown, localOpMetadata: unknown, squash: boolean): void {
-		assert(this.isLoaded, 0x196 /* "Remote channel must be loaded when resubmitting op" */);
+		assert(this.#isLoaded, 0x196 /* "Remote channel must be loaded when resubmitting op" */);
 
-		this.services.deltaConnection.reSubmit(content, localOpMetadata, squash);
+		this.#services.deltaConnection.reSubmit(content, localOpMetadata, squash);
 	}
 
 	public rollback(content: unknown, localOpMetadata: unknown): void {
-		assert(this.isLoaded, 0x2f0 /* "Remote channel must be loaded when rolling back op" */);
+		assert(this.#isLoaded, 0x2f0 /* "Remote channel must be loaded when rolling back op" */);
 
-		this.services.deltaConnection.rollback(content, localOpMetadata);
+		this.#services.deltaConnection.rollback(content, localOpMetadata);
 	}
 
 	/**
@@ -251,10 +253,10 @@ export class RemoteChannelContext implements IChannelContext {
 		trackState: boolean = true,
 		telemetryContext?: ITelemetryContext,
 	): Promise<ISummarizeResult> {
-		return this.summarizerNode.summarize(fullTree, trackState, telemetryContext);
+		return this.#summarizerNode.summarize(fullTree, trackState, telemetryContext);
 	}
 
-	private async summarizeInternal(
+	async #summarizeInternal(
 		fullTree: boolean,
 		trackState: boolean,
 		telemetryContext?: ITelemetryContext,
@@ -268,7 +270,7 @@ export class RemoteChannelContext implements IChannelContext {
 			telemetryContext,
 			incrementalSummaryContext,
 		);
-		return { ...summarizeResult, id: this.id };
+		return { ...summarizeResult, id: this.#id };
 	}
 
 	/**
@@ -279,7 +281,7 @@ export class RemoteChannelContext implements IChannelContext {
 	 * @param fullGC - true to bypass optimizations and force full generation of GC data.
 	 */
 	public async getGCData(fullGC: boolean = false): Promise<IGarbageCollectionData> {
-		return this.summarizerNode.getGCData(fullGC);
+		return this.#summarizerNode.getGCData(fullGC);
 	}
 
 	/**
@@ -287,7 +289,7 @@ export class RemoteChannelContext implements IChannelContext {
 	 * loads the context and calls into the channel to get its GC data.
 	 * @param fullGC - true to bypass optimizations and force full generation of GC data.
 	 */
-	private async getGCDataInternal(fullGC: boolean = false): Promise<IGarbageCollectionData> {
+	async #getGCDataInternal(fullGC: boolean = false): Promise<IGarbageCollectionData> {
 		const channel = await this.getChannel();
 		return channel.getGCData(fullGC);
 	}
@@ -299,6 +301,6 @@ export class RemoteChannelContext implements IChannelContext {
 		 * Once we have GC at DDS level, this will be updated to use the passed usedRoutes. See -
 		 * https://github.com/microsoft/FluidFramework/issues/4611
 		 */
-		this.summarizerNode.updateUsedRoutes([""]);
+		this.#summarizerNode.updateUsedRoutes([""]);
 	}
 }
