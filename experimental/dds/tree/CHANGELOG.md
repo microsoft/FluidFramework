@@ -1,5 +1,28 @@
 # @fluid-experimental/tree
 
+## 3.17.0
+
+### Minor Changes
+
+#### Add an interface for the experimental tree ([#28556](https://github.com/microsoft/FluidFramework/pull/28556)) [d409364e412](https://github.com/microsoft/FluidFramework/commit/d409364e412ad5a107c7d508116ba54a0691702b)
+
+You can now create an experimental tree with `createSharedTree`, which returns the new `ISharedTree` interface.
+The function uses the factory registered with the data store runtime, so the resulting tree keeps the configured write format and options.
+
+```typescript
+import { createSharedTree } from "@fluid-experimental/tree";
+
+const tree = createSharedTree(runtime);
+```
+
+Once you have the tree, `ISharedTree` describes its instance API, including its handle, connection state, and lifecycle methods.
+This addition leaves existing APIs and persisted data formats unchanged.
+See [issue #28630](https://github.com/microsoft/FluidFramework/issues/28630).
+
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -341,6 +364,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 
@@ -363,6 +387,7 @@ Dependency updates only.
 #### Updated server dependencies ([#19122](https://github.com/microsoft/FluidFramework/issues/19122)) [25366b4229](https://github.com/microsoft/FluidFramework/commits/25366b422918cb43685c5f328b50450749592902)
 
 The following Fluid server dependencies have been updated to the latest version, 3.0.0. [See the full changelog.](https://github.com/microsoft/FluidFramework/releases/tag/server_v3.0.0)
+
 - @fluidframework/gitresources
 - @fluidframework/server-kafka-orderer
 - @fluidframework/server-lambdas
@@ -416,6 +441,7 @@ Dependency updates only.
 #### Dependencies on @fluidframework/protocol-definitions package updated to 3.0.0 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 This included the following changes from the protocol-definitions release:
+
 - Updating signal interfaces for some planned improvements. The intention is split the interface between signals
   submitted by clients to the server and the resulting signals sent from the server to clients.
   - A new optional type member is available on the ISignalMessage interface and a new ISentSignalMessage interface has
@@ -426,6 +452,7 @@ This included the following changes from the protocol-definitions release:
 #### Server upgrade: dependencies on Fluid server packages updated to 2.0.1 [871b3493dd](https://github.com/microsoft/FluidFramework/commits/871b3493dd0d7ea3a89be64998ceb6cb9021a04e)
 
 Dependencies on the following Fluid server package have been updated to version 2.0.1:
+
 - @fluidframework/gitresources: 2.0.1
 - @fluidframework/server-kafka-orderer: 2.0.1
 - @fluidframework/server-lambdas: 2.0.1
@@ -467,6 +494,7 @@ Dependency updates only.
 
 The **@fluidframework/common-definitions** package is being deprecated, so the following interfaces and types are now
 imported from the **@fluidframework/core-interfaces** package:
+
 - interface IDisposable
 - interface IErrorEvent
 - interface IErrorEvent

@@ -354,7 +354,12 @@ export function parseStorageRoutingId(storageRoutingId?: string): IStorageRoutin
 	if (!storageRoutingId) {
 		return undefined;
 	}
-	const [tenantId, documentId] = storageRoutingId.split(":");
+	const parts = storageRoutingId.split(":");
+	// A valid value has exactly one non-empty tenant ID and one non-empty document ID.
+	if (parts.length !== 2 || parts.some((part) => part.length === 0)) {
+		return undefined;
+	}
+	const [tenantId, documentId] = parts;
 	return {
 		tenantId,
 		documentId,

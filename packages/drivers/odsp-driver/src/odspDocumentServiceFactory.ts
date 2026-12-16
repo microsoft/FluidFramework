@@ -16,11 +16,19 @@ import type {
 // eslint-disable-next-line import-x/no-internal-modules
 import { LocalOdspDocumentServiceFactory } from "./localOdspDriver/localOdspDocumentServiceFactory.js";
 import {
+	type IOdspPointInTimeDocumentServiceImplementationProps,
 	type IPointInTimeDocumentServiceFactory,
 	type OdspPointInTimeDocumentServiceImplementation,
 	OdspDocumentServiceFactoryCore,
 } from "./odspDocumentServiceFactoryCore.js";
 import { LocalPersistentCache } from "./odspCache.js";
+import type { SealedVersionCache } from "./odspVersionManager/index.js";
+
+/** Package-private state shared with the built-in point-in-time implementation. */
+export interface PointInTimeDocumentServiceProps
+	extends IOdspPointInTimeDocumentServiceImplementationProps {
+	readonly sealedVersionCaches?: Map<string, SealedVersionCache>;
+}
 
 /**
  * Options for creating an ODSP document service factory.
@@ -75,6 +83,10 @@ export function createOdspDocumentServiceFactory(
 ): OdspDocumentServiceFactory {
 	const persistedCache = options.persistedCache ?? new LocalPersistentCache();
 	const pointInTimeImplementation = options.pointInTimeDocumentServiceImplementation;
+	const sealedVersionCaches =
+		pointInTimeImplementation === undefined
+			? undefined
+			: new Map<string, SealedVersionCache>();
 
 	class ConfiguredOdspDocumentServiceFactory extends OdspDocumentServiceFactory {
 		public override readonly createPointInTimeDocumentService:
@@ -82,19 +94,22 @@ export function createOdspDocumentServiceFactory(
 			| undefined =
 			pointInTimeImplementation === undefined
 				? undefined
-				: async (resolvedUrl, targetSequenceNumber, logger, clientIsSummarizer) =>
-						pointInTimeImplementation({
+				: async (resolvedUrl, targetSequenceNumber, logger, clientIsSummarizer) => {
+						const props: PointInTimeDocumentServiceProps = {
 							resolvedUrl,
 							targetSequenceNumber,
 							logger,
 							clientIsSummarizer,
 							persistedCache,
+							sealedVersionCaches,
 							getStorageToken: options.getStorageToken,
 							requestHeaders: this.requestHeaders,
 							propagateClaimsChallenges: this.propagateClaimsChallenges,
 							createDocumentService: async (url, odspLogger, cacheAndTracker, isSummarizer) =>
 								this.createDocumentServiceCore(url, odspLogger, cacheAndTracker, isSummarizer),
-						});
+						};
+						return pointInTimeImplementation(props);
+					};
 	}
 
 	return new ConfiguredOdspDocumentServiceFactory(

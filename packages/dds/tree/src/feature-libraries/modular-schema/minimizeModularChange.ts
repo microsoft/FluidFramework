@@ -19,7 +19,8 @@ import {
 	type IEditableForest,
 	type TreeChunk,
 } from "../../core/index.js";
-import { brand, hasSingle, type Mutable, type RangeQueryResult } from "../../util/index.js";
+import { brand, type Mutable, type RangeQueryResult } from "../../util/index.js";
+import { chunkFieldRange, defaultChunkPolicy } from "../chunked-forest/index.js";
 import {
 	getFromChangeAtomIdMap,
 	newChangeAtomIdBTree,
@@ -590,42 +591,40 @@ class ModularChangeMinimizer {
 		(deltaForBuilds as Mutable<DeltaRoot<unknown>>).fields = new Map();
 
 		const forest = forestFactory();
-		const detachedFieldIndex = makeDetachedFieldIndex();
+		const detachedFieldIndex = makeDetachedFieldIndex("Temp");
 
-		visitDelta(deltaForBuilds, forest.acquireVisitor(), detachedFieldIndex, undefined);
+		// This scratch forest and index are not persisted, so grouped detaches do not depend on the checkout's writer policy.
+		const visitor = forest.acquireVisitor();
+		visitDelta(deltaForBuilds, visitor, detachedFieldIndex, undefined, true);
+		visitor.free();
 		const squashedBuilds = newChangeAtomIdBTree<TreeChunk>();
 		const cursor = forest.getCursorAboveDetachedFields();
-		for (const entry of detachedFieldIndex.entries()) {
+		for (const entry of detachedFieldIndex.ranges()) {
 			cursor.enterField(detachedFieldIndex.toFieldKey(entry.root));
-			const chunks = forest.chunkField(cursor);
-
-			// Delta visiting currently splits ranges of nodes into individual elements,
-			// so for now we will not have more than one node in a detached field.
-			assert(hasSingle(chunks), 0xd39 /* TODO: Handle multiple chunks */);
-			const chunk = chunks[0];
-			assert(chunk.topLevelLength === 1, 0xd3a /* TODO: Handle chunk with range of nodes */);
-
-			const rootId: ChangeAtomId = {
-				revision: entry.id.major,
-				localId: brand(entry.id.minor),
-			};
-
-			const attachEntry = getAttachFieldForDetach(
-				residualChange.crossFieldKeys,
-				residualChange.rootNodes,
-				rootId,
-				chunk.topLevelLength,
-			);
-			assert(
-				attachEntry.length === chunk.topLevelLength,
-				0xd3b /* TODO: Handle chunks which are only partially attached */,
-			);
-
-			const isAttached = attachEntry.value !== undefined;
-			if (isAttached) {
-				setInChangeAtomIdMap(squashedBuilds, rootId, chunk);
+			for (let offset = 0; offset < entry.count; ) {
+				const rootId: ChangeAtomId = {
+					revision: entry.id.major,
+					localId: brand(entry.id.minor + offset),
+				};
+				const attachEntry = getAttachFieldForDetach(
+					residualChange.crossFieldKeys,
+					residualChange.rootNodes,
+					rootId,
+					entry.count - offset,
+				);
+				if (attachEntry.value !== undefined) {
+					setInChangeAtomIdMap(
+						squashedBuilds,
+						rootId,
+						chunkFieldRange(
+							cursor,
+							{ policy: defaultChunkPolicy, idCompressor: undefined },
+							{ start: entry.index + offset, end: entry.index + offset + attachEntry.length },
+						),
+					);
+				}
+				offset += attachEntry.length;
 			}
-
 			cursor.exitField();
 		}
 

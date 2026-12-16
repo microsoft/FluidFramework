@@ -2,7 +2,7 @@ nyc
 *.log
 **/*.tsbuildinfo
 src/test
-dist/test
+dist
 lib/test
 lib/client-utils.browser.*.d.ts
 lib/client-utils.node.*.d.ts
