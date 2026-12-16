@@ -128,6 +128,13 @@ export function checkCompatibility(
  * References without definitions remain unresolved: they do not permit any nodes of that type.
  * It does not record view policies, callbacks, or upgrade token identities.
  *
+ * For staged or composed upgrades, retain immutable named stored checkpoints alongside view-configuration snapshots.
+ * Generate accepted histories in memory and compare every intermediate state against explicitly configured supported clients,
+ * distinguishing viewing from upgrade availability. Different histories can produce different documents for the same view.
+ * Only exclude histories through application-enforced prerequisites, not release visits, enabled tokens, or canUpgrade alone.
+ * Combinations can be exponential; sampling or checking pairs does not prove all combinations safe.
+ * Report coverage limits explicitly. Checks use today's runtime and do not inspect document content or test deployed older runtimes.
+ *
  * @example
  * ```typescript
  * const snapshot = exportStoredSchemaSnapshot(asAlpha(tree).exportSimpleSchema());
@@ -565,7 +572,11 @@ export interface SnapshotSchemaCompatibilityOptions {
  *
  * @remarks
  * This is intended for use in snapshot-based schema compatibility tests.
- * Every SharedTree-based component or application with a schema is recommended to use this to verify schema compatibility across versions.
+ * Use this for view-configuration baselines across releases.
+ * It does not cover every document produced by staged or composed upgrades.
+ * For those documents, also retain actual stored states with {@link exportStoredSchemaSnapshot}
+ * and check them against configured clients with {@link checkStoredSchemaCompatibility}.
+ * Keep named stored-document checkpoints separate from this function's semver-named view snapshots.
  *
  * Schema snapshots should be added to `snapshotDirectory` using this function in "update" mode whenever the schema changes in a compatibility impacting way
  * (or when `snapshotUnchangedVersions` is true and a new version about to be released is getting prepared for release (and thus `version` changed)).

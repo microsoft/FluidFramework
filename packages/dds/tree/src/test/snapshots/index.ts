@@ -12,3 +12,11 @@ export {
 	snapshotCodecFormats,
 } from "./snapshotTools.js";
 export { ComposedSchemaHistory, snapshotComposedSchema } from "./composedSchema.js";
+export {
+	exploreComposedSchema,
+	type ComposedSchemaStep,
+	type ComposedSchemaState,
+	type ComposedSchemaModel,
+	type ComposedSchemaExplorationOptions,
+	type ComposedSchemaCoverage,
+} from "./composedSchemaExploration.js";
