@@ -179,7 +179,10 @@ export function nodeSchemaFromTreeSchema(
 	return nodeSchema;
 }
 
-// TODO: Consider removing this class.
+/**
+ * Prefer this factory for SharedTree fuzz tests.
+ * It defaults `minVersionForCollab` to the current client version so tests exercise the latest enabled write formats.
+ */
 export class SharedTreeFuzzTestFactory extends SharedTreeTestFactory {
 	/**
 	 * @param onCreate - Called once for each created tree (not called for trees loaded from summaries).
