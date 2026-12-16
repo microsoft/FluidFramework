@@ -26,6 +26,7 @@ import {
 	type NormalizedFieldUpPath,
 	LeafNodeStoredSchema,
 	makeDetachedFieldIndex,
+	mapCursorField,
 	offsetDetachId,
 	type TreeNodeSchemaIdentifier,
 	type TreeStoredSchema,
@@ -37,6 +38,8 @@ import {
 	FieldKinds,
 	MockNodeIdentifierManager,
 } from "../../feature-libraries/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { ChunkedForest } from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
 	ChangeProcessorApplicability,
 	type BranchTrimmingEvents,
@@ -132,6 +135,21 @@ const checkoutForks: {
 ];
 
 describe("sharedTreeView", () => {
+	it("creates an editable ChunkedForest when no forest is supplied", () => {
+		const checkout = createTreeCheckout(
+			testIdCompressor,
+			mintRevisionTag,
+			testRevisionTagCodec,
+		);
+		assert(checkout.forest instanceof ChunkedForest);
+		const view = checkout.viewWith(new TreeViewConfiguration({ schema: StringArray }));
+		view.initialize(["a"]);
+		view.root.insertAtEnd("b");
+		assert.deepEqual([...view.root], ["a", "b"]);
+		view.dispose();
+		checkout.dispose();
+	});
+
 	describe("checkout extensibility", () => {
 		class RetainedCheckout extends TreeCheckout {
 			public override get disposesWithView(): boolean {
@@ -550,6 +568,43 @@ describe("sharedTreeView", () => {
 			fork.dispose();
 			view.dispose();
 		});
+
+		for (const event of ["beforeChange", "afterChange"] as const) {
+			it(`enriches a grouped restoration as one range during ${event}`, () => {
+				const content = ["A", "B", "C"];
+				const { checkout, view, removedRoots } = setup(content);
+				const { undoStack, unsubscribe } = createTestUndoRedoStacks(checkout.events);
+				view.root.removeRange(0, content.length);
+				assert.equal([...removedRoots.ranges()].length, 1);
+
+				let callCount = 0;
+				const stop = checkout.mainBranch.events.on(event, (change) => {
+					callCount++;
+					assert.equal(change.type, "append");
+					assert.equal(change.newCommits.length, 1);
+					const commit = change.newCommits[0];
+					const enriched = checkout.enrich(commit.parent ?? assert.fail(), [commit], false);
+					const data = enriched[0].changes[0];
+					assert.equal(data.type, "data");
+					const refreshers = data.innerChange.refreshers;
+					assert(refreshers !== undefined);
+					assert.equal(refreshers.size, 1);
+					const values = [...refreshers.values()].flatMap((chunk) =>
+						mapCursorField(chunk.cursor(), (cursor) => cursor.value),
+					);
+					assert.deepEqual(values.sort(), content);
+					for (const chunk of refreshers.values()) {
+						chunk.referenceRemoved();
+					}
+				});
+				(undoStack.pop() ?? assert.fail("Expected deletion revertible")).revert();
+				assert.equal(callCount, 1);
+				assert.deepEqual([...view.root], content);
+				stop();
+				unsubscribe();
+				view.dispose();
+			});
+		}
 	});
 
 	describe("Events", () => {

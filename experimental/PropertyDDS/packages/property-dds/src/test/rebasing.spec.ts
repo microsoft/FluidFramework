@@ -108,11 +108,6 @@ describe("PropertyDDS", () => {
 
 	let errorHandler: (Error) => void;
 
-	afterEach(async () => {
-		opProcessingController.reset();
-		await deltaConnectionServer.close();
-	});
-
 	async function createContainer(): Promise<IContainer> {
 		const createDetachedContainerProps = createLocalLoaderProps(
 			[[codeDetails, factory]],

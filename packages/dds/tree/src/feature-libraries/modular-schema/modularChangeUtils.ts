@@ -523,7 +523,7 @@ function validateAttach(
 	// 2. Refreshers are not guaranteed to be included:
 	//    The presence of a refresher is dependent on details that are extrinsic to the changeset like the collab window.
 	//    This means that any check based on their presence would be unreliable.
-	const buildEntry = hasBuildForIdRange(changeset.builds, attachId, countProcessed);
+	const buildEntry = hasChunkForIdRange(changeset.builds, attachId, countProcessed);
 	countProcessed = buildEntry.length;
 
 	const detachEntry = getDetachFieldForAttach(
@@ -555,36 +555,34 @@ function validateAttach(
 	return true;
 }
 
-function hasBuildForIdRange(
-	builds: ChangeAtomIdBTree<TreeChunk> | undefined,
+/** Reports how much of the requested prefix is covered by one chunk or by a gap between chunks. */
+export function hasChunkForIdRange(
+	chunks: ChangeAtomIdBTree<TreeChunk> | undefined,
 	id: ChangeAtomId,
 	count: number,
 ): RangeQueryResult<boolean> {
-	if (builds === undefined) {
+	if (chunks === undefined) {
 		return { value: false, length: count };
 	}
 
-	const prevBuildEntry = builds.nextLowerPair([id.revision, id.localId]);
-
-	if (prevBuildEntry !== undefined) {
-		const prevBuildKey: ChangeAtomId = {
-			revision: prevBuildEntry[0][0],
-			localId: prevBuildEntry[0][1],
-		};
-
-		const prevBuildLength = prevBuildEntry[1].topLevelLength;
-		const lastLocalId = prevBuildKey.localId + prevBuildLength - 1;
-		if (prevBuildKey.revision === id.revision && lastLocalId >= id.localId) {
-			return { value: true, length: Math.min(count, lastLocalId - id.localId + 1) };
+	const key = [id.revision, id.localId] as const;
+	const previous = chunks.getPairOrNextLower(key);
+	if (previous !== undefined) {
+		const [[revision, localId], chunk] = previous;
+		const remaining = chunk.topLevelLength - (id.localId - localId);
+		if (revision === id.revision && remaining > 0) {
+			return { value: true, length: Math.min(count, remaining) };
 		}
 	}
 
-	const buildEntry = rangeQueryChangeAtomIdMap(builds, id, count);
-	const length =
-		buildEntry.value === undefined ? buildEntry.length : buildEntry.value.topLevelLength;
-
-	const hasBuild = buildEntry.value !== undefined;
-	return { value: hasBuild, length };
+	const next = chunks.nextHigherKey(key);
+	return {
+		value: false,
+		length:
+			next !== undefined && next[0] === id.revision
+				? Math.min(count, next[1] - id.localId)
+				: count,
+	};
 }
 
 /**
