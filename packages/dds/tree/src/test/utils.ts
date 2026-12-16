@@ -281,6 +281,14 @@ export enum SummarizeType {
  */
 export class TestTreeProvider {
 	private static readonly treeId = "TestSharedTree";
+	private static readonly cleanups: (() => Promise<void>)[] = [];
+
+	/**
+	 * Release the containers and local servers created by the current test.
+	 */
+	public static async cleanUp(): Promise<void> {
+		await Promise.all(TestTreeProvider.cleanups.splice(0).map(async (cleanup) => cleanup()));
+	}
 
 	private readonly provider: ITestObjectProvider;
 	private readonly _trees: ISharedTree[] = [];
@@ -297,6 +305,7 @@ export class TestTreeProvider {
 
 	/**
 	 * Create a new {@link TestTreeProvider} with a number of trees pre-initialized.
+	 * The package's test hooks release the provider's containers and server after each test.
 	 * @param trees - the number of trees to initialize this provider with. This is the same as calling
 	 * {@link create} followed by {@link createTree} _trees_ times.
 	 * @param summarizeType - enum to manually, automatically, or disable summarization
@@ -316,7 +325,7 @@ export class TestTreeProvider {
 		summarizeType: SummarizeType = SummarizeType.disabled,
 		factory: IChannelFactory<ITree> = DefaultTestSharedTreeKind.getFactory(),
 	): Promise<ITestTreeProvider> {
-		// The on-demand summarizer shares a container with the first tree, so at least one tree and container must be created right away.
+		// The summarizer client must load the document created by the first tree.
 		assert(
 			!(trees === 0 && summarizeType === SummarizeType.onDemand),
 			"trees must be >= 1 to allow summarization on demand",
@@ -351,11 +360,26 @@ export class TestTreeProvider {
 			);
 
 		const objProvider = new TestObjectProvider(Loader, driver, containerRuntimeFactory);
+		let summarizerContainer: IContainer | undefined;
+		// Register before opening containers so teardown also runs if setup fails.
+		TestTreeProvider.cleanups.push(async () => {
+			try {
+				// The provider's loader tracker excludes non-interactive clients.
+				summarizerContainer?.dispose();
+				objProvider.resetLoaderContainerTracker();
+			} finally {
+				await driver.server.close();
+			}
+		});
 
 		if (summarizeType === SummarizeType.onDemand) {
 			const container = await objProvider.makeTestContainer();
 			const firstTree = await this.getTree(container);
-			const { summarizer } = await createSummarizer(objProvider, container);
+			const { summarizer, container: summaryClient } = await createSummarizer(
+				objProvider,
+				container,
+			);
+			summarizerContainer = summaryClient;
 			const provider = new TestTreeProvider(objProvider, [
 				container,
 				firstTree,
