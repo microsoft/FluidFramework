@@ -245,7 +245,8 @@ describe("LazyNode", () => {
 			// Reading an item already read does not read the array's length.
 			let lengthReads = 0;
 			const lengthGetter =
-				Object.getOwnPropertyDescriptor(LazyField.prototype, "length")?.get ?? assert.fail();
+				Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field) as object, "length")
+					?.get ?? assert.fail();
 			Object.defineProperty(field, "length", {
 				get: () => {
 					lengthReads++;

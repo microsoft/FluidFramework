@@ -257,7 +257,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		if (getCachedField(this, key) !== undefined) {
 			return notLeafContent;
 		}
-		const cachedChild = this.cachedSingleChild(key);
+		const cachedChild = this.#cachedSingleChild(key);
 		if (cachedChild !== undefined) {
 			return cachedChild;
 		}
@@ -284,7 +284,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 	 * Such a node is found through the anchors, so reading it needs no cursor at this node.
 	 * Anchors follow edits, so the node anchored at index 0 of the field is the field's content.
 	 */
-	private cachedSingleChild(key: FieldKey): LazyTreeNode | undefined {
+	#cachedSingleChild(key: FieldKey): LazyTreeNode | undefined {
 		const cached = LazyTreeNode.cachedNonLeaf(this.anchorNode.childIfAnchored(key, 0));
 		if (
 			cached === undefined ||
