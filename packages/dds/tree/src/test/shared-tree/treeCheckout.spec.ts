@@ -5,6 +5,7 @@
 
 import { strict as assert } from "node:assert";
 
+import { createEmitter } from "@fluid-internal/client-utils";
 import {
 	type IMockLoggerExt,
 	TelemetryDataTag,
@@ -24,13 +25,24 @@ import {
 	EmptyKey,
 	type NormalizedFieldUpPath,
 	LeafNodeStoredSchema,
+	makeDetachedFieldIndex,
+	mapCursorField,
+	offsetDetachId,
 	type TreeNodeSchemaIdentifier,
+	type TreeStoredSchema,
 	TreeStoredSchemaRepository,
 	ValueSchema,
 } from "../../core/index.js";
-import { FieldKinds, MockNodeIdentifierManager } from "../../feature-libraries/index.js";
+import {
+	defaultIncrementalEncodingPolicy,
+	FieldKinds,
+	MockNodeIdentifierManager,
+} from "../../feature-libraries/index.js";
+// eslint-disable-next-line import-x/no-internal-modules
+import { ChunkedForest } from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
 	ChangeProcessorApplicability,
+	type BranchTrimmingEvents,
 	type SquashingTransactionOptions,
 } from "../../shared-tree-core/index.js";
 import {
@@ -40,6 +52,7 @@ import {
 	BranchCheckout,
 	type TreeCheckoutOptions,
 	type ITreeCheckout,
+	buildConfiguredForest,
 	createTreeCheckout,
 	type SharedTreeChange,
 	forkAsBranchCheckout,
@@ -122,6 +135,21 @@ const checkoutForks: {
 ];
 
 describe("sharedTreeView", () => {
+	it("creates an editable ChunkedForest when no forest is supplied", () => {
+		const checkout = createTreeCheckout(
+			testIdCompressor,
+			mintRevisionTag,
+			testRevisionTagCodec,
+		);
+		assert(checkout.forest instanceof ChunkedForest);
+		const view = checkout.viewWith(new TreeViewConfiguration({ schema: StringArray }));
+		view.initialize(["a"]);
+		view.root.insertAtEnd("b");
+		assert.deepEqual([...view.root], ["a", "b"]);
+		view.dispose();
+		checkout.dispose();
+	});
+
 	describe("checkout extensibility", () => {
 		class RetainedCheckout extends TreeCheckout {
 			public override get disposesWithView(): boolean {
@@ -386,6 +414,199 @@ describe("sharedTreeView", () => {
 		});
 	});
 
+	describe("grouped repair data", () => {
+		const config = new TreeViewConfiguration({
+			schema: StringArray,
+			enableSchemaValidation,
+		});
+
+		function setup(content: string[], allowGroupedDetaches = true) {
+			const removedRoots = makeDetachedFieldIndex("repair");
+			const checkout = createTreeCheckout(
+				testIdCompressor,
+				mintRevisionTag,
+				testRevisionTagCodec,
+				{ removedRoots, allowGroupedDetaches },
+			);
+			const view = checkout.viewWith(config);
+			view.initialize(content);
+			return { checkout, view, removedRoots };
+		}
+
+		for (const allowGroupedDetaches of [false, true]) {
+			it(`partially restores an overlapping fork deletion from retained content (grouped: ${allowGroupedDetaches})`, () => {
+				const { checkout, view } = setup(["A", "B", "C", "D"], allowGroupedDetaches);
+				const fork = checkout.fork();
+				const forkView = fork.viewWith(config);
+				const { undoStack, unsubscribe } = createTestUndoRedoStacks(fork.events);
+				forkView.root.removeRange(1, 3);
+				const undo = undoStack.pop() ?? assert.fail("Expected deletion revertible");
+				view.root.removeRange(0, 4);
+				const ranges = [...checkout.removedRoots.ranges()];
+				assert.equal(ranges.length, allowGroupedDetaches ? 1 : 4);
+				assert.equal(ranges[0].count, allowGroupedDetaches ? 4 : 1);
+				assert.deepEqual(
+					checkout.getRemovedRoots().map((entry) => entry[2].value),
+					["A", "B", "C", "D"],
+				);
+
+				fork.rebaseOnto(checkout);
+				undo.revert();
+				assert.deepEqual([...forkView.root], ["B", "C"]);
+				assert.deepEqual(
+					fork
+						.getRemovedRoots()
+						.map((entry) => entry[2].value)
+						.sort(),
+					["A", "D"],
+				);
+				unsubscribe();
+				forkView.dispose();
+				view.dispose();
+			});
+		}
+
+		for (const count of [16, 65_536]) {
+			it(`retains ${count} deleted leaves with one detach and one forest field`, () => {
+				const sf = new SchemaFactory("grouped repair data work count");
+				const numberArray = sf.array(sf.number);
+				const schema = new TreeStoredSchemaRepository();
+				const removedRoots = makeDetachedFieldIndex("repair");
+				const checkout = createTreeCheckout(
+					testIdCompressor,
+					mintRevisionTag,
+					testRevisionTagCodec,
+					{
+						schema,
+						removedRoots,
+						allowGroupedDetaches: true,
+						forest: buildConfiguredForest(
+							new Breakable("grouped repair data work count"),
+							ForestTypeOptimized,
+							schema,
+							testIdCompressor,
+							defaultIncrementalEncodingPolicy,
+						),
+					},
+				);
+				const view = checkout.viewWith(
+					new TreeViewConfiguration({ schema: numberArray, enableSchemaValidation }),
+				);
+				view.initialize(Array.from({ length: count }, (_, index) => index));
+				const { undoStack, unsubscribe } = createTestUndoRedoStacks(checkout.events);
+				const detachedCounts: number[] = [];
+				checkout.forest.registerAnnouncedVisitor(() =>
+					createAnnouncedVisitor({
+						beforeDetach: (range) => detachedCounts.push(range.end - range.start),
+					}),
+				);
+
+				view.root.removeRange(0, count);
+				assert.equal(view.root.length, 0);
+				assert.deepEqual(detachedCounts, [count]);
+				assert.equal(undoStack.length, 1);
+				assert.equal(undoStack[0].status, RevertibleStatus.Valid);
+				const ranges = [...removedRoots.ranges()];
+				assert.equal(ranges.length, 1);
+				assert.equal(ranges[0].count, count);
+
+				const cursor = checkout.forest.getCursorAboveDetachedFields();
+				let detachedFieldCount = 0;
+				if (cursor.firstField()) {
+					do {
+						if (cursor.getFieldKey() !== rootFieldKey) {
+							detachedFieldCount++;
+							assert.equal(cursor.getFieldKey(), removedRoots.toFieldKey(ranges[0].root));
+							assert.equal(cursor.getFieldLength(), count);
+						}
+					} while (cursor.nextField());
+				}
+				assert.equal(detachedFieldCount, 1);
+				unsubscribe();
+				view.dispose();
+			});
+		}
+
+		it("collects mixed-lifetime ranges using their current offsets without affecting a fork", () => {
+			const content = ["A", "B", "C", "D", "E", "F"];
+			const { checkout, view, removedRoots } = setup(content);
+			const trimmer = createEmitter<BranchTrimmingEvents>();
+			checkout.mainBranch.trimmer = trimmer;
+			view.root.removeRange(0, content.length);
+			const deletionRevision = checkout.mainBranch.getHead().revision;
+			const ranges = [...removedRoots.ranges()];
+			assert.equal(ranges.length, 1);
+			assert.equal(ranges[0].count, content.length);
+			const { id } = ranges[0];
+			const retainedRevision = mintRevisionTag();
+			removedRoots.updateLatestRevision(offsetDetachId(id, 1), retainedRevision);
+			removedRoots.updateLatestRevision(offsetDetachId(id, 4), retainedRevision);
+			const fork = checkout.fork();
+			fork.mainBranch.trimmer = undefined;
+			const destroyedCounts: number[] = [];
+			checkout.forest.registerAnnouncedVisitor(() =>
+				createAnnouncedVisitor({
+					beforeDestroy: (_field, range) => destroyedCounts.push(range.end - range.start),
+				}),
+			);
+
+			trimmer.emit("ancestryTrimmed", [deletionRevision]);
+			assert.deepEqual(destroyedCounts, [1, 2, 1]);
+			assert.deepEqual(
+				checkout.getRemovedRoots().map((entry) => entry[2].value),
+				["B", "E"],
+			);
+			assert.equal(removedRoots.getLocation(offsetDetachId(id, 1)).index, 0);
+			assert.equal(removedRoots.getLocation(offsetDetachId(id, 4)).index, 1);
+			assert.deepEqual(
+				fork.getRemovedRoots().map((entry) => entry[2].value),
+				content,
+			);
+
+			trimmer.emit("ancestryTrimmed", [retainedRevision]);
+			assert.deepEqual(checkout.getRemovedRoots(), []);
+			fork.dispose();
+			view.dispose();
+		});
+
+		for (const event of ["beforeChange", "afterChange"] as const) {
+			it(`enriches a grouped restoration as one range during ${event}`, () => {
+				const content = ["A", "B", "C"];
+				const { checkout, view, removedRoots } = setup(content);
+				const { undoStack, unsubscribe } = createTestUndoRedoStacks(checkout.events);
+				view.root.removeRange(0, content.length);
+				assert.equal([...removedRoots.ranges()].length, 1);
+
+				let callCount = 0;
+				const stop = checkout.mainBranch.events.on(event, (change) => {
+					callCount++;
+					assert.equal(change.type, "append");
+					assert.equal(change.newCommits.length, 1);
+					const commit = change.newCommits[0];
+					const enriched = checkout.enrich(commit.parent ?? assert.fail(), [commit], false);
+					const data = enriched[0].changes[0];
+					assert.equal(data.type, "data");
+					const refreshers = data.innerChange.refreshers;
+					assert(refreshers !== undefined);
+					assert.equal(refreshers.size, 1);
+					const values = [...refreshers.values()].flatMap((chunk) =>
+						mapCursorField(chunk.cursor(), (cursor) => cursor.value),
+					);
+					assert.deepEqual(values.sort(), content);
+					for (const chunk of refreshers.values()) {
+						chunk.referenceRemoved();
+					}
+				});
+				(undoStack.pop() ?? assert.fail("Expected deletion revertible")).revert();
+				assert.equal(callCount, 1);
+				assert.deepEqual([...view.root], content);
+				stop();
+				unsubscribe();
+				view.dispose();
+			});
+		}
+	});
+
 	describe("Events", () => {
 		const sf = new SchemaFactory("Events test schema");
 		const RootNode = sf.object("RootNode", { x: sf.number });
@@ -421,13 +642,11 @@ describe("sharedTreeView", () => {
 				"subtree",
 				"change",
 				"subtree",
-				"change",
 				"after",
 				"editStart",
 				"subtree",
 				"change",
 				"subtree",
-				"change",
 				"after",
 				"unsubscribe",
 				"editStart",
@@ -467,13 +686,11 @@ describe("sharedTreeView", () => {
 				"subtree-rootFieldKey-0",
 				"change-rootFieldKey-0",
 				"subtree-rootFieldKey-0",
-				"change-rootFieldKey-0",
 				"after",
 				"editStart",
 				"subtree-rootFieldKey-0",
 				"change-rootFieldKey-0",
 				"subtree-rootFieldKey-0",
-				"change-rootFieldKey-0",
 				"after",
 				"unsubscribe",
 				"editStart",
@@ -1624,6 +1841,36 @@ describe("sharedTreeView", () => {
 			assert.deepEqual([...view.root], ["parent"]);
 			view.dispose();
 		});
+
+		for (const rewindCount of [0, 1, 2]) {
+			it(`lets history be trimmed after a fork rewound ${rewindCount} times is disposed`, () => {
+				const provider = new TestTreeProviderLite(1);
+				const view = provider.trees[0].kernel.viewWith(config);
+				view.initialize([]);
+				view.root.insertAtEnd("A");
+				provider.synchronizeMessages();
+				const revisionA = view.branchHistory.getHead()?.revision;
+				assert(revisionA !== undefined);
+				view.root.insertAtEnd("B");
+				provider.synchronizeMessages();
+
+				const fork = view.fork();
+				for (let i = 0; i < rewindCount; i++) {
+					fork.rewindTo(revisionA);
+				}
+				view.root.insertAtEnd("C");
+				provider.synchronizeMessages();
+				fork.root.insertAtEnd("D");
+				view.merge(fork);
+				provider.synchronizeMessages();
+				assert.deepEqual([...view.root].sort(), ["A", "B", "C", "D"]);
+
+				view.root.insertAtEnd("E");
+				provider.synchronizeMessages();
+				assert.equal(view.branchHistory.length, 1);
+				view.dispose();
+			});
+		}
 	});
 
 	describe("history", () => {
@@ -1707,6 +1954,24 @@ describe("sharedTreeView", () => {
 				assert.throws(() => viewBranch.dispose());
 			},
 		);
+
+		it("disposing a stale view again leaves its replacement active", () => {
+			const tree = new TestTreeProviderLite().trees[0];
+			const config = new TreeViewConfiguration({ schema: SchemaFactory.number });
+			const first = tree.viewWith(config);
+			first.initialize(1);
+			first.dispose();
+
+			// The replacement now owns the checkout's only view slot.
+			const replacement = tree.viewWith(config);
+			first.dispose(); // Dispose the original view again - this should not affect the replacement
+
+			// A third view must be rejected normally, without breaking the active view.
+			assert.throws(() => tree.viewWith(config), validateUsageError(/second tree view/));
+			replacement.root = 2;
+			assert.equal(replacement.root, 2);
+			replacement.dispose();
+		});
 
 		it("views should not be double-disposed on schema upgrade", () => {
 			const provider = new TestTreeProviderLite(1);
@@ -1807,7 +2072,7 @@ describe("sharedTreeView", () => {
 			const newSchema = sf.optional([sf.string, Added]);
 			const provider = new TestTreeProviderLite(
 				2,
-				new SharedTreeTestFactory(() => {}, undefined, { forest: ForestTypeOptimized }),
+				SharedTreeTestFactory.build(() => {}, undefined, { forest: ForestTypeOptimized }),
 			);
 			const [a, b] = provider.trees;
 			const aView = a.kernel.viewWith(new TreeViewConfiguration({ schema: oldSchema }));
@@ -1821,9 +2086,9 @@ describe("sharedTreeView", () => {
 			provider.synchronizeMessages();
 
 			// Only B's root rebases over A's edit. The independent fork retains its upgraded schema.
-			assert.equal(bView.compatibility.isEquivalent, false);
+			assert.equal(bView.compatibility.canView, false);
 			expectSchemaEqual(bView.checkout.storedSchema, toUpgradeSchema(oldSchema));
-			assert.equal(fork.compatibility.isEquivalent, true);
+			assert.equal(fork.compatibility.canView, true);
 			expectSchemaEqual(fork.checkout.storedSchema, toUpgradeSchema(newSchema));
 			assert.equal(fork.checkout.transaction.size, 0);
 			fork.root = new Added({ value: "fork data" });
@@ -2310,6 +2575,44 @@ describe("sharedTreeView", () => {
 				newRootAllowedTypeCount: oldSchema.rootFieldSchema.types.size,
 			});
 		});
+
+		it("does not classify a version-only schema change as initialization", () => {
+			const provider = new TestTreeProviderLite(
+				1,
+				SharedTreeTestFactory.build(() => {}, undefined, {
+					allowPossiblyIncompatibleWriteVersionOverrides: true,
+					writeVersionOverrides: new Map([["Schema", "schemaVersion"]]),
+				}),
+			);
+			const [tree] = provider.trees;
+			const view = tree.kernel.viewWith(
+				new TreeViewConfiguration({ schema: rootArray, enableSchemaValidation }),
+			);
+			view.initialize([]);
+			const schema: TreeStoredSchema = {
+				rootFieldSchema: {
+					kind: FieldKinds.optional.identifier,
+					types: new Set(),
+					persistedMetadata: undefined,
+				},
+				nodeSchema: new Map(),
+			};
+			view.checkout.updateSchema(schema, true);
+			view.checkout.updateSchema({
+				rootFieldSchema: schema.rootFieldSchema,
+				nodeSchema: schema.nodeSchema,
+				schemaVersion: new Map([["com.fluidframework.test", 1]]),
+			});
+
+			const schemaChangeEvents = provider.logger
+				.events()
+				.filter((event) =>
+					event.eventName.endsWith(TreeCheckout.schemaChangeTelemetryEventName),
+				);
+			const versionChangeEvent = schemaChangeEvents.at(-1);
+			assert(versionChangeEvent !== undefined, "Expected schema change telemetry.");
+			assert.equal(parseCodeArtifactDetails(versionChangeEvent.details).changeKind, "upgrade");
+		});
 	});
 
 	describe("throws an error if it is in the middle of an edit when a user attempts to", () => {
@@ -2651,7 +2954,7 @@ describe("sharedTreeView", () => {
 			assert.equal(view1Revertibles.length, 1);
 			view1.runTransaction(() => {
 				// There is currently no operation that can be done in a transaction that would lead to a refresher being needed on a transaction commit
-				// TODO AD#57584: Use such an operation here when one is available
+				// TODO: AB#57584: Use such an operation here when one is available
 				view1.root.insertAtEnd({ id: "B" });
 				view1.root.insertAtEnd({ id: "C" });
 			});
@@ -2688,7 +2991,7 @@ describe("sharedTreeView", () => {
 			assert.equal(view1Revertibles.length, 1);
 			view1.runTransaction(() => {
 				// There is currently no operation that can be done in a transaction that would lead to a refresher being needed on a transaction commit
-				// TODO AD#57584: Use such an operation here when one is available
+				// TODO: AB#57584: Use such an operation here when one is available
 				view1.root.insertAtEnd({ id: "B" });
 				view1.root.insertAtEnd({ id: "C" });
 			});
@@ -2750,7 +3053,7 @@ describe("sharedTreeView", () => {
 			assert.equal(view1Revertibles.length, 1);
 			await view1.runTransactionAsync(async () => {
 				// There is currently no operation that can be done in a transaction that would lead to a refresher being needed on a transaction commit
-				// TODO AD#57584: Use such an operation here when one is available
+				// TODO: AB#57584: Use such an operation here when one is available
 				view1.root.insertAtEnd({ id: "B" });
 				view1.root.insertAtEnd({ id: "C" });
 			});
@@ -2787,7 +3090,7 @@ describe("sharedTreeView", () => {
 			assert.equal(view1Revertibles.length, 1);
 			await view1.runTransactionAsync(async () => {
 				// There is currently no operation that can be done in a transaction that would lead to a refresher being needed on a transaction commit
-				// TODO AD#57584: Use such an operation here when one is available
+				// TODO: AB#57584: Use such an operation here when one is available
 				view1.root.insertAtEnd({ id: "B" });
 				view1.root.insertAtEnd({ id: "C" });
 			});
@@ -2938,7 +3241,7 @@ describe("sharedTreeView", () => {
 			fork.root.insertAtEnd({ id: "A" });
 
 			// This hides the commit that inserted "A".
-			fork.checkout.mainBranch.setHead(view1.checkout.mainBranch.getHead());
+			fork.checkout.mainBranch.setHead(view1.checkout.mainBranch.getHead(), -1);
 
 			fork.root.removeAt(0);
 
@@ -2988,11 +3291,8 @@ describe("sharedTreeView", () => {
 			view.initialize(5);
 			const fork = view.fork();
 
-			// Break the fork by calling initialize() on an already-initialized tree.
-			assert.throws(
-				() => fork.initialize(10),
-				validateUsageError("Tree cannot be initialized more than once."),
-			);
+			// Break the fork directly: this test is about which checkouts share its broken state.
+			assert.throws(() => fork.checkout.breaker.break(new Error("broken fork")));
 
 			// Fork should now be broken.
 			assert.throws(() => fork.root, validateUsageError(/invalid state/));
@@ -3008,10 +3308,7 @@ describe("sharedTreeView", () => {
 			const fork2 = view.fork();
 
 			// Break fork1.
-			assert.throws(
-				() => fork1.initialize(10),
-				validateUsageError("Tree cannot be initialized more than once."),
-			);
+			assert.throws(() => fork1.checkout.breaker.break(new Error("broken fork")));
 			assert.throws(() => fork1.root, validateUsageError(/invalid state/));
 
 			// Sibling fork should still be usable.
@@ -3026,10 +3323,7 @@ describe("sharedTreeView", () => {
 			const fork2 = fork1.checkout.fork().viewWith(config);
 
 			// Break the transitive fork.
-			assert.throws(
-				() => fork2.initialize(10),
-				validateUsageError("Tree cannot be initialized more than once."),
-			);
+			assert.throws(() => fork2.checkout.breaker.break(new Error("broken fork")));
 			assert.throws(() => fork2.root, validateUsageError(/invalid state/));
 
 			// fork1 should still be usable.

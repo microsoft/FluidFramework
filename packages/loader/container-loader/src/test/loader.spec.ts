@@ -10,13 +10,19 @@ import type {
 	IProvideLayerCompatSupportRequirements,
 } from "@fluid-internal/client-utils";
 import { AttachState } from "@fluidframework/container-definitions";
-import { FluidErrorTypes, type ConfigTypes } from "@fluidframework/core-interfaces/internal";
 import type {
-	IDocumentService,
-	IDocumentServiceFactory,
-	IResolvedUrl,
-	IUrlResolver,
+	IRuntime,
+	IRuntimeFactory,
+} from "@fluidframework/container-definitions/internal";
+import { FluidErrorTypes, type ConfigTypes } from "@fluidframework/core-interfaces/internal";
+import {
+	DriverErrorTypes,
+	type IDocumentService,
+	type IDocumentServiceFactory,
+	type IResolvedUrl,
+	type IUrlResolver,
 } from "@fluidframework/driver-definitions/internal";
+import { NonRetryableError } from "@fluidframework/driver-utils/internal";
 import {
 	isFluidError,
 	MockLogger,
@@ -27,7 +33,7 @@ import {
 } from "@fluidframework/telemetry-utils/internal";
 import { v4 as uuid } from "uuid";
 
-import { Container } from "../container.js";
+import { asLegacyAlpha, Container } from "../container.js";
 import { Loader } from "../loader.js";
 import type { IPendingDetachedContainerState } from "../serializedStateManager.js";
 
@@ -45,6 +51,72 @@ const documentServiceFactoryFailProxy = failSometimeProxy<
 });
 
 describe("loader unit test", () => {
+	it("passes the normalized error to the runtime when disposing a container", async () => {
+		let runtimeError: Error | undefined;
+		const runtime = failSometimeProxy<IRuntime & IProvideLayerCompatDetails>({
+			setConnectionStatus: () => {},
+			dispose: (cause) => {
+				runtimeError = cause;
+			},
+			ILayerCompatDetails: AbsentProperty,
+		});
+		const runtimeFactory: IRuntimeFactory = {
+			get IRuntimeFactory(): IRuntimeFactory {
+				return this;
+			},
+			instantiateRuntime: async () => runtime,
+		};
+		const loader = new Loader({
+			codeLoader: {
+				load: async (details) => ({ details, module: { fluidExport: runtimeFactory } }),
+			},
+			documentServiceFactory: documentServiceFactoryFailProxy,
+			urlResolver: failProxy(),
+		});
+		const container = await loader.createDetachedContainer({ package: "none" });
+		const error = new NonRetryableError(
+			"test disposal error",
+			DriverErrorTypes.authorizationError,
+			{
+				driverVersion: undefined,
+			},
+		);
+		container.dispose(error);
+		assert.strictEqual(runtimeError, error);
+	});
+
+	it("serializeAttached rejects detached and attaching containers", async () => {
+		const loader = new Loader({
+			codeLoader: createTestCodeLoaderProxy(),
+			documentServiceFactory: documentServiceFactoryFailProxy,
+			urlResolver: failProxy(),
+			configProvider: {
+				getRawConfig: (name): ConfigTypes => {
+					if (name === "Fluid.Container.DisableCloseOnAttachFailure") {
+						return true;
+					}
+					return name === "Fluid.Container.enableOfflineFull" ? false : undefined;
+				},
+			},
+		});
+		const detached = asLegacyAlpha(await loader.createDetachedContainer({ package: "none" }));
+		for (const includePendingLocalState of [true, false]) {
+			await assert.rejects(
+				detached.serializeAttached({ includePendingLocalState }),
+				/Container must be attached, open, and not disposed/,
+			);
+		}
+		await assert.rejects(detached.attach({ url: "none" }));
+		assert.equal(detached.attachState, AttachState.Attaching);
+		assert.equal(detached.closed, false);
+		for (const includePendingLocalState of [true, false]) {
+			await assert.rejects(
+				detached.serializeAttached({ includePendingLocalState }),
+				/Container must be attached, open, and not disposed/,
+			);
+		}
+	});
+
 	it("rehydrateDetachedContainerFromSnapshot with invalid format", async () => {
 		const loader = new Loader({
 			codeLoader: failProxy(),

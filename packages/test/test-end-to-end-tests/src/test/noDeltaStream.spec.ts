@@ -29,9 +29,9 @@ import {
 	ITestContainerConfig,
 	ITestFluidObject,
 	ITestObjectProvider,
+	LoaderContainerTracker,
 	createLoader,
 	createLoaderProps,
-	getContainerEntryPointBackCompat,
 	timeoutPromise,
 } from "@fluidframework/test-utils/internal";
 
@@ -88,11 +88,17 @@ describeCompat(
 	(getTestObjectProvider) => {
 		const scenarioToContainerUrl = new Map<string, string>();
 		const scenarioToSeqNum = new Map<string, number>();
+		// These containers are not created through the test object provider, so dispose them here.
+		const loaderContainerTracker = new LoaderContainerTracker();
 
 		before(() => {
 			// clear first, so each version combination gets a new container
 			scenarioToContainerUrl.clear();
 			scenarioToSeqNum.clear();
+		});
+
+		afterEach(() => {
+			loaderContainerTracker.reset();
 		});
 		async function setupContainer(
 			provider: ITestObjectProvider,
@@ -117,6 +123,7 @@ describeCompat(
 						provider.documentServiceFactory,
 						provider.urlResolver,
 					);
+					loaderContainerTracker.add(initLoader);
 
 					const initContainer = await initLoader.createDetachedContainer(
 						provider.defaultCodeDetails,
@@ -126,8 +133,7 @@ describeCompat(
 					);
 					containerResolvedUrl = initContainer.resolvedUrl;
 
-					const initDataObject =
-						await getContainerEntryPointBackCompat<ITestFluidObject>(initContainer);
+					const initDataObject = (await initContainer.getEntryPoint()) as ITestFluidObject;
 					for (let i = 0; i < maxOps; i++) {
 						initDataObject.root.set(i.toString(), i);
 					}
@@ -167,13 +173,13 @@ describeCompat(
 						provider.documentServiceFactory,
 						provider.urlResolver,
 					);
+					loaderContainerTracker.add(summaryLoader);
 					const summaryContainer = await summaryLoader.resolve({
 						url: containerUrl,
 					});
 
 					// Force the container into write mode to ensure a summary will be created
-					const dataObject =
-						await getContainerEntryPointBackCompat<ITestFluidObject>(summaryContainer);
+					const dataObject = (await summaryContainer.getEntryPoint()) as ITestFluidObject;
 					dataObject.root.set("Force write", 0);
 
 					const summaryCollection = new SummaryCollection(
@@ -234,8 +240,9 @@ describeCompat(
 						...validationLoaderProps,
 						request: { url: containerUrl },
 					});
+					loaderContainerTracker.addContainer(validationContainer);
 					const validationDataObject =
-						await getContainerEntryPointBackCompat<ITestFluidObject>(validationContainer);
+						(await validationContainer.getEntryPoint()) as ITestFluidObject;
 
 					const storageOnlyDsF = wrapObjectAndOverride<IDocumentServiceFactory>(
 						provider.documentServiceFactory,
@@ -276,6 +283,7 @@ describeCompat(
 							},
 							sequenceNumber,
 						);
+						loaderContainerTracker.addContainer(storageOnlyContainer);
 
 						const deltaManager = storageOnlyContainer.deltaManager;
 						const loadedSeqNum = deltaManager.lastSequenceNumber;
@@ -304,6 +312,7 @@ describeCompat(
 								},
 							},
 						});
+						loaderContainerTracker.addContainer(storageOnlyContainer);
 
 						const deltaManager = storageOnlyContainer.deltaManager;
 
@@ -323,7 +332,7 @@ describeCompat(
 						);
 
 						const storageOnlyDataObject =
-							await getContainerEntryPointBackCompat<ITestFluidObject>(storageOnlyContainer);
+							(await storageOnlyContainer.getEntryPoint()) as ITestFluidObject;
 						for (const key of validationDataObject.root.keys()) {
 							assert.strictEqual(
 								storageOnlyDataObject.root.get(key),

@@ -90,7 +90,7 @@ export class OdspSummaryUploadManager {
 		tree: ISummaryTree,
 	): Promise<IWriteSummaryResponse> {
 		const containsProtocolTree = isCombinedAppAndProtocolSummary(tree);
-		const { snapshotTree, blobs } = await this.convertSummaryToSnapshotTree(
+		const { snapshotTree, blobs } = await this.#convertSummaryToSnapshotTree(
 			parentHandle,
 			tree,
 			".app",
@@ -137,7 +137,7 @@ export class OdspSummaryUploadManager {
 					referenceSequenceNumber,
 					type: snapshot.type,
 				},
-				async () => {
+				async (event) => {
 					const response = await this.epochTracker.fetchAndParseAsJSON<IWriteSummaryResponse>(
 						url,
 						{
@@ -147,6 +147,7 @@ export class OdspSummaryUploadManager {
 						},
 						"uploadSummary",
 					);
+					event.end({ ...response.propsToLog });
 					return response.content;
 				},
 			);
@@ -164,7 +165,7 @@ export class OdspSummaryUploadManager {
 	 * @param path - Current path of node which is getting evaluated.
 	 * @param markUnreferencedNodes - True if we should mark unreferenced nodes.
 	 */
-	private async convertSummaryToSnapshotTree(
+	async #convertSummaryToSnapshotTree(
 		parentHandle: string | undefined,
 		tree: ISummaryTree,
 		rootNodeName: string,
@@ -196,7 +197,7 @@ export class OdspSummaryUploadManager {
 			let groupId: string | undefined;
 			switch (summaryObject.type) {
 				case SummaryType.Tree: {
-					const result = await this.convertSummaryToSnapshotTree(
+					const result = await this.#convertSummaryToSnapshotTree(
 						parentHandle,
 						summaryObject,
 						rootNodeName,

@@ -37,7 +37,6 @@ import {
 	createSummarizer,
 	createSummarizerFromFactory,
 	createTestConfigProvider,
-	getContainerEntryPointBackCompat,
 	summarizeNow,
 	timeoutPromise,
 	waitForContainerConnection,
@@ -82,12 +81,17 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 	});
 
 	let provider: ITestObjectProvider;
+	// Summarizer containers are not tracked by the test object provider, so close them here.
+	const summarizersToClose: ISummarizer[] = [];
 	beforeEach("getTestObjectProvider", () => {
 		provider = getTestObjectProvider();
 	});
 
 	afterEach(() => {
 		sandbox.restore();
+		for (const summarizer of summarizersToClose.splice(0)) {
+			summarizer.close();
+		}
 	});
 
 	async function createMainContainerAndSummarizer(): Promise<{
@@ -96,6 +100,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 	}> {
 		const container = await provider.makeTestContainer(testContainerConfig);
 		const { summarizer } = await createSummarizer(provider, container);
+		summarizersToClose.push(summarizer);
 		return {
 			mainContainer: container,
 			summarizer,
@@ -336,6 +341,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 				ContainerRuntimeFactoryWithDefaultDataStore,
 				registryStoreEntries,
 			);
+			summarizersToClose.push(createSummarizerResult.summarizer);
 			await assert.doesNotReject(
 				summarizeNow(createSummarizerResult.summarizer, "test"),
 				"Summarizing should not throw",
@@ -396,6 +402,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 		await waitForContainerConnection(container);
 
 		const { summarizer } = await createSummarizer(provider, container);
+		summarizersToClose.push(summarizer);
 
 		// Send an op to trigger summary. We should not get the "IncrementalSummaryViolation" error log.
 		defaultDataStore._root.set("key", "value");
@@ -450,11 +457,11 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 			},
 		};
 		const container1 = await provider.makeTestContainer(configNoSummarizer);
-		const entryPoint1 = await getContainerEntryPointBackCompat<ITestFluidObject>(container1);
+		const entryPoint1 = (await container1.getEntryPoint()) as ITestFluidObject;
 		const sharedString1 = await entryPoint1.getSharedObject<SharedString>(stringId);
 
 		const container2 = await provider.loadTestContainer(configNoSummarizer);
-		const entryPoint2 = await getContainerEntryPointBackCompat<ITestFluidObject>(container2);
+		const entryPoint2 = (await container2.getEntryPoint()) as ITestFluidObject;
 		const sharedString2 = await entryPoint2.getSharedObject<SharedString>(stringId);
 
 		await waitForContainerConnection(container1);
@@ -486,6 +493,7 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 		assert.strictEqual(sharedString2.getLength(), 200);
 
 		const { summarizer } = await createSummarizer(provider, container2, config);
+		summarizersToClose.push(summarizer);
 		await summarizeNow(summarizer);
 
 		// Op 203 will succeed since we summarized
@@ -526,11 +534,11 @@ describeCompat("Summaries", "NoCompat", (getTestObjectProvider, apis) => {
 					},
 				},
 			});
+			summarizersToClose.push(summarizer);
 			const containerRuntime = (summarizer as any).runtime as ContainerRuntime;
 			const submitSumarySpy = sandbox.spy(containerRuntime, "submitSummary");
 
-			const defaultDataStore =
-				await getContainerEntryPointBackCompat<ITestDataObject>(mainContainer);
+			const defaultDataStore = (await mainContainer.getEntryPoint()) as ITestDataObject;
 
 			const directory1 = defaultDataStore._root;
 			directory1.set("key", "value");
@@ -559,8 +567,7 @@ describeCompat("Summaries 2", "NoCompat", (getTestObjectProvider) => {
 			const container = await provider.makeTestContainer({
 				loaderProps: { logger: mockLogger },
 			});
-			const defaultDataStore =
-				await getContainerEntryPointBackCompat<ITestDataObject>(container);
+			const defaultDataStore = (await container.getEntryPoint()) as ITestDataObject;
 			const containerRuntime = defaultDataStore._context.containerRuntime as ContainerRuntime;
 			await provider.ensureSynchronized();
 

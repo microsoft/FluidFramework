@@ -17,13 +17,13 @@ const sessionStorageKeyPrefix = "@fluidframework/local-driver:";
  */
 class LocalSessionStorageCollection<T> implements ICollection<T> {
 	/** Prefix that scopes session-storage records to this collection. */
-	private readonly storageKeyPrefix: string;
+	readonly #storageKeyPrefix: string;
 
 	/**
 	 * @param collectionName - data type of the collection, e.g. blobs, deltas, trees, etc.
 	 */
 	constructor(collectionName: string) {
-		this.storageKeyPrefix = `${sessionStorageKeyPrefix}${collectionName}-`;
+		this.#storageKeyPrefix = `${sessionStorageKeyPrefix}${collectionName}-`;
 	}
 
 	public aggregate(pipeline: any, options?: any): any {
@@ -60,7 +60,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 
 		// getting keys of the query we are trying to find
 		const queryKeys = Object.keys(query);
-		let filteredCollection = this.getAllInternal();
+		let filteredCollection = this.#getAllInternal();
 		for (const key of queryKeys) {
 			if (!query[key]) {
 				continue;
@@ -99,7 +99,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	}
 
 	public async findAll(): Promise<any[]> {
-		return this.getAllInternal();
+		return this.#getAllInternal();
 	}
 
 	/**
@@ -109,7 +109,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 * Query is expected to have a member "_id" which is a string used to find value in the database.
 	 */
 	public async findOne(query: any): Promise<any> {
-		return this.findOneInternal(query);
+		return this.#findOneInternal(query);
 	}
 
 	/**
@@ -119,12 +119,12 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 * Query is expected to have a member "_id" which is a string used to find value in the database.
 	 */
 	public async update(query: any, set: any, addToSet: any): Promise<void> {
-		const value = this.findOneInternal(query);
+		const value = this.#findOneInternal(query);
 		if (value) {
 			for (const key of Object.keys(set)) {
 				value[key] = set[key];
 			}
-			this.insertInternal(value);
+			this.#insertInternal(value);
 		} else {
 			throw new Error("Not found");
 		}
@@ -137,14 +137,14 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 * Query is expected to have a member "_id" which is a string used to find value in the database.
 	 */
 	public async upsert(query: any, set: any, addToSet: any): Promise<void> {
-		const value = this.findOneInternal(query);
+		const value = this.#findOneInternal(query);
 		if (value) {
 			for (const key of Object.keys(set)) {
 				value[key] = set[key];
 			}
-			this.insertInternal(value);
+			this.#insertInternal(value);
 		} else {
-			this.insertInternal(set);
+			this.#insertInternal(set);
 		}
 	}
 
@@ -155,7 +155,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 * Value is expected to have a member "_id" which is a string used to search in the database.
 	 */
 	public async insertOne(value: any): Promise<any> {
-		const presentVal = this.findOneInternal(value);
+		const presentVal = this.#findOneInternal(value);
 		// Only raise error when the object is present and the value is not equal.
 		if (presentVal) {
 			if (JSON.stringify(presentVal) === JSON.stringify(value)) {
@@ -164,7 +164,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 			throw new Error("Existing Object!!");
 		}
 
-		return this.insertInternal(value);
+		return this.#insertInternal(value);
 	}
 
 	/**
@@ -177,11 +177,11 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 		query: any,
 		value: any,
 	): Promise<{ value: any; existing: boolean }> {
-		const existing = this.findOneInternal(query);
+		const existing = this.#findOneInternal(query);
 		if (existing) {
 			return { value: existing, existing: true };
 		}
-		this.insertInternal(value);
+		this.#insertInternal(value);
 		return { value, existing: false };
 	}
 
@@ -192,13 +192,13 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 * Each element in values is expected to have a member "_id" which is a string used to insert in the database.
 	 */
 	public async insertMany(values: any[], ordered: boolean): Promise<void> {
-		this.insertInternal(...values);
+		this.#insertInternal(...values);
 	}
 
 	public async deleteOne(query: any): Promise<any> {
-		const value = this.findOneInternal(query);
+		const value = this.#findOneInternal(query);
 		if (value !== null) {
-			sessionStorage.removeItem(`${this.storageKeyPrefix}${value._id}`);
+			sessionStorage.removeItem(`${this.#storageKeyPrefix}${value._id}`);
 		}
 		return value;
 	}
@@ -206,7 +206,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	public async deleteMany(query: any): Promise<any> {
 		const values = await this.find(query, undefined);
 		for (const value of values) {
-			sessionStorage.removeItem(`${this.storageKeyPrefix}${value._id}`);
+			sessionStorage.removeItem(`${this.#storageKeyPrefix}${value._id}`);
 		}
 		return values;
 	}
@@ -218,12 +218,12 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	/**
 	 * Return all values in the database
 	 */
-	private getAllInternal(): any[] {
+	#getAllInternal(): any[] {
 		const values: string[] = [];
 		for (let i = 0; i < sessionStorage.length; i++) {
 			const key = sessionStorage.key(i);
 			// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-			if (key!.startsWith(this.storageKeyPrefix)) {
+			if (key!.startsWith(this.#storageKeyPrefix)) {
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
 				values.push(JSON.parse(sessionStorage.getItem(key!)!));
 			}
@@ -237,14 +237,14 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 *
 	 * @param values - data to insert to the database
 	 */
-	private insertInternal(...values: any[]): void {
+	#insertInternal(...values: any[]): void {
 		for (const value of values) {
 			if (value) {
 				// eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- using ??= could change behavior if value is falsy
 				if (!value._id) {
 					value._id = uuid();
 				}
-				sessionStorage.setItem(`${this.storageKeyPrefix}${value._id}`, JSON.stringify(value));
+				sessionStorage.setItem(`${this.#storageKeyPrefix}${value._id}`, JSON.stringify(value));
 			}
 		}
 	}
@@ -256,9 +256,9 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 	 *
 	 * @param query - what to find in the database
 	 */
-	private findOneInternal(query: any): any {
+	#findOneInternal(query: any): any {
 		if (query._id) {
-			const json = sessionStorage.getItem(`${this.storageKeyPrefix}${query._id}`);
+			const json = sessionStorage.getItem(`${this.#storageKeyPrefix}${query._id}`);
 			if (json) {
 				return JSON.parse(json);
 			}
@@ -267,7 +267,7 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
 			for (let i = 0; i < sessionStorage.length; i++) {
 				const ssKey = sessionStorage.key(i);
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-				if (!ssKey!.startsWith(this.storageKeyPrefix)) {
+				if (!ssKey!.startsWith(this.#storageKeyPrefix)) {
 					continue;
 				}
 				// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -293,20 +293,20 @@ class LocalSessionStorageCollection<T> implements ICollection<T> {
  * A database for testing that stores data in the browsers session storage
  */
 class LocalSessionStorageDb extends EventEmitter implements IDb {
-	private readonly collections = new Map<string, LocalSessionStorageCollection<any>>();
+	readonly #collections = new Map<string, LocalSessionStorageCollection<any>>();
 	public async close(): Promise<void> {}
 	public collection<T>(name: string): ICollection<T> {
-		if (!this.collections.has(name)) {
-			this.collections.set(name, new LocalSessionStorageCollection<T>(name));
+		if (!this.#collections.has(name)) {
+			this.#collections.set(name, new LocalSessionStorageCollection<T>(name));
 		}
-		return this.collections.get(name) as LocalSessionStorageCollection<T>;
+		return this.#collections.get(name) as LocalSessionStorageCollection<T>;
 	}
 
 	public async dropCollection(name: string): Promise<boolean> {
-		if (!this.collections.has(name)) {
+		if (!this.#collections.has(name)) {
 			return true;
 		}
-		this.collections.delete(name);
+		this.#collections.delete(name);
 		return true;
 	}
 }

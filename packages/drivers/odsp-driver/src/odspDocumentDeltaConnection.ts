@@ -56,14 +56,14 @@ interface ISocketEvents extends IEvent {
 
 class SocketReference extends TypedEventEmitter<ISocketEvents> {
 	private references: number = 1;
-	private delayDeleteTimeout: ReturnType<typeof setTimeout> | undefined;
-	private _socket: Socket | undefined;
+	#delayDeleteTimeout: ReturnType<typeof setTimeout> | undefined;
+	#socket: Socket | undefined;
 
 	// When making decisions about socket reuse, we do not reuse disconnected socket.
 	// But we want to differentiate the following case from disconnected case:
 	// Socket that never connected and never failed, it's in "attempting to connect" mode
 	// such sockets should be reused, despite socket.disconnected === true
-	private isPendingInitialConnection = true;
+	#isPendingInitialConnection = true;
 
 	// Map of all existing socket io sockets. [url, tenantId, documentId] -> socket
 	private static readonly socketIoSockets: Map<string, SocketReference> = new Map();
@@ -96,15 +96,15 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 		this.references--;
 
 		// see comment in disconnected() getter
-		this.isPendingInitialConnection = false;
+		this.#isPendingInitialConnection = false;
 
 		if (this.disconnected) {
 			this.closeSocket();
 			return;
 		}
 
-		if (this.references === 0 && this.delayDeleteTimeout === undefined) {
-			this.delayDeleteTimeout = setTimeout(() => {
+		if (this.references === 0 && this.#delayDeleteTimeout === undefined) {
+			this.#delayDeleteTimeout = setTimeout(() => {
 				// We should not get here with active users.
 				assert(this.references === 0, 0x0a0 /* "Unexpected socketIO references on timeout" */);
 				this.closeSocket();
@@ -113,10 +113,10 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 	}
 
 	public get socket(): Socket {
-		if (!this._socket) {
+		if (!this.#socket) {
 			throw new Error(`Invalid socket for key "${this.key}`);
 		}
-		return this._socket;
+		return this.#socket;
 	}
 
 	public constructor(
@@ -125,17 +125,17 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 	) {
 		super();
 
-		this._socket = socket;
+		this.#socket = socket;
 		assert(!SocketReference.socketIoSockets.has(key), 0x220 /* "socket key collision" */);
 		SocketReference.socketIoSockets.set(key, this);
 
 		// Server sends this event when it wants to disconnect a particular client in which case the client id would
 		// be present or if it wants to disconnect all the clients. The server always closes the socket in case all
 		// clients needs to be disconnected. So fully remove the socket reference in this case.
-		socket.on("server_disconnect", this.serverDisconnectEventHandler);
+		socket.on("server_disconnect", this.#serverDisconnectEventHandler);
 	}
 
-	private readonly serverDisconnectEventHandler = (
+	readonly #serverDisconnectEventHandler = (
 		socketError: IOdspSocketError,
 		clientId?: string,
 	): void => {
@@ -148,7 +148,7 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 		// see comment in disconnected() getter
 		// Setting it here to ensure socket reuse does not happen if new request to connect
 		// comes in from "disconnect" listener below, before we close socket.
-		this.isPendingInitialConnection = false;
+		this.#isPendingInitialConnection = false;
 
 		if (clientId === undefined) {
 			// We could first raise "disconnect" event, but that may result in socket reuse due to
@@ -160,18 +160,18 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 	};
 
 	private clearTimer(): void {
-		if (this.delayDeleteTimeout !== undefined) {
-			clearTimeout(this.delayDeleteTimeout);
-			this.delayDeleteTimeout = undefined;
+		if (this.#delayDeleteTimeout !== undefined) {
+			clearTimeout(this.#delayDeleteTimeout);
+			this.#delayDeleteTimeout = undefined;
 		}
 	}
 
 	public closeSocket(error?: IAnyDriverError): void {
-		if (!this._socket) {
+		if (!this.#socket) {
 			return;
 		}
 
-		this._socket.off("server_disconnect", this.serverDisconnectEventHandler);
+		this.#socket.off("server_disconnect", this.#serverDisconnectEventHandler);
 		this.clearTimer();
 
 		assert(
@@ -184,8 +184,8 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 
 		// Block access to socket. From now on, calls like flush() or requestOps()
 		// Disconnect flow should be synchronous and result in system fully forgetting about this connection / socket.
-		const socket = this._socket;
-		this._socket = undefined;
+		const socket = this.#socket;
+		this.#socket = undefined;
 
 		// Let all connections know they need to go through disconnect flow.
 		this.emit(
@@ -210,7 +210,7 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 	}
 
 	public get disconnected(): boolean {
-		if (this._socket === undefined) {
+		if (this.#socket === undefined) {
 			return true;
 		}
 		if (this.socket.connected) {
@@ -224,7 +224,7 @@ class SocketReference extends TypedEventEmitter<ISocketEvents> {
 		// We have to differentiate 1 from 2-3 (specifically 1 & 3) in order to be able to reuse socket in #3.
 		// We will use the fact that socket had some activity. I.e. if socket disconnected, or client stopped using
 		// socket, then removeSocketIoReference() will be called for it, and it will be the indiction that it's not #3.
-		return !this.isPendingInitialConnection;
+		return !this.#isPendingInitialConnection;
 	}
 }
 
@@ -354,6 +354,7 @@ export class OdspDocumentDeltaConnection extends DocumentDeltaConnection {
 		new Map();
 	private flushOpNonce: string | undefined;
 	private flushDeferred: Deferred<FlushResult> | undefined;
+	private flushStartTime: number | undefined;
 	private connectionNotYetDisposedTimeout: ReturnType<typeof setTimeout> | undefined;
 	// Due to socket reuse(multiplexing), we can get "disconnect" event from other clients in the socket reference.
 	// So, a race condition could happen, where this client is establishing connection and listening for "connect_document_success"
@@ -524,10 +525,12 @@ export class OdspDocumentDeltaConnection extends DocumentDeltaConnection {
 				"process involving flush() was cancelled OR unsupported concurrency",
 			);
 		}
+		const start = performanceNow();
 		this.socket.emit("flush_ops", this.clientId, { nonce });
 
 		this.flushOpNonce = nonce;
 		this.flushDeferred = new Deferred<FlushResult>();
+		this.flushStartTime = start;
 		return this.flushDeferred.promise;
 	}
 
@@ -637,6 +640,11 @@ export class OdspDocumentDeltaConnection extends DocumentDeltaConnection {
 				}
 				this.logger.sendTelemetryEvent({
 					eventName: "FlushResult",
+					duration:
+						this.flushStartTime === undefined
+							? undefined
+							: performanceNow() - this.flushStartTime,
+					driverVersion: pkgVersion,
 					code: result.code,
 					sequenceNumber: seq,
 					category,
@@ -644,6 +652,7 @@ export class OdspDocumentDeltaConnection extends DocumentDeltaConnection {
 				this.flushDeferred!.resolve(result);
 				this.flushDeferred = undefined;
 				this.flushOpNonce = undefined;
+				this.flushStartTime = undefined;
 			}
 		});
 
@@ -833,6 +842,25 @@ export class OdspDocumentDeltaConnection extends DocumentDeltaConnection {
 	 * Disconnect from the websocket
 	 */
 	protected disconnectCore(err: IAnyDriverError): void {
+		// The response listener has been removed, so an in-flight flush can no longer complete.
+		const flushDeferred = this.flushDeferred;
+		const flushStartTime = this.flushStartTime;
+		this.flushOpNonce = undefined;
+		flushDeferred?.reject(err);
+		this.flushDeferred = undefined;
+		this.flushStartTime = undefined;
+
+		if (flushDeferred !== undefined) {
+			this.logger.sendTelemetryEvent({
+				eventName: "FlushCancelledOnDisconnect",
+				category: "generic",
+				duration: flushStartTime === undefined ? undefined : performanceNow() - flushStartTime,
+				driverVersion: pkgVersion,
+				errorType: err.errorType,
+				canRetry: err.canRetry,
+			});
+		}
+
 		const socket = this.socketReference;
 		assert(socket !== undefined, 0x0a2 /* "reentrancy not supported!" */);
 		this.socketReference = undefined;

@@ -100,11 +100,7 @@ import {
 
 import type { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
 import { buildConfiguredForest, type ForestType } from "./forestType.js";
-import type {
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by TSDoc links.
-	ForestTypeOptimized,
-} from "./forestTypeOptimized.js";
-import { ForestTypeReference } from "./forestTypeReference.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import {
 	getCodecTreeForChangeFormat,
 	SharedTreeChangeFormatVersion,
@@ -192,7 +188,7 @@ export class SharedTreeKernel
 		return this.checkout.storedSchema;
 	}
 
-	private readonly checkouts: Map<BranchId, TreeCheckout> = new Map();
+	readonly #checkouts: Map<BranchId, TreeCheckout> = new Map();
 
 	/**
 	 * The app-facing API for SharedTree implemented by this Kernel.
@@ -213,9 +209,18 @@ export class SharedTreeKernel
 		idCompressor: IIdCompressor,
 		optionsParam: SharedTreeOptionsInternal,
 	) {
+		const retainHistory = optionsParam.retainHistory;
+		if (
+			retainHistory !== undefined &&
+			typeof retainHistory !== "boolean" &&
+			(!Number.isSafeInteger(retainHistory) || retainHistory < 0)
+		) {
+			throw new UsageError("retainHistory must be a boolean or a nonnegative safe integer");
+		}
 		const options: Required<SharedTreeOptionsInternal> = {
 			...defaultSharedTreeOptions,
 			...optionsParam,
+			retainHistory: retainHistory ?? defaultSharedTreeOptions.retainHistory,
 		};
 		if (lt(options.minVersionForCollab, FluidClientVersion.v2_0)) {
 			throw new UsageError("SharedTree requires minVersionForCollab of at least 2.0.0");
@@ -260,6 +265,7 @@ export class SharedTreeKernel
 		});
 		const forestSummarizer = new ForestSummarizer(
 			forest,
+			schemaSummarizer,
 			encoderContext,
 			decoderContext,
 			options,
@@ -325,6 +331,7 @@ export class SharedTreeKernel
 			forest,
 			fieldBatchCodec,
 			removedRoots,
+			allowGroupedDetaches: false,
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
 			getFinalizedCommit: () => this.getTrunkHead(),
@@ -335,6 +342,9 @@ export class SharedTreeKernel
 
 		this.view = {
 			...createViewableTreeAlpha(this.checkout, () => this.exportSimpleSchema()),
+			get storedSchemaVersion() {
+				return schema.schemaVersion;
+			},
 			contentSnapshot: () => this.contentSnapshot(),
 			viewSharedBranchWith: this.viewBranchWith.bind(this),
 			createSharedBranch: this.createSharedBranch.bind(this),
@@ -351,7 +361,7 @@ export class SharedTreeKernel
 				isAttached: this.sharedObject.isAttached(),
 			}));
 		}
-		this.checkouts.set(branchId, checkout);
+		this.#checkouts.set(branchId, checkout);
 	}
 
 	public exportVerbose(): VerboseTree | undefined {
@@ -413,7 +423,7 @@ export class SharedTreeKernel
 	}
 
 	private getCheckout(branchId: BranchId): TreeCheckout {
-		return this.checkouts.get(branchId) ?? this.checkoutBranch(branchId);
+		return this.#checkouts.get(branchId) ?? this.checkoutBranch(branchId);
 	}
 
 	private checkoutBranch(branchId: BranchId): TreeCheckout {
@@ -430,7 +440,7 @@ export class SharedTreeKernel
 	}
 
 	public override didAttach(): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			if (checkout.transaction.size > 0) {
 				// Attaching during a transaction is not currently supported.
 				// At least part of of the system is known to not handle this case correctly - commit enrichment - and there may be others.
@@ -451,7 +461,7 @@ export class SharedTreeKernel
 			>["applyStashedOp"]
 		>
 	): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			assert(
 				checkout.transaction.size === 0,
 				0x674 /* Unexpected transaction is open while applying stashed ops */,
@@ -490,6 +500,9 @@ export function exportSimpleSchema(
 	storedSchema: TreeStoredSchema,
 ): SimpleTreeSchema<SchemaType.Stored> {
 	return {
+		...(storedSchema.schemaVersion === undefined
+			? {}
+			: { schemaVersion: storedSchema.schemaVersion }),
 		root: exportSimpleFieldSchemaStored(storedSchema.rootFieldSchema),
 		definitions: new Map(
 			[...storedSchema.nodeSchema].map(([key, schema]) => {
@@ -535,6 +548,7 @@ export const changeFormatVersionForEditManager = DependentFormatVersion.fromPair
 	[EditManagerFormatVersion.vSharedBranches, SharedTreeChangeFormatVersion.v4],
 	[EditManagerFormatVersion.v6, SharedTreeChangeFormatVersion.v5],
 	[EditManagerFormatVersion.v7, SharedTreeChangeFormatVersion.v5],
+	[EditManagerFormatVersion.vDetachedRoots, SharedTreeChangeFormatVersion.vDetachedRoots],
 ]);
 
 /**
@@ -552,6 +566,7 @@ export const changeFormatVersionForMessage = DependentFormatVersion.fromPairs<
 	[MessageFormatVersion.vSharedBranches, SharedTreeChangeFormatVersion.v4],
 	[MessageFormatVersion.v6, SharedTreeChangeFormatVersion.v5],
 	[MessageFormatVersion.v7, SharedTreeChangeFormatVersion.v5],
+	[MessageFormatVersion.vDetachedRoots, SharedTreeChangeFormatVersion.vDetachedRoots],
 ]);
 
 function getCodecTreeForEditManagerFormat(
@@ -656,6 +671,12 @@ export interface SharedTreeOptions
 	 */
 	readonly enableSharedBranches?: boolean;
 	/**
+	 * Experimental feature flag to enable the ability to edit detached roots.
+	 * @remarks This feature is not yet complete and should not be used in production.
+	 * @defaultValue `false`
+	 */
+	readonly enableDetachedRootEditing?: boolean;
+	/**
 	 * Returns whether a node / field should be incrementally encoded.
 	 * @remarks
 	 * See {@link IncrementalEncodingPolicy}.
@@ -663,19 +684,27 @@ export interface SharedTreeOptions
 	shouldEncodeIncrementally?: IncrementalEncodingPolicy;
 
 	/**
-	 * When `true`, prevents trunk commits from being trimmed/evicted, even after they fall outside
-	 * the collaboration window.
+	 * Configures the minimum amount of available sequenced edit history this SharedTree instance retains.
 	 *
 	 * @defaultValue `false`
 	 *
 	 * @remarks
+	 * A positive safe integer retains the newest specified number of available main-branch commits.
+	 * Each sequenced commit counts separately, including commits in the same batch.
+	 * Set to `true` to retain all available history, or `false` or `0` to disable extra retention.
+	 * Collaboration and existing branches can require retaining additional commits, so the policy is not a hard cap. There are two other situations that can cause the number of retained commits to temporarily exceed the limit set by the policy:
+	 * - While the container is detached, commits are only trimmed when a summary is generated.
+	 * - When a summary is loaded, no trimming is performed until the client receives information about the current collaboration window from the service.
+	 *
+	 * This policy is local to each SharedTree instance; it is not stored in the document or propagated to other clients.
+	 * Increasing retention cannot recover history that has already been removed.
 	 * By default, SharedTree evicts trunk commits once all peers have acknowledged them (i.e. once they
 	 * are outside the collaboration window), and they are not otherwise retained (e.g. by revertibles or
 	 * local branches), to bound memory usage and document size.
-	 * As long as this flag is enabled, trunk commits are retained - this increases memory usage and document size
+	 * Setting this option to `true` retains all available trunk commits - this increases memory usage and document size
 	 * over time and should be used with care.
 	 */
-	readonly retainHistory?: boolean;
+	readonly retainHistory?: boolean | number;
 
 	/**
 	 * When `true`, validates that commits being submitted for the first time can be applied without errors to a view.
@@ -688,7 +717,7 @@ export interface SharedTreeOptions
 	 *
 	 * @remarks
 	 * This validation is more expensive than {@link SharedTreeOptions.validateRebasedCommitsBeforeResubmission} because it is likely to be performed more often.
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
 	 */
 	readonly validateCommitsOnFirstSubmission?: boolean;
 
@@ -702,7 +731,7 @@ export interface SharedTreeOptions
 	 * @defaultValue `false`
 	 *
 	 * @remarks
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
 	 */
 	readonly validateRebasedCommitsBeforeResubmission?: boolean;
 }
@@ -718,6 +747,7 @@ export interface SharedTreeOptionsInternal
 export interface ForestOptions {
 	/**
 	 * The {@link ForestType} indicating which forest type should be created for the SharedTree.
+	 * @defaultValue {@link ForestTypeOptimized}
 	 */
 	readonly forest?: ForestType;
 }
@@ -737,7 +767,7 @@ export interface SharedTreeFormatOptions {
 export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	jsonValidator: FormatValidatorNoOp,
 	minVersionForCollab: FluidClientVersion.v2_0,
-	forest: ForestTypeReference,
+	forest: ForestTypeOptimized,
 	treeEncodeType: TreeCompressionStrategy.Compressed,
 	shouldEncodeIncrementally: defaultIncrementalEncodingPolicy,
 	enableSharedBranches: false,
@@ -747,6 +777,7 @@ export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	retainHistory: false,
 	validateCommitsOnFirstSubmission: false,
 	validateRebasedCommitsBeforeResubmission: false,
+	enableDetachedRootEditing: false,
 };
 
 /**

@@ -45,6 +45,7 @@ import {
 	type TokenFetchOptionsEx,
 	getJoinSessionCacheKey,
 	getWithRetryForTokenRefresh,
+	isClaimsChallenge,
 } from "./odspUtils.js";
 import { pkgVersion as driverVersion } from "./packageVersion.js";
 import { fetchJoinSession } from "./vroom.js";
@@ -55,21 +56,21 @@ import { fetchJoinSession } from "./vroom.js";
  */
 export class OdspDelayLoadedDeltaStream {
 	// Timer which runs and executes the join session call after intervals.
-	private joinSessionRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+	#joinSessionRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
-	private readonly joinSessionKey: string;
+	readonly #joinSessionKey: string;
 
 	private currentConnection?: OdspDocumentDeltaConnection;
 
-	private _relayServiceTenantAndSessionId: string | undefined;
+	#relayServiceTenantAndSessionId: string | undefined;
 
-	private firstConnectionAttempt = true;
+	#firstConnectionAttempt = true;
 
 	// Tracks the time at which the Policy Labels were updated the last time. This is used to resolve race conditions
 	// between label updates from the join session and the Fluid signals and they could have same or different timestamps.
 	// So this timestamp is updated with timestamp from the service/signals with the most recent timestamp. We could also
 	// receive stale data from join session as that call is made at intervals, so we need to update with only most recent data.
-	private labelUpdateTimestamp: number = -1;
+	#labelUpdateTimestamp: number = -1;
 
 	/**
 	 * @param odspResolvedUrl - resolved url identifying document that will be managed by this service instance.
@@ -101,7 +102,7 @@ export class OdspDelayLoadedDeltaStream {
 		private readonly metadataUpdateHandler: (metadata: Record<string, string>) => void,
 		private readonly socketReferenceKeyPrefix?: string,
 	) {
-		this.joinSessionKey = getJoinSessionCacheKey(this.odspResolvedUrl);
+		this.#joinSessionKey = getJoinSessionCacheKey(this.odspResolvedUrl);
 	}
 
 	public get resolvedUrl(): IResolvedUrl {
@@ -113,13 +114,13 @@ export class OdspDelayLoadedDeltaStream {
 	}
 
 	public get relayServiceTenantAndSessionId(): string | undefined {
-		return this._relayServiceTenantAndSessionId;
+		return this.#relayServiceTenantAndSessionId;
 	}
 
 	/**
 	 * Annotate the given error indicating which connection step failed
 	 */
-	private annotateConnectionError(
+	#annotateConnectionError(
 		error: unknown,
 		failedConnectionStep: string,
 		separateTokenRequest: boolean,
@@ -153,11 +154,15 @@ export class OdspDelayLoadedDeltaStream {
 				: this.getWebsocketToken(options);
 
 			const annotateAndRethrowConnectionError = (step: string) => (error: unknown) => {
-				throw this.annotateConnectionError(error, step, !requestWebsocketTokenFromJoinSession);
+				throw this.#annotateConnectionError(
+					error,
+					step,
+					!requestWebsocketTokenFromJoinSession,
+				);
 			};
 
 			// Log telemetry for join session attempt
-			if (this.firstConnectionAttempt) {
+			if (this.#firstConnectionAttempt) {
 				this.mc.logger.sendTelemetryEvent({
 					eventName: "FirstJoinSessionAttemptDetails",
 					details: {
@@ -181,7 +186,7 @@ export class OdspDelayLoadedDeltaStream {
 			// eslint-disable-next-line unicorn/no-null
 			const finalWebsocketToken = websocketToken ?? websocketEndpoint.socketToken ?? null;
 			if (finalWebsocketToken === null) {
-				throw this.annotateConnectionError(
+				throw this.#annotateConnectionError(
 					new NonRetryableError("Websocket token is null", OdspErrorTypes.fetchTokenError, {
 						driverVersion,
 					}),
@@ -190,12 +195,12 @@ export class OdspDelayLoadedDeltaStream {
 				);
 			}
 			if (websocketEndpoint.sensitivityLabelsInfo !== undefined) {
-				this.emitSensitivityLabelUpdateEvent(websocketEndpoint.sensitivityLabelsInfo);
+				this.#emitSensitivityLabelUpdateEvent(websocketEndpoint.sensitivityLabelsInfo);
 			}
 
 			const connectionId = uuid();
-			if (this.firstConnectionAttempt) {
-				this.firstConnectionAttempt = false;
+			if (this.#firstConnectionAttempt) {
+				this.#firstConnectionAttempt = false;
 				this.mc.logger.sendTelemetryEvent({
 					eventName: "FirstConnectionAttemptDetails",
 					details: {
@@ -224,13 +229,13 @@ export class OdspDelayLoadedDeltaStream {
 				// get the auth error on reconnecting and face latency.
 				connection.once("disconnect", (error: unknown) => {
 					// Clear the join session refresh timer so that it can be restarted on reconnection.
-					this.clearJoinSessionTimer();
+					this.#clearJoinSessionTimer();
 					if (
 						typeof error === "object" &&
 						error !== null &&
 						(error as Partial<IOdspError>).errorType === OdspErrorTypes.authorizationError
 					) {
-						this.cache.sessionJoinCache.remove(this.joinSessionKey);
+						this.cache.sessionJoinCache.remove(this.#joinSessionKey);
 					}
 					// If we hit this assert, it means that "disconnect" event is emitted before the connection went through
 					// dispose flow which is not correct and could lead to a bunch of errors.
@@ -250,10 +255,10 @@ export class OdspDelayLoadedDeltaStream {
 					((error as IAnyDriverError).scenarioName === "connect_document_error" ||
 						(error as IAnyDriverError).scenarioName === undefined)
 				) {
-					this.clearJoinSessionTimer();
-					this.cache.sessionJoinCache.remove(this.joinSessionKey);
+					this.#clearJoinSessionTimer();
+					this.cache.sessionJoinCache.remove(this.#joinSessionKey);
 				}
-				const normalizedError = this.annotateConnectionError(
+				const normalizedError = this.#annotateConnectionError(
 					error,
 					"createDeltaConnection",
 					!requestWebsocketTokenFromJoinSession,
@@ -282,7 +287,7 @@ export class OdspDelayLoadedDeltaStream {
 					// Drop error
 				}
 				if (envelope?.contents?.type === policyLabelsUpdatesSignalType) {
-					this.emitSensitivityLabelUpdateEvent(
+					this.#emitSensitivityLabelUpdateEvent(
 						envelope.contents.content as ISensitivityLabelsInfo,
 					);
 				}
@@ -290,21 +295,21 @@ export class OdspDelayLoadedDeltaStream {
 		}
 	};
 
-	private clearJoinSessionTimer(): void {
-		if (this.joinSessionRefreshTimer !== undefined) {
-			clearTimeout(this.joinSessionRefreshTimer);
-			this.joinSessionRefreshTimer = undefined;
+	#clearJoinSessionTimer(): void {
+		if (this.#joinSessionRefreshTimer !== undefined) {
+			clearTimeout(this.#joinSessionRefreshTimer);
+			this.#joinSessionRefreshTimer = undefined;
 		}
 	}
 
-	private async scheduleJoinSessionRefresh(
+	async #scheduleJoinSessionRefresh(
 		delta: number,
 		requestSocketToken: boolean,
 		clientId: string | undefined,
 		displayName: string | undefined,
 	): Promise<void> {
-		if (this.joinSessionRefreshTimer !== undefined) {
-			this.clearJoinSessionTimer();
+		if (this.#joinSessionRefreshTimer !== undefined) {
+			this.#clearJoinSessionTimer();
 			// TODO: use a stronger type
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
 			const originalStackTraceLimit = (Error as any).stackTraceLimit;
@@ -321,8 +326,9 @@ export class OdspDelayLoadedDeltaStream {
 		}
 
 		await new Promise<void>((resolve, reject) => {
-			this.joinSessionRefreshTimer = setTimeout(() => {
-				this.clearJoinSessionTimer();
+			this.#joinSessionRefreshTimer = setTimeout(() => {
+				const connection = this.currentConnection;
+				this.#clearJoinSessionTimer();
 				// Clear the timer as it is going to be scheduled again as part of refreshing join session.
 				getWithRetryForTokenRefresh(async (options) => {
 					await this.joinSession(
@@ -334,6 +340,25 @@ export class OdspDelayLoadedDeltaStream {
 					);
 					resolve();
 				}).catch((error) => {
+					// With propagateClaimsChallenges, the driver does not retry a claims challenge,
+					// and the caller only logs refresh errors.
+					// The connection would end soon anyway.
+					// Join session asks the service to replace its access checks with these refreshes (Prefer: FluidRemoveCheckAccess),
+					// so the service disconnects a client that doesn't refresh its session within refreshSessionDurationSeconds.
+					// This refresh runs 30 seconds before that and isn't scheduled again after it fails.
+					// So end the connection now with the challenge instead of later without it,
+					// as when the service disconnects with an authorization error.
+					// The container then reconnects and gets the challenge again,
+					// unless the host already has a token that satisfies it.
+					if (
+						this.hostPolicy.propagateClaimsChallenges === true &&
+						isClaimsChallenge(error) &&
+						connection !== undefined &&
+						connection === this.currentConnection &&
+						!connection.disposed
+					) {
+						connection.dispose(error as Error);
+					}
 					// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
 					reject(error);
 				});
@@ -357,7 +382,7 @@ export class OdspDelayLoadedDeltaStream {
 			(this.currentConnection === undefined ||
 				(clientId !== undefined && this.currentConnection.clientId !== clientId))
 		) {
-			this.clearJoinSessionTimer();
+			this.#clearJoinSessionTimer();
 			throw new NonRetryableError(
 				"JoinSessionRefreshTimerNotCancelled",
 				OdspErrorTypes.genericError,
@@ -370,7 +395,7 @@ export class OdspDelayLoadedDeltaStream {
 				},
 			);
 		}
-		const response = await this.joinSessionCore(
+		const response = await this.#joinSessionCore(
 			requestSocketToken,
 			options,
 			isRefreshingJoinSession,
@@ -403,11 +428,11 @@ export class OdspDelayLoadedDeltaStream {
 			}
 			throw error;
 		});
-		this._relayServiceTenantAndSessionId = `${response.tenantId}/${response.id}`;
+		this.#relayServiceTenantAndSessionId = `${response.tenantId}/${response.id}`;
 		return response;
 	}
 
-	private async joinSessionCore(
+	async #joinSessionCore(
 		requestSocketToken: boolean,
 		options: TokenFetchOptionsEx,
 		isRefreshingJoinSession: boolean,
@@ -435,7 +460,7 @@ export class OdspDelayLoadedDeltaStream {
 			);
 			// Emit event only in case it is fetched from the network.
 			if (joinSessionResponse.sensitivityLabelsInfo !== undefined) {
-				this.emitSensitivityLabelUpdateEvent(joinSessionResponse.sensitivityLabelsInfo);
+				this.#emitSensitivityLabelUpdateEvent(joinSessionResponse.sensitivityLabelsInfo);
 			}
 			return {
 				entryTime: Date.now(),
@@ -449,7 +474,7 @@ export class OdspDelayLoadedDeltaStream {
 			joinSessionResponse: ISocketStorageDiscovery;
 		}> => {
 			const _response = await this.cache.sessionJoinCache.addOrGet(
-				this.joinSessionKey,
+				this.#joinSessionKey,
 				executeFetch,
 			);
 			// If the response does not contain refreshSessionDurationSeconds, then treat it as old flow and let the
@@ -458,7 +483,7 @@ export class OdspDelayLoadedDeltaStream {
 				_response.joinSessionResponse.refreshSessionDurationSeconds ?? 3600;
 			return {
 				..._response,
-				refreshAfterDeltaMs: this.calculateJoinSessionRefreshDelta(
+				refreshAfterDeltaMs: this.#calculateJoinSessionRefreshDelta(
 					_response.entryTime,
 					_response.joinSessionResponse.refreshSessionDurationSeconds,
 				),
@@ -468,7 +493,7 @@ export class OdspDelayLoadedDeltaStream {
 		// This means that the cached entry has expired(This should not be possible if the response is fetched
 		// from the network call). In this case we remove the cached entry and fetch the new response.
 		if (response.refreshAfterDeltaMs <= 0) {
-			this.cache.sessionJoinCache.remove(this.joinSessionKey);
+			this.cache.sessionJoinCache.remove(this.#joinSessionKey);
 			response = await getResponseAndRefreshAfterDeltaMs();
 		}
 		if (!disableJoinSessionRefresh) {
@@ -479,7 +504,7 @@ export class OdspDelayLoadedDeltaStream {
 				refreshAfterDeltaMs: response.refreshAfterDeltaMs,
 			};
 			if (response.refreshAfterDeltaMs > 0) {
-				this.scheduleJoinSessionRefresh(
+				this.#scheduleJoinSessionRefresh(
 					response.refreshAfterDeltaMs,
 					requestSocketToken,
 					this.currentConnection?.clientId,
@@ -505,23 +530,21 @@ export class OdspDelayLoadedDeltaStream {
 		return response.joinSessionResponse;
 	}
 
-	private emitSensitivityLabelUpdateEvent(
-		sensitivityLabelsInfo: ISensitivityLabelsInfo,
-	): void {
+	#emitSensitivityLabelUpdateEvent(sensitivityLabelsInfo: ISensitivityLabelsInfo): void {
 		const createdTimestamp = sensitivityLabelsInfo.timestamp;
 		assert(
 			typeof createdTimestamp === "number" && createdTimestamp > 0,
 			0x8e0 /* time should be a positive number */,
 		);
-		if (createdTimestamp > this.labelUpdateTimestamp) {
-			this.labelUpdateTimestamp = createdTimestamp;
+		if (createdTimestamp > this.#labelUpdateTimestamp) {
+			this.#labelUpdateTimestamp = createdTimestamp;
 			this.metadataUpdateHandler({
 				sensitivityLabelsInfo: JSON.stringify(sensitivityLabelsInfo),
 			});
 		}
 	}
 
-	private calculateJoinSessionRefreshDelta(
+	#calculateJoinSessionRefreshDelta(
 		responseFetchTime: number,
 		refreshSessionDurationSeconds: number,
 	): number {
@@ -575,7 +598,7 @@ export class OdspDelayLoadedDeltaStream {
 	}
 
 	public dispose(): void {
-		this.clearJoinSessionTimer();
+		this.#clearJoinSessionTimer();
 		this.currentConnection?.dispose();
 		delete this.currentConnection;
 	}

@@ -22,38 +22,38 @@ const timeBuffer = 15; // leave 15 ms leeway for finish processing
 // before that happens.
 // Once rejected, a new TestTimeout object will be create for the timeout.
 class TestTimeout {
-	private timeout: number = 0;
-	private timer: ReturnType<typeof setTimeout> | undefined;
-	private deferred: Deferred<void> = new Deferred<void>();
+	#timeout: number = 0;
+	#timer: ReturnType<typeof setTimeout> | undefined;
+	#deferred: Deferred<void> = new Deferred<void>();
 
-	private static instance: TestTimeout = new TestTimeout();
+	static #instance: TestTimeout = new TestTimeout();
 	public static updateOnYield(runnable: Mocha.Runnable): void {
-		TestTimeout.instance.clearTimer();
-		TestTimeout.instance.resetTimer(runnable);
+		TestTimeout.#instance.#clearTimer();
+		TestTimeout.#instance.#resetTimer(runnable);
 	}
 
 	public static reset(): void {
-		TestTimeout.instance.clearTimer();
-		TestTimeout.instance = new TestTimeout();
+		TestTimeout.#instance.#clearTimer();
+		TestTimeout.#instance = new TestTimeout();
 	}
 
 	public static getInstance(): TestTimeout {
-		return TestTimeout.instance;
+		return TestTimeout.#instance;
 	}
 
 	public async getPromise(): Promise<void> {
-		return this.deferred.promise;
+		return this.#deferred.promise;
 	}
 
 	public getTimeout(): number | undefined {
-		return this.timeout;
+		return this.#timeout;
 	}
 
 	private constructor() {}
 
-	private resetTimer(runnable: Mocha.Runnable): void {
-		assert(!this.timer, "clearTimer should have been called before reset");
-		assert(!this.deferred.isCompleted, "can't reset a completed TestTimeout");
+	#resetTimer(runnable: Mocha.Runnable): void {
+		assert(!this.#timer, "clearTimer should have been called before reset");
+		assert(!this.#deferred.isCompleted, "can't reset a completed TestTimeout");
 
 		// Check the test timeout setting
 		const timeoutFromMochaTest = runnable.timeout();
@@ -62,18 +62,18 @@ class TestTimeout {
 		}
 
 		// subtract a buffer
-		this.timeout = Math.max(timeoutFromMochaTest - timeBuffer, 1);
+		this.#timeout = Math.max(timeoutFromMochaTest - timeBuffer, 1);
 
 		// Set up timer to reject near the test timeout.
-		this.timer = setTimeout(() => {
-			this.deferred.reject(this);
-		}, this.timeout);
+		this.#timer = setTimeout(() => {
+			this.#deferred.reject(this);
+		}, this.#timeout);
 	}
-	private clearTimer(): void {
-		if (this.timer) {
-			this.deferred = new Deferred();
-			clearTimeout(this.timer);
-			this.timer = undefined;
+	#clearTimer(): void {
+		if (this.#timer) {
+			this.#deferred = new Deferred();
+			clearTimeout(this.#timer);
+			this.#timer = undefined;
 		}
 	}
 }

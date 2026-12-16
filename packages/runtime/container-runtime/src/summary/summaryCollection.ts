@@ -26,6 +26,9 @@ import {
 
 /**
  * Interface for summary op messages with typed contents.
+ * @deprecated This summary collection message wrapper will become internal.
+ * There is no supported replacement for this implementation type.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface ISummaryOpMessage extends ISequencedDocumentMessage {
@@ -35,6 +38,9 @@ export interface ISummaryOpMessage extends ISequencedDocumentMessage {
 
 /**
  * Interface for summary ack messages with typed contents.
+ * @deprecated This summary collection message wrapper will become internal.
+ * There is no supported replacement for this implementation type.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface ISummaryAckMessage extends ISequencedDocumentMessage {
@@ -44,6 +50,9 @@ export interface ISummaryAckMessage extends ISequencedDocumentMessage {
 
 /**
  * Interface for summary nack messages with typed contents.
+ * @deprecated This summary collection message wrapper will become internal.
+ * There is no supported replacement for this implementation type.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface ISummaryNackMessage extends ISequencedDocumentMessage {
@@ -54,6 +63,9 @@ export interface ISummaryNackMessage extends ISequencedDocumentMessage {
 /**
  * A single summary which can be tracked as it goes through its life cycle.
  * The life cycle is: Local to Broadcast to Acked/Nacked.
+ * @deprecated This summary collection tracking interface will become internal.
+ * There is no supported replacement for tracking individual summaries through their life cycle.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface ISummary {
@@ -65,6 +77,9 @@ export interface ISummary {
 
 /**
  * A single summary which has already been acked by the server.
+ * @deprecated This summary collection acknowledgement type will become internal.
+ * There is no supported replacement for this implementation type.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface IAckedSummary {
@@ -91,19 +106,19 @@ class Summary implements ISummary {
 		return summary;
 	}
 
-	private state = SummaryState.Local;
+	#state = SummaryState.Local;
 
-	private _summaryOp?: ISummaryOpMessage;
-	private _summaryAckNack?: ISummaryAckMessage | ISummaryNackMessage;
+	#summaryOp?: ISummaryOpMessage;
+	#summaryAckNack?: ISummaryAckMessage | ISummaryNackMessage;
 
-	private readonly defSummaryOp = new Deferred<void>();
-	private readonly defSummaryAck = new Deferred<void>();
+	readonly #defSummaryOp = new Deferred<void>();
+	readonly #defSummaryAck = new Deferred<void>();
 
 	public get summaryOp(): ISummaryOpMessage | undefined {
-		return this._summaryOp;
+		return this.#summaryOp;
 	}
 	public get summaryAckNack(): ISummaryAckMessage | ISummaryNackMessage | undefined {
-		return this._summaryAckNack;
+		return this.#summaryAckNack;
 	}
 
 	private constructor(
@@ -112,46 +127,50 @@ class Summary implements ISummary {
 	) {}
 
 	public hasBeenAcked(): this is IAckedSummary {
-		return this.state === SummaryState.Acked;
+		return this.#state === SummaryState.Acked;
 	}
 
 	public broadcast(op: ISummaryOpMessage): boolean {
 		assert(
-			this.state === SummaryState.Local,
+			this.#state === SummaryState.Local,
 			0x175 /* "Can only broadcast if summarizer starts in local state" */,
 		);
-		this._summaryOp = op;
-		this.defSummaryOp.resolve();
-		this.state = SummaryState.Broadcast;
+		this.#summaryOp = op;
+		this.#defSummaryOp.resolve();
+		this.#state = SummaryState.Broadcast;
 		return true;
 	}
 
 	public ackNack(op: ISummaryAckMessage | ISummaryNackMessage): boolean {
 		assert(
-			this.state === SummaryState.Broadcast,
+			this.#state === SummaryState.Broadcast,
 			0x176 /* "Can only ack/nack if summarizer is in broadcasting state" */,
 		);
-		this._summaryAckNack = op;
-		this.defSummaryAck.resolve();
-		this.state = op.type === MessageType.SummaryAck ? SummaryState.Acked : SummaryState.Nacked;
+		this.#summaryAckNack = op;
+		this.#defSummaryAck.resolve();
+		this.#state =
+			op.type === MessageType.SummaryAck ? SummaryState.Acked : SummaryState.Nacked;
 		return true;
 	}
 
 	public async waitBroadcast(): Promise<ISummaryOpMessage> {
-		await this.defSummaryOp.promise;
+		await this.#defSummaryOp.promise;
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-		return this._summaryOp!;
+		return this.#summaryOp!;
 	}
 
 	public async waitAckNack(): Promise<ISummaryAckMessage | ISummaryNackMessage> {
-		await this.defSummaryAck.promise;
+		await this.#defSummaryAck.promise;
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-		return this._summaryAckNack!;
+		return this.#summaryAckNack!;
 	}
 }
 
 /**
  * Watches summaries created by a specific client.
+ * @deprecated This summary collection watcher will become internal.
+ * There is no supported replacement for watching summaries created by a specific client.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface IClientSummaryWatcher extends IDisposable {
@@ -165,27 +184,30 @@ export interface IClientSummaryWatcher extends IDisposable {
  */
 class ClientSummaryWatcher implements IClientSummaryWatcher {
 	// key: clientSeqNum
-	private readonly localSummaries = new Map<number, Summary>();
-	private _disposed = false;
+	readonly #localSummaries = new Map<number, Summary>();
+	#disposed = false;
 
 	public get disposed(): boolean {
-		return this._disposed;
+		return this.#disposed;
 	}
+	readonly #summaryCollection: SummaryCollection;
 
 	public constructor(
 		public readonly clientId: string,
-		private readonly summaryCollection: SummaryCollection,
-	) {}
+		summaryCollection: SummaryCollection,
+	) {
+		this.#summaryCollection = summaryCollection;
+	}
 
 	/**
 	 * Watches for a specific sent summary op.
 	 * @param clientSequenceNumber - client sequence number of sent summary op
 	 */
 	public watchSummary(clientSequenceNumber: number): ISummary {
-		let summary = this.localSummaries.get(clientSequenceNumber);
+		let summary = this.#localSummaries.get(clientSequenceNumber);
 		if (!summary) {
 			summary = Summary.createLocal(this.clientId, clientSequenceNumber);
-			this.localSummaries.set(summary.clientSequenceNumber, summary);
+			this.#localSummaries.set(summary.clientSequenceNumber, summary);
 		}
 		return summary;
 	}
@@ -195,7 +217,7 @@ class ClientSummaryWatcher implements IClientSummaryWatcher {
 	 * are acked/nacked.
 	 */
 	public async waitFlushed(): Promise<IAckedSummary | undefined> {
-		return this.summaryCollection.waitFlushed();
+		return this.#summaryCollection.waitFlushed();
 	}
 
 	/**
@@ -203,7 +225,7 @@ class ClientSummaryWatcher implements IClientSummaryWatcher {
 	 * @param clientSequenceNumber - client sequence number of sent summary op
 	 */
 	public tryGetSummary(clientSequenceNumber: number): Summary | undefined {
-		return this.localSummaries.get(clientSequenceNumber);
+		return this.#localSummaries.get(clientSequenceNumber);
 	}
 
 	/**
@@ -211,15 +233,18 @@ class ClientSummaryWatcher implements IClientSummaryWatcher {
 	 * @param summary - summary to start watching
 	 */
 	public setSummary(summary: Summary): void {
-		this.localSummaries.set(summary.clientSequenceNumber, summary);
+		this.#localSummaries.set(summary.clientSequenceNumber, summary);
 	}
 
 	public dispose(): void {
-		this.summaryCollection.removeWatcher(this.clientId);
-		this._disposed = true;
+		this.#summaryCollection.removeWatcher(this.clientId);
+		this.#disposed = true;
 	}
 }
 /**
+ * @deprecated This summary collection event type will become internal.
+ * There is no supported replacement for these implementation-level events.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export type OpActionEventName =
@@ -229,11 +254,17 @@ export type OpActionEventName =
 	| "default";
 
 /**
+ * @deprecated This summary collection listener type will become internal.
+ * There is no supported replacement for these implementation-level events.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export type OpActionEventListener = (op: ISequencedDocumentMessage) => void;
 
 /**
+ * @deprecated This summary collection event interface will become internal.
+ * There is no supported replacement for these implementation-level events.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export interface ISummaryCollectionOpEvents extends IEvent {
@@ -244,6 +275,9 @@ export interface ISummaryCollectionOpEvents extends IEvent {
  * Data structure that looks at the op stream to track summaries as they
  * are broadcast, acked and nacked.
  * It provides functionality for watching specific summaries.
+ * @deprecated This summary tracking implementation will become internal.
+ * There is no supported replacement for collecting and watching summary operations and acknowledgements.
+ * See {@link https://dev.azure.com/fluidframework/internal/_workitems/edit/88250 | AB#88250} for tracking.
  * @legacy @beta
  */
 export class SummaryCollection extends TypedEventEmitter<ISummaryCollectionOpEvents> {

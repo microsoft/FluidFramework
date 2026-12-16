@@ -31,6 +31,7 @@ import * as winston from "winston";
 import { Constants, getRequestErrorTranslator } from "../utils";
 
 import type { ICache } from "./definitions";
+import type { IDocumentAccessProof } from "./documentAccess";
 
 // We include the historian version in the user-agent string
 // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
@@ -58,7 +59,7 @@ function endsWith(value: string, endings: string[]): boolean {
 }
 
 function validateGitSha(sha: string): void {
-	if (!canonicalGitShaRegex.test(sha)) {
+	if (typeof sha !== "string" || sha.length !== 40 || !canonicalGitShaRegex.test(sha)) {
 		throw new NetworkError(400, "Invalid Git object SHA.");
 	}
 }
@@ -66,6 +67,8 @@ function validateGitSha(sha: string): void {
 export class RestGitService {
 	private readonly restWrapper: RestWrapper;
 	private readonly lumberProperties: Record<string, any>;
+	private readonly invalidationCache?: ICache;
+	private documentStorageRecovery: Promise<void> | undefined;
 
 	constructor(
 		private readonly storage: ITenantStorage,
@@ -78,7 +81,19 @@ export class RestGitService {
 		private readonly isEphemeralContainer?: boolean,
 		private readonly maxCacheableSummarySize?: number,
 		private readonly simplifiedCustomData?: string,
+		private readonly accessProof?: IDocumentAccessProof,
+		private readonly recoverDocumentStorage?: () => Promise<void>,
+		private readonly summaryCacheInvalidationVersion?: string,
 	) {
+		this.invalidationCache = cache;
+		// GitRest must validate durable content when there is no independent access proof.
+		if (
+			isEphemeralContainer !== true &&
+			accessProof === undefined &&
+			recoverDocumentStorage !== undefined
+		) {
+			this.cache = undefined;
+		}
 		const defaultHeaders: RawAxiosRequestHeaders =
 			storageName !== undefined
 				? {
@@ -98,6 +113,15 @@ export class RestGitService {
 		}
 		if (this.simplifiedCustomData) {
 			defaultHeaders[Constants.SimplifiedCustomData] = this.simplifiedCustomData;
+		}
+		if (this.accessProof?.physicalContainerName !== undefined) {
+			if (this.accessProof.layoutVersion === undefined) {
+				throw new NetworkError(500, "Document storage layout is missing.");
+			}
+			defaultHeaders[Constants.DocumentContainerName] =
+				this.accessProof.physicalContainerName;
+			defaultHeaders[Constants.DocumentStorageLayout] = this.accessProof.layoutVersion;
+			defaultHeaders[Constants.DocumentLifecycleVersion] = this.accessProof.lifecycleVersion;
 		}
 
 		// We set the flag only for ephemeral containers
@@ -140,6 +164,42 @@ export class RestGitService {
 		);
 	}
 
+	public async backfillDocumentStorage(): Promise<void> {
+		if (this.tenantId.includes(":") || this.documentId.includes(":")) {
+			throw new NetworkError(400, "Invalid document storage routing identity.");
+		}
+		const url = `/repos/${this.getRepoPath()}/internal/document-storage/backfill`;
+		await this.restWrapper
+			.post(url, undefined)
+			.catch(getRequestErrorTranslator(url, "POST", this.lumberProperties));
+	}
+
+	private withDocumentStorageRecovery<T>(request: () => Promise<T>): Promise<T> {
+		const recover = this.recoverDocumentStorage;
+		if (this.isEphemeralContainer === true || recover === undefined) {
+			return request();
+		}
+		return request().catch(async (error: unknown) => {
+			if (!(error instanceof NetworkError) || error.code !== 409) {
+				throw error;
+			}
+			// Older clients preserve this wire field but replace the remote error source.
+			const internalErrorCode: string | undefined = error.internalErrorCode;
+			if (internalErrorCode !== "DocumentStorageMetadataMissing") {
+				throw error;
+			}
+			const recovery = (this.documentStorageRecovery ??= recover());
+			try {
+				await recovery;
+				return await request();
+			} finally {
+				if (this.documentStorageRecovery === recovery) {
+					this.documentStorageRecovery = undefined;
+				}
+			}
+		});
+	}
+
 	public async getBlob(tenantId: string, sha: string, useCache: boolean): Promise<git.IBlob> {
 		validateGitSha(sha);
 		const cacheKey = `${tenantId}:${sha}`;
@@ -159,11 +219,16 @@ export class RestGitService {
 			blob,
 		);
 
-		// Fetch the full blob so we can have it in cache
-		this.getBlob(this.tenantId, createResults.sha, true).catch((error) => {
-			winston.error(`Error fetching blob ${createResults.sha}`);
-			Lumberjack.error(`Error fetching blob: ${createResults.sha}`, this.lumberProperties);
-		});
+		if (this.cache) {
+			// Fetch the full blob so we can have it in cache
+			this.getBlob(this.tenantId, createResults.sha, true).catch((error) => {
+				winston.error(`Error fetching blob ${createResults.sha}`);
+				Lumberjack.error(
+					`Error fetching blob: ${createResults.sha}`,
+					this.lumberProperties,
+				);
+			});
+		}
 
 		return createResults;
 	}
@@ -213,19 +278,21 @@ export class RestGitService {
 
 		this.setCache(commit.sha, commit);
 
-		// Also fetch the tree for the commit to have it in cache
-		this.getTree(commit.tree.sha, true, true).catch((error) => {
-			winston.error(`Error fetching commit tree ${commit.tree.sha}`);
-			Lumberjack.error(
-				`Error fetching commit tree: ${commit.tree.sha}`,
-				this.lumberProperties,
-			);
-		});
-		// ... as well as pull in the header for it
-		this.getHeader(commit.sha, true).catch((error) => {
-			winston.error(`Error fetching header ${commit.sha}`);
-			Lumberjack.error(`Error fetching header: ${commit.sha}`, this.lumberProperties);
-		});
+		if (this.cache) {
+			// Also fetch the tree for the commit to have it in cache
+			this.getTree(commit.tree.sha, true, true).catch((error) => {
+				winston.error(`Error fetching commit tree ${commit.tree.sha}`);
+				Lumberjack.error(
+					`Error fetching commit tree: ${commit.tree.sha}`,
+					this.lumberProperties,
+				);
+			});
+			// ... as well as pull in the header for it
+			this.getHeader(commit.sha, true).catch((error) => {
+				winston.error(`Error fetching header ${commit.sha}`);
+				Lumberjack.error(`Error fetching header: ${commit.sha}`, this.lumberProperties);
+			});
+		}
 
 		return commit;
 	}
@@ -248,6 +315,7 @@ export class RestGitService {
 	}
 
 	public async createRef(params: ICreateRefParamsExternal): Promise<git.IRef> {
+		validateGitSha(params.sha);
 		// We modify this param to prevent writes to external storage if tenant is not linked
 		if (!this.writeToExternalStorage) {
 			params.config = { ...params.config, enabled: false };
@@ -265,13 +333,14 @@ export class RestGitService {
 			initial !== undefined ? { initial } : undefined,
 		);
 		// JSON.stringify is not ideal for performance here, but it is better than crashing the cache service.
-		const summarySize = JSON.stringify(summaryResponse).length;
 		if (
+			this.cache !== undefined &&
 			summaryParams.type === "container" &&
 			(summaryResponse as IWholeFlatSummary).trees !== undefined &&
 			(this.maxCacheableSummarySize === undefined ||
-				summarySize <= this.maxCacheableSummarySize)
+				JSON.stringify(summaryResponse).length <= this.maxCacheableSummarySize)
 		) {
+			await this.invalidateAlternateSummaryCaches(summaryParams.type);
 			// Cache the written summary for future retrieval. If this fails, next summary retrieval
 			// will receive an older version, but that is OK. Client will catch up with ops.
 			this.setCache<IWholeFlatSummary>(
@@ -286,7 +355,10 @@ export class RestGitService {
 			);
 		} else {
 			// Delete previous summary from cache so next summary retrieval is forced to go to the service.
-			this.deleteFromCache(this.getSummaryCacheKey(summaryParams.type));
+			const invalidation = this.invalidateSummaryCache(summaryParams.type);
+			if (this.isEphemeralContainer !== true) {
+				await invalidation;
+			}
 		}
 		return { id: summaryResponse.id };
 	}
@@ -296,11 +368,27 @@ export class RestGitService {
 
 		// First, delete any cached summary (including both types, "channel" and "container")
 		// from the Redis cache
-		this.deleteFromCache(this.getSummaryCacheKey("channel"));
-		this.deleteFromCache(this.getSummaryCacheKey("container"));
+		const invalidation = Promise.all([
+			this.invalidateSummaryCache("channel"),
+			this.invalidateSummaryCache("container"),
+		]);
+		if (this.isEphemeralContainer !== true) {
+			await invalidation;
+		}
 
 		// Finally, delete from storage.
-		return this.delete<boolean>(`/repos/${this.getRepoPath()}/git/summaries`, headers);
+		const deleted = await this.delete<boolean>(
+			`/repos/${this.getRepoPath()}/git/summaries`,
+			headers,
+		);
+		if (this.isEphemeralContainer !== true) {
+			// A reader may refill the cache while the storage deletion is in flight.
+			await Promise.all([
+				this.invalidateSummaryCache("channel"),
+				this.invalidateSummaryCache("container"),
+			]);
+		}
+		return deleted;
 	}
 
 	/**
@@ -338,9 +426,8 @@ export class RestGitService {
 			// from cache.
 			const cachedLatestSummary =
 				await this.getCache<IWholeFlatSummary>(latestSummaryCacheKey);
-			// If latest summary sha is cached, but the summary itself does not exist in cache, retrieve the requested summary
-			// by specific version as normal and do not cache it.
-			if (cachedLatestSummary) {
+			// If the cached summary is missing or belongs to another version, fetch the requested version without caching.
+			if (cachedLatestSummary?.id === sha) {
 				return cachedLatestSummary;
 			}
 		}
@@ -350,6 +437,7 @@ export class RestGitService {
 	}
 
 	public async updateRef(ref: string, params: IPatchRefParamsExternal): Promise<git.IRef> {
+		validateGitSha(params.sha);
 		// We modify this param to prevent writes to external storage if tenant is not linked
 		if (!this.writeToExternalStorage) {
 			params.config = { ...params.config, enabled: false };
@@ -511,9 +599,11 @@ export class RestGitService {
 	}
 
 	private async get<T>(url: string): Promise<T> {
-		return this.restWrapper
-			.get<T>(url)
-			.catch(getRequestErrorTranslator(url, "GET", this.lumberProperties));
+		return this.withDocumentStorageRecovery(() =>
+			this.restWrapper
+				.get<T>(url)
+				.catch(getRequestErrorTranslator(url, "GET", this.lumberProperties)),
+		);
 	}
 
 	private async post<T>(
@@ -521,25 +611,31 @@ export class RestGitService {
 		requestBody: any,
 		query?: Record<string, string | number | boolean>,
 	): Promise<T> {
-		return this.restWrapper
-			.post<T>(url, requestBody, query, {
-				"Content-Type": "application/json",
-			})
-			.catch(getRequestErrorTranslator(url, "POST", this.lumberProperties));
+		return this.withDocumentStorageRecovery(() =>
+			this.restWrapper
+				.post<T>(url, requestBody, query, {
+					"Content-Type": "application/json",
+				})
+				.catch(getRequestErrorTranslator(url, "POST", this.lumberProperties)),
+		);
 	}
 
 	private async delete<T>(url: string, headers?: any): Promise<T> {
-		return this.restWrapper
-			.delete<T>(url, undefined, headers)
-			.catch(getRequestErrorTranslator(url, "DELETE", this.lumberProperties));
+		return this.withDocumentStorageRecovery(() =>
+			this.restWrapper
+				.delete<T>(url, undefined, headers)
+				.catch(getRequestErrorTranslator(url, "DELETE", this.lumberProperties)),
+		);
 	}
 
 	private async patch<T>(url: string, requestBody: any): Promise<T> {
-		return this.restWrapper
-			.patch<T>(url, requestBody, undefined, {
-				"Content-Type": "application/json",
-			})
-			.catch(getRequestErrorTranslator(url, "PATCH", this.lumberProperties));
+		return this.withDocumentStorageRecovery(() =>
+			this.restWrapper
+				.patch<T>(url, requestBody, undefined, {
+					"Content-Type": "application/json",
+				})
+				.catch(getRequestErrorTranslator(url, "PATCH", this.lumberProperties)),
+		);
 	}
 
 	/**
@@ -547,32 +643,42 @@ export class RestGitService {
 	 */
 	private setCache<T>(key: string, value: T): void {
 		if (this.cache) {
+			const cacheKey = this.getNamespacedCacheKey(key);
 			// Attempt to cache to Redis - log any errors but don't fail
 			runWithRetry(
-				async () => this.cache?.set(key, value) /* api */,
+				async () => this.cache?.set(cacheKey, value) /* api */,
 				"RestGitService.setCache" /* callName */,
 				3 /* maxRetries */,
 				1000 /* retryAfterMs */,
 				this.lumberProperties /* telemetryProperties */,
 			).catch((error) => {
-				winston.error(`Error caching ${key} to redis`, error);
-				Lumberjack.error(`Error caching ${key} to redis`, this.lumberProperties, error);
+				winston.error(`Error caching ${cacheKey} to redis`, error);
+				Lumberjack.error(
+					`Error caching ${cacheKey} to redis`,
+					this.lumberProperties,
+					error,
+				);
 			});
 		}
 	}
 
 	private async getCache<T>(key: string): Promise<T | undefined> {
 		if (this.cache) {
+			const cacheKey = this.getNamespacedCacheKey(key);
 			// Attempt to cache to Redis - log any errors but don't fail
 			const cachedValue = await runWithRetry(
-				async () => this.cache?.get<T>(key) /* api */,
+				async () => this.cache?.get<T>(cacheKey) /* api */,
 				"RestGitService.getCache" /* callName */,
 				3 /* maxRetries */,
 				1000 /* retryAfterMs */,
 				this.lumberProperties /* telemetryProperties */,
 			).catch((error) => {
-				winston.error(`Error fetching ${key} from cache`, error);
-				Lumberjack.error(`Error fetching ${key} from cache`, this.lumberProperties, error);
+				winston.error(`Error fetching ${cacheKey} from cache`, error);
+				Lumberjack.error(
+					`Error fetching ${cacheKey} from cache`,
+					this.lumberProperties,
+					error,
+				);
 				return undefined;
 			});
 			if (cachedValue !== null) {
@@ -595,16 +701,50 @@ export class RestGitService {
 		return value;
 	}
 
+	private async invalidateAlternateSummaryCaches(type: IWholeSummaryPayloadType): Promise<void> {
+		if (this.isEphemeralContainer === true) {
+			return;
+		}
+		const lifecycleVersion =
+			this.accessProof === undefined ? this.summaryCacheInvalidationVersion : undefined;
+		if (this.accessProof === undefined && lifecycleVersion === undefined) {
+			return;
+		}
+		await Promise.all([
+			this.deleteFromCache(this.getSummaryCacheKey(type), false, lifecycleVersion),
+			this.deleteFromCache(
+				this.getSummaryCacheKey(type, LatestSummaryShaKey),
+				false,
+				lifecycleVersion,
+			),
+		]);
+	}
+
+	private async invalidateSummaryCache(type: IWholeSummaryPayloadType): Promise<void> {
+		await Promise.all([
+			this.deleteFromCache(this.getSummaryCacheKey(type)),
+			this.cache === undefined || this.isEphemeralContainer !== true
+				? this.deleteFromCache(this.getSummaryCacheKey(type, LatestSummaryShaKey))
+				: undefined,
+			this.invalidateAlternateSummaryCaches(type),
+		]);
+	}
+
 	/**
 	 * Deletes the given key from the cache. Will log any errors with the cache.
 	 */
-	private deleteFromCache(key: string): void {
-		if (this.cache) {
+	private async deleteFromCache(
+		key: string,
+		includeAccessProof = true,
+		lifecycleVersion?: string,
+	): Promise<void> {
+		if (this.invalidationCache) {
+			const cacheKey = this.getNamespacedCacheKey(key, includeAccessProof, lifecycleVersion);
 			// Attempt to delete the key from Redis - log any errors but don't fail
-			this.cache.delete(key).catch((error) => {
-				winston.error(`Error deleting key ${key} from Redis cache`, error);
+			await this.invalidationCache.delete(cacheKey).catch((error) => {
+				winston.error(`Error deleting key ${cacheKey} from Redis cache`, error);
 				Lumberjack.error(
-					`Error deleting key ${key} from Redis cache`,
+					`Error deleting key ${cacheKey} from Redis cache`,
 					this.lumberProperties,
 					error,
 				);
@@ -628,6 +768,26 @@ export class RestGitService {
 		}
 
 		return fetch();
+	}
+
+	private getNamespacedCacheKey(
+		key: string,
+		includeAccessProof = true,
+		lifecycleVersion?: string,
+	): string {
+		const storageName = this.isEphemeralContainer === true ? undefined : this.storageName;
+		const accessProof = includeAccessProof ? this.accessProof : undefined;
+		return [
+			"ownership-v2",
+			encodeURIComponent(this.tenantId),
+			encodeURIComponent(this.documentId),
+			this.isEphemeralContainer === true ? "ephemeral" : "durable",
+			encodeURIComponent(storageName ?? ""),
+			encodeURIComponent(accessProof?.physicalContainerName ?? ""),
+			encodeURIComponent(accessProof?.layoutVersion ?? ""),
+			encodeURIComponent(lifecycleVersion ?? accessProof?.lifecycleVersion ?? ""),
+			key,
+		].join(":");
 	}
 
 	private getSummaryCacheKey(type: IWholeSummaryPayloadType, extraIdentifier?: string): string {

@@ -128,27 +128,6 @@ pnpm test
 The aggregate command installs Playwright's browser dependencies before running the suites.
 `pnpm run build:test` type-checks all test code without executing it.
 
-## User Telemetry
-
-The Fluid Framework website collects basic user telemetry to help improve the experience for our users.
-The telemetry data includes anonymous information such as:
-
--   Daily / Monthly users
--   Pages visited
--   User flow
-
-This data is collected in compliance with relevant privacy standards.
-For more information, please refer to our [privacy policy.](https://www.microsoft.com/privacy/privacystatement).
-If you have any concerns about telemetry, please reach out to our team via [GitHub Issues](https://github.com/microsoft/FluidFramework/issues).
-
-To test this telemetry locally add the following key to the .env file.
-This key is used to instantiate Application Insights so that usage events can be tracked.
-The key can be requested from internal Microsoft Fluid Framework engineers.
-
-```
-INSTRUMENTATION_KEY=<key>
-```
-
 ## Deployment
 
 The Fluid Framework website is deployed using the build-docs pipeline. `INSTRUMENTATION_KEY`
@@ -414,6 +393,17 @@ import { YoutubeVideo } from "@site/src/components/youtubeVideo";
 <YoutubeVideo videoId="foo" className="my-styling" />
 ```
 
+## Link checker setup
+
+The link-checking scripts use [Linkinator](https://github.com/JustinBeckwith/linkinator), which is installed with the website's npm dependencies.
+No separate binary installation or `PATH` setup is required.
+The configuration in [linkinator.config.mjs](./linkinator.config.mjs) checks local pages, CSS references, and fragment identifiers.
+Comments beside the `skip` patterns explain the local site scope and the generated asset exclusions.
+The checker limits concurrency and retries transient request failures up to two times.
+A pnpm patch makes unexpected crawler task failures, including interrupted response bodies, fail the check instead of reporting success.
+Interrupted body reads fail immediately rather than retrying a partially processed page.
+See [Checking for Broken Links](../docs/content/Contributing/Working-with-the-Website/Checking-for-Broken-Links.md) for the checking commands.
+
 ## Scripts
 
 The following npm scripts are supported in this directory:
@@ -473,7 +463,7 @@ The following npm scripts are supported in this directory:
 | `build:search` | `pagefind --site build` | |
 | `build:site` | `npm run build:generate-content && npm run build:docusaurus && npm run build:search` | Build the site, including API documentation. |
 | `build:test` | `tsc --project test/tsconfig.json --pretty --noEmit` | TSC build of the test code as a sanity check. |
-| `check-links` | `linkcheck http://127.0.0.1:3000 --skip-file skipped-urls.txt` | Run link validation on the website. Requires the website to be running locally, either via `start` or `serve`. |
+| `check-links` | `linkinator http://127.0.0.1:3000 --config linkinator.config.mjs --retry-errors-count 2 --retry-errors-jitter 0` | Run link validation on the website. Requires the website to be running locally, either via `start` or `serve`. |
 | `ci:check-links` | `start-server-and-test "npm run serve -- --host 127.0.0.1 --no-open" http://127.0.0.1:3000 check-links` | `check-links` variant for CI. Serves the site before running checks. |
 | `clean` | `concurrently "npm:clean:*"` | Clean up generated artifacts (build output, etc.). |
 | `clean:api-documentation` | `node ./infra/clean-api-documentation.mjs` | Clean up generate API documentation content. |
@@ -488,6 +478,7 @@ The following npm scripts are supported in this directory:
 | `generate-api-documentation` | `dotenv -- node ./infra/generate-api-documentation.mjs` | Generate API documentation from downloaded API model artifacts. |
 | `generate-versions` | `dotenv -- node ./infra/generate-versions.mjs` | |
 | `preinstall` | `node ../scripts/only-pnpm.cjs` | Ensure developer is using `pnpm`. |
+| `install-no-frozen` | `node ../scripts/install-no-frozen.cjs` | |
 | `lint` | `concurrently npm:eslint npm:prettier` | Check for linter violations. |
 | `lint:fix` | `npm run eslint:fix && npm run prettier:fix` | Auto-fix linter violations. |
 | `prettier` | `prettier --check . --cache --ignore-path ../.prettierignore` | Check for formatting issues with `prettier`. |
