@@ -12,19 +12,22 @@ import { UnreferencedState } from "./gcDefinitions.js";
  * A wrapper around common-utils Timer that requires the timeout when calling start/restart
  */
 class TimerWithNoDefaultTimeout extends Timer {
-	constructor(private readonly callback: () => void) {
+	readonly #callback: () => void;
+
+	constructor(callback: () => void) {
 		// The default timeout/handlers will never be used since start/restart pass overrides below
 		super(0, () => {
 			throw new Error("DefaultHandler should not be used");
 		});
+		this.#callback = callback;
 	}
 
 	start(timeoutMs: number): void {
-		super.start(timeoutMs, this.callback);
+		super.start(timeoutMs, this.#callback);
 	}
 
 	restart(timeoutMs: number): void {
-		super.restart(timeoutMs, this.callback);
+		super.restart(timeoutMs, this.#callback);
 	}
 }
 

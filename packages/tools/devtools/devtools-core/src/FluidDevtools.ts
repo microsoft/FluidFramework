@@ -149,31 +149,31 @@ export class FluidDevtools implements IFluidDevtools {
 	 * Stores Container-level devtools instances registered with this object.
 	 * Maps from a {@link ContainerKey} to the corresponding {@link ContainerDevtools} instance.
 	 */
-	private readonly containers: Map<ContainerKey, BaseDevtools<DecomposedContainer>>;
+	readonly #containers: Map<ContainerKey, BaseDevtools<DecomposedContainer>>;
 
 	/**
 	 * Private {@link FluidDevtools.disposed} tracking.
 	 */
-	private _disposed: boolean;
+	#disposed: boolean;
 
 	// #region Event handlers
 
 	/**
 	 * Handlers for inbound messages specific to FluidDevTools.
 	 */
-	private readonly inboundMessageHandlers: InboundHandlers = {
+	readonly #inboundMessageHandlers: InboundHandlers = {
 		[GetDevtoolsFeatures.MessageType]: async () => {
-			this.postSupportedFeatures();
+			this.#postSupportedFeatures();
 			return true;
 		},
 		[GetContainerList.MessageType]: async () => {
-			this.postContainerList();
+			this.#postContainerList();
 			return true;
 		},
 		[SetUnsampledTelemetry.MessageType]: async (message) => {
 			const newValue = (message as SetUnsampledTelemetry.Message).data.unsampledTelemetry;
 			globalThis.sessionStorage?.setItem(unsampledTelemetryKey, String(newValue));
-			this.postSupportedFeatures();
+			this.#postSupportedFeatures();
 			window.location.reload();
 			return true;
 		},
@@ -182,12 +182,12 @@ export class FluidDevtools implements IFluidDevtools {
 	/**
 	 * Event handler for messages coming from the window (globalThis).
 	 */
-	private readonly windowMessageHandler = (
+	readonly #windowMessageHandler = (
 		event: MessageEvent<Partial<ISourcedDevtoolsMessage>>,
 	): void => {
 		handleIncomingWindowMessage(
 			event,
-			this.inboundMessageHandlers,
+			this.#inboundMessageHandlers,
 			devtoolsMessageLoggingOptions,
 		);
 	};
@@ -196,7 +196,7 @@ export class FluidDevtools implements IFluidDevtools {
 	 * Event handler for the window (globalThis) `beforeUnload` event.
 	 * Disposes of the Devtools instance (which also clears the global singleton).
 	 */
-	private readonly windowBeforeUnloadHandler = (): void => {
+	readonly #windowBeforeUnloadHandler = (): void => {
 		this.dispose();
 	};
 
@@ -204,8 +204,8 @@ export class FluidDevtools implements IFluidDevtools {
 	 * Posts {@link DevtoolsFeatures.Message} to the window (globalThis) with the set of features supported by
 	 * this instance.
 	 */
-	private readonly postSupportedFeatures = (): void => {
-		const supportedFeatures = this.getSupportedFeatures();
+	readonly #postSupportedFeatures = (): void => {
+		const supportedFeatures = this.#getSupportedFeatures();
 		const unsampledTelemetry =
 			globalThis.sessionStorage?.getItem(unsampledTelemetryKey) === "true";
 		postMessagesToWindow(
@@ -221,7 +221,7 @@ export class FluidDevtools implements IFluidDevtools {
 	/**
 	 * Posts a {@link ContainerList.Message} to the window (globalThis).
 	 */
-	private readonly postContainerList = (): void => {
+	readonly #postContainerList = (): void => {
 		const containers: ContainerKey[] = this.getAllContainers().map(
 			(container) => container.containerKey,
 		);
@@ -239,14 +239,14 @@ export class FluidDevtools implements IFluidDevtools {
 	/**
 	 * Singleton instance.
 	 */
-	private static I: FluidDevtools | undefined;
+	static #I: FluidDevtools | undefined;
 
 	private constructor(props?: FluidDevtoolsProps) {
 		// Populate initial Container-level devtools
-		this.containers = new Map<ContainerKey, BaseDevtools<DecomposedContainer>>();
+		this.#containers = new Map<ContainerKey, BaseDevtools<DecomposedContainer>>();
 		if (props?.initialContainers !== undefined) {
 			for (const containerConfig of props.initialContainers) {
-				this.containers.set(
+				this.#containers.set(
 					containerConfig.containerKey,
 					new ContainerDevtools(containerConfig),
 				);
@@ -256,15 +256,15 @@ export class FluidDevtools implements IFluidDevtools {
 		this.logger = props?.logger;
 
 		// Register listener for inbound messages from the Window (globalThis)
-		globalThis.addEventListener?.("message", this.windowMessageHandler);
+		globalThis.addEventListener?.("message", this.#windowMessageHandler);
 
 		// Register the devtools instance to be disposed on Window unload
-		globalThis.addEventListener?.("beforeunload", this.windowBeforeUnloadHandler);
+		globalThis.addEventListener?.("beforeunload", this.#windowBeforeUnloadHandler);
 
 		// Post message for supported features
-		this.postSupportedFeatures();
+		this.#postSupportedFeatures();
 
-		this._disposed = false;
+		this.#disposed = false;
 	}
 
 	/**
@@ -276,8 +276,8 @@ export class FluidDevtools implements IFluidDevtools {
 	 * be returned.
 	 */
 	public static initialize(props?: FluidDevtoolsProps): FluidDevtools {
-		if (FluidDevtools.I === undefined) {
-			FluidDevtools.I = new FluidDevtools(props);
+		if (FluidDevtools.#I === undefined) {
+			FluidDevtools.#I = new FluidDevtools(props);
 		} else {
 			console.warn(
 				"Devtools have already been initialized. " +
@@ -286,24 +286,24 @@ export class FluidDevtools implements IFluidDevtools {
 			);
 		}
 
-		return FluidDevtools.I;
+		return FluidDevtools.#I;
 	}
 
 	/**
 	 * Gets the Devtools singleton if it has been initialized, otherwise throws.
 	 */
 	public static getOrThrow(): FluidDevtools {
-		if (FluidDevtools.I === undefined) {
+		if (FluidDevtools.#I === undefined) {
 			throw new UsageError(accessBeforeInitializeErrorText);
 		}
-		return FluidDevtools.I;
+		return FluidDevtools.#I;
 	}
 
 	/**
 	 * Gets the Devtools singleton if it has been initialized, otherwise returns `undefined`.
 	 */
 	public static tryGet(): FluidDevtools | undefined {
-		return FluidDevtools.I;
+		return FluidDevtools.#I;
 	}
 
 	public registerContainerDevtools(
@@ -315,7 +315,7 @@ export class FluidDevtools implements IFluidDevtools {
 
 		const { containerKey } = props;
 
-		if (this.containers.has(containerKey)) {
+		if (this.#containers.has(containerKey)) {
 			throw new UsageError(getContainerAlreadyRegisteredErrorText(containerKey));
 		}
 
@@ -328,23 +328,23 @@ export class FluidDevtools implements IFluidDevtools {
 			containerKey,
 			containerData: props.containerData,
 		});
-		this.containers.set(containerKey, containerDevtools);
+		this.#containers.set(containerKey, containerDevtools);
 
 		// Post message for container list change
-		this.postContainerList();
+		this.#postContainerList();
 	}
 
 	public async registerContainerRuntime(props: ContainerRuntimeProps): Promise<void> {
 		const { runtime, label } = props;
 
-		const containerRuntimeKey = this.generateReadableKey(label ?? "Container-Runtime");
+		const containerRuntimeKey = this.#generateReadableKey(label ?? "Container-Runtime");
 		const extractedContainerRuntimeData =
 			await FluidDevtools.extractContainerDataFromRuntime(runtime);
 
 		const decomposedContainer = new DecomposedContainerForContainerRuntime(runtime);
 
 		// Check if the container runtime is already registered.
-		if (this.containers.has(containerRuntimeKey)) {
+		if (this.#containers.has(containerRuntimeKey)) {
 			throw new UsageError(getContainerAlreadyRegisteredErrorText(containerRuntimeKey));
 		}
 
@@ -353,9 +353,9 @@ export class FluidDevtools implements IFluidDevtools {
 			container: decomposedContainer,
 			containerData: extractedContainerRuntimeData,
 		});
-		this.containers.set(containerRuntimeKey, containerRuntimeDevtools);
+		this.#containers.set(containerRuntimeKey, containerRuntimeDevtools);
 
-		this.postContainerList();
+		this.#postContainerList();
 	}
 
 	/**
@@ -398,8 +398,8 @@ export class FluidDevtools implements IFluidDevtools {
 			throw new UsageError(useAfterDisposeErrorText);
 		}
 
-		if (this.containers.has(containerKey)) {
-			this.removeContainer(containerKey);
+		if (this.#containers.has(containerKey)) {
+			this.#removeContainer(containerKey);
 		} else {
 			console.warn(
 				`No ContainerDevtools or ContainerRuntimeDevtools associated with key "${containerKey}" was found.`,
@@ -416,7 +416,7 @@ export class FluidDevtools implements IFluidDevtools {
 			throw new UsageError(useAfterDisposeErrorText);
 		}
 
-		return this.containers.get(containerKey);
+		return this.#containers.get(containerKey);
 	}
 
 	/**
@@ -427,11 +427,11 @@ export class FluidDevtools implements IFluidDevtools {
 			throw new UsageError(useAfterDisposeErrorText);
 		}
 
-		return [...this.containers.values()];
+		return [...this.#containers.values()];
 	}
 
 	public get disposed(): boolean {
-		return this._disposed;
+		return this.#disposed;
 	}
 
 	public dispose(): void {
@@ -443,28 +443,28 @@ export class FluidDevtools implements IFluidDevtools {
 		postMessagesToWindow(devtoolsMessageLoggingOptions, DevtoolsDisposed.createMessage());
 
 		// Dispose of container-level devtools
-		for (const [, containerDevtools] of this.containers) {
+		for (const [, containerDevtools] of this.#containers) {
 			containerDevtools.dispose();
 		}
-		this.containers.clear();
+		this.#containers.clear();
 
 		// Notify listeners that the list of Containers changed.
-		this.postContainerList();
+		this.#postContainerList();
 
 		// Clear the singleton so a new one may be initialized.
-		FluidDevtools.I = undefined;
+		FluidDevtools.#I = undefined;
 
 		// Clean up event listeners
-		globalThis.removeEventListener?.("message", this.windowMessageHandler);
-		globalThis.removeEventListener?.("beforeunload", this.windowBeforeUnloadHandler);
+		globalThis.removeEventListener?.("message", this.#windowMessageHandler);
+		globalThis.removeEventListener?.("beforeunload", this.#windowBeforeUnloadHandler);
 
-		this._disposed = true;
+		this.#disposed = true;
 	}
 
 	/**
 	 * Gets the set of features supported by this instance.
 	 */
-	private getSupportedFeatures(): DevtoolsFeatureFlags {
+	#getSupportedFeatures(): DevtoolsFeatureFlags {
 		return {
 			telemetry: this.logger !== undefined,
 			// Most work completed, but not ready to completely enable.
@@ -476,28 +476,28 @@ export class FluidDevtools implements IFluidDevtools {
 	 * Removes a container devtools instance from the devtools instance.
 	 * @param containerKey - The key of the container to remove.
 	 */
-	private removeContainer(containerKey: ContainerKey): void {
+	#removeContainer(containerKey: ContainerKey): void {
 		if (this.disposed) {
 			throw new UsageError(useAfterDisposeErrorText);
 		}
 
-		const containerDevtools = this.containers.get(containerKey);
+		const containerDevtools = this.#containers.get(containerKey);
 		if (containerDevtools === undefined) {
 			console.warn(`No ContainerDevtools associated with key "${containerKey}" was found.`);
 			return;
 		}
 
 		containerDevtools.dispose();
-		this.containers.delete(containerKey);
+		this.#containers.delete(containerKey);
 
 		// Post message for container list change
-		this.postContainerList();
+		this.#postContainerList();
 	}
 
 	/**
 	 * Tracks the number of {@link ContainerRuntimeDevtools} instances created for each base key.
 	 */
-	private readonly containerRuntimesInstanceCounts = new Map<string, number>();
+	readonly #containerRuntimesInstanceCounts = new Map<string, number>();
 
 	/**
 	 * Generates a readable key for a container runtime using package path and sequential numbering.
@@ -505,10 +505,10 @@ export class FluidDevtools implements IFluidDevtools {
 	 * @privateRemarks
 	 * TODO: Once we enable automatic extraction of ContainerData for IContainer instance, extend the usage of assigning readable key.
 	 */
-	private generateReadableKey(baseKey: string): string {
+	#generateReadableKey(baseKey: string): string {
 		// Get the next number for this base key
-		const nextNumber = (this.containerRuntimesInstanceCounts.get(baseKey) ?? 0) + 1;
-		this.containerRuntimesInstanceCounts.set(baseKey, nextNumber);
+		const nextNumber = (this.#containerRuntimesInstanceCounts.get(baseKey) ?? 0) + 1;
+		this.#containerRuntimesInstanceCounts.set(baseKey, nextNumber);
 
 		return `${baseKey}-${nextNumber}`;
 	}

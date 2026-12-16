@@ -40,8 +40,9 @@ import {
 
 import { tryStoredSchemaAsArray } from "./customTree.js";
 import {
+	getDiscrepanciesInAllowedContent,
 	getIncompatibilitiesInAllowedContent,
-	getRootFieldIncompatibilities,
+	getRootFieldDiscrepancies,
 	type Incompatibility,
 	type UpgradeLocationCollector,
 } from "./incompatibilities.js";
@@ -49,6 +50,7 @@ import type {
 	SchemaCompatibilityStatusBeta,
 	CompatibilityResult,
 	SchemaViewIncompatibility,
+	SchemaViewToleratedDiscrepancy,
 	SchemaUpgradeIncompatibility,
 	SchemaUpgradeVersionIncompatibility,
 	SchemaDiscrepancyFieldLocation,
@@ -133,7 +135,8 @@ function formatSchemaVersionIncompatibility(
 }
 
 /**
- * Explains why the view cannot read or write content allowed by the stored schema.
+ * Explains why the view cannot read or write content that the stored schema allows.
+ * If `value` has `tolerated`, this function describes a difference that does not prevent viewing or upgrading.
  *
  * @param value - The difference found when comparing the view with the stored schema.
  * @param storedSchema - The schema used in that comparison: the current document schema
@@ -142,27 +145,29 @@ function formatSchemaVersionIncompatibility(
 function formatViewIncompatibility(
 	value: Incompatibility,
 	storedSchema: TreeStoredSchema,
-): SchemaViewIncompatibility {
+): SchemaViewIncompatibility | SchemaViewToleratedDiscrepancy {
 	switch (value.mismatch) {
 		case "allowedTypes": {
 			const view = value.view.map(({ type }) => type.identifier).sort();
+			const stagedView = value.stagedView?.map(({ type }) => type.identifier).sort();
 			const stored = [...value.stored].sort();
 			return {
 				mismatch: value.mismatch,
 				location: formatIncompatibilityLocation(value),
 				view,
-				...(value.stagedView === undefined
-					? {}
-					: {
-							stagedView: value.stagedView.map(({ type }) => type.identifier).sort(),
-						}),
+				...(stagedView === undefined ? {} : { stagedView }),
 				stored,
 				...(value.viewIsStagedOptional === true
 					? { viewIsStagedOptional: value.viewIsStagedOptional }
 					: {}),
-				reason: `Cannot view ${describeFieldLocation(value, storedSchema)}: ${[
+				reason: `${value.tolerated === true ? "Can" : "Cannot"} view ${describeFieldLocation(value, storedSchema)}: ${[
 					view.length > 0
 						? `the view allows node types ${JSON.stringify(view)} that the stored schema does not allow`
+						: undefined,
+					// An entry that prevents viewing shows staged types only as context.
+					// Only an entry with `tolerated` describes them.
+					value.tolerated === true && stagedView !== undefined
+						? `the view allows staged node types ${JSON.stringify(stagedView)} that the stored schema does not allow`
 						: undefined,
 					stored.length > 0
 						? `the stored schema allows node types ${JSON.stringify(stored)} that the view does not allow`
@@ -181,7 +186,7 @@ function formatViewIncompatibility(
 				...(value.viewIsStagedOptional === true
 					? { viewIsStagedOptional: value.viewIsStagedOptional }
 					: {}),
-				reason: `Cannot view ${describeFieldLocation(value, storedSchema)}: the view permits ${describeFieldKind(value.view)}, but the stored schema permits ${describeFieldKind(value.stored)}.`,
+				reason: `${value.tolerated === true ? "Can" : "Cannot"} view ${describeFieldLocation(value, storedSchema)}: the view permits ${describeFieldKind(value.view)}, but the stored schema permits ${describeFieldKind(value.stored)}.`,
 			};
 		}
 		case "valueSchema": {
@@ -302,10 +307,10 @@ function formatUpgradeIncompatibility(
  */
 interface SchemaComparison {
 	/**
-	 * Finds the incompatibilities which prevent the view schema from viewing `stored`.
-	 * See {@link getIncompatibilitiesInAllowedContent}.
+	 * Finds the differences between the view schema and `stored`, including those which do not prevent viewing.
+	 * See {@link getDiscrepanciesInAllowedContent}.
 	 */
-	viewIncompatibilities(
+	discrepancies(
 		stored: TreeStoredSchema,
 		upgradeCollector?: UpgradeLocationCollector,
 	): Iterable<Incompatibility>;
@@ -327,8 +332,8 @@ interface SchemaComparison {
  */
 function fullComparison(viewSchema: TreeSchema): SchemaComparison {
 	return {
-		viewIncompatibilities: (stored, upgradeCollector) =>
-			getIncompatibilitiesInAllowedContent(viewSchema, stored, upgradeCollector),
+		discrepancies: (stored, upgradeCollector) =>
+			getDiscrepanciesInAllowedContent(viewSchema, stored, upgradeCollector),
 		allowsSuperset: (original, superset, comparisonMode, incompatibilities) =>
 			allowsRepoSuperset(
 				defaultSchemaPolicy,
@@ -346,8 +351,8 @@ function fullComparison(viewSchema: TreeSchema): SchemaComparison {
  */
 function rootFieldComparison(viewSchema: TreeSchema): SchemaComparison {
 	return {
-		viewIncompatibilities: (stored, upgradeCollector) =>
-			getRootFieldIncompatibilities(viewSchema, stored.rootFieldSchema, upgradeCollector),
+		discrepancies: (stored, upgradeCollector) =>
+			getRootFieldDiscrepancies(viewSchema, stored.rootFieldSchema, upgradeCollector),
 		allowsSuperset: (original, superset, comparisonMode, incompatibilities) =>
 			allowsFieldSuperset(
 				defaultSchemaPolicy,
@@ -360,6 +365,22 @@ function rootFieldComparison(viewSchema: TreeSchema): SchemaComparison {
 					: { incompatibilities, identifier: undefined, fieldKey: undefined },
 			),
 	};
+}
+
+/**
+ * Finds the differences between the view schema of `comparison` and `stored` which prevent viewing:
+ * those {@link SchemaComparison.discrepancies} finds without `tolerated`.
+ * See {@link getIncompatibilitiesInAllowedContent}.
+ */
+function* getViewIncompatibilities(
+	comparison: SchemaComparison,
+	stored: TreeStoredSchema,
+): Iterable<Incompatibility> {
+	for (const discrepancy of comparison.discrepancies(stored)) {
+		if (!("tolerated" in discrepancy)) {
+			yield discrepancy;
+		}
+	}
 }
 
 /**
@@ -401,7 +422,7 @@ function getPostUpgradeViewIncompatibilities(
 	comparison: SchemaComparison,
 	candidate: TreeStoredSchema,
 ): readonly SchemaUpgradeIncompatibility[] | undefined {
-	const incompatibilities = [...comparison.viewIncompatibilities(candidate)].map(
+	const incompatibilities = [...getViewIncompatibilities(comparison, candidate)].map(
 		(incompatibility) => formatViewIncompatibility(incompatibility, candidate),
 	);
 	return incompatibilities.length === 0
@@ -736,9 +757,16 @@ function computeSchemaCompatibility(
 	// - fields with more allowed types in the stored schema than in the view schema have out-of-schema "unknown content" adapters
 	// Complete the full walk even after finding an incompatibility so incompatibility details and
 	// staged-upgrade status contain all available information for debugging.
+	// The same walk also finds the differences that do not prevent viewing or upgrading.
 	const viewIncompatibilities: SchemaViewIncompatibility[] = [];
-	for (const incompatibility of comparison.viewIncompatibilities(stored, upgradeCollector)) {
-		viewIncompatibilities.push(formatViewIncompatibility(incompatibility, stored));
+	const toleratedDiscrepancies: SchemaViewToleratedDiscrepancy[] = [];
+	for (const discrepancy of comparison.discrepancies(stored, upgradeCollector)) {
+		const entry = formatViewIncompatibility(discrepancy, stored);
+		if ("tolerated" in discrepancy) {
+			toleratedDiscrepancies.push(entry);
+		} else {
+			viewIncompatibilities.push(entry);
+		}
 	}
 	const canView = viewIncompatibilities.length === 0;
 
@@ -764,7 +792,7 @@ function computeSchemaCompatibility(
 	const canUpgrade =
 		canUpgradeStored &&
 		(canView
-			? comparison.viewIncompatibilities(wouldUpgradeTo)[Symbol.iterator]().next().done ===
+			? getViewIncompatibilities(comparison, wouldUpgradeTo)[Symbol.iterator]().next().done ===
 				true
 			: postUpgradeViewIncompatibilities === undefined);
 
@@ -830,6 +858,7 @@ function computeSchemaCompatibility(
 		canUpgrade: upgradeResult.isCompatible,
 		isEquivalent,
 		discrepancies: view.isCompatible ? undefined : view.incompatibilities,
+		toleratedDiscrepancies,
 		enabledUpgrades,
 	};
 }

@@ -644,7 +644,7 @@ function encodeSplitMark(
 		assert(
 			!isNoopMark(mark) ||
 				context.rootRenames.getFirst(mark.cellId, mark.count).value === undefined,
-			"There should be a cell rename for every root rename",
+			0xe88 /* There should be a cell rename for every root rename */,
 		);
 	} else if (mark.changes !== undefined) {
 		encodedMark.changes = context.encodeNode(mark.changes);

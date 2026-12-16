@@ -100,11 +100,7 @@ import {
 
 import type { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
 import { buildConfiguredForest, type ForestType } from "./forestType.js";
-import type {
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by TSDoc links.
-	ForestTypeOptimized,
-} from "./forestTypeOptimized.js";
-import { ForestTypeReference } from "./forestTypeReference.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import {
 	getCodecTreeForChangeFormat,
 	SharedTreeChangeFormatVersion,
@@ -192,7 +188,7 @@ export class SharedTreeKernel
 		return this.checkout.storedSchema;
 	}
 
-	private readonly checkouts: Map<BranchId, TreeCheckout> = new Map();
+	readonly #checkouts: Map<BranchId, TreeCheckout> = new Map();
 
 	/**
 	 * The app-facing API for SharedTree implemented by this Kernel.
@@ -335,6 +331,7 @@ export class SharedTreeKernel
 			forest,
 			fieldBatchCodec,
 			removedRoots,
+			allowGroupedDetaches: false,
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
 			getFinalizedCommit: () => this.getTrunkHead(),
@@ -364,7 +361,7 @@ export class SharedTreeKernel
 				isAttached: this.sharedObject.isAttached(),
 			}));
 		}
-		this.checkouts.set(branchId, checkout);
+		this.#checkouts.set(branchId, checkout);
 	}
 
 	public exportVerbose(): VerboseTree | undefined {
@@ -426,7 +423,7 @@ export class SharedTreeKernel
 	}
 
 	private getCheckout(branchId: BranchId): TreeCheckout {
-		return this.checkouts.get(branchId) ?? this.checkoutBranch(branchId);
+		return this.#checkouts.get(branchId) ?? this.checkoutBranch(branchId);
 	}
 
 	private checkoutBranch(branchId: BranchId): TreeCheckout {
@@ -443,7 +440,7 @@ export class SharedTreeKernel
 	}
 
 	public override didAttach(): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			if (checkout.transaction.size > 0) {
 				// Attaching during a transaction is not currently supported.
 				// At least part of of the system is known to not handle this case correctly - commit enrichment - and there may be others.
@@ -464,7 +461,7 @@ export class SharedTreeKernel
 			>["applyStashedOp"]
 		>
 	): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			assert(
 				checkout.transaction.size === 0,
 				0x674 /* Unexpected transaction is open while applying stashed ops */,
@@ -720,7 +717,7 @@ export interface SharedTreeOptions
 	 *
 	 * @remarks
 	 * This validation is more expensive than {@link SharedTreeOptions.validateRebasedCommitsBeforeResubmission} because it is likely to be performed more often.
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
 	 */
 	readonly validateCommitsOnFirstSubmission?: boolean;
 
@@ -734,7 +731,7 @@ export interface SharedTreeOptions
 	 * @defaultValue `false`
 	 *
 	 * @remarks
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
 	 */
 	readonly validateRebasedCommitsBeforeResubmission?: boolean;
 }
@@ -750,6 +747,7 @@ export interface SharedTreeOptionsInternal
 export interface ForestOptions {
 	/**
 	 * The {@link ForestType} indicating which forest type should be created for the SharedTree.
+	 * @defaultValue {@link ForestTypeOptimized}
 	 */
 	readonly forest?: ForestType;
 }
@@ -769,7 +767,7 @@ export interface SharedTreeFormatOptions {
 export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	jsonValidator: FormatValidatorNoOp,
 	minVersionForCollab: FluidClientVersion.v2_0,
-	forest: ForestTypeReference,
+	forest: ForestTypeOptimized,
 	treeEncodeType: TreeCompressionStrategy.Compressed,
 	shouldEncodeIncrementally: defaultIncrementalEncodingPolicy,
 	enableSharedBranches: false,

@@ -7,6 +7,10 @@ import { strict as assert } from "node:assert";
 
 import { bufferToString, stringToBuffer } from "@fluid-internal/client-utils";
 import { take } from "@fluid-private/stochastic-test-utils";
+import {
+	createIdCompressor as createPreviousIdCompressor,
+	SerializationVersion as PreviousSerializationVersion,
+} from "@fluidframework/id-compressor-previous/internal";
 import { createChildLogger, MockLogger } from "@fluidframework/telemetry-utils/internal";
 
 import {
@@ -49,6 +53,33 @@ import {
 } from "./testCommon.js";
 
 describe("IdCompressor", () => {
+	it("compares local and finalized state across compressor versions in both directions", () => {
+		// The package entrypoint returns an interface that does not expose the implementation's equals method.
+		const previous = createPreviousIdCompressor(
+			PreviousSerializationVersion.V2,
+		) as unknown as IdCompressor;
+		const current = new IdCompressor(
+			previous.localSessionId,
+			undefined,
+			SerializationVersion.V2,
+		);
+		for (const compressor of [previous, current]) {
+			compressor.generateCompressedId();
+			compressor.finalizeCreationRange(compressor.takeNextCreationRange());
+		}
+
+		for (const includeLocalState of [false, true]) {
+			assert(current.equals(previous, includeLocalState));
+			assert(previous.equals(current, includeLocalState));
+		}
+
+		current.generateCompressedId();
+		assert(current.equals(previous, false));
+		assert(previous.equals(current, false));
+		assert(!current.equals(previous, true));
+		assert(!previous.equals(current, true));
+	});
+
 	it("reports the proper session ID", () => {
 		const sessionId = createSessionId();
 		const compressor = CompressorFactory.createCompressorWithSession(sessionId);
