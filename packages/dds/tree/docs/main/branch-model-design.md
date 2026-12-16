@@ -199,7 +199,9 @@ Disposal follows the borrowed-view rules above.
 This workflow also avoids transferring responsibility for either branch's disposal when a borrowed view switches branches.
 The tradeoff is explicit branch cleanup and a separate call to create typed access.
 
-The existing `view.fork()` API would retain its current branch-owning behavior; changing it silently could leak branches in applications that rely on view disposal.
+Once `view.branch` is available, the `view.fork()` API documentation should recommend `view.branch.fork()` followed by `branch.viewWith(config)` for explicit branch ownership.
+It should explain that `view.fork()` creates a view that owns its new branch, so disposing the view also disposes that branch.
+This proposal does not change that behavior.
 Whether to deprecate that convenience API is a separate decision, not part of this proposal.
 Supporting switching for existing branch-owning views would still require the [ownership contract](#view-switching).
 
