@@ -51,6 +51,7 @@ export class SharedTreeChangeEnricher {
 	readonly #changeQueue: (() => TaggedChange<SharedTreeChange>)[] = [];
 	protected readonly borrowed: BorrowedState;
 	protected owned?: OwnedState;
+	readonly #allowGroupedDetaches: boolean;
 
 	/**
 	 * @param borrowedForest - The state based on which to enrich changes.
@@ -63,6 +64,7 @@ export class SharedTreeChangeEnricher {
 	 * @param onRefresherAdded - Optional callback invoked whenever a refresher is added during enrichment.
 	 * @param onForkState - Optional callback invoked whenever the enricher forks its state.
 	 * @param onApplyChange - Optional callback invoked whenever a change is applied to the owned state.
+	 * @param allowGroupedDetaches - The owning checkout's grouped-detach policy for replayed changes.
 	 */
 	public constructor(
 		borrowedForest: IForestSubscription,
@@ -73,7 +75,9 @@ export class SharedTreeChangeEnricher {
 		private readonly onRefresherAdded?: () => void,
 		private readonly onForkState?: () => void,
 		private readonly onApplyChange?: () => void,
+		allowGroupedDetaches: boolean = false,
 	) {
+		this.#allowGroupedDetaches = allowGroupedDetaches;
 		this.borrowed = {
 			forest: borrowedForest,
 			removedRoots: borrowedRemovedRoots,
@@ -151,7 +155,13 @@ export class SharedTreeChangeEnricher {
 					case "data": {
 						const delta = intoDelta(tagChange(dataOrSchemaChange.innerChange, revision));
 						const visitor = this.owned.forest.acquireVisitor();
-						visitDelta(delta, visitor, this.owned.removedRoots, revision);
+						visitDelta(
+							delta,
+							visitor,
+							this.owned.removedRoots,
+							revision,
+							this.#allowGroupedDetaches,
+						);
 						visitor.free();
 						break;
 					}

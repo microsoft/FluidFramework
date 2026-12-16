@@ -36,6 +36,7 @@ import {
 	chunkField,
 	chunkFieldSingle,
 	chunkRange,
+	chunkTree,
 	coalesceUniformChunks,
 	tryCoalesceUniformChunks,
 	combineChunks,
@@ -124,6 +125,43 @@ function assertChunksUnchanged(
  * BasicChunk reuse and reference ownership for `chunkTree` and {@link chunkField} are additionally tested in `basicChunk.spec.ts`.
  */
 describe("chunkTree", () => {
+	for (const count of [1, 3]) {
+		it(`extracts owned single-node chunks from ${count} compressed identifiers with the default policy`, () => {
+			const ids = makeArray(count, () => testIdCompressor.generateCompressedId());
+			const values = ids.map((id) => testIdCompressor.decompress(id));
+			const shape = new TreeShape(brand(stringSchema.identifier), true, [], true);
+			const input = new UniformChunk(shape.withTopLevelLength(count), ids, testIdCompressor);
+			const cursor = input.cursor();
+			const chunks: TreeChunk[] = [];
+			for (let index = 0; index < count; index++) {
+				cursor.enterNode(index);
+				const chunk = chunkTree(cursor, {
+					policy: defaultChunkPolicy,
+					idCompressor: undefined,
+				});
+				chunks.push(chunk);
+				assert.equal(chunk.topLevelLength, 1);
+				assert.equal(cursor.mode, CursorLocationType.Nodes);
+				assert.equal(cursor.fieldIndex, index);
+				assert.equal(cursor.value, values[index]);
+				assert.equal(chunk === input, count === 1);
+				cursor.exitNode();
+				assert.equal(cursor.mode, CursorLocationType.Fields);
+			}
+			assert.equal(input.isShared(), count === 1);
+			input.referenceRemoved();
+			for (const [index, chunk] of chunks.entries()) {
+				const output = chunk.cursor();
+				output.enterNode(0);
+				assert.deepEqual(jsonableTreeFromCursor(output), {
+					type: stringSchema.identifier,
+					value: values[index],
+				});
+				chunk.referenceRemoved();
+			}
+		});
+	}
+
 	// Ensure handling of various shapes works properly
 	describe("insertValues", () => {
 		for (const tree of testData) {

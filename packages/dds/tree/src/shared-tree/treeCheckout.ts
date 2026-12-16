@@ -44,7 +44,9 @@ import {
 	TreeStoredSchemaRepository,
 	type TreeStoredSchemaSubscription,
 	combineVisitors,
+	expandDetachedFieldRanges,
 	makeDetachedFieldIndex,
+	destroyDetachedRange,
 	rebaseChange,
 	rootFieldKey,
 	tagChange,
@@ -388,6 +390,10 @@ export function createTreeCheckout(
 		forest?: IEditableForest;
 		fieldBatchCodec?: FieldBatchCodec;
 		removedRoots?: DetachedFieldIndex;
+		/**
+		 * {@inheritDoc TreeCheckoutOptions.allowGroupedDetaches}
+		 */
+		allowGroupedDetaches?: boolean;
 		chunkCompressionStrategy?: TreeCompressionStrategy;
 		codecOptions?: Partial<CodecWriteOptions>;
 		/**
@@ -442,6 +448,7 @@ export function createTreeCheckout(
 		idCompressor,
 		jsonValidator: codecOptions.jsonValidator,
 		removedRoots: args?.removedRoots,
+		allowGroupedDetaches: args?.allowGroupedDetaches,
 		disposeForksAfterTransaction: true,
 		getFinalizedCommit: args?.getFinalizedCommit,
 	});
@@ -611,6 +618,14 @@ export interface TreeCheckoutOptions {
 	readonly removedRoots?: DetachedFieldIndex;
 
 	/**
+	 * Policy for creating detached fields with multiple nodes.
+	 * The owner must ensure its summary writer supports those fields.
+	 * This policy does not restrict reading existing grouped content.
+	 * @defaultValue false
+	 */
+	readonly allowGroupedDetaches?: boolean;
+
+	/**
 	 * Whether to dispose forks created during a transaction when that transaction ends.
 	 * Defaults to true.
 	 */
@@ -764,6 +779,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	private readonly idCompressor: IIdCompressor;
 	readonly #jsonValidator: FormatValidator;
 	readonly #removedRoots: DetachedFieldIndex;
+	readonly #allowGroupedDetaches: boolean;
 	/**
 	 * {@inheritDoc TreeCheckoutOptions.disposeForksAfterTransaction}
 	 */
@@ -788,6 +804,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		idCompressor,
 		jsonValidator,
 		removedRoots = makeDetachedFieldIndex("repair"),
+		allowGroupedDetaches = false,
 		disposeForksAfterTransaction = true,
 		getFinalizedCommit,
 	}: TreeCheckoutOptions) {
@@ -801,6 +818,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.idCompressor = idCompressor;
 		this.#jsonValidator = jsonValidator;
 		this.#removedRoots = removedRoots;
+		this.#allowGroupedDetaches = allowGroupedDetaches;
 		this.disposeForksAfterTransaction = disposeForksAfterTransaction;
 		this.#getFinalizedCommitOverride = getFinalizedCommit;
 		this.#serializedChangeCodec = makeSerializedChangeCodec(
@@ -1442,7 +1460,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			if (innerChange.type === "data") {
 				const delta = intoDelta(tagChange(innerChange.innerChange, revision));
 				this.withCombinedVisitor((visitor) => {
-					visitDelta(delta, visitor, this.#removedRoots, revision);
+					visitDelta(delta, visitor, this.#removedRoots, revision, this.#allowGroupedDetaches);
 				});
 			} else if (innerChange.type === "schema") {
 				// Schema changes from a current to a new schema are expected to be backwards compatible.
@@ -1487,24 +1505,20 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		// trimmed revisions.
 		// Commits without repair data (such as inserts) need no edit to the forest.
 		const hasRepairData = revisions.some(
-			(revision) =>
-				this.#removedRoots.getRootsLastTouchedByRevision(revision)[Symbol.iterator]().next()
-					.done !== true,
+			(revision) => this.#removedRoots.getRangesLastTouchedByRevision(revision).length > 0,
 		);
 		if (!hasRepairData) {
 			return;
 		}
 		this.withCombinedVisitor((visitor) => {
 			for (const revision of revisions) {
-				// get all the roots last created or used by the revision
-				const roots = this.#removedRoots.getRootsLastTouchedByRevision(revision);
+				// Get all the ranges last created or used by the revision before deleting any of them.
+				const roots = this.#removedRoots.getRangesLastTouchedByRevision(revision);
 
-				// get the detached field for the root and delete it from the removed roots
-				for (const root of roots) {
-					visitor.destroy(this.#removedRoots.toFieldKey(root), { start: 0, end: 1 });
+				// Get the detached fields for the ranges and delete them from the removed roots.
+				for (const { id, count } of roots) {
+					destroyDetachedRange(id, count, visitor, this.#removedRoots);
 				}
-
-				this.#removedRoots.deleteRootsLastTouchedByRevision(revision);
 			}
 		});
 	};
@@ -1758,6 +1772,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			idCompressor: this.idCompressor,
 			jsonValidator: this.#jsonValidator,
 			removedRoots: this.#removedRoots.clone(),
+			allowGroupedDetaches: this.#allowGroupedDetaches,
 		});
 		this.#events.emit("fork", checkout);
 		return checkout;
@@ -2049,9 +2064,12 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#assertNoUntrackedRoots();
 		const trees: [string | number | undefined, number, JsonableTree][] = [];
 		const cursor = this.forest.allocateCursor("getRemovedRoots");
-		for (const { id, root } of this.#removedRoots.entries()) {
+		for (const { id, root, index } of expandDetachedFieldRanges(this.#removedRoots.ranges())) {
 			const parentField = this.#removedRoots.toFieldKey(root);
-			this.forest.moveCursorToPath({ parent: undefined, parentField, parentIndex: 0 }, cursor);
+			this.forest.moveCursorToPath(
+				{ parent: undefined, parentField, parentIndex: index },
+				cursor,
+			);
 			const tree = jsonableTreeFromCursor(cursor);
 			// This method is used for tree consistency comparison.
 			const { major, minor } = id;
@@ -2172,7 +2190,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	#assertNoUntrackedRoots(): void {
 		const cursor = this.forest.getCursorAboveDetachedFields();
 		const rootFields = new Set([rootFieldKey]);
-		for (const { root } of this.#removedRoots.entries()) {
+		for (const { root } of this.#removedRoots.ranges()) {
 			rootFields.add(this.#removedRoots.toFieldKey(root));
 		}
 
@@ -2302,6 +2320,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			() => (this.#enrichmentStats.refreshers += 1),
 			() => (this.#enrichmentStats.forks += 1),
 			() => (this.#enrichmentStats.applied += 1),
+			this.#allowGroupedDetaches,
 		);
 		// This `lastCommitApplied` may be on the main branch or on a transaction branch.
 		// In either case, it is crucial that the state of the forest & detached field index reflects all changes up to and including this commit.

@@ -46,10 +46,12 @@ async function serializeGeneratedBody(
 		// Remark does not expose a capability check for node types. Serialization is its
 		// authoritative compatibility check and automatically covers node types added later.
 		const content = await serializeNodes(nodes, format);
+		const mdxSeparator = format === "mdx" ? [""] : [];
 		serialized = [
 			formatComment(format, "prettier-ignore-start"),
+			...mdxSeparator,
 			formatComment(format, generatedContentNotice),
-			...(content === "" ? [] : ["", content, ""]),
+			...(content === "" ? mdxSeparator : ["", content, ""]),
 			formatComment(format, "prettier-ignore-end"),
 		].join("\n");
 	} catch (error) {
@@ -61,7 +63,9 @@ async function serializeGeneratedBody(
 	}
 	// Parse the output before any write so invalid generated syntax cannot replace valid content.
 	parseDocument(serialized, format === "mdx" ? "generated.mdx" : "generated.md");
-	return `\n${serialized}\n`;
+	// Prettier recognizes MDX ignore ranges only when their comments have blank-line boundaries.
+	const boundary = format === "mdx" ? "\n\n" : "\n";
+	return `${boundary}${serialized}${boundary}`;
 }
 
 /**
