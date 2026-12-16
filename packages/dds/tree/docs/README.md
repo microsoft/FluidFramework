@@ -13,6 +13,7 @@ List of technical/design documents (to be organized into appropriate sections at
 -   [Sequence Field](./main/sequence-field)
 -   [Stored and View Schema Options](./main/stored-and-view-schema-options.md)
 -   [Stored and View Schema](./main/stored-and-view-schema.md)
+- [Schema Evolution: The Design Space of Migration Shortcuts](./main/schema-evolution-design-space.md) - An exploration of the constraints and possible mechanisms for evolving collaborative tree schemas.
 -   [Tree Content APIs](./main/tree-content-apis.md)
 -   [Tree Storage](./main/tree-storage.md)
 -   [Compatibility](./main/compatibility.md)
