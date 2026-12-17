@@ -3,6 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import { unreachableCase } from "@fluidframework/core-utils/internal";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
 import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
 
@@ -12,6 +13,7 @@ import {
 	type CodecWriteOptions,
 	type ICodecOptions,
 } from "../../codec/index.js";
+import { unbrand } from "../../util/index.js";
 import type { RevisionTagCodec } from "../rebase/index.js";
 
 import { makeDetachedNodeToFieldCodecRange } from "./detachedFieldIndexCodecRange.js";
@@ -49,6 +51,24 @@ export const detachedFieldIndexCodecBuilder = VersionDispatchingCodecBuilder.bui
 );
 
 /**
+ * Whether the detached-index format can encode multiple nodes in one detached field.
+ */
+export function supportsGroupedDetaches(version: DetachedFieldIndexFormatVersion): boolean {
+	switch (version) {
+		case unbrand(DetachedFieldIndexFormatVersion.v1):
+		case unbrand(DetachedFieldIndexFormatVersion.v2): {
+			return false;
+		}
+		case unbrand(DetachedFieldIndexFormatVersion.v3): {
+			return true;
+		}
+		default: {
+			unreachableCase(version);
+		}
+	}
+}
+
+/**
  * Builds the detached-index codec for one document. Once a summary uses the range format,
  * the writer must preserve it even if no grouped fields remain at the time of the next summary.
  */
@@ -57,6 +77,6 @@ export function buildDetachedFieldIndexSummaryCodec(
 ): ReturnType<typeof detachedFieldIndexCodecBuilder.build> {
 	return detachedFieldIndexCodecBuilder.build(
 		options,
-		(current, decoded) => decoded === DetachedFieldIndexFormatVersion.v3 && decoded > current,
+		(current, decoded) => supportsGroupedDetaches(decoded) && decoded > current,
 	);
 }

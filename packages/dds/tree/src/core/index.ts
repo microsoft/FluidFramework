@@ -118,6 +118,7 @@ export {
 	DetachedFieldIndexFormatVersion,
 	detachedFieldIndexCodecBuilder,
 	buildDetachedFieldIndexSummaryCodec,
+	supportsGroupedDetaches,
 	areDetachedNodeIdsEqual,
 	deltaFieldMapHasChanges,
 	deltaFieldChangesHaveChanges,

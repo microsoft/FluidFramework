@@ -18,7 +18,7 @@ import {
 	RevisionTagCodec,
 	TreeStoredSchemaRepository,
 	detachedFieldIndexCodecBuilder,
-	DetachedFieldIndexFormatVersion,
+	supportsGroupedDetaches,
 } from "../core/index.js";
 import {
 	fieldBatchCodecBuilder,
@@ -305,8 +305,7 @@ export function createIndependentTreeCheckout(
 	const checkout = createTreeCheckout(idCompressor, mintRevisionTag, revisionTagCodec, {
 		forest,
 		schema: schemaRepository,
-		allowGroupedDetaches: () =>
-			detachedFieldIndexCodec.writeVersion === DetachedFieldIndexFormatVersion.v3,
+		allowGroupedDetaches: () => supportsGroupedDetaches(detachedFieldIndexCodec.writeVersion),
 		codecOptions,
 	});
 

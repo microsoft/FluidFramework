@@ -40,7 +40,7 @@ import {
 	type TreeTypeSet,
 	detachedFieldIndexCodecBuilder,
 	buildDetachedFieldIndexSummaryCodec,
-	DetachedFieldIndexFormatVersion,
+	supportsGroupedDetaches,
 	makeDetachedFieldIndex,
 	moveToDetachedField,
 } from "../core/index.js";
@@ -338,7 +338,7 @@ export class SharedTreeKernel
 			fieldBatchCodec,
 			removedRoots,
 			allowGroupedDetaches: () =>
-				detachedFieldIndexCodec.writeVersion === DetachedFieldIndexFormatVersion.v3,
+				supportsGroupedDetaches(detachedFieldIndexCodec.writeVersion),
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
 			getFinalizedCommit: () => this.getTrunkHead(),

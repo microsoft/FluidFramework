@@ -14,6 +14,7 @@ import type { TNumber, TString } from "typebox";
 
 import {
 	detachedFieldIndexCodecBuilder,
+	supportsGroupedDetaches,
 	type ForestRootId,
 	makeDetachedFieldIndex,
 	makeDetachedNodeId,
@@ -124,7 +125,7 @@ describe("detachedFieldIndexCodec", () => {
 	});
 
 	for (const format of detachedFieldIndexCodecBuilder.registry) {
-		if (format.formatVersion === DetachedFieldIndexFormatVersion.v3) {
+		if (supportsGroupedDetaches(format.formatVersion)) {
 			continue;
 		}
 		it(`rejects grouped fields only at legacy codec version ${format.formatVersion}`, () => {

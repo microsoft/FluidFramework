@@ -144,6 +144,7 @@ export {
 export {
 	detachedFieldIndexCodecBuilder,
 	buildDetachedFieldIndexSummaryCodec,
+	supportsGroupedDetaches,
 } from "./detachedFieldIndexCodecs.js";
 export { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommon.js";
 export { type FormatV1 } from "./detachedFieldIndexFormatV1.js";

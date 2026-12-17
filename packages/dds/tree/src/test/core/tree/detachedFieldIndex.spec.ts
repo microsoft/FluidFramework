@@ -26,6 +26,7 @@ import {
 } from "../../../core/index.js";
 import {
 	detachedFieldIndexCodecBuilder,
+	supportsGroupedDetaches,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../../core/tree/detachedFieldIndexCodecs.js";
 // eslint-disable-next-line import-x/no-internal-modules
@@ -368,7 +369,7 @@ describe("DetachedFieldIndex Codecs", () => {
 
 			// The raw payloads and singleton-only restrictions below belong to the legacy formats.
 			// The range codec's validation is covered in detachedFieldIndexCodec.spec.ts.
-			if (format.formatVersion === DetachedFieldIndexFormatVersion.v3) {
+			if (supportsGroupedDetaches(format.formatVersion)) {
 				continue;
 			}
 
