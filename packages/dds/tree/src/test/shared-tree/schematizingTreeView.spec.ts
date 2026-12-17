@@ -1922,6 +1922,17 @@ describe("SchematizingSimpleTreeView", () => {
 	});
 
 	describe("runTransaction", () => {
+		it("rejects a fork during a transaction without breaking the view", () => {
+			const view = getTestObjectView();
+			view.runTransaction(() => {
+				view.root.content = 43;
+				assert.throws(() => view.fork(), validateUsageError(/pending transaction/));
+				view.root.content = 44;
+			});
+			assert.equal(view.root.content, 44);
+			view.fork().dispose();
+		});
+
 		describe("transaction callback return values", () => {
 			it("implicit success", () => {
 				const view = getTestObjectView();

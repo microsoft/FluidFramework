@@ -752,6 +752,7 @@ export class SchematizingSimpleTreeView<
 
 	// #region Branching
 
+	@throwIfBroken
 	public fork(): ReturnType<UntypedTreeViewAlpha["fork"]> &
 		SchematizingSimpleTreeView<TRootSchema> {
 		return this.checkout.fork().viewWithInternal(this.config, true);
