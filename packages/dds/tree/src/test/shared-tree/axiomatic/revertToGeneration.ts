@@ -14,7 +14,7 @@ import type { SharedTreeOperationGenerator } from "./historyGeneration.js";
  * Extend an operation generator with reverts to all available older revisions.
  * @param operations - The original generator. Its arguments and edits are preserved.
  * @param maxSuccessiveRevertTo - Maximum number of consecutive reverts added by this wrapper.
- * Must be a nonnegative integer. Zero disables the additional operations.
+ * Must be a nonnegative integer. Zero disables the additional operations. Default is 1.
  * @remarks
  * Original operations are yielded first, followed by reverts from newest to oldest target.
  * Targets have no age limit, but must be retained and supported by the checkout's history API.
@@ -22,7 +22,7 @@ import type { SharedTreeOperationGenerator } from "./historyGeneration.js";
  */
 export function withRevertToOperations<TConfig>(
 	operations: SharedTreeOperationGenerator<TConfig>,
-	maxSuccessiveRevertTo: number,
+	maxSuccessiveRevertTo: number = 1,
 ): SharedTreeOperationGenerator<TConfig> {
 	assert(
 		Number.isInteger(maxSuccessiveRevertTo) && maxSuccessiveRevertTo >= 0,

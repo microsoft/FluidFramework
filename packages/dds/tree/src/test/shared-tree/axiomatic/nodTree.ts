@@ -45,7 +45,7 @@ export class NodArray extends sf.arrayRecursive("NodArray", [() => Nod]) {}
 	type _check = ValidateRecursiveSchema<typeof NodArray>;
 }
 
-function nod(id: string, l?: Nod[], r?: Nod[]): Nod {
+export function nod(id: string, l?: Nod[], r?: Nod[]): Nod {
 	return new Nod({ id, number: 1, l: new NodArray(l), r: new NodArray(r) });
 }
 export const nodViewConfiguration = new TreeViewConfiguration({ schema: Nod });
@@ -54,11 +54,13 @@ export const nodViewConfiguration = new TreeViewConfiguration({ schema: Nod });
  * Create a JSON object root containing two arrays and an initially absent optional property.
  * The caller owns the checkout.
  */
-export function createNodCheckout(): TreeCheckout {
+export function createNodCheckout(
+	initialTreeGenerator: () => Nod = makeInitialTree,
+): TreeCheckout {
 	return checkoutWithContent(
 		{
 			schema: toInitialSchema(Nod),
-			initialTree: fieldCursorFromInsertable(Nod, makeInitialTree()),
+			initialTree: fieldCursorFromInsertable(Nod, initialTreeGenerator()),
 		},
 		{ forestType: ForestTypeOptimized, idCompressor: testIdCompressor },
 	);

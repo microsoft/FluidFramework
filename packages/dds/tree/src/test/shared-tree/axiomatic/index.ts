@@ -4,9 +4,11 @@
  */
 
 export { testSharedTreeAxioms } from "./sharedTreeAxioms.js";
-export { createNodCheckout } from "./nodTree.js";
+export { createNodCheckout, nod } from "./nodTree.js";
 export { and, atMost } from "./historyGeneration.js";
 export { moveAndRemoveEditGenerator } from "./moveAndRemoveWorkload.js";
 export { numberEditGenerator } from "./numberFieldWorkload.js";
+export { optionalFieldEditGenerator } from "./optionalFieldWorkload.js";
 export { schemaEditGenerator } from "./schemaWorkload.js";
 export { rebaseOperations } from "./rebaseGeneration.js";
+export { withRevertToOperations } from "./revertToGeneration.js";
