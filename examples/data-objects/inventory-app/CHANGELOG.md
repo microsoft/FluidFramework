@@ -1,5 +1,13 @@
 # @fluid-experimental/inventory-app
 
+## 3.17.0
+
+Dependency updates only.
+
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.

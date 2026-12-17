@@ -120,7 +120,10 @@ export interface ArrayNodeTreeChangedRetainOp extends ArrayNodeRetainOp {
 }
 
 // @beta
-export function asBeta<TSchema extends ImplicitFieldSchema>(view: TreeView<TSchema>): TreeViewBeta<TSchema>;
+export function asBeta<TSchema extends ImplicitFieldSchema, TInput extends object = TreeView<TSchema>>(value: TInput & (TreeView<TSchema> | SchemaFactory<string | undefined, never>)): TInput extends {
+    readonly scope: infer TScope extends string | undefined;
+    object: (...args: infer TParameters) => unknown;
+} ? SchemaFactoryBeta<TScope, TParameters[0] & (number | string)> : TreeViewBeta<TSchema>;
 
 // @beta @sealed
 export type ChangeMetadataBeta = CommitMetadata & ({
@@ -600,6 +603,7 @@ export interface SchemaCompatibilityStatus {
 // @beta @sealed
 export interface SchemaCompatibilityStatusBeta extends SchemaCompatibilityStatus {
     readonly discrepancies: readonly SchemaDiscrepancy[] | undefined;
+    readonly toleratedDiscrepancies: readonly SchemaViewToleratedDiscrepancy[];
     readonly upgrade: CompatibilityResult<SchemaUpgradeIncompatibility>;
     readonly view: CompatibilityResult<SchemaViewIncompatibility>;
 }
@@ -807,6 +811,11 @@ export type SchemaValueSchemaDiscrepancy = {
 
 // @beta @sealed
 export type SchemaViewIncompatibility = SchemaDiscrepancy & {
+    readonly reason: SchemaIncompatibilityReason;
+};
+
+// @beta @sealed
+export type SchemaViewToleratedDiscrepancy = SchemaDiscrepancy & {
     readonly reason: SchemaIncompatibilityReason;
 };
 

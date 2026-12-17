@@ -18,12 +18,7 @@ import {
 	createDDSFuzzSuite,
 } from "@fluid-private/test-dds-utils";
 
-import {
-	SharedTreeTestFactory,
-	toJsonableTree,
-	validateViewConsistency,
-	validateTree,
-} from "../../utils.js";
+import { toJsonableTree, validateViewConsistency, validateTree } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -40,6 +35,7 @@ import {
 	applySynchronizationOp,
 } from "./fuzzEditReducers.js";
 import {
+	SharedTreeFuzzTestFactory,
 	createOnCreate,
 	deterministicIdCompressorFactory,
 	getStaticsForTree,
@@ -133,12 +129,12 @@ describe("Fuzz - composed vs individual changes", () => {
 			takeAsync(opsPerRun, makeOpGenerator(composeVsIndividualWeights));
 
 		const model: DDSFuzzModel<
-			SharedTreeTestFactory,
+			SharedTreeFuzzTestFactory,
 			Operation,
-			DDSFuzzTestState<SharedTreeTestFactory>
+			DDSFuzzTestState<SharedTreeFuzzTestFactory>
 		> = {
 			workloadName: "SharedTree",
-			factory: SharedTreeTestFactory.build(createOnCreate(undefined)),
+			factory: SharedTreeFuzzTestFactory.build(createOnCreate(undefined)),
 			generatorFactory,
 			reducer: fuzzComposedVsIndividualReducer,
 			validateConsistency: () => {},
