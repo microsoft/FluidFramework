@@ -3897,11 +3897,11 @@ export class ContainerRuntime
 							this.rollbackStagedChange(message.runtimeOp, message.localOpMetadata),
 						);
 						this.updateDocumentDirtyState();
-						if (stageControls !== undefined) {
+						if (stageControls === undefined) {
+							this.updateHasStagedChangesState();
+						} else {
 							stageControls.discardChanges();
 							stageControls = undefined;
-						} else {
-							this.updateHasStagedChangesState();
 						}
 					} catch (error_) {
 						const error2 = wrapError(error_, (message) => {
