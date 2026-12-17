@@ -37,7 +37,11 @@ import {
 	setInChangeAtomIdMap,
 	type ChangeAtomIdBTree,
 } from "../changeAtomIdBTree.js";
-import type { TreeChunk } from "../chunked-forest/index.js";
+import {
+	chunkFieldRange,
+	defaultChunkPolicy,
+	type TreeChunk,
+} from "../chunked-forest/index.js";
 import { NodeMoveType, type ComposeNodeManager } from "./crossFieldQueries.js";
 import type { FlexFieldKind } from "./fieldKind.js";
 import {
@@ -75,6 +79,7 @@ import {
 	getFirstFieldForAttach,
 	getNodeParent,
 	getRevInfoFromTaggedChanges,
+	hasChunkForIdRange,
 	insertRootRename,
 	isChangesetValid,
 	makeModularChangeset,
@@ -678,13 +683,7 @@ function composeBuildsDestroysAndRefreshers(
 		),
 	);
 
-	const allRefreshers: ChangeAtomIdBTree<TreeChunk> = brand(
-		mergeTupleBTrees(
-			change1.refreshers ?? newChangeAtomIdBTree(),
-			change2.refreshers ?? newChangeAtomIdBTree(),
-			true,
-		),
-	);
+	const allRefreshers = composeRefreshers(change1.refreshers, change2.refreshers);
 
 	if (change1.destroys !== undefined && change2.builds !== undefined) {
 		for (const [key, chunk] of change2.builds.entries()) {
@@ -717,6 +716,48 @@ function composeBuildsDestroysAndRefreshers(
 	}
 
 	return { allBuilds, allDestroys, allRefreshers };
+}
+
+/**
+ * Keeps the earliest refresher for each detached node ID.
+ * @remarks
+ * Each key identifies only the first node in a chunk. {@link mergeTupleBTrees} compares keys,
+ * so it misses overlaps between chunks with different start IDs and can discard an uncovered suffix when the start IDs match.
+ * On an overlap, the later refresher may already include edits that the composed change will apply.
+ */
+function composeRefreshers(
+	earlier: ChangeAtomIdBTree<TreeChunk> | undefined,
+	later: ChangeAtomIdBTree<TreeChunk> | undefined,
+): ChangeAtomIdBTree<TreeChunk> {
+	if (earlier === undefined || later === undefined) {
+		const only = earlier ?? later;
+		return only === undefined ? newChangeAtomIdBTree() : brand(only.clone());
+	}
+
+	const result: ChangeAtomIdBTree<TreeChunk> = brand(earlier.clone());
+	for (const [[revision, localId], chunk] of later.entries()) {
+		const start = { revision, localId };
+		const count = chunk.topLevelLength;
+		for (let offset = 0; offset < count; ) {
+			const id = offsetChangeAtomId(start, offset);
+			const { value: covered, length } = hasChunkForIdRange(earlier, id, count - offset);
+			if (!covered) {
+				setInChangeAtomIdMap(
+					result,
+					id,
+					length === count
+						? chunk
+						: chunkFieldRange(
+								chunk.cursor(),
+								{ policy: defaultChunkPolicy, idCompressor: undefined },
+								{ start: offset, end: offset + length },
+							),
+				);
+			}
+			offset += length;
+		}
+	}
+	return result;
 }
 
 function newComposeTable(
@@ -960,11 +1001,11 @@ class ComposeNodeManagerI implements ComposeNodeManager {
 				addNodesToCompose(this.table, baseNodeId, newChanges);
 			}
 		} else if (newChanges !== undefined) {
-			this.invalidateBaseFields([detachField]);
+			this.#invalidateBaseFields([detachField]);
 		}
 	}
 
-	private invalidateBaseFields(fields: FieldId[]): void {
+	#invalidateBaseFields(fields: FieldId[]): void {
 		if (this.allowInval) {
 			for (const fieldId of fields) {
 				this.table.pendingCompositions.affectedBaseFields.set(

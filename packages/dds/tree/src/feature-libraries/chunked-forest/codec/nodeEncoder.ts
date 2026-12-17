@@ -43,7 +43,7 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 	 * Set of keys for fields that are encoded using {@link NodeShapeBasedEncoder.specializedFieldEncoders}.
 	 * TODO: Ensure uniform chunks, encoding and identifier generation sort fields the same.
 	 */
-	private readonly specializedFieldKeys: Set<FieldKey>;
+	readonly #specializedFieldKeys: Set<FieldKey>;
 
 	public constructor(
 		public readonly type: undefined | TreeNodeSchemaIdentifier,
@@ -67,10 +67,10 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 		public readonly otherFieldsEncoder: undefined | FieldEncoder,
 	) {
 		super();
-		this.specializedFieldKeys = new Set(this.specializedFieldEncoders.map((f) => f.key));
+		this.#specializedFieldKeys = new Set(this.specializedFieldEncoders.map((f) => f.key));
 	}
 
-	private getValueToEncode(cursor: ITreeCursorSynchronous, context: EncoderContext): Value {
+	#getValueToEncode(cursor: ITreeCursorSynchronous, context: EncoderContext): Value {
 		if (this.value === SpecialField.Identifier) {
 			assert(typeof cursor.value === "string", 0x9aa /* identifier must be type string */);
 			return context.encodePossiblyCompressedId(cursor.value);
@@ -88,7 +88,7 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 		} else {
 			assert(cursor.type === this.type, 0x741 /* type must match shape */);
 		}
-		encodeValue(this.getValueToEncode(cursor, context), this.value, outputBuffer);
+		encodeValue(this.#getValueToEncode(cursor, context), this.value, outputBuffer);
 		for (const fieldEncoder of this.specializedFieldEncoders) {
 			cursor.enterField(brand(fieldEncoder.key));
 			fieldEncoder.encoder.encodeField(cursor, context, outputBuffer);
@@ -99,7 +99,7 @@ export class NodeShapeBasedEncoder extends Shape<EncodedChunkShape> implements N
 
 		forEachField(cursor, () => {
 			const key = cursor.getFieldKey();
-			if (!this.specializedFieldKeys.has(key)) {
+			if (!this.#specializedFieldKeys.has(key)) {
 				assert(
 					this.otherFieldsEncoder !== undefined,
 					0x742 /* had extra local fields when shape does not support them */,
@@ -170,7 +170,7 @@ export class SpecializedNodeShapeEncoder
 	 * this shape has the same data as a node that uses this merged encoder, so this class
 	 * delegates {@link SpecializedNodeShapeEncoder.encodeNode} to it.
 	 */
-	private readonly inner: NodeShapeBasedEncoder;
+	readonly #inner: NodeShapeBasedEncoder;
 
 	/**
 	 * @param base - The shape that this shape specializes. The encoded shape refers to it by index.
@@ -197,7 +197,7 @@ export class SpecializedNodeShapeEncoder
 				mergedFields.push(override);
 			}
 		}
-		this.inner = new NodeShapeBasedEncoder(
+		this.#inner = new NodeShapeBasedEncoder(
 			base.type,
 			base.value,
 			mergedFields,
@@ -215,7 +215,7 @@ export class SpecializedNodeShapeEncoder
 			supportsSpecializedNodeShapes(context.version),
 			0xd7d /* SpecializedNodeShapeEncoder requires a format that supports specialized shapes */,
 		);
-		this.inner.encodeNode(cursor, context, outputBuffer);
+		this.#inner.encodeNode(cursor, context, outputBuffer);
 	}
 
 	public encodeShape(

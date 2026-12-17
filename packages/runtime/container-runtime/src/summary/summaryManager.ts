@@ -113,6 +113,10 @@ export class SummaryManager
 	private _disposed = false;
 	private summarizerStopTimeout?: ReturnType<typeof setTimeout>;
 	/**
+	 * Settles the pending start delay and releases its timer and op listener.
+	 */
+	private cancelSummarizerStartDelay?: () => void;
+	/**
 	 * Monotonically increasing counter that tracks summarizer lifecycle generations.
 	 * Incremented each time {@link cleanupAfterSummarizerStop} runs. Used by the
 	 * promise chain in {@link startSummarization} to detect that cleanup has already
@@ -479,26 +483,22 @@ export class SummaryManager
 		}
 
 		if (delayMs > 0) {
-			let timer: number | undefined;
-			let resolveOpPromiseFn: (value: void | PromiseLike<void>) => void;
-			// Create a listener that will break the delay if we've exceeded the initial delay ops count.
-			const opsListenerFn = (): void => {
-				if (this.summaryCollection.opsSinceLastAck >= this.opsToBypassInitialDelay) {
+			await new Promise<void>((resolve) => {
+				const finishDelay = (): void => {
 					clearTimeout(timer);
-					resolveOpPromiseFn();
-				}
-			};
-			// Create a Promise that will resolve when the delay expires.
-			const delayPromise = new Promise<void>((resolve) => {
-				timer = setTimeout(() => resolve(), delayMs);
+					this.summaryCollection.removeOpListener(opsListenerFn);
+					this.cancelSummarizerStartDelay = undefined;
+					resolve();
+				};
+				const opsListenerFn = (): void => {
+					if (this.summaryCollection.opsSinceLastAck >= this.opsToBypassInitialDelay) {
+						finishDelay();
+					}
+				};
+				const timer = setTimeout(finishDelay, delayMs);
+				this.cancelSummarizerStartDelay = finishDelay;
+				this.summaryCollection.addOpListener(opsListenerFn);
 			});
-			// Create a Promise that will resolve if the ops count passes the threshold.
-			const opPromise = new Promise<void>((resolve) => {
-				resolveOpPromiseFn = resolve;
-			});
-			this.summaryCollection.addOpListener(opsListenerFn);
-			await Promise.race([delayPromise, opPromise]);
-			this.summaryCollection.removeOpListener(opsListenerFn);
 		}
 		return startWithInitialDelay;
 	}
@@ -531,6 +531,7 @@ export class SummaryManager
 			clearTimeout(this.summarizerStopTimeout);
 		}
 		this._disposed = true;
+		this.cancelSummarizerStartDelay?.();
 	}
 
 	private readonly forwardedEventsCleanup: (() => void)[] = [];

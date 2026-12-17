@@ -68,20 +68,23 @@ export function getExposedMethods(schemaClass: BindableSchema): {
 }
 
 class ExposedMethodsI implements ExposedMethods {
-	private readonly methods: Record<string, FunctionWrapper> = {};
-	private readonly referencedTypes = new Set<TreeNodeSchema>();
+	readonly #methods: Record<string, FunctionWrapper> = {};
+	readonly #referencedTypes = new Set<TreeNodeSchema>();
+	readonly #schemaClass: BindableSchema;
 
-	public constructor(private readonly schemaClass: BindableSchema) {}
+	public constructor(schemaClass: BindableSchema) {
+		this.#schemaClass = schemaClass;
+	}
 
 	public exposeMethod<
 		const K extends string & keyof MethodKeys<InstanceType<S>>,
 		S extends Ctor & IExposedMethods,
 		Z extends FunctionDef<readonly Arg[], TypeFactoryType, TypeFactoryType | null>,
 	>(schema: S, methodName: K, functionDef: Z): void {
-		if ((schema as unknown) !== (this.schemaClass as unknown)) {
+		if ((schema as unknown) !== (this.#schemaClass as unknown)) {
 			throw new Error('Must expose methods on the "this" object');
 		}
-		this.methods[methodName] = new FunctionWrapper(
+		this.#methods[methodName] = new FunctionWrapper(
 			methodName,
 			functionDef.description,
 			functionDef.args,
@@ -109,8 +112,8 @@ class ExposedMethodsI implements ExposedMethods {
 			extractable[exposeMethodsSymbol](exposedMethods);
 		}
 		return {
-			methods: exposedMethods.methods,
-			referencedTypes: exposedMethods.referencedTypes,
+			methods: exposedMethods.#methods,
+			referencedTypes: exposedMethods.#referencedTypes,
 		};
 	}
 }

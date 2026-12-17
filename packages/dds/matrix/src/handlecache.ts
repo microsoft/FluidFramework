@@ -28,7 +28,7 @@ export class HandleCache implements IVectorConsumer<Handle> {
 	 * Returns the index of the given position in the 'handles' array as a Uint32.
 	 * (If the position is not in the array, returns an integer greater than 'handles.length').
 	 */
-	private getIndex(position: number): number {
+	#getIndex(position: number): number {
 		return (position - this.start) >>> 0;
 	}
 
@@ -41,7 +41,7 @@ export class HandleCache implements IVectorConsumer<Handle> {
 	 * PermutationVector's length.
 	 */
 	public getHandle(position: number): Handle {
-		const index = this.getIndex(position);
+		const index = this.#getIndex(position);
 
 		// Perf: To encourage inlining, handling of the 'cacheMiss(..)' case has been extracted
 		//       to a separate method.
@@ -59,7 +59,7 @@ export class HandleCache implements IVectorConsumer<Handle> {
 	public addHandle(position: number, handle: Handle): void {
 		assert(isHandleValid(handle), 0x017 /* "Trying to add invalid handle!" */);
 
-		const index = this.getIndex(position);
+		const index = this.#getIndex(position);
 		if (index < this.handles.length) {
 			assert(
 				!isHandleValid(this.handles[index]),
@@ -75,7 +75,7 @@ export class HandleCache implements IVectorConsumer<Handle> {
 	 * @param end - The end position (exclusive).
 	 * @param handles - The array to populate with handles. Note that it is mutated in place.
 	 */
-	private getHandles(start: number, end: number, handles: Handle[]): void {
+	#getHandles(start: number, end: number, handles: Handle[]): void {
 		// TODO: This can be accelerated substantially using 'walkSegments()'.  The only catch
 		//       is that
 
@@ -103,14 +103,14 @@ export class HandleCache implements IVectorConsumer<Handle> {
 
 		if (_position < this.start) {
 			const handles: Handle[] = [];
-			this.getHandles(_position, this.start, handles);
+			this.#getHandles(_position, this.start, handles);
 			handles.push(...this.handles);
 			this.handles = handles;
 			this.start = _position;
 			return this.handles[0];
 		} else {
 			ensureRange(_position, this.vector.getLength());
-			this.getHandles(this.start + this.handles.length, _position + 1, this.handles);
+			this.#getHandles(this.start + this.handles.length, _position + 1, this.handles);
 			return this.handles[this.handles.length - 1];
 		}
 	}
@@ -130,7 +130,7 @@ export class HandleCache implements IVectorConsumer<Handle> {
 		//
 		//      * Use a sentinel value or other mechanism to allow "holes" in the cache.
 
-		const index = this.getIndex(start);
+		const index = this.#getIndex(start);
 		if (index < this.handles.length) {
 			this.handles.length = index;
 		}

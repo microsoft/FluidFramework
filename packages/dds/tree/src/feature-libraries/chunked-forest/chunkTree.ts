@@ -131,7 +131,7 @@ export class Chunker implements IChunker {
 	 * Corresponds to the version of the schema in `schema`.
 	 * Cleared when `schema` changes.
 	 */
-	private readonly typeShapes: Map<TreeNodeSchemaIdentifier, ShapeInfo> = new Map();
+	readonly #typeShapes: Map<TreeNodeSchemaIdentifier, ShapeInfo> = new Map();
 
 	/**
 	 * Unregisters the schema-change callback for the current cache contents.
@@ -139,7 +139,7 @@ export class Chunker implements IChunker {
 	 * This is `undefined` while the cache is empty and no invalidation callback is needed.
 	 * At most one callback is registered at a time.
 	 */
-	private unregisterSchemaCallback: (() => void) | undefined;
+	#unregisterSchemaCallback: (() => void) | undefined;
 
 	public constructor(
 		/**
@@ -196,43 +196,43 @@ export class Chunker implements IChunker {
 	}
 
 	public shapeFromSchema(schema: TreeNodeSchemaIdentifier): ShapeInfo {
-		const cached = this.typeShapes.get(schema);
+		const cached = this.#typeShapes.get(schema);
 		if (cached !== undefined) {
 			debugAssert(
 				() =>
-					this.unregisterSchemaCallback !== undefined ||
+					this.#unregisterSchemaCallback !== undefined ||
 					"Must not hit cache when invalidation is not set up",
 			);
 			return cached;
 		}
 		// This is done after the hot path (cache hit case above) as an optimization:
 		// it should always already be set in the cache hit case, so checking it here instead of above avoids a redundant check.
-		this.unregisterSchemaCallback ??= this.schema.events.on("afterSchemaChange", () =>
-			this.schemaChanged(),
+		this.#unregisterSchemaCallback ??= this.schema.events.on("afterSchemaChange", () =>
+			this.#schemaChanged(),
 		);
-		const result = this.tryShapeWithSchema(schema, this.typeShapes, this.schema);
+		const result = this.tryShapeWithSchema(schema, this.#typeShapes, this.schema);
 		// tryShapeWithSchema may have added this item to the cache:
 		// if so, it should be the same as the returned result.
 		debugAssert(
 			() =>
-				!this.typeShapes.has(schema) ||
-				this.typeShapes.get(schema) === result ||
+				!this.#typeShapes.has(schema) ||
+				this.#typeShapes.get(schema) === result ||
 				"Returned shape does not match cached shape",
 		);
-		this.typeShapes.set(schema, result);
+		this.#typeShapes.set(schema, result);
 		return result;
 	}
 
 	public dispose(): void {
 		// Remove subscription for changes via dependent.
-		this.schemaChanged();
+		this.#schemaChanged();
 	}
 
-	private schemaChanged(): void {
-		this.typeShapes.clear();
-		if (this.unregisterSchemaCallback) {
-			this.unregisterSchemaCallback();
-			this.unregisterSchemaCallback = undefined;
+	#schemaChanged(): void {
+		this.#typeShapes.clear();
+		if (this.#unregisterSchemaCallback) {
+			this.#unregisterSchemaCallback();
+			this.#unregisterSchemaCallback = undefined;
 		}
 	}
 }
@@ -267,6 +267,50 @@ export function chunkField(
 	// This tradeoff should be reconsidered with other forest performance optimizations, especially
 	// those that change the storage format of single-child fields and could make exact sizing less worthwhile.
 	return [...chunkRange(cursor, policy, length, false)];
+}
+
+/**
+ * Gets one owned chunk reference for a range of nodes in the current field.
+ * @remarks
+ * Borrows the cursor's content.
+ * Only chunks that intersect the range are read, and partial uniform chunks retain their shape and value encoding.
+ * @param cursor - Starts and ends in field mode.
+ * @param range - A half-open range within the current field, with nonnegative safe integer bounds.
+ * An empty range returns an empty chunk.
+ */
+export function chunkFieldRange(
+	cursor: ITreeCursorSynchronous,
+	policy: ChunkCompressor,
+	range: IndexRange,
+): TreeChunk {
+	assertNonNegativeSafeInteger(range.start);
+	assertNonNegativeSafeInteger(range.end);
+	assert(
+		range.start <= range.end && range.end <= cursor.getFieldLength(),
+		"Chunk range must be within the current field",
+	);
+	if (range.start === range.end) {
+		return combineChunks([]);
+	}
+
+	cursor.enterNode(range.start);
+	const firstChunkStart = cursor.chunkStart;
+	cursor.seekNodes(range.end - 1 - cursor.fieldIndex);
+	const lastChunkEnd = cursor.chunkStart + cursor.chunkLength;
+	cursor.seekNodes(firstChunkStart - cursor.fieldIndex);
+	const chunks = chunkRange(cursor, policy, lastChunkEnd - firstChunkStart, true);
+	cursor.exitNode();
+
+	// These are owned references, not a live forest field.
+	// Splitting the start first prevents the end split from shifting its saved chunk index.
+	const start = splitFieldAtIndex(chunks, range.start - firstChunkStart, policy);
+	const end = splitFieldAtIndex(chunks, range.end - firstChunkStart, policy);
+	for (const [index, chunk] of chunks.entries()) {
+		if (index < start || index >= end) {
+			chunk.referenceRemoved();
+		}
+	}
+	return combineChunks(chunks.slice(start, end));
 }
 
 /**
@@ -584,10 +628,12 @@ function newBasicChunkTree(
 /**
  * Chunk a portion of a field.
  *
- * @param cursor - cursor at the starting node in the field.
- * @param policy - heuristics to impact chunking
- * @param length - how many nodes to process (at the top level). When 0, the cursor is not moved, and may be at the end of the field (and thus in Fields mode)
- * @param skipLastNavigation - if true, leaves the cursor at the last node instead of moving off of it. Invalid if length is 0.
+ * @param cursor - For a nonempty range, starts on its first node, which need not be the first node of the field or of a chunk.
+ * @param chunkCompressor - Heuristics to use when chunking the range.
+ * @param length - Number of consecutive siblings to read, including the starting node.
+ * The range must fit within the field. For an empty range the cursor must be in field mode and is not moved.
+ * @param skipLastNavigation - If true, leaves the cursor on the last node read. Invalid for an empty range.
+ * Otherwise, advances past the range, returning to field mode if the range ends at the end of the field.
  */
 export function chunkRange(
 	cursor: ITreeCursorSynchronous,
@@ -1383,6 +1429,8 @@ export function tryCoalesceUniformChunks(
 	return merged;
 }
 
+const uppercaseHexDigit = /[A-F]/;
+
 /**
  * Extracts values from the current cursor position according to the provided tree shape.
  *
@@ -1409,15 +1457,18 @@ export function insertValues(
 
 	// Slow path: walk shape and cursor together, inserting values.
 	if (shape.hasValue) {
+		const value = cursor.value;
 		if (
 			shape.mayContainCompressedIds &&
-			typeof cursor.value === "string" &&
+			typeof value === "string" &&
 			idCompressor !== undefined &&
-			isStableNodeIdentifier(cursor.value)
+			isStableNodeIdentifier(value) &&
+			// Decompression returns lowercase hex, so keep any other spelling as text.
+			!uppercaseHexDigit.test(value)
 		) {
-			values.push(idCompressor.tryRecompress(cursor.value) ?? cursor.value);
+			values.push(idCompressor.tryRecompress(value) ?? value);
 		} else {
-			values.push(cursor.value);
+			values.push(value);
 		}
 	}
 	for (const [key, childShape, length] of shape.fieldsArray) {

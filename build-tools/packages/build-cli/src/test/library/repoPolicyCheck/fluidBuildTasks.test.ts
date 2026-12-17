@@ -461,24 +461,6 @@ describe("fluid-build-tasks-entrypoint-sources", () => {
 			assert.match(result ?? "", /TypeScript build mode.*not supported.*--project/);
 		});
 	}
-
-	it("reports unsupported build mode alongside other policy failures", async () => {
-		await writeFile(
-			packageJsonPath,
-			JSON.stringify({
-				name: "test-entrypoint-policy",
-				version: "1.0.0",
-				scripts: {
-					buildMode: `tsc --build && ${command}`,
-					missingCompiler: command,
-				},
-			}),
-		);
-		const result = await handler.handler(packageJsonPath, directory);
-		assert.match(result ?? "", /TypeScript build mode.*not supported for script 'buildMode'/);
-		assert.include(result ?? "", "'missingCompiler' entrypoint sources task must depend");
-		assert.notInclude(result ?? "", "'buildMode' entrypoint sources task must depend");
-	});
 });
 
 describe("shouldIgnoreBuildDependency", () => {

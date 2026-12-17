@@ -231,7 +231,7 @@ export class ChunkEditTraversal
 		>
 {
 	/** Shared cursor that applies the editor's ownership policy before crossing chunk boundaries. */
-	private readonly navigation: ChunkCursor;
+	readonly #navigation: ChunkCursor;
 	#prepared: ChunkEditScope | undefined;
 
 	/**
@@ -245,9 +245,9 @@ export class ChunkEditTraversal
 		private readonly compressor: ChunkCompressor,
 		rootScope?: ChunkEditScope,
 	) {
-		this.navigation = new ChunkCursor(root.getEditCursor(rootScope), {
-			prepareChunk: (chunks, index, location) => this.prepareChunk(chunks, index, location),
-			cursorForChunk: (chunk) => this.cursorForChunk(chunk),
+		this.#navigation = new ChunkCursor(root.getEditCursor(rootScope), {
+			prepareChunk: (chunks, index, location) => this.#prepareChunk(chunks, index, location),
+			cursorForChunk: (chunk) => this.#cursorForChunk(chunk),
 			releaseChunk: (cursor) => {
 				assertEditingCursor(cursor);
 				this.#balanceCursorField(cursor);
@@ -274,35 +274,35 @@ export class ChunkEditTraversal
 	 * Does not change the content's reference counts.
 	 */
 	public free(): void {
-		this.navigation.releaseNavigation();
+		this.#navigation.releaseNavigation();
 	}
 
 	public enterNode(index: number): void {
-		this.navigation.enterNode(index);
+		this.#navigation.enterNode(index);
 	}
 
 	public exitNode(): void {
-		this.navigation.exitNode();
+		this.#navigation.exitNode();
 	}
 
 	public enterField(key: FieldKey): void {
-		this.navigation.enterField(key);
+		this.#navigation.enterField(key);
 	}
 
 	public exitField(): void {
-		this.navigation.exitField();
+		this.#navigation.exitField();
 	}
 
 	public getFieldLength(): number {
-		return this.navigation.getFieldLength();
+		return this.#navigation.getFieldLength();
 	}
 
 	public get value(): Value {
-		return this.navigation.value;
+		return this.#navigation.value;
 	}
 
 	public get mode(): CursorLocationType {
-		return this.navigation.mode;
+		return this.#navigation.mode;
 	}
 
 	/**
@@ -311,7 +311,7 @@ export class ChunkEditTraversal
 	 * Requires fields mode; used to reject transfers of a detached field into itself.
 	 */
 	public isRootField(key: FieldKey): boolean {
-		return this.navigation.isRootField(key);
+		return this.#navigation.isRootField(key);
 	}
 
 	/**
@@ -319,20 +319,20 @@ export class ChunkEditTraversal
 	 * @remarks
 	 * Editing traversal enters only storage that provides a child-array hook, a format-specific splice hook, or both.
 	 */
-	private get editingCursor(): ChunkEditCursor {
-		const local = this.navigation.localAdapter;
+	get #editingCursor(): ChunkEditCursor {
+		const local = this.#navigation.localAdapter;
 		assertEditingCursor(local);
 		return local;
 	}
 
 	/** Makes the selected child exclusive, using {@link ensureExclusiveBasicChunk} for formats without editing support. */
-	private prepareChunk(
+	#prepareChunk(
 		chunks: readonly TreeChunk[],
 		index: number,
 		existingLocation?: ReturnType<typeof locateNodeInChunks>,
 	): ReturnType<typeof locateNodeInChunks> {
 		const field =
-			this.editingCursor.getFieldEditor?.() ?? fail(0xe09 /* Expected owned child chunks */);
+			this.#editingCursor.getFieldEditor?.() ?? fail(0xe09 /* Expected owned child chunks */);
 		const owned = field.chunks;
 		assert(owned === chunks, 0xe0a /* Expected the active owning array */);
 		let location = existingLocation ?? locateNodeInChunks(owned, index);
@@ -345,7 +345,7 @@ export class ChunkEditTraversal
 	}
 
 	/** Obtains the prepared child's {@link ChunkEditCursor} after the ownership check. */
-	private cursorForChunk(chunk: TreeChunk): ChunkLocalCursor {
+	#cursorForChunk(chunk: TreeChunk): ChunkLocalCursor {
 		// Editing adapters may carry format-specific mutation state, so do not reuse a read adapter here.
 		assert(isEditableChunk(chunk), 0xe0b /* Expected editable child storage */);
 		const scope = this.#prepared;
@@ -364,11 +364,11 @@ export class ChunkEditTraversal
 	 * @returns Owned chunks containing the removed nodes.
 	 */
 	public splice(range: Range, content: readonly TreeChunk[]): TreeChunk[] {
-		let removed = trySpliceField(this.editingCursor, range, content, this.compressor);
+		let removed = trySpliceField(this.#editingCursor, range, content, this.compressor);
 		if (removed === undefined) {
 			// A declined attempt preserves the tree and incoming references, so normalization can retry the same edit.
-			this.normalizeCurrentField();
-			removed = trySpliceField(this.editingCursor, range, content, this.compressor);
+			this.#normalizeCurrentField();
+			removed = trySpliceField(this.#editingCursor, range, content, this.compressor);
 			assert(removed !== undefined, 0xe0c /* Basic chunks must support owned-field edits */);
 		}
 		return removed;
@@ -379,23 +379,23 @@ export class ChunkEditTraversal
 	 * @remarks
 	 * Suspended ancestors already provide independently stored child references and need no conversion.
 	 * {@link ChunkCursor.restoreOwningField} supplies the original owning field.
-	 * Re-entering through {@link ChunkEditTraversal.enterBasicNode} rebuilds frames for new chunk boundaries so subsequent exits restore the correct owners.
+	 * Re-entering through `ChunkEditTraversal.#enterBasicNode` rebuilds frames for new chunk boundaries so subsequent exits restore the correct owners.
 	 */
-	private normalizeCurrentField(): void {
+	#normalizeCurrentField(): void {
 		// Preserve the local path before conversion releases the old chunk and invalidates its adapter.
-		const fieldPath = this.navigation.localAdapter.getFieldPath();
+		const fieldPath = this.#navigation.localAdapter.getFieldPath();
 		const path: UpPath[] = [];
 		for (let node = fieldPath.parent; node !== undefined; node = node.parent) {
 			path.push(node);
 		}
 		const root = path.pop() ?? fail(0xe0d /* Expected a node within the chunk */);
-		const start = this.navigation.restoreOwningField();
+		const start = this.#navigation.restoreOwningField();
 		// Translate the old chunk-relative root index into its suspended owning field's coordinates.
-		this.enterBasicNode(start + root.parentIndex);
+		this.#enterBasicNode(start + root.parentIndex);
 		while (path.length > 0) {
 			const node = path.pop() ?? oob();
 			this.enterField(node.parentField);
-			this.enterBasicNode(node.parentIndex);
+			this.#enterBasicNode(node.parentIndex);
 		}
 		this.enterField(fieldPath.field);
 	}
@@ -405,9 +405,9 @@ export class ChunkEditTraversal
 	 * @remarks
 	 * Requires a field with a separately stored child array; index is relative to that whole field.
 	 */
-	private enterBasicNode(index: number): void {
+	#enterBasicNode(index: number): void {
 		const field =
-			this.editingCursor.getFieldEditor?.() ??
+			this.#editingCursor.getFieldEditor?.() ??
 			fail(0xe0e /* Expected separately stored children */);
 		ensureExclusiveBasicChunk(field, index, this.compressor);
 		this.enterNode(index);

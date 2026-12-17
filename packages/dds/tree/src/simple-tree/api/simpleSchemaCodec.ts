@@ -57,14 +57,11 @@ export function encodeSchemaCompatibilitySnapshot(
 	simpleSchema: SimpleTreeSchema,
 ): JsonCompatibleReadOnly {
 	// Convert types to serializable forms
-	const encodedDefinitions: Format.SimpleSchemaDefinitionsFormat = {};
-
-	for (const [identifier, schema] of [...simpleSchema.definitions].sort(([a], [b]) =>
-		compareStrings(a, b),
-	)) {
-		const encodedDefinition = encodeNodeSchema(schema);
-		encodedDefinitions[identifier] = encodedDefinition;
-	}
+	const encodedDefinitions: Format.SimpleSchemaDefinitionsFormat = Object.fromEntries(
+		[...simpleSchema.definitions]
+			.sort(([a], [b]) => compareStrings(a, b))
+			.map(([identifier, schema]) => [identifier, encodeNodeSchema(schema)]),
+	);
 
 	const encodedSchema = {
 		root: encodeField(simpleSchema.root),
@@ -223,16 +220,16 @@ function encodeContainerNode(
 function encodeSimpleAllowedTypes(
 	simpleAllowedTypes: ReadonlyMap<string, SimpleAllowedTypeAttributes>,
 ): Format.SimpleAllowedTypesFormat {
-	const encodedAllowedTypes: Format.SimpleAllowedTypesFormat = {};
-	for (const [identifier, attributes] of simpleAllowedTypes) {
-		if (attributes.isDeprecated === true) {
-			encodedAllowedTypes[identifier] = { isDeprecated: true };
-			continue;
-		}
-		const isStaged = attributes.isStaged instanceof SchemaUpgrade ? true : attributes.isStaged;
-		encodedAllowedTypes[identifier] = { isStaged };
-	}
-	return encodedAllowedTypes;
+	return Object.fromEntries<Format.SimpleAllowedTypeAttributesFormat>(
+		[...simpleAllowedTypes].map(([identifier, attributes]) => {
+			if (attributes.isDeprecated === true) {
+				return [identifier, { isDeprecated: true }];
+			}
+			const isStaged =
+				attributes.isStaged instanceof SchemaUpgrade ? true : attributes.isStaged;
+			return [identifier, { isStaged }];
+		}),
+	);
 }
 
 /**
@@ -243,14 +240,14 @@ function encodeSimpleAllowedTypes(
 function encodeObjectNode(
 	schema: SimpleObjectNodeSchema,
 ): Format.SimpleObjectNodeSchemaFormat {
-	const encodedFields: Format.SimpleObjectFieldSchemasFormat = {};
-	for (const [fieldKey, fieldSchema] of schema.fields) {
-		encodedFields[fieldKey] = encodeObjectField(fieldSchema);
-	}
-
 	return {
 		kind: schema.kind,
-		fields: encodedFields,
+		fields: Object.fromEntries(
+			[...schema.fields].map(([fieldKey, fieldSchema]) => [
+				fieldKey,
+				encodeObjectField(fieldSchema),
+			]),
+		),
 		allowUnknownOptionalFields: schema.allowUnknownOptionalFields,
 	};
 }

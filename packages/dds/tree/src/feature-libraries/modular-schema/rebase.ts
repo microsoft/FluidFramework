@@ -944,7 +944,7 @@ class RebaseNodeManagerI implements RebaseNodeManager {
 			});
 
 			if (nodeChange !== undefined || newDetachId !== undefined) {
-				this.invalidateBaseFields([destinationField]);
+				this.#invalidateBaseFields([destinationField]);
 			}
 		}
 
@@ -1078,7 +1078,7 @@ class RebaseNodeManagerI implements RebaseNodeManager {
 		return this.table.newChange.rootNodes.oldToNewId.getFirst(inputId, countToProcess);
 	}
 
-	private invalidateBaseFields(fields: FieldId[]): void {
+	#invalidateBaseFields(fields: FieldId[]): void {
 		if (this.allowInval) {
 			for (const fieldId of fields) {
 				this.table.affectedBaseFields.set(fieldIdKeyFromFieldId(fieldId), true);

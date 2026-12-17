@@ -111,14 +111,14 @@ export class SequenceIntervalOverlapSet {
 			return;
 		}
 		this.ordered.splice(index, 0, interval);
-		this.discardMaxEnds();
+		this.#discardMaxEnds();
 	}
 
 	public remove(interval: SequenceInterval): void {
 		const { index, exists } = this.locate(interval);
 		if (exists) {
 			this.ordered.splice(index, 1);
-			this.discardMaxEnds();
+			this.#discardMaxEnds();
 		}
 	}
 
@@ -136,7 +136,7 @@ export class SequenceIntervalOverlapSet {
 	 * path the API drives itself. It keeps the two entries the root sentinel needs, there being
 	 * nothing to gain by trimming below the index written next.
 	 */
-	private discardMaxEnds(): void {
+	#discardMaxEnds(): void {
 		if (this.ordered.length === 0) {
 			this.maxEnds.length = 2;
 		}
@@ -144,14 +144,14 @@ export class SequenceIntervalOverlapSet {
 	}
 
 	/** Builds node `node`, covering `[lo, hi)`, and returns the index of its greatest end. */
-	private buildMaxEnds(node: number, lo: number, hi: number): number {
+	#buildMaxEnds(node: number, lo: number, hi: number): number {
 		let maxEnd: number;
 		if (hi - lo === 1) {
 			maxEnd = lo;
 		} else {
 			const mid = lo + Math.floor((hi - lo) / 2);
-			const left = this.buildMaxEnds(node * 2, lo, mid);
-			const right = this.buildMaxEnds(node * 2 + 1, mid, hi);
+			const left = this.#buildMaxEnds(node * 2, lo, mid);
+			const right = this.#buildMaxEnds(node * 2 + 1, mid, hi);
 			maxEnd =
 				compareReferencePositions(this.ordered[left].end, this.ordered[right].end) >= 0
 					? left
@@ -161,13 +161,13 @@ export class SequenceIntervalOverlapSet {
 		return maxEnd;
 	}
 
-	private rebuildMaxEndsIfStale(): void {
+	#rebuildMaxEndsIfStale(): void {
 		if (this.maxEnds[1] === STALE) {
 			// 4n bounds the node indices this layout reaches for any leaf count. Assigning the
 			// length it already has is a no-op, so a rebuild at an unchanged size allocates
 			// nothing.
 			this.maxEnds.length = this.ordered.length * 4;
-			this.buildMaxEnds(1, 0, this.ordered.length);
+			this.#buildMaxEnds(1, 0, this.ordered.length);
 		}
 	}
 
@@ -176,7 +176,7 @@ export class SequenceIntervalOverlapSet {
 	 * the first index whose start is after `query`'s end, so ranges beginning at or after it
 	 * cannot overlap and are skipped, as are subtrees whose greatest end precedes `query`.
 	 */
-	private gatherOverlapping(
+	#gatherOverlapping(
 		query: SequenceInterval,
 		node: number,
 		lo: number,
@@ -195,8 +195,8 @@ export class SequenceIntervalOverlapSet {
 			return;
 		}
 		const mid = lo + Math.floor((hi - lo) / 2);
-		this.gatherOverlapping(query, node * 2, lo, mid, limit, results);
-		this.gatherOverlapping(query, node * 2 + 1, mid, hi, limit, results);
+		this.#gatherOverlapping(query, node * 2, lo, mid, limit, results);
+		this.#gatherOverlapping(query, node * 2 + 1, mid, hi, limit, results);
 	}
 
 	/**
@@ -209,8 +209,8 @@ export class SequenceIntervalOverlapSet {
 			(interval) => compareReferencePositions(interval.start, query.end) > 0,
 		);
 		if (limit > 0) {
-			this.rebuildMaxEndsIfStale();
-			this.gatherOverlapping(query, 1, 0, this.ordered.length, limit, results);
+			this.#rebuildMaxEndsIfStale();
+			this.#gatherOverlapping(query, 1, 0, this.ordered.length, limit, results);
 		}
 		return results;
 	}
@@ -224,7 +224,7 @@ export class SequenceIntervalOverlapSet {
 	 * set's ordering - comparing a leading prefix of its keys does - so that both bound
 	 * predicates stay monotone and the run is contiguous.
 	 */
-	private equalRange(
+	#equalRange(
 		query: SequenceInterval,
 		compare: (a: SequenceInterval, b: SequenceInterval) => number,
 	): SequenceInterval[] {
@@ -235,11 +235,11 @@ export class SequenceIntervalOverlapSet {
 	}
 
 	public withSameStart(query: SequenceInterval): SequenceInterval[] {
-		return this.equalRange(query, compareStarts);
+		return this.#equalRange(query, compareStarts);
 	}
 
 	public withSameEndpoints(query: SequenceInterval): SequenceInterval[] {
-		return this.equalRange(query, compareEndpoints);
+		return this.#equalRange(query, compareEndpoints);
 	}
 
 	/**

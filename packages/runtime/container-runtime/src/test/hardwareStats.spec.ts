@@ -43,6 +43,7 @@ function restoreNavigator() {
 }
 
 describe("Hardware Stats", () => {
+	let runtime: ContainerRuntime | undefined;
 	let mockLogger = new MockLogger();
 	let mockContext: Partial<IContainerContext> = {
 		deltaManager: new MockDeltaManager(),
@@ -69,8 +70,8 @@ describe("Hardware Stats", () => {
 					},
 			);
 
-	const loadContainer = async () =>
-		ContainerRuntime.loadRuntime2({
+	const loadContainer = async () => {
+		({ runtime } = await ContainerRuntime.loadRuntime2({
 			context: mockContext as IContainerContext,
 			registry: new FluidDataStoreRegistry([]),
 			runtimeOptions: {
@@ -82,13 +83,16 @@ describe("Hardware Stats", () => {
 				myProp: "myValue",
 			}),
 			existing: false,
-		});
+		}));
+	};
 
 	afterEach(() => {
+		runtime?.dispose();
 		restoreNavigator();
 	});
 
 	beforeEach(async () => {
+		runtime = undefined;
 		mockLogger = new MockLogger();
 		mockContext = {
 			deltaManager: new MockDeltaManager(),
