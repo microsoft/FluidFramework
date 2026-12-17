@@ -3,6 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils";
 import {
 	and,
 	createNodCheckout,
@@ -16,7 +17,7 @@ import {
 
 import { testRebaserAxioms } from "./optionalChangeRebaser.test.js";
 
-describe("optionalField", () => {
+describeStress("optionalField", ({ stressMode }) => {
 	testRebaserAxioms();
 	testSharedTreeAxioms({
 		title: "shared tree axioms",
@@ -24,7 +25,13 @@ describe("optionalField", () => {
 		generateOperations: withRevertToOperations(
 			and(optionalFieldEditGenerator, rebaseOperations(optionalFieldEditGenerator, 2)),
 		),
-		prelude: { generateOperations: optionalFieldEditGenerator, length: 2 },
+		prelude: { length: 2, generateOperations: optionalFieldEditGenerator },
 		config: {},
+		knownFailures: {
+			"rebase right-distributivity":
+				"AB#89060: Optional field composition does not preserve the node-targeting detach needed for a propper pin when composing a replacement with its revert",
+		},
+		numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
+		numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
 	});
 });
