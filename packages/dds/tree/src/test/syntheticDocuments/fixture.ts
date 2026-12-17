@@ -23,6 +23,7 @@ import {
 } from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha } from "../../api.js";
+import { currentVersion } from "../../codec/index.js";
 import {
 	ForestTypeOptimized,
 	TreeAlpha,
@@ -38,7 +39,7 @@ import {
 	generateDocument,
 	type DocumentShape,
 } from "./generate.js";
-import { configuration, getDocument } from "./schema.js";
+import { configuration } from "./schema.js";
 
 /** Generation and sequencing inputs, independent of any test runner. */
 export interface HistoryFixtureOptions {
@@ -80,7 +81,7 @@ export interface HistoryFixture {
 	readonly trees: readonly ISharedTree[];
 	readonly views: readonly TreeView<typeof configuration.schema>[];
 	synchronize(): void;
-	/** Publishes two acknowledgment edits per client; adds commits and changes revision counters. */
+	/** Publishes two acknowledgment commits per client without changing document content. */
 	advanceCollaboration(): void;
 	/**
 	 * Synchronizes all clients and saves a summary.
@@ -126,8 +127,8 @@ function openFixture(runtime: FixtureRuntime, treeOptions: SharedTreeOptions): H
 			runtime.synchronize();
 			// The second round delivers each client's updated reference sequence number.
 			for (let round = 0; round < 2; round++) {
-				for (const view of views) {
-					getDocument(view.root).revision++;
+				for (const tree of runtime.trees) {
+					tree.kernel.checkout.editor.addNoChangeConstraint();
 					runtime.synchronize();
 				}
 			}
@@ -196,7 +197,7 @@ export function createHistoryFixture(options: HistoryFixtureOptions = {}): Histo
 	}
 	const root = generateDocument({ ...defaultShape, ...options.shape }, makeRandom(seed));
 	const treeOptions: SharedTreeOptions = {
-		minVersionForCollab: "3.14.0",
+		minVersionForCollab: currentVersion,
 		forest: ForestTypeOptimized,
 		retainHistory: true,
 		...options.treeOptions,
@@ -333,27 +334,77 @@ export async function loadHistoryFixture(
 	}
 }
 
-/**
- * Measures summary JSON bytes, EditManager blob bytes, and live commit counts.
- *
- * @remarks
- * The EditManager size includes data needed for correctness, not just optional history.
- * Counts are read after summarizing, which can trim history.
- */
-export async function measureHistory(
-	fixture: HistoryFixture,
-	eligibleCount?: (tree: ISharedTree) => number,
-) {
+/** Summary sizes and optional history cost from the first client after summarizing. */
+export interface HistoryMeasurements {
+	/**
+	 * UTF-8 byte length of the complete summary serialized as JSON.
+	 * Includes JSON keys, escaping, and metadata, not just blob payloads.
+	 * This is not a measure of heap memory or actual service storage.
+	 */
+	readonly wholeSummaryBytes: number;
+	/**
+	 * Total EditManager blob bytes, including history required for correctness.
+	 * Use the retention-disabled fixture's value as the baseline for other policies.
+	 */
+	readonly editManagerBytes: number;
+	/**
+	 * Additional EditManager blob bytes caused by optional history retention.
+	 *
+	 * @remarks
+	 * Calculated as `editManagerBytes - baselineEditManagerBytes`.
+	 * The baseline must use the same snapshot and collaboration boundary with `retainHistory: false`.
+	 * Subtracting it excludes the baseline cost of history required for correctness, including the collaboration window and peer branches.
+	 *
+	 * @example
+	 * A retained fixture with 68,303 EditManager bytes and a 451-byte retention-disabled baseline
+	 * has a retained cost of 67,852 bytes.
+	 */
+	readonly retainedCostBytes: number;
+	/**
+	 * Number of commits exposed by the first client's live branch history after summarizing.
+	 * Includes commits needed for correctness. It is not a count of the commits serialized in the summary.
+	 */
+	readonly retainedCommits: number;
+}
+
+/** EditManager blob bytes for the whole subtree, including history needed for correctness. */
+async function editManagerBytes(fixture: HistoryFixture) {
 	const { summary, stats } = await fixture.trees[0].summarize(true);
 	assert.equal(stats.handleNodeCount, 0, "Measurements require full summary blobs");
 	const indexes = summary.tree.indexes;
 	assert(indexes?.type === SummaryType.Tree, "The summary must contain tree indexes");
 	const history = indexes.tree.EditManager;
-	assert(history !== undefined, "The summary must contain retained-history data");
+	assert(history !== undefined, "The summary must contain EditManager data");
+	return { summary, bytes: calculateStats(history).totalBlobSize };
+}
+
+/**
+ * Measures the first client's full summary and its optional retained-history cost.
+ *
+ * @param fixture - The fixture to summarize.
+ * @param baselineEditManagerBytes - The `editManagerBytes` returned when measuring the same snapshot
+ * loaded with `retainHistory: false` and the same collaboration boundary.
+ * Do not pass the baseline's `retainedCostBytes`, which is zero.
+ * Omit only when measuring the baseline itself: omission uses this fixture's own EditManager bytes,
+ * so the returned `retainedCostBytes` is zero.
+ * @returns Measurements after the first client completes a full summary.
+ *
+ * @example
+ * ```typescript
+ * const baseline = await measureHistory(retentionDisabledFixture);
+ * const retained = await measureHistory(retainedFixture, baseline.editManagerBytes);
+ * ```
+ */
+export async function measureHistory(
+	fixture: HistoryFixture,
+	baselineEditManagerBytes?: number,
+): Promise<HistoryMeasurements> {
+	const { summary, bytes } = await editManagerBytes(fixture);
 	return {
 		wholeSummaryBytes: serializedSummarySize(summary),
-		retainedCostBytes: calculateStats(history).totalBlobSize,
+		editManagerBytes: bytes,
+		// retainedCostBytes = retained fixture’s editManagerBytes − retention-disabled fixture’s editManagerBytes
+		retainedCostBytes: bytes - (baselineEditManagerBytes ?? bytes),
 		retainedCommits: asAlpha(fixture.views[0]).branchHistory.length,
-		eligibleCommits: eligibleCount?.(fixture.trees[0]),
 	};
 }

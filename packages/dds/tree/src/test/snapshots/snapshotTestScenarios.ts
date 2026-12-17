@@ -13,10 +13,6 @@ import { FormatValidatorBasic } from "../../external-utilities/index.js";
 import { ForestTypeOptimized, type SharedTreeOptions, Tree } from "../../shared-tree/index.js";
 import { SchemaFactory, TreeViewConfiguration } from "../../simple-tree/index.js";
 import { configuredSharedTree, type ISharedTree } from "../../treeFactory.js";
-import {
-	createHistoryFixture,
-	type HistoryFixtureOptions,
-} from "../syntheticDocuments/index.js";
 import { createSnapshotCompressor, TestTreeProviderLite } from "../utils.js";
 
 const enableSchemaValidation = true;
@@ -32,20 +28,15 @@ export interface TestTree {
 
 /**
  * Provides persisted-format scenarios using the optimized forest unless overridden.
- * Supply history inputs to include a generic structured-history scenario.
- * It is opt-in to avoid expanding the codec golden-file matrix.
  */
-export function generateTestTrees(
-	options: SharedTreeOptions,
-	history?: HistoryFixtureOptions,
-): TestTree[] {
+export function generateTestTrees(options: SharedTreeOptions): TestTree[] {
 	const factoryOptions: SharedTreeOptions = {
 		jsonValidator: FormatValidatorBasic,
 		forest: ForestTypeOptimized,
 		...options,
 	};
 	const factory = configuredSharedTree(factoryOptions).getFactory();
-	const testTrees: TestTree[] = [
+	return [
 		{
 			name: "tree-with-identifier-field",
 			runScenario: async (takeSnapshot) => {
@@ -450,23 +441,4 @@ export function generateTestTrees(
 			},
 		},
 	];
-
-	if (history !== undefined) {
-		testTrees.push({
-			name: "structured-history",
-			runScenario: async (takeSnapshot) => {
-				const fixture = createHistoryFixture({
-					...history,
-					treeOptions: { ...history.treeOptions, ...factoryOptions },
-				});
-				try {
-					fixture.advanceCollaboration();
-					await takeSnapshot(fixture.trees[0], "final");
-				} finally {
-					fixture.dispose();
-				}
-			},
-		});
-	}
-	return testTrees;
 }

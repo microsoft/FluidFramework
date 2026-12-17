@@ -9,6 +9,7 @@ export {
 	measureHistory,
 	type HistoryFixture,
 	type HistoryFixtureOptions,
+	type HistoryMeasurements,
 	type HistorySnapshot,
 } from "./fixture.js";
 export {

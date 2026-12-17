@@ -28,9 +28,9 @@ import {
  * @remarks
  * Content counts must be positive safe integers.
  * Nesting depths must be nonnegative safe integers.
- * With both depths set to zero, the document is shallow:
+ * With both nesting depths set to zero, the document is shallow:
  * ```text
- * Document [revision metadata]
+ * Document
  * +-- Group [formatted text, table]
  * +-- Group [formatted text, table]
  * `-- Group [formatted text, table]
@@ -38,11 +38,11 @@ import {
  * Nesting adds parent nodes without copying text or tables.
  * These are synthetic test shapes, not proven examples of typical customer documents.
  *
- * @example Both depths set to two:
+ * @example Both nesting depths set to two:
  * ```text
  * DocumentWrapper
  * `-- DocumentWrapper
- *     `-- Document [revision metadata]
+ *     `-- Document
  *         `-- Structural group
  *             `-- Structural group
  *                 +-- Group [formatted text, table]
@@ -62,18 +62,15 @@ export interface DocumentShape {
 	readonly rows: number;
 	readonly columns: number;
 	/**
-	 * Number of extra wrappers above the document.
-	 *
-	 * @remarks
-	 * Each wrapper adds one node and one level.
-	 * The whole document, including its metadata, moves deeper without changing its content.
+	 * Number of extra wrappers above the document, independent of group nesting.
+	 * Each wrapper adds one object node without changing document content.
 	 *
 	 * @defaultValue 0
-	 * @example A document nesting depth of two:
+	 * @example A document nesting depth of two with group nesting depth zero:
 	 * ```text
 	 * DocumentWrapper
 	 * `-- DocumentWrapper
-	 *     `-- Document [revision metadata]
+	 *     `-- Document
 	 *         +-- Group [formatted text, table]
 	 *         +-- Group [formatted text, table]
 	 *         `-- Group [formatted text, table]
@@ -91,7 +88,7 @@ export interface DocumentShape {
 	 * @defaultValue 0
 	 * @example A group nesting depth of two:
 	 * ```text
-	 * Document [revision metadata]
+	 * Document
 	 * `-- Structural group
 	 *     `-- Structural group
 	 *         +-- Group [formatted text, table]
@@ -164,7 +161,7 @@ export function generateDocument(
 	for (let depth = 0; depth < shape.groupNestingDepth; depth++) {
 		groups = [new Group({ texts: [], tables: [], children: new ChildGroups(groups) })];
 	}
-	let root: Document | DocumentWrapper = new Document({ revision: 0, groups });
+	let root: Document | DocumentWrapper = new Document({ groups });
 	for (let depth = 0; depth < shape.documentNestingDepth; depth++) {
 		root = new DocumentWrapper({ content: root });
 	}
@@ -172,7 +169,7 @@ export function generateDocument(
 }
 
 /**
- * Runs a balanced schedule of text, formatting, collection, table, and metadata edits.
+ * Runs a balanced schedule of text, formatting, collection, and table edits.
  * One edit is one transaction. Each call restarts the schedule; retain the seed to replay it.
  */
 export function editDocument(
@@ -199,11 +196,11 @@ export function editDocument(
 	}
 	for (let edit = 0; edit < count; edit++) {
 		asAlpha(view).runTransaction(() => {
-			const cycle = Math.floor(edit / 10);
+			const cycle = Math.floor(edit / 9);
 			const group = groups[cycle % groups.length];
 			const value = group.texts[cycle % group.texts.length];
 			const table = group.tables[cycle % group.tables.length];
-			switch (edit % 10) {
+			switch (edit % 9) {
 				case 0: {
 					value.insertAt(value.characterCount(), text(random, 4));
 					break;
@@ -255,10 +252,6 @@ export function editDocument(
 				}
 				case 8: {
 					table.removeRows(table.rows.length - 1, 1);
-					break;
-				}
-				case 9: {
-					document.revision++;
 					break;
 				}
 				default: {

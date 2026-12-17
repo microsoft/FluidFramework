@@ -36,15 +36,12 @@ export class Group extends sf.objectRecursive("Group", {
 	type _check = ValidateRecursiveSchema<typeof Group>;
 }
 
-/** Generic structured content with one metadata counter for acknowledgment edits. */
+/** Generic structured content containing groups of formatted text and tables. */
 export class Document extends sf.object("Document", {
-	revision: sf.number,
 	groups: sf.array(Group),
 }) {}
 
-/**
- * Adds one level above a document without changing its content.
- */
+/** Adds one level above a document without changing its content. */
 export class DocumentWrapper extends sf.objectRecursive("DocumentWrapper", {
 	content: [Document, () => DocumentWrapper],
 }) {}
@@ -57,9 +54,7 @@ export const configuration = new TreeViewConfiguration({
 	enableSchemaValidation: true,
 });
 
-/**
- * Finds the document inside any outer wrappers.
- */
+/** Finds the document inside any outer wrappers. */
 export function getDocument(root: Document | DocumentWrapper): Document {
 	let current = root;
 	while (treeNodeApi.is(current, DocumentWrapper)) {
