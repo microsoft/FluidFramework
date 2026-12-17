@@ -11,4 +11,4 @@ export { numberEditGenerator } from "./numberFieldWorkload.js";
 export { optionalFieldEditGenerator } from "./optionalFieldWorkload.js";
 export { schemaEditGenerator } from "./schemaWorkload.js";
 export { rebaseOperations } from "./rebaseGeneration.js";
-export { withRevertToOperations } from "./revertToGeneration.js";
+export { revertToGenerator } from "./revertToGeneration.js";

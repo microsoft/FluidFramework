@@ -11,7 +11,7 @@ import {
 	optionalFieldEditGenerator,
 	rebaseOperations,
 	testSharedTreeAxioms,
-	withRevertToOperations,
+	revertToGenerator,
 	// eslint-disable-next-line import-x/no-internal-modules -- Reuse the SharedTree axiom workload infrastructure.
 } from "../../shared-tree/axiomatic/index.js";
 
@@ -22,10 +22,14 @@ describeStress("optionalField", ({ stressMode }) => {
 	testSharedTreeAxioms({
 		title: "shared tree axioms",
 		createCheckout: () => createNodCheckout(() => nod("root")),
-		generateOperations: withRevertToOperations(
-			and(optionalFieldEditGenerator, rebaseOperations(optionalFieldEditGenerator, 2)),
+		generateOperations: and(
+			rebaseOperations(optionalFieldEditGenerator, 2),
+			revertToGenerator(2),
 		),
-		prelude: { length: 2, generateOperations: optionalFieldEditGenerator },
+		prelude: {
+			length: 3,
+			generateOperations: optionalFieldEditGenerator,
+		},
 		config: {},
 		knownFailures: {
 			"rebase right-distributivity":
