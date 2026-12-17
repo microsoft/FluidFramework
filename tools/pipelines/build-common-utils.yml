@@ -102,3 +102,4 @@ extends:
     buildDirectory: ${{ variables.FluidFrameworkDirectory }}/common/lib/common-utils
     tagName: common-utils
     testCoverage: ${{ variables.testCoverage }}
+    poolBuild: Large-tests-eastus2
