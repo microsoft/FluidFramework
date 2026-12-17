@@ -17,6 +17,8 @@ import {
 	type RevisionTag,
 	RevisionTagCodec,
 	TreeStoredSchemaRepository,
+	detachedFieldIndexCodecBuilder,
+	supportsGroupedDetaches,
 } from "../core/index.js";
 import {
 	fieldBatchCodecBuilder,
@@ -310,6 +312,16 @@ export function createIndependentTreeCheckout(
 		createIdCompressor(SerializationVersion.V3);
 	const mintRevisionTag = (): RevisionTag => idCompressor.generateCompressedId();
 	const revisionTagCodec = new RevisionTagCodec(idCompressor);
+	const codecOptions: CodecWriteOptions = {
+		jsonValidator: defaultSharedTreeOptions.jsonValidator,
+		minVersionForCollab: defaultSharedTreeOptions.minVersionForCollab,
+		...options,
+	};
+	const detachedFieldIndexCodec = detachedFieldIndexCodecBuilder.build({
+		...codecOptions,
+		revisionTagCodec,
+		idCompressor,
+	});
 
 	const maxRevertibles = options?.maxRevertibles;
 	if (
@@ -336,8 +348,8 @@ export function createIndependentTreeCheckout(
 	const checkout = createTreeCheckout(idCompressor, mintRevisionTag, revisionTagCodec, {
 		forest,
 		schema: schemaRepository,
-		allowGroupedDetaches: false,
-		codecOptions: options,
+		allowGroupedDetaches: () => supportsGroupedDetaches(detachedFieldIndexCodec.writeVersion),
+		codecOptions,
 		maxRevertibles,
 	});
 
