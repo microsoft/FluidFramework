@@ -117,6 +117,7 @@ export {
 	type ChunkedCursor,
 	DetachedFieldIndexFormatVersion,
 	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
 	areDetachedNodeIdsEqual,
 	deltaFieldMapHasChanges,
 	deltaFieldChangesHaveChanges,

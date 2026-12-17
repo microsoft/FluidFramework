@@ -13,6 +13,7 @@ import type {
 	IChannel,
 } from "@fluidframework/datastore-definitions/internal";
 import { SummaryType } from "@fluidframework/driver-definitions";
+import type { ISummaryBlob, ISummaryTree } from "@fluidframework/driver-definitions/internal";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
 import { startEphemeralService } from "@fluidframework/local-driver/internal";
 import type {
@@ -217,16 +218,22 @@ describe("SharedTree", () => {
 			);
 		}
 
-		async function summarizeIndex(
-			tree: ISharedTree,
-		): Promise<FormatV1 | FormatV2 | FormatRange> {
-			const { summary } = await tree.summarize();
+		function getIndexBlob(summary: ISummaryTree): ISummaryBlob {
 			const indexes = summary.tree.indexes;
 			assert(indexes.type === SummaryType.Tree);
 			const index = indexes.tree.DetachedFieldIndex;
 			assert(index.type === SummaryType.Tree);
 			const blob = index.tree.DetachedFieldIndexBlob;
-			assert(blob.type === SummaryType.Blob && typeof blob.content === "string");
+			assert(blob.type === SummaryType.Blob);
+			return blob;
+		}
+
+		async function summarizeIndex(
+			tree: ISharedTree,
+		): Promise<FormatV1 | FormatV2 | FormatRange> {
+			const { summary } = await tree.summarize();
+			const blob = getIndexBlob(summary);
+			assert(typeof blob.content === "string");
 			return JSON.parse(blob.content) as FormatV1 | FormatV2 | FormatRange;
 		}
 
@@ -314,29 +321,28 @@ describe("SharedTree", () => {
 			}
 		}
 
-		for (const version of [
-			DetachedFieldIndexFormatVersion.v1,
-			DetachedFieldIndexFormatVersion.v2,
-			DetachedFieldIndexFormatVersion.v3,
-		]) {
-			it(`loading grouped fields does not upgrade writer ${version} or its producer`, async () => {
-				const sourceFactory = configuredSharedTree({
-					minVersionForCollab: FluidClientVersion.v3_18,
-					jsonValidator: FormatValidatorBasic,
-					retainHistory: true,
-				}).getFactory() as IChannelFactory<ISharedTree>;
-				const runtime = new MockFluidDataStoreRuntime({ attachState: AttachState.Detached });
-				new MockContainerRuntimeFactory().createContainerRuntime(runtime);
-				const source = sourceFactory.create(runtime, "source");
-				const sourceView = source.viewWith(config);
-				sourceView.initialize(["a", "b", "c", "d", "e", "f"]);
-				sourceView.root.removeRange(0, 3);
-				assertDetachedFieldLengths(source.kernel.checkout, [3]);
-				const { summary } = await source.summarize();
+		async function createGroupedSummary() {
+			const sourceFactory = configuredSharedTree({
+				minVersionForCollab: FluidClientVersion.v3_18,
+				jsonValidator: FormatValidatorBasic,
+				retainHistory: true,
+			}).getFactory() as IChannelFactory<ISharedTree>;
+			const runtime = new MockFluidDataStoreRuntime({ attachState: AttachState.Detached });
+			new MockContainerRuntimeFactory().createContainerRuntime(runtime);
+			const source = sourceFactory.create(runtime, "source");
+			const sourceView = source.viewWith(config);
+			sourceView.initialize(["a", "b", "c", "d", "e", "f"]);
+			sourceView.root.removeRange(0, 3);
+			assertDetachedFieldLengths(source.kernel.checkout, [3]);
+			const { summary } = await source.summarize();
+			return { source, runtime, summary };
+		}
 
+		for (const { name, options } of cases) {
+			it(`loading grouped fields uses the range writer and producer (${name})`, async () => {
+				const { source, runtime, summary } = await createGroupedSummary();
 				const factory = configuredSharedTree({
-					minVersionForCollab: FluidClientVersion.v3_18,
-					writeVersionOverrides: new Map([["DetachedFieldIndex", version]]),
+					...options,
 					jsonValidator: FormatValidatorBasic,
 					retainHistory: true,
 				}).getFactory() as IChannelFactory<ISharedTree>;
@@ -354,18 +360,38 @@ describe("SharedTree", () => {
 					loaded.kernel.checkout.getRemovedRoots(),
 					source.kernel.checkout.getRemovedRoots(),
 				);
+				assert.deepEqual(await summarizeIndex(loaded), await summarizeIndex(source));
 				const view = loaded.viewWith(config);
 				assert.deepEqual([...view.root], ["d", "e", "f"]);
 				view.root.removeRange(0, 2);
-				assertDetachedFieldLengths(loaded.kernel.checkout, version === 3 ? [2, 3] : [1, 1, 3]);
-				if (version === 3) {
-					const encoded = await summarizeIndex(loaded);
-					assert.equal(encoded.version, version);
-				} else {
-					await assert.rejects(summarizeIndex(loaded));
-				}
+				assertDetachedFieldLengths(loaded.kernel.checkout, [2, 3]);
+				const encoded = await summarizeIndex(loaded);
+				assert.equal(encoded.version, DetachedFieldIndexFormatVersion.v3);
 			});
 		}
+
+		it("rejects an unsupported detached-index format during document load", async () => {
+			const { runtime, summary } = await createGroupedSummary();
+			const blob = getIndexBlob(summary);
+			assert(typeof blob.content === "string");
+			blob.content = JSON.stringify({
+				...(JSON.parse(blob.content) as FormatRange),
+				version: "unknown",
+			});
+			const factory = configuredSharedTree({}).getFactory();
+			await assert.rejects(
+				factory.load(
+					runtime,
+					"loaded",
+					{
+						deltaConnection: runtime.createDeltaConnection(),
+						objectStorage: MockStorage.createFromSummary(summary),
+					},
+					factory.attributes,
+				),
+				/Unsupported version unknown encountered while decoding DetachedFieldIndex data/,
+			);
+		});
 
 		it("rejects an incompatible range override without acknowledgment", () => {
 			assert.throws(

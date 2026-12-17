@@ -141,7 +141,10 @@ export {
 	type DetachedNodeRange,
 } from "./detachedFieldIndexTypes.js";
 
-export { detachedFieldIndexCodecBuilder } from "./detachedFieldIndexCodecs.js";
+export {
+	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
+} from "./detachedFieldIndexCodecs.js";
 export { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommon.js";
 export { type FormatV1 } from "./detachedFieldIndexFormatV1.js";
 

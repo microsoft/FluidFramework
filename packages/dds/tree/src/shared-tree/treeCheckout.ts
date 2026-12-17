@@ -395,7 +395,7 @@ export function createTreeCheckout(
 		/**
 		 * {@inheritDoc TreeCheckoutOptions.allowGroupedDetaches}
 		 */
-		allowGroupedDetaches?: boolean;
+		allowGroupedDetaches?: () => boolean;
 		chunkCompressionStrategy?: TreeCompressionStrategy;
 		codecOptions?: Partial<CodecWriteOptions>;
 		/**
@@ -631,9 +631,9 @@ export interface TreeCheckoutOptions {
 	 * Policy for creating detached fields with multiple nodes.
 	 * The owner must ensure its summary writer supports those fields.
 	 * This policy does not restrict reading existing grouped content.
-	 * @defaultValue false
+	 * @defaultValue A policy that returns false.
 	 */
-	readonly allowGroupedDetaches?: boolean;
+	readonly allowGroupedDetaches?: () => boolean;
 
 	/**
 	 * Whether to dispose forks created during a transaction when that transaction ends.
@@ -789,7 +789,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	private readonly idCompressor: IIdCompressor;
 	readonly #jsonValidator: FormatValidator;
 	readonly #removedRoots: DetachedFieldIndex;
-	readonly #allowGroupedDetaches: boolean;
+	readonly #allowGroupedDetaches: () => boolean;
 	/**
 	 * {@inheritDoc TreeCheckoutOptions.disposeForksAfterTransaction}
 	 */
@@ -814,7 +814,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		idCompressor,
 		jsonValidator,
 		removedRoots = makeDetachedFieldIndex("repair"),
-		allowGroupedDetaches = false,
+		allowGroupedDetaches = () => false,
 		disposeForksAfterTransaction = true,
 		getFinalizedCommit,
 	}: TreeCheckoutOptions) {
@@ -1470,7 +1470,13 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			if (innerChange.type === "data") {
 				const delta = intoDelta(tagChange(innerChange.innerChange, revision));
 				this.withCombinedVisitor((visitor) => {
-					visitDelta(delta, visitor, this.#removedRoots, revision, this.#allowGroupedDetaches);
+					visitDelta(
+						delta,
+						visitor,
+						this.#removedRoots,
+						revision,
+						this.#allowGroupedDetaches(),
+					);
 				});
 			} else if (innerChange.type === "schema") {
 				// Schema changes from a current to a new schema are expected to be backwards compatible.
@@ -2330,7 +2336,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			() => (this.#enrichmentStats.refreshers += 1),
 			() => (this.#enrichmentStats.forks += 1),
 			() => (this.#enrichmentStats.applied += 1),
-			this.#allowGroupedDetaches,
+			this.#allowGroupedDetaches(),
 		);
 		// This `lastCommitApplied` may be on the main branch or on a transaction branch.
 		// In either case, it is crucial that the state of the forest & detached field index reflects all changes up to and including this commit.

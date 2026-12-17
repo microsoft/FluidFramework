@@ -19,8 +19,8 @@ const SharedTreeWithRanges = configuredSharedTree({
 ```
 
 The selected detached-index writer controls whether new detached fields can contain multiple nodes, including when `writeVersionOverrides` selects a different format.
-Loading a summary does not upgrade the writer or enable grouping.
-A client configured with a legacy writer can read grouped detached fields, but cannot summarize them until they are removed or reduced to singleton fields.
+Once a document has been summarized with detached-index format v3, clients that do not support v3 fail to load that summary.
+Clients that support v3 use it for new detaches and subsequent summaries of that document, even if configured to write an older format.
 Lowering `minVersionForCollab` is not a document downgrade mechanism.
 
 Independent tree views retain their existing default policy and can opt in through the same codec options.

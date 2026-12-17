@@ -607,9 +607,9 @@ export const FluidClientVersion = {
 	 *
 	 * This format allows detached fields to contain multiple nodes, reducing the storage and processing overhead of retained detached content.
 	 * It is not enabled by default.
-	 * Selecting an older detached-index writer with {@link CodecWriteOptions.writeVersionOverrides} also disables creation of grouped detached fields.
-	 * Reading a summary does not change the selected writer.
-	 * After loading grouped detached fields, an older writer cannot summarize them until they have been removed or reduced to singleton fields.
+	 * Selecting an older detached-index writer with {@link CodecWriteOptions.writeVersionOverrides} disables creation of grouped detached fields in a new tree.
+	 * Loading a summary written with detached-index format v3 requires a client that supports v3.
+	 * That client continues to use v3 for new detaches and summaries, even if configured to write an older format.
 	 */
 	v3_18: "3.18.0",
 } as const satisfies Record<string, OldestSupportedClientVersion>;

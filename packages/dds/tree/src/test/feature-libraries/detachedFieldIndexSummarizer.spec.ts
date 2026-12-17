@@ -21,9 +21,8 @@ import {
 import {
 	DetachedFieldIndex,
 	DetachedFieldIndexFormatVersion,
-	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
 	makeDetachedFieldIndex,
-	makeDetachedNodeId,
 } from "../../core/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import type { FormatV1 } from "../../core/tree/detachedFieldIndexFormatV1.js";
@@ -52,7 +51,7 @@ function createDetachedFieldIndexSummarizer(options?: Partial<CodecWriteOptions>
 	};
 	const summarizer = new DetachedFieldIndexSummarizer(
 		index,
-		detachedFieldIndexCodecBuilder.build({
+		buildDetachedFieldIndexSummaryCodec({
 			...normalizedOptions,
 			revisionTagCodec: testRevisionTagCodec,
 			idCompressor: testIdCompressor,
@@ -63,33 +62,26 @@ function createDetachedFieldIndexSummarizer(options?: Partial<CodecWriteOptions>
 }
 
 describe("DetachedFieldIndexSummarizer", () => {
-	it("round-trips grouped fields without changing the reader's selected writer", async () => {
-		const source = createDetachedFieldIndexSummarizer({
-			minVersionForCollab: FluidClientVersion.v3_18,
-		});
-		const root = source.index.createRange(makeDetachedNodeId("root", 0), "root", 3);
-		const summary = source.summarizer.summarize({ stringify: JSON.stringify });
-		for (const version of [
-			DetachedFieldIndexFormatVersion.v1,
-			DetachedFieldIndexFormatVersion.v2,
-			DetachedFieldIndexFormatVersion.v3,
-		]) {
+	for (const [sourceVersion, configuredVersion, expectedVersion] of [
+		[FluidClientVersion.v3_18, FluidClientVersion.v2_0, DetachedFieldIndexFormatVersion.v3],
+		[FluidClientVersion.v2_0, FluidClientVersion.v3_18, DetachedFieldIndexFormatVersion.v3],
+		[FluidClientVersion.v2_52, FluidClientVersion.v2_0, DetachedFieldIndexFormatVersion.v1],
+	] as const) {
+		it(`loading ${sourceVersion} with ${configuredVersion} writes v${expectedVersion} even for an empty index`, async () => {
+			const source = createDetachedFieldIndexSummarizer({
+				minVersionForCollab: sourceVersion,
+			});
+			const summary = source.summarizer.summarize({ stringify: JSON.stringify });
 			const loaded = createDetachedFieldIndexSummarizer({
-				minVersionForCollab: FluidClientVersion.v3_18,
-				writeVersionOverrides: new Map([["DetachedFieldIndex", version]]),
+				minVersionForCollab: configuredVersion,
 			});
 			await loaded.summarizer.load(MockStorage.createFromSummary(summary.summary), JSON.parse);
-			assert.deepEqual(loaded.index.getSummaryData(), source.index.getSummaryData());
-			if (version !== DetachedFieldIndexFormatVersion.v3) {
-				assert.throws(() => loaded.summarizer.summarize({ stringify: JSON.stringify }));
-				loaded.index.deleteRange(root, { start: 0, end: 2 });
-			}
 			const reencoded = loaded.summarizer.summarize({ stringify: JSON.stringify });
 			const blob = reencoded.summary.tree[detachedFieldIndexBlobKey];
 			assert(blob.type === SummaryType.Blob && typeof blob.content === "string");
-			assert.equal((JSON.parse(blob.content) as { version: number }).version, version);
-		}
-	});
+			assert.equal((JSON.parse(blob.content) as { version: number }).version, expectedVersion);
+		});
+	}
 
 	describe("Summary metadata validation", () => {
 		it("writes metadata blob with version 2", () => {

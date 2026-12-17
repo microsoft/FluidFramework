@@ -39,6 +39,7 @@ import {
 	TreeStoredSchemaRepository,
 	type TreeTypeSet,
 	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
 	DetachedFieldIndexFormatVersion,
 	makeDetachedFieldIndex,
 	moveToDetachedField,
@@ -275,7 +276,7 @@ export class SharedTreeKernel
 			options.shouldEncodeIncrementally,
 		);
 		const revisionTagCodec = new RevisionTagCodec(idCompressor);
-		const detachedFieldIndexCodec = detachedFieldIndexCodecBuilder.build({
+		const detachedFieldIndexCodec = buildDetachedFieldIndexSummaryCodec({
 			...options,
 			revisionTagCodec,
 			idCompressor,
@@ -336,7 +337,7 @@ export class SharedTreeKernel
 			forest,
 			fieldBatchCodec,
 			removedRoots,
-			allowGroupedDetaches:
+			allowGroupedDetaches: () =>
 				detachedFieldIndexCodec.writeVersion === DetachedFieldIndexFormatVersion.v3,
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
