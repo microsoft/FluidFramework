@@ -1936,10 +1936,15 @@ describe("Runtime", () => {
 						assert.equal(result.success, false);
 						await flushPromises();
 						assertRunCounts(defaultMaxAttemptsForSubmitFailures, 0, undefined, 1);
-						mockLogger.assertMatchAny([
-							{ eventName: "Running:Summarize_cancel", category: "error" },
-							{ eventName: "Running:SummarizeFailed", category: "generic" },
-						]);
+						mockLogger.assertMatch(
+							[
+								{ eventName: "Running:Summarize_cancel", category: "error" },
+								{ eventName: "Running:SummarizeFailed", category: "generic" },
+							],
+							undefined /* message */,
+							false /* inlineDetailsProp */,
+							false /* clearEventsAfterCheck */,
+						);
 						mockLogger.assertMatchNone([
 							{ eventName: "Running:SummarizeFailed", category: "error" },
 						]);
