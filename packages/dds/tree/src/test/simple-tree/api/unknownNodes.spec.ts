@@ -15,7 +15,6 @@ import {
 	NodeKind,
 	SchemaFactory,
 	SchemaFactoryAlpha,
-	AnnotatedAllowedTypesInternal,
 	StagedSchemaUpgradePolicy,
 	treeNodeApi as Tree,
 	TreeViewConfiguration,
@@ -23,14 +22,13 @@ import {
 	type TreeNode,
 	toInitialSchema,
 	isArrayNodeSchema,
-	type AllowedTypes,
 } from "../../../simple-tree/index.js";
 import { TestTreeProviderLite } from "../../utils.js";
 
 describe("unknown nodes", () => {
 	const scope = "unknownNodes";
 	const newerFactory = new SchemaFactory(scope);
-	const olderFactory = new SchemaFactory(scope);
+	const olderFactory = new SchemaFactoryAlpha(scope);
 
 	class UnknownObject extends newerFactory.object("UnknownObject", {
 		value: newerFactory.string,
@@ -42,22 +40,24 @@ describe("unknown nodes", () => {
 
 	class NewArray extends newerFactory.array("Array", [newerFactory.string, UnknownObject]) {}
 
-	class OldArray extends olderFactory.array(
-		"Array",
-		allowUnknownTypes([olderFactory.string, ViewOnlyObject]),
-	) {}
-
-	function allowUnknownTypes<const Types extends AllowedTypes>(types: Types): Readonly<Types> {
-		return AnnotatedAllowedTypesInternal.createUnannotated(types, {
-			allowUnknownTypes: true,
-		});
-	}
+	class OldArray extends olderFactory.arrayAlpha("Array", [
+		olderFactory.string,
+		ViewOnlyObject,
+		olderFactory.unknown,
+	]) {}
 
 	function generatedNode(value: unknown, identifier: string): TreeNode {
 		assert(isTreeNode(value));
 		assert.equal(Tree.schema(value).identifier, identifier);
+		assert.equal(TreeAlpha.schema(value), olderFactory.unknown);
 		return value;
 	}
+
+	it("shares the symbol across factories and alpha accessors", () => {
+		assert.equal(typeof olderFactory.unknown, "symbol");
+		assert.equal(SchemaFactoryAlpha.unknown, olderFactory.unknown);
+		assert.equal(asAlpha(newerFactory).unknown, olderFactory.unknown);
+	});
 
 	function createArrayViews() {
 		const provider = new TestTreeProviderLite(2);
@@ -77,11 +77,67 @@ describe("unknown nodes", () => {
 		assert.equal(older.root[0], "known");
 		assert(older.root instanceof OldArray);
 		assert.equal(Tree.schema(older.root), OldArray);
+		assert.equal(TreeAlpha.schema(older.root), OldArray);
 		const node = generatedNode(older.root[1], UnknownObject.identifier);
 		assert.equal(Tree.schema(node).kind, NodeKind.Object);
 		assert.notEqual(Tree.schema(node), UnknownObject);
 		assert.equal(TreeAlpha.child(node, "value"), "before");
 		assert.equal(older.root[1], node);
+	});
+
+	it("distinguishes tolerant and strict root schemas", () => {
+		const provider = new TestTreeProviderLite(2);
+		const newer = provider.trees[0].viewWith(
+			new TreeViewConfiguration({ schema: [newerFactory.string, UnknownObject] }),
+		);
+		newer.initialize(new UnknownObject({ value: "unknown" }));
+		provider.synchronizeMessages();
+		const tolerant = new TreeViewConfigurationAlpha({
+			schema: olderFactory.required([olderFactory.string, olderFactory.unknown]),
+		});
+		const older = provider.trees[1].viewWith(tolerant);
+		assert.equal(asAlpha(older).hasRootSchema([olderFactory.string]), false);
+		assert.equal(
+			asAlpha(older).hasRootSchema(
+				olderFactory.required([olderFactory.string, olderFactory.unknown]),
+			),
+			true,
+		);
+		generatedNode(older.root, UnknownObject.identifier);
+	});
+
+	it("preserves prototype-like stored field keys in generated nodes", () => {
+		const sf = new SchemaFactoryAlpha(`${scope}.prototypeKey`);
+		class Stored extends sf.object("Stored", {
+			value: sf.required(sf.string, { key: "__proto__" }),
+		}) {}
+		const provider = new TestTreeProviderLite(2);
+		const newer = provider.trees[0].viewWith(new TreeViewConfiguration({ schema: Stored }));
+		newer.initialize({ value: "preserved" });
+		provider.synchronizeMessages();
+		const older = provider.trees[1].viewWith(
+			new TreeViewConfiguration({
+				schema: sf.required([sf.unknown]),
+			}),
+		);
+		const node = generatedNode(older.root, Stored.identifier);
+		assert.equal(TreeAlpha.child(node, "__proto__"), "preserved");
+	});
+
+	it("omits the marker from persisted allowed types and definitions", () => {
+		const sf = new SchemaFactoryAlpha(`${scope}.storedMarker`);
+		class Strict extends sf.arrayAlpha("Items", [sf.string]) {}
+		const strict = toInitialSchema(Strict);
+		const tolerantFactory = new SchemaFactoryAlpha(`${scope}.storedMarker`);
+		class Tolerant extends tolerantFactory.arrayAlpha("Items", [
+			tolerantFactory.string,
+			tolerantFactory.unknown,
+		]) {}
+		assert.deepEqual(toInitialSchema(Tolerant), strict);
+		assert.deepEqual(
+			toInitialSchema(sf.required([sf.string, sf.unknown])),
+			toInitialSchema([sf.string]),
+		);
 	});
 
 	it("limits writes to the view and stored schema intersection", () => {
@@ -103,7 +159,11 @@ describe("unknown nodes", () => {
 		newer.initialize("known");
 		provider.synchronizeMessages();
 		const config = new TreeViewConfigurationAlpha({
-			schema: allowUnknownTypes([olderFactory.string, ViewOnlyObject]),
+			schema: olderFactory.required([
+				olderFactory.string,
+				ViewOnlyObject,
+				olderFactory.unknown,
+			]),
 		});
 		const older = provider.trees[1].viewWith(config);
 		assert.throws(() => {
@@ -187,11 +247,14 @@ describe("unknown nodes", () => {
 
 	it("rejects moving unknown nodes to a destination that disallows their type", () => {
 		const newFactory = new SchemaFactory(`${scope}.move`);
-		const oldFactory = new SchemaFactory(`${scope}.move`);
+		const oldFactory = new SchemaFactoryAlpha(`${scope}.move`);
 
 		class Unknown extends newFactory.object("Unknown", {}) {}
 		class NewItems extends newFactory.array("Items", [newFactory.string, Unknown]) {}
-		class OldItems extends oldFactory.array("Items", allowUnknownTypes([oldFactory.string])) {}
+		class OldItems extends oldFactory.arrayAlpha("Items", [
+			oldFactory.string,
+			oldFactory.unknown,
+		]) {}
 		class NewRoot extends newFactory.object("Root", {
 			left: NewItems,
 			right: NewItems,
@@ -223,14 +286,14 @@ describe("unknown nodes", () => {
 
 	describe("known containers with unknown descendants", () => {
 		const newFactory = new SchemaFactory(`${scope}.nestedUnknown`);
-		const oldFactory = new SchemaFactory(`${scope}.nestedUnknown`);
+		const oldFactory = new SchemaFactoryAlpha(`${scope}.nestedUnknown`);
 
 		class Unknown extends newFactory.object("Unknown", {}) {}
 		class NewContainer extends newFactory.object("Container", {
 			child: Unknown,
 		}) {}
 		class OldContainer extends oldFactory.object("Container", {
-			child: allowUnknownTypes([oldFactory.string]),
+			child: oldFactory.required([oldFactory.string, oldFactory.unknown]),
 		}) {}
 		class NewItems extends newFactory.array("Items", NewContainer) {}
 		class OldItems extends oldFactory.array("Items", OldContainer) {}
@@ -282,7 +345,7 @@ describe("unknown nodes", () => {
 
 	describe("generated recursive containers", () => {
 		const newFactory = new SchemaFactory(`${scope}.generated`);
-		const oldFactory = new SchemaFactory(`${scope}.generated`);
+		const oldFactory = new SchemaFactoryAlpha(`${scope}.generated`);
 		class NewKnown extends newFactory.object("Known", { value: newFactory.number }) {}
 		class Known extends oldFactory.object("Known", { value: oldFactory.number }) {
 			public double(): number {
@@ -299,7 +362,7 @@ describe("unknown nodes", () => {
 		}) {}
 		class OldRoot extends oldFactory.object("Root", {
 			known: Known,
-			generated: oldFactory.required(allowUnknownTypes([])),
+			generated: oldFactory.required([oldFactory.unknown]),
 		}) {}
 
 		function createGeneratedView() {
@@ -368,11 +431,11 @@ describe("unknown nodes", () => {
 			value: oldFactory.string,
 		}) {}
 		class NewItems extends newFactory.array("Items", Unknown) {}
-		class OldItems extends oldFactory.array("Items", allowUnknownTypes([ViewOnly])) {}
+		class OldItems extends oldFactory.arrayAlpha("Items", [ViewOnly, oldFactory.unknown]) {}
 		class NewMap extends newFactory.map("Map", Unknown) {}
-		class OldMap extends oldFactory.map("Map", allowUnknownTypes([ViewOnly])) {}
+		class OldMap extends oldFactory.mapAlpha("Map", [ViewOnly, oldFactory.unknown]) {}
 		class NewRecord extends newFactory.record("Record", Unknown) {}
-		class OldRecord extends oldFactory.record("Record", allowUnknownTypes([ViewOnly])) {}
+		class OldRecord extends oldFactory.recordAlpha("Record", [ViewOnly, oldFactory.unknown]) {}
 		class NewRoot extends newFactory.object("Root", {
 			required: Unknown,
 			optional: newFactory.optional(Unknown),
@@ -381,8 +444,8 @@ describe("unknown nodes", () => {
 			record: NewRecord,
 		}) {}
 		class OldRoot extends oldFactory.object("Root", {
-			required: allowUnknownTypes([ViewOnly]),
-			optional: oldFactory.optional(allowUnknownTypes([ViewOnly])),
+			required: oldFactory.required([ViewOnly, oldFactory.unknown]),
+			optional: oldFactory.optional([ViewOnly, oldFactory.unknown]),
 			array: OldItems,
 			map: OldMap,
 			record: OldRecord,
@@ -457,7 +520,7 @@ describe("unknown nodes", () => {
 	});
 
 	it("materializes an entirely generated object, array, and map graph at the root", () => {
-		const factory = new SchemaFactory(`${scope}.generatedGraph`);
+		const factory = new SchemaFactoryAlpha(`${scope}.generatedGraph`);
 		class Items extends factory.array("Items", UnknownObject) {}
 		class Values extends factory.map("Values", UnknownObject) {}
 		class Root extends factory.object("Root", { items: Items, values: Values }) {}
@@ -469,7 +532,7 @@ describe("unknown nodes", () => {
 		});
 		provider.synchronizeMessages();
 		const config = new TreeViewConfigurationAlpha({
-			schema: factory.required(allowUnknownTypes([])),
+			schema: factory.required([factory.unknown]),
 		});
 		const older = provider.trees[1].viewWith(config);
 		const root = generatedNode(older.root, Root.identifier);
@@ -486,7 +549,7 @@ describe("unknown nodes", () => {
 	});
 
 	it("supports an unknown leaf at a root with no known view types", () => {
-		const factory = new SchemaFactory(`${scope}.empty`);
+		const factory = new SchemaFactoryAlpha(`${scope}.empty`);
 		const provider = new TestTreeProviderLite(2);
 		const newer = provider.trees[0].viewWith(
 			new TreeViewConfiguration({ schema: factory.number }),
@@ -495,7 +558,7 @@ describe("unknown nodes", () => {
 		provider.synchronizeMessages();
 
 		const olderConfig = new TreeViewConfigurationAlpha({
-			schema: factory.required(allowUnknownTypes([])),
+			schema: factory.required([factory.unknown]),
 		});
 		const older = provider.trees[1].viewWith(olderConfig);
 
@@ -503,22 +566,23 @@ describe("unknown nodes", () => {
 		assert.equal(Tree.schema(older.root), factory.number);
 		const unknownRoot = older.root;
 		assert.throws(() => {
+			// @ts-expect-error No types are declared for writes at this location.
 			older.root = unknownRoot;
 		}, UsageError);
 	});
 
 	it("unboxes stored-only leaves consistently in array and generic reads", () => {
 		const newFactory = new SchemaFactory(`${scope}.leafArray`);
-		const oldFactory = new SchemaFactory(`${scope}.leafArray`);
+		const oldFactory = new SchemaFactoryAlpha(`${scope}.leafArray`);
 		class NewLeafArray extends newFactory.array("Array", [
 			newFactory.string,
 			newFactory.number,
 			newFactory.null,
 		]) {}
-		class OldLeafArray extends oldFactory.array(
-			"Array",
-			allowUnknownTypes([oldFactory.string]),
-		) {}
+		class OldLeafArray extends oldFactory.arrayAlpha("Array", [
+			oldFactory.string,
+			oldFactory.unknown,
+		]) {}
 
 		const provider = new TestTreeProviderLite(2);
 		const newer = provider.trees[0].viewWith(
@@ -544,9 +608,9 @@ describe("unknown nodes", () => {
 	});
 
 	it("rejects arbitrary unknown initialization without changing the document", () => {
-		const factory = new SchemaFactory(`${scope}.initialization`);
+		const factory = new SchemaFactoryAlpha(`${scope}.initialization`);
 		const config = new TreeViewConfigurationAlpha({
-			schema: factory.required(allowUnknownTypes([])),
+			schema: factory.required([factory.unknown]),
 		});
 		const provider = new TestTreeProviderLite();
 		const view = provider.trees[0].viewWith(config);
@@ -558,17 +622,17 @@ describe("unknown nodes", () => {
 
 	it("supports recursive schemas", () => {
 		const newFactory = new SchemaFactory(`${scope}.recursive`);
-		const oldFactory = new SchemaFactory(`${scope}.recursive`);
+		const oldFactory = new SchemaFactoryAlpha(`${scope}.recursive`);
 
 		class Unknown extends newFactory.object("Unknown", {}) {}
 		class NewRecursive extends newFactory.arrayRecursive("Recursive", [
 			() => NewRecursive,
 			Unknown,
 		]) {}
-		const oldTypes: readonly [() => typeof OldRecursive] = allowUnknownTypes([
+		class OldRecursive extends oldFactory.arrayRecursiveAlpha("Recursive", [
 			() => OldRecursive,
-		]);
-		class OldRecursive extends oldFactory.arrayRecursive("Recursive", oldTypes) {}
+			oldFactory.unknown,
+		]) {}
 
 		const provider = new TestTreeProviderLite(2);
 		const newer = provider.trees[0].viewWith(
@@ -599,10 +663,10 @@ describe("unknown nodes", () => {
 			SchemaFactoryAlpha.types([newFactory.string, stagedUnknown]),
 		) {}
 		class BaseArray extends oldFactory.array("Array", oldFactory.string) {}
-		class OlderArray extends oldFactory.array(
-			"Array",
-			allowUnknownTypes([oldFactory.string]),
-		) {}
+		class OlderArray extends oldFactory.arrayAlpha("Array", [
+			oldFactory.string,
+			oldFactory.unknown,
+		]) {}
 
 		const provider = new TestTreeProviderLite(3);
 		const base = provider.trees[0].viewWith(new TreeViewConfiguration({ schema: BaseArray }));

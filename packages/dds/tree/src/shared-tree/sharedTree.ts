@@ -83,6 +83,8 @@ import {
 	type VerboseTree,
 	tryStoredSchemaAsArray,
 	type SimpleNodeSchema,
+	type TreeNodeSchema,
+	generateSchemaDefinitions,
 	FieldKind,
 	type ITreeAlpha,
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- This is referenced by doc comments.
@@ -510,6 +512,29 @@ export function exportSimpleSchema(
 			}),
 		),
 	};
+}
+
+/**
+ * Reuses application schemas and generates runtime schemas for missing stored types.
+ *
+ * @param storedSchema - The document's stored schema.
+ * @param knownTypes - Validated application definitions, keyed by their schema identifiers.
+ * @returns `knownTypes` if it covers all stored types; otherwise a map containing reused and generated schemas.
+ * @internal
+ */
+export function getRuntimeSchemaDefinitions(
+	storedSchema: TreeStoredSchema,
+	knownTypes: ReadonlyMap<string, TreeNodeSchema>,
+): ReadonlyMap<string, TreeNodeSchema> {
+	let missingDefinitions: Map<string, SimpleNodeSchema<SchemaType.Stored>> | undefined;
+	for (const [id, schema] of storedSchema.nodeSchema) {
+		if (!knownTypes.has(id)) {
+			(missingDefinitions ??= new Map()).set(id, exportSimpleNodeSchemaStored(schema));
+		}
+	}
+	return missingDefinitions === undefined
+		? knownTypes
+		: generateSchemaDefinitions(missingDefinitions, knownTypes);
 }
 
 /**

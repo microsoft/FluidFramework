@@ -35,6 +35,7 @@ export function getUnhydratedContext(schema: ImplicitFieldSchema): Context {
  * @param viewSchema - The view schema to use if `definitions` is omitted.
  * @param storedSchema - The document's stored schema.
  * @param definitions - Runtime schemas, including generated schemas needed to read the nodes.
+ * @param knownSchema - Application schemas, excluding generated runtime definitions.
  *
  * @returns A context using `storedSchema` and the selected runtime schemas.
  */
@@ -44,10 +45,12 @@ export function getUnhydratedContextWithStoredSchema(
 	definitions: ReadonlyMap<string, TreeNodeSchema> = getRootSchemaDerivedData(
 		viewSchema,
 	).definitions,
+	knownSchema: ReadonlyMap<string, TreeNodeSchema> = definitions,
 ): Context {
 	return new Context(
 		new UnhydratedContext(defaultSchemaPolicy, storedSchema.nodeSchema),
 		definitions,
+		knownSchema,
 	);
 }
 

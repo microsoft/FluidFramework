@@ -84,7 +84,6 @@ import {
 	type SimpleObjectFieldSchema,
 	type TreeNodeSchema,
 	schemaAllowsUnknownTypes,
-	generateSchemaFromSimpleSchema,
 } from "../simple-tree/index.js";
 import {
 	type Breakable,
@@ -98,7 +97,7 @@ import {
 } from "../util/index.js";
 
 import { canInitialize, initialize, initializerFromChunk } from "./schematizeTree.js";
-import { exportSimpleSchema } from "./sharedTree.js";
+import { exportSimpleSchema, getRuntimeSchemaDefinitions } from "./sharedTree.js";
 import { type CheckoutBase, TreeCheckout } from "./treeCheckout.js";
 
 /**
@@ -580,11 +579,12 @@ export class SchematizingSimpleTreeView<
 				new HydratedContext(
 					this.#flexTreeContext,
 					schemaAllowsUnknownTypes(this.#viewSchema)
-						? generateSchemaFromSimpleSchema(
-								exportSimpleSchema(this.checkout.storedSchema),
+						? getRuntimeSchemaDefinitions(
+								this.checkout.storedSchema,
 								this.#viewSchema.definitions,
-							).definitions
+							)
 						: this.#viewSchema.definitions,
+					this.#viewSchema.definitions,
 				),
 			);
 

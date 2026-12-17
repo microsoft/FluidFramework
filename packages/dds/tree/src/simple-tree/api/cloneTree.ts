@@ -28,6 +28,7 @@ export function cloneTree<const TSchema extends ImplicitFieldSchema>(
 		kernel.schema,
 		kernel.context.flexContext.schema,
 		kernel.context.schema,
+		kernel.context.knownSchema,
 	);
 
 	const fieldSchema: TreeFieldStoredSchema = {

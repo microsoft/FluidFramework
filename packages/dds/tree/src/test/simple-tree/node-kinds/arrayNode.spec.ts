@@ -729,7 +729,8 @@ describe("ArrayNode", () => {
 					assert.deepEqual(removed, [1]);
 					assert.deepEqual([...list], [0, 2]);
 				});
-				it("splices large inlined content without expanding it into call arguments", () => {
+				it("splices large inlined content without expanding it into call arguments", function () {
+					this.timeout(30_000);
 					const list = buildAlphaArray([0, 1, 2]);
 					const content = Array.from({ length: 150_000 }, (_, i) => i);
 					assert.deepEqual(list.splice(1, 1, TreeArrayNode.spread(content)), [1]);

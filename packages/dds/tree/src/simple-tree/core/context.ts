@@ -41,6 +41,10 @@ export class Context {
 		 * The map contains no document state, so it can be shared across roots and contexts.
 		 */
 		public readonly schema: ReadonlyMap<string, TreeNodeSchema>,
+		/**
+		 * Schemas declared by the application, excluding generated runtime definitions.
+		 */
+		public readonly knownSchema: ReadonlyMap<string, TreeNodeSchema> = schema,
 	) {}
 }
 
@@ -52,7 +56,8 @@ export class HydratedContext extends Context {
 	public constructor(
 		public override readonly flexContext: FlexTreeHydratedContext,
 		schema: ReadonlyMap<string, TreeNodeSchema>,
+		knownSchema: ReadonlyMap<string, TreeNodeSchema> = schema,
 	) {
-		super(flexContext, schema);
+		super(flexContext, schema, knownSchema);
 	}
 }

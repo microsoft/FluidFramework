@@ -5,7 +5,11 @@
 
 import { strict as assert } from "node:assert";
 
-import { exportSimpleSchema } from "../../../shared-tree/index.js";
+import type { TreeStoredSchema } from "../../../core/index.js";
+import {
+	exportSimpleSchema,
+	getRuntimeSchemaDefinitions,
+} from "../../../shared-tree/index.js";
 import {
 	generateSchemaFromSimpleSchema,
 	getSimpleSchema,
@@ -169,6 +173,67 @@ describe("schemaFromSimple", () => {
 					generateSchemaFromSimpleSchema(getSimpleSchema(Known), new Map([["wrong", Known]])),
 				/does not match its identifier/,
 			);
+		});
+
+		describe("runtime definitions", () => {
+			/**
+			 * Fails if runtime generation reads the root or converts a known stored definition.
+			 */
+			function guardKnownDefinitions(
+				stored: TreeStoredSchema,
+				known: ReadonlyMap<string, TreeNodeSchema>,
+			): TreeStoredSchema {
+				return {
+					get rootFieldSchema(): never {
+						throw new Error("Runtime definitions must not read the root field.");
+					},
+					nodeSchema: new Map(
+						[...stored.nodeSchema].map(([id, schema]) => [
+							id,
+							known.has(id)
+								? new Proxy(schema, {
+										get() {
+											throw new Error(`Known stored definition ${id} was read.`);
+										},
+									})
+								: schema,
+						]),
+					),
+				};
+			}
+
+			it("reuses the application map when every stored definition is known", () => {
+				const known = new Map<string, TreeNodeSchema>([
+					[Known.identifier, Known],
+					[factory.number.identifier, factory.number],
+				]);
+				const stored = guardKnownDefinitions(toInitialSchema(Known), known);
+				assert.equal(getRuntimeSchemaDefinitions(stored, known), known);
+			});
+
+			it("converts only missing definitions and resolves recursive and known references", () => {
+				class Recursive extends factory.arrayRecursive("RuntimeRecursive", [
+					() => Recursive,
+					Known,
+				]) {}
+				class ViewOnly extends factory.object("RuntimeViewOnly", {}) {}
+				const known = new Map<string, TreeNodeSchema>([
+					[Known.identifier, Known],
+					[factory.number.identifier, factory.number],
+					[ViewOnly.identifier, ViewOnly],
+				]);
+				const stored = guardKnownDefinitions(toInitialSchema(Recursive), known);
+				const generated = getRuntimeSchemaDefinitions(stored, known);
+				const recursive = generated.get(Recursive.identifier);
+				assert(recursive !== undefined && isArrayNodeSchema(recursive));
+				assert.deepEqual(
+					normalizeAllowedTypes(recursive.info).evaluateSet(),
+					new Set([recursive, Known]),
+				);
+				assert.equal(generated.get(Known.identifier), Known);
+				assert.equal(generated.get(ViewOnly.identifier), ViewOnly);
+				assert.equal(known.has(Recursive.identifier), false);
+			});
 		});
 	});
 

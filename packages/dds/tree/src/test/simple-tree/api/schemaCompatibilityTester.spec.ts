@@ -34,7 +34,6 @@ import {
 	schemaStatics,
 	identifySchema,
 	StagedSchemaUpgradePolicy,
-	AnnotatedAllowedTypesInternal,
 	TreeViewConfigurationAlpha,
 	toInitialSchema,
 	toUpgradeSchema,
@@ -278,12 +277,10 @@ describe("checkSchemaCompatibility viewing incompatibilities", () => {
 	});
 });
 
-describe("unknown-type allowed-types annotation", () => {
+describe("unknown-type marker", () => {
 	it("tolerates allowed-type differences in both directions", () => {
 		const view = new TreeViewConfigurationAlpha({
-			schema: AnnotatedAllowedTypesInternal.createUnannotated([factory.string], {
-				allowUnknownTypes: true,
-			}),
+			schema: factory.required([factory.string, factory.unknown]),
 		});
 
 		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(factory.number));
@@ -303,9 +300,7 @@ describe("unknown-type allowed-types annotation", () => {
 			strict: StoredOnly,
 		}) {}
 		class ViewRoot extends oldFactory.object("Root", {
-			tolerant: AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
-				allowUnknownTypes: true,
-			}),
+			tolerant: oldFactory.required([ViewOnly, oldFactory.unknown]),
 			strict: ViewOnly,
 		}) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewRoot });
@@ -328,11 +323,9 @@ describe("unknown-type allowed-types annotation", () => {
 		]);
 	});
 
-	it("does not apply a field annotation to the document root", () => {
+	it("does not apply a child marker to the document root", () => {
 		class ViewRoot extends factory.object("rootIsolation", {
-			value: AnnotatedAllowedTypesInternal.createUnannotated([factory.string], {
-				allowUnknownTypes: true,
-			}),
+			value: factory.required([factory.string, factory.unknown]),
 		}) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewRoot });
 
@@ -347,12 +340,7 @@ describe("unknown-type allowed-types annotation", () => {
 		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
 		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
 		class StoredMap extends newFactory.map("Map", StoredOnly) {}
-		class ViewMap extends oldFactory.map(
-			"Map",
-			AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
-				allowUnknownTypes: true,
-			}),
-		) {}
+		class ViewMap extends oldFactory.mapAlpha("Map", [ViewOnly, oldFactory.unknown]) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewMap });
 
 		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredMap)).canView, true);
@@ -364,12 +352,7 @@ describe("unknown-type allowed-types annotation", () => {
 		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
 		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
 		class StoredArray extends newFactory.array("Array", StoredOnly) {}
-		class ViewArray extends oldFactory.array(
-			"Array",
-			AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
-				allowUnknownTypes: true,
-			}),
-		) {}
+		class ViewArray extends oldFactory.arrayAlpha("Array", [ViewOnly, oldFactory.unknown]) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewArray });
 
 		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredArray)).canView, true);
@@ -381,12 +364,10 @@ describe("unknown-type allowed-types annotation", () => {
 		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
 		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
 		class StoredRecord extends newFactory.record("Record", StoredOnly) {}
-		class ViewRecord extends oldFactory.record(
-			"Record",
-			AnnotatedAllowedTypesInternal.createUnannotated([ViewOnly], {
-				allowUnknownTypes: true,
-			}),
-		) {}
+		class ViewRecord extends oldFactory.recordAlpha("Record", [
+			ViewOnly,
+			oldFactory.unknown,
+		]) {}
 		const view = new TreeViewConfigurationAlpha({ schema: ViewRecord });
 
 		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredRecord)).canView, true);
@@ -397,9 +378,7 @@ describe("unknown-type allowed-types annotation", () => {
 		const viewLeaf = new LeafNodeSchema(identifier, ValueSchema.Number);
 		const storedLeaf = new LeafNodeSchema(identifier, ValueSchema.String);
 		const view = new TreeViewConfigurationAlpha({
-			schema: AnnotatedAllowedTypesInternal.createUnannotated([viewLeaf], {
-				allowUnknownTypes: true,
-			}),
+			schema: factory.required([viewLeaf, factory.unknown]),
 		});
 
 		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(storedLeaf));

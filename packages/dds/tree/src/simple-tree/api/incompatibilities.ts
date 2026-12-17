@@ -38,6 +38,7 @@ import {
 	createFieldSchema,
 	FieldKind,
 	FieldSchemaAlpha,
+	getFieldProps,
 	type FieldSchema,
 } from "../fieldSchema.js";
 import { LeafNodeSchema } from "../leafNodeSchema.js";
@@ -322,7 +323,7 @@ function* getNodeIncompatibilities(
 			);
 
 			yield* getFieldIncompatibilities(
-				createFieldSchema(FieldKind.Optional, view.info),
+				createFieldSchema(FieldKind.Optional, view.info, getFieldProps(view) ?? {}),
 				(stored as MapNodeStoredSchema).mapFields,
 				identifier,
 				undefined,
@@ -337,7 +338,7 @@ function* getNodeIncompatibilities(
 			);
 
 			yield* getFieldIncompatibilities(
-				createFieldSchema(FieldKind.Optional, view.info),
+				createFieldSchema(FieldKind.Optional, view.info, getFieldProps(view) ?? {}),
 				(stored as MapNodeStoredSchema).mapFields,
 				identifier,
 				undefined,
@@ -438,7 +439,7 @@ function* getFieldIncompatibilities(
 	}
 
 	yield* getAllowedTypeIncompatibilities(
-		view.allowedTypes,
+		view.allowedTypesFull,
 		stored.types,
 		identifier,
 		fieldKey,
@@ -503,7 +504,7 @@ function* getAllowedTypeIncompatibilities(
 
 	const incompatibilities = findExtraAllowedTypes(allowedTypes.types, stored);
 	if (
-		allowedTypes.metadata.allowUnknownTypes !== true &&
+		!allowedTypes.allowsUnknownTypes &&
 		(incompatibilities.view.length > 0 || incompatibilities.stored.length > 0)
 	) {
 		yield {

@@ -74,7 +74,7 @@ export function createTreeSchema(rootSchema: ImplicitFieldSchema): TreeSchema {
 }
 
 /**
- * Checks whether any allowed-types set in a view permits unknown types.
+ * Checks whether any field in a view permits unknown types.
  *
  * @param schema - The view schema to check.
  *
@@ -83,26 +83,14 @@ export function createTreeSchema(rootSchema: ImplicitFieldSchema): TreeSchema {
  * @internal
  */
 export function schemaAllowsUnknownTypes(schema: TreeSchema): boolean {
-	if (
-		normalizeAllowedTypesInternal(schema.root.allowedTypes).metadata.allowUnknownTypes === true
-	) {
-		return true;
-	}
-	for (const node of schema.definitions.values()) {
-		for (const types of getTreeNodeSchemaPrivateData(node).childAllowedTypes) {
-			if (normalizeAllowedTypesInternal(types).metadata.allowUnknownTypes === true) {
-				return true;
-			}
-		}
-	}
-	return false;
+	return getRootSchemaDerivedData(schema.root).allowsUnknownTypes;
 }
 
 /**
  * Transitive schema information shared by node components and root fields.
  * @remarks
  * Includes references with staged upgrades, regardless of the policy used for stored conversion.
- * Definitions and contexts are computed on demand; staging reachability is computed during schema analysis.
+ * Definitions and contexts are computed on demand; staging and unknown-type tolerance are computed during schema analysis.
  */
 export interface TransitiveSchemaInfo {
 	/**
@@ -121,6 +109,11 @@ export interface TransitiveSchemaInfo {
 	 * A `true` result does not guarantee different results for different policies, since staging can be redundant.
 	 */
 	readonly hasStagedSchema: boolean;
+
+	/**
+	 * Whether the root or any reachable field permits unknown types.
+	 */
+	readonly allowsUnknownTypes: boolean;
 
 	/**
 	 * Default unhydrated context for the reachable nodes, excluding root-field annotations.
@@ -165,6 +158,7 @@ export class SchemaComponent implements TransitiveSchemaInfo {
 		 */
 		public readonly dependencies: ReadonlySet<SchemaComponent>,
 		public readonly hasStagedSchema: boolean,
+		public readonly allowsUnknownTypes: boolean,
 	) {
 		assert(members.length > 0, 0xd9e /* A schema component must contain at least one node */);
 	}
@@ -294,6 +288,7 @@ export class RootSchemaDerivedData implements TransitiveSchemaInfo {
 	 */
 	#context: Context | undefined;
 	public readonly hasStagedSchema: boolean;
+	public readonly allowsUnknownTypes: boolean;
 
 	/**
 	 * Creates root-derived data without initializing an unhydrated context.
@@ -313,6 +308,9 @@ export class RootSchemaDerivedData implements TransitiveSchemaInfo {
 			root.isStagedOptional !== false ||
 			normalizeAllowedTypesInternal(root.allowedTypesFull).hasStagedTypes ||
 			[...components].some((component) => component.hasStagedSchema);
+		this.allowsUnknownTypes =
+			normalizeAllowedTypesInternal(root.allowedTypesFull).allowsUnknownTypes ||
+			[...components].some((component) => component.allowsUnknownTypes);
 	}
 
 	/**
@@ -818,11 +816,13 @@ function getOrCreateSchemaComponent(root: TreeNodeSchema): SchemaComponent {
 				const identities = new Set(members);
 				const dependencies = new Set<SchemaComponent>();
 				let hasStagedSchema = false;
+				let allowsUnknownTypes = false;
 				for (const schema of members) {
 					// Allowed type staging
 					for (const field of getTreeNodeSchemaPrivateData(schema).childAllowedTypes) {
 						const allowedTypes = normalizeAndEvaluateAnnotatedAllowedTypes(field);
 						hasStagedSchema ||= allowedTypes.hasStagedTypes;
+						allowsUnknownTypes ||= allowedTypes.allowsUnknownTypes;
 						for (const type of allowedTypes.types) {
 							if (!identities.has(type.type)) {
 								dependencies.add(getCompletedComponent(type.type));
@@ -839,8 +839,14 @@ function getOrCreateSchemaComponent(root: TreeNodeSchema): SchemaComponent {
 				}
 				for (const dependency of dependencies) {
 					hasStagedSchema ||= dependency.hasStagedSchema;
+					allowsUnknownTypes ||= dependency.allowsUnknownTypes;
 				}
-				const component = new SchemaComponent(members, dependencies, hasStagedSchema);
+				const component = new SchemaComponent(
+					members,
+					dependencies,
+					hasStagedSchema,
+					allowsUnknownTypes,
+				);
 				for (const schema of members) {
 					schemaComponentCache.set(schema, component);
 				}
