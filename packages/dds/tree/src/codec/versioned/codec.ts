@@ -318,6 +318,7 @@ export interface VersionDispatchingCodec<
 	 * The format version which this codec writes.
 	 * @remarks
 	 * Initially selected by {@link VersionDispatchingCodecBuilder.build} based on the provided options.
+	 * Write version may change after loading data, typically to write in a format consistent with support for new features.
 	 */
 	readonly writeVersion: TFormatVersion;
 }
