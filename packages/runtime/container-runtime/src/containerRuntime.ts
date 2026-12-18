@@ -735,7 +735,11 @@ export interface UnknownIncomingTypedMessage extends TypedMessage {
 type UnsequencedSignalEnvelope = Omit<ISignalEnvelope, "clientBroadcastSignalSequenceNumber">;
 
 /**
- * This object holds the parameters necessary for the {@link loadContainerRuntime} function.
+ * This object holds the parameters necessary for the
+ * {@link @fluidframework/container-runtime#loadContainerRuntime} function.
+ * @remarks
+ * `oldestSupportedClient` remains optional in this interface for source compatibility.
+ * The beta loader requires it at runtime.
  * @legacy @beta
  */
 export interface LoadContainerRuntimeParams {
@@ -800,24 +804,63 @@ export interface LoadContainerRuntimeParams {
 	 *
 	 */
 	oldestSupportedClient?: OldestSupportedClientVersion;
-
-	/**
-	 * Oldest version of Fluid Framework client that must be able to open and process documents
-	 * written by this container runtime.
-	 *
-	 * @remarks
-	 * See {@link LoadContainerRuntimeParams.oldestSupportedClient} for compatibility implications.
-	 *
-	 * Specifying both `oldestSupportedClient` and `minVersionForCollab` is an error.
-	 *
-	 * @deprecated 2.116.0. To be removed in 3.10.0. Use
-	 * {@link LoadContainerRuntimeParams.oldestSupportedClient} instead.
-	 * See {@link https://github.com/microsoft/FluidFramework/issues/27851} for context.
-	 */
-	minVersionForCollab?: OldestSupportedClientVersion;
 }
+
+/**
+ * Internal container runtime load parameters.
+ *
+ * @internal
+ */
+export type LoadContainerRuntime2Params = Omit<
+	LoadContainerRuntimeParams,
+	"registryEntries" | "runtimeOptions"
+> & {
+	/**
+	 * Mapping from data store types to their corresponding factories.
+	 */
+	registry: IFluidDataStoreRegistry;
+	/**
+	 * Constructor to use to create the ContainerRuntime instance.
+	 * @remarks
+	 * Defaults to {@link ContainerRuntime}.
+	 */
+	containerRuntimeCtor?: typeof ContainerRuntime;
+	/**
+	 * {@link @fluidframework/container-runtime#LoadContainerRuntimeParams.runtimeOptions}, except
+	 * with additional internal-only options.
+	 */
+	runtimeOptions?: IContainerRuntimeOptionsInternal;
+};
+
+/**
+ * Validates and returns the required compatibility choice.
+ *
+ * @remarks
+ * The public loaders and factories call this function because JavaScript callers and existing
+ * TypeScript declarations can omit {@link LoadContainerRuntimeParams.oldestSupportedClient}.
+ *
+ * @internal
+ */
+export function validateExplicitOldestSupportedClient(
+	params: Readonly<{
+		oldestSupportedClient?: OldestSupportedClientVersion | undefined;
+	}>,
+): OldestSupportedClientVersion {
+	const { oldestSupportedClient } = params;
+	if (oldestSupportedClient === null) {
+		throw new UsageError("Compatibility version must not be null.");
+	}
+	if (oldestSupportedClient === undefined) {
+		throw new UsageError("oldestSupportedClient must be specified.");
+	}
+	return oldestSupportedClient;
+}
+
 /**
  * This is meant to be used by a {@link @fluidframework/container-definitions#IRuntimeFactory} to instantiate a container runtime.
+ * @remarks
+ * Supply {@link LoadContainerRuntimeParams.oldestSupportedClient}.
+ * The loader checks this requirement at runtime so existing parameter declarations remain compatible.
  * @param params - An object which specifies all required and optional params necessary to instantiate a runtime.
  * @returns A runtime which provides all the functionality necessary to bind with the loader layer via the {@link @fluidframework/container-definitions#IRuntime} interface and provide a runtime environment via the {@link @fluidframework/container-runtime-definitions#IContainerRuntime} interface.
  * @legacy @beta
@@ -825,6 +868,8 @@ export interface LoadContainerRuntimeParams {
 export async function loadContainerRuntime(
 	params: LoadContainerRuntimeParams,
 ): Promise<IContainerRuntime & IRuntime> {
+	// Unlike the internal loader, this public API requires an explicit compatibility choice.
+	validateExplicitOldestSupportedClient(params);
 	return ContainerRuntime.loadRuntime({
 		...params,
 		registry: new FluidDataStoreRegistry(params.registryEntries),
@@ -832,8 +877,10 @@ export async function loadContainerRuntime(
 }
 
 /**
- * Alpha variant of {@link loadContainerRuntime} that returns the runtime in an
- * extendable object, allowing additional properties to be added in the future.
+ * Alpha variant of {@link @fluidframework/container-runtime#loadContainerRuntime} that returns
+ * the runtime in an extendable object, allowing additional properties to be added in the future.
+ * @remarks
+ * Unlike the beta loader, this function also requires `oldestSupportedClient` in TypeScript.
  *
  * @param params - An object which specifies all required and optional params necessary to instantiate a runtime.
  * @returns An object containing the runtime.
@@ -844,9 +891,15 @@ export async function loadContainerRuntime(
  *
  * @legacy @alpha
  */
-export async function loadContainerRuntimeAlpha(params: LoadContainerRuntimeParams): Promise<{
+export async function loadContainerRuntimeAlpha(
+	params: LoadContainerRuntimeParams & {
+		oldestSupportedClient: OldestSupportedClientVersion;
+	},
+): Promise<{
 	runtime: IContainerRuntime & IRuntime;
 }> {
+	// The internal loader accepts a missing value for compatibility, alpha does not.
+	validateExplicitOldestSupportedClient(params);
 	return ContainerRuntime.loadRuntime2({
 		...params,
 		registry: new FluidDataStoreRegistry(params.registryEntries),
@@ -918,11 +971,7 @@ export class ContainerRuntime
 	 * `loadRuntime` could be removed (replaced by `loadRuntime2` which could be renamed back to `loadRuntime`).
 	 */
 	public static async loadRuntime(
-		params: Omit<LoadContainerRuntimeParams, "registryEntries" | "runtimeOptions"> & {
-			registry: IFluidDataStoreRegistry;
-			containerRuntimeCtor?: typeof ContainerRuntime;
-			runtimeOptions?: IContainerRuntimeOptionsInternal;
-		},
+		params: LoadContainerRuntime2Params,
 	): Promise<ContainerRuntime> {
 		return ContainerRuntime.loadRuntime2(params).then((r) => r.runtime);
 	}
@@ -941,22 +990,7 @@ export class ContainerRuntime
 	 * Returns `{ runtime }` to allow future extensions (e.g. staging mode controls).
 	 */
 	public static async loadRuntime2(
-		params: Omit<LoadContainerRuntimeParams, "registryEntries" | "runtimeOptions"> & {
-			/**
-			 * Mapping from data store types to their corresponding factories.
-			 */
-			registry: IFluidDataStoreRegistry;
-			/**
-			 * Constructor to use to create the ContainerRuntime instance.
-			 * @remarks
-			 * Defaults to {@link ContainerRuntime}.
-			 */
-			containerRuntimeCtor?: typeof ContainerRuntime;
-			/**
-			 * {@link LoadContainerRuntimeParams.runtimeOptions}, except with additional internal only options.
-			 */
-			runtimeOptions?: IContainerRuntimeOptionsInternal;
-		},
+		params: LoadContainerRuntime2Params,
 	): Promise<{ runtime: ContainerRuntime }> {
 		const {
 			context,
@@ -968,23 +1002,10 @@ export class ContainerRuntime
 			containerScope = {},
 			containerRuntimeCtor = ContainerRuntime,
 			oldestSupportedClient: oldestSupportedClientParam,
-			// eslint-disable-next-line import-x/no-deprecated -- accepted for compatibility. See #27851
-			minVersionForCollab: deprecatedMinVersionForCollab,
 		} = params;
 
-		if (
-			oldestSupportedClientParam !== undefined &&
-			deprecatedMinVersionForCollab !== undefined
-		) {
-			throw new UsageError(
-				"Specify only one of oldestSupportedClient or minVersionForCollab (deprecated), not both.",
-			);
-		}
-		// Both internal names remain available while older Runtime, DataStore, and DDS packages migrate.
-		const minVersionForCollab =
-			oldestSupportedClientParam ??
-			deprecatedMinVersionForCollab ??
-			defaultMinVersionForCollab;
+		// Internal callers can omit the compatibility version. The public loaders require it.
+		const minVersionForCollab = oldestSupportedClientParam ?? defaultMinVersionForCollab;
 
 		if (context.taggedLogger === undefined) {
 			const error = new UsageError("Loader must provide a tagged logger");
@@ -1010,7 +1031,8 @@ export class ContainerRuntime
 		// with FF runtime 2.10.0 or later.
 		if (!isValidOldestSupportedClient(minVersionForCollab)) {
 			throw new UsageError(
-				`Invalid minVersionForCollab: ${minVersionForCollab}. It must be an existing FF version (i.e. 2.22.1).`,
+				`Invalid compatibility version: ${minVersionForCollab}. ` +
+					"`oldestSupportedClient` must be an existing FF version (i.e. 2.22.1).",
 			);
 		}
 		// We also validate that there is not a mismatch between `minVersionForCollab` and runtime options that
