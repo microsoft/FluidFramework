@@ -22,9 +22,10 @@ function errorCode(error: unknown): string | undefined {
 
 async function writeFile(...args: Parameters<typeof fs.promises.writeFile>): Promise<void> {
 	const [filename, data, options] = args;
+	// Ref names can't have a component starting with ".", so only loose objects match this path.
 	if (
 		typeof filename !== "string" ||
-		!/[\\/]objects[\\/][0-9a-f]{2}[\\/][0-9a-f]{38}$/u.test(filename)
+		!/[\\/]\.git[\\/]objects[\\/][0-9a-f]{2}[\\/][0-9a-f]{38}$/u.test(filename)
 	) {
 		return fs.promises.writeFile(...args);
 	}

@@ -347,6 +347,27 @@ describe("Tinylicious", () => {
 			assert.equal((await fs.promises.readFile(filename)).toString(), "object");
 		});
 
+		it("updates a ref whose path ends like a loose object path", async () => {
+			const first = await postJson("blobs", { content: "first", encoding: "utf-8" });
+			const second = await postJson("blobs", { content: "second", encoding: "utf-8" });
+			const ref = `heads/objects/aa/${"b".repeat(38)}`;
+			await postJson("refs", { ref: `refs/${ref}`, sha: first.sha });
+
+			const update = await fetch(`${url}/refs/${ref}`, {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sha: second.sha, force: true }),
+			});
+			assert.equal(update.status, 200);
+			await update.json();
+			const read = await fetch(`${url}/refs/${ref}`);
+			assert.equal(read.status, 200);
+			assert.equal(
+				((await read.json()) as { object: { sha: string } }).object.sha,
+				second.sha,
+			);
+		});
+
 		it("resolves contents without reading unrelated trees for tree, commit, and branch refs", async () => {
 			const { blob, root, commit, unrelated } = await createContentSummary();
 			const readFile = mock.method(gitFs.promises, "readFile");
