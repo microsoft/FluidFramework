@@ -64,6 +64,20 @@ function validateGitSha(sha: string): void {
 	}
 }
 
+const gitRefPrefix = "refs/";
+
+// Keep in sync with validateGitRef in gitrest-base utils/helpers.ts.
+function validateGitRef(ref: unknown): void {
+	if (
+		typeof ref !== "string" ||
+		!ref.startsWith(gitRefPrefix) ||
+		ref.includes("\\") ||
+		ref.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+	) {
+		throw new NetworkError(400, "Invalid Git ref.");
+	}
+}
+
 export class RestGitService {
 	private readonly restWrapper: RestWrapper;
 	private readonly lumberProperties: Record<string, any>;
@@ -315,6 +329,7 @@ export class RestGitService {
 	}
 
 	public async createRef(params: ICreateRefParamsExternal): Promise<git.IRef> {
+		validateGitRef(params.ref);
 		validateGitSha(params.sha);
 		// We modify this param to prevent writes to external storage if tenant is not linked
 		if (!this.writeToExternalStorage) {
@@ -437,6 +452,7 @@ export class RestGitService {
 	}
 
 	public async updateRef(ref: string, params: IPatchRefParamsExternal): Promise<git.IRef> {
+		validateGitRef(`${gitRefPrefix}${ref}`);
 		validateGitSha(params.sha);
 		// We modify this param to prevent writes to external storage if tenant is not linked
 		if (!this.writeToExternalStorage) {
@@ -446,6 +462,7 @@ export class RestGitService {
 	}
 
 	public async deleteRef(ref: string): Promise<void> {
+		validateGitRef(`${gitRefPrefix}${ref}`);
 		return this.delete(`/repos/${this.getRepoPath()}/git/refs/${ref}`);
 	}
 
