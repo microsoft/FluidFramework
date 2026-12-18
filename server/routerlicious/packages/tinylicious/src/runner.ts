@@ -34,6 +34,7 @@ export class TinyliciousRunner implements IRunner {
 	private runningDeferred?: Deferred<void>;
 
 	private stopP?: Promise<void>;
+	private fatalError?: Error;
 
 	constructor(
 		private readonly serverFactory: IWebServerFactory,
@@ -123,18 +124,24 @@ export class TinyliciousRunner implements IRunner {
 	 * Stops the server, then settles the promise returned by {@link TinyliciousRunner.start}. That promise rejects
 	 * when stopping because of an uncaught exception, so the process exits with an error code.
 	 *
-	 * @remarks Calling this more than once returns the result of the first call.
+	 * @remarks Calls share one close operation. An uncaught exception during close still fails `start()`.
 	 *
 	 * @param caller - What requested the stop, e.g. a signal name or `"uncaughtException"`.
 	 * @param uncaughtException - The uncaught exception, when `caller` is `"uncaughtException"`.
 	 * @returns A promise that resolves once the server has closed, and rejects if the server fails to close in time.
 	 */
 	public stop(caller?: string, uncaughtException?: unknown): Promise<void> {
-		this.stopP ??= this.stopCore(caller, uncaughtException);
+		if (caller === "uncaughtException") {
+			this.fatalError ??=
+				uncaughtException instanceof Error
+					? uncaughtException
+					: new Error(`Uncaught exception: ${String(uncaughtException)}`);
+		}
+		this.stopP ??= this.stopCore();
 		return this.stopP;
 	}
 
-	private async stopCore(caller: string | undefined, uncaughtException: unknown): Promise<void> {
+	private async stopCore(): Promise<void> {
 		if (this.server !== undefined) {
 			try {
 				const timeoutMs = getCloseTimeoutMs(this.config);
@@ -149,12 +156,8 @@ export class TinyliciousRunner implements IRunner {
 			}
 		}
 
-		if (caller === "uncaughtException") {
-			this.runningDeferred?.reject(
-				uncaughtException instanceof Error
-					? uncaughtException
-					: new Error(`Uncaught exception: ${String(uncaughtException)}`),
-			);
+		if (this.fatalError !== undefined) {
+			this.runningDeferred?.reject(this.fatalError);
 		} else {
 			this.runningDeferred?.resolve();
 		}

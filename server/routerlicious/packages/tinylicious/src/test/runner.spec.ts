@@ -26,10 +26,8 @@ import { WebServerFactory } from "../services";
  * depend on free TCP ports.
  */
 function getPipePath(): string {
-	const name = `tinylicious-test-${uuid()}`;
-	return process.platform === "win32"
-		? `\\\\.\\pipe\\${name}`
-		: path.join(os.tmpdir(), `${name}.sock`);
+	const name = uuid().replace(/-/gu, "");
+	return process.platform === "win32" ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), name);
 }
 
 async function canConnect(pipePath: string): Promise<boolean> {
@@ -44,7 +42,11 @@ async function canConnect(pipePath: string): Promise<boolean> {
 }
 
 async function waitUntilListening(pipePath: string): Promise<void> {
+	const deadline = Date.now() + 2000;
 	while (!(await canConnect(pipePath))) {
+		if (Date.now() >= deadline) {
+			throw new Error(`Timed out waiting for Tinylicious to listen on ${pipePath}`);
+		}
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
 }
@@ -97,6 +99,18 @@ describe("Tinylicious", () => {
 			await runner.stop("uncaughtException", uncaughtException);
 
 			await assert.rejects(runningP, uncaughtException);
+		});
+
+		it("stop - records an uncaught exception during signal shutdown", async () => {
+			const runner = createRunner(pipePath);
+			const runningP = runner.start();
+			await waitUntilListening(pipePath);
+			const uncaughtException = new Error("uncaught during shutdown");
+
+			const stopP = runner.stop("sigint");
+			assert.strictEqual(runner.stop("uncaughtException", uncaughtException), stopP);
+			await stopP;
+			await assert.rejects(runningP, (error) => error === uncaughtException);
 		});
 
 		it("start - fails with an error when the server cannot listen", async () => {
