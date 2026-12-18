@@ -41,13 +41,17 @@ Always include a `## Description` section, even if it is brief and somewhat redu
 
 # PR Body Template
 
-Read `.github/pull_request_template.md` from the repo root and use it as the starting point for the PR body. Fill in each relevant section, then **delete sections and placeholder text that don't apply** — do not leave empty sections.
+Read `.github/pull_request_template.md` from the repo root and use it as the starting point for the PR body.
+Replace the instructional text and example bullets with details about the change.
+Follow the host's requirements for template structure and any app-managed content.
+When the host requires all headings, keep them in order and write `None` for sections that do not apply.
+Otherwise, omit optional sections that do not apply.
 
 > CI requirement: the preamble line "Feel free to remove or alter parts of this template..." must be removed from the PR body. Leaving it in will cause the `.github/workflows/pr-validation.yml` check to fail.
 
 ## Notes on body sections
 
 - **`## Description`**: Focus on *why* and *impact*, not just what lines changed. For bug fixes, include repro steps or a test that demonstrates the fix.
-- **`## Breaking Changes`**: Only include when a change removes or alters public API surface or behavior in a way that requires consumer action (like migration or build-time updates). Link the wiki page.
-- **`## Reviewer Guidance`**: Always include the wiki link line. Add content if you have specific asks; delete the placeholder bullets if you don't. If design questions are unresolved, mark the PR as a draft.
+- **`## Breaking Changes`**: Describe any required consumer action, such as migration or build-time updates, and link to the breaking changes guidelines.
+- **`## Reviewer Guidance`**: Keep the pull request guidelines link and add any specific requests for reviewers. If design questions are unresolved, suggest a draft PR.
 - **Azure DevOps work items**: Reference inline in the body as `AB#<item-id>` if applicable (e.g. `AB#12345`). No dedicated section needed.
