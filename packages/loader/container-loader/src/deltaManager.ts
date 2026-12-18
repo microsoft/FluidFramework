@@ -690,7 +690,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private async getDeltas(
-		from: number, // inclusive
 		to: number | undefined, // exclusive
 		fetchReason: string,
 		callback: (messages: ISequencedDocumentMessage[]) => void,
@@ -710,39 +709,25 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			return;
 		}
 
-		let cancelFetch: (op: ISequencedDocumentMessage) => boolean;
-
-		if (to === undefined) {
-			// Unbound requests are made to proactively fetch ops, but also get up to date in cases where socket
-			// is silent (and connection is "read", thus we might not have any data on how far client is behind).
-			// Once we have any op coming in from socket, we can cancel it as it's not needed any more.
-			// That said, if we have socket connection, make sure we got ops up to checkpointSequenceNumber!
-			cancelFetch = (op: ISequencedDocumentMessage): boolean =>
-				op.sequenceNumber >= this.#lastObservedSeqNumber;
-		} else {
-			const lastExpectedOp = to - 1; // make it inclusive!
-
-			// It is possible that due to asynchrony (including await above), required ops were already
-			// received through delta stream. Validate that before moving forward.
-			if (this.lastQueuedSequenceNumber >= lastExpectedOp) {
-				this.logger.sendPerformanceEvent({
-					reason: fetchReason,
-					eventName: "ExtraStorageCall",
-					early: true,
-					from,
-					to,
-					...this.connectionManager.connectionVerboseProps,
-				});
-				return;
-			}
-
-			// Be prepared for the case where webSocket would receive the ops that we are trying to fill through
-			// storage. Ideally it should never happen (i.e. ops on socket are always ordered, and thus once we
-			// detected gap, this gap can't be filled in later on through websocket).
-			// And in practice that does look like the case. The place where this code gets hit is if we lost
-			// connection and reconnected (likely to another box), and new socket's initial ops contains these ops.
-			cancelFetch = (op: ISequencedDocumentMessage): boolean =>
-				op.sequenceNumber >= lastExpectedOp;
+		// The socket may have filled part or all of the gap while connecting to storage.
+		let from = this.lastQueuedSequenceNumber + 1;
+		if (to !== undefined && from >= to) {
+			this.logger.sendPerformanceEvent({
+				reason: fetchReason,
+				eventName: "ExtraStorageCall",
+				early: true,
+				from,
+				to,
+				...this.connectionManager.connectionVerboseProps,
+			});
+			return;
+		}
+		const n = this.previouslyProcessedMessage?.sequenceNumber;
+		if (n !== undefined && to === undefined) {
+			// A bounded read requires every requested op, but storage may have pruned the overlap.
+			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
+			assert(from > 1, 0x0f3 /* "not positive" */);
+			from--;
 		}
 
 		const controller = new AbortController();
@@ -750,10 +735,12 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 		const opListener = (op: ISequencedDocumentMessage): void => {
 			assert(op.sequenceNumber === this.lastQueuedSequenceNumber, 0x23a /* "seq#'s" */);
-			// Ops that are coming from this request should not cancel itself.
-			// This is useless for known ranges (to is defined) as it means request is over either way.
-			// And it will cancel unbound request too early, not allowing us to learn where the end of the file is.
-			if (!opsFromFetch && cancelFetch(op)) {
+			// Live progress makes a bounded range stale. processPendingOps will request any
+			// remaining gap. Keep open-ended reads until the socket catches up to the checkpoint.
+			if (
+				!opsFromFetch &&
+				(to !== undefined || op.sequenceNumber >= this.#lastObservedSeqNumber)
+			) {
 				controller.abort("DeltaManager getDeltas fetch cancelled");
 				this._inbound.off("push", opListener);
 			}
@@ -958,7 +945,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private enqueueMessages(
 		messages: ISequencedDocumentMessage[],
 		reason: string,
-		allowGaps = false,
+		fromPending = false,
 	): void {
 		if (this.handler === undefined) {
 			// We did not setup handler yet.
@@ -1018,7 +1005,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// Report if we found some issues
 			if (
 				duplicate !== 0 ||
-				(gap !== 0 && !allowGaps) ||
+				(gap !== 0 && !fromPending) ||
 				(initialGap > 0 && this.fetchReason === undefined)
 			) {
 				eventName = "enqueueMessages";
@@ -1094,6 +1081,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 							},
 						);
 						this.close(error);
+						return;
 					}
 				}
 			} else if (message.sequenceNumber === this.lastQueuedSequenceNumber + 1) {
@@ -1105,7 +1093,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			} else {
 				this.pending.push(message);
 				this.#cancelCheckpointWait?.();
-				this.#fetchMissingDeltas(reason, message.sequenceNumber);
+				// A gap across a reconnect would otherwise preempt the open-ended AfterConnection
+				// read that checks for an overwritten file. Try it once, then bound any remaining gap.
+				const checkOverlap =
+					!fromPending &&
+					this.previouslyProcessedMessage !== undefined &&
+					this.lastQueuedSequenceNumber === this.connectionSequenceBaseline;
+				this.#fetchMissingDeltas(reason, checkOverlap ? undefined : message.sequenceNumber);
 			}
 		}
 
@@ -1315,23 +1309,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		}
 
 		try {
-			let from = this.lastQueuedSequenceNumber + 1;
-
-			const n = this.previouslyProcessedMessage?.sequenceNumber;
-			if (n !== undefined && typeof target !== "number") {
-				// Ask for an overlap to detect an overwritten file on open-ended reads only.
-				// A bounded read requires every requested op, but storage may have pruned the overlap.
-				assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
-				assert(from > 1, 0x0f3 /* "not positive" */);
-				from--;
-			}
-
 			const fetchReason = `${reason}_fetch`;
 			this.fetchReason = fetchReason;
 
 			const read = async (): Promise<void> =>
 				this.getDeltas(
-					from,
 					typeof target === "number" ? target : undefined,
 					fetchReason,
 					(messages) => {
@@ -1406,7 +1388,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		this.pending = [];
 		// Given that we do not track where these ops came from any more, it's not very
 		// actionably to report gaps in this range.
-		this.enqueueMessages(pendingSorted, `${reason}_pending`, true /* allowGaps */);
+		this.enqueueMessages(pendingSorted, `${reason}_pending`, true /* fromPending */);
 
 		// Re-entrancy is ignored by fetchMissingDeltas, execution will come here when it's over
 		if (this.fetchReason === undefined) {
