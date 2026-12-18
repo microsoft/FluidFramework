@@ -133,6 +133,16 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async deleteMany(filter: any): Promise<any> {
+		// Keys only encode indexed fields, so a filter on any other field would delete values it excludes.
+		const unindexedFields = Object.keys(filter).filter(
+			(field) => !this.property.indexes.includes(field),
+		);
+		if (unindexedFields.length > 0) {
+			throw new Error(
+				`deleteMany only supports indexed fields, not: ${unindexedFields.join(", ")}`,
+			);
+		}
+
 		if (this.property.limit === undefined) {
 			// Without a range index, a filter identifies at most one value.
 			return this.deleteOne(filter);
@@ -239,6 +249,7 @@ export class Collection<T> implements ICollection<T> {
 
 	/**
 	 * Generates the inclusive key range for a query on a collection whose last index is a number.
+	 * Values must satisfy every bound, and a missing bound leaves that end of the range open.
 	 * The stream limits the number of results, not the sequence numbers, since earlier ops may have been pruned.
 	 */
 	private getRangeKeys(query: any): { gte: string; lte: string } {
@@ -250,18 +261,15 @@ export class Collection<T> implements ICollection<T> {
 		}
 
 		const key = this.getQueryKey(query, indexes.length - 1);
-		const from =
-			typeof condition?.$gt === "number"
-				? condition.$gt + 1
-				: typeof condition?.$gte === "number"
-				? condition.$gte
-				: 1;
-		const to =
-			typeof condition?.$lt === "number"
-				? condition.$lt - 1
-				: typeof condition?.$lte === "number"
-				? condition.$lte
-				: Number.MAX_SAFE_INTEGER;
+		// Sequence numbers are integers, so exclusive bounds become the adjacent inclusive bounds.
+		const from = Math.max(
+			typeof condition?.$gt === "number" ? condition.$gt + 1 : Number.MIN_SAFE_INTEGER,
+			typeof condition?.$gte === "number" ? condition.$gte : Number.MIN_SAFE_INTEGER,
+		);
+		const to = Math.min(
+			typeof condition?.$lt === "number" ? condition.$lt - 1 : Number.MAX_SAFE_INTEGER,
+			typeof condition?.$lte === "number" ? condition.$lte : Number.MAX_SAFE_INTEGER,
+		);
 
 		return {
 			gte: `${key}!${charwise.encode(Number(from))}`,

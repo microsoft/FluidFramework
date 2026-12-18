@@ -383,6 +383,43 @@ describe("Tinylicious", () => {
 						);
 						assert.deepStrictEqual(await findDeltas(otherDocumentId), otherDeltas);
 					});
+
+					it("deleteMany - applies every bound of a range", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [0, 1, 2, 3, 4, 5].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						await c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $gt: 1, $gte: 4 },
+						});
+						await c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $lt: 3, $lte: 0 },
+						});
+
+						assert.deepStrictEqual(await c.find(query, {}), deltas.slice(1, 4));
+					});
+
+					it("deleteMany - keeps ops excluded by a field that is not indexed", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [1, 2].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						const deleteP = c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $lte: 2 },
+							"operation.clientId": "other",
+						});
+
+						// LevelDB selects values only by their indexed fields, so it rejects other fields.
+						await (configFactory.name === "levelDb"
+							? assert.rejects(deleteP, /indexed/)
+							: deleteP);
+						assert.deepStrictEqual(await c.find(query, {}), deltas);
+					});
 				});
 
 				// The local orderer opens this collection for every document, even when local checkpoints are disabled.
