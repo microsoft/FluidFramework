@@ -177,7 +177,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
-	#lastGapOverlap: number | undefined;
+	#retryWithoutOverlap:
+		| { sequenceNumber: number; target: number | "checkpoint"; controller?: AbortController }
+		| undefined;
 	#cancelCheckpointWait: (() => void) | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
@@ -540,6 +542,10 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private connectHandler(connection: IConnectionDetailsInternal): void {
 		this.refreshDelayInfo(this.#deltaStreamDelayId);
 
+		// A retry based on the previous connection's history must check the overlap again.
+		this.#retryWithoutOverlap?.controller?.abort("DeltaManager reconnected");
+		this.#retryWithoutOverlap = undefined;
+
 		const props = this.connectionManager.connectionVerboseProps;
 		props.connectionLastQueuedSequenceNumber = this.lastQueuedSequenceNumber;
 		props.connectionLastObservedSeqNumber = this.#lastObservedSeqNumber;
@@ -691,7 +697,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private async getDeltas(
-		requestedTo: number | undefined, // exclusive
+		target: number | "checkpoint" | undefined,
 		fetchReason: string,
 		callback: (messages: ISequencedDocumentMessage[]) => void,
 		cacheOnly: boolean,
@@ -711,6 +717,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		}
 
 		// The socket may have filled part or all of the gap while connecting to storage.
+		const requestedTo = typeof target === "number" ? target : undefined;
 		let from = this.lastQueuedSequenceNumber + 1;
 		if (requestedTo !== undefined && from >= requestedTo) {
 			this.logger.sendPerformanceEvent({
@@ -723,21 +730,21 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			});
 			return;
 		}
+		const controller = new AbortController();
 		const n = this.previouslyProcessedMessage?.sequenceNumber;
-		// Check the op preceding each gap once, even if an earlier prefetch read it.
-		// If storage pruned it, processPendingOps retries the same gap without the overlap.
+		// A strict driver can discard the whole batch if the overlap was pruned.
+		// Only skip it on retries of the same gap or checkpoint at the same sequence.
+		const retry = this.#retryWithoutOverlap;
 		let awaitingGapOverlap = false;
-		if (n !== undefined && (requestedTo === undefined || n !== this.#lastGapOverlap)) {
+		if (retry !== undefined && retry.sequenceNumber === n && retry.target === target) {
+			retry.controller = controller;
+		} else if (n !== undefined) {
 			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
 			assert(from > 1, 0x0f3 /* "not positive" */);
 			from--;
-			if (requestedTo !== undefined) {
-				this.#lastGapOverlap = n;
-				awaitingGapOverlap = true;
-			}
+			awaitingGapOverlap = requestedTo !== undefined;
 		}
 
-		const controller = new AbortController();
 		let opsFromFetch = false;
 
 		const opListener = (op: ISequencedDocumentMessage): void => {
@@ -768,7 +775,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 			while (true) {
 				const result = await stream.read();
-				if (result.done) {
+				if (result.done || controller.signal.aborted) {
 					break;
 				}
 				awaitingGapOverlap = false;
@@ -796,6 +803,12 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				to: requestedTo,
 			});
 		} finally {
+			this.#retryWithoutOverlap =
+				target !== undefined &&
+				n === this.lastQueuedSequenceNumber &&
+				!controller.signal.aborted
+					? { sequenceNumber: n, target }
+					: undefined;
 			if (controller.signal.aborted) {
 				this.logger.sendTelemetryEvent({
 					eventName: "DeltaManager_GetDeltasAborted",
@@ -1332,7 +1345,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 			const read = async (): Promise<void> =>
 				this.getDeltas(
-					typeof target === "number" ? target : undefined,
+					target,
 					fetchReason,
 					(messages) => {
 						this.refreshDelayInfo(this.#deltaStorageDelayId);

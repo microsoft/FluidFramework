@@ -658,6 +658,60 @@ describe("Loader", () => {
 					deltaManager.dispose();
 				});
 
+				it("rechecks the overlap when reconnect interrupts a required-only read", async () => {
+					seq = 6;
+					const previous = generateOp();
+					const missing = [generateOp(), generateOp()];
+					const held = generateOp();
+					const initialMessages: ISequencedDocumentMessage[] = [];
+					const reads: [number, number | undefined][] = [];
+					const fallback = new Deferred<ISequencedDocumentMessage[]>();
+					let fallbackSignal: AbortSignal | undefined;
+					await startDeltaManager(
+						true,
+						logger,
+						() => ({
+							fetchMessages(from, to, signal) {
+								if (to === undefined) {
+									return streamFromMessages(Promise.resolve([]));
+								}
+								reads.push([from, to]);
+								assert(reads.length <= 3, "Unexpected repeated overlap probe");
+								if (from === 7) {
+									fallbackSignal = signal;
+									// The old request can still deliver a batch after cancellation.
+									signal?.addEventListener("abort", () => fallback.resolve(missing));
+									return streamFromMessages(fallback.promise);
+								}
+								const stored = [{ ...previous, clientId: "different" }, ...missing];
+								return streamFromMessages(Promise.resolve(reads.length === 1 ? [] : stored));
+							},
+						}),
+						{ initialMessages, lastProcessedSequenceNumber: 5 },
+					);
+					await yieldEventLoop();
+					deltaConnection.emitOp(docId, [previous, held]);
+					await yieldEventLoop();
+					assert.deepEqual(reads, [
+						[6, 9],
+						[7, 9],
+					]);
+					initialMessages.push(generateOp());
+					deltaConnection.emitError({
+						errorType: DriverErrorTypes.genericError,
+						message: "Reconnect with op 10",
+						canRetry: true,
+					});
+					await yieldEventLoop();
+					fallback.resolve(missing);
+					await yieldEventLoop();
+					assert.equal(deltaManager.lastSequenceNumber, 6);
+					assert.equal(fallbackSignal?.aborted, true);
+					assert.deepEqual(reads[2], [6, 9]);
+					assert(isFluidError(expectedError));
+					assert.equal(expectedError.errorType, DriverErrorTypes.fileOverwrittenInStorage);
+				});
+
 				for (const scenario of [
 					"overwritten overlap",
 					"pruned overlap",
@@ -1053,6 +1107,21 @@ describe("Loader", () => {
 						},
 					};
 				}
+
+				it("skips a pruned overlap on checkpoint retries until the queue advances", async () => {
+					const { calls, showThrough } = await startStalledReader();
+					showThrough(3, 2);
+					await clock.tickAsync(0);
+					assert.equal(deltaManager.lastSequenceNumber, 3);
+					showThrough(9, 4);
+					await clock.tickAsync(100);
+					assert.equal(deltaManager.lastSequenceNumber, 9);
+					assert.deepEqual(
+						calls.map(({ from }) => from),
+						[1, 1, 2, 3, 4],
+					);
+					assert(calls.every(({ to }) => to === undefined));
+				});
 
 				it("yields, backs off on overlap-only reads, and recovers a quiet tail after prolonged lag", async () => {
 					const mockLogger = new MockLogger();
