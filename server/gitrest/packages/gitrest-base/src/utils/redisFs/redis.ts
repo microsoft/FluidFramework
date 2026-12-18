@@ -53,6 +53,13 @@ export interface IRedis {
 	keysByPrefix(keyPrefix: string): Promise<string[]>;
 }
 
+/**
+ * Escapes Redis glob metacharacters so the input matches literally in a KEYS/SCAN pattern.
+ */
+function escapeGlobPattern(input: string): string {
+	return input.replace(/[*?[\\\]]/g, "\\$&");
+}
+
 export class Redis implements IRedis {
 	private readonly expireAfterSeconds: number = 60 * 60 * 24;
 	private readonly prefix: string = "fs";
@@ -145,7 +152,7 @@ export class Redis implements IRedis {
 			async () =>
 				this.redisClientConnectionManager
 					.getRedisClient()
-					.keys(`${this.getKey(keyPrefix)}*`),
+					.keys(`${escapeGlobPattern(this.getKey(keyPrefix))}*`),
 			RedisFsApis.KeysByPrefix,
 			this.parameters?.enableRedisMetrics ?? false,
 			this.parameters?.redisApiMetricsSamplingPeriod,
@@ -154,7 +161,8 @@ export class Redis implements IRedis {
 			},
 		);
 		// Remove the prefix from the keys before returning them.
-		return result.map((key) => key.replace(`${this.prefix}:`, ""));
+		const storedKeyPrefixLength = this.getKey("").length;
+		return result.map((key) => key.slice(storedKeyPrefixLength));
 	}
 
 	/**
@@ -360,9 +368,11 @@ export class HashMapRedis implements IRedis {
 	}
 
 	/**
-	 * Checks if the provided field is a root directory field contained in the hashmap key.
+	 * Checks if the provided field is the hashmap key's directory or one of its ancestor directories.
 	 */
 	private isFieldRootDirectory(field: string): boolean {
-		return this.hashMapKey.startsWith(field);
+		const directory = field.replace(/\/+$/, "");
+		const root = this.hashMapKey.replace(/\/+$/, "");
+		return directory === "" || root === directory || root.startsWith(`${directory}/`);
 	}
 }
