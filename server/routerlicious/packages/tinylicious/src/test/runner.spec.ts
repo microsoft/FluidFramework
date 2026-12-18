@@ -113,6 +113,35 @@ describe("Tinylicious", () => {
 			await assert.rejects(runningP, (error) => error === uncaughtException);
 		});
 
+		it("stop - fails start without an unhandled rejection while checking the port", async () => {
+			const runner = createRunner(pipePath);
+			let finishPortCheck!: () => void;
+			const portCheck = new Promise<void>((resolve) => {
+				finishPortCheck = resolve;
+			});
+			// Named pipes skip the port check, so make it wait like the check of a TCP port does.
+			(runner as unknown as { ensurePortIsFree: () => Promise<void> }).ensurePortIsFree =
+				async () => portCheck;
+			const unhandledRejections: unknown[] = [];
+			const onUnhandledRejection = (reason: unknown): void => {
+				unhandledRejections.push(reason);
+			};
+			process.on("unhandledRejection", onUnhandledRejection);
+			try {
+				const runningP = runner.start();
+				const uncaughtException = new Error("uncaught while checking the port");
+				await runner.stop("uncaughtException", uncaughtException);
+				// Node reports rejections that have no handler after the current task.
+				await new Promise((resolve) => setImmediate(resolve));
+				finishPortCheck();
+
+				await assert.rejects(runningP, (error) => error === uncaughtException);
+				assert.deepStrictEqual(unhandledRejections, []);
+			} finally {
+				process.off("unhandledRejection", onUnhandledRejection);
+			}
+		});
+
 		it("start - fails with an error when the server cannot listen", async () => {
 			const occupyingServer = net.createServer();
 			await new Promise<void>((resolve) => occupyingServer.listen(pipePath, resolve));

@@ -54,6 +54,9 @@ export class TinyliciousRunner implements IRunner {
 
 		// eslint-disable-next-line import-x/no-deprecated
 		this.runningDeferred = new Deferred<void>();
+		// Stopping during the port check rejects this before it is returned, so mark that rejection as handled.
+		// The promise returned below still rejects.
+		this.runningDeferred.promise.catch(() => undefined);
 
 		// Make sure provided port is unoccupied
 		try {
