@@ -16,9 +16,10 @@ import { RestOrArray, assertWithMessage, fail, unwrapRestOrArray } from './Commo
 import { newEditId } from './EditUtilities.js';
 import { SharedTreeEvent } from './EventTypes.js';
 import { EditId } from './Identifiers.js';
+import type { ISharedTree } from './ISharedTree.js';
 import { CachingLogViewer } from './LogViewer.js';
 import { RevisionView } from './RevisionView.js';
-import { EditCommittedHandler, SharedTree } from './SharedTree.js';
+import type { EditCommittedHandler, SharedTree } from './SharedTree.js';
 import { EditingResult, GenericTransaction, TransactionInternal, ValidEditingResult } from './TransactionInternal.js';
 import { TreeView } from './TreeView.js';
 import { ChangeInternal, Edit, EditStatus } from './persisted-types/index.js';
@@ -125,11 +126,12 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
 
 	public disposed: boolean = false;
 
-	protected constructor(tree: SharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler) {
+	protected constructor(tree: ISharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler) {
 		super((_event, error: unknown) => {
 			this.tree.emit('error', error);
 		});
-		this.tree = tree;
+		// ISharedTree is sealed, so SharedTree is its only implementation.
+		this.tree = tree as SharedTree;
 		this.logger = createChildLogger({ logger: this.tree.logger, namespace: 'Checkout' });
 		if (tree.logViewer instanceof CachingLogViewer) {
 			this.cachingLogViewer = tree.logViewer;
