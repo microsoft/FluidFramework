@@ -160,7 +160,6 @@ describe("chunkTree", () => {
 					type: stringSchema.identifier,
 					value: values[index],
 				});
-				chunk.referenceRemoved();
 			}
 		});
 	}
@@ -242,7 +241,6 @@ describe("chunkTree", () => {
 				const chunk = uniformChunkFromCursor(cursor, numberShape, 3, true);
 				assert.equal(chunk.values, collectedValues);
 				assert.deepEqual(chunk.values, [10, 20, 30]);
-				chunk.referenceRemoved();
 			} finally {
 				UniformChunk.takeValues = takeValues;
 			}
@@ -373,8 +371,6 @@ describe("chunkTree", () => {
 					mapCursorField(output.cursor(), (node) => node.value),
 					[1, 2, 3, 4],
 				);
-				output.referenceRemoved();
-				source.referenceRemoved();
 			});
 		}
 
@@ -405,8 +401,6 @@ describe("chunkTree", () => {
 			);
 			const result = new SequenceChunk(chunks);
 			assertChunkCursorEquals(result, numberSequenceField(2));
-			result.referenceRemoved();
-			sequence.referenceRemoved();
 		});
 
 		it("keeps short fields flat and groups long fields with the default chunker", () => {
@@ -415,29 +409,24 @@ describe("chunkTree", () => {
 				defaultSchemaPolicy,
 				defaultIncrementalEncodingPolicy,
 			);
-			try {
-				for (const length of [1, 2, 3, 64, 65, 4097]) {
-					const expected = Array.from({ length }, () => ({
-						type: brand<TreeNodeSchemaIdentifier>(structOptional.identifier),
-					}));
-					const chunks = chunkField(cursorForJsonableTreeField(expected), {
-						policy,
-						idCompressor: undefined,
-					});
-					assert(chunks.length <= defaultChunkPolicy.sequenceChunkSplitThreshold);
-					assert(
-						chunks.every((chunk) =>
-							length <= defaultChunkPolicy.sequenceChunkSplitThreshold
-								? chunk instanceof BasicChunk
-								: chunk instanceof SequenceChunk,
-						),
-					);
-					const result = new SequenceChunk(chunks);
-					assertChunkCursorEquals(result, expected);
-					result.referenceRemoved();
-				}
-			} finally {
-				policy.dispose();
+			for (const length of [1, 2, 3, 64, 65, 4097]) {
+				const expected = Array.from({ length }, () => ({
+					type: brand<TreeNodeSchemaIdentifier>(structOptional.identifier),
+				}));
+				const chunks = chunkField(cursorForJsonableTreeField(expected), {
+					policy,
+					idCompressor: undefined,
+				});
+				assert(chunks.length <= defaultChunkPolicy.sequenceChunkSplitThreshold);
+				assert(
+					chunks.every((chunk) =>
+						length <= defaultChunkPolicy.sequenceChunkSplitThreshold
+							? chunk instanceof BasicChunk
+							: chunk instanceof SequenceChunk,
+					),
+				);
+				const result = new SequenceChunk(chunks);
+				assertChunkCursorEquals(result, expected);
 			}
 		});
 
@@ -756,7 +745,6 @@ describe("chunkTree", () => {
 			);
 			slice.referenceRemoved();
 			assert.equal(source.isShared(), false);
-			source.referenceRemoved();
 		});
 
 		it("supports empty ranges and rejects out-of-bounds ranges without moving the cursor", () => {
@@ -769,7 +757,6 @@ describe("chunkTree", () => {
 				);
 				assert.equal(slice.topLevelLength, 0);
 				assert.equal(source.mode, CursorLocationType.Fields);
-				slice.referenceRemoved();
 			}
 			for (const range of [
 				{ start: -1, end: 1 },
@@ -902,10 +889,6 @@ describe("chunkTree", () => {
 			for (const child of children) {
 				assert(!child.isShared());
 			}
-			for (const chunk of chunks) {
-				chunk.referenceRemoved();
-			}
-			input.referenceRemoved();
 		});
 
 		it("deep rechunking reaches uniform descendants of polymorphic parents", () => {
@@ -936,8 +919,6 @@ describe("chunkTree", () => {
 			assert.deepEqual(child.values, [42]);
 			assert(input.fields.get(key)?.[0] instanceof BasicChunk);
 			assert(!input.isShared());
-			output.referenceRemoved();
-			input.referenceRemoved();
 		});
 
 		it("deep rechunking reuses existing uniform chunks without traversing them", () => {
@@ -1021,7 +1002,6 @@ describe("chunkTree", () => {
 			});
 			assert(chunks[0] instanceof BasicChunk);
 			assertChunkCursorEquals(chunks[0], [{ type, value: 42 }]);
-			chunks[0].referenceRemoved();
 		});
 
 		it("initial chunking splits oversized shapes into smaller uniform descendants", () => {
@@ -1048,7 +1028,6 @@ describe("chunkTree", () => {
 			const child = output.fields.get(key)?.[0];
 			assert(child instanceof UniformChunk);
 			assert.deepEqual(child.values, [42]);
-			output.referenceRemoved();
 		});
 
 		it("deep rechunking preserves a basic root when explicitly requested", () => {
@@ -1069,8 +1048,6 @@ describe("chunkTree", () => {
 			});
 			assert.notEqual(output, input);
 			assert(output.fields.get(key)?.[0] instanceof UniformChunk);
-			output.referenceRemoved();
-			input.referenceRemoved();
 		});
 
 		it("chunks 10 points into UniformChunks of topLevelLength 4 and reads values via the cursor", () => {

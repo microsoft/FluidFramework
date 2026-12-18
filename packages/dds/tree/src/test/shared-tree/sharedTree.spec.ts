@@ -3634,8 +3634,6 @@ describe("SharedTree", () => {
 				runtimeFactory.processAllMessages();
 				assert.deepEqual([...sourceView.root], ["target", "a", "b", "source"]);
 				assert.deepEqual([...targetView.root], ["target", "a", "b", "source"]);
-				sourceView.dispose();
-				targetView.dispose();
 			});
 		}
 	});

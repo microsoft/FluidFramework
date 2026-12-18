@@ -131,22 +131,17 @@ describe("SchematizingSimpleTreeView", () => {
 			}
 			const first = getView(viewConfig);
 			const second = getView(viewConfig);
-			try {
-				first.initialize(firstRoot);
-				second.initialize(secondRoot);
-				const firstContext = getKernel(first.root).context;
-				const secondContext = getKernel(second.root).context;
-				assert(firstContext.flexContext.isHydrated());
-				assert(secondContext.flexContext.isHydrated());
-				assert.notStrictEqual(firstContext, secondContext);
-				assert.strictEqual(firstContext.schema, viewConfig.definitions);
-				assert.strictEqual(secondContext.schema, viewConfig.definitions);
-				assert.strictEqual(getKernel(first.root.child).context, firstContext);
-				assert.equal(reads, 0);
-			} finally {
-				first.dispose();
-				second.dispose();
-			}
+			first.initialize(firstRoot);
+			second.initialize(secondRoot);
+			const firstContext = getKernel(first.root).context;
+			const secondContext = getKernel(second.root).context;
+			assert(firstContext.flexContext.isHydrated());
+			assert(secondContext.flexContext.isHydrated());
+			assert.notStrictEqual(firstContext, secondContext);
+			assert.strictEqual(firstContext.schema, viewConfig.definitions);
+			assert.strictEqual(secondContext.schema, viewConfig.definitions);
+			assert.strictEqual(getKernel(first.root.child).context, firstContext);
+			assert.equal(reads, 0);
 		});
 
 		describe("schema hash", () => {
@@ -164,7 +159,6 @@ describe("SchematizingSimpleTreeView", () => {
 				);
 
 				assert.equal(view.compatibility.canInitialize, true);
-				view.dispose();
 			});
 
 			it("rejects an incorrect hash when constructing the view", () => {
@@ -319,7 +313,6 @@ describe("SchematizingSimpleTreeView", () => {
 					assert.deepEqual(restored.schemaVersion.stored, new Map([["schemaVersion", 3]]));
 					restored.upgradeSchema();
 					assert.equal(changes, 1);
-					restored.dispose();
 				} else {
 					assert.throws(() => restored.upgradeSchema(), /cannot be upgraded/);
 					assert.equal(changes, 0);
@@ -383,8 +376,6 @@ describe("SchematizingSimpleTreeView", () => {
 			current.root = "enabled by rollback upgrade";
 			provider.synchronizeMessages();
 			assert.equal(rollback.root, "enabled by rollback upgrade");
-			current.dispose();
-			rollback.dispose();
 		});
 
 		const versionCases: {
@@ -521,7 +512,6 @@ describe("SchematizingSimpleTreeView", () => {
 				next.root = true;
 				assert.equal(next.root, true);
 				unsubscribe();
-				next.dispose();
 
 				// Reusing the rollback configuration for a new document must not inherit another document's history.
 				// Only its configured versions and unstaged number type are initialized.
@@ -531,7 +521,6 @@ describe("SchematizingSimpleTreeView", () => {
 				assert.throws(() => {
 					fresh.root = "not enabled in new documents";
 				});
-				fresh.dispose();
 			});
 		}
 
@@ -561,7 +550,6 @@ describe("SchematizingSimpleTreeView", () => {
 				view.upgradeSchema();
 				assert.equal(changes, 1);
 				unsubscribe();
-				view.dispose();
 			});
 		}
 	});
@@ -587,7 +575,6 @@ describe("SchematizingSimpleTreeView", () => {
 				value: computeSchemaHash(schema.number),
 				tag: TelemetryDataTag.SchemaArtifact,
 			});
-			view.dispose();
 		});
 
 		it("logs the upgrade target hash but not no-op upgrades", () => {
@@ -615,7 +602,6 @@ describe("SchematizingSimpleTreeView", () => {
 				value: computeSchemaHash(upgradedSchema),
 				tag: TelemetryDataTag.SchemaArtifact,
 			});
-			view.dispose();
 		});
 
 		/**
@@ -664,7 +650,6 @@ describe("SchematizingSimpleTreeView", () => {
 				value: targetHash,
 				tag: TelemetryDataTag.SchemaArtifact,
 			});
-			viewV2.dispose();
 		});
 
 		it("does not log hashes without schema identity", () => {
@@ -686,7 +671,6 @@ describe("SchematizingSimpleTreeView", () => {
 					).length,
 				0,
 			);
-			view.dispose();
 		});
 
 		it("increases versions while retaining staged types and skips repeated upgrades", () => {
@@ -725,7 +709,6 @@ describe("SchematizingSimpleTreeView", () => {
 				value: computeSchemaHash([schema.number, schema.string]),
 				tag: TelemetryDataTag.SchemaArtifact,
 			});
-			view.dispose();
 		});
 	});
 
@@ -742,7 +725,6 @@ describe("SchematizingSimpleTreeView", () => {
 			assert.equal(reopened.compatibility.canView, true);
 			assert.equal(reopened.compatibility.canInitialize, false);
 			assert.equal(reopened.root, undefined);
-			reopened.dispose();
 		});
 
 		it("rejects replacing an initialized empty root through a different view schema", () => {
@@ -791,7 +773,6 @@ describe("SchematizingSimpleTreeView", () => {
 			assert.equal(view.compatibility.canInitialize, true);
 			view.initialize(5);
 			assert.equal(view.root, 5);
-			view.dispose();
 		});
 
 		it("keeps the existing content and view usable after a second initialization attempt", () => {
@@ -805,7 +786,6 @@ describe("SchematizingSimpleTreeView", () => {
 			assert.equal(view.root, 5);
 			view.root = 6;
 			assert.equal(view.root, 6);
-			view.dispose();
 		});
 
 		it("still breaks the checkout if an error escapes the initialization edit", () => {
@@ -1413,7 +1393,6 @@ describe("SchematizingSimpleTreeView", () => {
 			v2View.upgradeSchema();
 			assert.equal(v2View.compatibility.canView, true);
 			assert.equal(v2View.root, 42);
-			v2View.dispose();
 		});
 
 		it("compatible empty schema", () => {
