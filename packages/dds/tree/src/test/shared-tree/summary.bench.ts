@@ -5,7 +5,6 @@
 
 import { strict as assert } from "node:assert";
 
-import { IsoBuffer } from "@fluid-internal/client-utils";
 import {
 	BenchmarkType,
 	benchmarkDuration,
@@ -42,7 +41,11 @@ import {
 	makeJsWideTreeWithEndValue,
 	WideRoot,
 } from "../scalableTestTrees.js";
-import { TestTreeProviderLite, configureBenchmarkHooks } from "../utils.js";
+import {
+	TestTreeProviderLite,
+	configureBenchmarkHooks,
+	serializedSummarySize,
+} from "../utils.js";
 
 // TODO: these tests currently only cover tree content.
 // It might make sense to extend them to cover complex collaboration windows.
@@ -68,8 +71,7 @@ describe("Summary benchmarks", () => {
 			const provider = new TestTreeProviderLite();
 			const tree = provider.trees[0];
 			const { summary } = tree.getAttachSummary(true);
-			const summaryString = JSON.stringify(summary);
-			const summarySize = IsoBuffer.from(summaryString).byteLength;
+			const summarySize = serializedSummarySize(summary);
 			assert(summarySize < 900);
 		});
 
@@ -78,8 +80,7 @@ describe("Summary benchmarks", () => {
 			minLength: number,
 			maxLength: number,
 		): CollectedData {
-			const summaryString = JSON.stringify(summaryTree);
-			const summarySize = IsoBuffer.from(summaryString).byteLength;
+			const summarySize = serializedSummarySize(summaryTree);
 			assert(summarySize > minLength);
 			assert(summarySize < maxLength);
 			return [
