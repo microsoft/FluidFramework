@@ -130,6 +130,7 @@ export {
 	DetachedFieldIndex,
 	expandDetachedFieldRanges,
 	type DetachedFieldIndexCheckpoint,
+	type DetachedFieldIndexRestorePoint,
 	type ReadOnlyDetachedFieldIndex,
 } from "./detachedFieldIndex.js";
 
