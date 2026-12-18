@@ -54,10 +54,9 @@ Our general strategy for this is as follows:
 -   Because the browser ecosystem is more complex (bunders, etc.), we improve our odds of success by making
     the browser the default. Only Node.js relies on remapping via the export map.
 
--   We further simplify things by only using the export map to resolve the initial entrypoint. We do not
-    rely on export maps to remap imports within the module. (Basically, the browser / node.js specific
-    implementations fork at the entrypoint and from that point on explicitly import browser or node
-    specific files.)
+-   The shared base64 helpers import `#platform-buffer`.
+    The private `imports` map selects the native buffer implementation under the `node` condition
+    and the browser implementation by default, just like the package entrypoint.
 
 In Node.js, `require("@fluid-internal/client-utils")` loads the same ESM entrypoint as `import`.
 The package does not build a separate CommonJS copy.
