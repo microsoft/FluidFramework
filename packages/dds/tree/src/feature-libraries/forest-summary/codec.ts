@@ -4,7 +4,7 @@
  */
 
 import { assert, oob } from "@fluidframework/core-utils/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 
 import {
 	VersionDispatchingCodecBuilder,
@@ -75,7 +75,7 @@ function makeForestSummarizerCodec(
  */
 export const forestCodecBuilder = VersionDispatchingCodecBuilder.build("Forest", [
 	{
-		minVersionForCollab: lowestMinVersionForCollab,
+		minVersionForCollab: oldestSupportedClientVersionFloor,
 		formatVersion: ForestFormatVersion.v1,
 		codec: (options: CodecWriteOptions) =>
 			makeForestSummarizerCodec(options, ForestFormatVersion.v1),
