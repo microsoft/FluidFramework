@@ -7,7 +7,7 @@
 
 import { createEmitter } from "@fluid-internal/client-utils";
 import type { HasListeners, Listenable } from "@fluidframework/core-interfaces/internal";
-import { assert, fail } from "@fluidframework/core-utils/internal";
+import { assert, fail, oob } from "@fluidframework/core-utils/internal";
 
 import {
 	type Brand,
@@ -260,6 +260,13 @@ export interface AnchorNode extends INormalizedUpPath<AnchorNode> {
 	 * Caller is responsible for freeing the returned Anchor, and must not use the AnchorNode after that.
 	 */
 	getOrCreateChildRef(key: FieldKey, index: number): [Anchor, AnchorNode];
+
+	/**
+	 * Gets the children of this node which have AnchorNodes, in no particular order.
+	 *
+	 * Does NOT add refs, so the returned AnchorNodes must be used with care: changes to the anchors may dispose them.
+	 */
+	anchoredChildren(): Iterable<AnchorNode>;
 }
 
 /**
@@ -367,6 +374,13 @@ export class AnchorSet implements AnchorLocator {
 	 */
 	public isEmpty(): boolean {
 		return this.root.children.size === 0;
+	}
+
+	/**
+	 * Whether a visitor from {@link AnchorSet.acquireVisitor} is in use, meaning this set is in the middle of being updated for a change.
+	 */
+	public isUpdating(): boolean {
+		return this.activeVisitor !== undefined;
 	}
 
 	public locate(anchor: Anchor): AnchorNode | undefined {
@@ -1228,6 +1242,13 @@ class PathNode extends ReferenceCountedBase implements AnchorNode {
 		return field === undefined ? undefined : binaryFind(field, index);
 	}
 
+	public *anchoredChildren(): Iterable<PathNode> {
+		assert(this.status === Status.Alive, "PathNode must be alive");
+		for (const field of this.children.values()) {
+			yield* field;
+		}
+	}
+
 	/**
 	 * Removes reference from this to `child`.
 	 * Since PathNodes are doubly linked,
@@ -1237,9 +1258,8 @@ class PathNode extends ReferenceCountedBase implements AnchorNode {
 		assert(this.status === Status.Alive, 0x40e /* PathNode must be alive */);
 		const key = child.parentField;
 		const field = this.children.get(key);
-		// TODO: should do more optimized search (ex: binary search or better) using child.parentIndex()
 		// Note that this is the index in the list of child paths, not the index within the field
-		const childIndex = field?.indexOf(child) ?? -1;
+		const childIndex = field === undefined ? -1 : positionOfChild(field, child);
 		assert(childIndex !== -1, 0x35c /* child must be parented to be removed */);
 		field?.splice(childIndex, 1);
 		if (field?.length === 0) {
@@ -1275,6 +1295,31 @@ class PathNode extends ReferenceCountedBase implements AnchorNode {
 			this.status = Status.Disposed;
 		}
 	}
+}
+
+/**
+ * Finds the position of `child` in `children`, the children of a field, which are normally sorted by parentIndex.
+ * @returns The position, or -1 if `child` is not in `children`.
+ * @remarks
+ * Looks for `child` by its parentIndex, then searches the whole array if `children` are not sorted.
+ */
+function positionOfChild(children: readonly PathNode[], child: PathNode): number {
+	const index = child.parentIndex;
+	// When every node of the field is anchored, each child's position is its index.
+	if (children[index] === child) {
+		return index;
+	}
+	let min = 0;
+	let max = children.length;
+	while (min < max) {
+		const mid = Math.floor((min + max) / 2);
+		if ((children[mid] ?? oob()).parentIndex < index) {
+			min = mid + 1;
+		} else {
+			max = mid;
+		}
+	}
+	return children[min] === child ? min : children.indexOf(child);
 }
 
 /**
