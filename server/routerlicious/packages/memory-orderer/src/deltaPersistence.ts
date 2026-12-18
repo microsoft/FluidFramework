@@ -610,7 +610,7 @@ export class DeltaPersistence {
 				delayMs:
 					explicitDelayMs === undefined
 						? Math.min(intervalMs, maxComputedRetryIntervalMs)
-						: intervalMs,
+						: Math.max(1, intervalMs), // Yield to shutdown even when retryAfterMs is zero.
 				errorClass: "retryableNetworkError",
 			};
 		}
@@ -657,7 +657,7 @@ export class DeltaPersistence {
 			expected.set(identityOf(row), row);
 		}
 		const found = new Map<string, number>();
-		const conflicting: number[] = [];
+		const conflicting = new Set<number>();
 		for (const storedRow of stored) {
 			const identity = identityOf(storedRow);
 			const row = expected.get(identity);
@@ -666,11 +666,15 @@ export class DeltaPersistence {
 			}
 			found.set(identity, (found.get(identity) ?? 0) + 1);
 			if (!isEqual(persistedContents(storedRow), persistedContents(row))) {
-				conflicting.push(sequenceNumberOf(row));
+				conflicting.add(sequenceNumberOf(row));
 			}
 		}
 		slice.ambiguous = false;
-		if (conflicting.length > 0) {
+		const isConfirmed = (row: any): boolean =>
+			found.get(identityOf(row)) === 1 && !conflicting.has(sequenceNumberOf(row));
+		this.confirm(slice.remaining.filter(isConfirmed));
+		slice.remaining = slice.remaining.filter((row) => !isConfirmed(row));
+		if (conflicting.size > 0) {
 			throw new DeltaPersistenceError(
 				`Storage holds different ops with the same sequence numbers: ${formatRanges(
 					conflicting,
@@ -687,9 +691,6 @@ export class DeltaPersistence {
 				"corrupt",
 			);
 		}
-		const persisted = slice.remaining.filter((row) => found.has(identityOf(row)));
-		this.confirm(persisted);
-		slice.remaining = slice.remaining.filter((row) => !found.has(identityOf(row)));
 	}
 
 	private terminalError(

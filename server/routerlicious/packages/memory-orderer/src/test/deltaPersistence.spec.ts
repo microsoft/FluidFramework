@@ -359,6 +359,22 @@ describe("DeltaPersistence", () => {
 			assert.equal(persistence.hasPendingWork(), false);
 		});
 
+		it("yields to shutdown when a retryable error requests zero delay", async () => {
+			const { timers, store, persistence, write } = createHarness();
+			store.insertHook = () => {
+				throw retryableError(0);
+			};
+			const result = write(createRows(1, 1));
+			await timers.advance(0);
+
+			assert.equal(store.inserts, 1);
+			assert.equal(store.finds, 0);
+			assert.equal(timers.pendingCount, 1);
+			persistence.close();
+			assert.equal((await rejection(result)).failure, "closed");
+			assert.equal(timers.pendingCount, 0);
+		});
+
 		it("honors an explicit retryAfterMs longer than the backoff cap", async () => {
 			const { timers, store, write } = createHarness();
 			let failed = false;
@@ -492,7 +508,7 @@ describe("DeltaPersistence", () => {
 
 		it("treats a different row with the same identity as a conflict", async () => {
 			const { store, persistence, write } = createHarness();
-			store.commit([createRow(2, "conflicting")]);
+			store.commit([createRow(1), createRow(2, "conflicting")]);
 			store.insertHook = () => {
 				throw duplicateKeyError();
 			};
@@ -502,17 +518,18 @@ describe("DeltaPersistence", () => {
 			assert.equal(error.failure, "conflict");
 			assert(error.message.includes(": 2"), error.message);
 			assert.equal(store.inserts, 1);
-			assert.equal(reportedRanges(persistence.close(), "Not persisted"), "1-3");
+			assert.equal(reportedRanges(persistence.close(), "Not persisted"), "2-3");
 		});
 
 		it("treats more than one row for an identity as corruption", async () => {
-			const { store, write } = createHarness();
-			store.commit([createRow(1), createRow(1)]);
+			const { store, persistence, write } = createHarness();
+			store.commit([createRow(1), createRow(1), createRow(2)]);
 			store.insertHook = () => {
 				throw duplicateKeyError();
 			};
 
 			assert.equal((await rejection(write(createRows(1, 2)))).failure, "corrupt");
+			assert.equal(reportedRanges(persistence.close(), "Not persisted"), "1");
 		});
 
 		it("accepts a write that reported a permanent failure if every row is found", async () => {
