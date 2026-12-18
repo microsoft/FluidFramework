@@ -78,11 +78,11 @@ If a client tries to enable a runtime option that requires a version higher than
 // Simplified view of the validation map (see containerCompatibility.ts for full details)
 const runtimeOptionsAffectingDocSchemaConfigValidationMap: ConfigValidationMap<RuntimeOptionsAffectingDocSchema> =
 	{
-		enableGroupedBatching: configValueToMinVersionForCollab([
+		enableGroupedBatching: configValueToOldestSupportedClient([
 			[false, "2.0.0"],
 			[true, "2.0.0"],
 		]),
-		createBlobPayloadPending: configValueToMinVersionForCollab([
+		createBlobPayloadPending: configValueToOldestSupportedClient([
 			[undefined, "2.0.0"],
 			[true, "2.40.0"],
 		]),
@@ -174,7 +174,7 @@ CC#4 (`"2.100.0"`), CC#5 (`"2.130.0"`), CC#6 (`"2.160.0"`), CC#7 (`"2.190.0"`), 
 - **At CC#7** the window shifts to CC#4 through CC#7. The oldest supported
   version (`2.100.0`) is above the `2.95.0` threshold, so every client in the
   window understands the feature. The gate can be removed once
-  `lowestMinVersionForCollab` is `>= 2.95.0`. This becomes possible at the CC#7 designation.
+  `oldestSupportedClientVersionFloor` is `>= 2.95.0`. This becomes possible at the CC#7 designation.
 
 ### How to remove a feature gate
 
@@ -209,20 +209,20 @@ Once a checkpoint has aged out of the supported window, the runtime's compatibil
 
 To tighten runtime enforcement:
 
-1. **Advance `lowestMinVersionForCollab`:** Update the deployed-client floor in
+1. **Advance `oldestSupportedClientVersionFloor`:** Update the deployed-client floor in
    [compatibilityBase.ts](./packages/runtime/runtime-utils/src/compatibilityBase.ts)
    to match the oldest checkpoint still in the supported window.
-   `lowestMinVersionForCollab` is the absolute minimum value a customer can
+   `oldestSupportedClientVersionFloor` is the absolute minimum value a customer can
    pass as `oldestSupportedClient` — values below it cause a `UsageError` at
    runtime. Include a changeset noting the raised minimum supported version,
    since this is a customer-visible breaking change. If
-   `lowestMinVersionForCollab` advances across a major version boundary
+   `oldestSupportedClientVersionFloor` advances across a major version boundary
    (e.g., `2.x` → `3.x`), also narrow the `OldestSupportedClientVersion` type in
    [compatibilityDefinitions.ts](./packages/runtime/runtime-definitions/src/compatibilityDefinitions.ts)
    to drop the now-unsupported major from its definition.
 2. **Keep omission aligned with the floor:** While customer-facing APIs still permit
    `oldestSupportedClient` to be omitted, update `defaultMinVersionForCollab` to the same
-   value as `lowestMinVersionForCollab`. Omitted and explicit floor values must use the
+   value as `oldestSupportedClientVersionFloor`. Omitted and explicit floor values must use the
    same configuration and unsafe-option validation. Remove this fallback once those APIs
    require the setting.
 
@@ -232,7 +232,7 @@ Fluid's end-to-end test suite automatically generates cross-client compatibility
 variations using `describeCompat()` with `"FullCompat"`. The variations test
 cross-client compatibility scenarios by using one version of the Fluid runtime for
 creating containers and a different version for loading containers. Prior checkpoints
-below `lowestMinVersionForCollab` are excluded because they are outside the supported
+below `oldestSupportedClientVersionFloor` are excluded because they are outside the supported
 deployed-client range.
 
 **Example:** With current build `3.0.0` (N) and in-window prior Compatibility
@@ -265,7 +265,7 @@ The `test-version-utils` package provides infrastructure for testing compatibili
 - [containerCompatibility.ts](./packages/runtime/container-runtime/src/containerCompatibility.ts) — `RuntimeOptionsAffectingDocSchema` type, configuration maps (`runtimeOptionsAffectingDocSchemaConfigMap`, `runtimeOptionsAffectingDocSchemaConfigValidationMap`), and validation logic
 - [containerRuntime.ts](./packages/runtime/container-runtime/src/containerRuntime.ts) — `oldestSupportedClient` parameter and runtime initialization
 - [documentSchema.ts](./packages/runtime/container-runtime/src/summary/documentSchema.ts) — `IDocumentSchemaFeatures` interface, `documentSchemaSupportedConfigs`, and `DocumentsSchemaController`
-- [compatibilityBase.ts](./packages/runtime/runtime-utils/src/compatibilityBase.ts) — `ConfigMap`, `ConfigValidationMap`, and `getConfigsForMinVersionForCollab` utilities
+- [compatibilityBase.ts](./packages/runtime/runtime-utils/src/compatibilityBase.ts) — `ConfigMap`, `ConfigValidationMap`, and `getConfigsForOldestSupportedClient` utilities
 
 ### Testing
 

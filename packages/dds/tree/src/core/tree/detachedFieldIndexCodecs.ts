@@ -5,7 +5,7 @@
 
 import { unreachableCase } from "@fluidframework/core-utils/internal";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 
 import {
 	VersionDispatchingCodecBuilder,
@@ -30,7 +30,7 @@ export const detachedFieldIndexCodecBuilder = VersionDispatchingCodecBuilder.bui
 	"DetachedFieldIndex",
 	[
 		{
-			minVersionForCollab: lowestMinVersionForCollab,
+			minVersionForCollab: oldestSupportedClientVersionFloor,
 			formatVersion: DetachedFieldIndexFormatVersion.v1,
 			codec: (buildData: BuildData) =>
 				makeDetachedNodeToFieldCodecV1(buildData.revisionTagCodec, buildData.idCompressor),
