@@ -55,6 +55,7 @@ import { BranchCommitEnricher } from "./branchCommitEnricher.js";
 import type { ChangeEnricher } from "./changeEnricher.js";
 import { DefaultResubmitMachine } from "./defaultResubmitMachine.js";
 import { EditManager, minimumPossibleSequenceNumber } from "./editManager.js";
+import type { CompactionPairs } from "./compactionTypes.js";
 import { makeEditManagerCodecBuilder } from "./editManagerCodecs.js";
 import type { EditManagerFormatVersion, SeqNumber } from "./editManagerFormatCommons.js";
 import { EditManagerSummarizer } from "./editManagerSummarizer.js";
@@ -287,6 +288,25 @@ export class SharedTreeCore<
 			);
 		}
 		builder.addWithStats(summarizablesTreeKey, summarizableBuilder.getSummaryTree());
+	}
+
+	/**
+	 * Checks and applies candidate pairs in order, skipping ineligible pairs.
+	 * @remarks
+	 * Each current commit must immediately precede its target in retained main history.
+	 * The target keeps its identity and contains both changes after compaction.
+	 * Collaboration and registered-fork bounds preserve history needed by incoming edits,
+	 * branch rebasing, and undo/redo revertibles.
+	 * Pending local edits are not candidates and do not block eligible sequenced history.
+	 * Deferred trimming is completed internally.
+	 * Earlier pairs remain applied if a later composition throws.
+	 * @param pairs - Candidate `[current, target]` pairs; the target survives.
+	 * @returns The number of pairs compacted.
+	 * @throws If composition fails.
+	 */
+	@throwIfBroken
+	public compactHistory(pairs: CompactionPairs<TChange>): number {
+		return this.editManager.compactHistory(pairs);
 	}
 
 	protected async loadInternal(

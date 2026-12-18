@@ -19,6 +19,7 @@ import {
 	type DeltaRoot,
 	type FieldKey,
 	type RevisionTag,
+	type RevisionInfo,
 	type TaggedChange,
 	emptyDelta,
 } from "../core/index.js";
@@ -256,6 +257,12 @@ export class TestChangeRebaser implements ChangeRebaser<TestChange> {
 
 	public getRevisions(change: TestChange): Set<RevisionTag | undefined> {
 		return new Set();
+	}
+
+	public getRevisionInfos(change: TaggedChange<TestChange>): readonly RevisionInfo[] {
+		return change.revision === undefined
+			? []
+			: [{ revision: change.revision, rollbackOf: change.rollbackOf }];
 	}
 
 	public changeRevision(change: TestChange): TestChange {

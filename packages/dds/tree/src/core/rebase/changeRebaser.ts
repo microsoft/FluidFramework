@@ -51,10 +51,15 @@ export interface ChangeRebaser<TChangeset> {
 	 * @param changes - The changes to invert.
 	 * @param isRollback - Whether the inverted change is meant to rollback a change on a branch as is the case when
 	 * performing a sandwich rebase.
-	 * @param revision - The revision for the invert changeset.
 	 * This flag is relevant to merge semantics that are dependent on edit sequencing order:
 	 * - In the context of an undo, this function inverts a change that is sequenced and applied before the produced inverse.
 	 * - In the context of a rollback, this function inverts a change that is sequenced after but applied before the produced inverse.
+	 * @param revision - The revision tag for the inverse changeset.
+	 * @param getInverseRevision - Returns the rollback revision for each original revision.
+	 * Required for multi-revision rollbacks; ignored for ordinary undo.
+	 * Results must be stable for repeated inputs and distinct for different inputs.
+	 * For example, A and B map to rollbackA and rollbackB, respectively.
+	 * Without this callback, a single-revision rollback uses `revision`.
 	 * @returns the inverse of `changes`.
 	 *
 	 * `compose([changes, inverse(changes)])` be equal to `compose([])`:
@@ -64,6 +69,7 @@ export interface ChangeRebaser<TChangeset> {
 		changes: TaggedChange<TChangeset>,
 		isRollback: boolean,
 		revision: RevisionTag,
+		getInverseRevision?: (originalRevision: RevisionTag) => RevisionTag,
 	): TChangeset;
 
 	/**
@@ -110,6 +116,16 @@ export interface ChangeRebaser<TChangeset> {
 	 * Retrieves the set of revisions associated with the given change.
 	 */
 	getRevisions(change: TChangeset): Set<RevisionTag | undefined>;
+
+	/**
+	 * Returns constituent revision metadata in composition order, including rollback targets.
+	 *
+	 * @param change - The opaque changeset payload and its outer revision tag.
+	 * @returns For A+B tagged B, metadata for both A and B, not just B.
+	 * Falls back to the outer tag and its rollback target when constituent metadata is unavailable.
+	 * Unlike {@link ChangeRebaser.getRevisions}, this includes the ordering and rollback relationships needed by rebasing.
+	 */
+	getRevisionInfos(change: TaggedChange<TChangeset>): readonly RevisionInfo[];
 
 	/**
 	 * Produces a changeset that is equivalent to the given `change`, but with all references to its own revisions replaced according to the given `replacer`.
