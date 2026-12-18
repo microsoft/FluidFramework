@@ -45,6 +45,15 @@ export async function callbackToPromise(
 	});
 }
 
+function getValueByKey(propertyBag, key: string) {
+	const keys = key.split(".");
+	let v = propertyBag;
+	for (const splitKey of keys) {
+		v = v[splitKey];
+	}
+	return v;
+}
+
 export class Collection<T> implements ICollection<T> {
 	/**
 	 * The last pending update of each key, which the next update of that key waits for (see `serializeUpdate`).
@@ -159,7 +168,16 @@ export class Collection<T> implements ICollection<T> {
 			return this.deleteOne(filter);
 		}
 
-		const keys = await readStream<string>(this.db.createKeyStream(this.getRangeKeys(filter)));
+		const entries = await readStream<{ key: string; value: unknown }>(
+			this.db.createReadStream(this.getRangeKeys(filter)),
+		);
+		// Keys join IDs without escaping "!", so the range can also contain the keys of another document.
+		const identityIndexes = this.property.indexes.slice(0, -1);
+		const keys = entries
+			.filter(({ value }) =>
+				identityIndexes.every((index) => getValueByKey(value, index) === filter[index]),
+			)
+			.map(({ key }) => key);
 		await callbackToPromise((callback) =>
 			this.db.batch(
 				keys.map((key) => ({ type: "del", key })),
@@ -221,15 +239,6 @@ export class Collection<T> implements ICollection<T> {
 
 	// Generate an insertion key for a value based on index structure.
 	private getKey(value: any) {
-		function getValueByKey(propertyBag, key: string) {
-			const keys = key.split(".");
-			let v = propertyBag;
-			for (const splitKey of keys) {
-				v = v[splitKey];
-			}
-			return v;
-		}
-
 		const values: any[] = [];
 		for (const key of this.property.indexes) {
 			const innerValue = getValueByKey(value, key);
@@ -285,7 +294,9 @@ export class Collection<T> implements ICollection<T> {
 
 	/**
 	 * Generates the inclusive key range for a query on a collection whose last index is a number.
-	 * Values must satisfy every bound, and a missing bound leaves that end of the range open.
+	 * Values must satisfy every bound. A missing upper bound leaves that end of the range open, but a missing lower
+	 * bound starts it at 0: sequence numbers aren't negative, and keys below that can belong to another document
+	 * whose ID is the queried ID followed by "!" (for example "a!E" for "a").
 	 * The stream limits the number of results, not the sequence numbers, since earlier ops may have been pruned.
 	 */
 	private getRangeKeys(query: any): { gte: string; lte: string } {
@@ -299,8 +310,8 @@ export class Collection<T> implements ICollection<T> {
 		const key = this.getQueryKey(query, indexes.length - 1);
 		// Sequence numbers are integers, so exclusive bounds become the adjacent inclusive bounds.
 		const from = Math.max(
-			typeof condition?.$gt === "number" ? condition.$gt + 1 : Number.MIN_SAFE_INTEGER,
-			typeof condition?.$gte === "number" ? condition.$gte : Number.MIN_SAFE_INTEGER,
+			typeof condition?.$gt === "number" ? condition.$gt + 1 : 0,
+			typeof condition?.$gte === "number" ? condition.$gte : 0,
 		);
 		const to = Math.min(
 			typeof condition?.$lt === "number" ? condition.$lt - 1 : Number.MAX_SAFE_INTEGER,

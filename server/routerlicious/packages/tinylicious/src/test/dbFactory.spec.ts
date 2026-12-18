@@ -352,6 +352,19 @@ describe("Tinylicious", () => {
 						assert.deepStrictEqual(await c.find(query, {}), deltas.slice(1));
 					});
 
+					it('find - excludes ops of a document whose ID is the queried ID followed by "!"', async () => {
+						const deltas = [createTestDelta(testTenantId, "a", 1)];
+						await c.insertMany(
+							[...deltas, createTestDelta(testTenantId, "a!E", 1)],
+							false,
+						);
+
+						assert.deepStrictEqual(
+							await c.find({ tenantId: testTenantId, documentId: "a" }, {}),
+							deltas,
+						);
+					});
+
 					it("deleteMany - numeric equality removes only the matching op", async () => {
 						const query = { tenantId: testTenantId, documentId: testDocumentId };
 						const deltas = [1, 2, 3].map((sequenceNumber) =>
@@ -437,6 +450,27 @@ describe("Tinylicious", () => {
 							? assert.rejects(deleteP, /indexed/)
 							: deleteP);
 						assert.deepStrictEqual(await c.find(query, {}), deltas);
+					});
+
+					it("deleteMany - keeps ops of another document with the same key prefix", async () => {
+						// LevelDB keys join the IDs with "!", so both documents' keys start with "tenant!a!document!".
+						const deltas = [1, 2].map((sequenceNumber) =>
+							createTestDelta("tenant", "a!document", sequenceNumber),
+						);
+						const otherDeltas = [3, 4].map((sequenceNumber) =>
+							createTestDelta("tenant!a", "document", sequenceNumber),
+						);
+						await c.insertMany([...deltas, ...otherDeltas], false);
+						await c.deleteMany({
+							"tenantId": "tenant",
+							"documentId": "a!document",
+							"operation.sequenceNumber": { $lte: 4 },
+						});
+
+						assert.deepStrictEqual(
+							await c.find({ tenantId: "tenant!a", documentId: "document" }, {}),
+							otherDeltas,
+						);
 					});
 				});
 
