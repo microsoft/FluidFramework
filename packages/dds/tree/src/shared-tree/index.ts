@@ -15,6 +15,7 @@ export {
 	type ForestOptions,
 	type ITreeInternal,
 	exportSimpleSchema,
+	getRuntimeSchemaDefinitions,
 	type SharedTreeKernelView,
 	persistedToSimpleSchema,
 	getCodecTreeForSharedTreeFormat,

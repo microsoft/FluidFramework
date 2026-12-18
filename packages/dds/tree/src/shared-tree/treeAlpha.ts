@@ -43,6 +43,8 @@ import {
 import {
 	asIndex,
 	getKernel,
+	unknownSchema,
+	type UnknownSchema,
 	TreeNode,
 	type Unhydrated,
 	tryGetSchema,
@@ -244,6 +246,19 @@ export interface TreeIdentifierUtils {
  * @sealed @alpha
  */
 export interface TreeAlpha {
+	/**
+	 * Gets the application schema for a node or leaf value.
+	 *
+	 * @param node - The node or leaf value to query.
+	 * @returns The declared schema, or {@link SchemaStaticsAlpha.unknown} for a node whose type is absent from the view schema.
+	 *
+	 * @remarks
+	 * Unknown nodes retain their identity; they are not replaced with the symbol.
+	 * Leaf values always return their built-in schemas because primitive values carry no view context.
+	 * This alpha lookup does not change {@link TreeNodeApi.schema}.
+	 */
+	schema(node: TreeNode | TreeLeafValue): TreeNodeSchema | UnknownSchema;
+
 	/**
 	 * {@inheritDoc (TreeBeta:interface).on}
 	 * @deprecated Use {@link (TreeBeta:interface).on} instead.
@@ -821,6 +836,16 @@ function trackObservations<TResult>(
  * @alpha
  */
 export const TreeAlpha: TreeAlpha = {
+	schema(node: TreeNode | TreeLeafValue): TreeNodeSchema | UnknownSchema {
+		if (isTreeNode(node)) {
+			const kernel = getKernel(node);
+			return kernel.context.knownSchema.get(kernel.schema.identifier) === kernel.schema
+				? kernel.schema
+				: unknownSchema;
+		}
+		return treeNodeApi.schema(node);
+	},
+
 	on<K extends keyof TreeChangeEventsBeta<TNode>, TNode extends TreeNode>(
 		node: TNode,
 		eventName: K,
