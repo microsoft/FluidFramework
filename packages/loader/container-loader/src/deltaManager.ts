@@ -177,7 +177,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
-	#checkpointRetryTimer: PromiseTimer | undefined;
+	#cancelCheckpointWait: (() => void) | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
 	#currentlyProcessingOps: boolean = false;
@@ -847,7 +847,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	#clearQueues(): void {
-		this.#checkpointRetryTimer?.clear();
+		this.#cancelCheckpointWait?.();
 		this.closeAbortController.abort("DeltaManager is closed");
 
 		this._inbound.clear();
@@ -1100,10 +1100,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				this.#validateClientSequenceNumberConsistency(message);
 				this.lastQueuedSequenceNumber = message.sequenceNumber;
 				this.previouslyProcessedMessage = message;
+				this.#cancelCheckpointWait?.();
 				this._inbound.push(message);
 			} else {
 				this.pending.push(message);
-				this.#checkpointRetryTimer?.clear();
+				this.#cancelCheckpointWait?.();
 				this.#fetchMissingDeltas(reason, message.sequenceNumber);
 			}
 		}
@@ -1317,12 +1318,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			let from = this.lastQueuedSequenceNumber + 1;
 
 			const n = this.previouslyProcessedMessage?.sequenceNumber;
-			if (n !== undefined) {
-				// If we already processed at least one op, then we have this.previouslyProcessedMessage populated
-				// and can use it to validate that we are operating on same file, i.e. it was not overwritten.
-				// Knowing about this mechanism, we could ask for op we already observed to increase validation.
-				// This is especially useful when coming out of offline mode or loading from
-				// very old cached (by client / driver) snapshot.
+			if (n !== undefined && typeof target !== "number") {
+				// Ask for an overlap to detect an overwritten file on open-ended reads only.
+				// A bounded read requires every requested op, but storage may have pruned the overlap.
 				assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
 				assert(from > 1, 0x0f3 /* "not positive" */);
 				from--;
@@ -1362,41 +1360,35 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			this.lastQueuedSequenceNumber === queued &&
 			queued < this.#lastObservedSeqNumber;
 
-		await read();
-		if (!stalled()) {
-			return;
-		}
-
 		const start = performanceNow();
-		let reported = false;
+		const diagnostic = setTimeout(() => {
+			this.logger.sendPerformanceEvent({
+				eventName: "CheckpointStorageLag",
+				duration: performanceNow() - start,
+				lastQueuedSequenceNumber: queued,
+				lastObservedSequenceNumber: this.#lastObservedSeqNumber,
+			});
+		}, 30_000);
 		let delayMs: number | undefined;
 		// Yield one timer turn before applying the driver's exponential backoff.
 		const timer = new PromiseTimer(0, () => {});
-		this.#checkpointRetryTimer = timer;
-		const wake = (): void => timer.clear();
-		this._inbound.on("push", wake);
+		this.#cancelCheckpointWait = (): void => {
+			this.#cancelCheckpointWait = undefined;
+			clearTimeout(diagnostic);
+			timer.clear();
+		};
 		try {
-			do {
-				const duration = performanceNow() - start;
-				if (!reported && duration >= 30_000) {
-					this.logger.sendPerformanceEvent({
-						eventName: "CheckpointStorageLag",
-						duration,
-						lastQueuedSequenceNumber: queued,
-						lastObservedSequenceNumber: this.#lastObservedSeqNumber,
-					});
-					reported = true;
-				}
+			await read();
+			while (stalled()) {
 				const { timerResult } = await timer.start(delayMs);
 				if (timerResult === "cancel" || !stalled()) {
 					return;
 				}
 				await read();
 				delayMs = calculateMaxWaitTime(delayMs ?? 50, undefined);
-			} while (stalled());
+			}
 		} finally {
-			this._inbound.off("push", wake);
-			this.#checkpointRetryTimer = undefined;
+			this.#cancelCheckpointWait?.();
 		}
 	}
 

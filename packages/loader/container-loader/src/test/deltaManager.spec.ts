@@ -696,6 +696,40 @@ describe("Loader", () => {
 					deltaManager.dispose();
 				});
 
+				it("reports lag once while the first checkpoint recovery read is still pending", async () => {
+					const mockLogger = new MockLogger();
+					logger = createChildLogger({ logger: mockLogger });
+					const pending = new Deferred<ISequencedDocumentMessage[]>();
+					let reads = 0;
+					await connectBeforeSnapshot(1, {
+						fetchMessages: () =>
+							streamFromMessages(++reads === 1 ? Promise.resolve([]) : pending.promise),
+					});
+					await deltaManager.attachOpHandler(
+						0,
+						0,
+						{ process() {}, processSignal() {} },
+						"all",
+					);
+					const lagEventCount = (): number =>
+						mockLogger.events.filter((e) => e.eventName.endsWith("CheckpointStorageLag"))
+							.length;
+					try {
+						await clock.tickAsync(29_999);
+						assert.equal(reads, 2);
+						assert.equal(lagEventCount(), 0);
+						await clock.tickAsync(1);
+						assert.equal(lagEventCount(), 1);
+						await clock.tickAsync(30_000);
+						assert.equal(lagEventCount(), 1);
+						assert.equal(deltaManager.disposed, false);
+					} finally {
+						pending.resolve([generateOp()]);
+					}
+					await yieldEventLoop();
+					assert.equal(deltaManager.lastSequenceNumber, 1);
+				});
+
 				async function startStalledReader(): Promise<{
 					calls: { from: number; to: number | undefined; at: number }[];
 					signals: AbortSignal[];
@@ -792,14 +826,19 @@ describe("Loader", () => {
 					deltaConnection.emitOp(docId, [ops[7]]);
 					await yieldEventLoop();
 					assert.equal(deltaManager.lastSequenceNumber, 8);
-					assert.deepEqual(calls.slice(count), [{ from: 1, to: 8, at: clock.now }]);
+					assert.deepEqual(
+						calls.slice(count),
+						[{ from: 2, to: 8, at: clock.now }],
+						"The bounded read must not require the already queued op at sequence 1",
+					);
 				});
 
 				it("stops polling when disposed during checkpoint backoff", async () => {
 					const { calls, signals } = await startStalledReader();
-					await clock.tickAsync(40_000);
+					await clock.tickAsync(20_000);
 					const before = calls.length;
 					deltaManager.dispose();
+					assert.equal(clock.countTimers(), 0, "Dispose cancels both retry and lag timers");
 					await clock.tickAsync(120_000);
 					assert.equal(calls.length, before);
 					assert.equal(clock.countTimers(), 0);
