@@ -3759,6 +3759,55 @@ describe("TableFactory unit tests", () => {
 			unsubscribe();
 		});
 
+		it("setCell on a column inserted in the same transaction survives an unrelated rebase", () => {
+			const { view, fork, branchTable, view2, provider } = makeTwoClientTableView(
+				Table.create({ columns: [], rows: [{ id: "row-0", cells: {} }] }),
+			);
+			const key = { row: "row-0", column: "column-0" };
+			fork.runTransaction(() => {
+				branchTable.insertColumns([{ id: key.column, props: {} }]);
+				branchTable.setCell(key.row, key.column, { value: "Hello" });
+			});
+			assert.equal(branchTable.getCell(key)?.value, "Hello");
+
+			view2.root.insertRows([{ id: "row-1", cells: {} }]);
+			provider.synchronizeMessages();
+			fork.rebaseOnto(view);
+			assert.equal(branchTable.rows.length, 2);
+			assert.equal(branchTable.columns.length, 1);
+			assert.equal(branchTable.getCell(key)?.value, "Hello");
+
+			const { undoStack, redoStack, unsubscribe } = createTestUndoRedoStacks(view.events);
+			view.merge(fork);
+			provider.synchronizeMessages();
+			assert.equal(view2.root.getCell(key)?.value, "Hello");
+			popAndRevert(undoStack);
+			assert.equal(view.root.columns.length, 0);
+			assert.equal(view.root.rows.length, 2);
+			popAndRevert(redoStack);
+			assert.equal(view.root.getCell(key)?.value, "Hello");
+			unsubscribe();
+		});
+
+		it("setCell on an existing column still guards the transaction when adding a column", () => {
+			const { view, fork, branchTable, view2, provider } = makeTwoClientTableView(
+				Table.create({
+					columns: [{ id: "column-0", props: {} }],
+					rows: [{ id: "row-0", cells: {} }],
+				}),
+			);
+			fork.runTransaction(() => {
+				branchTable.insertColumns([{ id: "column-1", props: {} }]);
+				branchTable.setCell("row-0", "column-1", { value: "New" });
+				branchTable.setCell("row-0", "column-0", { value: "Hello" });
+			});
+
+			view2.root.removeColumns(["column-0"]);
+			provider.synchronizeMessages();
+			fork.rebaseOnto(view);
+			assert.equal(branchTable.columns.length, 0);
+		});
+
 		it("setCell is dropped when concurrently removed column would orphan the cell", () => {
 			const { view, table, fork, branchTable, view2, provider } = makeTwoClientTableView(
 				Table.create({
