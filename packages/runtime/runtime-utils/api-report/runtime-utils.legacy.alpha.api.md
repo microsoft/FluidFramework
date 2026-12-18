@@ -78,12 +78,11 @@ export class RequestParser implements IRequest {
     get url(): string;
 }
 
-// @beta @legacy (undocumented)
+// @beta @legacy
 export abstract class RuntimeFactoryHelper<T = IContainerRuntime> implements IRuntimeFactory {
     hasInitialized(_runtime: T): Promise<void>;
     instantiateFirstTime(_runtime: T): Promise<void>;
     instantiateFromExisting(_runtime: T): Promise<void>;
-    // (undocumented)
     instantiateRuntime(context: IContainerContext, existing: boolean): Promise<IRuntime>;
     // (undocumented)
     get IRuntimeFactory(): this;
