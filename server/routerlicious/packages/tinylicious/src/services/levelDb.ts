@@ -15,6 +15,7 @@ const MaxFetchSize = 2000;
 
 export class LevelDb extends EventEmitter implements IDb {
 	private readonly db: any;
+	private readonly collections = new Map<string, Collection<any>>();
 
 	constructor(private readonly path: string) {
 		super();
@@ -30,8 +31,13 @@ export class LevelDb extends EventEmitter implements IDb {
 	}
 
 	public collection<T>(name: string): ICollection<T> {
-		const collectionDb = this.db.sublevel(name);
-		return new Collection(collectionDb, this.getProperty(name)) as ICollection<T>;
+		// A collection serializes its own updates, so every user of a collection must share its instance.
+		let collection = this.collections.get(name);
+		if (collection === undefined) {
+			collection = new Collection(this.db.sublevel(name), this.getProperty(name));
+			this.collections.set(name, collection);
+		}
+		return collection as ICollection<T>;
 	}
 
 	public async dropCollection(name: string): Promise<boolean> {

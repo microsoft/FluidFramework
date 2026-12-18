@@ -182,6 +182,24 @@ describe("Tinylicious", () => {
 
 						assert.deepStrictEqual(found, obj);
 					});
+
+					// Deli and Scribe write their checkpoints to the same document through separate collections.
+					it("update - keeps concurrent updates of different fields", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						await c.insertOne(createTestDocument(testTenantId, testDocumentId));
+						await Promise.all([
+							c.update(query, { deli: "deli" }, undefined),
+							db
+								.collection<ITestDocument>("documents")
+								.update(query, { scribe: "scribe" }, undefined),
+						]);
+
+						assert.deepStrictEqual(await c.findOne(query), {
+							...query,
+							deli: "deli",
+							scribe: "scribe",
+						});
+					});
 				});
 
 				describe("deltas", () => {

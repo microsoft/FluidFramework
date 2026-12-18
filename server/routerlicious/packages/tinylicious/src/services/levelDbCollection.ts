@@ -46,6 +46,11 @@ export async function callbackToPromise(
 }
 
 export class Collection<T> implements ICollection<T> {
+	/**
+	 * The last pending update of each key, which the next update of that key waits for (see `serializeUpdate`).
+	 */
+	private readonly pendingUpdates = new Map<string, Promise<void>>();
+
 	constructor(
 		private readonly db: any,
 		private readonly property: ICollectionProperty,
@@ -76,14 +81,16 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async update(filter: any, set: any, addToSet: any): Promise<void> {
-		const value = await this.findOneInternal(filter);
-		if (value) {
-			// eslint-disable-next-line import-x/namespace
-			_.extend(value, set);
-			return this.insertOne(value);
-		} else {
-			throw new Error("Not found");
-		}
+		return this.serializeUpdate(filter, async () => {
+			const value = await this.findOneInternal(filter);
+			if (value) {
+				// eslint-disable-next-line import-x/namespace
+				_.extend(value, set);
+				return this.insertOne(value);
+			} else {
+				throw new Error("Not found");
+			}
+		});
 	}
 
 	public async findAndUpdate(query: any, value: any): Promise<{ value: any; existing: boolean }> {
@@ -91,15 +98,17 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async upsert(filter: any, set: any, addToSet: any): Promise<void> {
-		const value = await this.findOneInternal(filter);
-		if (value) {
-			// eslint-disable-next-line import-x/namespace
-			_.extend(value, set);
-			return this.insertOne(value);
-		} else {
-			// Checkpoint writes supply the key in the filter, not in the update.
-			return this.insertOne({ ...filter, ...set });
-		}
+		return this.serializeUpdate(filter, async () => {
+			const value = await this.findOneInternal(filter);
+			if (value) {
+				// eslint-disable-next-line import-x/namespace
+				_.extend(value, set);
+				return this.insertOne(value);
+			} else {
+				// Checkpoint writes supply the key in the filter, not in the update.
+				return this.insertOne({ ...filter, ...set });
+			}
+		});
 	}
 
 	public async insertOne(value: any): Promise<any> {
@@ -107,13 +116,15 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async findOrCreate(query: any, value: any): Promise<{ value: any; existing: boolean }> {
-		const existing = await this.findOneInternal(query);
-		if (existing) {
-			return { value: existing, existing: true };
-		} else {
-			const item = await this.insertOneInternal(value);
-			return { value: item, existing: false };
-		}
+		return this.serializeUpdate(query, async () => {
+			const existing = await this.findOneInternal(query);
+			if (existing) {
+				return { value: existing, existing: true };
+			} else {
+				const item = await this.insertOneInternal(value);
+				return { value: item, existing: false };
+			}
+		});
 	}
 
 	public async insertMany(values: any[], ordered: boolean): Promise<void> {
@@ -159,6 +170,31 @@ export class Collection<T> implements ICollection<T> {
 
 	public async createIndex(index: any, unique: boolean): Promise<void> {
 		return;
+	}
+
+	/**
+	 * Runs an operation that reads and then writes the value matching a filter after the earlier such operations on
+	 * that value, since an operation that interleaves with another can overwrite its changes.
+	 */
+	private async serializeUpdate<TResult>(
+		filter: any,
+		operation: () => Promise<TResult>,
+	): Promise<TResult> {
+		const key = this.getQueryKey(filter, this.property.indexes.length);
+		const previous = this.pendingUpdates.get(key);
+		const result = previous === undefined ? operation() : previous.then(operation);
+		const pending = result.then(
+			() => undefined,
+			() => undefined,
+		);
+		this.pendingUpdates.set(key, pending);
+		try {
+			return await result;
+		} finally {
+			if (this.pendingUpdates.get(key) === pending) {
+				this.pendingUpdates.delete(key);
+			}
+		}
 	}
 
 	private async insertOneInternal(value: any): Promise<any> {
