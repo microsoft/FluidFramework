@@ -38,6 +38,7 @@ import {
 	type TaggedChange,
 } from "../../core/index.js";
 import type {
+	DefaultChangeFamily,
 	DefaultChangeset,
 	DefaultEditBuilder,
 	ModularChangeset,
@@ -397,6 +398,45 @@ describe("SharedTreeCore", () => {
 		changeTree(tree);
 		branch5.dispose(); //                                [x, x, x, x, x, x, 7]
 		assert.equal(getTrunkLength(tree), 1);
+	});
+
+	it("takes its own sequenced ops from their local metadata, without decoding them", () => {
+		const factory = new MockContainerRuntimeFactory();
+		const trees = [0, 1].map(() => {
+			const runtime = new MockFluidDataStoreRuntime();
+			const sharedObject = new TestSharedTreeCore(runtime);
+			factory.createContainerRuntime(runtime);
+			sharedObject.connect({
+				deltaConnection: runtime.createDeltaConnection(),
+				objectStorage: new MockStorage(),
+			});
+			return sharedObject;
+		});
+		// Counts decodes by each tree's changeset codecs, which every decoded message passes through.
+		const decodes = trees.map((sharedObject) => {
+			const { changeFamily } = sharedObject as unknown as {
+				changeFamily: DefaultChangeFamily;
+			};
+			const count = { value: 0 };
+			for (const format of changeFamily.codecs.getSupportedFormats()) {
+				const codec = changeFamily.codecs.resolve(format) as {
+					decode: (...args: unknown[]) => unknown;
+				};
+				const decode = codec.decode.bind(codec);
+				codec.decode = (...args) => {
+					count.value++;
+					return decode(...args);
+				};
+			}
+			return count;
+		});
+
+		changeTree(trees[0].kernel);
+		changeTree(trees[0].kernel);
+		factory.processAllMessages();
+
+		assert.equal(decodes[0].value, 0);
+		assert(decodes[1].value > 0);
 	});
 
 	/**
