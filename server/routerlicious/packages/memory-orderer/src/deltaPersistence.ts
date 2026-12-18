@@ -105,6 +105,10 @@ interface ISlice {
 	 * Whether a write of {@link ISlice.remaining} may have committed some of its rows.
 	 */
 	ambiguous: boolean;
+	/**
+	 * Once a write fails permanently, only its verification may be retried.
+	 */
+	terminalWriteError?: DeltaPersistenceError;
 	genericFailures: number;
 	retryableFailures: number;
 	readonly resolve: () => void;
@@ -341,12 +345,13 @@ export class DeltaPersistence {
 			resume();
 		}
 
+		const running = this.running;
+		const cause = this.haltedBy ?? running?.terminalWriteError;
 		const closedError = new DeltaPersistenceError(
 			"Delta persistence is closed",
 			"closed",
-			this.haltedBy,
+			cause,
 		);
-		const running = this.running;
 		this.running = undefined;
 		if (running !== undefined) {
 			if (running.ambiguous) {
@@ -373,7 +378,7 @@ export class DeltaPersistence {
 					notPersisted,
 				)}. Outcome unknown: ${formatRanges(unknown)}.`,
 				this.haltedBy?.failure ?? "closed",
-				this.haltedBy,
+				cause,
 			);
 			this.log("error", report.message, {
 				notPersistedOps: notPersisted.length,
@@ -515,10 +520,14 @@ export class DeltaPersistence {
 					},
 					error,
 				);
-				if (!decision.retry) {
-					return this.finishTerminal(slice, verifying, decision, error);
+				if (decision.retry) {
+					await this.wait(decision.delayMs);
+				} else if (verifying) {
+					throw slice.terminalWriteError ?? this.terminalError(decision.failure, error);
+				} else {
+					// The insert may have committed. Verify it through the same retry loop.
+					slice.terminalWriteError = this.terminalError(decision.failure, error);
 				}
-				await this.wait(decision.delayMs);
 				if (this.closed) {
 					return false;
 				}
@@ -530,6 +539,9 @@ export class DeltaPersistence {
 			}
 			if (verifying) {
 				this.applyReadBack(slice, stored);
+				if (slice.terminalWriteError !== undefined && slice.remaining.length > 0) {
+					throw slice.terminalWriteError;
+				}
 			} else {
 				this.confirm(slice.remaining);
 				slice.remaining = [];
@@ -542,49 +554,6 @@ export class DeltaPersistence {
 			});
 		}
 		return true;
-	}
-
-	/**
-	 * Handles a failure that must not be retried: reads the slice back once, if the failed request was
-	 * a write, to report which rows are missing.
-	 */
-	private async finishTerminal(
-		slice: ISlice,
-		verifying: boolean,
-		decision: ITerminalDecision,
-		cause: unknown,
-	): Promise<boolean> {
-		if (!verifying) {
-			let stored: any[];
-			try {
-				stored = await this.request(async () => this.readBack(slice));
-			} catch (error) {
-				if (this.closed) {
-					this.logLateSettlement(slice, true, error);
-					return false;
-				}
-				this.log(
-					"warn",
-					"Reading back sequenced ops failed",
-					{ ...this.sliceProperties(slice), terminal: true },
-					error,
-				);
-				throw this.terminalError(decision.failure, cause);
-			}
-			if (this.closed) {
-				this.logLateSettlement(slice, true, undefined);
-				return false;
-			}
-			this.applyReadBack(slice, stored);
-			if (slice.remaining.length === 0) {
-				this.log("info", "Sequenced ops were persisted despite the reported failure", {
-					...this.sliceProperties(slice),
-					errorClass: decision.errorClass,
-				});
-				return true;
-			}
-		}
-		throw this.terminalError(decision.failure, cause);
 	}
 
 	private classify(slice: ISlice, error: unknown): IRetryDecision | ITerminalDecision {

@@ -420,11 +420,15 @@ describe("DeltaPersistence", () => {
 			store.insertHook = () => {
 				throw retryableError();
 			};
+			store.findHook = () => {
+				throw retryableError();
+			};
 			const result = write(createRows(1, 1));
 			await timers.advance(60_000);
 
 			assert.equal((await rejection(result)).failure, "permanent");
 			assert.equal(store.inserts, 1);
+			assert.equal(store.finds, 1);
 			assert.equal(timers.scheduledDelays.length, 0);
 		});
 
@@ -543,6 +547,75 @@ describe("DeltaPersistence", () => {
 			assert.equal(persistence.hasPendingWork(), false);
 		});
 
+		it("retries verification of a terminal write until committed rows are confirmed", async () => {
+			const { timers, store, persistence, write } = createHarness();
+			store.insertHook = (values) => {
+				store.commit(values);
+				throw new NetworkError(400, "Rejected after commit", false, false);
+			};
+			store.findHook = () => {
+				if (store.finds <= 5) {
+					throw retryableError(10);
+				}
+			};
+			const result = write(createRows(1, 2));
+			await timers.advance(49);
+			assert.equal(result.state, "pending");
+			assert.equal(store.finds, 5);
+			await timers.advance(1);
+
+			await result;
+			assert.equal(store.finds, 6);
+			assert.equal(store.inserts, 1);
+			assert.equal(persistence.close(), undefined);
+		});
+
+		it("reports only missing rows without replaying a terminal write after a read retry", async () => {
+			const { timers, store, persistence, write } = createHarness();
+			const failure = new NetworkError(400, "Rejected after partial commit", false, false);
+			store.insertHook = (values) => {
+				store.commit(values.slice(0, 1));
+				throw failure;
+			};
+			store.findHook = () => {
+				if (store.finds === 1) {
+					throw retryableError();
+				}
+			};
+			const result = write(createRows(1, 3));
+			await timers.advance(1000);
+
+			assert.equal((await rejection(result)).cause, failure);
+			assert.equal(store.inserts, 1);
+			assert.equal(store.finds, 2);
+			const report = persistence.close();
+			assert.equal(reportedRanges(report, "Not persisted"), "2-3");
+			assert.equal(reportedRanges(report, "Outcome unknown"), "none");
+		});
+
+		it("shares the generic failure budget and retains the terminal write error", async () => {
+			const { timers, store, persistence, write } = createHarness();
+			const failure = new NetworkError(400, "Rejected", false, false);
+			store.insertHook = () => {
+				throw store.inserts === 1 ? new Error("First insert failed") : failure;
+			};
+			store.findHook = () => {
+				if (store.inserts === 2) {
+					throw new Error("Verification failed");
+				}
+			};
+			const result = write(createRows(1, 2));
+			await timers.advance(60_000);
+
+			const error = await rejection(result);
+			assert.equal(error.failure, "permanent");
+			assert.equal(error.cause, failure);
+			assert.equal(store.inserts, 2);
+			assert.equal(store.finds, 4, "one successful read and three failed reads");
+			assert.deepEqual(timers.scheduledDelays, [1000, 2000, 4000]);
+			assert.equal(reportedRanges(persistence.close(), "Outcome unknown"), "1-2");
+		});
+
 		it("reports rows as outcome unknown when they cannot be read back", async () => {
 			const { store, persistence, write } = createHarness();
 			store.insertHook = () => {
@@ -643,6 +716,31 @@ describe("DeltaPersistence", () => {
 	});
 
 	describe("close", () => {
+		it("cancels verification of a terminal write without waiting for the retry delay", async () => {
+			const { timers, store, persistence, write } = createHarness();
+			const failure = new NetworkError(400, "Rejected", false, false);
+			store.insertHook = () => {
+				throw failure;
+			};
+			store.findHook = () => {
+				throw retryableError(45_000);
+			};
+			const result = write(createRows(1, 2));
+			await flush();
+			assert.equal(timers.pendingCount, 1);
+
+			await persistence.drain();
+			const report = persistence.close();
+			assert.equal((await rejection(result)).failure, "closed");
+			assert.equal(reportedRanges(report, "Outcome unknown"), "1-2");
+			assert(report.cause instanceof DeltaPersistenceError);
+			assert.equal(report.cause.cause, failure);
+			assert.equal(timers.pendingCount, 0);
+			await timers.advance(60_000);
+			assert.equal(store.inserts, 1);
+			assert.equal(store.finds, 1);
+		});
+
 		it("cancels a retry wait and makes no store request afterwards", async () => {
 			const { timers, store, persistence, write } = createHarness();
 			store.insertHook = () => {
