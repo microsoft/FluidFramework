@@ -177,7 +177,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
-	#needsOverlapCheck = false;
+	#lastGapOverlap: number | undefined;
 	#cancelCheckpointWait: (() => void) | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
@@ -534,7 +534,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private establishingConnection(reason: IConnectionStateChangeReason): void {
 		this.connectionSequenceBaseline =
 			this.handler === undefined ? undefined : this.lastQueuedSequenceNumber;
-		this.#needsOverlapCheck = this.handler !== undefined;
 		this.emit("establishingConnection", reason);
 	}
 
@@ -725,15 +724,17 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			return;
 		}
 		const n = this.previouslyProcessedMessage?.sequenceNumber;
-		// A reconnect or cached prefetch can leave a gap while another fetch is in flight.
-		// Check the latest queued op once, then let processPendingOps bound any remaining gap.
-		const to = this.#needsOverlapCheck && n !== undefined ? undefined : requestedTo;
-		if (n !== undefined && to === undefined) {
-			// A bounded read requires every requested op, but storage may have pruned the overlap.
+		// Check each gap's starting op once, even if an earlier prefetch read it.
+		// If storage pruned it, processPendingOps retries the same gap without the overlap.
+		const checkOverlap =
+			n !== undefined && (requestedTo === undefined || n !== this.#lastGapOverlap);
+		if (checkOverlap) {
 			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
 			assert(from > 1, 0x0f3 /* "not positive" */);
 			from--;
-			this.#needsOverlapCheck = false;
+			if (requestedTo !== undefined) {
+				this.#lastGapOverlap = n;
+			}
 		}
 
 		const controller = new AbortController();
@@ -741,11 +742,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 		const opListener = (op: ISequencedDocumentMessage): void => {
 			assert(op.sequenceNumber === this.lastQueuedSequenceNumber, 0x23a /* "seq#'s" */);
-			// Live progress makes a bounded range stale. processPendingOps will request any
-			// remaining gap. Keep open-ended reads until the socket catches up to the checkpoint.
+			// Live progress makes both the gap and its overlap stale. Keep checkpoint reads
+			// until the socket catches up to the checkpoint.
 			if (
 				!opsFromFetch &&
-				(to !== undefined || op.sequenceNumber >= this.#lastObservedSeqNumber)
+				(requestedTo !== undefined || op.sequenceNumber >= this.#lastObservedSeqNumber)
 			) {
 				controller.abort("DeltaManager getDeltas fetch cancelled");
 				this._inbound.off("push", opListener);
@@ -759,7 +760,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 			const stream = this.deltaStorage.fetchMessages(
 				from, // inclusive
-				to, // exclusive
+				checkOverlap ? undefined : requestedTo, // Bounded reads require every requested op.
 				controller.signal,
 				cacheOnly,
 				fetchReason,
@@ -772,6 +773,16 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				}
 				try {
 					opsFromFetch = true;
+					// The overlap is optional, but the socket already supplied the op at requestedTo.
+					if (
+						checkOverlap &&
+						requestedTo !== undefined &&
+						result.value.some((op) => op.sequenceNumber >= requestedTo - 1)
+					) {
+						callback(result.value.filter((op) => op.sequenceNumber < requestedTo));
+						controller.abort("DeltaManager reached the end of the gap");
+						break;
+					}
 					callback(result.value);
 				} finally {
 					opsFromFetch = false;
@@ -1329,9 +1340,6 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		} finally {
 			this.refreshDelayInfo(this.#deltaStorageDelayId);
 			this.fetchReason = undefined;
-			if (cacheOnly) {
-				this.#needsOverlapCheck = true;
-			}
 			this.processPendingOps(reason);
 		}
 	}

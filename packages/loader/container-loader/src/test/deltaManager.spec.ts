@@ -785,34 +785,73 @@ describe("Loader", () => {
 					deltaManager.dispose();
 				});
 
-				it("checks the last cached op before filling a pending socket gap", async () => {
-					seq = 6;
-					const cached = generateOp();
-					const missing = [generateOp(), generateOp()];
-					await connectBeforeSnapshot(5, {
-						fetchMessages(from, _to, _signal, cacheOnly) {
-							const stored =
-								from === 6 ? [{ ...cached, clientId: "different" }, ...missing] : missing;
-							return streamFromMessages(
-								Promise.resolve(cacheOnly === true ? [cached] : stored),
-							);
+				for (const when of ["before", "after"] as const) {
+					it(`checks the last cached op when a socket gap arrives ${when} prefetch`, async () => {
+						seq = 6;
+						const cached = generateOp();
+						const stored = [{ ...cached, clientId: "different" }, generateOp(), generateOp()];
+						const reads: [number, number | undefined][] = [];
+						await connectBeforeSnapshot(5, {
+							fetchMessages(from, to, _signal, cacheOnly) {
+								if (cacheOnly === true) {
+									return streamFromMessages(Promise.resolve([cached]));
+								}
+								reads.push([from, to]);
+								const atEnd = when === "after" && reads.length === 1;
+								return streamFromMessages(
+									Promise.resolve(
+										atEnd ? [] : stored.filter((op) => op.sequenceNumber >= from),
+									),
+								);
+							},
+						});
+						let closeError: unknown;
+						deltaManager.once("closed", (error) => {
+							closeError = error;
+						});
+						if (when === "before") {
+							deltaConnection.emitOp(docId, [generateOp()]);
+						}
+						await deltaManager.attachOpHandler(
+							0,
+							5,
+							{ process() {}, processSignal() {} },
+							"cached",
+						);
+						await yieldEventLoop();
+						if (when === "after") {
+							assert.deepEqual(reads, [[6, undefined]]);
+							deltaConnection.emitOp(docId, [generateOp()]);
+							await yieldEventLoop();
+						}
+						assert(isFluidError(closeError));
+						assert.equal(closeError.errorType, DriverErrorTypes.fileOverwrittenInStorage);
+						assert.equal(deltaManager.lastSequenceNumber, 6);
+					});
+				}
+
+				it("stops an overlap read at the held socket op", async () => {
+					const ops = Array.from({ length: 7 }, () => generateOp());
+					const applied: ISequencedDocumentMessage[] = [];
+					let reads = 0;
+					await connectBeforeSnapshot(0, {
+						fetchMessages(from, to) {
+							assert.equal(from, 2);
+							assert.equal(to, undefined);
+							reads++;
+							return streamFromMessages(Promise.resolve(ops.slice(from - 1)));
 						},
 					});
-					let closeError: unknown;
-					deltaManager.once("closed", (error) => {
-						closeError = error;
+					await deltaManager.attachOpHandler(0, 0, {
+						process: (op) => applied.push(op),
+						processSignal() {},
 					});
-					deltaConnection.emitOp(docId, [generateOp()]);
-					await deltaManager.attachOpHandler(
-						0,
-						5,
-						{ process() {}, processSignal() {} },
-						"cached",
-					);
+					const held = { ...ops[5] };
+					deltaConnection.emitOp(docId, [ops[0], ops[1], held]);
 					await yieldEventLoop();
-					assert(isFluidError(closeError));
-					assert.equal(closeError.errorType, DriverErrorTypes.fileOverwrittenInStorage);
-					assert.equal(deltaManager.lastSequenceNumber, 6);
+					assert.equal(reads, 1);
+					assert.deepEqual(applied, ops.slice(0, 6));
+					assert.equal(applied[5], held);
 				});
 
 				for (const phase of ["connecting to", "reading from"] as const) {
@@ -823,6 +862,10 @@ describe("Loader", () => {
 						await connectBeforeSnapshot(0, {
 							fetchMessages(from, to, signal) {
 								reads.push([from, to]);
+								assert(reads.length <= 4, "Repeated overlap probe for a pruned op");
+								if (to === undefined) {
+									return streamFromMessages(Promise.resolve([]));
+								}
 								if (from === 3) {
 									signal?.addEventListener("abort", () => blocked.resolve([]));
 									return streamFromMessages(blocked.promise);
@@ -840,9 +883,14 @@ describe("Loader", () => {
 						assert.deepEqual(
 							reads,
 							phase === "connecting to"
-								? [[4, 6]]
+								? [
+										[3, undefined],
+										[4, 6],
+									]
 								: [
+										[2, undefined],
 										[3, 6],
+										[3, undefined],
 										[4, 6],
 									],
 						);
@@ -889,12 +937,13 @@ describe("Loader", () => {
 					calls: { from: number; to: number | undefined; at: number }[];
 					signals: AbortSignal[];
 					ops: ISequencedDocumentMessage[];
-					showThrough: (last: number) => void;
+					showThrough: (last: number, first?: number) => void;
 				}> {
 					const ops = Array.from({ length: 9 }, () => generateOp());
 					const calls: { from: number; to: number | undefined; at: number }[] = [];
 					const signals: AbortSignal[] = [];
 					let visible = 1;
+					let firstAvailable = 1;
 					let timerRan = false;
 					setTimeout(() => {
 						timerRan = true;
@@ -909,7 +958,12 @@ describe("Loader", () => {
 							assert(calls.length < 100, "Unexpected number of storage reads");
 							return streamFromMessages(
 								Promise.resolve(
-									ops.slice(from - 1, to === undefined ? visible : Math.min(visible, to - 1)),
+									from < firstAvailable
+										? []
+										: ops.slice(
+												from - 1,
+												to === undefined ? visible : Math.min(visible, to - 1),
+											),
 								),
 							);
 						},
@@ -933,8 +987,9 @@ describe("Loader", () => {
 						calls,
 						signals,
 						ops,
-						showThrough: (last) => {
+						showThrough: (last, first = 1) => {
 							visible = last;
+							firstAvailable = first;
 						},
 					};
 				}
@@ -977,13 +1032,16 @@ describe("Loader", () => {
 					const { calls, ops, showThrough } = await startStalledReader();
 					await clock.tickAsync(40_000);
 					const count = calls.length;
-					showThrough(7);
+					showThrough(7, 2);
 					deltaConnection.emitOp(docId, [ops[7]]);
 					await yieldEventLoop();
 					assert.equal(deltaManager.lastSequenceNumber, 8);
 					assert.deepEqual(
 						calls.slice(count),
-						[{ from: 2, to: 8, at: clock.now }],
+						[
+							{ from: 1, to: undefined, at: clock.now },
+							{ from: 2, to: 8, at: clock.now },
+						],
 						"The bounded read must not require the already queued op at sequence 1",
 					);
 				});
