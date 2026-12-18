@@ -18,6 +18,7 @@ The guides below are independent entry points, not a required reading sequence.
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hide stored fields while exposing useful operations                  | [Encapsulation and Exports](./encapsulation-and-exports.mdx): define a public contract, then construct, read, edit, and observe nodes through it.                                                       |
 | Use a model whose public contract already exists                     | [Using an encapsulated model](./encapsulation-and-exports.mdx#read-edit-and-observe-an-existing-item): work with an existing node without learning its implementation.                                  |
+| Accept caller-selected child schemas                                 | [Configurable Schema Libraries](./configuration-and-composition.mdx): preserve the selected types and give coexisting configurations stable identities.                                                 |
 | Fit existing domain interfaces or service layers                     | [Nodes and adapters](./encapsulation-and-exports.mdx#adapt-to-existing-interfaces-and-layers): choose a boundary that fits the model's ownership and lifetime.                                          |
 | Verify a reusable model or publish a schema package                  | [Testing Schema Libraries](./testing-schema-libraries.mdx): test behavior, public exports, persisted compatibility, and the final application composition.                                              |
 | Release a schema change without excluding deployed clients too early | [Schema Libraries and Versioning](../schema-evolution/schema-libraries.mdx): separate package releases, document upgrades, and application rollout decisions.                                           |
@@ -41,7 +42,7 @@ Each guide explains the public contracts it uses without requiring all the other
 
 Keep representation-specific behavior with its implementation, but do not assume an unchanged public API guarantees compatible stored schemas.
 Before publishing a reusable model, establish its [compatibility policy](../schema-evolution/schema-libraries.mdx).
-Keep schema identifiers and [stored field keys](../schema-evolution/index.mdx#stored-schema-invariants) stable across releases.
+Keep [schema identifiers](./configuration-and-composition.mdx#avoiding-schema-identifier-collisions) and [stored field keys](../schema-evolution/index.mdx#stored-schema-invariants) stable across releases.
 
 <span id="public-and-experimental-apis" />
 
