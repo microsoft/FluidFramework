@@ -138,9 +138,7 @@ export class Collection<T> implements ICollection<T> {
 			return this.deleteOne(filter);
 		}
 
-		const keys = await readStream<string>(
-			this.db.createKeyStream(this.getRangeKeys(filter, undefined)),
-		);
+		const keys = await readStream<string>(this.db.createKeyStream(this.getRangeKeys(filter)));
 		await callbackToPromise((callback) =>
 			this.db.batch(
 				keys.map((key) => ({ type: "del", key })),
@@ -199,7 +197,7 @@ export class Collection<T> implements ICollection<T> {
 	private async findInternal(query: any, sort?: any): Promise<T[]> {
 		if (this.property.limit !== undefined) {
 			const valueStream = this.db.createValueStream({
-				...this.getRangeKeys(query, this.property.limit),
+				...this.getRangeKeys(query),
 				limit: this.property.limit,
 			});
 
@@ -241,27 +239,29 @@ export class Collection<T> implements ICollection<T> {
 
 	/**
 	 * Generates the inclusive key range for a query on a collection whose last index is a number.
-	 * @param maxCount - The maximum number of values the range should cover when the query has no upper bound, or
-	 * `undefined` to cover every value.
+	 * The stream limits the number of results, not the sequence numbers, since earlier ops may have been pruned.
 	 */
-	private getRangeKeys(query: any, maxCount: number | undefined): { gte: string; lte: string } {
+	private getRangeKeys(query: any): { gte: string; lte: string } {
 		const indexes = this.property.indexes;
-		const key = this.getQueryKey(query, indexes.length - 1);
 		const condition = query[indexes[indexes.length - 1]];
+		if (typeof condition === "number") {
+			const exactKey = this.getQueryKey(query, indexes.length);
+			return { gte: exactKey, lte: exactKey };
+		}
+
+		const key = this.getQueryKey(query, indexes.length - 1);
 		const from =
-			condition?.$gt > 0
-				? Number(condition.$gt) + 1
+			typeof condition?.$gt === "number"
+				? condition.$gt + 1
 				: typeof condition?.$gte === "number"
 				? condition.$gte
 				: 1;
 		const to =
-			condition?.$lt > 0
-				? Number(condition.$lt) - 1
+			typeof condition?.$lt === "number"
+				? condition.$lt - 1
 				: typeof condition?.$lte === "number"
 				? condition.$lte
-				: maxCount === undefined
-				? Number.MAX_SAFE_INTEGER
-				: from + maxCount - 1;
+				: Number.MAX_SAFE_INTEGER;
 
 		return {
 			gte: `${key}!${charwise.encode(Number(from))}`,

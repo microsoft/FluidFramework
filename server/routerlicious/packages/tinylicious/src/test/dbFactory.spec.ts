@@ -320,6 +320,33 @@ describe("Tinylicious", () => {
 						);
 					});
 
+					it("find - returns the retained tail after pruning past the fetch limit", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [4000, 4001, 4002].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						await c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $lte: 4000 },
+						});
+
+						assert.deepStrictEqual(await c.find(query, {}), deltas.slice(1));
+					});
+
+					it("deleteMany - numeric equality removes only the matching op", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [1, 2, 3].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						const filter = { ...query, "operation.sequenceNumber": 2 };
+						assert.deepStrictEqual(await c.find(filter, {}), [deltas[1]]);
+						await c.deleteMany(filter);
+
+						assert.deepStrictEqual(await c.find(query, {}), [deltas[0], deltas[2]]);
+					});
+
 					it("deleteMany - with range query", async () => {
 						const otherDocumentId = "other";
 						const deltas = [1, 2, 3, 4, 5].map((sequenceNumber) =>
