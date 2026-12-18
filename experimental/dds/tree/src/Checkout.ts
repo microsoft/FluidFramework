@@ -104,6 +104,9 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
 
 	/**
 	 * The shared tree this checkout views/edits.
+	 * @remarks
+	 * The type of this property is `SharedTree`, but it will change to {@link ISharedTree} in release 3.20.0.
+	 * Use this property only as an `ISharedTree`.
 	 */
 	public readonly tree: SharedTree;
 
