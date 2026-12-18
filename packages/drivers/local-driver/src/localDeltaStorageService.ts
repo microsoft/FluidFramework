@@ -46,7 +46,8 @@ async function* fetchBatches(
 	requiredTo: number | undefined,
 	signal?: AbortSignal,
 ): AsyncGenerator<ISequencedDocumentMessage[]> {
-	let next = from;
+	// Sequence zero describes the initial state, not an op that storage can return.
+	let next = requiredTo === undefined ? from : Math.max(1, from);
 	let missingSince: number | undefined;
 	let delayMs = initialRetryDelayMs;
 	while (signal?.aborted !== true && (requiredTo === undefined || next < requiredTo)) {
@@ -61,8 +62,7 @@ async function* fetchBatches(
 			return;
 		}
 
-		// The first requested op can overlap the loader's last op for its integrity check.
-		// Once delivered, retry only the missing suffix, even if storage returns older rows.
+		// Retry only the missing suffix, even if storage returns older rows.
 		const start = messages.findIndex((op) => op.sequenceNumber === next);
 		if (start !== -1) {
 			let end = start;

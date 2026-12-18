@@ -45,6 +45,24 @@ describe("LocalDeltaStorageService", () => {
 		mock.timers.reset();
 	});
 
+	it("starts a bounded read at the first real op when asked for sequence zero", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const calls: number[] = [];
+		const storage = makeStorage(async (from) => {
+			calls.push(from);
+			return [1, 2];
+		});
+		const stream = storage.fetchMessages(0, 3);
+		const read = stream.read();
+		await yieldToTimers();
+		assert.deepEqual(calls, [1]);
+		assert.deepEqual(await read, {
+			done: false,
+			value: [{ sequenceNumber: 1 }, { sequenceNumber: 2 }],
+		});
+		assert.deepEqual(await stream.read(), { done: true });
+	});
+
 	it("keeps a bounded gap open and streams each contiguous prefix once", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		const calls: number[][] = [];
