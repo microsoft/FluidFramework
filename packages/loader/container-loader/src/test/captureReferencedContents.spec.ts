@@ -51,6 +51,64 @@ const toB64 = (content: string): string =>
 
 describe("captureReferencedContents", () => {
 	describe("readStructuralSnapshotBlobs", () => {
+		it("retains UTF-8 strings when byte preservation is required", async () => {
+			for (const text of ["", "plain text", "\u00E9\uD83D\uDE00", "\uFFFD"]) {
+				const result = await readStructuralSnapshotBlobs(
+					tree({ blobs: { content: "id" } }),
+					mockStorage({ id: text }),
+					true,
+				);
+				assert.deepStrictEqual(result, { id: text });
+			}
+		});
+
+		for (const downloaded of [false, true]) {
+			it(`rejects lossy structural contents without changing legacy reads, downloaded: ${downloaded}`, async () => {
+				for (const bytes of [
+					new Uint8Array([0xff, 0x00, 0x80]),
+					new Uint8Array([0xe2, 0x82]),
+				]) {
+					const snapshotTree = tree({ blobs: { content: "id" } });
+					const snapshot: ISnapshot | ISnapshotTree = downloaded
+						? {
+								snapshotTree,
+								blobContents: new Map([["id", bytes.buffer]]),
+								ops: [],
+								sequenceNumber: 0,
+								latestSequenceNumber: undefined,
+								snapshotFormatV: 1,
+							}
+						: snapshotTree;
+					const storage = { readBlob: async () => bytes.buffer };
+					await assert.rejects(readStructuralSnapshotBlobs(snapshot, storage, true), {
+						errorType: "usageError",
+						message: /structural blobs that round-trip through UTF-8/,
+					});
+					assert.deepStrictEqual(await readStructuralSnapshotBlobs(snapshot, storage), {
+						id: bufferToString(bytes.buffer, "utf8"),
+					});
+				}
+			});
+		}
+
+		it("rejects BOM stripping rather than emitting changed bytes", async () => {
+			const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x61]);
+			const capture = readStructuralSnapshotBlobs(
+				tree({ blobs: { content: "id" } }),
+				{ readBlob: async () => bytes.buffer },
+				true,
+			);
+			if (bufferToString(bytes.buffer, "utf8") === "\uFEFFa") {
+				const result = await capture;
+				assert.deepStrictEqual(stringToBuffer(result.id, "utf8"), bytes.buffer);
+			} else {
+				await assert.rejects(capture, {
+					errorType: "usageError",
+					message: /structural blobs that round-trip through UTF-8/,
+				});
+			}
+		});
+
 		it("inlines every blob in a fully-referenced tree", async () => {
 			const snapshot = tree({
 				blobs: { attributes: "a" },

@@ -41,6 +41,7 @@ import { isFluidHandle, toFluidHandleInternal } from "@fluidframework/runtime-ut
 import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
 import {
 	createTestConfigProvider,
+	getRequiredPendingLocalState,
 	timeoutPromise,
 	type ITestFluidObject,
 	type LocalCodeLoader,
@@ -65,6 +66,18 @@ const toComparableArray = (map: ISharedMap): [string, unknown][] =>
 function makeFactoryWithFailingReadBlob(
 	inner: IDocumentServiceFactory,
 ): IDocumentServiceFactory {
+	return makeFactoryWithReadBlob(inner, async () => {
+		throw new Error("readBlob hit live storage - captured artifact was not self-contained");
+	});
+}
+
+/**
+ * Wraps explicit blob reads without intercepting the driver's own snapshot prefetch.
+ */
+function makeFactoryWithReadBlob(
+	inner: IDocumentServiceFactory,
+	readBlob: (storage: IDocumentStorageService, id: string) => Promise<ArrayBufferLike>,
+): IDocumentServiceFactory {
 	const wrapService = (svc: IDocumentService): IDocumentService =>
 		new Proxy(svc, {
 			get: (target, prop, receiver) => {
@@ -74,11 +87,11 @@ function makeFactoryWithFailingReadBlob(
 						return new Proxy(innerStorage, {
 							get: (storageTarget, storageProp, storageReceiver) => {
 								if (storageProp === "readBlob") {
-									return async (_id: string): Promise<ArrayBufferLike> => {
-										throw new Error(
-											"readBlob hit live storage — captured artifact was not self-contained",
-										);
-									};
+									return async (id: string): Promise<ArrayBufferLike> =>
+										readBlob(innerStorage, id);
+								}
+								if (storageProp === "getSnapshot" && storageTarget.getSnapshot !== undefined) {
+									return storageTarget.getSnapshot.bind(storageTarget);
 								}
 								return Reflect.get(storageTarget, storageProp, storageReceiver) as unknown;
 							},
@@ -237,156 +250,216 @@ const initialize = async (): Promise<{
 };
 
 describe("captureFullContainerState", () => {
-	it("revives an unreferenced data store through saved ops without live storage reads", async () => {
-		const {
-			container,
-			testFluidObject,
-			urlResolver,
-			codeLoader,
-			documentServiceFactory,
-			deltaConnectionServer,
-		} = await initialize();
-		let frozenContainer: IContainer | undefined;
-		let documentService: IDocumentService | undefined;
-		try {
-			const dataStore =
-				await testFluidObject.context.containerRuntime.createDataStore("default");
-			const entryPoint: FluidObject<ITestFluidObject> = await dataStore.entryPoint.get();
-			assert(entryPoint.ITestFluidObject !== undefined, "Expected a test data store");
-			const unreferencedDataStore = entryPoint.ITestFluidObject;
-			const nestedMap = SharedMap.create(unreferencedDataStore.runtime);
-			nestedMap.set("fromSnapshot", "retained DDS contents");
-			unreferencedDataStore.root.set("nestedMap", nestedMap.handle);
-			testFluidObject.root.set("revivedStore", unreferencedDataStore.handle);
-
-			await container.attach(urlResolver.createCreateNewRequest("revive-unreferenced"));
-			if (container.isDirty) {
-				await timeoutPromise((resolve) => container.once("saved", () => resolve()));
-			}
-			const attachmentBytes = stringToBuffer("attachment owned by the data store", "utf8");
-			const attachmentHandle = await unreferencedDataStore.runtime.uploadBlob(attachmentBytes);
-			nestedMap.set("attachment", attachmentHandle);
-			if (container.isDirty) {
-				await timeoutPromise((resolve) => container.once("saved", () => resolve()));
-			}
-			testFluidObject.root.delete("revivedStore");
-			if (container.isDirty) {
-				await timeoutPromise((resolve) => container.once("saved", () => resolve()));
-			}
-
-			const url = await container.getAbsoluteUrl("");
-			assert(url !== undefined, "Expected an absolute URL");
-			const summary = await loadAndSummarize({
-				codeLoader,
+	for (const blobCaptureMode of ["inline", "reference"] as const) {
+		it(`revives an unreferenced data store through saved ops without live structural reads in ${blobCaptureMode} mode`, async () => {
+			const {
+				container,
+				testFluidObject,
 				urlResolver,
+				codeLoader,
 				documentServiceFactory,
-				request: { url },
-				configProvider: createTestConfigProvider({
-					"Fluid.Summarizer.FullTree.OnDemand": true,
-				}),
-			});
-			assert(container.resolvedUrl !== undefined, "Expected a resolved URL");
-			documentService = await documentServiceFactory.createDocumentService(
-				container.resolvedUrl,
-			);
-			const storage = await documentService.connectToStorage();
-			assert(storage.getSnapshot !== undefined, "Expected snapshot support");
-			const snapshot = await storage.getSnapshot({ versionId: summary.version });
-			assert.equal(snapshot.sequenceNumber, summary.referenceSequenceNumber);
+				deltaConnectionServer,
+			} = await initialize();
+			let frozenContainer: IContainer | undefined;
+			let documentService: IDocumentService | undefined;
+			try {
+				const dataStore =
+					await testFluidObject.context.containerRuntime.createDataStore("default");
+				const entryPoint: FluidObject<ITestFluidObject> = await dataStore.entryPoint.get();
+				assert(entryPoint.ITestFluidObject !== undefined, "Expected a test data store");
+				const unreferencedDataStore = entryPoint.ITestFluidObject;
+				const nestedMap = SharedMap.create(unreferencedDataStore.runtime);
+				nestedMap.set("fromSnapshot", "retained DDS contents");
+				unreferencedDataStore.root.set("nestedMap", nestedMap.handle);
+				testFluidObject.root.set("revivedStore", unreferencedDataStore.handle);
 
-			const gcTree: ISnapshotTree | undefined = snapshot.snapshotTree.trees[gcTreeKey];
-			assert(gcTree !== undefined, "Expected GC state in the summary");
-			const unreferencedPaths = new Set<string>();
-			for (const [name, blobId] of Object.entries(gcTree.blobs)) {
-				if (!name.startsWith(gcBlobPrefix)) {
-					continue;
+				await container.attach(urlResolver.createCreateNewRequest("revive-unreferenced"));
+				if (container.isDirty) {
+					await timeoutPromise((resolve) => container.once("saved", () => resolve()));
 				}
-				const contents = snapshot.blobContents.get(blobId);
-				assert(contents !== undefined, "Expected captured GC blob contents");
-				const gcState: {
-					gcNodes: Record<string, { unreferencedTimestampMs?: number }>;
-				} = JSON.parse(bufferToString(contents, "utf8"));
-				for (const [path, node] of Object.entries(gcState.gcNodes)) {
-					if (node.unreferencedTimestampMs !== undefined) {
-						unreferencedPaths.add(path);
+				const attachmentBytes = stringToBuffer("attachment owned by the data store", "utf8");
+				const attachmentHandle =
+					await unreferencedDataStore.runtime.uploadBlob(attachmentBytes);
+				nestedMap.set("attachment", attachmentHandle);
+				if (container.isDirty) {
+					await timeoutPromise((resolve) => container.once("saved", () => resolve()));
+				}
+				testFluidObject.root.delete("revivedStore");
+				if (container.isDirty) {
+					await timeoutPromise((resolve) => container.once("saved", () => resolve()));
+				}
+
+				const url = await container.getAbsoluteUrl("");
+				assert(url !== undefined, "Expected an absolute URL");
+				const summary = await loadAndSummarize({
+					codeLoader,
+					urlResolver,
+					documentServiceFactory,
+					request: { url },
+					configProvider: createTestConfigProvider({
+						"Fluid.Summarizer.FullTree.OnDemand": true,
+					}),
+				});
+				assert(container.resolvedUrl !== undefined, "Expected a resolved URL");
+				documentService = await documentServiceFactory.createDocumentService(
+					container.resolvedUrl,
+				);
+				const storage = await documentService.connectToStorage();
+				assert(storage.getSnapshot !== undefined, "Expected snapshot support");
+				const snapshot = await storage.getSnapshot({ versionId: summary.version });
+				assert.equal(snapshot.sequenceNumber, summary.referenceSequenceNumber);
+
+				const gcTree: ISnapshotTree | undefined = snapshot.snapshotTree.trees[gcTreeKey];
+				assert(gcTree !== undefined, "Expected GC state in the summary");
+				const unreferencedPaths = new Set<string>();
+				for (const [name, blobId] of Object.entries(gcTree.blobs)) {
+					if (!name.startsWith(gcBlobPrefix)) {
+						continue;
+					}
+					const contents = snapshot.blobContents.get(blobId);
+					assert(contents !== undefined, "Expected captured GC blob contents");
+					const gcState: {
+						gcNodes: Record<string, { unreferencedTimestampMs?: number }>;
+					} = JSON.parse(bufferToString(contents, "utf8"));
+					for (const [path, node] of Object.entries(gcState.gcNodes)) {
+						if (node.unreferencedTimestampMs !== undefined) {
+							unreferencedPaths.add(path);
+						}
 					}
 				}
-			}
-			assert(
-				unreferencedPaths.has(`/${unreferencedDataStore.context.id}`),
-				"GC must mark the data store unreferenced in the snapshot",
-			);
-			assert(
-				unreferencedPaths.has(toFluidHandleInternal(attachmentHandle).absolutePath),
-				"GC must mark its attachment unreferenced in the snapshot",
-			);
-			const dataStoreTree: ISnapshotTree | undefined =
-				snapshot.snapshotTree.trees[channelsTreeName]?.trees[unreferencedDataStore.context.id];
-			assert(dataStoreTree !== undefined, "Expected the unswept data store in the snapshot");
-			// The local driver drops this metadata. Restore the GC-verified marker that ODSP returns.
-			dataStoreTree.unreferenced = true;
-
-			testFluidObject.root.set("revivedStore", unreferencedDataStore.handle);
-			nestedMap.set("fromSavedOp", "replayed DDS edit");
-			if (container.isDirty) {
-				await timeoutPromise((resolve) => container.once("saved", () => resolve()));
-			}
-			const revivalSequenceNumber = container.deltaManager.lastSequenceNumber;
-			const pendingLocalState = await captureFullContainerState({
-				urlResolver,
-				documentServiceFactory: makeFactoryWithSnapshot(documentServiceFactory, snapshot),
-				request: { url },
-			});
-			const captured: {
-				baseSnapshot: ISnapshotTree;
-				savedOps: ISequencedDocumentMessage[];
-			} = JSON.parse(pendingLocalState);
-			assert.equal(
-				captured.baseSnapshot.trees[channelsTreeName]?.trees[unreferencedDataStore.context.id]
-					?.unreferenced,
-				true,
-				"The captured base snapshot must retain the unreferenced data store",
-			);
-			assert(
-				captured.savedOps.some(
-					(operation) => operation.sequenceNumber === revivalSequenceNumber,
-				),
-				"Saved ops must include the post-summary revival and DDS edit",
-			);
-			assert.equal(
-				captured.savedOps.flatMap((operation) => extractBlobAttachReferences(operation))
-					.length,
-				0,
-				"Revival must not rely on a new BlobAttach operation",
-			);
-
-			frozenContainer = await loadFrozenContainerFromPendingState({
-				codeLoader,
-				urlResolver,
-				documentServiceFactory: makeFactoryWithFailingReadBlob(documentServiceFactory),
-				request: { url },
-				pendingLocalState,
-			});
-			const frozenEntryPoint: FluidObject<ITestFluidObject> =
-				await frozenContainer.getEntryPoint();
-			assert(frozenEntryPoint.ITestFluidObject !== undefined, "Expected a test root");
-			const revivedHandle =
-				frozenEntryPoint.ITestFluidObject.root.get<IFluidHandle<ITestFluidObject>>(
-					"revivedStore",
+				assert(
+					unreferencedPaths.has(`/${unreferencedDataStore.context.id}`),
+					"GC must mark the data store unreferenced in the snapshot",
 				);
-			assert(revivedHandle !== undefined, "Saved ops must restore the data store reference");
-			const revivedDataStore = await revivedHandle.get();
-			const nestedHandle = revivedDataStore.root.get<IFluidHandle<ISharedMap>>("nestedMap");
-			assert(nestedHandle !== undefined, "Expected the snapshotted DDS handle");
-			const revivedMap = await nestedHandle.get();
-			assert.equal(revivedMap.get("fromSnapshot"), "retained DDS contents");
-			assert.equal(revivedMap.get("fromSavedOp"), "replayed DDS edit");
-			const revivedAttachment = revivedMap.get<IFluidHandle<ArrayBufferLike>>("attachment");
-			assert(revivedAttachment !== undefined, "Expected the original attachment handle");
-			assert.deepStrictEqual(await revivedAttachment.get(), attachmentBytes);
+				assert(
+					unreferencedPaths.has(toFluidHandleInternal(attachmentHandle).absolutePath),
+					"GC must mark its attachment unreferenced in the snapshot",
+				);
+				const dataStoreTree: ISnapshotTree | undefined =
+					snapshot.snapshotTree.trees[channelsTreeName]?.trees[
+						unreferencedDataStore.context.id
+					];
+				assert(dataStoreTree !== undefined, "Expected the unswept data store in the snapshot");
+				// The local driver drops this metadata. Restore the GC-verified marker that ODSP returns.
+				dataStoreTree.unreferenced = true;
+
+				testFluidObject.root.set("revivedStore", unreferencedDataStore.handle);
+				nestedMap.set("fromSavedOp", "replayed DDS edit");
+				if (container.isDirty) {
+					await timeoutPromise((resolve) => container.once("saved", () => resolve()));
+				}
+				const revivalSequenceNumber = container.deltaManager.lastSequenceNumber;
+				const pendingLocalState = await captureFullContainerState({
+					urlResolver,
+					documentServiceFactory: makeFactoryWithSnapshot(documentServiceFactory, snapshot),
+					request: { url },
+					blobCaptureMode,
+				});
+				const captured: {
+					baseSnapshot: ISnapshotTree;
+					savedOps: ISequencedDocumentMessage[];
+				} = JSON.parse(pendingLocalState);
+				assert.equal(
+					captured.baseSnapshot.trees[channelsTreeName]?.trees[
+						unreferencedDataStore.context.id
+					]?.unreferenced,
+					true,
+					"The captured base snapshot must retain the unreferenced data store",
+				);
+				assert(
+					captured.savedOps.some(
+						(operation) => operation.sequenceNumber === revivalSequenceNumber,
+					),
+					"Saved ops must include the post-summary revival and DDS edit",
+				);
+				assert.equal(
+					captured.savedOps.flatMap((operation) => extractBlobAttachReferences(operation))
+						.length,
+					0,
+					"Revival must not rely on a new BlobAttach operation",
+				);
+
+				frozenContainer = await loadFrozenContainerFromPendingState({
+					codeLoader,
+					urlResolver,
+					documentServiceFactory: makeFactoryWithFailingReadBlob(documentServiceFactory),
+					request: { url },
+					pendingLocalState,
+				});
+				const frozenEntryPoint: FluidObject<ITestFluidObject> =
+					await frozenContainer.getEntryPoint();
+				assert(frozenEntryPoint.ITestFluidObject !== undefined, "Expected a test root");
+				const revivedHandle =
+					frozenEntryPoint.ITestFluidObject.root.get<IFluidHandle<ITestFluidObject>>(
+						"revivedStore",
+					);
+				assert(revivedHandle !== undefined, "Saved ops must restore the data store reference");
+				const revivedDataStore = await revivedHandle.get();
+				const nestedHandle = revivedDataStore.root.get<IFluidHandle<ISharedMap>>("nestedMap");
+				assert(nestedHandle !== undefined, "Expected the snapshotted DDS handle");
+				const revivedMap = await nestedHandle.get();
+				assert.equal(revivedMap.get("fromSnapshot"), "retained DDS contents");
+				assert.equal(revivedMap.get("fromSavedOp"), "replayed DDS edit");
+				const revivedAttachment = revivedMap.get<IFluidHandle<ArrayBufferLike>>("attachment");
+				assert(revivedAttachment !== undefined, "Expected the original attachment handle");
+				if (blobCaptureMode === "inline") {
+					assert.deepStrictEqual(await revivedAttachment.get(), attachmentBytes);
+				} else {
+					await assert.rejects(async () => revivedAttachment.get(), {
+						message: /readBlob hit live storage/,
+					});
+				}
+			} finally {
+				frozenContainer?.close();
+				documentService?.dispose();
+				container.close();
+				await deltaConnectionServer.close();
+			}
+		});
+	}
+
+	it("rejects lossy reference capture while leaving inline capture unchanged", async () => {
+		const { container, urlResolver, documentServiceFactory, deltaConnectionServer } =
+			await initialize();
+		let service: IDocumentService | undefined;
+		try {
+			await container.attach(urlResolver.createCreateNewRequest("binary-structural-blob"));
+			const url = await container.getAbsoluteUrl("");
+			assert(url !== undefined);
+			assert(container.resolvedUrl !== undefined);
+			service = await documentServiceFactory.createDocumentService(container.resolvedUrl);
+			const storage = await service.connectToStorage();
+			assert(storage.getSnapshot !== undefined);
+			const snapshot = await storage.getSnapshot({});
+			const bytes = new Uint8Array([0xff, 0x00, 0x80]);
+			snapshot.snapshotTree.blobs.binary = "binary-structural-id";
+			snapshot.blobContents.set("binary-structural-id", bytes.buffer);
+			const factory = makeFactoryWithSnapshot(documentServiceFactory, snapshot);
+			await assert.rejects(
+				captureFullContainerState({
+					urlResolver,
+					documentServiceFactory: factory,
+					request: { url },
+					blobCaptureMode: "reference",
+				}),
+				{
+					errorType: "usageError",
+					message: /structural blobs that round-trip through UTF-8/,
+				},
+			);
+			const inline: { snapshotBlobs: Record<string, string> } = JSON.parse(
+				await captureFullContainerState({
+					urlResolver,
+					documentServiceFactory: factory,
+					request: { url },
+				}),
+			);
+			assert.strictEqual(
+				inline.snapshotBlobs["binary-structural-id"],
+				bufferToString(bytes.buffer, "utf8"),
+			);
 		} finally {
-			frozenContainer?.close();
-			documentService?.dispose();
+			service?.dispose();
 			container.close();
 			await deltaConnectionServer.close();
 		}
@@ -846,6 +919,134 @@ describe("captureFullContainerState", () => {
 		assert.strictEqual(bufferToString(retrievedBlob, "utf8"), blobPayload);
 	});
 
+	it("captures structural state without reading attachment payloads and can reserialize offline", async () => {
+		const {
+			container,
+			testFluidObject,
+			urlResolver,
+			codeLoader,
+			documentServiceFactory,
+			deltaConnectionServer,
+		} = await initialize();
+		const containers = [container];
+		try {
+			const snapshotPayload = "snapshot-attachment";
+			testFluidObject.root.set(
+				"snapshotBlob",
+				await testFluidObject.runtime.uploadBlob(stringToBuffer(snapshotPayload, "utf8")),
+			);
+			testFluidObject.root.set("snapshotValue", "before attach");
+			await container.attach(urlResolver.createCreateNewRequest("reference-capture"));
+			const postSnapshotPayload = "post-snapshot-attachment";
+			testFluidObject.root.set(
+				"postSnapshotBlob",
+				await testFluidObject.runtime.uploadBlob(stringToBuffer(postSnapshotPayload, "utf8")),
+			);
+			testFluidObject.root.set("postSnapshotValue", "after attach");
+			if (container.isDirty) {
+				await timeoutPromise((resolve) => container.once("saved", () => resolve()));
+			}
+			const url = await container.getAbsoluteUrl("");
+			assert(url !== undefined);
+			const captureReads: string[] = [];
+			const referenceState = await captureFullContainerState({
+				urlResolver,
+				documentServiceFactory: makeFactoryWithReadBlob(
+					documentServiceFactory,
+					async (storage, id) => {
+						captureReads.push(id);
+						return storage.readBlob(id);
+					},
+				),
+				request: { url },
+				blobCaptureMode: "reference",
+			});
+			const captured: {
+				baseSnapshot: ISnapshotTree;
+				snapshotBlobs: Record<string, string>;
+				savedOps: ISequencedDocumentMessage[];
+				blobContentsMode?: string;
+				attachmentBlobContents?: Record<string, string>;
+			} = JSON.parse(referenceState);
+			assert.strictEqual(captured.blobContentsMode, "attachmentsOmitted");
+			assert.strictEqual(captured.attachmentBlobContents, undefined);
+			assert(Object.keys(captured.snapshotBlobs).length > 0);
+			assert(
+				Object.values(captured.snapshotBlobs).every((value) => typeof value === "string"),
+			);
+			const blobsTree: ISnapshotTree | undefined = captured.baseSnapshot.trees[".blobs"];
+			assert(blobsTree !== undefined);
+			const snapshotAttachmentIds = Object.entries(blobsTree.blobs)
+				.filter(([name]) => name !== ".redirectTable")
+				.map(([, id]) => id);
+			const postSnapshotReferences = captured.savedOps.flatMap((op) =>
+				extractBlobAttachReferences(op),
+			);
+			assert(snapshotAttachmentIds.length > 0);
+			assert(postSnapshotReferences.length > 0);
+			const attachmentIds = new Set([
+				...snapshotAttachmentIds,
+				...postSnapshotReferences.map((reference) => reference.storageId),
+			]);
+			assert(captureReads.every((id) => !attachmentIds.has(id)));
+
+			const offlineContainer = await loadFrozenContainerFromPendingState({
+				codeLoader,
+				pendingLocalState: referenceState,
+			});
+			containers.push(offlineContainer);
+			const reserializedContainer = await loadFrozenContainerFromPendingState({
+				codeLoader,
+				pendingLocalState: await getRequiredPendingLocalState(offlineContainer),
+			});
+			containers.push(reserializedContainer);
+			for (const offline of [offlineContainer, reserializedContainer]) {
+				const offlineEntryPoint: FluidObject<TestFluidObject> = await offline.getEntryPoint();
+				assert(offlineEntryPoint.ITestFluidObject !== undefined);
+				const root = offlineEntryPoint.ITestFluidObject.root;
+				assert.strictEqual(root.get("snapshotValue"), "before attach");
+				assert.strictEqual(root.get("postSnapshotValue"), "after attach");
+				for (const key of ["snapshotBlob", "postSnapshotBlob"]) {
+					const handle: unknown = root.get(key);
+					assert(isFluidHandle(handle));
+					await assert.rejects(async () => handle.get(), {
+						message: /without a live storage service/,
+					});
+				}
+			}
+
+			const onlineContainer = await loadFrozenContainerFromPendingState({
+				codeLoader,
+				urlResolver,
+				documentServiceFactory: makeFactoryWithReadBlob(
+					documentServiceFactory,
+					async (storage, id) => {
+						assert(attachmentIds.has(id), "Structural blobs must not require live reads");
+						return storage.readBlob(id);
+					},
+				),
+				request: { url },
+				pendingLocalState: referenceState,
+			});
+			containers.push(onlineContainer);
+			const entryPoint: FluidObject<TestFluidObject> = await onlineContainer.getEntryPoint();
+			assert(entryPoint.ITestFluidObject !== undefined);
+			for (const [key, payload] of [
+				["snapshotBlob", snapshotPayload],
+				["postSnapshotBlob", postSnapshotPayload],
+			]) {
+				const handle: unknown = entryPoint.ITestFluidObject.root.get(key);
+				assert(isFluidHandle(handle));
+				assert.deepStrictEqual(await handle.get(), stringToBuffer(payload, "utf8"));
+			}
+		} finally {
+			for (const loadedContainer of containers) {
+				loadedContainer.close();
+			}
+			await deltaConnectionServer.close();
+		}
+	});
+
 	it("captures references that can seed multiple independent online containers", async () => {
 		const { container, testFluidObject, urlResolver, codeLoader, documentServiceFactory } =
 			await initialize();
@@ -875,20 +1076,22 @@ describe("captureFullContainerState", () => {
 			request: { url },
 			blobCaptureMode: "reference",
 		});
+		const parsedInlineState: { snapshotBlobs: Record<string, string> } =
+			JSON.parse(inlineState);
 		const parsedReferenceState = JSON.parse(referenceState) as {
 			snapshotBlobs: Record<string, string>;
-			blobContentsMode?: "reference";
+			blobContentsMode?: "attachmentsOmitted";
 			attachmentBlobContents?: Record<string, string>;
 		};
 		assert.deepStrictEqual(
 			parsedReferenceState.snapshotBlobs,
-			{},
-			"Reference-only state should omit structural blob payloads",
+			parsedInlineState.snapshotBlobs,
+			"Reference capture should retain the same structural contents as inline capture",
 		);
 		assert.strictEqual(
 			parsedReferenceState.blobContentsMode,
-			"reference",
-			"Reference-only state should identify its live-storage dependency",
+			"attachmentsOmitted",
+			"Reference capture should identify attachment omission",
 		);
 		assert.strictEqual(
 			parsedReferenceState.attachmentBlobContents,
@@ -900,18 +1103,37 @@ describe("captureFullContainerState", () => {
 			"Reference-only state should be smaller than the default inline state",
 		);
 
+		const legacyReferenceState = JSON.stringify({
+			...JSON.parse(referenceState),
+			snapshotBlobs: {},
+			blobContentsMode: "reference",
+		});
+		const legacyContainer = await loadFrozenContainerFromPendingState({
+			codeLoader,
+			documentServiceFactory,
+			urlResolver,
+			request: { url },
+			pendingLocalState: legacyReferenceState,
+		});
+		try {
+			const entryPoint: FluidObject<TestFluidObject> = await legacyContainer.getEntryPoint();
+			assert(entryPoint.ITestFluidObject !== undefined);
+			assert.strictEqual(entryPoint.ITestFluidObject.root.get("baseline"), "captured");
+		} finally {
+			legacyContainer.close();
+		}
 		await assert.rejects(
 			async () =>
 				loadFrozenContainerFromPendingState({
 					codeLoader,
-					pendingLocalState: referenceState,
+					pendingLocalState: legacyReferenceState,
 				}),
 			/Reference-only state.*requires online driver wiring/,
 			"Fully offline loading should clearly reject reference-only state",
 		);
 
 		const unmarkedEmptyState = JSON.stringify({
-			...JSON.parse(referenceState),
+			...JSON.parse(legacyReferenceState),
 			blobContentsMode: undefined,
 		});
 		await assert.rejects(
@@ -975,6 +1197,51 @@ describe("captureFullContainerState", () => {
 		assert(finalEntryPoint.ITestFluidObject !== undefined);
 		assert.strictEqual(finalEntryPoint.ITestFluidObject.root.get("firstEdit"), "first");
 		assert.strictEqual(finalEntryPoint.ITestFluidObject.root.get("secondEdit"), "second");
+	});
+
+	it("captures reference state with a custom URL while leaving offline validation to the loader", async () => {
+		const {
+			container,
+			urlResolver,
+			codeLoader,
+			documentServiceFactory,
+			deltaConnectionServer,
+		} = await initialize();
+		try {
+			await container.attach(urlResolver.createCreateNewRequest("custom-url"));
+			const url = await container.getAbsoluteUrl("");
+			assert(url !== undefined);
+			const resolvedUrl = await urlResolver.resolve({ url });
+			assert(resolvedUrl !== undefined);
+			const customUrl: IResolvedUrl = {
+				...resolvedUrl,
+				url: "fluid://example.com/single-segment",
+			};
+			const pendingLocalState = await captureFullContainerState({
+				urlResolver: {
+					resolve: async () => customUrl,
+					getAbsoluteUrl: async () => url,
+				},
+				documentServiceFactory: {
+					createContainer: async (...args) => documentServiceFactory.createContainer(...args),
+					createDocumentService: async (_requestedUrl, ...args) =>
+						documentServiceFactory.createDocumentService(resolvedUrl, ...args),
+				},
+				request: { url },
+				blobCaptureMode: "reference",
+			});
+			const captured: { url: string; snapshotBlobs: Record<string, string> } =
+				JSON.parse(pendingLocalState);
+			assert.strictEqual(captured.url, customUrl.url);
+			assert(Object.keys(captured.snapshotBlobs).length > 0);
+			await assert.rejects(
+				loadFrozenContainerFromPendingState({ codeLoader, pendingLocalState }),
+				/pending state URL is not in a parseable form/,
+			);
+		} finally {
+			container.close();
+			await deltaConnectionServer.close();
+		}
 	});
 
 	it("rejects at capture time when the resolver emits a non-conforming URL shape", async () => {

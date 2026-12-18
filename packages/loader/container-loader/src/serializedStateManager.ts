@@ -79,9 +79,12 @@ export interface IPendingContainerState extends SnapshotWithBlobs {
 	/**
 	 * Indicates that blob payloads are omitted and must be read from live storage.
 	 *
-	 * Undefined for existing and self-contained pending state.
+	 * `"reference"` identifies legacy captures that omit structural and attachment payloads.
+	 * `"attachmentsOmitted"` retains structural contents but omits attachment payloads.
+	 * Later pending-state serialization does not retain this metadata.
+	 * Undefined does not guarantee payload completeness.
 	 */
-	blobContentsMode?: "reference";
+	blobContentsMode?: "reference" | "attachmentsOmitted";
 	/**
 	 * Runtime-specific state that will be needed to properly rehydrate
 	 * (it's included in ContainerContext passed to instantiateRuntime)
