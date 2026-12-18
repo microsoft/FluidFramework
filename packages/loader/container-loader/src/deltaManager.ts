@@ -177,6 +177,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
+	#needsOverlapCheck = false;
 	#cancelCheckpointWait: (() => void) | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
@@ -533,6 +534,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private establishingConnection(reason: IConnectionStateChangeReason): void {
 		this.connectionSequenceBaseline =
 			this.handler === undefined ? undefined : this.lastQueuedSequenceNumber;
+		this.#needsOverlapCheck = this.handler !== undefined;
 		this.emit("establishingConnection", reason);
 	}
 
@@ -690,7 +692,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private async getDeltas(
-		to: number | undefined, // exclusive
+		requestedTo: number | undefined, // exclusive
 		fetchReason: string,
 		callback: (messages: ISequencedDocumentMessage[]) => void,
 		cacheOnly: boolean,
@@ -711,23 +713,27 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 		// The socket may have filled part or all of the gap while connecting to storage.
 		let from = this.lastQueuedSequenceNumber + 1;
-		if (to !== undefined && from >= to) {
+		if (requestedTo !== undefined && from >= requestedTo) {
 			this.logger.sendPerformanceEvent({
 				reason: fetchReason,
 				eventName: "ExtraStorageCall",
 				early: true,
 				from,
-				to,
+				to: requestedTo,
 				...this.connectionManager.connectionVerboseProps,
 			});
 			return;
 		}
 		const n = this.previouslyProcessedMessage?.sequenceNumber;
+		// A reconnect or cached prefetch can leave a gap while another fetch is in flight.
+		// Check the latest queued op once, then let processPendingOps bound any remaining gap.
+		const to = this.#needsOverlapCheck && n !== undefined ? undefined : requestedTo;
 		if (n !== undefined && to === undefined) {
 			// A bounded read requires every requested op, but storage may have pruned the overlap.
 			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
 			assert(from > 1, 0x0f3 /* "not positive" */);
 			from--;
+			this.#needsOverlapCheck = false;
 		}
 
 		const controller = new AbortController();
@@ -945,7 +951,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private enqueueMessages(
 		messages: ISequencedDocumentMessage[],
 		reason: string,
-		fromPending = false,
+		allowGaps = false,
 	): void {
 		if (this.handler === undefined) {
 			// We did not setup handler yet.
@@ -1005,7 +1011,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// Report if we found some issues
 			if (
 				duplicate !== 0 ||
-				(gap !== 0 && !fromPending) ||
+				(gap !== 0 && !allowGaps) ||
 				(initialGap > 0 && this.fetchReason === undefined)
 			) {
 				eventName = "enqueueMessages";
@@ -1093,13 +1099,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			} else {
 				this.pending.push(message);
 				this.#cancelCheckpointWait?.();
-				// A gap across a reconnect would otherwise preempt the open-ended AfterConnection
-				// read that checks for an overwritten file. Try it once, then bound any remaining gap.
-				const checkOverlap =
-					!fromPending &&
-					this.previouslyProcessedMessage !== undefined &&
-					this.lastQueuedSequenceNumber === this.connectionSequenceBaseline;
-				this.#fetchMissingDeltas(reason, checkOverlap ? undefined : message.sequenceNumber);
+				this.#fetchMissingDeltas(reason, message.sequenceNumber);
 			}
 		}
 
@@ -1329,6 +1329,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		} finally {
 			this.refreshDelayInfo(this.#deltaStorageDelayId);
 			this.fetchReason = undefined;
+			if (cacheOnly) {
+				this.#needsOverlapCheck = true;
+			}
 			this.processPendingOps(reason);
 		}
 	}
@@ -1388,7 +1391,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		this.pending = [];
 		// Given that we do not track where these ops came from any more, it's not very
 		// actionably to report gaps in this range.
-		this.enqueueMessages(pendingSorted, `${reason}_pending`, true /* fromPending */);
+		this.enqueueMessages(pendingSorted, `${reason}_pending`, true /* allowGaps */);
 
 		// Re-entrancy is ignored by fetchMissingDeltas, execution will come here when it's over
 		if (this.fetchReason === undefined) {

@@ -60,6 +60,7 @@ describe("Loader", () => {
 				dmLogger: TelemetryLoggerExt = logger,
 				deltaStorageFactory?: () => IDocumentDeltaStorageService,
 				sequenceState?: {
+					checkpointSequenceNumber?: number;
 					snapshotSequenceNumber?: number;
 					lastProcessedSequenceNumber?: number | undefined;
 					initialMessages?: ISequencedDocumentMessage[];
@@ -77,7 +78,9 @@ describe("Loader", () => {
 						(messages) => emitter.emit(submitEvent, messages),
 					);
 					if (sequenceState !== undefined) {
-						Object.defineProperty(deltaConnection, "checkpointSequenceNumber", { value: 5 });
+						Object.defineProperty(deltaConnection, "checkpointSequenceNumber", {
+							value: sequenceState.checkpointSequenceNumber ?? 5,
+						});
 					}
 					deltaConnection.initialMessages = sequenceState?.initialMessages ?? [];
 					return deltaConnection;
@@ -652,11 +655,22 @@ describe("Loader", () => {
 					deltaManager.dispose();
 				});
 
-				for (const overlap of ["overwritten", "pruned"] as const) {
-					it(`checks the previous op when reconnect exposes a gap and the overlap is ${overlap}`, async () => {
+				for (const scenario of [
+					"overwritten overlap",
+					"pruned overlap",
+					"contiguous prefix in the reconnect batch",
+					"reconnect during checkpoint backoff",
+				]) {
+					it(`checks the previous op across a reconnect gap: ${scenario}`, async () => {
 						const initialMessages: ISequencedDocumentMessage[] = [];
 						const stored: ISequencedDocumentMessage[] = [];
 						const reads: [number, number | undefined][] = [];
+						const duringBackoff = scenario === "reconnect during checkpoint backoff";
+						seq = 6;
+						const previous = generateOp();
+						if (duringBackoff) {
+							stored.push(previous);
+						}
 						await startDeltaManager(
 							true,
 							logger,
@@ -675,15 +689,26 @@ describe("Loader", () => {
 									);
 								},
 							}),
-							{ initialMessages, lastProcessedSequenceNumber: 5 },
+							{
+								initialMessages,
+								lastProcessedSequenceNumber: 5,
+								checkpointSequenceNumber: duringBackoff ? 7 : 5,
+							},
 						);
 						await yieldEventLoop();
+						if (duringBackoff) {
+							await clock.tickAsync(0);
+							assert.equal(deltaManager.lastSequenceNumber, 6);
+							assert.equal(reads.length, 3);
+							stored.pop();
+						} else if (scenario === "contiguous prefix in the reconnect batch") {
+							initialMessages.push(previous);
+						} else {
+							deltaConnection.emitOp(docId, [previous]);
+							await yieldEventLoop();
+						}
 						reads.length = 0;
-						seq = 6;
-						const previous = generateOp();
-						deltaConnection.emitOp(docId, [previous]);
-						await yieldEventLoop();
-						if (overlap === "overwritten") {
+						if (scenario !== "pruned overlap") {
 							stored.push({ ...previous, clientId: "different" });
 						}
 						stored.push(generateOp(), generateOp());
@@ -694,18 +719,18 @@ describe("Loader", () => {
 							canRetry: true,
 						});
 						await yieldEventLoop();
-						if (overlap === "overwritten") {
-							assert(isFluidError(expectedError));
-							assert.equal(expectedError.errorType, DriverErrorTypes.fileOverwrittenInStorage);
-							assert.equal(deltaManager.lastSequenceNumber, 6);
-							assert.equal(deltaManager.inbound.length, 0);
-						} else {
+						if (scenario === "pruned overlap") {
 							assert.equal(expectedError, undefined);
 							assert.equal(deltaManager.lastSequenceNumber, 9);
 							assert.deepEqual(reads, [
 								[6, undefined],
 								[7, 9],
 							]);
+						} else {
+							assert(isFluidError(expectedError));
+							assert.equal(expectedError.errorType, DriverErrorTypes.fileOverwrittenInStorage);
+							assert.equal(deltaManager.lastSequenceNumber, 6);
+							assert.equal(deltaManager.inbound.length, 0);
 						}
 					});
 				}
@@ -758,6 +783,36 @@ describe("Loader", () => {
 
 				afterEach(() => {
 					deltaManager.dispose();
+				});
+
+				it("checks the last cached op before filling a pending socket gap", async () => {
+					seq = 6;
+					const cached = generateOp();
+					const missing = [generateOp(), generateOp()];
+					await connectBeforeSnapshot(5, {
+						fetchMessages(from, _to, _signal, cacheOnly) {
+							const stored =
+								from === 6 ? [{ ...cached, clientId: "different" }, ...missing] : missing;
+							return streamFromMessages(
+								Promise.resolve(cacheOnly === true ? [cached] : stored),
+							);
+						},
+					});
+					let closeError: unknown;
+					deltaManager.once("closed", (error) => {
+						closeError = error;
+					});
+					deltaConnection.emitOp(docId, [generateOp()]);
+					await deltaManager.attachOpHandler(
+						0,
+						5,
+						{ process() {}, processSignal() {} },
+						"cached",
+					);
+					await yieldEventLoop();
+					assert(isFluidError(closeError));
+					assert.equal(closeError.errorType, DriverErrorTypes.fileOverwrittenInStorage);
+					assert.equal(deltaManager.lastSequenceNumber, 6);
 				});
 
 				for (const phase of ["connecting to", "reading from"] as const) {
