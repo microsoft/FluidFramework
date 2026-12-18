@@ -5213,8 +5213,8 @@ packages:
     resolution: {integrity: sha1-jqVdqzeXIlPZqa+Q/c1VmuQ1xVU=}
     engines: {node: '>= 0.8.0'}
 
-  tar@7.5.22:
-    resolution: {integrity: sha1-ppb5mBNucUh9w/hpqFu6LGeXG6k=}
+  tar@7.5.24:
+    resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
     engines: {node: '>=18'}
 
   telegrafjs@0.1.3:
@@ -12574,7 +12574,7 @@ snapshots:
       xtend: 4.0.2
     optional: true
 
-  tar@7.5.22:
+  tar@7.5.24:
     dependencies:
       '@isaacs/fs-minipass': 4.0.1
       chownr: 3.0.0
@@ -13165,6 +13165,6 @@ snapshots:
       nan: 2.23.0
       node-gyp-build: 4.6.0
       shelljs: 0.10.0
-      tar: 7.5.22
+      tar: 7.5.24
 
   zwitch@2.0.4: {}
