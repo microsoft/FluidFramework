@@ -70,7 +70,11 @@ export class TinyliciousRunner implements IRunner {
 		}
 
 		if (this.stopP !== undefined) {
-			// Stopped while checking the port, so there is nothing to start.
+			// Stopped while checking the port, so there is nothing to start. Without a server to close, the stop
+			// settled immediately, so an uncaught exception may have arrived after it.
+			if (this.fatalError !== undefined) {
+				throw this.fatalError;
+			}
 			return this.runningDeferred.promise;
 		}
 

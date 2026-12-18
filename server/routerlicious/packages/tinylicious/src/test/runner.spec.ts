@@ -70,6 +70,20 @@ function createRunner(pipePath: string): TinyliciousRunner {
 	);
 }
 
+/**
+ * Makes the runner's port check wait, like the check of a TCP port does, since named pipes skip it.
+ * @returns A function that finishes the port check.
+ */
+function delayPortCheck(runner: TinyliciousRunner): () => void {
+	let finishPortCheck!: () => void;
+	const portCheck = new Promise<void>((resolve) => {
+		finishPortCheck = resolve;
+	});
+	(runner as unknown as { ensurePortIsFree: () => Promise<void> }).ensurePortIsFree = async () =>
+		portCheck;
+	return finishPortCheck;
+}
+
 describe("Tinylicious", () => {
 	describe("TinyliciousRunner", () => {
 		let pipePath: string;
@@ -115,13 +129,7 @@ describe("Tinylicious", () => {
 
 		it("stop - fails start without an unhandled rejection while checking the port", async () => {
 			const runner = createRunner(pipePath);
-			let finishPortCheck!: () => void;
-			const portCheck = new Promise<void>((resolve) => {
-				finishPortCheck = resolve;
-			});
-			// Named pipes skip the port check, so make it wait like the check of a TCP port does.
-			(runner as unknown as { ensurePortIsFree: () => Promise<void> }).ensurePortIsFree =
-				async () => portCheck;
+			const finishPortCheck = delayPortCheck(runner);
 			const unhandledRejections: unknown[] = [];
 			const onUnhandledRejection = (reason: unknown): void => {
 				unhandledRejections.push(reason);
@@ -140,6 +148,18 @@ describe("Tinylicious", () => {
 			} finally {
 				process.off("unhandledRejection", onUnhandledRejection);
 			}
+		});
+
+		it("stop - fails start for an uncaught exception after a signal stop while checking the port", async () => {
+			const runner = createRunner(pipePath);
+			const finishPortCheck = delayPortCheck(runner);
+			const runningP = runner.start();
+			await runner.stop("sigint");
+			const uncaughtException = new Error("uncaught after stopping while checking the port");
+			await runner.stop("uncaughtException", uncaughtException);
+			finishPortCheck();
+
+			await assert.rejects(runningP, (error) => error === uncaughtException);
 		});
 
 		it("start - fails with an error when the server cannot listen", async () => {
