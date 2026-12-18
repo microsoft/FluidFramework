@@ -404,6 +404,7 @@ export class SharedTreeKernel
 		config: TreeViewConfiguration<TRoot>,
 	): SchematizingSimpleTreeView<TRoot> & TreeView<TRoot>;
 
+	@throwIfBroken
 	public viewWith<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
 		config: TreeViewConfiguration<ReadSchema<TRoot>>,
 	): SchematizingSimpleTreeView<TRoot> & TreeView<ReadSchema<TRoot>> {
@@ -416,6 +417,7 @@ export class SharedTreeKernel
 		config: TreeViewConfiguration<TRoot>,
 	): TreeView<TRoot>;
 
+	@throwIfBroken
 	public viewBranchWith<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(
 		branchId: string,
 		config: TreeViewConfiguration<ReadSchema<TRoot>>,
@@ -426,6 +428,7 @@ export class SharedTreeKernel
 		}
 		return this.getCheckout(compressedId).viewWith(
 			config,
+			false,
 		) as SchematizingSimpleTreeView<TRoot> & TreeView<ReadSchema<TRoot>>;
 	}
 

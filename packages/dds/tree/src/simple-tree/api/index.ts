@@ -72,6 +72,7 @@ export {
 	type ViewExistingSuccess,
 	type ViewTreeIncompatibilities,
 } from "./treeViewAlpha.js";
+export { upgradeSchemaIfNeeded } from "./upgradeSchemaIfNeeded.js";
 export type {
 	TreeLocation,
 	TextLocationNode,

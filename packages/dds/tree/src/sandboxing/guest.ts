@@ -225,10 +225,7 @@ export class GuestImplementation implements Sandboxing.Guest {
 			viewWith<TRoot extends ImplicitFieldSchema>(
 				config: TreeViewConfiguration<TRoot>,
 			): TreeView<TRoot> {
-				const view: TreeViewAlpha<TRoot> = synchronization.checkout.viewWithInternal(
-					config,
-					false,
-				);
+				const view: TreeViewAlpha<TRoot> = synchronization.checkout.viewWith(config, false);
 				return view as TreeView<TRoot>;
 			},
 		};

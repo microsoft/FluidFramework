@@ -17,7 +17,7 @@ import type {
 } from "../fieldSchema.js";
 import type { UnsafeUnknownSchema } from "../unsafeUnknownSchema.js";
 
-import type { TreeViewConfiguration } from "./configuration.js";
+import { TreeViewConfigurationAlpha, type TreeViewConfiguration } from "./configuration.js";
 import type { StagedUpgradeStatus } from "./schemaCompatibilityTester.js";
 import type {
 	ITree,
@@ -31,6 +31,7 @@ import type {
 	UntypedTreeView,
 	UntypedTreeViewAlpha,
 } from "./tree.js";
+import { upgradeSchemaIfNeeded } from "./upgradeSchemaIfNeeded.js";
 
 /**
  * Retrieve the {@link (TreeViewAlpha:interface) | alpha API} for a {@link TreeView}.
@@ -173,6 +174,37 @@ export interface TreeViewAlpha<
 	fork(): TreeViewAlpha<TSchema> & ReturnType<UntypedTreeView["fork"]>;
 }
 
+const manualUpgradeConfigurations = new WeakMap<
+	TreeViewConfiguration,
+	TreeViewConfiguration
+>();
+
+/**
+ * Returns a configuration that leaves initial schema upgrades to the lifecycle helper.
+ *
+ * @remarks
+ * Disabling automatic upgrades during view creation lets each helper enforce its own initialization and failure behavior.
+ * The original configuration is reused when automatic upgrades are already disabled; otherwise, a cached copy avoids repeated deep schema validation.
+ */
+function getManualUpgradeConfiguration<TRoot extends ImplicitFieldSchema>(
+	config: TreeViewConfiguration<TRoot>,
+): TreeViewConfiguration<TRoot> {
+	const configAlpha = config as TreeViewConfigurationAlpha<TRoot>;
+	if (!configAlpha.autoUpgradeSchema) {
+		return config;
+	}
+	let manualConfig = manualUpgradeConfigurations.get(config);
+	if (manualConfig === undefined) {
+		manualConfig = new TreeViewConfigurationAlpha({
+			...configAlpha,
+			autoUpgradeSchema: false,
+		});
+		manualUpgradeConfigurations.set(config, manualConfig);
+	}
+	// Each cached configuration has the same schema type as its key.
+	return manualConfig as TreeViewConfiguration<TRoot>;
+}
+
 /**
  * Operations for initializing or opening a schema-aware view of a SharedTree.
  *
@@ -183,16 +215,24 @@ export namespace TreeViewAlpha {
 	 * Opens an existing, initialized tree with the provided view configuration.
 	 *
 	 * @remarks
-	 * If the tree is viewable as-is, this function does not make any changes to it.
-	 * Otherwise, if a schema upgrade is required to make the tree viewable with the client's view schema, an upgrade is applied immediately before returning the view to the caller.
-	 * Applying a schema upgrade results in an update to the underlying shared document, which can affect other clients.
+	 * Use this function when you want to open an initialized document and receive either a usable view or incompatibility diagnostics.
+	 * If the stored schema already supports the requested view, opening it does not change the document.
+	 * Otherwise, this function applies a permitted upgrade before returning, or returns diagnostics if no upgrade can make the view usable.
+	 * This behavior is independent of {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
+	 * Because an upgrade changes the shared document, it can also affect other clients.
+	 *
+	 * If you want to inspect compatibility before deciding whether to upgrade, use {@link ViewableTree.viewWith} with automatic upgrades disabled instead.
+	 * To create a document rather than open an initialized one, use {@link (TreeViewAlpha:namespace).initializeNew}.
+	 *
+	 * When a required upgrade would run while the branch is applying a change, the call throws before attempting the edit.
+	 * Defer calls that may require an upgrade in response to these change notifications until the callback returns.
+	 * Catching this rejection inside the callback keeps the tree usable; an error that escapes a callback can invalidate the tree.
 	 *
 	 * A successful result means the view is usable when this function returns.
-	 * Another client can later change the stored schema; this function does not automatically upgrade the tree again.
-	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView}.
+	 * Since another client can later change the stored schema, your application must still handle subsequent compatibility changes.
+	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView} before using the view again.
 	 * If it is true, read {@link TreeView.root | view.root} again; no upgrade is needed.
-	 * If it is false but {@link SchemaCompatibilityStatus.canUpgrade | view.compatibility.canUpgrade} is true,
-	 * call {@link TreeView.upgradeSchema | view.upgradeSchema()} after the event handler returns to make the view usable again.
+	 * If it is false but {@link SchemaCompatibilityStatus.canUpgrade | view.compatibility.canUpgrade} is true, call {@link TreeView.upgradeSchema | view.upgradeSchema()} after the event handler returns to make the view usable again.
 	 * If both are false, this view can neither read nor edit the tree.
 	 *
 	 * @param tree - An existing, initialized tree with no active view.
@@ -200,6 +240,7 @@ export namespace TreeViewAlpha {
 	 * @typeParam TRoot - The schema for the root field of the tree.
 	 * @returns A result with `canView: true` and a view you own, or `canView: false` and diagnostics you can log.
 	 * @throws An error with `errorType: "usageError"` if the tree is uninitialized or already has an active view.
+	 * @throws An error with `errorType: "usageError"` if an upgrade is required and the branch being viewed is applying a change.
 	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree.
 	 *
 	 * @privateRemarks
@@ -216,28 +257,17 @@ export namespace TreeViewAlpha {
 		tree: ITree,
 		config: TreeViewConfiguration<TRoot>,
 	): ViewExistingResult<TRoot> {
-		const view = asTreeViewAlpha(tree.viewWith(config));
+		const view = asTreeViewAlpha(tree.viewWith(getManualUpgradeConfiguration(config)));
 		try {
 			const status = view.compatibility;
 			if (status.canInitialize) {
 				throw new UsageError("Cannot view an existing tree before it has been initialized.");
 			}
 
-			// Upgrade the schema if it is required for the view to be compatible.
-			if (!status.view.isCompatible) {
-				if (!status.upgrade.isCompatible) {
-					const incompatibilities = {
-						view: status.view.incompatibilities,
-						upgrade: status.upgrade.incompatibilities,
-					};
-					view.dispose();
-					return { canView: false, incompatibilities };
-				}
-				view.upgradeSchema();
-				assert(
-					view.compatibility.canView,
-					0xe89 /* A permitted schema upgrade must make the view usable */,
-				);
+			const incompatibilities = upgradeSchemaIfNeeded(view);
+			if (incompatibilities !== undefined) {
+				view.dispose();
+				return { canView: false, incompatibilities };
 			}
 			return { canView: true, view };
 		} catch (error) {
@@ -255,8 +285,10 @@ export namespace TreeViewAlpha {
 	 * When creating a container, prefer to initialize its tree before attaching it so other clients cannot open the tree before it is ready.
 	 * You can also initialize a new tree added to an already attached container.
 	 *
-	 * An already-initialized tree is rejected without changing its schema or content.
-	 * If the initial content does not match the schema, no view is retained and you can retry with valid content.
+	 * Use this function only to create a new document.
+	 * An already-initialized tree is rejected without changing its schema or content, even if {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is enabled.
+	 * To open an initialized tree and apply required upgrades, use {@link (TreeViewAlpha:namespace).openExisting} instead.
+	 * If creation fails because the initial content does not match the schema, no view is retained and you can retry with valid content.
 	 *
 	 * The returned view is ready to use, but another client can later change the stored schema.
 	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView}.
@@ -289,7 +321,7 @@ export namespace TreeViewAlpha {
 		config: TreeViewConfiguration<TRoot>,
 		initialContent: InsertableTreeFieldFromImplicitField<TRoot>,
 	): TreeViewAlpha<TRoot> {
-		const view = tree.viewWith(config);
+		const view = tree.viewWith(getManualUpgradeConfiguration(config));
 		try {
 			view.initialize(initialContent);
 			assert(
