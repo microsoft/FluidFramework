@@ -60,3 +60,7 @@ The config.json file can be used to configure the Tinylicious service.
 | `storage`     | Storage path for snapshots                                     | "/var/tmp/tinylicious" |
 
 See config.json for more settings and their defaults.
+
+Tinylicious writes each Git object to a temporary file before publishing its final filename, so concurrent readers do not see partial writes.
+It prefers atomic hard links and falls back to atomic rename on filesystems that do not support them.
+This protects object publication across Tinylicious processes that use this implementation, but does not synchronize document state or reference updates between servers.
