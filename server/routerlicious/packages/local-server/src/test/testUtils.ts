@@ -66,14 +66,13 @@ export async function withTimeout<T>(
 }
 
 export async function waitFor(condition: () => boolean, description: string): Promise<void> {
-	await withTimeout(
-		(async () => {
-			while (!condition()) {
-				await new Promise<void>((resolve) => setImmediate(resolve));
-			}
-		})(),
-		description,
-	);
+	const deadline = Date.now() + 2000;
+	while (!condition()) {
+		if (Date.now() >= deadline) {
+			throw new Error(`Timed out after 2000ms: ${description}`);
+		}
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
 }
 
 /**

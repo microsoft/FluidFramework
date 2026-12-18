@@ -156,7 +156,11 @@ export class LocalOrdererManager implements IOrdererManager {
 			);
 		}
 
-		return orderer;
+		const loaded = await orderer;
+		if (this.closed) {
+			throw new Error("The local orderer manager was closed while awaiting the orderer");
+		}
+		return loaded;
 	}
 
 	/**

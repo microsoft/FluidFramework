@@ -98,6 +98,15 @@ describe("LocalOrdererManager", () => {
 		assert(loadSpy.notCalled, "no orderer should be created after close");
 	});
 
+	it("rejects a pending lookup when close claims the cached orderer", async () => {
+		const { manager } = createManager();
+		await manager.getOrderer(tenantId, documentId);
+
+		const pending = manager.getOrderer(tenantId, documentId);
+		const closing = manager.close();
+		await Promise.all([assert.rejects(pending, /closed/), closing]);
+	});
+
 	it("reports pending work while an orderer is being created", async () => {
 		const { manager, storage } = createManager();
 		let openGate: () => void = () => {};
