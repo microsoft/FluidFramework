@@ -461,6 +461,27 @@ class Cursor extends ChunkCursor implements ITreeSubscriptionCursor {
 		return cursor;
 	}
 
+	/** {@inheritDoc ITreeSubscriptionCursor.copyFrom} */
+	public copyFrom(source: ITreeSubscriptionCursor): void {
+		assert(
+			source instanceof Cursor && source.forest === this.forest,
+			"Cursors must share a forest",
+		);
+		assert(
+			source.state === ITreeSubscriptionCursorState.Current,
+			"Source cursor must be current",
+		);
+		assert(
+			this.state !== ITreeSubscriptionCursorState.Freed,
+			"Target cursor must not be freed",
+		);
+		if (source !== this) {
+			this.clear();
+			source.copyTo(this);
+			this.state = ITreeSubscriptionCursorState.Current;
+		}
+	}
+
 	public buildFieldAnchor(): FieldAnchor {
 		const path = this.getFieldPath();
 		const anchor =
