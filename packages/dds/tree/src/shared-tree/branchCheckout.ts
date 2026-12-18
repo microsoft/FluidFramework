@@ -112,15 +112,18 @@ export interface TreeBranchHandleAlpha extends IDisposable {
 	 * Creates a view of this branch with the specified schema configuration.
 	 *
 	 * @remarks
-	 * See {@link ViewableTree.viewWith} for schema compatibility rules, automatic upgrade behavior, and error diagnostics.
-	 * When {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} is enabled, required upgrades are applied before returning;
-	 * an impossible upgrade throws instead of returning an incompatible view.
-	 * Automatic upgrades affect only this branch until it is merged.
-	 * Otherwise, check {@link TreeView.compatibility | compatibility} for incompatibilities.
-	 * Access to {@link TreeView.root | root} throws until the schemas are compatible.
+	 * By default, creating the view does not upgrade the branch's stored schema.
+	 * Check {@link TreeView.compatibility | compatibility} before accessing {@link TreeView.root | root}, which throws until the schemas are compatible.
 	 *
-	 * Disposing the view preserves this branch so you can create another view.
-	 * However, disposing this branch also disposes its active view.
+	 * To apply a required upgrade before this method returns, enable {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
+	 * With that option enabled, an impossible upgrade throws instead of returning an incompatible view.
+	 * Any upgrade affects only this branch until it is merged; it does not immediately change the parent branch.
+	 * See {@link ViewableTree.viewWith} for the shared schema compatibility rules and error diagnostics.
+	 *
+	 * An automatically upgrading call throws if this branch is applying a change, so defer calls made in response to these change notifications until the callback returns.
+	 * Catching this rejection inside the callback keeps the tree usable; an error that escapes a callback can invalidate the tree.
+	 *
+	 * Disposing the view preserves this branch, allowing you to create another view, whereas disposing the branch also disposes its active view.
 	 * Only one view of this branch can be active at a time.
 	 * The returned view does not support {@link UntypedTreeViewAlpha.rewindTo | rewindTo}.
 	 *
@@ -130,8 +133,7 @@ export interface TreeBranchHandleAlpha extends IDisposable {
 	 *
 	 * @throws A `UsageError` if this branch has an active view or is disposed.
 	 * @throws A `UsageError` if automatic upgrades are enabled and the initialized branch cannot be viewed or upgraded.
-	 * @throws A `UsageError` if called from a change event callback on this branch with automatic upgrades enabled.
-	 * Catch this error inside the callback to keep the tree usable; an error escaping a callback can invalidate the tree.
+	 * @throws A `UsageError` if automatic upgrades are enabled and this branch is applying a change.
 	 */
 	viewWith<TSchema extends ImplicitFieldSchema>(
 		config: TreeViewConfiguration<TSchema>,

@@ -6,8 +6,13 @@
 Keep shared branches reusable after view disposal and rejected view requests
 
 Disposing a view returned by the alpha `viewSharedBranchWith` API no longer prevents creating another view of the same shared branch.
+You can close a view and reopen that branch with a different view configuration, whether or not the branch has a name.
+
 Rejected requests for an unrecognized branch ID or a second active view no longer invalidate the tree.
-These fixes apply to shared branches with or without names.
-These fixes apply independently of the automatic schema upgrade option.
-An ID recognized by the container but not identifying a shared branch on this SharedTree, including a shared-branch ID from another SharedTree in the same container, can still invalidate the tree.
-The first request to view a shared branch during a pending main-branch transaction can also still invalidate the tree.
+Like the view-disposal fix, this applies to both named and unnamed shared branches and does not depend on the automatic schema upgrade option.
+
+Some requests can still invalidate the tree:
+
+- Opening a view with an ID recognized by the container that does not identify a shared branch on this SharedTree.
+  This includes a shared-branch ID from another SharedTree in the same container.
+- Opening the first view of a shared branch during a pending main-branch transaction.

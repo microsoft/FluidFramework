@@ -1230,12 +1230,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	};
 
 	/**
-	 * Hold the `editLock` for the duration of `emit`, so that re-entrant edits, transactions,
-	 * branch operations, etc. attempted from inside a `changed` listener throw the canonical
-	 * "forbidden during a change event" {@link UsageError} via {@link EditLock.checkUnlocked}.
+	 * Runs `emit` while holding the edit lock to prevent reentrant changes.
 	 *
 	 * @remarks
-	 * Shared by batch and transaction-end view application and local and remote `changed` emission.
+	 * This protects batch and transaction-end view updates as well as local and remote `changed` notifications.
+	 * While the lock is held, edits, transactions, and branch operations throw the canonical "forbidden during a change event" {@link UsageError} through {@link EditLock.checkUnlocked}.
 	 * The `try`/`finally` ensures the lock is released even if a listener throws.
 	 */
 	#emitChangedLocked(emit: () => void, reason: string = "a change event callback"): void {
@@ -1654,7 +1653,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	/**
-	 * Checks whether a schema upgrade is permitted before entering a breaking edit scope.
+	 * Rejects a reentrant schema edit before the caller enters a breaking edit scope.
+	 *
+	 * @remarks
+	 * Call this only after determining that the upgrade will edit the schema, so no-op upgrades remain allowed during change callbacks.
+	 * Keeping this check outside the breaking edit scope lets the caller catch a lock rejection without invalidating the checkout.
 	 */
 	@throwIfBroken
 	public checkCanUpgradeSchema(): void {
@@ -1663,7 +1666,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 	// For the new TreeViewAlpha API
 	/**
-	 * Creates a view using the configured initial schema upgrade policy.
+	 * Creates a view and applies any initial schema upgrade requested by its configuration.
 	 * @param config - The schema and behavior configuration for the view.
 	 * @param disposeCheckoutOnViewDispose - Whether disposing the view also disposes this checkout.
 	 * Defaults to this checkout's {@link CheckoutBase.disposesWithView} policy.
@@ -1714,13 +1717,15 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	/**
-	 * Creates a schematized view of this checkout.
+	 * Creates a schematized view without applying the automatic schema upgrade policy.
+	 *
+	 * @remarks
+	 * Use this when the caller must inspect compatibility before deciding whether to upgrade.
+	 * To apply the configured initial upgrade policy during view creation instead, use {@link CheckoutBase.viewWith}.
+	 *
 	 * @param config - The schema and behavior configuration for the view.
 	 * @param disposeCheckoutOnViewDispose - Whether disposing the view also disposes this checkout.
 	 * Defaults to this checkout's {@link CheckoutBase.disposesWithView} policy.
-	 * @remarks
-	 * Unlike {@link ViewableTree.viewWith}, this does not automatically upgrade the schema.
-	 * It also supports the `disposeCheckoutOnViewDispose` parameter.
 	 */
 	@throwIfBroken
 	public viewWithInternal<TRoot extends ImplicitFieldSchema | UnsafeUnknownSchema>(

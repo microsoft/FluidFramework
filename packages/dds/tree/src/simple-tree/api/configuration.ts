@@ -164,25 +164,24 @@ export interface ITreeViewConfigurationAlpha<
 	TSchema extends ImplicitFieldSchema = ImplicitFieldSchema,
 > extends ITreeViewConfiguration<TSchema> {
 	/**
-	 * Whether {@link ViewableTree.viewWith} automatically upgrades an initialized tree when required to make the view usable.
+	 * Whether {@link ViewableTree.viewWith} applies required schema upgrades when it creates a view of an initialized tree.
 	 *
 	 * @remarks
-	 * An upgrade changes the shared document and can affect other clients.
-	 * Already-viewable trees and uninitialized trees are left unchanged.
-	 * When this is `true`, opening an initialized tree that cannot be viewed or upgraded throws an error.
-	 * This option applies only when creating the view, not to later schema changes.
-	 * With this option enabled, a call made from a change event callback on the branch being viewed throws,
-	 * even when no upgrade is needed. Defer the call until the callback returns.
-	 * Catching this error inside the callback keeps the tree usable; letting an error escape a callback can invalidate the tree.
-	 * Set this to `true` to opt in to automatic upgrades.
-	 * This option is available only through {@link TreeViewConfigurationAlpha}.
-	 * When this is `false`, inspect compatibility and call {@link TreeView.upgradeSchema} explicitly.
+	 * Set this to `true` through {@link TreeViewConfigurationAlpha} when you want {@link ViewableTree.viewWith} to return a usable view without a separate schema upgrade call.
+	 * If an initialized tree cannot be viewed or upgraded, the call throws instead of returning an incompatible view.
+	 * To inspect compatibility and decide when to call {@link TreeView.upgradeSchema} yourself, leave this option unset or set it to `false`.
 	 *
-	 * This option is honored by {@link ViewableTree.viewWith}, {@link TreeBranchHandleAlpha.viewWith},
-	 * {@link ITreeAlpha.viewSharedBranchWith}, and {@link independentInitializedView}.
-	 * {@link (TreeViewAlpha:namespace).openExisting} ignores it: required upgrades are always applied,
-	 * and impossible upgrades return incompatibility diagnostics instead of throwing.
-	 * {@link (TreeViewAlpha:namespace).initializeNew} also ignores it and never upgrades existing trees.
+	 * Opening a view with this option enabled can change the shared document and affect other clients.
+	 * However, already-viewable trees and uninitialized trees are left unchanged.
+	 * The option applies only when you create the view, so your application must still handle later schema changes.
+	 *
+	 * Because opening the view can make an edit, calls made while the branch being viewed is applying a change throw even when no upgrade is needed.
+	 * Defer calls made in response to these change notifications until the callback returns.
+	 * Catching this rejection inside the callback keeps the tree usable; an error that escapes a callback can invalidate the tree.
+	 *
+	 * You can also use this option with {@link TreeBranchHandleAlpha.viewWith}, {@link ITreeAlpha.viewSharedBranchWith}, and {@link independentInitializedView}.
+	 * For an initialized document, use {@link (TreeViewAlpha:namespace).openExisting} when you want required upgrades and incompatibility diagnostics regardless of this option.
+	 * To initialize a new document and reject one that is already initialized, use {@link (TreeViewAlpha:namespace).initializeNew}; it never upgrades an existing document.
 	 *
 	 * @defaultValue `false`
 	 */
