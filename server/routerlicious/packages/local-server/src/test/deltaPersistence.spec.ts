@@ -26,8 +26,6 @@ import {
 	LocalDeltaConnectionServer,
 } from "../localDeltaConnectionServer";
 
-import { trackPromise } from "./testUtils";
-
 /**
  * Store calls after which the fault-injecting collection stops cooperating, to bound runaway retries.
  */
@@ -500,24 +498,21 @@ describe("LocalDeltaConnectionServer delta persistence", () => {
 		assert.equal(await server.hasPendingWork(), true, "an outstanding write is pending work");
 
 		// A caller (such as Tinylicious's dispose) may stop waiting before the drain limit.
-		const close = trackPromise(server.close());
-		const outerTimeout = trackPromise(
-			Promise.race([
-				server.close(),
-				new Promise((_resolve, reject) =>
-					setTimeout(() => reject(new Error("Outer close timeout")), 100),
-				),
-			]),
-		);
+		let settled = false;
+		const close = closeServerWithFailure().finally(() => {
+			settled = true;
+		});
+		const outerTimeout = Promise.race([
+			server.close(),
+			new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 100)),
+		]);
 		await fakeClock.tickAsync(100);
-		assert.equal(outerTimeout.state, "rejected");
-		assert.equal(close.state, "pending", "the outer timeout does not cancel the close");
+		assert.equal(await outerTimeout, "timeout");
+		assert(!settled, "the outer timeout does not cancel the close");
 
 		const callsBeforeDrainLimit = dbFactory.deltas.insertCalls + dbFactory.deltas.findCalls;
 		await fakeClock.tickAsync(2000);
-		await waitUntil(() => close.state !== "pending", "close settles after the drain limit");
-		assert.equal(close.state, "rejected");
-		const message = (close.error as Error).message;
+		const { message } = await close;
 		assert(sequenceNumbersIn(message, "Outcome unknown").includes(hung), message);
 		assert(!sequenceNumbersIn(message, "Not persisted").includes(hung), message);
 		assert.equal(
