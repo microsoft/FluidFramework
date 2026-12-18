@@ -1,0 +1,26 @@
+{
+	"id": "app-version-two",
+	"appVersion": "2.0.0",
+	"snapshot": {
+		"format": "StoredSchemaCompatibilitySnapshot",
+		"version": 1,
+		"schema": {
+			"version": 2,
+			"schemaVersion": [["app", 2]],
+			"root": {
+				"kind": 0,
+				"simpleAllowedTypes": {
+					"com.fluidframework.leaf.number": {}
+				}
+			},
+			"definitions": {
+				"com.fluidframework.leaf.number": {
+					"leaf": {
+						"kind": 3,
+						"leafKind": 0
+					}
+				}
+			}
+		}
+	}
+}

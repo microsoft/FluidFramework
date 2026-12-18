@@ -1,0 +1,40 @@
+{
+	"id": "enabled-experimental-object",
+	"appVersion": "2.1.0",
+	"snapshot": {
+		"format": "StoredSchemaCompatibilitySnapshot",
+		"version": 1,
+		"schema": {
+			"version": 1,
+			"root": {
+				"kind": 0,
+				"simpleAllowedTypes": {
+					"com.fluidframework.leaf.number": {},
+					"composedSnapshots.Experimental": {}
+				}
+			},
+			"definitions": {
+				"com.fluidframework.leaf.number": {
+					"leaf": {
+						"kind": 3,
+						"leafKind": 0
+					}
+				},
+				"composedSnapshots.Experimental": {
+					"object": {
+						"kind": 2,
+						"fields": {
+							"value": {
+								"kind": 1,
+								"simpleAllowedTypes": {
+									"com.fluidframework.leaf.number": {}
+								},
+								"storedKey": "value"
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

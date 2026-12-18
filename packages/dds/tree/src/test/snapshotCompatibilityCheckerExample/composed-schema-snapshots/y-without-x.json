@@ -1,0 +1,32 @@
+{
+	"id": "y-without-x",
+	"appVersion": "2.0.0",
+	"snapshot": {
+		"format": "StoredSchemaCompatibilitySnapshot",
+		"version": 1,
+		"schema": {
+			"version": 1,
+			"root": {
+				"kind": 0,
+				"simpleAllowedTypes": {
+					"com.fluidframework.leaf.number": {},
+					"com.fluidframework.leaf.boolean": {}
+				}
+			},
+			"definitions": {
+				"com.fluidframework.leaf.boolean": {
+					"leaf": {
+						"kind": 3,
+						"leafKind": 2
+					}
+				},
+				"com.fluidframework.leaf.number": {
+					"leaf": {
+						"kind": 3,
+						"leafKind": 0
+					}
+				}
+			}
+		}
+	}
+}
