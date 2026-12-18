@@ -8,6 +8,26 @@ import { EventEmitter } from "events";
 import type { ICollection, IDb, IDbFactory } from "@fluidframework/server-services-core";
 import * as _ from "lodash";
 
+const rangeOperators = ["$gt", "$gte", "$lt", "$lte"] as const;
+
+function isRangeCondition(condition: any): boolean {
+	return (
+		typeof condition === "object" &&
+		condition !== null &&
+		rangeOperators.some((operator) => condition[operator] !== undefined)
+	);
+}
+
+// Applies every range operator in the condition, including zero and negative bounds.
+function matchesRange(value: any, condition: any): boolean {
+	return (
+		(condition.$gt === undefined || value > condition.$gt) &&
+		(condition.$gte === undefined || value >= condition.$gte) &&
+		(condition.$lt === undefined || value < condition.$lt) &&
+		(condition.$lte === undefined || value <= condition.$lte)
+	);
+}
+
 /**
  * @internal
  */
@@ -154,22 +174,10 @@ export class TestCollection implements ICollection<any> {
 			if (!query[key]) {
 				return;
 			}
-			if (query[key].$gt > 0 || query[key].$lt > 0 || query[key].$lte > 0) {
-				if (query[key].$gt > 0) {
-					filteredCollection = filteredCollection.filter(
-						(value) => getValueByKey(value, key) > query[key].$gt,
-					);
-				}
-				if (query[key].$lt > 0) {
-					filteredCollection = filteredCollection.filter(
-						(value) => getValueByKey(value, key) < query[key].$lt,
-					);
-				}
-				if (query[key].$lte > 0) {
-					filteredCollection = filteredCollection.filter(
-						(value) => getValueByKey(value, key) <= query[key].$lte,
-					);
-				}
+			if (isRangeCondition(query[key])) {
+				filteredCollection = filteredCollection.filter((value) =>
+					matchesRange(getValueByKey(value, key), query[key]),
+				);
 			} else {
 				filteredCollection = filteredCollection.filter(
 					(value) => getValueByKey(value, key) === query[key],

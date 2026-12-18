@@ -52,12 +52,13 @@ export class CheckpointManager implements ICheckpointManager {
 		markAsCorrupt: boolean = false,
 	): Promise<void> {
 		const isLocal = isLocalCheckpoint(noActiveClients, globalCheckpointOnly);
-		if (this.getDeltasViaAlfred && this.deltaService !== undefined) {
+		const deltaService = this.getDeltasViaAlfred ? this.deltaService : undefined;
+		if (deltaService) {
 			if (pending.length > 0 && this.verifyLastOpPersistence) {
 				// Verify that the last pending op has been persisted to op storage
 				// If it is, we can checkpoint
 				const expectedSequenceNumber = pending[pending.length - 1].operation.sequenceNumber;
-				const lastDelta = await this.deltaService.getDeltas(
+				const lastDelta = await deltaService.getDeltas(
 					"",
 					this.tenantId,
 					this.documentId,
@@ -81,7 +82,7 @@ export class CheckpointManager implements ICheckpointManager {
 						lumberjackProperties,
 					);
 					await delay(1500);
-					const lastDelta1 = await this.deltaService.getDeltas(
+					const lastDelta1 = await deltaService.getDeltas(
 						"",
 						this.tenantId,
 						this.documentId,
@@ -106,26 +107,9 @@ export class CheckpointManager implements ICheckpointManager {
 					);
 				}
 			}
-			await this.checkpointService.writeCheckpoint(
-				this.documentId,
-				this.tenantId,
-				"scribe",
-				checkpoint,
-				isLocal,
-				markAsCorrupt,
-			);
 		} else {
-			// The order of the three operations below is important.
-			// We start by writing out all pending messages to the database. This may be more messages that we would
-			// have seen at the current checkpoint we are trying to write (because we continue process messages while
-			// waiting to write a checkpoint) but is more efficient and simplifies the code path.
-			//
-			// We then write the update to the document collection. This marks a log offset inside of MongoDB at which
-			// point if Kafka restartes we will not do work prior to this logOffset. At this point the snapshot
-			// history has been written, all ops needed are written, and so we can store the final mark.
-			//
-			// And last we delete all mesages in the list prior to the summaryprotocol sequence number. From now on these
-			// will no longer be referenced.
+			// Persist pending ops before advancing the checkpoint's log offset.
+			// The batch can include ops received while a previous checkpoint was being written.
 			const dbOps = pending.map((message) => ({
 				...message,
 				mongoTimestamp: new Date(message.operation.timestamp),
@@ -144,8 +128,9 @@ export class CheckpointManager implements ICheckpointManager {
 					(error) => !this.clientFacadeRetryEnabled /* shouldRetry */,
 				);
 			}
+		}
 
-			// Write out the full state first that we require to global & local DB
+		try {
 			await this.checkpointService.writeCheckpoint(
 				this.documentId,
 				this.tenantId,
@@ -154,8 +139,15 @@ export class CheckpointManager implements ICheckpointManager {
 				isLocal,
 				markAsCorrupt,
 			);
+		} catch (error) {
+			if (error instanceof Error && error.name === "ScribeGlobalCheckpointError") {
+				// The service logged the failed write. Keep the ops for recovery from the previous checkpoint.
+				return;
+			}
+			throw error;
+		}
 
-			// And then delete messagses that were already summarized.
+		if (!deltaService) {
 			await this.opCollection.deleteMany({
 				"documentId": this.documentId,
 				"operation.sequenceNumber": { $lte: protocolHead },
