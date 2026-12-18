@@ -214,11 +214,11 @@ describe("Tinylicious", () => {
 				});
 			}
 
-			it("logs middleware failures without changing the response", async () => {
+			it("logs middleware failures without the request body or changing the response", async () => {
 				const response = await fetch(`${url}/documents/fluid`, {
 					method: "POST",
 					headers: { "content-type": "application/json" },
-					body: "{",
+					body: '{"secret": x}',
 				});
 				assert.equal(response.status, 400);
 				const body = (await response.json()) as { error: string; message: string };
@@ -226,14 +226,17 @@ describe("Tinylicious", () => {
 					(JSON.parse(body.error) as { type?: unknown }).type,
 					"entity.parse.failed",
 				);
+				assert.match(body.message, /JSON/);
 
 				const logged = loggedErrors();
 				assert.equal(logged.length, 1);
 				const [loggedMessage, properties, exception] = logged[0];
 				assert.equal(loggedMessage, "Tinylicious request failed");
 				assert.deepEqual(properties, { method: "POST", path: "/documents/fluid" });
+				// Body parser errors include the request body, and their messages can quote it.
 				assert(exception instanceof Error);
-				assert.equal(body.message, exception.message);
+				assert.deepEqual({ ...exception }, { status: 400, type: "entity.parse.failed" });
+				assert(!`${exception.message}\n${exception.stack}`.includes("secret"));
 			});
 
 			it("logs unknown routes without changing the response", async () => {
