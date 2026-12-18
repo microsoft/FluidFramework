@@ -20,6 +20,15 @@ import type { IDeliState, IDocument, IScribe, ICheckpoint } from "./document";
 
 type DocumentLambda = "deli" | "scribe";
 
+// Scribe needs this write's outcome before pruning, not the last outcome across all documents.
+class ScribeGlobalCheckpointError extends Error {
+	public readonly name = "ScribeGlobalCheckpointError";
+
+	public constructor(public readonly cause: unknown) {
+		super("Failed to save the global Scribe checkpoint without a local fallback.");
+	}
+}
+
 /**
  * @internal
  */
@@ -39,6 +48,7 @@ export class CheckpointService implements ICheckpointService {
 		isLocal: boolean = false,
 		markAsCorrupt: boolean = false,
 	) {
+		const canWriteLocal = this.localCheckpointEnabled && !!this.checkpointRepository;
 		// services may not be able to process documents in corrupted state
 		// so we write to local and global databases when marking document as corrupt
 		if (markAsCorrupt) {
@@ -49,19 +59,22 @@ export class CheckpointService implements ICheckpointService {
 				checkpoint,
 				this.localCheckpointEnabled,
 			).catch((error) => {
+				if (service === "scribe" && !canWriteLocal) {
+					throw error;
+				}
 				Lumberjack.error(
 					`Error marking document as corrupt in global collection.`,
 					getLumberBaseProperties(documentId, tenantId),
 					error,
 				);
 			});
-			if (this.localCheckpointEnabled && this.checkpointRepository) {
+			if (canWriteLocal) {
 				await this.writeLocalCheckpoint(documentId, tenantId, checkpoint);
 			}
 			return;
 		}
 
-		if (!this.localCheckpointEnabled || !this.checkpointRepository) {
+		if (!canWriteLocal) {
 			// Write to global collection when local checkpoints are disabled or there is no checkpoint repository
 			await this.writeGlobalCheckpoint(
 				documentId,
@@ -157,6 +170,11 @@ export class CheckpointService implements ICheckpointService {
 					);
 					throw err;
 				}
+			} else if (
+				service === "scribe" &&
+				(!localCheckpointEnabled || !this.checkpointRepository)
+			) {
+				throw new ScribeGlobalCheckpointError(error);
 			}
 		}
 
