@@ -22,7 +22,10 @@ import {
 	type IStream,
 	type IStreamResult,
 } from "@fluidframework/driver-definitions/internal";
-import { streamFromMessages } from "@fluidframework/driver-utils/internal";
+import {
+	createGenericNetworkError,
+	streamFromMessages,
+} from "@fluidframework/driver-utils/internal";
 import {
 	createChildLogger,
 	isFluidError,
@@ -723,7 +726,7 @@ describe("Loader", () => {
 							assert.equal(expectedError, undefined);
 							assert.equal(deltaManager.lastSequenceNumber, 9);
 							assert.deepEqual(reads, [
-								[6, undefined],
+								[6, 9],
 								[7, 9],
 							]);
 						} else {
@@ -830,29 +833,89 @@ describe("Loader", () => {
 					});
 				}
 
-				it("stops an overlap read at the held socket op", async () => {
-					const ops = Array.from({ length: 7 }, () => generateOp());
+				it("bounds overlap reads at the socket op so later gaps can use the snapshot tail", async () => {
+					const ops = Array.from({ length: 9 }, () => generateOp());
+					let snapshot = ops.slice(0, 8);
 					const applied: ISequencedDocumentMessage[] = [];
-					let reads = 0;
+					const reads: [number, number | undefined][] = [];
 					await connectBeforeSnapshot(0, {
 						fetchMessages(from, to) {
-							assert.equal(from, 2);
-							assert.equal(to, undefined);
-							reads++;
-							return streamFromMessages(Promise.resolve(ops.slice(from - 1)));
+							reads.push([from, to]);
+							assert(reads.length <= 2, "The snapshot should cover both gaps");
+							const end = to ?? Number.MAX_SAFE_INTEGER;
+							const batch = snapshot.filter(
+								(op) => op.sequenceNumber >= from && op.sequenceNumber < end,
+							);
+							snapshot = snapshot.filter((op) => op.sequenceNumber >= end);
+							return streamFromMessages(Promise.resolve(batch));
 						},
 					});
 					await deltaManager.attachOpHandler(0, 0, {
 						process: (op) => applied.push(op),
 						processSignal() {},
 					});
-					const held = { ...ops[5] };
-					deltaConnection.emitOp(docId, [ops[0], ops[1], held]);
+					const held = { ...ops[3] };
+					deltaConnection.emitOp(docId, [ops[0], held]);
 					await yieldEventLoop();
-					assert.equal(reads, 1);
-					assert.deepEqual(applied, ops.slice(0, 6));
-					assert.equal(applied[5], held);
+					assert.deepEqual(reads, [[1, 4]]);
+					assert.deepEqual(applied, ops.slice(0, 4));
+					assert.equal(applied[3], held);
+					deltaConnection.emitOp(docId, [ops[8]]);
+					await yieldEventLoop();
+					assert.deepEqual(reads, [
+						[1, 4],
+						[4, 9],
+					]);
+					assert.deepEqual(applied, ops);
 				});
+
+				for (const overlapAvailable of [false, true]) {
+					it(`retries only a missing optional overlap on driver exhaustion (overlap available: ${overlapAvailable})`, async () => {
+						const ops = Array.from({ length: 4 }, () => generateOp());
+						const reads: [number, number | undefined][] = [];
+						const failure = createGenericNetworkError(
+							"Missing ops",
+							{ canRetry: false },
+							{ driverVersion: "test", opsFetchFailure: "tooManyRetries" },
+						);
+						await connectBeforeSnapshot(0, {
+							fetchMessages(from, to) {
+								reads.push([from, to]);
+								if (from === 2) {
+									return streamFromMessages(Promise.resolve(ops.slice(1, 3)));
+								}
+								let sent = false;
+								return {
+									async read() {
+										if (overlapAvailable && !sent) {
+											sent = true;
+											return { done: false, value: [ops[0]] };
+										}
+										throw failure;
+									},
+								};
+							},
+						});
+						let closeError: unknown;
+						deltaManager.once("closed", (error) => {
+							closeError = error;
+						});
+						await deltaManager.attachOpHandler(0, 0, { process() {}, processSignal() {} });
+						deltaConnection.emitOp(docId, [ops[0], ops[3]]);
+						await yieldEventLoop();
+						if (overlapAvailable) {
+							assert.equal(closeError, failure);
+							assert.deepEqual(reads, [[1, 4]]);
+						} else {
+							assert.equal(closeError, undefined);
+							assert.deepEqual(reads, [
+								[1, 4],
+								[2, 4],
+							]);
+							assert.equal(deltaManager.lastSequenceNumber, 4);
+						}
+					});
+				}
 
 				for (const phase of ["connecting to", "reading from"] as const) {
 					it(`fetches only the remaining gap when live ops advance while ${phase} storage`, async () => {
@@ -863,14 +926,11 @@ describe("Loader", () => {
 							fetchMessages(from, to, signal) {
 								reads.push([from, to]);
 								assert(reads.length <= 4, "Repeated overlap probe for a pruned op");
-								if (to === undefined) {
-									return streamFromMessages(Promise.resolve([]));
-								}
-								if (from === 3) {
+								if (from === 3 && phase === "reading from" && reads.length === 2) {
 									signal?.addEventListener("abort", () => blocked.resolve([]));
 									return streamFromMessages(blocked.promise);
 								}
-								return streamFromMessages(Promise.resolve(ops.slice(3, 5)));
+								return streamFromMessages(Promise.resolve(from === 4 ? ops.slice(3, 5) : []));
 							},
 						});
 						await deltaManager.attachOpHandler(0, 0, { process() {}, processSignal() {} });
@@ -884,13 +944,13 @@ describe("Loader", () => {
 							reads,
 							phase === "connecting to"
 								? [
-										[3, undefined],
+										[3, 6],
 										[4, 6],
 									]
 								: [
-										[2, undefined],
+										[2, 6],
 										[3, 6],
-										[3, undefined],
+										[3, 6],
 										[4, 6],
 									],
 						);
@@ -1039,7 +1099,7 @@ describe("Loader", () => {
 					assert.deepEqual(
 						calls.slice(count),
 						[
-							{ from: 1, to: undefined, at: clock.now },
+							{ from: 1, to: 8, at: clock.now },
 							{ from: 2, to: 8, at: clock.now },
 						],
 						"The bounded read must not require the already queued op at sequence 1",

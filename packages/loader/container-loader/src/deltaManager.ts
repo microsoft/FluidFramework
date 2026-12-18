@@ -724,16 +724,16 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			return;
 		}
 		const n = this.previouslyProcessedMessage?.sequenceNumber;
-		// Check each gap's starting op once, even if an earlier prefetch read it.
+		// Check the op preceding each gap once, even if an earlier prefetch read it.
 		// If storage pruned it, processPendingOps retries the same gap without the overlap.
-		const checkOverlap =
-			n !== undefined && (requestedTo === undefined || n !== this.#lastGapOverlap);
-		if (checkOverlap) {
+		let awaitingGapOverlap = false;
+		if (n !== undefined && (requestedTo === undefined || n !== this.#lastGapOverlap)) {
 			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
 			assert(from > 1, 0x0f3 /* "not positive" */);
 			from--;
 			if (requestedTo !== undefined) {
 				this.#lastGapOverlap = n;
+				awaitingGapOverlap = true;
 			}
 		}
 
@@ -760,7 +760,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 			const stream = this.deltaStorage.fetchMessages(
 				from, // inclusive
-				checkOverlap ? undefined : requestedTo, // Bounded reads require every requested op.
+				requestedTo, // exclusive
 				controller.signal,
 				cacheOnly,
 				fetchReason,
@@ -771,23 +771,30 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				if (result.done) {
 					break;
 				}
+				awaitingGapOverlap = false;
 				try {
 					opsFromFetch = true;
-					// The overlap is optional, but the socket already supplied the op at requestedTo.
-					if (
-						checkOverlap &&
-						requestedTo !== undefined &&
-						result.value.some((op) => op.sequenceNumber >= requestedTo - 1)
-					) {
-						callback(result.value.filter((op) => op.sequenceNumber < requestedTo));
-						controller.abort("DeltaManager reached the end of the gap");
-						break;
-					}
 					callback(result.value);
 				} finally {
 					opsFromFetch = false;
 				}
 			}
+		} catch (error) {
+			// Strict drivers retry a missing first op instead of returning EOF. Only fall back
+			// before the first batch: after that, any missing op belongs to the required range.
+			if (
+				!awaitingGapOverlap ||
+				!isFluidError(error) ||
+				error.errorType !== DriverErrorTypes.genericNetworkError ||
+				error.getTelemetryProperties().opsFetchFailure !== "tooManyRetries"
+			) {
+				throw error;
+			}
+			this.logger.sendTelemetryEvent({
+				eventName: "DeltaManager_GapOverlapUnavailable",
+				from,
+				to: requestedTo,
+			});
 		} finally {
 			if (controller.signal.aborted) {
 				this.logger.sendTelemetryEvent({
