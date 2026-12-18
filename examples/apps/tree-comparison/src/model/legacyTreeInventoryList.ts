@@ -3,21 +3,13 @@
  * Licensed under the MIT License.
  */
 
-import type {
-	BuildNode,
-	ISharedTree,
-	TraitLabel,
-	TreeView,
-	TreeViewNode,
-} from "@fluid-experimental/tree";
+import type { BuildNode, TraitLabel, TreeView, TreeViewNode } from "@fluid-experimental/tree";
 import {
 	Change,
 	EagerCheckout,
-	SharedTreeFactory,
+	SharedTree as LegacySharedTree,
 	StablePlace,
 	StableRange,
-	WriteFormat,
-	createSharedTree,
 } from "@fluid-experimental/tree";
 import { DataObject, DataObjectFactory } from "@fluidframework/aqueduct/legacy";
 import type { IFluidHandle } from "@fluidframework/core-interfaces";
@@ -77,10 +69,10 @@ export class LegacyTreeInventoryItem
 }
 
 export class LegacyTreeInventoryList extends DataObject implements IInventoryList {
-	private _tree: ISharedTree | undefined;
+	private _tree: LegacySharedTree | undefined;
 	private readonly _inventoryItems = new Map<string, LegacyTreeInventoryItem>();
 
-	private get tree(): ISharedTree {
+	private get tree(): LegacySharedTree {
 		if (this._tree === undefined) {
 			throw new Error("Not initialized properly");
 		}
@@ -126,7 +118,10 @@ export class LegacyTreeInventoryList extends DataObject implements IInventoryLis
 	};
 
 	protected async initializingFirstTime(): Promise<void> {
-		const legacySharedTree = createSharedTree(this.runtime);
+		const legacySharedTree = this.runtime.createChannel(
+			undefined,
+			LegacySharedTree.getFactory().type,
+		) as LegacySharedTree;
 
 		const inventoryNode: BuildNode = {
 			definition: "inventory",
@@ -190,7 +185,9 @@ export class LegacyTreeInventoryList extends DataObject implements IInventoryLis
 	 */
 	protected async hasInitialized(): Promise<void> {
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-		this._tree = await this.root.get<IFluidHandle<ISharedTree>>(legacySharedTreeKey)!.get();
+		this._tree = await this.root
+			.get<IFluidHandle<LegacySharedTree>>(legacySharedTreeKey)!
+			.get();
 
 		// We must use a checkout in order to get "viewChange" events - it doesn't change any of the rest of our usage though.
 		const checkout = new EagerCheckout(this._tree);
@@ -304,6 +301,6 @@ export class LegacyTreeInventoryList extends DataObject implements IInventoryLis
 export const LegacyTreeInventoryListFactory = new DataObjectFactory<LegacyTreeInventoryList>(
 	"legacy-tree-inventory-list",
 	LegacyTreeInventoryList,
-	[new SharedTreeFactory(WriteFormat.v0_1_1)],
+	[LegacySharedTree.getFactory()],
 	{},
 );

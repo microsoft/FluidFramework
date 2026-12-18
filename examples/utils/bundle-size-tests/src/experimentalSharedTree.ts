@@ -3,11 +3,8 @@
  * Licensed under the MIT License.
  */
 
-import { SharedTreeFactory, createSharedTree } from "@fluid-experimental/tree";
+import { SharedTree } from "@fluid-experimental/tree";
 
-export function apisToBundle(): {
-	createSharedTree: typeof createSharedTree;
-	SharedTreeFactory: typeof SharedTreeFactory;
-} {
-	return { createSharedTree, SharedTreeFactory };
+export function apisToBundle(): typeof SharedTree {
+	return SharedTree;
 }

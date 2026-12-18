@@ -125,7 +125,7 @@ export enum ChangeTypeInternal {
 
 // @alpha
 export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEvents> implements IDisposable {
-    protected constructor(tree: ISharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler);
+    protected constructor(tree: SharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler);
     abortEdit(): void;
     applyChanges(changes: readonly Change[]): void;
     // (undocumented)
@@ -147,7 +147,7 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
     openEdit(): void;
     rebaseCurrentEdit(): EditValidationResult.Valid | EditValidationResult.Invalid;
     revert(editId: EditId): void;
-    readonly tree: ISharedTree;
+    readonly tree: SharedTree;
     protected tryApplyChangesInternal(changes: readonly ChangeInternal[]): EditStatus;
     // (undocumented)
     protected tryApplyChangesInternal(...changes: readonly ChangeInternal[]): EditStatus;
@@ -256,7 +256,7 @@ export interface DetachInternal_0_0_2 {
 
 // @alpha @sealed
 export class EagerCheckout extends Checkout {
-    constructor(tree: ISharedTree);
+    constructor(tree: SharedTree);
     // (undocumented)
     protected get latestCommittedView(): RevisionView;
     // (undocumented)
@@ -666,7 +666,7 @@ export interface SetValueInternal_0_0_2 {
     readonly type: typeof ChangeTypeInternal.SetValue;
 }
 
-// @alpha @deprecated
+// @alpha
 export class SharedTree extends SharedObject<ISharedTreeEvents> implements ISharedTree {
     constructor(runtime: IFluidDataStoreRuntime, id: string, ...args: SharedTreeArgs<WriteFormat.v0_0_2>);
     constructor(runtime: IFluidDataStoreRuntime, id: string, ...args: SharedTreeArgs<WriteFormat.v0_1_1>);
