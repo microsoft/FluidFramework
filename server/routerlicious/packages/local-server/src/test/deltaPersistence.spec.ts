@@ -531,6 +531,70 @@ describe("LocalDeltaConnectionServer delta persistence", () => {
 		);
 	});
 
+	it("waits for an in-flight write and the batch queued behind it when closed before they finish", async () => {
+		const fakeClock = useFakeTimers();
+		const orderer = await getOrderer();
+		const persistedBeforeClose = dbFactory.deltaRows.length;
+		const writes: number[][] = [];
+		let releaseFirst: (() => void) | undefined;
+		dbFactory.deltas.hook = async (values) => {
+			writes.push(values.map((value) => value.operation.sequenceNumber as number));
+			if (writes.length === 1) {
+				await new Promise<void>((resolve) => {
+					releaseFirst = resolve;
+				});
+			}
+			return dbFactory.deltas.insertRows(values);
+		};
+
+		const inFlight = await submitOps(2);
+		await waitUntil(() => releaseFirst !== undefined, "first write in flight");
+		// Sequenced and broadcast to the client while the first write is outstanding.
+		const queued = await submitOps(2);
+		assert.equal(writes.length, 1, "the second batch waits behind the first");
+
+		let settled = false;
+		const close = orderer.close();
+		close.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+		// Within the 2 second drain limit, close keeps waiting for the outstanding write.
+		await fakeClock.tickAsync(1000);
+		assert(!settled, "close waits for accepted ops to be persisted");
+		assert.equal(writes.length, 1);
+
+		releaseFirst?.();
+		await waitUntil(() => settled, "close settles after the writes");
+		await close;
+
+		assert.equal(writes.length, 2, JSON.stringify(writes));
+		assert.equal(writes[0][0], inFlight[0], JSON.stringify(writes));
+		for (const sequenceNumber of queued) {
+			assert(writes[1].includes(sequenceNumber), `${sequenceNumber} in the second write`);
+		}
+		assert.deepEqual(
+			writes.flat(),
+			Array.from(
+				{ length: lastSequenceNumber() - persistedBeforeClose },
+				(_, index) => persistedBeforeClose + index + 1,
+			),
+			"both batches are written in sequence order",
+		);
+		assert.deepEqual(
+			persistedSequenceNumbers(dbFactory.deltaRows),
+			Array.from({ length: lastSequenceNumber() }, (_, index) => index + 1),
+			"every sequenced op is persisted once",
+		);
+		assert.equal(dbFactory.deltas.findCalls, 0);
+		assert.equal(dbFactory.deltas.maxOutstandingInserts, 1);
+		assert.equal(orderer.hasPendingWork(), false);
+	});
+
 	it("writes a backlog of more than 1000 ops to an asynchronous store one batch at a time", async () => {
 		let releaseFirst: (() => void) | undefined;
 		const firstHeld = new Promise<void>((resolve) => {
