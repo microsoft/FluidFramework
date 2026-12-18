@@ -1,0 +1,147 @@
+---
+title: Unknown Type Support
+sidebar_position: 7
+---
+
+import { ApiLink } from "@site/src/components/shortLinks";
+
+Unknown types are types that are present in the [stored schema](./index.mdx#stored-vs-view-schema) but not defined in your view schema.
+Use unknown type support when your application needs to open documents without declaring every stored type.
+For example, an older application can continue to use its known types after another client adds new types to a document.
+
+The alpha <ApiLink package="fluid-framework" api="SchemaStaticsAlpha.unknown" newApi>`SchemaFactoryAlpha.unknown`</ApiLink> symbol lets a view accept unknown types.
+Add it to the allowed types of a root, object field, or named collection.
+The view generates schemas for unknown types while preserving your application classes for known types.
+
+:::caution Alpha API
+
+Unknown type support uses experimental APIs from `fluid-framework/alpha`.
+These APIs have no stability guarantees.
+
+:::
+
+## Open a document with unknown types
+
+Suppose you need to read an existing SharedTree named `tree`.
+Its stored schema allows either a `Task` node or a `Note` node at the root.
+For your view, `Task` is a known type and `Note` is an unknown type.
+A view that allows only `Task` at the root cannot read this document because its schema does not account for the stored `Note` type.
+
+First, define `Task` and include `sf.unknown` alongside it in the view's root schema.
+This lets the view accept unknown root types.
+If the root is a `Task`, the view uses your `Task` class, including its custom `displayTitle` method.
+If the root is a `Note`, the view generates a schema for it from the stored definition.
+
+```typescript
+import { Tree } from "fluid-framework";
+import { SchemaFactoryAlpha, TreeAlpha, TreeViewConfigurationAlpha } from "fluid-framework/alpha";
+
+const sf = new SchemaFactoryAlpha("com.example");
+class Task extends sf.object("Task", { title: sf.string }) {
+	displayTitle(): string {
+		return `Task: ${this.title}`;
+	}
+}
+
+const applicationSchema = new TreeViewConfigurationAlpha({
+	schema: sf.required([Task, sf.unknown]),
+});
+```
+
+If you add `sf.unknown` to an application that is already deployed, use a [staged rollout](./allowed-types-rollout.mdx) before enabling additional stored types.
+First deploy clients that can read those types, either through `sf.unknown` or explicit staged type declarations, while keeping the stored schema unchanged.
+Only enable the new stored types after the clients that must continue collaborating can read them.
+Adding `sf.unknown` alone does not change the stored schema.
+
+Next, open the existing tree with this view schema:
+
+```typescript
+const view = tree.viewWith(applicationSchema);
+```
+
+When the view can read the document, use <ApiLink package="fluid-framework" api="TreeNodeApi.is">`Tree.is()`</ApiLink> to check whether the root is a `Task`.
+If it is, you can call the custom method:
+
+```typescript
+if (view.compatibility.canView && Tree.is(view.root, Task)) {
+	console.log(view.root.displayTitle());
+}
+```
+
+To detect a root with an unknown type, compare <ApiLink package="fluid-framework" api="(TreeAlpha:interface).schema" newApi>`TreeAlpha.schema()`</ApiLink> with `sf.unknown`.
+For the unknown `Note` root in this example, `TreeAlpha.schema(view.root)` equals `sf.unknown`:
+
+```typescript
+if (view.compatibility.canView && TreeAlpha.schema(view.root) === sf.unknown) {
+	console.log("This node has an unknown type");
+}
+```
+
+## Choose where to accept unknown types
+
+Use the alpha `required()` and `optional()` field helpers for roots and object fields.
+For collection children, include the symbol alongside the known item or value types.
+This works with named arrays, maps, records, and their recursive variants:
+
+```typescript
+class Items extends sf.arrayAlpha("Items", [Task, sf.unknown]) {}
+```
+
+Use `mapAlpha()` or `recordAlpha()` for map or record values, and the `RecursiveAlpha` helpers for recursive schemas that include the symbol.
+The stable and beta allowed-type APIs do not accept raw lists that contain `sf.unknown`.
+
+The symbol applies only to the selected location: adding it to a collection's children does not enable it on the field that contains the collection, or on fields inside its children.
+Use `[sf.unknown]` when no types are known at that location.
+The symbol is view-only and is omitted from stored allowed types and node definitions.
+Other compatibility requirements, such as matching node definitions and field kinds, still apply.
+Unknown type support does not enable unknown object fields; see <ApiLink package="fluid-framework" api="ObjectSchemaOptions.allowUnknownOptionalFields">`allowUnknownOptionalFields`</ApiLink> for that separate option.
+
+## Read and write through the view
+
+Reads from a location with `sf.unknown` can return any <ApiLink package="fluid-framework" api="TreeNode" /> or <ApiLink package="fluid-framework" api="TreeLeafValue" />.
+For unknown nodes, <ApiLink package="fluid-framework" api="(TreeAlpha:interface).schema" newApi>`TreeAlpha.schema()`</ApiLink> returns `sf.unknown`.
+Leaf values always report their built-in schemas because primitive values carry no view context.
+The stable `Tree.schema()` lookup is unchanged.
+
+Writes must satisfy both the declared allowed types and the stored schema.
+Accepting unknown types does not let your application insert arbitrary unknown data.
+A type declared by your view but absent from the stored allowed types cannot be written until a [schema upgrade](./index.mdx#schema-upgrade-process) permits it.
+Staged declarations control when a known type enters the stored schema; `sf.unknown` lets clients without that declaration read documents that permit the type.
+
+Constructors, root replacement, array insertion, and map setters keep their declared input types.
+Direct object and record assignments use the broader property types, so their write restrictions are enforced at runtime.
+
+## Generate schemas explicitly while preserving application classes
+
+For normal typed views, pass your application schema to <ApiLink package="fluid-framework" api="ViewableTree.viewWith">`ITree.viewWith()`</ApiLink>, as in the first example.
+You do not need to generate schemas yourself.
+
+If you need to generate schemas explicitly from <ApiLink package="fluid-framework" api="SimpleTreeSchema" />, the alpha <ApiLink package="fluid-framework" api="generateSchemaFromSimpleSchema" /> utility accepts an optional `knownTypes` map.
+Pass the known schemas and their dependencies, keyed by schema identifier.
+The <ApiLink package="fluid-framework" api="TreeViewConfigurationAlpha" /> configuration collects these definitions for you.
+
+For example, given a `SimpleTreeSchema` named `simpleSchema` that describes the document's stored schema, reuse `applicationSchema` from the first example.
+Instead of opening the first view, generate a schema for the unknown type `Note` and open a view with the result:
+
+```typescript
+import { generateSchemaFromSimpleSchema } from "fluid-framework/alpha";
+
+const generated = generateSchemaFromSimpleSchema(simpleSchema, applicationSchema.definitions);
+const generatedView = tree.viewWith(new TreeViewConfigurationAlpha({ schema: generated.root }));
+
+if (generatedView.compatibility.canView && Tree.is(generatedView.root, Task)) {
+	console.log(generatedView.root.displayTitle());
+}
+```
+
+The generated view uses your `Task` class, so its nodes keep the `displayTitle` method.
+Without the map, both schemas would be generated and `Task` nodes would not have your custom method.
+
+The utility does not check compatibility or add allowed types to the supplied schemas.
+Check compatibility before using the result to view stored data.
+
+## See Also
+
+-   [Schema Evolution](./index.mdx) - Stored and view schemas, compatibility, and upgrades
+-   [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) - Deploy reading support before enabling new stored types
+-   [Schema Definition](../schema-definition/index.mdx) - Define fields and their allowed types

@@ -95,6 +95,9 @@ Use the explicit `required()` or `optional()` form when the field has additional
 Use `requiredRecursive()` or `optionalRecursive()` for an explicitly configured field that
 contains a recursive allowed type.
 
+To accept stored types that your view does not declare, use the alpha `SchemaFactoryAlpha.unknown` symbol with the alpha field or collection helpers.
+See [Unknown Type Support](../schema-evolution/unknown-types.mdx) for examples and write restrictions.
+
 You can add fields, properties, and methods like any TypeScript class.
 For example, the `Note` class can have the following `updateText` method.
 Since the method writes to shared properties, the changes are reflected on all clients.
