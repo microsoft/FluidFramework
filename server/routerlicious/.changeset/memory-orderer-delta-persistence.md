@@ -3,16 +3,12 @@
 "__section": fix
 ---
 
-The in-memory orderer now reports sequenced messages that it could not save
+The in-memory orderer handles large backlogs and reports unsaved messages
 
-Previously, after four failed writes, the orderer could keep broadcasting messages without saving them.
-`hasPendingWork()` and `close()` did not report the missing messages.
+Large message queues no longer overflow the call stack, and the orderer logs errors that it previously discarded.
+When clients connect before document creation, Scribe now processes messages and responds to summary requests.
 
-The orderer now checks storage before retrying a failed write and retries only missing messages.
-It retries explicitly retryable `NetworkError` failures until storage recovers or the orderer closes.
-It does not add retries to a collection that already handles them.
-`hasPendingWork()` includes unconfirmed messages.
-
-`close()` waits up to two seconds for writes and attempts to close every lambda and queue.
+The orderer checks storage before retrying failed writes and retries only missing messages.
+`hasPendingWork()` includes unconfirmed writes, and `close()` waits up to two seconds for writes before completing cleanup.
 Handle a rejected promise if cleanup fails or messages are missing or have an unknown write outcome.
-Permanent failures still allow broadcasts, so clients that load from storage may not catch up.
+Broadcasts can continue after storage failures, so clients that load from storage may still be unable to catch up.
