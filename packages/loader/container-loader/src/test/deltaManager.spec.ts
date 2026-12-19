@@ -936,14 +936,24 @@ describe("Loader", () => {
 					assert.deepEqual(applied, ops);
 				});
 
-				for (const overlapAvailable of [false, true]) {
-					it(`retries only a missing optional overlap on driver exhaustion (overlap available: ${overlapAvailable})`, async () => {
+				for (const scenario of [
+					"missing overlap",
+					"overlap already received",
+					"later parallel batch",
+					"unknown range",
+				]) {
+					it(`retries only a missing optional overlap on driver exhaustion: ${scenario}`, async () => {
 						const ops = Array.from({ length: 4 }, () => generateOp());
 						const reads: [number, number | undefined][] = [];
+						const failedFrom = scenario === "later parallel batch" ? 3 : 1;
 						const failure = createGenericNetworkError(
 							"Missing ops",
 							{ canRetry: false },
-							{ driverVersion: "test", opsFetchFailure: "tooManyRetries" },
+							{
+								driverVersion: "test",
+								opsFetchFailure: "tooManyRetries",
+								from: scenario === "unknown range" ? undefined : failedFrom,
+							},
 						);
 						await connectBeforeSnapshot(0, {
 							fetchMessages(from, to) {
@@ -954,7 +964,7 @@ describe("Loader", () => {
 								let sent = false;
 								return {
 									async read() {
-										if (overlapAvailable && !sent) {
+										if (scenario === "overlap already received" && !sent) {
 											sent = true;
 											return { done: false, value: [ops[0]] };
 										}
@@ -970,16 +980,16 @@ describe("Loader", () => {
 						await deltaManager.attachOpHandler(0, 0, { process() {}, processSignal() {} });
 						deltaConnection.emitOp(docId, [ops[0], ops[3]]);
 						await yieldEventLoop();
-						if (overlapAvailable) {
-							assert.equal(closeError, failure);
-							assert.deepEqual(reads, [[1, 4]]);
-						} else {
+						if (scenario === "missing overlap") {
 							assert.equal(closeError, undefined);
 							assert.deepEqual(reads, [
 								[1, 4],
 								[2, 4],
 							]);
 							assert.equal(deltaManager.lastSequenceNumber, 4);
+						} else {
+							assert.equal(closeError, failure);
+							assert.deepEqual(reads, [[1, 4]]);
 						}
 					});
 				}

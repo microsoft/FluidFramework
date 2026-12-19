@@ -803,14 +803,17 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				}
 			}
 		} catch (error) {
-			// Strict drivers retry a missing first op instead of returning EOF. Only fall back
-			// before the first batch: after that, any missing op belongs to the required range.
+			// Strict drivers retry a missing first op instead of returning EOF.
 			if (
 				!awaitingGapOverlap ||
 				!isFluidError(error) ||
-				error.errorType !== DriverErrorTypes.genericNetworkError ||
-				error.getTelemetryProperties().opsFetchFailure !== "tooManyRetries"
+				error.errorType !== DriverErrorTypes.genericNetworkError
 			) {
+				throw error;
+			}
+			// A later parallel request can exhaust its retries before the first batch arrives.
+			const failure = error.getTelemetryProperties();
+			if (failure.opsFetchFailure !== "tooManyRetries" || failure.from !== from) {
 				throw error;
 			}
 			this.logger.sendTelemetryEvent({
