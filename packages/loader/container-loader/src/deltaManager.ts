@@ -3,6 +3,7 @@
  * Licensed under the MIT License.
  */
 
+import { performanceNow } from "@fluid-internal/client-utils";
 import type { ICriticalContainerError } from "@fluidframework/container-definitions";
 import type {
 	IDeltaManagerEvents,
@@ -19,7 +20,7 @@ import type {
 import { LogLevel } from "@fluidframework/core-interfaces";
 import { JsonParse } from "@fluidframework/core-interfaces/internal";
 import type { IThrottlingWarning, JsonString } from "@fluidframework/core-interfaces/internal";
-import { assert } from "@fluidframework/core-utils/internal";
+import { assert, PromiseTimer } from "@fluidframework/core-utils/internal";
 import type { ConnectionMode } from "@fluidframework/driver-definitions";
 import {
 	type IDocumentDeltaStorageService,
@@ -33,7 +34,11 @@ import {
 	type IClientConfiguration,
 	type ISequencedDocumentSystemMessage,
 } from "@fluidframework/driver-definitions/internal";
-import { NonRetryableError, isRuntimeMessage } from "@fluidframework/driver-utils/internal";
+import {
+	calculateMaxWaitTime,
+	NonRetryableError,
+	isRuntimeMessage,
+} from "@fluidframework/driver-utils/internal";
 import {
 	DataCorruptionError,
 	DataProcessingError,
@@ -172,6 +177,15 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
+	#overlapRead:
+		| {
+				sequenceNumber: number;
+				target: number | "checkpoint";
+				onCurrentConnection: boolean;
+				controller: AbortController | undefined;
+		  }
+		| undefined;
+	#cancelCheckpointWait: (() => void) | undefined;
 
 	// A boolean used to assert that ops are not being sent while processing another op.
 	#currentlyProcessingOps: boolean = false;
@@ -533,6 +547,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private connectHandler(connection: IConnectionDetailsInternal): void {
 		this.refreshDelayInfo(this.#deltaStreamDelayId);
 
+		// Initial socket ops can start a fresh gap read before connectHandler runs.
+		// Only invalidate reads from before this connection, including unfinished probes.
+		if (this.#overlapRead?.onCurrentConnection === false) {
+			this.#overlapRead.controller?.abort("DeltaManager reconnected");
+			this.#overlapRead = undefined;
+		}
+
 		const props = this.connectionManager.connectionVerboseProps;
 		props.connectionLastQueuedSequenceNumber = this.lastQueuedSequenceNumber;
 		props.connectionLastObservedSeqNumber = this.#lastObservedSeqNumber;
@@ -684,8 +705,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	private async getDeltas(
-		from: number, // inclusive
-		to: number | undefined, // exclusive
+		target: number | "checkpoint" | undefined,
 		fetchReason: string,
 		callback: (messages: ISequencedDocumentMessage[]) => void,
 		cacheOnly: boolean,
@@ -699,66 +719,71 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		if (this.deltaStorage === undefined) {
 			this.deltaStorage = await docService.connectToDeltaStorage();
 		}
-
-		let cancelFetch: (op: ISequencedDocumentMessage) => boolean;
-
-		if (to === undefined) {
-			// Unbound requests are made to proactively fetch ops, but also get up to date in cases where socket
-			// is silent (and connection is "read", thus we might not have any data on how far client is behind).
-			// Once we have any op coming in from socket, we can cancel it as it's not needed any more.
-			// That said, if we have socket connection, make sure we got ops up to checkpointSequenceNumber!
-			cancelFetch = (op: ISequencedDocumentMessage): boolean =>
-				op.sequenceNumber >= this.#lastObservedSeqNumber;
-		} else {
-			const lastExpectedOp = to - 1; // make it inclusive!
-
-			// It is possible that due to asynchrony (including await above), required ops were already
-			// received through delta stream. Validate that before moving forward.
-			if (this.lastQueuedSequenceNumber >= lastExpectedOp) {
-				this.logger.sendPerformanceEvent({
-					reason: fetchReason,
-					eventName: "ExtraStorageCall",
-					early: true,
-					from,
-					to,
-					...this.connectionManager.connectionVerboseProps,
-				});
-				return;
-			}
-
-			// Be prepared for the case where webSocket would receive the ops that we are trying to fill through
-			// storage. Ideally it should never happen (i.e. ops on socket are always ordered, and thus once we
-			// detected gap, this gap can't be filled in later on through websocket).
-			// And in practice that does look like the case. The place where this code gets hit is if we lost
-			// connection and reconnected (likely to another box), and new socket's initial ops contains these ops.
-			cancelFetch = (op: ISequencedDocumentMessage): boolean =>
-				op.sequenceNumber >= lastExpectedOp;
+		const closeSignal = this.closeAbortController.signal;
+		if (closeSignal.aborted) {
+			return;
 		}
 
+		// The socket may have filled part or all of the gap while connecting to storage.
+		const requestedTo = typeof target === "number" ? target : undefined;
+		let from = this.lastQueuedSequenceNumber + 1;
+		if (requestedTo !== undefined && from >= requestedTo) {
+			this.logger.sendPerformanceEvent({
+				reason: fetchReason,
+				eventName: "ExtraStorageCall",
+				early: true,
+				from,
+				to: requestedTo,
+				...this.connectionManager.connectionVerboseProps,
+			});
+			return;
+		}
 		const controller = new AbortController();
+		const n = this.previouslyProcessedMessage?.sequenceNumber;
+		// A strict driver can discard the whole batch if the overlap was pruned.
+		// Only skip it on retries of the same gap or checkpoint at the same sequence.
+		const previousRead = this.#overlapRead;
+		const onCurrentConnection = this.connectionManager.connected;
+		let awaitingGapOverlap = false;
+		if (
+			n !== undefined &&
+			(previousRead?.sequenceNumber !== n ||
+				previousRead.target !== target ||
+				previousRead.onCurrentConnection !== onCurrentConnection)
+		) {
+			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
+			assert(from > 1, 0x0f3 /* "not positive" */);
+			from--;
+			awaitingGapOverlap = requestedTo !== undefined;
+		}
+		this.#overlapRead =
+			n !== undefined && target !== undefined
+				? { sequenceNumber: n, target, onCurrentConnection, controller }
+				: undefined;
+
 		let opsFromFetch = false;
 
 		const opListener = (op: ISequencedDocumentMessage): void => {
 			assert(op.sequenceNumber === this.lastQueuedSequenceNumber, 0x23a /* "seq#'s" */);
-			// Ops that are coming from this request should not cancel itself.
-			// This is useless for known ranges (to is defined) as it means request is over either way.
-			// And it will cancel unbound request too early, not allowing us to learn where the end of the file is.
-			if (!opsFromFetch && cancelFetch(op)) {
+			// Live progress makes both the gap and its overlap stale. Keep checkpoint reads
+			// until the socket catches up to the checkpoint.
+			if (
+				!opsFromFetch &&
+				(requestedTo !== undefined || op.sequenceNumber >= this.#lastObservedSeqNumber)
+			) {
 				controller.abort("DeltaManager getDeltas fetch cancelled");
 				this._inbound.off("push", opListener);
 			}
 		};
 
+		const onClose = (): void => controller.abort(closeSignal.reason);
 		try {
 			this._inbound.on("push", opListener);
-			assert(this.closeAbortController.signal.onabort === null, 0x1e8 /* "reentrancy" */);
-			this.closeAbortController.signal.addEventListener("abort", () =>
-				controller.abort(this.closeAbortController.signal.reason),
-			);
+			closeSignal.addEventListener("abort", onClose);
 
 			const stream = this.deltaStorage.fetchMessages(
 				from, // inclusive
-				to, // exclusive
+				requestedTo, // exclusive
 				controller.signal,
 				cacheOnly,
 				fetchReason,
@@ -766,9 +791,10 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 			while (true) {
 				const result = await stream.read();
-				if (result.done) {
+				if (result.done || controller.signal.aborted) {
 					break;
 				}
+				awaitingGapOverlap = false;
 				try {
 					opsFromFetch = true;
 					callback(result.value);
@@ -776,7 +802,31 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 					opsFromFetch = false;
 				}
 			}
+		} catch (error) {
+			// Strict drivers retry a missing first op instead of returning EOF.
+			if (
+				!awaitingGapOverlap ||
+				!isFluidError(error) ||
+				error.errorType !== DriverErrorTypes.genericNetworkError
+			) {
+				throw error;
+			}
+			// A later parallel request can exhaust its retries before the first batch arrives.
+			const failure = error.getTelemetryProperties();
+			if (failure.opsFetchFailure !== "tooManyRetries" || failure.from !== from) {
+				throw error;
+			}
+			this.logger.sendTelemetryEvent({
+				eventName: "DeltaManager_GapOverlapUnavailable",
+				from,
+				to: requestedTo,
+			});
 		} finally {
+			if (controller.signal.aborted || n !== this.lastQueuedSequenceNumber) {
+				this.#overlapRead = undefined;
+			} else if (this.#overlapRead !== undefined) {
+				this.#overlapRead.controller = undefined;
+			}
 			if (controller.signal.aborted) {
 				this.logger.sendTelemetryEvent({
 					eventName: "DeltaManager_GetDeltasAborted",
@@ -785,8 +835,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 					reason: controller.signal.reason,
 				});
 			}
-			// eslint-disable-next-line unicorn/no-null, unicorn/prefer-add-event-listener
-			this.closeAbortController.signal.onabort = null;
+			closeSignal.removeEventListener("abort", onClose);
 			this._inbound.off("push", opListener);
 			assert(!opsFromFetch, 0x289 /* "logic error" */);
 		}
@@ -840,6 +889,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	}
 
 	#clearQueues(): void {
+		this.#cancelCheckpointWait?.();
 		this.closeAbortController.abort("DeltaManager is closed");
 
 		this._inbound.clear();
@@ -864,6 +914,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private disconnectHandler(reason: IConnectionStateChangeReason): void {
 		this.messageBuffer.length = 0;
 		this.connectionSequenceBaseline = undefined;
+		if (this.#overlapRead !== undefined) {
+			this.#overlapRead.onCurrentConnection = false;
+		}
 		this.emit("disconnect", reason.text, reason.error);
 	}
 
@@ -1086,15 +1139,18 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 							},
 						);
 						this.close(error);
+						return;
 					}
 				}
 			} else if (message.sequenceNumber === this.lastQueuedSequenceNumber + 1) {
 				this.#validateClientSequenceNumberConsistency(message);
 				this.lastQueuedSequenceNumber = message.sequenceNumber;
 				this.previouslyProcessedMessage = message;
+				this.#cancelCheckpointWait?.();
 				this._inbound.push(message);
 			} else {
 				this.pending.push(message);
+				this.#cancelCheckpointWait?.();
 				this.#fetchMissingDeltas(reason, message.sequenceNumber);
 			}
 		}
@@ -1271,8 +1327,8 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	/**
 	 * Retrieves the missing deltas between the given sequence numbers
 	 */
-	#fetchMissingDeltas(reasonArg: string, to?: number): void {
-		this.#fetchMissingDeltasCore(reasonArg, false /* cacheOnly */, to).catch((error) => {
+	#fetchMissingDeltas(reasonArg: string, target?: number | "checkpoint"): void {
+		this.#fetchMissingDeltasCore(reasonArg, false /* cacheOnly */, target).catch((error) => {
 			this.logger.sendErrorEvent({ eventName: "fetchMissingDeltasException" }, error);
 		});
 	}
@@ -1283,7 +1339,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	async #fetchMissingDeltasCore(
 		reason: string,
 		cacheOnly: boolean,
-		to?: number,
+		target?: number | "checkpoint",
 	): Promise<void> {
 		// Exit out early if we're already fetching deltas
 		if (this.fetchReason !== undefined) {
@@ -1305,33 +1361,20 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		}
 
 		try {
-			let from = this.lastQueuedSequenceNumber + 1;
-
-			const n = this.previouslyProcessedMessage?.sequenceNumber;
-			if (n !== undefined) {
-				// If we already processed at least one op, then we have this.previouslyProcessedMessage populated
-				// and can use it to validate that we are operating on same file, i.e. it was not overwritten.
-				// Knowing about this mechanism, we could ask for op we already observed to increase validation.
-				// This is especially useful when coming out of offline mode or loading from
-				// very old cached (by client / driver) snapshot.
-				assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
-				assert(from > 1, 0x0f3 /* "not positive" */);
-				from--;
-			}
-
 			const fetchReason = `${reason}_fetch`;
 			this.fetchReason = fetchReason;
 
-			await this.getDeltas(
-				from,
-				to,
-				fetchReason,
-				(messages) => {
-					this.refreshDelayInfo(this.#deltaStorageDelayId);
-					this.enqueueMessages(messages, fetchReason);
-				},
-				cacheOnly,
-			);
+			const read = async (): Promise<void> =>
+				this.getDeltas(
+					target,
+					fetchReason,
+					(messages) => {
+						this.refreshDelayInfo(this.#deltaStorageDelayId);
+						this.enqueueMessages(messages, fetchReason);
+					},
+					cacheOnly,
+				);
+			await (target === "checkpoint" ? this.#fetchForCheckpoint(read) : read());
 		} catch (error) {
 			this.logger.sendErrorEvent({ eventName: "GetDeltas_Exception" }, error);
 			this.close(normalizeError(error));
@@ -1339,6 +1382,47 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			this.refreshDelayInfo(this.#deltaStorageDelayId);
 			this.fetchReason = undefined;
 			this.processPendingOps(reason);
+		}
+	}
+
+	/** Retry an open-ended read without excluding ops already persisted beyond the checkpoint. */
+	async #fetchForCheckpoint(read: () => Promise<void>): Promise<void> {
+		const queued = this.lastQueuedSequenceNumber;
+		const stalled = (): boolean =>
+			!this.#_closed &&
+			this.pending.length === 0 &&
+			this.lastQueuedSequenceNumber === queued &&
+			queued < this.#lastObservedSeqNumber;
+
+		const start = performanceNow();
+		const diagnostic = setTimeout(() => {
+			this.logger.sendPerformanceEvent({
+				eventName: "CheckpointStorageLag",
+				duration: performanceNow() - start,
+				lastQueuedSequenceNumber: queued,
+				lastObservedSequenceNumber: this.#lastObservedSeqNumber,
+			});
+		}, 30_000);
+		let delayMs: number | undefined;
+		// Yield one timer turn before applying the driver's exponential backoff.
+		const timer = new PromiseTimer(0, () => {});
+		this.#cancelCheckpointWait = (): void => {
+			this.#cancelCheckpointWait = undefined;
+			clearTimeout(diagnostic);
+			timer.clear();
+		};
+		try {
+			await read();
+			while (stalled()) {
+				const { timerResult } = await timer.start(delayMs);
+				if (timerResult === "cancel" || !stalled()) {
+					return;
+				}
+				await read();
+				delayMs = calculateMaxWaitTime(delayMs ?? 50, undefined);
+			}
+		} finally {
+			this.#cancelCheckpointWait?.();
 		}
 	}
 
@@ -1373,7 +1457,7 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 			// recovery.
 			// eslint-disable-next-line unicorn/no-lonely-if -- Docs make more sense like this
 			if (this.lastQueuedSequenceNumber < this.#lastObservedSeqNumber) {
-				this.#fetchMissingDeltas("OpsBehind");
+				this.#fetchMissingDeltas("OpsBehind", "checkpoint");
 			}
 		}
 	}
