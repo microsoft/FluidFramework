@@ -177,8 +177,13 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 
 	private pending: ISequencedDocumentMessage[] = [];
 	private fetchReason: string | undefined;
-	#retryWithoutOverlap:
-		| { sequenceNumber: number; target: number | "checkpoint"; controller?: AbortController }
+	#overlapRead:
+		| {
+				sequenceNumber: number;
+				target: number | "checkpoint";
+				onCurrentConnection: boolean;
+				controller: AbortController | undefined;
+		  }
 		| undefined;
 	#cancelCheckpointWait: (() => void) | undefined;
 
@@ -542,9 +547,12 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private connectHandler(connection: IConnectionDetailsInternal): void {
 		this.refreshDelayInfo(this.#deltaStreamDelayId);
 
-		// A retry based on the previous connection's history must check the overlap again.
-		this.#retryWithoutOverlap?.controller?.abort("DeltaManager reconnected");
-		this.#retryWithoutOverlap = undefined;
+		// Initial socket ops can start a fresh gap read before connectHandler runs.
+		// Only invalidate reads from before this connection, including unfinished probes.
+		if (this.#overlapRead?.onCurrentConnection === false) {
+			this.#overlapRead.controller?.abort("DeltaManager reconnected");
+			this.#overlapRead = undefined;
+		}
 
 		const props = this.connectionManager.connectionVerboseProps;
 		props.connectionLastQueuedSequenceNumber = this.lastQueuedSequenceNumber;
@@ -734,16 +742,24 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 		const n = this.previouslyProcessedMessage?.sequenceNumber;
 		// A strict driver can discard the whole batch if the overlap was pruned.
 		// Only skip it on retries of the same gap or checkpoint at the same sequence.
-		const retry = this.#retryWithoutOverlap;
+		const previousRead = this.#overlapRead;
+		const onCurrentConnection = this.connectionManager.connected;
 		let awaitingGapOverlap = false;
-		if (retry !== undefined && retry.sequenceNumber === n && retry.target === target) {
-			retry.controller = controller;
-		} else if (n !== undefined) {
+		if (
+			n !== undefined &&
+			(previousRead?.sequenceNumber !== n ||
+				previousRead.target !== target ||
+				previousRead.onCurrentConnection !== onCurrentConnection)
+		) {
 			assert(n === this.lastQueuedSequenceNumber, 0x0f2 /* "previouslyProcessedMessage" */);
 			assert(from > 1, 0x0f3 /* "not positive" */);
 			from--;
 			awaitingGapOverlap = requestedTo !== undefined;
 		}
+		this.#overlapRead =
+			n !== undefined && target !== undefined
+				? { sequenceNumber: n, target, onCurrentConnection, controller }
+				: undefined;
 
 		let opsFromFetch = false;
 
@@ -803,12 +819,11 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 				to: requestedTo,
 			});
 		} finally {
-			this.#retryWithoutOverlap =
-				target !== undefined &&
-				n === this.lastQueuedSequenceNumber &&
-				!controller.signal.aborted
-					? { sequenceNumber: n, target }
-					: undefined;
+			if (controller.signal.aborted || n !== this.lastQueuedSequenceNumber) {
+				this.#overlapRead = undefined;
+			} else if (this.#overlapRead !== undefined) {
+				this.#overlapRead.controller = undefined;
+			}
 			if (controller.signal.aborted) {
 				this.logger.sendTelemetryEvent({
 					eventName: "DeltaManager_GetDeltasAborted",
@@ -896,6 +911,9 @@ export class DeltaManager<TConnectionManager extends IConnectionManager>
 	private disconnectHandler(reason: IConnectionStateChangeReason): void {
 		this.messageBuffer.length = 0;
 		this.connectionSequenceBaseline = undefined;
+		if (this.#overlapRead !== undefined) {
+			this.#overlapRead.onCurrentConnection = false;
+		}
 		this.emit("disconnect", reason.text, reason.error);
 	}
 
