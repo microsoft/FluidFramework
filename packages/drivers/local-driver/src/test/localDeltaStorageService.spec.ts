@@ -106,6 +106,20 @@ describe("LocalDeltaStorageService", () => {
 		]);
 	});
 
+	it("preserves duplicate rows for validation, including at the end of a bounded read", async () => {
+		const stream = makeStorage(async () => [3, 3, 4, 4]).fetchMessages(3, 5);
+		assert.deepEqual(await stream.read(), {
+			done: false,
+			value: [
+				{ sequenceNumber: 3 },
+				{ sequenceNumber: 3 },
+				{ sequenceNumber: 4 },
+				{ sequenceNumber: 4 },
+			],
+		});
+		assert.deepEqual(await stream.read(), { done: true });
+	});
+
 	it("does not poll past the available tail for open-ended or cache-only reads", async () => {
 		for (const [to, cachedOnly] of [
 			[undefined, false],

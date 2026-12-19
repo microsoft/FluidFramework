@@ -67,7 +67,10 @@ async function* fetchBatches(
 		if (start !== -1) {
 			let end = start;
 			while (next < requiredTo && messages[end]?.sequenceNumber === next) {
-				end++;
+				// Keep equal sequence numbers together so the loader can detect conflicting ops.
+				do {
+					end++;
+				} while (messages[end]?.sequenceNumber === next);
 				next++;
 			}
 			yield start === 0 && end === messages.length ? messages : messages.slice(start, end);
