@@ -104,8 +104,11 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
 
 	/**
 	 * The shared tree this checkout views/edits.
+	 * @remarks
+	 * The type of this property is `SharedTree`, but it will change to {@link ISharedTree} in release 3.20.0.
+	 * Use this property only as an `ISharedTree`.
 	 */
-	public readonly tree: ISharedTree;
+	public readonly tree: SharedTree;
 
 	/**
 	 * `tree`'s log viewer as a CachingLogViewer if it is one, otherwise undefined.
@@ -128,10 +131,10 @@ export abstract class Checkout extends EventEmitterWithErrorHandling<ICheckoutEv
 
 	protected constructor(tree: ISharedTree, currentView: RevisionView, onEditCommitted: EditCommittedHandler) {
 		super((_event, error: unknown) => {
-			// ISharedTree is sealed, so SharedTree is its only implementation.
-			(this.tree as SharedTree).emit('error', error);
+			this.tree.emit('error', error);
 		});
-		this.tree = tree;
+		// ISharedTree is sealed, so SharedTree is its only implementation.
+		this.tree = tree as SharedTree;
 		this.logger = createChildLogger({ logger: this.tree.logger, namespace: 'Checkout' });
 		if (tree.logViewer instanceof CachingLogViewer) {
 			this.cachingLogViewer = tree.logViewer;

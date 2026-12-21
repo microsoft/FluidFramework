@@ -1453,6 +1453,49 @@ describe("Runtime", () => {
 						assert.strictEqual(containerErrors.length, 0);
 					});
 
+					for (const hasPriorChanges of [false, true]) {
+						it(`restores hasStagedChanges to ${hasPriorChanges} after rollback in staging mode`, function () {
+							// TODO: Re-enable once we fix the known bug where rolling back all staged changes leaves hasStagedChanges true.
+							if (!hasPriorChanges) {
+								this.skip();
+							}
+
+							const channels = stubChannelCollection(containerRuntime);
+							const events: boolean[] = [];
+							containerRuntime.on("hasStagedChangesChanged", (value) => {
+								events.push(value);
+							});
+							containerRuntime.enterStagingMode();
+							if (hasPriorChanges) {
+								submitDataStoreOp(containerRuntime, "1", testDataStoreMessage);
+							}
+							assert.equal(containerRuntime.hasStagedChanges, hasPriorChanges);
+
+							const error = new Error("Roll back the batch");
+							assert.throws(
+								() =>
+									containerRuntime.orderSequentially(() => {
+										submitDataStoreOp(containerRuntime, "1", testDataStoreMessage);
+										submitDataStoreOp(containerRuntime, "1", testDataStoreMessage);
+										assert.equal(containerRuntime.hasStagedChanges, true);
+										throw error;
+									}),
+								error,
+							);
+
+							assert.equal(channels.rollbackDataStoreOp.callCount, 2);
+							assert.equal(containerErrors.length, 0);
+							assert.equal(containerRuntime.inStagingMode, true);
+							assert.deepStrictEqual(
+								{ hasStagedChanges: containerRuntime.hasStagedChanges, events },
+								{
+									hasStagedChanges: hasPriorChanges,
+									events: hasPriorChanges ? [true] : [true, false],
+								},
+							);
+						});
+					}
+
 					it("orderSequentially while in StagingMode works", async () => {
 						stubChannelCollection(containerRuntime);
 

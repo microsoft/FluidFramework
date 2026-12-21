@@ -426,7 +426,7 @@ describe("sharedTreeView", () => {
 				testIdCompressor,
 				mintRevisionTag,
 				testRevisionTagCodec,
-				{ removedRoots, allowGroupedDetaches },
+				{ removedRoots, allowGroupedDetaches: () => allowGroupedDetaches },
 			);
 			const view = checkout.viewWith(config);
 			view.initialize(content);
@@ -479,7 +479,7 @@ describe("sharedTreeView", () => {
 					{
 						schema,
 						removedRoots,
-						allowGroupedDetaches: true,
+						allowGroupedDetaches: () => true,
 						forest: buildConfiguredForest(
 							new Breakable("grouped repair data work count"),
 							ForestTypeOptimized,

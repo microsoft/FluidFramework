@@ -28,8 +28,9 @@ import {
 import { brand } from "../../util/index.js";
 import {
 	NodeKind,
-	normalizeAndEvaluateAnnotatedAllowedTypes,
+	normalizeAllowedTypesInternal,
 	type AnnotatedAllowedType,
+	type ImplicitAllowedTypes,
 	type SchemaUpgrade,
 	type TreeNodeSchema,
 } from "../core/index.js";
@@ -37,6 +38,7 @@ import {
 	createFieldSchema,
 	FieldKind,
 	FieldSchemaAlpha,
+	getFieldProps,
 	type FieldSchema,
 } from "../fieldSchema.js";
 import { LeafNodeSchema } from "../leafNodeSchema.js";
@@ -314,7 +316,7 @@ function* getNodeIncompatibilities(
 			}
 
 			yield* getAllowedTypeIncompatibilities(
-				normalizeAndEvaluateAnnotatedAllowedTypes(view.info).types,
+				view.info,
 				arrayStoredSchema,
 				brand(view.identifier),
 				EmptyKey,
@@ -331,7 +333,7 @@ function* getNodeIncompatibilities(
 			);
 
 			yield* getFieldIncompatibilities(
-				createFieldSchema(FieldKind.Optional, view.info),
+				createFieldSchema(FieldKind.Optional, view.info, getFieldProps(view) ?? {}),
 				(stored as MapNodeStoredSchema).mapFields,
 				identifier,
 				undefined,
@@ -346,7 +348,7 @@ function* getNodeIncompatibilities(
 			);
 
 			yield* getFieldIncompatibilities(
-				createFieldSchema(FieldKind.Optional, view.info),
+				createFieldSchema(FieldKind.Optional, view.info, getFieldProps(view) ?? {}),
 				(stored as MapNodeStoredSchema).mapFields,
 				identifier,
 				undefined,
@@ -447,7 +449,7 @@ function* getFieldIncompatibilities(
 	}
 
 	yield* getAllowedTypeIncompatibilities(
-		view.allowedTypesFull.evaluate().types,
+		view.allowedTypesFull,
 		stored.types,
 		identifier,
 		fieldKey,
@@ -490,16 +492,17 @@ function* getFieldIncompatibilities(
  * @param fieldKey - If the key is missing, it indicates that this is the root field schema.
  */
 function* getAllowedTypeIncompatibilities(
-	view: readonly AnnotatedAllowedType<TreeNodeSchema>[],
+	view: ImplicitAllowedTypes,
 	stored: TreeTypeSet,
 	identifier: TreeNodeSchemaIdentifier | undefined,
 	fieldKey: FieldKey | undefined,
 	viewIsStagedOptional: boolean,
 	upgradeCollector?: UpgradeLocationCollector,
 ): Iterable<FieldIncompatibility> {
+	const allowedTypes = normalizeAllowedTypesInternal(view).evaluate();
 	// Collect staged allowed type upgrade locations if present.
 	if (upgradeCollector !== undefined) {
-		for (const allowedType of view) {
+		for (const allowedType of allowedTypes.types) {
 			if (allowedType.metadata.stagedSchemaUpgrade !== undefined) {
 				upgradeCollector.allowedType(
 					allowedType.metadata.stagedSchemaUpgrade,
@@ -509,8 +512,11 @@ function* getAllowedTypeIncompatibilities(
 		}
 	}
 
-	const incompatibilities = findExtraAllowedTypes(view, stored);
-	if (incompatibilities.view.length > 0 || incompatibilities.stored.length > 0) {
+	const incompatibilities = findExtraAllowedTypes(allowedTypes.types, stored);
+	if (
+		!allowedTypes.allowsUnknownTypes &&
+		(incompatibilities.view.length > 0 || incompatibilities.stored.length > 0)
+	) {
 		yield {
 			...incompatibilities,
 			identifier,

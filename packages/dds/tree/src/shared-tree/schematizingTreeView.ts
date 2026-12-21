@@ -86,6 +86,7 @@ import {
 	type SchemaType,
 	type SimpleObjectFieldSchema,
 	type TreeNodeSchema,
+	schemaAllowsUnknownTypes,
 } from "../simple-tree/index.js";
 import {
 	type Breakable,
@@ -99,7 +100,7 @@ import {
 } from "../util/index.js";
 
 import { canInitialize, initialize, initializerFromChunk } from "./schematizeTree.js";
-import { exportSimpleSchema } from "./sharedTree.js";
+import { exportSimpleSchema, getRuntimeSchemaDefinitions } from "./sharedTree.js";
 import { type CheckoutBase, TreeCheckout } from "./treeCheckout.js";
 
 /**
@@ -617,7 +618,16 @@ export class SchematizingSimpleTreeView<
 			assert(!slots.has(SimpleContextSlot), 0xa47 /* extra simple tree context */);
 			slots.set(
 				SimpleContextSlot,
-				new HydratedContext(this.#flexTreeContext, this.#viewSchema.definitions),
+				new HydratedContext(
+					this.#flexTreeContext,
+					schemaAllowsUnknownTypes(this.#viewSchema)
+						? getRuntimeSchemaDefinitions(
+								this.checkout.storedSchema,
+								this.#viewSchema.definitions,
+							)
+						: this.#viewSchema.definitions,
+					this.#viewSchema.definitions,
+				),
 			);
 
 			// Trigger "rootChanged" events if the root changes in the future.
