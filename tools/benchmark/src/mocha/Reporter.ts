@@ -3,7 +3,6 @@
  * Licensed under the MIT License.
  */
 
-import chalk from "chalk";
 import { Runner, type Suite, type Test, type Hook } from "mocha";
 
 import {
@@ -47,7 +46,18 @@ module.exports = class {
 	public constructor(runner: Runner, options?: { reporterOptions?: ReporterOptions }) {
 		this.reportFile = options?.reporterOptions?.reportFile;
 		runner
-			.on(Runner.constants.EVENT_TEST_FAIL, (test: Test, err: unknown) => {
+			.on(Runner.constants.EVENT_TEST_FAIL, (test: Test | Hook, err: unknown) => {
+				// Parallel mode passes serialized errors rather than Error instances.
+				const error =
+					typeof err === "object" && err !== null && "message" in err
+						? String(err.message)
+						: String(err);
+				if (test.type === "hook") {
+					// Failed hooks emit neither EVENT_HOOK_END nor EVENT_TEST_END.
+					this.recordResult(test, { error });
+					return;
+				}
+
 				const existing = this.testData.get(test.id);
 				if (existing !== undefined && isResultError(existing.data)) {
 					// If benchmark already reported an error, don't overwrite it.
@@ -57,7 +67,6 @@ module.exports = class {
 				// EVENT_TEST_FAIL always fires before EVENT_TEST_END, so this is always set in time.
 				// Checking for test.err in EVENT_TEST_END does not appear to work, so we do this instead.
 
-				const error = err instanceof Error ? err.message : String(err);
 				this.testData.set(test.id, { benchmarkName: test.title, data: { error } });
 			})
 			.on(Runner.constants.EVENT_SUITE_BEGIN, (suite: Suite) => {
@@ -114,8 +123,6 @@ module.exports = class {
 					}
 				}
 
-				const suiteData = this.getSuiteData(test.parent);
-
 				// If we do not already have an error result, consider setting one:
 				if (benchmark === undefined || !isResultError(benchmark)) {
 					// The mocha test reported an error.
@@ -134,9 +141,7 @@ module.exports = class {
 					};
 				}
 
-				const report: ReportEntry = { benchmarkName: test.title, data: benchmark };
-				suiteData.content.push(report);
-				recordTestResult(suiteData.parent, report);
+				this.recordResult(test, benchmark);
 			})
 			.on(Runner.constants.EVENT_SUITE_END, (suite: Suite) => {
 				// Parallel mode (and possibly other cases) result in multiple roots,
@@ -144,20 +149,6 @@ module.exports = class {
 				if (!suite.root) {
 					const suiteData = this.getSuiteData(suite);
 					logSuite(suiteData);
-				}
-			})
-			.on(Runner.constants.EVENT_HOOK_END, (hook: Hook) => {
-				// In parallel mode, "error" does not exist, so skip this check.
-				if ("error" in hook) {
-					// Documentation ( https://mochajs.org/api/hook#error ) implies this is an Error.
-					// Inspecting with the debugger shows the non-error case uses `null`
-					// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-					const error: Error | null = hook.error();
-					if (error !== null) {
-						console.error(
-							chalk.red(`Hook ${hook.fullTitle()} failed with error: `, error),
-						);
-					}
 				}
 			})
 			.once(Runner.constants.EVENT_RUN_END, () => {
@@ -172,6 +163,16 @@ module.exports = class {
 
 				finishLoggingReport(suiteData, true, this.reportFile);
 			});
+	}
+
+	/**
+	 * Adds a test or hook result to the report and emits its diagnostic output.
+	 */
+	private recordResult(test: Test | Hook, benchmark: BenchmarkResult): void {
+		const suiteData = this.getSuiteData(test.parent);
+		const report: ReportEntry = { benchmarkName: test.title, data: benchmark };
+		suiteData.content.push(report);
+		recordTestResult(suiteData.parent, report);
 	}
 
 	private getSuiteData(suite: Suite | undefined): SuiteData {
