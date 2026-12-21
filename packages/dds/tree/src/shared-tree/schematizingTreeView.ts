@@ -98,6 +98,10 @@ import {
 } from "../util/index.js";
 
 import { canInitialize, initialize, initializerFromChunk } from "./schematizeTree.js";
+import {
+	checkAlphaInitialization,
+	prepareAlphaInitializeOptions,
+} from "./schematizingTreeViewAlpha.js";
 import { exportSimpleSchema, getRuntimeSchemaDefinitions } from "./sharedTree.js";
 import { type CheckoutBase, TreeCheckout } from "./treeCheckout.js";
 
@@ -347,6 +351,8 @@ export class SchematizingSimpleTreeView<
 			throw new UsageError("Tree cannot be initialized more than once.");
 		}
 
+		const transactionOptions =
+			options === undefined ? undefined : prepareAlphaInitializeOptions(this, options);
 		const schema = toInitialSchema(
 			this.config.schema,
 			this.#stagedUpgradePolicy,
@@ -383,6 +389,10 @@ export class SchematizingSimpleTreeView<
 			},
 		);
 
+		if (transactionOptions !== undefined) {
+			checkAlphaInitialization(this);
+		}
+
 		// Reading initial content can run application getters. Recheck before entering the
 		// breaking edit scope in case the checkout observed an initialization during preparation.
 		if (!canInitialize(this.checkout)) {
@@ -405,7 +415,7 @@ export class SchematizingSimpleTreeView<
 						);
 					}),
 				);
-			}, options);
+			}, transactionOptions);
 		});
 		if (schemaHash !== undefined) {
 			this.breaker.logger?.sendTelemetryEvent({

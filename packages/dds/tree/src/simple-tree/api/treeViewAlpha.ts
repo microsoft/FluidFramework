@@ -122,6 +122,17 @@ export interface InitializeOptions {
 	 * The metadata is attached to the same commit that sets the initial stored schema and content,
 	 * so you do not need to wrap initialization in an outer transaction to annotate tree creation.
 	 * As with other transaction metadata, its value follows the serialization, retention, and collaboration-version rules described in {@link RunTransactionParamsAlpha.customMetadata}.
+	 * The value is snapshotted before the initial content is prepared; invalid metadata is rejected before the tree is changed, so you can retry initialization.
+	 *
+	 * To persist and replicate the metadata, set `minVersionForCollab` to `"2.117.0"` or later.
+	 * Keeping it available after attachment or later summary loads also requires retaining the creation commit through {@link SharedTreeOptions.retainHistory | retainHistory}.
+	 * With the default retention policy, the attach summary can trim that commit and its metadata.
+	 *
+	 * A numeric retention limit must cover the creation commit and any subsequent commits you need to keep alongside it;
+	 * for example, `1` covers creation alone, but is insufficient after another detached edit.
+	 * Set `retainHistory` to `true` to retain all available history, at the cost of increasing memory usage and document size over time.
+	 * Since retention is local to each SharedTree instance, apply the policy to clients that need this history or can write summaries.
+	 * Increasing retention cannot recover metadata whose commit has already been trimmed.
 	 */
 	readonly customMetadata?: JsonCompatibleReadOnlyObject;
 }

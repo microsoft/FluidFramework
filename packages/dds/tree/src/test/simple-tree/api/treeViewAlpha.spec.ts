@@ -28,6 +28,7 @@ import {
 	type TreeView,
 } from "@fluidframework/tree";
 import {
+	asAlpha,
 	asBeta,
 	createIdentifierIndex,
 	createTreeIndex,
@@ -38,8 +39,10 @@ import {
 	SchemaFactoryAlpha,
 	StagedSchemaUpgradePolicy,
 	Tree,
+	TreeStatus,
 	TreeViewAlpha,
 	TreeViewConfigurationAlpha,
+	type InitializeOptions,
 	type ViewExistingResult,
 	type ViewTreeIncompatibilities,
 } from "@fluidframework/tree/alpha";
@@ -52,7 +55,11 @@ import {
 } from "../../../shared-tree/schematizingTreeView.js";
 import { toUpgradeSchema } from "../../../simple-tree/index.js";
 import { configuredSharedTree, type ISharedTree } from "../../../treeFactory.js";
-import type { areSafelyAssignable, requireTrue } from "../../../util/index.js";
+import type {
+	areSafelyAssignable,
+	JsonCompatibleReadOnlyObject,
+	requireTrue,
+} from "../../../util/index.js";
 import { DefaultTestSharedTreeKind, spyOnMethod, TestTreeProviderLite } from "../../utils.js";
 
 const numberConfig = new TreeViewConfiguration({ schema: SchemaFactory.number });
@@ -292,6 +299,180 @@ describe("treeViewAlpha", () => {
 			);
 			const view = tree.viewWith(unionConfig);
 			assert.equal(view.root, "existing");
+			view.dispose();
+		});
+	});
+
+	describe("initialization metadata preparation", () => {
+		class Parent extends factory.object("Parent", { child: Note }) {}
+		const config = new TreeViewConfiguration({ schema: Parent });
+
+		for (const api of ["initializeNew", "initialize"] as const) {
+			describe(api, () => {
+				function prepareInitialization() {
+					const provider = new TestTreeProviderLite(
+						2,
+						configuredSharedTree({
+							minVersionForCollab: FluidClientVersion.v2_117,
+						}).getFactory(),
+					);
+					const [tree, peer] = provider.trees;
+					const input = new Parent({ child: { title: "Draft" } });
+					const existingView =
+						api === "initialize" ? asAlpha(tree.viewWith(config)) : undefined;
+					const initialize = (options: InitializeOptions): TreeViewAlpha<typeof Parent> => {
+						if (existingView !== undefined) {
+							existingView.initialize(input, options);
+							return existingView;
+						}
+						return TreeViewAlpha.initializeNew(tree, config, input, options);
+					};
+					return { provider, tree, peer, input, initialize };
+				}
+
+				for (const getter of ["options", "metadata"] as const) {
+					it(`hydrates a child first accessed by the ${getter} getter`, () => {
+						const { provider, peer, input, initialize } = prepareInitialization();
+						let captured: Note | undefined;
+						let reads = 0;
+						const readChild = (): string => {
+							reads++;
+							captured = input.child;
+							return captured.title;
+						};
+						const options =
+							getter === "options"
+								? {
+										get customMetadata() {
+											return { title: readChild() };
+										},
+									}
+								: {
+										customMetadata: {
+											get title() {
+												return readChild();
+											},
+										},
+									};
+						const view = initialize(options);
+						assert(captured !== undefined);
+						assert.equal(reads, 1);
+						assert.equal(view.root, input);
+						assert.equal(view.root.child, captured);
+						assert.equal(Tree.status(captured), TreeStatus.InDocument);
+						assert.deepEqual(view.branchHistory.getHead()?.custom, { title: "Draft" });
+
+						captured.title = "Published";
+						assert.equal(view.root.child.title, "Published");
+						provider.synchronizeMessages();
+						const remote = TreeViewAlpha.openExisting(peer, config);
+						assert(remote.canView);
+						assert.equal(remote.view.root.child.title, "Published");
+						view.dispose();
+						remote.view.dispose();
+					});
+				}
+
+				for (const failure of ["cyclic metadata", "throwing getter"] as const) {
+					it(`permits retry after rejecting ${failure} without an edit`, () => {
+						const { provider, tree, input, initialize } = prepareInitialization();
+						const before = tree.exportSimpleSchema();
+						const cyclic: { self?: JsonCompatibleReadOnlyObject } = {};
+						cyclic.self = cyclic;
+						const sentinel = new Error("metadata getter failed");
+						const options =
+							failure === "cyclic metadata"
+								? { customMetadata: cyclic }
+								: {
+										get customMetadata(): never {
+											throw sentinel;
+										},
+									};
+						assert.throws(
+							() => initialize(options),
+							failure === "cyclic metadata"
+								? validateUsageError(/must be JSON-serializable/)
+								: (error) => error === sentinel,
+						);
+						assert.equal(provider.peekNextMessage(), undefined);
+						assert.deepEqual(tree.exportSimpleSchema(), before);
+						assert.equal(Tree.status(input), TreeStatus.New);
+
+						const view = initialize({ customMetadata: { attempt: "retry" } });
+						assert.equal(view.root, input);
+						assert.equal(view.branchHistory.length, 1);
+						assert.deepEqual(view.branchHistory.getHead()?.custom, { attempt: "retry" });
+						view.dispose();
+					});
+				}
+
+				it("ignores transaction options outside InitializeOptions", () => {
+					const { initialize } = prepareInitialization();
+					const options = {
+						customMetadata: { tag: "creation" },
+						preconditions: false,
+						get label(): never {
+							throw new Error("Initialization must not read transaction labels.");
+						},
+						get postProcessor(): never {
+							throw new Error("Initialization must not read transaction post-processors.");
+						},
+					};
+					const view = initialize(options);
+					assert.equal(view.root.child.title, "Draft");
+					assert.equal(view.branchHistory.length, 1);
+					assert.deepEqual(view.branchHistory.getHead()?.custom, { tag: "creation" });
+					view.dispose();
+				});
+			});
+		}
+
+		for (const phase of ["metadata", "content"] as const) {
+			it(`rejects a view disposed by a ${phase} getter before editing`, () => {
+				const provider = new TestTreeProviderLite();
+				const tree = provider.trees[0];
+				const view = asAlpha(tree.viewWith(noteConfig));
+				const content = {
+					get title(): string {
+						if (phase === "content") {
+							view.dispose();
+						}
+						return "Draft";
+					},
+				};
+				const options = {
+					get customMetadata() {
+						if (phase === "metadata") {
+							view.dispose();
+						}
+						return {};
+					},
+				};
+				assert.throws(() => view.initialize(content, options), validateUsageError(/disposed/));
+				assert.equal(provider.peekNextMessage(), undefined);
+				const retry = TreeViewAlpha.initializeNew(tree, noteConfig, { title: "Retry" });
+				assert.equal(retry.root.title, "Retry");
+				retry.dispose();
+			});
+		}
+
+		it("evaluates metadata under the checkout edit guard", () => {
+			const tree = new TestTreeProviderLite().trees[0];
+			const view = asAlpha(tree.viewWith(noteConfig));
+			assert(view instanceof SchematizingSimpleTreeView);
+			view.initialize(
+				{ title: "Draft" },
+				{
+					get customMetadata() {
+						assert.throws(
+							() => view.checkout.updateSchema(view.checkout.storedSchema),
+							validateUsageError(/forbidden during custom metadata evaluation/),
+						);
+						return {};
+					},
+				},
+			);
+			assert.equal(view.root.title, "Draft");
 			view.dispose();
 		});
 	});
@@ -855,32 +1036,53 @@ describe("view creation collaboration", () => {
 		assert.equal(localEdits(), 0);
 	});
 
-	it("retains detached creation metadata after attaching and loading", async () => {
-		const kind = configuredSharedTree({
-			minVersionForCollab: FluidClientVersion.v2_117,
-			retainHistory: true,
-		});
-		const containerConfig: ITestContainerConfig = {
-			registry: [[treeId, kind.getFactory()]],
-		};
-		const detached = await provider.createDetachedContainer(
-			provider.createFluidEntryPoint(containerConfig),
-		);
-		const creator = await getTree(detached);
-		assert.equal(creator.isAttached(), false);
-		TreeViewAlpha.initializeNew(creator, numberConfig, 5, {
-			customMetadata: { action: "create" },
-		}).dispose();
-		await provider.attachDetachedContainer(detached);
+	for (const { retainHistory, subsequentEdit, retained } of [
+		{ retainHistory: undefined, subsequentEdit: false, retained: false },
+		{ retainHistory: 1, subsequentEdit: false, retained: true },
+		{ retainHistory: 1, subsequentEdit: true, retained: false },
+		{ retainHistory: 2, subsequentEdit: true, retained: true },
+		{ retainHistory: true, subsequentEdit: true, retained: true },
+	] as const) {
+		it(`loads detached creation metadata with retention ${retainHistory} and subsequent edit ${subsequentEdit}`, async () => {
+			const kind = configuredSharedTree({
+				minVersionForCollab: FluidClientVersion.v2_117,
+				...(retainHistory === undefined ? {} : { retainHistory }),
+			});
+			const containerConfig: ITestContainerConfig = {
+				registry: [[treeId, kind.getFactory()]],
+			};
+			const detached = await provider.createDetachedContainer(
+				provider.createFluidEntryPoint(containerConfig),
+			);
+			const creator = await getTree(detached);
+			assert.equal(creator.isAttached(), false);
+			const initialized = TreeViewAlpha.initializeNew(creator, numberConfig, 5, {
+				customMetadata: { action: "create" },
+			});
+			if (subsequentEdit) {
+				initialized.root = 6;
+			}
+			initialized.dispose();
+			await provider.attachDetachedContainer(detached);
 
-		const reader = await getTree(await provider.loadTestContainer(containerConfig));
-		const result = TreeViewAlpha.openExisting(reader, numberConfig);
-		assert(result.canView);
-		assert.equal(result.view.root, 5);
-		assert.equal(result.view.branchHistory.length, 1);
-		assert.deepEqual(result.view.branchHistory.getHead()?.custom, { action: "create" });
-		result.view.dispose();
-	});
+			const reader = await getTree(await provider.loadTestContainer(containerConfig));
+			const result = TreeViewAlpha.openExisting(reader, numberConfig);
+			assert(result.canView);
+			assert.equal(result.view.root, subsequentEdit ? 6 : 5);
+			const metadata = [];
+			for (
+				let commit = result.view.branchHistory.getHead();
+				commit !== undefined;
+				commit = commit.getParent()
+			) {
+				if (commit.custom !== undefined) {
+					metadata.push(commit.custom);
+				}
+			}
+			assert.deepEqual(metadata, retained ? [{ action: "create" }] : []);
+			result.view.dispose();
+		});
+	}
 
 	// A must not overwrite the value it has already received from B.
 	it("rejects initialization after observing another client's initialization", async () => {
