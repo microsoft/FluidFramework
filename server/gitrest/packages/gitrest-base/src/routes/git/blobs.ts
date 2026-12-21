@@ -6,7 +6,6 @@
 import type { ICreateBlobParams } from "@fluidframework/gitresources";
 import { handleResponse } from "@fluidframework/server-services-shared";
 import { Router } from "express";
-import type nconf from "nconf";
 
 import {
 	checkSoftDeleted,
@@ -18,21 +17,18 @@ import {
 	logAndThrowApiError,
 } from "../../utils";
 
+/**
+ * Creates Git blob routes backed by document repositories.
+ */
 export function create(
-	store: nconf.Provider,
 	fileSystemManagerFactories: IFileSystemManagerFactories,
 	repoManagerFactory: IRepositoryManagerFactory,
 ): Router {
 	const router: Router = Router();
-	const repoPerDocEnabled: boolean = store.get("git:repoPerDocEnabled") ?? false;
 	// eslint-disable-next-line @typescript-eslint/no-misused-promises
 	router.post("/repos/:owner/:repo/git/blobs", async (request, response, next) => {
 		const repoManagerParams = getRepoManagerParamsFromRequest(request);
-		const resultP = getRepoManagerFromWriteAPI(
-			repoManagerFactory,
-			repoManagerParams,
-			repoPerDocEnabled,
-		)
+		const resultP = getRepoManagerFromWriteAPI(repoManagerFactory, repoManagerParams)
 			.then(async (repoManager) => {
 				const fileSystemManagerFactory = getFilesystemManagerFactory(
 					fileSystemManagerFactories,
@@ -42,12 +38,7 @@ export function create(
 					...repoManagerParams.fileSystemManagerParams,
 					rootDir: repoManager.path,
 				});
-				await checkSoftDeleted(
-					fsManager,
-					repoManager.path,
-					repoManagerParams,
-					repoPerDocEnabled,
-				);
+				await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 				return repoManager.createBlob(request.body as ICreateBlobParams);
 			})
 			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));
@@ -72,12 +63,7 @@ export function create(
 					...repoManagerParams.fileSystemManagerParams,
 					rootDir: repoManager.path,
 				});
-				await checkSoftDeleted(
-					fsManager,
-					repoManager.path,
-					repoManagerParams,
-					repoPerDocEnabled,
-				);
+				await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 				return repoManager.getBlob(request.params.sha);
 			})
 			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));

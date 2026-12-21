@@ -118,7 +118,6 @@ function assertEqualSummaries(
 	);
 }
 const testModes = permuteFlags({
-	repoPerDocEnabled: false,
 	enableLowIoWrite: false,
 	enableOptimizedInitialSummary: false,
 	enableSlimGitInit: false,
@@ -266,7 +265,6 @@ describe("directory discovery deletion boundaries", () => {
 			{ useRepoOwner: false },
 			factories,
 			new NullExternalStorageManager(),
-			true,
 			false,
 			true,
 			undefined,
@@ -280,7 +278,6 @@ describe("directory discovery deletion boundaries", () => {
 		const otherRequest = await factory.open(requestParams);
 		const deleter = new GitWholeSummaryManager("document", otherRequest, {}, false);
 		const provider = new Provider({}).use("memory").defaults({
-			git: { repoPerDocEnabled: true },
 			logger: { morganFormat: "tiny" },
 		});
 		const server = createServer(app.create(provider, factories, factory, new StartupCheck()));
@@ -454,7 +451,6 @@ testFileSystems.forEach((fileSystem) => {
 						defaultFileSystemManagerFactory: fsManagerFactory,
 					},
 					new NullExternalStorageManager(),
-					testMode.repoPerDocEnabled,
 					false /* enableRepositoryManagerMetrics */,
 					testMode.enableSlimGitInit,
 					undefined /* apiMetricsSamplingPeriod */,
@@ -572,7 +568,7 @@ testFileSystems.forEach((fileSystem) => {
 					// Tests run against commit 7620034bac63c5e3c4cb85f666a41c46012e8a49 on Dec 13, 2023
 					// showed that the final storage size was 13kb, or 23kb for low-io mode where summary blobs are not shared.
 					// When updating docker base image, a size of 24kb was observed.
-					const finalStorageSizeKb = Math.ceil((await fsCheckSizeBytes()) / 1_024);
+					const finalStorageSizeKb = Math.ceil((await fsCheckSizeBytes()) / 1024);
 					const expectedMaxStorageSizeKb = testMode.enableLowIoWrite ? 24 : 13;
 					process.stdout.write(
 						`Final storage size: ${finalStorageSizeKb}kb; expected: ${expectedMaxStorageSizeKb}\n`,
@@ -766,120 +762,110 @@ testFileSystems.forEach((fileSystem) => {
 				);
 			});
 
-			if (testMode.repoPerDocEnabled) {
-				/**
-				 * Test that we can write an initial summary, read it, then delete the document's summary data.
-				 * Validates that after deletion we cannot read and subsequent delete attempts are no-ops, not errors.
-				 */
-				it("Can hard-delete a document's summary data", async () => {
-					// Write and validate initial summary.
-					const initialWriteResponse = await getWholeSummaryManager().writeSummary(
-						ElaborateInitialPayload,
-						true,
-					);
-					assert.strictEqual(
-						initialWriteResponse.isNew,
-						true,
-						"Initial summary write `isNew` should be `true`.",
-					);
-					assertEqualSummaries(
-						initialWriteResponse.writeSummaryResponse as IWholeFlatSummary,
-						ElaborateInitialResult,
-						"Initial summary write response should match expected response.",
-					);
-					const initialReadResponse =
-						await getWholeSummaryManager().readSummary(LatestSummaryId);
-					assertEqualSummaries(
-						initialReadResponse,
-						ElaborateInitialResult,
-						"Initial summary read response should match expected response.",
-					);
+			/**
+			 * Test that we can write an initial summary, read it, then delete the document's summary data.
+			 * Validates that after deletion we cannot read and subsequent delete attempts are no-ops, not errors.
+			 */
+			it("Can hard-delete a document's summary data", async () => {
+				// Write and validate initial summary.
+				const initialWriteResponse = await getWholeSummaryManager().writeSummary(
+					ElaborateInitialPayload,
+					true,
+				);
+				assert.strictEqual(
+					initialWriteResponse.isNew,
+					true,
+					"Initial summary write `isNew` should be `true`.",
+				);
+				assertEqualSummaries(
+					initialWriteResponse.writeSummaryResponse as IWholeFlatSummary,
+					ElaborateInitialResult,
+					"Initial summary write response should match expected response.",
+				);
+				const initialReadResponse =
+					await getWholeSummaryManager().readSummary(LatestSummaryId);
+				assertEqualSummaries(
+					initialReadResponse,
+					ElaborateInitialResult,
+					"Initial summary read response should match expected response.",
+				);
 
-					// Delete document.
-					const fsManager = fsManagerFactory.create({
-						rootDir: repoManager.path,
-					});
-					await getWholeSummaryManager().deleteSummary(fsManager, false /* softDelete */);
-					// Validate that we cannot read the summary.
-					await assert.rejects(
-						async () => getWholeSummaryManager().readSummary(LatestSummaryId),
-						(thrown) => isNetworkError(thrown) && thrown.code === 404,
-						"Reading a deleted summary should throw an 404 error.",
-					);
-					// Validate that we can delete the summary again.
-					assert.doesNotReject(
-						async () =>
-							getWholeSummaryManager().deleteSummary(
-								fsManager,
-								false /* softDelete */,
-							),
-						"Deleting a deleted summary should not throw an error.",
-					);
+				// Delete document.
+				const fsManager = fsManagerFactory.create({
+					rootDir: repoManager.path,
 				});
+				await getWholeSummaryManager().deleteSummary(fsManager, false /* softDelete */);
+				// Validate that we cannot read the summary.
+				await assert.rejects(
+					async () => getWholeSummaryManager().readSummary(LatestSummaryId),
+					(thrown) => isNetworkError(thrown) && thrown.code === 404,
+					"Reading a deleted summary should throw an 404 error.",
+				);
+				// Validate that we can delete the summary again.
+				assert.doesNotReject(
+					async () =>
+						getWholeSummaryManager().deleteSummary(fsManager, false /* softDelete */),
+					"Deleting a deleted summary should not throw an error.",
+				);
+			});
 
-				/**
-				 * Test that we can write an initial summary, read it, then delete the document's summary data.
-				 * Validates that after deletion we cannot read and subsequent delete attempts are no-ops, not errors.
-				 */
-				it("Can soft-delete a document's summary data", async () => {
-					// Write and validate initial summary.
-					const initialWriteResponse = await getWholeSummaryManager().writeSummary(
-						ElaborateInitialPayload,
-						true,
-					);
-					assert.strictEqual(
-						initialWriteResponse.isNew,
-						true,
-						"Initial summary write `isNew` should be `true`.",
-					);
-					assertEqualSummaries(
-						initialWriteResponse.writeSummaryResponse as IWholeFlatSummary,
-						ElaborateInitialResult,
-						"Initial summary write response should match expected response.",
-					);
-					const initialReadResponse =
-						await getWholeSummaryManager().readSummary(LatestSummaryId);
-					assertEqualSummaries(
-						initialReadResponse,
-						ElaborateInitialResult,
-						"Initial summary read response should match expected response.",
-					);
+			/**
+			 * Test that we can write an initial summary, read it, then delete the document's summary data.
+			 * Validates that after deletion we cannot read and subsequent delete attempts are no-ops, not errors.
+			 */
+			it("Can soft-delete a document's summary data", async () => {
+				// Write and validate initial summary.
+				const initialWriteResponse = await getWholeSummaryManager().writeSummary(
+					ElaborateInitialPayload,
+					true,
+				);
+				assert.strictEqual(
+					initialWriteResponse.isNew,
+					true,
+					"Initial summary write `isNew` should be `true`.",
+				);
+				assertEqualSummaries(
+					initialWriteResponse.writeSummaryResponse as IWholeFlatSummary,
+					ElaborateInitialResult,
+					"Initial summary write response should match expected response.",
+				);
+				const initialReadResponse =
+					await getWholeSummaryManager().readSummary(LatestSummaryId);
+				assertEqualSummaries(
+					initialReadResponse,
+					ElaborateInitialResult,
+					"Initial summary read response should match expected response.",
+				);
 
-					// Delete document.
-					const fsManager = fsManagerFactory.create({
-						rootDir: repoManager.path,
-					});
-					await getWholeSummaryManager().deleteSummary(fsManager, true /* softDelete */);
-					// Validate that soft-deletion flag is detected.
-					assert.rejects(
-						async () =>
-							checkSoftDeleted(
-								fsManager,
-								repoManager.path,
-								// only used for telemetry
-								{} as unknown as IRepoManagerParams,
-								testMode.repoPerDocEnabled,
-							),
-						(thrown) => isNetworkError(thrown) && (thrown as NetworkError).code === 410,
-						"CheckSoftDeleted on deleted document should throw 410.",
-					);
-					// Validate that we can hard-delete the soft-deleted summary.
-					assert.doesNotReject(
-						async () =>
-							getWholeSummaryManager().deleteSummary(
-								fsManager,
-								false /* softDelete */,
-							),
-						"Deleting a deleted summary should not throw an error.",
-					);
-					await assert.rejects(
-						async () => getWholeSummaryManager().readSummary(LatestSummaryId),
-						(thrown) => isNetworkError(thrown) && thrown.code === 404,
-						"Reading a deleted summary should throw an 404 error.",
-					);
+				// Delete document.
+				const fsManager = fsManagerFactory.create({
+					rootDir: repoManager.path,
 				});
-			}
-
+				await getWholeSummaryManager().deleteSummary(fsManager, true /* softDelete */);
+				// Validate that soft-deletion flag is detected.
+				assert.rejects(
+					async () =>
+						checkSoftDeleted(
+							fsManager,
+							repoManager.path,
+							// only used for telemetry
+							{} as unknown as IRepoManagerParams,
+						),
+					(thrown) => isNetworkError(thrown) && (thrown as NetworkError).code === 410,
+					"CheckSoftDeleted on deleted document should throw 410.",
+				);
+				// Validate that we can hard-delete the soft-deleted summary.
+				assert.doesNotReject(
+					async () =>
+						getWholeSummaryManager().deleteSummary(fsManager, false /* softDelete */),
+					"Deleting a deleted summary should not throw an error.",
+				);
+				await assert.rejects(
+					async () => getWholeSummaryManager().readSummary(LatestSummaryId),
+					(thrown) => isNetworkError(thrown) && thrown.code === 404,
+					"Reading a deleted summary should throw an 404 error.",
+				);
+			});
 			// Test cross-compat between low-io and non-low-io write modes for same summary.
 			[true, false].forEach((enableLowIoWrite) => {
 				it(`Can read from and write to an initial summary stored ${

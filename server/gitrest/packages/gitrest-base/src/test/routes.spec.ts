@@ -139,14 +139,8 @@ function normalizeMessage(gitLibrary: testUtils.gitLibType, message: string) {
 
 const testModes: testUtils.IRouteTestMode[] = [
 	{
-		name: "Using isomorphic-git as RepoManager with repoPerDoc enabled",
+		name: "Using isomorphic-git as RepoManager",
 		gitLibrary: "isomorphic-git",
-		repoPerDocEnabled: true,
-	},
-	{
-		name: "Using isomorphic-git as RepoManager with repoPerDoc disabled",
-		gitLibrary: "isomorphic-git",
-		repoPerDocEnabled: false,
 	},
 ];
 
@@ -196,13 +190,12 @@ testModes.forEach((mode) => {
 
 		const fileSystemManagerFactory = new NodeFsManagerFactory();
 		const externalStorageManager = new ExternalStorageManager(testUtils.defaultProvider);
-		const getRepoManagerFactory = (testMode: testUtils.IRouteTestMode) => {
+		const getRepoManagerFactory = () => {
 			// The other possibility is isomorphic-git.
 			return new IsomorphicGitManagerFactory(
 				testUtils.defaultProvider.get("storageDir"),
 				{ defaultFileSystemManagerFactory: fileSystemManagerFactory },
 				externalStorageManager,
-				testMode.repoPerDocEnabled,
 			);
 		};
 		describe("Routes", () => {
@@ -211,8 +204,7 @@ testModes.forEach((mode) => {
 			// Create the git repo before and after each test
 			let supertest: request.SuperTest<request.Test>;
 			beforeEach(() => {
-				const repoManagerFactory = getRepoManagerFactory(mode);
-				testUtils.defaultProvider.set("git:repoPerDocEnabled", mode.repoPerDocEnabled);
+				const repoManagerFactory = getRepoManagerFactory();
 				const startupCheck = new StartupCheck();
 				const testApp = app.create(
 					testUtils.defaultProvider,
@@ -275,7 +267,7 @@ testModes.forEach((mode) => {
 									Constants.StorageRoutingIdHeader,
 									getStorageRoutingHeaderValue(testRepoName, testDocId),
 								)
-								.expect(mode.repoPerDocEnabled ? 501 : 400);
+								.expect(501);
 						});
 
 						it(`routes durable document storage ${operation} without opening a repository`, async () => {
@@ -309,14 +301,12 @@ testModes.forEach((mode) => {
 									Constants.StorageRoutingIdHeader,
 									getStorageRoutingHeaderValue(testRepoName, testDocId),
 								)
-								.expect(mode.repoPerDocEnabled ? 204 : 400);
-							assert.strictEqual(received.length, mode.repoPerDocEnabled ? 1 : 0);
-							if (mode.repoPerDocEnabled) {
-								assert.deepStrictEqual(received[0].storageRoutingId, {
-									tenantId: testRepoName,
-									documentId: testDocId,
-								});
-							}
+								.expect(204);
+							assert.strictEqual(received.length, 1);
+							assert.deepStrictEqual(received[0].storageRoutingId, {
+								tenantId: testRepoName,
+								documentId: testDocId,
+							});
 							received.length = 0;
 							await api
 								.post(
@@ -336,30 +326,55 @@ testModes.forEach((mode) => {
 						await createRepo(supertest, testOwnerName, testRepoName);
 						return supertest.get(`/repos/${testOwnerName}/${testRepoName}`).expect(200);
 					});
-
-					if (!mode.repoPerDocEnabled) {
-						it("Returns 400 for an unknown repo", async () => {
-							return supertest
-								.get(`/repos/${testOwnerName}/${testRepoName}`)
-								.expect(400);
-						});
-
-						it("Rejects invalid repo names", async () => {
-							return supertest
-								.post(`/${testOwnerName}/repos`)
-								.set("Accept", "application/json")
-								.set("Content-Type", "application/json")
-								.send({ name: "../evilrepo" })
-								.expect(400);
-						});
-
-						it("Rejects missing repo names", async () => {
-							return supertest.post(`/${testOwnerName}/repos`).expect(400);
-						});
-					}
 				});
 
 				describe("Blobs", () => {
+					it("Keeps blobs in separate document repositories", async () => {
+						const otherDocId = "document2";
+						const result = await createBlob(
+							supertest,
+							testOwnerName,
+							testRepoName,
+							testDocId,
+							testBlob,
+						);
+						await createBlob(supertest, testOwnerName, testRepoName, otherDocId, {
+							content: "Another document",
+							encoding: "utf-8",
+						});
+
+						await supertest
+							.get(
+								`/repos/${testOwnerName}/${testRepoName}/git/blobs/${result.body.sha}`,
+							)
+							.set(
+								Constants.StorageRoutingIdHeader,
+								getStorageRoutingHeaderValue(testRepoName, otherDocId),
+							)
+							.expect(400);
+						await supertest
+							.get(
+								`/repos/${testOwnerName}/${testRepoName}/git/blobs/${result.body.sha}`,
+							)
+							.set(
+								Constants.StorageRoutingIdHeader,
+								getStorageRoutingHeaderValue(testRepoName, testDocId),
+							)
+							.expect(200);
+					});
+
+					it("Rejects reads and writes without document routing", async () => {
+						await supertest
+							.post(`/repos/${testOwnerName}/${testRepoName}/git/blobs`)
+							.send(testBlob)
+							.expect(400);
+						await supertest
+							.get(
+								`/repos/${testOwnerName}/${testRepoName}/git/blobs/b45ef6fec89518d314f546fd6c3025367b721684`,
+							)
+							.expect(400);
+					});
+
 					it("Rejects an invalid authorized physical root", async () => {
 						return supertest
 							.get(
@@ -661,10 +676,7 @@ testModes.forEach((mode) => {
 						}
 					});
 
-					const getTraversalRef = (): string =>
-						mode.repoPerDocEnabled
-							? "../../../../outside-secret"
-							: "../../../outside-secret";
+					const getTraversalRef = (): string => "../../../../outside-secret";
 					const encodeRefForUrl = (ref: string): string =>
 						ref.replaceAll("..", "%2e%2e").replaceAll("/", "%2f");
 
@@ -980,7 +992,7 @@ testModes.forEach((mode) => {
 						testCommit,
 						testRef,
 					);
-					const repoManagerFactory = getRepoManagerFactory(mode);
+					const repoManagerFactory = getRepoManagerFactory();
 					const repoManager = await repoManagerFactory.open({
 						repoOwner: testOwnerName,
 						repoName: testRepoName,

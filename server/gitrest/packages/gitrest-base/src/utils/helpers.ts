@@ -5,7 +5,7 @@
 
 import type { PathLike, Stats, BigIntStats } from "node:fs";
 import * as path from "node:path";
-import { Stream } from "node:stream";
+import { type Stream } from "node:stream";
 
 import {
 	type IGetRefParamsExternal,
@@ -414,10 +414,17 @@ export function logAndThrowApiError(
 	);
 }
 
+/**
+ * Opens a document repository for a write, creating missing storage when allowed.
+ *
+ * @remarks
+ * Optimized initial summaries create the repository without an existence check.
+ * Otherwise, a 400 response permits repository creation; a 404 response permits creation only
+ * for an initial durable summary.
+ */
 export async function getRepoManagerFromWriteAPI(
 	repoManagerFactory: IRepositoryManagerFactory,
 	repoManagerParams: IRepoManagerParams,
-	repoPerDocEnabled: boolean,
 	optimizeForInitialSummary?: boolean,
 	isInitialSummary = false,
 ) {
@@ -430,7 +437,6 @@ export async function getRepoManagerFromWriteAPI(
 		// Preserve legacy missing-repository creation. Missing durable containers
 		// may only be created by the existing initial-summary flow.
 		if (
-			repoPerDocEnabled &&
 			error instanceof Error &&
 			error?.name === "NetworkError" &&
 			((error as NetworkError)?.code === 400 ||
@@ -448,16 +454,14 @@ export function getSoftDeletedMarkerPath(basePath: string): string {
 	return `${basePath}/.softDeleted`;
 }
 
+/**
+ * Rejects access with status 410 when the document repository has a soft-deletion marker.
+ */
 export async function checkSoftDeleted(
 	fileSystemManager: IFileSystemManager,
 	repoPath: string,
 	repoManagerParams: IRepoManagerParams,
-	repoPerDocEnabled: boolean,
 ): Promise<void> {
-	// DELETE API is only implemented for the repo-per-doc model
-	if (!repoPerDocEnabled) {
-		return;
-	}
 	const lumberjackProperties = {
 		...getLumberjackBasePropertiesFromRepoManagerParams(repoManagerParams),
 	};

@@ -58,9 +58,20 @@ Root mutations through the view invalidate the result.
 Another request can still delete the root while a manager holds a directory result; this option does not replace ownership validation, storage proof, or deletion checks.
 The locked Git engine predates these discovery probes; the option targets engines that perform them without changing the engine dependency.
 
+## Document repositories
+
+GitRest stores each Fluid document in a separate Git repository.
+Repository reads and writes require a `Storage-Routing-Id: <tenantId>:<documentId>` header.
+Tenant-shared repositories are not supported, and the `git:repoPerDocEnabled` setting has been removed.
+Existing deployments that already use repo-per-document keep their storage layout.
+Data in tenant-shared repositories must be migrated before upgrading; this change does not provide a migration tool.
+
+The legacy repository creation and lookup endpoints remain compatibility no-ops.
+Write APIs create document repositories as needed.
+
 ## Example REST API usage
 
-Create the repo
+Acknowledge the legacy repository creation request (does not create storage)
 
 ```
 curl -H "Content-Type: application/json" -X POST -d '{"name": "test"}' --verbose localhost:3000/prague/repos
@@ -69,19 +80,19 @@ curl -H "Content-Type: application/json" -X POST -d '{"name": "test"}' --verbose
 Create a first commit and update main ref
 
 ```
-curl -H "Content-Type: application/json" -X POST -d '{"content": "Hello, World!", "encoding": "utf-8"}' --verbose localhost:3000/repos/prague/test/git/blobs
-curl -H "Content-Type: application/json" -X POST -d '{"tree": [{"path": "file.txt", "mode": "100644", "type": "blob", "sha": "b45ef6fec89518d314f546fd6c3025367b721684"}]}' --verbose localhost:3000/repos/prague/test/git/trees
-curl --verbose localhost:3000/repos/prague/test/git/trees/bf4db183cbd07f48546a5dde098b4510745d79a1
-curl -H "Content-Type: application/json" -X POST -d '{"message": "first commit", "tree": "bf4db183cbd07f48546a5dde098b4510745d79a1", "parents": [], "author": { "name": "Kurt Berglund", "email": "kurtb@microsoft.com", "date": "Thu Jul 13 2017 20:17:40 GMT-0700 (PDT)" }}' --verbose localhost:3000/repos/prague/test/git/commits
-curl --verbose localhost:3000/repos/prague/test/git/commits/38421e18f9cf4ec024ae98f687e79c0bdf8f3f18
-curl -H "Content-Type: application/json" -X POST -d '{"ref": "refs/heads/main", "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose localhost:3000/repos/prague/test/git/refs
-curl --verbose http://localhost:3000/repos/prague/test/git/refs
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"content": "Hello, World!", "encoding": "utf-8"}' --verbose localhost:3000/repos/prague/test/git/blobs
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"tree": [{"path": "file.txt", "mode": "100644", "type": "blob", "sha": "b45ef6fec89518d314f546fd6c3025367b721684"}]}' --verbose localhost:3000/repos/prague/test/git/trees
+curl -H "Storage-Routing-Id: test:document1" --verbose localhost:3000/repos/prague/test/git/trees/bf4db183cbd07f48546a5dde098b4510745d79a1
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"message": "first commit", "tree": "bf4db183cbd07f48546a5dde098b4510745d79a1", "parents": [], "author": { "name": "Kurt Berglund", "email": "kurtb@microsoft.com", "date": "Thu Jul 13 2017 20:17:40 GMT-0700 (PDT)" }}' --verbose localhost:3000/repos/prague/test/git/commits
+curl -H "Storage-Routing-Id: test:document1" --verbose localhost:3000/repos/prague/test/git/commits/38421e18f9cf4ec024ae98f687e79c0bdf8f3f18
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"ref": "refs/heads/main", "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose localhost:3000/repos/prague/test/git/refs
+curl -H "Storage-Routing-Id: test:document1" --verbose http://localhost:3000/repos/prague/test/git/refs
 ```
 
 Submodule metadata can be represented in a `.gitmodules` blob and then referenced by the SHA returned from the blob-creation request:
 
 ```
-curl -H "Content-Type: application/json" -X POST -d '{"content": "[submodule \"module\"]\n\tpath = module\n\turl = https://example.com/prague/test.git", "encoding": "utf-8"}' --verbose localhost:3000/repos/prague/test/git/blobs
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"content": "[submodule \"module\"]\n\tpath = module\n\turl = https://example.com/prague/test.git", "encoding": "utf-8"}' --verbose localhost:3000/repos/prague/test/git/blobs
 ```
 
 Use the returned blob SHA in the subsequent tree payload instead of hard-coding a value from an earlier example.
@@ -89,13 +100,13 @@ Use the returned blob SHA in the subsequent tree payload instead of hard-coding 
 Reference deletion and tags
 
 ```
-curl -X DELETE --verbose http://localhost:3000/repos/prague/test/git/refs/heads/main
-curl -H "Content-Type: application/json" -X POST -d '{"ref": "refs/heads/main", "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose localhost:3000/repos/prague/test/git/refs
+curl -H "Storage-Routing-Id: test:document1" -X DELETE --verbose http://localhost:3000/repos/prague/test/git/refs/heads/main
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"ref": "refs/heads/main", "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose localhost:3000/repos/prague/test/git/refs
 # first fails - second works
-curl -H "Content-Type: application/json" -X PATCH -d '{"force": false, "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose http://localhost:3000/repos/prague/test/git/refs/heads/main
-curl -H "Content-Type: application/json" -X PATCH -d '{"force": true, "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose http://localhost:3000/repos/prague/test/git/refs/heads/main
-curl -H "Content-Type: application/json" -X POST -d '{"tag": "v1.0", "message": "Hello, World!", "object": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18", "type": "commit", "tagger": { "name": "Kurt Berglund", "email": "kurtb@microsoft.com", "date": "Thu Jul 13 2017 20:17:40 GMT-0700 (PDT)" }}' --verbose localhost:3000/repos/prague/test/git/tags
-curl --verbose localhost:3000/repos/prague/test/git/tags/2f208d6d4c5698feada2b5dad3886a0ceff4f80b
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X PATCH -d '{"force": false, "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose http://localhost:3000/repos/prague/test/git/refs/heads/main
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X PATCH -d '{"force": true, "sha": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18"}' --verbose http://localhost:3000/repos/prague/test/git/refs/heads/main
+curl -H "Storage-Routing-Id: test:document1" -H "Content-Type: application/json" -X POST -d '{"tag": "v1.0", "message": "Hello, World!", "object": "38421e18f9cf4ec024ae98f687e79c0bdf8f3f18", "type": "commit", "tagger": { "name": "Kurt Berglund", "email": "kurtb@microsoft.com", "date": "Thu Jul 13 2017 20:17:40 GMT-0700 (PDT)" }}' --verbose localhost:3000/repos/prague/test/git/tags
+curl -H "Storage-Routing-Id: test:document1" --verbose localhost:3000/repos/prague/test/git/tags/2f208d6d4c5698feada2b5dad3886a0ceff4f80b
 ```
 
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
