@@ -113,6 +113,9 @@ overrides:
 
   jws: ^3.2.3
 
+  # server-services still requires MongoDB 6; CVE-2026-126837 has no fix before 7.8.0.
+  mongodb@>=6 <7: ^7.8.0
+
   # mongodb>@aws-sdk/credential-providers is not needed and brings in a large transitive
   # dependency tree (including fast-xml-parser); drop it.
   mongodb>@aws-sdk/credential-providers: "-"

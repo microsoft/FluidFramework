@@ -139,6 +139,10 @@ overrides:
 
   jws: ^3.2.3
 
+  # This previous package is imported only by type-compatibility tests.
+  # Its MongoDB 4 pin has no fix for CVE-2026-126837; never load the old runtime with this override.
+  "@fluidframework/server-services@7.0.0>mongodb": ^7.8.0
+
   # mongodb>@aws-sdk/credential-providers is not needed and brings in a large transitive
   # dependency tree (including fast-xml-parser); drop it.
   mongodb>@aws-sdk/credential-providers: "-"
