@@ -187,7 +187,7 @@ export class SummaryGenerator extends TypedEventEmitter<ISummarizerEvents> {
 				error,
 			); // disconnect & summaryAckTimeout do not have proper error.
 
-			resultsBuilder.fail(reason, error, submitFailureResult, nackSummaryResult);
+			resultsBuilder.fail(reason, error, submitFailureResult, nackSummaryResult, category);
 		};
 
 		// Wait to generate and send summary

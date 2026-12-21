@@ -616,10 +616,10 @@ export function checkoutTests(
 		});
 
 		it('can dispose and remove listeners', async () => {
-			const { checkout, tree } = await setUpTestCheckout();
-			expect(tree.listenerCount(SharedTreeEvent.EditCommitted)).to.equal(1);
+			const { checkout } = await setUpTestCheckout();
+			expect(checkout.tree.listenerCount(SharedTreeEvent.EditCommitted)).to.equal(1);
 			checkout.dispose();
-			expect(tree.listenerCount(SharedTreeEvent.EditCommitted)).to.equal(0);
+			expect(checkout.tree.listenerCount(SharedTreeEvent.EditCommitted)).to.equal(0);
 		});
 
 		additionalTests?.();

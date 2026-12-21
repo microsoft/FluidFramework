@@ -277,6 +277,123 @@ describe("checkSchemaCompatibility viewing incompatibilities", () => {
 	});
 });
 
+describe("unknown-type marker", () => {
+	it("tolerates allowed-type differences in both directions", () => {
+		const view = new TreeViewConfigurationAlpha({
+			schema: factory.required([factory.string, factory.unknown]),
+		});
+
+		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(factory.number));
+		assert.equal(compatibility.canView, true);
+		assert.equal(compatibility.canUpgrade, true);
+		assert.equal(compatibility.isEquivalent, false);
+		assert.equal(compatibility.discrepancies, undefined);
+	});
+
+	it("tolerates only the selected object field", () => {
+		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyLocation");
+		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyLocation");
+		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
+		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
+		class StoredRoot extends newFactory.object("Root", {
+			tolerant: StoredOnly,
+			strict: StoredOnly,
+		}) {}
+		class ViewRoot extends oldFactory.object("Root", {
+			tolerant: oldFactory.required([ViewOnly, oldFactory.unknown]),
+			strict: ViewOnly,
+		}) {}
+		const view = new TreeViewConfigurationAlpha({ schema: ViewRoot });
+
+		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(StoredRoot));
+		assert.equal(compatibility.canView, false);
+		assert.equal(compatibility.canUpgrade, false);
+		assert.equal(compatibility.isEquivalent, false);
+		assert(!compatibility.view.isCompatible);
+		assertIncompatibilities(compatibility.view.incompatibilities, [
+			{
+				mismatch: "allowedTypes",
+				location: {
+					nodeType: ViewRoot.identifier,
+					fieldKey: "strict",
+				},
+				view: [ViewOnly.identifier],
+				stored: [StoredOnly.identifier],
+			},
+		]);
+	});
+
+	it("does not apply a child marker to the document root", () => {
+		class ViewRoot extends factory.object("rootIsolation", {
+			value: factory.required([factory.string, factory.unknown]),
+		}) {}
+		const view = new TreeViewConfigurationAlpha({ schema: ViewRoot });
+
+		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(factory.number));
+		assert.equal(compatibility.canView, false);
+		assert.equal(compatibility.canUpgrade, false);
+	});
+
+	it("tolerates annotated map entry types", () => {
+		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyMap");
+		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyMap");
+		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
+		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
+		class StoredMap extends newFactory.map("Map", StoredOnly) {}
+		class ViewMap extends oldFactory.mapAlpha("Map", [ViewOnly, oldFactory.unknown]) {}
+		const view = new TreeViewConfigurationAlpha({ schema: ViewMap });
+
+		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredMap)).canView, true);
+	});
+
+	it("tolerates annotated array item types", () => {
+		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyArray");
+		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyArray");
+		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
+		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
+		class StoredArray extends newFactory.array("Array", StoredOnly) {}
+		class ViewArray extends oldFactory.arrayAlpha("Array", [ViewOnly, oldFactory.unknown]) {}
+		const view = new TreeViewConfigurationAlpha({ schema: ViewArray });
+
+		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredArray)).canView, true);
+	});
+
+	it("tolerates annotated record entry types", () => {
+		const newFactory = new SchemaFactoryAlpha("unknownTypePolicyRecord");
+		const oldFactory = new SchemaFactoryAlpha("unknownTypePolicyRecord");
+		class StoredOnly extends newFactory.object("StoredOnly", {}) {}
+		class ViewOnly extends oldFactory.object("ViewOnly", {}) {}
+		class StoredRecord extends newFactory.record("Record", StoredOnly) {}
+		class ViewRecord extends oldFactory.recordAlpha("Record", [
+			ViewOnly,
+			oldFactory.unknown,
+		]) {}
+		const view = new TreeViewConfigurationAlpha({ schema: ViewRecord });
+
+		assert.equal(checkSchemaCompatibility(view, toUpgradeSchema(StoredRecord)).canView, true);
+	});
+
+	it("does not tolerate node-definition differences", () => {
+		const identifier = "unknownTypePolicyNodeDefinition";
+		const viewLeaf = new LeafNodeSchema(identifier, ValueSchema.Number);
+		const storedLeaf = new LeafNodeSchema(identifier, ValueSchema.String);
+		const view = new TreeViewConfigurationAlpha({
+			schema: factory.required([viewLeaf, factory.unknown]),
+		});
+
+		const compatibility = checkSchemaCompatibility(view, toUpgradeSchema(storedLeaf));
+		assert(!compatibility.view.isCompatible);
+		assertIncompatibilities(compatibility.view.incompatibilities, [
+			{
+				mismatch: "valueSchema",
+				nodeType: identifier,
+				view: "Number",
+				stored: "String",
+			},
+		]);
+	});
+});
+
 describe("checkSchemaCompatibility toleratedDiscrepancies", () => {
 	const sf = new SchemaFactoryAlpha("discrepancies");
 	const todoLocation = (fieldKey: string) =>

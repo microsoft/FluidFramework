@@ -5,7 +5,7 @@
 
 import type { IFluidHandle } from "@fluidframework/core-interfaces";
 
-import type { ImplicitAllowedTypes } from "../core/index.js";
+import { unknownSchema, type ImplicitAllowedTypes } from "../core/index.js";
 import {
 	FieldKind,
 	getDefaultProvider,
@@ -26,6 +26,7 @@ import {
 } from "../leafNodeSchema.js";
 
 import { defaultIdentifierProvider } from "./identifierDefaultProvider.js";
+import { normalizeUnknownAllowedTypes } from "./unknownTypes.js";
 import type { System_Unsafe, FieldSchemaAlphaUnsafe } from "./typesUnsafe.js";
 
 /**
@@ -194,7 +195,7 @@ export const schemaStaticsStable = {
 		TCustomMetadata,
 		FieldPropsAlpha<TCustomMetadata>
 	> => {
-		return createFieldSchema(FieldKind.Optional, t, {
+		return createFieldSchema(FieldKind.Optional, normalizeUnknownAllowedTypes(t), {
 			defaultProvider: defaultOptionalProvider,
 			...props,
 		});
@@ -209,7 +210,10 @@ export const schemaStaticsStable = {
 		TCustomMetadata,
 		FieldPropsAlpha<TCustomMetadata>
 	> => {
-		return createFieldSchema(FieldKind.Required, t, { defaultProvider: undefined, ...props });
+		return createFieldSchema(FieldKind.Required, normalizeUnknownAllowedTypes(t), {
+			defaultProvider: undefined,
+			...props,
+		});
 	},
 
 	optionalRecursive: <
@@ -254,6 +258,7 @@ export const schemaStaticsStable = {
  */
 export const schemaStatics = {
 	...schemaStaticsStable,
+	unknown: unknownSchema,
 	identifier: <const TCustomMetadata = unknown>(
 		props?: Omit<FieldProps<TCustomMetadata>, "defaultProvider">,
 	): FieldSchemaAlpha<

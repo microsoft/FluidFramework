@@ -10,7 +10,7 @@ import type { FieldKey } from "../../core/index.js";
 import type { IncrementalEncodingPolicy } from "../../feature-libraries/index.js";
 import { oneFromIterable } from "../../util/index.js";
 import { getTreeNodeSchemaPrivateData, type AllowedTypesFull } from "../core/index.js";
-import type { FieldPropsAlpha } from "../fieldSchema.js";
+import { getFieldProps } from "../fieldSchema.js";
 import { isArrayNodeSchema, isObjectNodeSchema } from "../node-kinds/index.js";
 import type { TreeSchema } from "../treeSchema.js";
 
@@ -98,8 +98,7 @@ export function incrementalEncodingPolicyForAllowedTypes(
 				const fieldSchema = targetNode.fields.get(targetPropertyKey);
 				if (fieldSchema !== undefined) {
 					return (
-						(fieldSchema.props as Partial<FieldPropsAlpha> | undefined)
-							?.summarizeIncrementally ??
+						getFieldProps(fieldSchema)?.summarizeIncrementally ??
 						isIncrementalSummaryHintInAllowedTypes(fieldSchema.allowedTypesFull)
 					);
 				}
@@ -120,6 +119,9 @@ export function incrementalEncodingPolicyForAllowedTypes(
 			allowedTypes !== undefined,
 			0xc87 /* Non object nodes with fields should only have one allowedTypes entry */,
 		);
-		return isIncrementalSummaryHintInAllowedTypes(allowedTypes);
+		return (
+			getFieldProps(targetNode)?.summarizeIncrementally ??
+			isIncrementalSummaryHintInAllowedTypes(allowedTypes)
+		);
 	};
 }
