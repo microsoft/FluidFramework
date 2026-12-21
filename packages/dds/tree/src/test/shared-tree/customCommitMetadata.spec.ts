@@ -35,9 +35,11 @@ import { type RevertibleAlpha, RevertibleStatus } from "../../core/index.js";
 import { FormatValidatorBasic } from "../../external-utilities/index.js";
 import {
 	TreeViewConfiguration,
+	SchemaFactory,
+	TreeViewAlpha,
+	type InitializeOptions,
 	type ITree,
 	type TreeBranchHistory,
-	type TreeViewAlpha,
 } from "../../simple-tree/index.js";
 import {
 	configuredSharedTree,
@@ -139,6 +141,82 @@ async function loadFreshClient(
 }
 
 describe("custom commit metadata", () => {
+	describe("Initialization", () => {
+		for (const api of ["initializeNew", "initialize"] as const) {
+			describe(api, () => {
+				function initializeTree(
+					tree: ITree,
+					options: InitializeOptions,
+				): TreeViewAlpha<typeof StringArray> {
+					if (api === "initializeNew") {
+						return TreeViewAlpha.initializeNew(tree, config, ["created"], options);
+					}
+					const view = asAlpha(tree.viewWith(config));
+					view.initialize(["created"], options);
+					return view;
+				}
+
+				it("annotates the single creation commit and replicates it to a peer", () => {
+					const provider = new TestTreeProviderLite(2, makeFactory({ retainHistory: true }));
+					const [tree, peer] = provider.trees;
+					const view = initializeTree(tree, { customMetadata: { tag: "creation" } });
+					assert.deepEqual([...view.root], ["created"]);
+					assert.equal(view.branchHistory.length, 1);
+					assert.deepEqual(headMetadata(view.branchHistory), { tag: "creation" });
+
+					provider.synchronizeMessages();
+					const remote = TreeViewAlpha.openExisting(peer, config);
+					assert(remote.canView);
+					assert.deepEqual([...remote.view.root], ["created"]);
+					assert.equal(remote.view.branchHistory.length, 1);
+					assert.deepEqual(headMetadata(remote.view.branchHistory), { tag: "creation" });
+
+					view.root.insertAtEnd("later");
+					assert.equal(headMetadata(view.branchHistory), undefined);
+					view.dispose();
+					remote.view.dispose();
+				});
+
+				it("snapshots creation metadata and preserves it in retained history after loading", async () => {
+					const factory = makeFactory({ retainHistory: true });
+					const provider = new TestTreeProviderLite(1, factory);
+					const tree = provider.trees[0];
+					const metadata = { tag: "creation", nested: { count: 1 } };
+					const view = initializeTree(tree, { customMetadata: metadata });
+					metadata.nested.count = 2;
+					view.root.insertAtEnd("later");
+					provider.synchronizeMessages();
+					view.dispose();
+
+					const loaded = await loadFreshClient(tree, factory, provider.getCompressor(tree));
+					assert.deepEqual(allMetadata(loaded.kernel.checkout.branchHistory), [
+						undefined,
+						{ tag: "creation", nested: { count: 1 } },
+					]);
+				});
+			});
+		}
+
+		it("annotates schema-only initialization of an empty optional root", () => {
+			const provider = new TestTreeProviderLite(2, makeFactory({ retainHistory: true }));
+			const optionalConfig = new TreeViewConfiguration({
+				schema: SchemaFactory.optional(SchemaFactory.number),
+			});
+			const view = TreeViewAlpha.initializeNew(provider.trees[0], optionalConfig, undefined, {
+				customMetadata: {},
+			});
+			provider.synchronizeMessages();
+
+			const remote = TreeViewAlpha.openExisting(provider.trees[1], optionalConfig);
+			assert(remote.canView);
+			assert.equal(remote.view.root, undefined);
+			assert.equal(remote.view.branchHistory.length, 1);
+			assert.deepEqual(headMetadata(remote.view.branchHistory), {});
+			view.dispose();
+			remote.view.dispose();
+		});
+	});
+
 	describe("Reading", () => {
 		it("is readable on the commit it was attached to, and undefined on other commits", () => {
 			const view = createView();

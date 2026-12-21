@@ -7,6 +7,7 @@ import type { Listenable } from "@fluidframework/core-interfaces";
 import { assert } from "@fluidframework/core-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
+import type { JsonCompatibleReadOnlyObject } from "../../util/index.js";
 import type { SchemaUpgrade } from "../core/index.js";
 import type {
 	ImplicitFieldSchema,
@@ -105,6 +106,27 @@ export interface ViewTreeIncompatibilities {
 }
 
 /**
+ * Options for annotating the commit that initializes a new tree.
+ *
+ * @remarks
+ * Pass these options to {@link (TreeViewAlpha:interface).initialize} when you already have a view,
+ * or to {@link (TreeViewAlpha:namespace).initializeNew} to create the view and initialize the tree together.
+ *
+ * @input @alpha
+ */
+export interface InitializeOptions {
+	/**
+	 * Application-defined metadata to attach to the initialization commit.
+	 *
+	 * @remarks
+	 * The metadata is attached to the same commit that sets the initial stored schema and content,
+	 * so you do not need to wrap initialization in an outer transaction to annotate tree creation.
+	 * As with other transaction metadata, its value follows the serialization, retention, and collaboration-version rules described in {@link RunTransactionParamsAlpha.customMetadata}.
+	 */
+	readonly customMetadata?: JsonCompatibleReadOnlyObject;
+}
+
+/**
  * {@link TreeView} with proposed changes to the schema aware typing to allow use with `UnsafeUnknownSchema`.
  *
  * @see {@link TreeViewBeta} for beta APIs
@@ -137,17 +159,20 @@ export interface TreeViewAlpha<
 	 * Initialize the tree, setting the stored schema to match this view's schema and setting the tree content.
 	 *
 	 * @remarks
-	 * Only valid to call when this view's {@link SchemaCompatibilityStatus.canInitialize} is true.
+	 * Call this only when this view's {@link SchemaCompatibilityStatus.canInitialize} is true.
+	 * When creating a container, initialize its tree before attaching the container so other clients cannot open the tree before it is ready.
+	 *
+	 * Initialization records the stored schema and content together in a single commit.
+	 * The stored schema includes staged schema upgrades declared by {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy}.
+	 * To attach information about tree creation to that commit, pass {@link InitializeOptions.customMetadata | options.customMetadata}.
 	 *
 	 * If the initial content fails schema validation, you can retry on the same view with valid content.
-	 * Calling this method on an already initialized tree throws without changing the tree or invalidating the view.
+	 * An already initialized tree cannot be initialized again: this method throws without changing the tree or invalidating the view.
 	 *
-	 * Enables staged schema upgrades declared by {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy} when generating the initial stored schema.
-	 *
-	 * Applications should typically call this function before attaching a `SharedTree`.
 	 * @param content - The content to initialize the tree with.
+	 * @param options - Options for annotating the initialization commit.
 	 */
-	initialize(content: InsertableField<TSchema>): void;
+	initialize(content: InsertableField<TSchema>, options?: InitializeOptions): void;
 
 	/**
 	 * Checks whether a staged schema upgrade has been applied to the document's stored schema.
@@ -252,6 +277,10 @@ export namespace TreeViewAlpha {
 	 * Initializes a new tree and returns its editable view.
 	 *
 	 * @remarks
+	 * This function creates a view using `config` and initializes the tree's stored schema and content in a single commit.
+	 * To record information about tree creation on that commit, pass {@link InitializeOptions.customMetadata | options.customMetadata};
+	 * you do not need to wrap initialization in an outer transaction.
+	 *
 	 * When creating a container, prefer to initialize its tree before attaching it so other clients cannot open the tree before it is ready.
 	 * You can also initialize a new tree added to an already attached container.
 	 *
@@ -268,6 +297,7 @@ export namespace TreeViewAlpha {
 	 * @param tree - An uninitialized tree with no active view.
 	 * @param config - The view schema used to create the initial stored schema.
 	 * @param initialContent - The initial root content. It must conform to the configured schema.
+	 * @param options - Options for annotating the initialization commit.
 	 * @typeParam TRoot - The schema for the root field of the tree.
 	 * @returns A view of the provided tree, which you own. Dispose it when you no longer need it.
 	 * @throws An error with `errorType: "usageError"` if the tree is already initialized, has an active view,
@@ -288,15 +318,16 @@ export namespace TreeViewAlpha {
 		tree: ITree,
 		config: TreeViewConfiguration<TRoot>,
 		initialContent: InsertableTreeFieldFromImplicitField<TRoot>,
+		options?: InitializeOptions,
 	): TreeViewAlpha<TRoot> {
-		const view = tree.viewWith(config);
+		const view = asTreeViewAlpha(tree.viewWith(config));
 		try {
-			view.initialize(initialContent);
+			view.initialize(initialContent as InsertableField<TRoot>, options);
 			assert(
 				view.compatibility.canView,
 				0xe8a /* A newly initialized tree must support its own view schema */,
 			);
-			return asTreeViewAlpha(view);
+			return view;
 		} catch (error) {
 			if (!view.disposed) {
 				view.dispose();

@@ -88,6 +88,7 @@ export {
 	type ITreeConfigurationOptions,
 	type TreeView,
 	TreeViewAlpha,
+	type InitializeOptions,
 	type ViewTreeIncompatibilities,
 	type ViewExistingResult,
 	type ViewExistingSuccess,

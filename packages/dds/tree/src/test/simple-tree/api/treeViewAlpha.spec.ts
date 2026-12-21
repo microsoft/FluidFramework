@@ -15,6 +15,7 @@ import type {
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 import {
+	type ITestContainerConfig,
 	TestContainerRuntimeFactory,
 	TestFluidObjectFactory,
 	TestFluidObjectInternal,
@@ -30,6 +31,7 @@ import {
 	asBeta,
 	createIdentifierIndex,
 	createTreeIndex,
+	FluidClientVersion,
 	type ImplicitFieldSchema,
 	type InsertableTreeFieldFromImplicitField,
 	type ITreeAlpha,
@@ -49,7 +51,7 @@ import {
 	// eslint-disable-next-line import-x/no-internal-modules -- Inspect the checkout's edits and active view.
 } from "../../../shared-tree/schematizingTreeView.js";
 import { toUpgradeSchema } from "../../../simple-tree/index.js";
-import type { ISharedTree } from "../../../treeFactory.js";
+import { configuredSharedTree, type ISharedTree } from "../../../treeFactory.js";
 import type { areSafelyAssignable, requireTrue } from "../../../util/index.js";
 import { DefaultTestSharedTreeKind, spyOnMethod, TestTreeProviderLite } from "../../utils.js";
 
@@ -205,6 +207,33 @@ describe("treeViewAlpha", () => {
 			view.dispose();
 		});
 
+		it("does not commit metadata for invalid content and permits retry with new metadata", () => {
+			const provider = new TestTreeProviderLite();
+			const tree = provider.trees[0];
+			assert.throws(
+				() =>
+					TreeViewAlpha.initializeNew(
+						tree,
+						noteConfig,
+						// @ts-expect-error -- A JavaScript caller can supply a number for the string title.
+						{ title: 42 },
+						{ customMetadata: { attempt: "invalid" } },
+					),
+				validateUsageError(/./),
+			);
+			assert.equal(provider.peekNextMessage(), undefined);
+			const view = TreeViewAlpha.initializeNew(
+				tree,
+				noteConfig,
+				{ title: "Retry" },
+				{ customMetadata: { attempt: "valid" } },
+			);
+			assert.equal(view.root.title, "Retry");
+			assert.equal(view.branchHistory.length, 1);
+			assert.deepEqual(view.branchHistory.getHead()?.custom, { attempt: "valid" });
+			view.dispose();
+		});
+
 		it("does not replace existing content when the schema matches", () => {
 			const tree = new TestTreeProviderLite().trees[0];
 			TreeViewAlpha.initializeNew(tree, numberConfig, 5).dispose();
@@ -213,6 +242,27 @@ describe("treeViewAlpha", () => {
 				validateUsageError(/initializ/i),
 			);
 			assert.equal(tree.exportVerbose(), 5);
+		});
+
+		it("rejects metadata for an already-initialized tree without submitting a commit", () => {
+			const provider = new TestTreeProviderLite();
+			const tree = provider.trees[0];
+			TreeViewAlpha.initializeNew(tree, numberConfig, 5).dispose();
+			provider.synchronizeMessages();
+			assert.throws(
+				() =>
+					TreeViewAlpha.initializeNew(tree, numberConfig, 10, {
+						customMetadata: { tag: "rejected" },
+					}),
+				validateUsageError(/initializ/i),
+			);
+			assert.equal(provider.peekNextMessage(), undefined);
+			const result = TreeViewAlpha.openExisting(tree, numberConfig);
+			assert(result.canView);
+			assert.equal(result.view.root, 5);
+			result.view.root = 6;
+			assert.equal(result.view.branchHistory.getHead()?.custom, undefined);
+			result.view.dispose();
 		});
 
 		it("does not upgrade an initialized document to accept the requested schema", () => {
@@ -803,6 +853,33 @@ describe("view creation collaboration", () => {
 		await provider.ensureSynchronized();
 		assert.deepEqual(reader.contentSnapshot(), before);
 		assert.equal(localEdits(), 0);
+	});
+
+	it("retains detached creation metadata after attaching and loading", async () => {
+		const kind = configuredSharedTree({
+			minVersionForCollab: FluidClientVersion.v2_117,
+			retainHistory: true,
+		});
+		const containerConfig: ITestContainerConfig = {
+			registry: [[treeId, kind.getFactory()]],
+		};
+		const detached = await provider.createDetachedContainer(
+			provider.createFluidEntryPoint(containerConfig),
+		);
+		const creator = await getTree(detached);
+		assert.equal(creator.isAttached(), false);
+		TreeViewAlpha.initializeNew(creator, numberConfig, 5, {
+			customMetadata: { action: "create" },
+		}).dispose();
+		await provider.attachDetachedContainer(detached);
+
+		const reader = await getTree(await provider.loadTestContainer(containerConfig));
+		const result = TreeViewAlpha.openExisting(reader, numberConfig);
+		assert(result.canView);
+		assert.equal(result.view.root, 5);
+		assert.equal(result.view.branchHistory.length, 1);
+		assert.deepEqual(result.view.branchHistory.getHead()?.custom, { action: "create" });
+		result.view.dispose();
 	});
 
 	// A must not overwrite the value it has already received from B.

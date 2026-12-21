@@ -47,6 +47,7 @@ import {
 	type StagedSchemaUpgradePolicy,
 	type TreeViewConfiguration,
 	type TreeViewAlpha,
+	type InitializeOptions,
 	type TreeViewSchemaVersions,
 	type InsertableField,
 	type ReadableField,
@@ -338,7 +339,7 @@ export class SchematizingSimpleTreeView<
 	// Opt out of `@breakingClass` during validation so the caller can retry on the same view.
 	// `runSchemaEdit` still breaks the checkout if initialization fails during the edit.
 	@throwIfBroken
-	public initialize(content: InsertableField<TRootSchema>): void {
+	public initialize(content: InsertableField<TRootSchema>, options?: InitializeOptions): void {
 		this.ensureUndisposed();
 
 		const compatibility = this.compatibility;
@@ -404,7 +405,7 @@ export class SchematizingSimpleTreeView<
 						);
 					}),
 				);
-			});
+			}, options);
 		});
 		if (schemaHash !== undefined) {
 			this.breaker.logger?.sendTelemetryEvent({

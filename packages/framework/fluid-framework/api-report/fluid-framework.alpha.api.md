@@ -1239,6 +1239,11 @@ export interface IndependentViewTelemetryOptions {
     readonly logger?: ITelemetryBaseLogger | undefined;
 }
 
+// @alpha @input
+export interface InitializeOptions {
+    readonly customMetadata?: JsonCompatibleReadOnlyObject;
+}
+
 // @public
 export type InitialObjects<T extends ContainerSchema> = {
     [K in keyof T["initialObjects"]]: T["initialObjects"][K] extends SharedObjectKind<infer TChannel> ? TChannel : never;
@@ -3262,7 +3267,7 @@ export interface TreeViewAlpha<in out TSchema extends ImplicitFieldSchema | Unsa
     readonly events: Listenable<TreeViewEvents & TreeBranchEvents>;
     // (undocumented)
     fork(): TreeViewAlpha<TSchema> & ReturnType<UntypedTreeView["fork"]>;
-    initialize(content: InsertableField<TSchema>): void;
+    initialize(content: InsertableField<TSchema>, options?: InitializeOptions): void;
     isStagedUpgradeEnabled(upgrade: SchemaUpgrade): StagedUpgradeStatus;
     // (undocumented)
     get root(): ReadableField<TSchema>;
@@ -3272,7 +3277,7 @@ export interface TreeViewAlpha<in out TSchema extends ImplicitFieldSchema | Unsa
 
 // @alpha
 export namespace TreeViewAlpha {
-    export function initializeNew<TRoot extends ImplicitFieldSchema>(tree: ITree, config: TreeViewConfiguration<TRoot>, initialContent: InsertableTreeFieldFromImplicitField<TRoot>): TreeViewAlpha<TRoot>;
+    export function initializeNew<TRoot extends ImplicitFieldSchema>(tree: ITree, config: TreeViewConfiguration<TRoot>, initialContent: InsertableTreeFieldFromImplicitField<TRoot>, options?: InitializeOptions): TreeViewAlpha<TRoot>;
     export function openExisting<TRoot extends ImplicitFieldSchema>(tree: ITree, config: TreeViewConfiguration<TRoot>): ViewExistingResult<TRoot>;
 }
 

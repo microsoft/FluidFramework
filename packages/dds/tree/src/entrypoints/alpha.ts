@@ -249,6 +249,7 @@ export {
   IncrementalEncodingPolicy,
   IndependentViewOptions,
   IndependentViewTelemetryOptions,
+  InitializeOptions,
   Insertable,
   InsertableContent,
   InsertableField,
