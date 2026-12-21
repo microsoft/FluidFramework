@@ -49,6 +49,9 @@ overrides:
   picomatch@>=2 <3: ^2.3.2
   picomatch@>=4 <5: ^4.0.4
 
+patchedDependencies:
+  engine.io@6.6.13: dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733
+
 importers:
 
   .:
@@ -9072,7 +9075,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.13(supports-color@10.2.2):
+  engine.io@6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@10.2.2):
     dependencies:
       '@types/cors': 2.8.13
       '@types/node': 22.19.17
@@ -9088,7 +9091,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  engine.io@6.6.13(supports-color@8.1.1):
+  engine.io@6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@8.1.1):
     dependencies:
       '@types/cors': 2.8.13
       '@types/node': 22.19.17
@@ -12254,7 +12257,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.4.3(supports-color@10.2.2)
-      engine.io: 6.6.13(supports-color@10.2.2)
+      engine.io: 6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@10.2.2)
       socket.io-adapter: 2.5.6(supports-color@10.2.2)
       socket.io-parser: 4.2.7(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -12268,7 +12271,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.4.3(supports-color@8.1.1)
-      engine.io: 6.6.13(supports-color@8.1.1)
+      engine.io: 6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@8.1.1)
       socket.io-adapter: 2.5.6(supports-color@8.1.1)
       socket.io-parser: 4.2.7(supports-color@8.1.1)
     transitivePeerDependencies:

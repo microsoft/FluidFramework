@@ -195,6 +195,8 @@ overrides:
 
 patchedDependencies:
   "@microsoft/api-extractor@7.60.1": patches/@microsoft__api-extractor@7.60.1.patch
+  # Infer Buffer from its factory to keep engine.io compatible with TypeScript 5.1.
+  engine.io@6.6.13: patches/engine.io@6.6.13.patch
 
 allowBuilds:
   classic-level: true

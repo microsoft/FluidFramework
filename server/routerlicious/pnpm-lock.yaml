@@ -69,6 +69,7 @@ overrides:
 
 patchedDependencies:
   '@microsoft/api-extractor@7.60.1': 7daa98b62da358d40591a051b55081a1b57eb82b7fe0c25ba5d6fb2e96cef073
+  engine.io@6.6.13: dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733
 
 importers:
 
@@ -12460,7 +12461,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.13(supports-color@10.2.2):
+  engine.io@6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@10.2.2):
     dependencies:
       '@types/cors': 2.8.17
       '@types/node': 22.19.17
@@ -16154,7 +16155,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.4.3(supports-color@10.2.2)
-      engine.io: 6.6.13(supports-color@10.2.2)
+      engine.io: 6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@10.2.2)
       socket.io-adapter: 2.5.6(supports-color@10.2.2)
       socket.io-parser: 4.2.7(supports-color@10.2.2)
     transitivePeerDependencies:

@@ -58,6 +58,7 @@ WORKDIR $HISTORIAN_ROOT
 COPY package*.json ./
 COPY pnpm*.yaml ./
 COPY --from=root /scripts/only-pnpm.cjs $BUILD_ROOT/scripts/only-pnpm.cjs
+COPY patches/*.* ./patches/
 
 COPY packages/historian/package.json packages/historian/
 COPY packages/historian-base/package.json packages/historian-base/
