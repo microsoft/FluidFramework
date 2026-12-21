@@ -939,7 +939,7 @@ describe("toStoredSchema", () => {
 							...numeric.root,
 							simpleAllowedTypes: new Map([[sf.number.identifier, { isStaged: marker }]]),
 						},
-						/use of `ExpectStored`, but view schema specific content was encountered/u,
+						/Expected a stored schema but received a view schema/u,
 					],
 				] as const) {
 					assert.throws(
@@ -1016,9 +1016,7 @@ describe("toStoredSchema", () => {
 				]) {
 					assert.throws(
 						() => transformSimpleSchema(schema, ExpectStored),
-						validateUsageError(
-							/use of `ExpectStored`, but view schema specific content was encountered/u,
-						),
+						validateUsageError(/Expected a stored schema but received a view schema/u),
 					);
 				}
 			});
