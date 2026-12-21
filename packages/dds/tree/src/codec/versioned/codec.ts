@@ -317,7 +317,8 @@ export interface VersionDispatchingCodec<
 	/**
 	 * The format version which this codec writes.
 	 * @remarks
-	 * Selected by {@link VersionDispatchingCodecBuilder.build} based on the provided options.
+	 * Initially selected by {@link VersionDispatchingCodecBuilder.build} based on the provided options.
+	 * Write version may change after loading data, typically to write in a format consistent with support for new features.
 	 */
 	readonly writeVersion: TFormatVersion;
 }
@@ -432,23 +433,40 @@ export class VersionDispatchingCodecBuilder<
 	/**
 	 * Builds a complete {@link VersionDispatchingCodec} that can decode all registered versions
 	 * and encode a version selected by the provided options.
+	 * @param shouldAdoptDecodedVersion - If provided, decides whether a successful decode changes
+	 * this codec instance's writer to the format it just read.
 	 */
 	public build(
 		options: TBuildOptions & CodecWriteOptions,
+		shouldAdoptDecodedVersion?: (current: TFormatVersion, decoded: TFormatVersion) => boolean,
 	): VersionDispatchingCodec<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext> {
-		const [applied, decoder] = this.buildDecoderInternal(options);
-		const writeVersion = getWriteVersion(this.name, options, applied);
+		const [applied, decoder] = this.#buildDecoderInternal(
+			options,
+			shouldAdoptDecodedVersion === undefined
+				? undefined
+				: (decoded) => {
+						if (shouldAdoptDecodedVersion(writeVersion.formatVersion, decoded.formatVersion)) {
+							writeVersion = decoded;
+						}
+					},
+		);
+		let writeVersion = getWriteVersion(this.name, options, applied);
 		return {
 			...decoder,
 			encode: (data: TDecoded, context: TEncodeContext): JsonCompatibleReadOnly => {
 				return writeVersion.codec.encode(data, context);
 			},
-			writeVersion: writeVersion.formatVersion,
+			get writeVersion() {
+				return writeVersion.formatVersion;
+			},
 		};
 	}
 
-	private buildDecoderInternal(
+	#buildDecoderInternal(
 		options: TBuildOptions,
+		onDecoded?: (
+			codec: EvaluatedCodecVersion<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>,
+		) => void,
 	): [
 		EvaluatedCodecVersion<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>[],
 		Pick<
@@ -479,7 +497,9 @@ export class VersionDispatchingCodecBuilder<
 The client which encoded this data likely specified an "minVersionForCollab" value which corresponds to a version newer than the version of this client ("${pkgVersion}").`,
 						);
 					}
-					return codec.codec.decode(data, context, onError);
+					const decoded = codec.codec.decode(data, context, onError);
+					onDecoded?.(codec);
+					return decoded;
 				},
 			},
 		];
@@ -501,7 +521,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 		VersionDispatchingCodec<TDecoded, TEncodeContext, TFormatVersion, TDecodeContext>,
 		"decode"
 	> {
-		return this.buildDecoderInternal(options)[1];
+		return this.#buildDecoderInternal(options)[1];
 	}
 
 	public getCodecTree(clientVersion: OldestSupportedClientVersion): CodecTree<TFormatVersion> {

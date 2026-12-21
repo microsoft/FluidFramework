@@ -128,7 +128,7 @@ export class IntervalCollectionMap {
 	 * {@inheritDoc ISharedMap.get}
 	 */
 	public get(key: string): IntervalCollection {
-		const localValue = this.data.get(key) ?? this.createCore(key, true);
+		const localValue = this.data.get(key) ?? this.#createCore(key, true);
 
 		return localValue;
 	}
@@ -176,7 +176,7 @@ export class IntervalCollectionMap {
 				0x2e1 /* "Support for plain value types removed." */,
 			);
 
-			this.createCore(normalizedKey, false, serializable.value);
+			this.#createCore(normalizedKey, false, serializable.value);
 		}
 	}
 
@@ -250,7 +250,7 @@ export class IntervalCollectionMap {
 	): boolean {
 		if (isMapOperation(content)) {
 			const { value, key } = content;
-			const localValue = this.data.get(key) ?? this.createCore(key, local);
+			const localValue = this.data.get(key) ?? this.#createCore(key, local);
 			localValue.process(value, local, message, localOpMetadata);
 			return true;
 		}
@@ -262,7 +262,7 @@ export class IntervalCollectionMap {
 	 * Should be used when a map operation incurs creation.
 	 * @param key - The key being initialized
 	 */
-	private createCore(
+	#createCore(
 		key: string,
 		local: boolean,
 		serializedIntervals?: ISerializedIntervalCollectionV1 | ISerializedIntervalCollectionV2,

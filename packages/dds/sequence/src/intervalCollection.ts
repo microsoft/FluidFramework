@@ -179,7 +179,7 @@ export class LocalIntervalCollection {
 	 * @returns The interval's existing or newly created id
 	 */
 
-	private removeIntervalFromIndexes(interval: SequenceIntervalClass) {
+	#removeIntervalFromIndexes(interval: SequenceIntervalClass) {
 		for (const index of this.indexes) {
 			index.remove(interval);
 		}
@@ -194,8 +194,8 @@ export class LocalIntervalCollection {
 	}
 
 	public removeExistingInterval(interval: SequenceIntervalClass) {
-		this.removeIntervalFromIndexes(interval);
-		this.removeIntervalListeners(interval);
+		this.#removeIntervalFromIndexes(interval);
+		this.#removeIntervalListeners(interval);
 	}
 
 	public addInterval(
@@ -234,21 +234,21 @@ export class LocalIntervalCollection {
 		return interval;
 	}
 
-	private linkEndpointsToInterval(interval: SequenceIntervalClass): void {
+	#linkEndpointsToInterval(interval: SequenceIntervalClass): void {
 		interval.start.addProperties({ interval });
 		interval.end.addProperties({ interval });
 	}
 
-	private addIntervalToIndexes(interval: SequenceIntervalClass) {
+	#addIntervalToIndexes(interval: SequenceIntervalClass) {
 		for (const index of this.indexes) {
 			index.add(interval);
 		}
 	}
 
 	public add(interval: SequenceIntervalClass): void {
-		this.linkEndpointsToInterval(interval);
-		this.addIntervalToIndexes(interval);
-		this.addIntervalListeners(interval);
+		this.#linkEndpointsToInterval(interval);
+		this.#addIntervalToIndexes(interval);
+		this.#addIntervalListeners(interval);
 	}
 
 	public changeInterval(
@@ -288,7 +288,7 @@ export class LocalIntervalCollection {
 		};
 	}
 
-	private addIntervalListeners(interval: SequenceIntervalClass) {
+	#addIntervalListeners(interval: SequenceIntervalClass) {
 		const cloneRef = (ref: LocalReferencePosition) => {
 			const segment = ref.getSegment();
 			if (segment === undefined) {
@@ -317,7 +317,7 @@ export class LocalIntervalCollection {
 					previousInterval = interval.clone();
 					previousInterval.start = cloneRef(previousInterval.start);
 					previousInterval.end = cloneRef(previousInterval.end);
-					this.removeIntervalFromIndexes(interval);
+					this.#removeIntervalFromIndexes(interval);
 				}
 			},
 			() => {
@@ -327,7 +327,7 @@ export class LocalIntervalCollection {
 				);
 				pendingChanges--;
 				if (pendingChanges === 0) {
-					this.addIntervalToIndexes(interval);
+					this.#addIntervalToIndexes(interval);
 					this.onPositionChange?.(interval, previousInterval);
 					previousInterval = undefined;
 				}
@@ -335,7 +335,7 @@ export class LocalIntervalCollection {
 		);
 	}
 
-	private removeIntervalListeners(interval: SequenceIntervalClass) {
+	#removeIntervalListeners(interval: SequenceIntervalClass) {
 		interval.removePositionChangeListeners();
 	}
 }
@@ -737,15 +737,15 @@ export class IntervalCollection
 	extends TypedEventEmitter<ISequenceIntervalCollectionEvents>
 	implements ISequenceIntervalCollection
 {
-	private savedSerializedIntervals?: ISerializedIntervalCollectionV1;
-	private localCollection: LocalIntervalCollection | undefined;
+	#savedSerializedIntervals?: ISerializedIntervalCollectionV1;
+	#localCollection: LocalIntervalCollection | undefined;
 	private onDeserialize: DeserializeCallback | undefined;
 	private client: Client | undefined;
 
 	private readonly pending: PendingChanges = {};
 
 	public get attached(): boolean {
-		return !!this.localCollection;
+		return !!this.#localCollection;
 	}
 
 	private readonly submitDelta: (
@@ -774,7 +774,7 @@ export class IntervalCollection
 			submitDelta(op, pending.local.push(md).last);
 		};
 
-		this.savedSerializedIntervals = Array.isArray(serializedIntervals)
+		this.#savedSerializedIntervals = Array.isArray(serializedIntervals)
 			? serializedIntervals
 			: serializedIntervals.intervals.map((i) =>
 					decompressInterval(i, serializedIntervals.label),
@@ -792,7 +792,7 @@ export class IntervalCollection
 			index.add(interval);
 		}
 
-		this.localCollection?.appendIndex(index);
+		this.#localCollection?.appendIndex(index);
 	}
 
 	/**
@@ -804,7 +804,7 @@ export class IntervalCollection
 		}
 
 		// Avoid removing intervals if the index does not exist
-		if (!this.localCollection?.removeIndex(index)) {
+		if (!this.#localCollection?.removeIndex(index)) {
 			return false;
 		}
 
@@ -826,7 +826,7 @@ export class IntervalCollection
 		const { type, interval } = localOpMetadata;
 		switch (type) {
 			case "add": {
-				this.deleteExistingInterval({ interval, local: true, rollback: true });
+				this.#deleteExistingInterval({ interval, local: true, rollback: true });
 				interval.dispose();
 				break;
 			}
@@ -837,8 +837,8 @@ export class IntervalCollection
 					: undefined;
 				if (localOpMetadata.endpointChangesNode !== undefined) {
 					if (previous !== undefined) {
-						this.localCollection?.removeExistingInterval(interval);
-						this.localCollection?.add(previous);
+						this.#localCollection?.removeExistingInterval(interval);
+						this.#localCollection?.add(previous);
 						this.emitChange(previous, interval, true, true);
 					}
 					if (previous !== interval) {
@@ -853,7 +853,7 @@ export class IntervalCollection
 			case "delete": {
 				// a remote could delete the same interval, so it may not exist to re-add
 				if (previous !== undefined) {
-					this.localCollection?.add(previous);
+					this.#localCollection?.add(previous);
 					this.emit("addInterval", previous, true, undefined);
 				}
 				break;
@@ -984,7 +984,7 @@ export class IntervalCollection
 		}
 	}
 
-	private rebaseReferenceWithSegmentSlide(
+	#rebaseReferenceWithSegmentSlide(
 		ref: LocalReferencePosition,
 		localSeq: number,
 		squash: boolean,
@@ -1028,7 +1028,7 @@ export class IntervalCollection
 		return segoff;
 	}
 
-	private computeRebasedPositions(
+	#computeRebasedPositions(
 		localOpMetadata: IntervalAddLocalMetadata | IntervalChangeLocalMetadata,
 		squash: boolean,
 	): Record<"start" | "end", { segment: ISegmentInternal; offset: number }> | "detached" {
@@ -1038,11 +1038,11 @@ export class IntervalCollection
 		);
 
 		const { localSeq, interval } = localOpMetadata;
-		const start = this.rebaseReferenceWithSegmentSlide(interval.start, localSeq, squash);
+		const start = this.#rebaseReferenceWithSegmentSlide(interval.start, localSeq, squash);
 		if (start === undefined) {
 			return "detached";
 		}
-		const end = this.rebaseReferenceWithSegmentSlide(interval.end, localSeq, squash);
+		const end = this.#rebaseReferenceWithSegmentSlide(interval.end, localSeq, squash);
 		if (end === undefined) {
 			return "detached";
 		}
@@ -1072,15 +1072,15 @@ export class IntervalCollection
 			});
 		}
 
-		this.localCollection = new LocalIntervalCollection(
+		this.#localCollection = new LocalIntervalCollection(
 			sequence,
 			client,
 			label,
 			this.options,
 			(interval, previousInterval) => this.emitChange(interval, previousInterval, true, true),
 		);
-		if (this.savedSerializedIntervals) {
-			for (const serializedInterval of this.savedSerializedIntervals) {
+		if (this.#savedSerializedIntervals) {
+			for (const serializedInterval of this.#savedSerializedIntervals) {
 				const { id, properties } = getSerializedProperties(serializedInterval);
 				const {
 					start: startPos,
@@ -1109,16 +1109,16 @@ export class IntervalCollection
 					this.options.mergeTreeReferencesCanSlideToEndpoint,
 					properties,
 				);
-				this.localCollection.add(interval);
+				this.#localCollection.add(interval);
 			}
 		}
-		this.savedSerializedIntervals = undefined;
+		this.#savedSerializedIntervals = undefined;
 	}
 
 	/**
 	 * Gets the next local sequence number, modifying this client's collab window in doing so.
 	 */
-	private getNextLocalSeq(): number {
+	#getNextLocalSeq(): number {
 		if (this.client) {
 			return ++this.client.getCollabWindow().localSeq;
 		}
@@ -1151,13 +1151,13 @@ export class IntervalCollection
 	 * {@inheritdoc IIntervalCollection.getIntervalById}
 	 */
 	public getIntervalById(id: string): SequenceIntervalClass | undefined {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attach must be called before accessing intervals");
 		}
-		return this.localCollection.idIntervalIndex.getIntervalById(id);
+		return this.#localCollection.idIntervalIndex.getIntervalById(id);
 	}
 
-	private assertStickinessEnabled(start: SequencePlace, end: SequencePlace) {
+	#assertStickinessEnabled(start: SequencePlace, end: SequencePlace) {
 		if (
 			!(typeof start === "number" && typeof end === "number") &&
 			!this.options.intervalStickinessEnabled
@@ -1182,7 +1182,7 @@ export class IntervalCollection
 		end: SequencePlace;
 		props?: PropertySet;
 	}): SequenceIntervalClass {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attach must be called prior to adding intervals");
 		}
 
@@ -1196,11 +1196,11 @@ export class IntervalCollection
 			0x793 /* start and end cannot be undefined because they were not passed in as undefined */,
 		);
 
-		this.assertStickinessEnabled(start, end);
+		this.#assertStickinessEnabled(start, end);
 
 		const intervalId = id ?? uuid();
 
-		const interval: SequenceIntervalClass = this.localCollection.addInterval(
+		const interval: SequenceIntervalClass = this.#localCollection.addInterval(
 			intervalId,
 			toSequencePlace(startPos, startSide),
 			toSequencePlace(endPos, endSide),
@@ -1214,7 +1214,7 @@ export class IntervalCollection
 				setSlideOnRemove(interval.end);
 			}
 			const serializedInterval: ISerializedInterval = interval.serialize();
-			const localSeq = this.getNextLocalSeq();
+			const localSeq = this.#getNextLocalSeq();
 			if (this.isCollaborating) {
 				this.submitDelta(
 					{
@@ -1235,7 +1235,7 @@ export class IntervalCollection
 		return interval;
 	}
 
-	private deleteExistingInterval({
+	#deleteExistingInterval({
 		interval,
 		local,
 		op,
@@ -1246,11 +1246,11 @@ export class IntervalCollection
 		op?: ISequencedDocumentMessage;
 		rollback?: boolean;
 	}) {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("Attach must be called before accessing intervals");
 		}
 		// The given interval is known to exist in the collection.
-		this.localCollection.removeExistingInterval(interval);
+		this.#localCollection.removeExistingInterval(interval);
 
 		if (interval) {
 			// Local ops get submitted to the server. Remote ops have the deserializer run.
@@ -1263,7 +1263,7 @@ export class IntervalCollection
 					},
 					{
 						type: "delete",
-						localSeq: this.getNextLocalSeq(),
+						localSeq: this.#getNextLocalSeq(),
 					},
 					interval,
 				);
@@ -1281,12 +1281,12 @@ export class IntervalCollection
 	 * {@inheritdoc IIntervalCollection.removeIntervalById}
 	 */
 	public removeIntervalById(id: string): SequenceIntervalClass | undefined {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("Attach must be called before accessing intervals");
 		}
 		const interval = this.getIntervalById(id);
 		if (interval) {
-			this.deleteExistingInterval({ interval, local: true });
+			this.#deleteExistingInterval({ interval, local: true });
 		}
 		return interval;
 	}
@@ -1302,7 +1302,7 @@ export class IntervalCollection
 			rollback,
 		}: { start?: SequencePlace; end?: SequencePlace; props?: PropertySet; rollback?: boolean },
 	): SequenceIntervalClass | undefined {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("Attach must be called before accessing intervals");
 		}
 
@@ -1335,7 +1335,7 @@ export class IntervalCollection
 			}
 			const changeEndpoints = start !== undefined && end !== undefined;
 			if (changeEndpoints) {
-				newInterval = this.localCollection.changeInterval(interval, start, end);
+				newInterval = this.#localCollection.changeInterval(interval, start, end);
 				if (!this.isCollaborating && newInterval !== undefined) {
 					setSlideOnRemove(newInterval.start);
 					setSlideOnRemove(newInterval.end);
@@ -1347,7 +1347,7 @@ export class IntervalCollection
 				const serializedInterval: SerializedIntervalDelta = (
 					newInterval ?? interval
 				).serializeDelta({ props, includeEndpoints: changeEndpoints });
-				const localSeq = this.getNextLocalSeq();
+				const localSeq = this.#getNextLocalSeq();
 
 				const metadata: IntervalChangeLocalMetadata = {
 					type: "change",
@@ -1392,7 +1392,7 @@ export class IntervalCollection
 		return this.client?.getCollabWindow().collaborating ?? false;
 	}
 
-	private hasPendingEndpointChanges(id: string) {
+	#hasPendingEndpointChanges(id: string) {
 		return this.pending[id]?.endpointChanges?.empty === false;
 	}
 
@@ -1402,7 +1402,7 @@ export class IntervalCollection
 		op: ISequencedDocumentMessage,
 		localOpMetadata: IntervalChangeLocalMetadata | undefined,
 	) {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("Attach must be called before accessing intervals");
 		}
 
@@ -1417,7 +1417,7 @@ export class IntervalCollection
 			const { interval } = localOpMetadata;
 			interval.ackPropertiesChange(properties, op);
 
-			this.ackInterval(interval, op);
+			this.#ackInterval(interval, op);
 			return interval;
 		} else {
 			const latestInterval = this.getIntervalById(id);
@@ -1442,8 +1442,8 @@ export class IntervalCollection
 					op,
 				);
 				if (isLatestInterval) {
-					this.localCollection.removeExistingInterval(intervalToChange);
-					this.localCollection.add(newInterval);
+					this.#localCollection.removeExistingInterval(intervalToChange);
+					this.#localCollection.add(newInterval);
 					this.emitChange(newInterval, intervalToChange, local, false, op);
 					if (this.onDeserialize) {
 						this.onDeserialize(newInterval);
@@ -1492,14 +1492,14 @@ export class IntervalCollection
 			// If there's no associated mergeTree client, the originally submitted op is still correct.
 			return original;
 		}
-		if (!this.attached || this.localCollection === undefined) {
+		if (!this.attached || this.#localCollection === undefined) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
 		const { localSeq, interval } = localOpMetadata;
 		const { id } = getSerializedProperties(original);
 
-		const rebasedEndpoint = this.computeRebasedPositions(localOpMetadata, squash);
+		const rebasedEndpoint = this.#computeRebasedPositions(localOpMetadata, squash);
 		const localInterval = this.getIntervalById(id);
 
 		// if the interval slides off the string, rebase the op to be a noop and delete the interval.
@@ -1510,7 +1510,7 @@ export class IntervalCollection
 			) {
 				// Use deleteExistingInterval (not removeExistingInterval) to ensure the deleteInterval
 				// event is emitted when intervals slide off during rebasing.
-				this.deleteExistingInterval({ interval: localInterval, local: true });
+				this.#deleteExistingInterval({ interval: localInterval, local: true });
 			}
 			return undefined;
 		}
@@ -1522,12 +1522,12 @@ export class IntervalCollection
 			interval.end.getOffset() !== end.offset
 		) {
 			if (localInterval === interval) {
-				this.localCollection.removeExistingInterval(localInterval);
+				this.#localCollection.removeExistingInterval(localInterval);
 			}
 			const old = interval.clone();
 			interval.moveEndpointReferences(rebasedEndpoint);
 			if (localInterval === interval) {
-				this.localCollection.add(interval);
+				this.#localCollection.add(interval);
 				this.emitChange(interval, old, true, true);
 			}
 			old.dispose();
@@ -1545,7 +1545,7 @@ export class IntervalCollection
 		};
 	}
 
-	private getSlideToSegment(
+	#getSlideToSegment(
 		lref: LocalReferencePosition,
 	): { segment: ISegment; offset: number } | undefined {
 		if (!this.client) {
@@ -1570,7 +1570,7 @@ export class IntervalCollection
 		);
 	}
 
-	private ackInterval(interval: SequenceIntervalClass, op: ISequencedDocumentMessage): void {
+	#ackInterval(interval: SequenceIntervalClass, op: ISequencedDocumentMessage): void {
 		if (
 			!refTypeIncludesFlag(interval.start, ReferenceType.StayOnRemove) &&
 			!refTypeIncludesFlag(interval.end, ReferenceType.StayOnRemove)
@@ -1578,11 +1578,11 @@ export class IntervalCollection
 			return;
 		}
 
-		const newStart = this.getSlideToSegment(interval.start);
-		const newEnd = this.getSlideToSegment(interval.end);
+		const newStart = this.#getSlideToSegment(interval.start);
+		const newEnd = this.#getSlideToSegment(interval.end);
 
 		const id = interval.getIntervalId();
-		const hasPendingChange = this.hasPendingEndpointChanges(id);
+		const hasPendingChange = this.#hasPendingEndpointChanges(id);
 
 		if (!hasPendingChange) {
 			setSlideOnRemove(interval.start);
@@ -1594,7 +1594,7 @@ export class IntervalCollection
 		const needsEndUpdate = newEnd?.segment !== interval.end.getSegment() && !hasPendingChange;
 
 		if (needsStartUpdate || needsEndUpdate) {
-			if (!this.localCollection) {
+			if (!this.#localCollection) {
 				throw new LoggingError("Attach must be called before accessing intervals");
 			}
 
@@ -1607,7 +1607,7 @@ export class IntervalCollection
 				// In this case, where we change the start or end of an interval,
 				// it is necessary to remove and re-add the interval listeners.
 				// This ensures that the correct listeners are added to the LocalReferencePosition.
-				this.localCollection.removeExistingInterval(interval);
+				this.#localCollection.removeExistingInterval(interval);
 			}
 			if (!this.client) {
 				throw new LoggingError("client does not exist");
@@ -1652,7 +1652,7 @@ export class IntervalCollection
 				oldSeg?.localRefs?.addLocalRef(oldInterval.end, oldInterval.end.getOffset());
 			}
 			if (isLatestInterval) {
-				this.localCollection.add(interval);
+				this.#localCollection.add(interval);
 				this.emitChange(interval, oldInterval, true, true, op);
 			}
 		}
@@ -1671,15 +1671,15 @@ export class IntervalCollection
 				localOpMetadata !== undefined,
 				0x553 /* op metadata should be defined for local op */,
 			);
-			this.ackInterval(localOpMetadata.interval, op);
+			this.#ackInterval(localOpMetadata.interval, op);
 			return localOpMetadata.interval;
 		}
 
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
-		const interval: SequenceIntervalClass = this.localCollection.addInterval(
+		const interval: SequenceIntervalClass = this.#localCollection.addInterval(
 			id,
 			toSequencePlace(serializedInterval.start, serializedInterval.startSide ?? defaultSide),
 			toSequencePlace(serializedInterval.end, serializedInterval.endSide ?? defaultSide),
@@ -1708,25 +1708,25 @@ export class IntervalCollection
 			return;
 		}
 
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attach must be called prior to deleting intervals");
 		}
 
 		const { id } = getSerializedProperties(serializedInterval);
 		const interval = this.getIntervalById(id);
 		if (interval) {
-			this.deleteExistingInterval({ interval, local, op });
+			this.#deleteExistingInterval({ interval, local, op });
 		}
 	}
 
 	public serializeInternal(
 		version: "1" | "2",
 	): ISerializedIntervalCollectionV1 | ISerializedIntervalCollectionV2 {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
-		return this.localCollection.serialize(version);
+		return this.#localCollection.serialize(version);
 	}
 
 	/**
@@ -1786,11 +1786,11 @@ export class IntervalCollection
 		start?: number,
 		end?: number,
 	) {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			return;
 		}
 
-		this.localCollection.overlappingIntervalsIndex.gatherIterationResults(
+		this.#localCollection.overlappingIntervalsIndex.gatherIterationResults(
 			results,
 			iteratesForward,
 			start,
@@ -1805,11 +1805,11 @@ export class IntervalCollection
 		startPosition: number,
 		endPosition: number,
 	): SequenceInterval[] {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
-		return this.localCollection.overlappingIntervalsIndex.findOverlappingIntervals(
+		return this.#localCollection.overlappingIntervalsIndex.findOverlappingIntervals(
 			startPosition,
 			endPosition,
 		);
@@ -1819,11 +1819,11 @@ export class IntervalCollection
 	 * {@inheritdoc IIntervalCollection.map}
 	 */
 	public map(fn: (interval: SequenceIntervalClass) => void) {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
-		for (const interval of this.localCollection.idIntervalIndex) {
+		for (const interval of this.#localCollection.idIntervalIndex) {
 			fn(interval);
 		}
 	}
@@ -1832,22 +1832,22 @@ export class IntervalCollection
 	 * {@inheritdoc IIntervalCollection.previousInterval}
 	 */
 	public previousInterval(pos: number): SequenceInterval | undefined {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
-		return this.localCollection.endIntervalIndex.previousInterval(pos);
+		return this.#localCollection.endIntervalIndex.previousInterval(pos);
 	}
 
 	/**
 	 * {@inheritdoc IIntervalCollection.nextInterval}
 	 */
 	public nextInterval(pos: number): SequenceInterval | undefined {
-		if (!this.localCollection) {
+		if (!this.#localCollection) {
 			throw new LoggingError("attachSequence must be called");
 		}
 
-		return this.localCollection.endIntervalIndex.nextInterval(pos);
+		return this.#localCollection.endIntervalIndex.nextInterval(pos);
 	}
 }
 

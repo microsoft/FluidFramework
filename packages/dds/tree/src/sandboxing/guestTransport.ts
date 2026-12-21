@@ -52,17 +52,17 @@ export class GuestTransportCodec extends TransportCodec {
 	/**
 	 * Guest handles indexed by their transport tokens.
 	 */
-	private readonly handles = new Map<HandleToken, GuestHandle>();
+	readonly #handles = new Map<HandleToken, GuestHandle>();
 
 	/**
 	 * Transport tokens indexed by their Guest handles.
 	 */
-	private readonly tokens = new Map<IFluidHandle, HandleToken>();
+	readonly #tokens = new Map<IFluidHandle, HandleToken>();
 
 	/**
 	 * Blob requests awaiting responses from the Host.
 	 */
-	private readonly pending = new Map<
+	readonly #pending = new Map<
 		BlobRequestId,
 		{ resolve: (value: ArrayBuffer) => void; reject: (error: Error) => void }
 	>();
@@ -70,17 +70,17 @@ export class GuestTransportCodec extends TransportCodec {
 	/**
 	 * Identifier to assign to the next blob request.
 	 */
-	private nextRequestId = 0;
+	#nextRequestId = 0;
 
 	/**
 	 * Whether this transport session has ended.
 	 */
-	private disposed = false;
+	#disposed = false;
 
 	/**
 	 * Sends protocol messages to the Host.
 	 */
-	private readonly send: (message: GuestToHostMessage) => void;
+	readonly #send: (message: GuestToHostMessage) => void;
 
 	/**
 	 * Creates a codec for a Guest transport session.
@@ -89,26 +89,26 @@ export class GuestTransportCodec extends TransportCodec {
 	 */
 	public constructor(send: (message: GuestToHostMessage) => void) {
 		super();
-		this.send = send;
+		this.#send = send;
 	}
 
 	protected encodeHandle(handle: IFluidHandle): HandleToken {
-		const token = this.tokens.get(handle);
-		if (this.disposed || token === undefined) {
+		const token = this.#tokens.get(handle);
+		if (this.#disposed || token === undefined) {
 			throw new UsageError("Cannot send a foreign or disposed handle to the Host.");
 		}
 		return token;
 	}
 
 	protected decodeHandle(token: HandleToken): IFluidHandle {
-		if (this.disposed) {
+		if (this.#disposed) {
 			throw new UsageError("The Guest handle session is disposed.");
 		}
-		let handle = this.handles.get(token);
+		let handle = this.#handles.get(token);
 		if (handle === undefined) {
-			handle = new GuestHandle(`/sandbox/${token}`, async () => this.requestBlob(token));
-			this.handles.set(token, handle);
-			this.tokens.set(handle, token);
+			handle = new GuestHandle(`/sandbox/${token}`, async () => this.#requestBlob(token));
+			this.#handles.set(token, handle);
+			this.#tokens.set(handle, token);
 		}
 		return handle;
 	}
@@ -119,22 +119,22 @@ export class GuestTransportCodec extends TransportCodec {
 	 * @param token - The token that identifies the blob.
 	 * @returns The blob data returned by the Host.
 	 */
-	private async requestBlob(token: HandleToken): Promise<ArrayBuffer> {
-		if (this.disposed) {
+	async #requestBlob(token: HandleToken): Promise<ArrayBuffer> {
+		if (this.#disposed) {
 			throw new UsageError("The Guest handle session is disposed.");
 		}
-		if (this.nextRequestId > Number.MAX_SAFE_INTEGER) {
+		if (this.#nextRequestId > Number.MAX_SAFE_INTEGER) {
 			throw new UsageError(
 				"Sandbox blob request identifiers are exhausted. Recreate the Host and Guest.",
 			);
 		}
-		const requestId = brand<BlobRequestId>(this.nextRequestId++);
+		const requestId = brand<BlobRequestId>(this.#nextRequestId++);
 		return new Promise<ArrayBuffer>((resolve, reject) => {
-			this.pending.set(requestId, { resolve, reject });
+			this.#pending.set(requestId, { resolve, reject });
 			try {
-				this.send({ blobRequest: { requestId, token } });
+				this.#send({ blobRequest: { requestId, token } });
 			} catch (error) {
-				this.pending.delete(requestId);
+				this.#pending.delete(requestId);
 				reject(normalizeProtocolError(error));
 			}
 		});
@@ -148,7 +148,7 @@ export class GuestTransportCodec extends TransportCodec {
 	 * @throws A {@link SandboxProtocolError} if `requestId` does not identify a pending request.
 	 */
 	public receiveBlobResponse(requestId: BlobRequestId, blob: ArrayBuffer): void {
-		this.takePendingBlobRequest(requestId).resolve(blob);
+		this.#takePendingBlobRequest(requestId).resolve(blob);
 	}
 
 	/**
@@ -159,7 +159,7 @@ export class GuestTransportCodec extends TransportCodec {
 	 * @throws A {@link SandboxProtocolError} if `requestId` does not identify a pending request.
 	 */
 	public receiveBlobResponseError(requestId: BlobRequestId, error: string): void {
-		this.takePendingBlobRequest(requestId).reject(new Error(error));
+		this.#takePendingBlobRequest(requestId).reject(new Error(error));
 	}
 
 	/**
@@ -168,15 +168,15 @@ export class GuestTransportCodec extends TransportCodec {
 	 * @param requestId - The identifier of the pending request.
 	 * @returns The callbacks for completing the request.
 	 */
-	private takePendingBlobRequest(requestId: BlobRequestId): {
+	#takePendingBlobRequest(requestId: BlobRequestId): {
 		resolve: (value: ArrayBuffer) => void;
 		reject: (error: Error) => void;
 	} {
-		const pending = this.pending.get(requestId);
+		const pending = this.#pending.get(requestId);
 		if (pending === undefined) {
 			throw new SandboxProtocolError("Unexpected sandbox blob response.");
 		}
-		this.pending.delete(requestId);
+		this.#pending.delete(requestId);
 		return pending;
 	}
 
@@ -186,12 +186,12 @@ export class GuestTransportCodec extends TransportCodec {
 	 * @param error - The error used to reject pending requests.
 	 */
 	public dispose(error: Error = new Error("The Guest handle session is disposed.")): void {
-		this.disposed = true;
-		for (const pending of this.pending.values()) {
+		this.#disposed = true;
+		for (const pending of this.#pending.values()) {
 			pending.reject(error);
 		}
-		this.pending.clear();
-		this.handles.clear();
-		this.tokens.clear();
+		this.#pending.clear();
+		this.#handles.clear();
+		this.#tokens.clear();
 	}
 }

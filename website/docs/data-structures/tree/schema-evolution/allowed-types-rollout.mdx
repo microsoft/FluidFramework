@@ -7,8 +7,11 @@ import { ApiLink, PackageLink } from "@site/src/components/shortLinks";
 
 This guide shows how to safely add a new <ApiLink package="fluid-framework" api="TreeNodeSchema" /> to an existing <ApiLink package="fluid-framework" api="AllowedTypes" /> field without breaking [forwards compatibility](./index.mdx#forwards-compatibility).
 
-Adding a new allowed type directly would break old clients as they cannot read documents containing it.
+Adding a new allowed type directly would break old clients unless their views already accept it.
 The staged process below avoids this.
+
+For clients that do not need a typed declaration of the new type, the alpha [unknown type support](./unknown-types.mdx) is another way to prepare reading support.
+Deploy that support before enabling new stored types; adding `sf.unknown` does not itself change the stored schema.
 
 A <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">`snapshotSchemaCompatibility`</ApiLink> test is recommended to verify that all relevant client versions can collaborate correctly through the rollout.
 

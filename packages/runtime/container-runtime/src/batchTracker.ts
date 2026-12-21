@@ -16,57 +16,57 @@ import {
 type BatchTrackerMessage = Pick<ISequencedDocumentMessage, "sequenceNumber">;
 
 export class BatchTracker {
-	private readonly logger: TelemetryLoggerExt;
-	private startBatchSequenceNumber: number | undefined;
-	private trackedBatchCount: number = 0;
-	private batchProcessingStartTimeStamp: number | undefined;
+	readonly #logger: TelemetryLoggerExt;
+	#startBatchSequenceNumber: number | undefined;
+	#trackedBatchCount: number = 0;
+	#batchProcessingStartTimeStamp: number | undefined;
 
 	constructor(
-		private readonly batchEventEmitter: EventEmitter,
+		batchEventEmitter: EventEmitter,
 		logger: ITelemetryBaseLogger,
 		batchLengthThreshold: number,
 		batchCountSamplingRate: number,
 		dateTimeProvider: () => number = () => performanceNow(),
 	) {
-		this.logger = createChildLogger({ logger, namespace: "Batching" });
+		this.#logger = createChildLogger({ logger, namespace: "Batching" });
 
-		this.batchEventEmitter.on("batchBegin", (message: BatchTrackerMessage) => {
-			this.startBatchSequenceNumber = message.sequenceNumber;
-			this.batchProcessingStartTimeStamp = dateTimeProvider();
-			this.trackedBatchCount++;
+		batchEventEmitter.on("batchBegin", (message: BatchTrackerMessage) => {
+			this.#startBatchSequenceNumber = message.sequenceNumber;
+			this.#batchProcessingStartTimeStamp = dateTimeProvider();
+			this.#trackedBatchCount++;
 		});
 
-		this.batchEventEmitter.on("batchEnd", (error: unknown, message: BatchTrackerMessage) => {
+		batchEventEmitter.on("batchEnd", (error: unknown, message: BatchTrackerMessage) => {
 			assert(
-				this.startBatchSequenceNumber !== undefined &&
-					this.batchProcessingStartTimeStamp !== undefined,
+				this.#startBatchSequenceNumber !== undefined &&
+					this.#batchProcessingStartTimeStamp !== undefined,
 				0x2ba /* "batchBegin must fire before batchEnd" */,
 			);
 
-			const length = message.sequenceNumber - this.startBatchSequenceNumber + 1;
+			const length = message.sequenceNumber - this.#startBatchSequenceNumber + 1;
 			if (length >= batchLengthThreshold) {
-				this.logger.sendPerformanceEvent({
+				this.#logger.sendPerformanceEvent({
 					eventName: "LengthTooBig",
 					length,
 					threshold: batchLengthThreshold,
 					batchEndSequenceNumber: message.sequenceNumber,
-					duration: dateTimeProvider() - this.batchProcessingStartTimeStamp,
+					duration: dateTimeProvider() - this.#batchProcessingStartTimeStamp,
 					batchError: error !== undefined,
 				});
 			}
 
-			if (this.trackedBatchCount % batchCountSamplingRate === 0) {
-				this.logger.sendPerformanceEvent({
+			if (this.#trackedBatchCount % batchCountSamplingRate === 0) {
+				this.#logger.sendPerformanceEvent({
 					eventName: "Length",
 					length,
 					samplingRate: batchCountSamplingRate,
 					batchEndSequenceNumber: message.sequenceNumber,
-					duration: dateTimeProvider() - this.batchProcessingStartTimeStamp,
+					duration: dateTimeProvider() - this.#batchProcessingStartTimeStamp,
 				});
 			}
 
-			this.startBatchSequenceNumber = undefined;
-			this.batchProcessingStartTimeStamp = undefined;
+			this.#startBatchSequenceNumber = undefined;
+			this.#batchProcessingStartTimeStamp = undefined;
 		});
 	}
 }

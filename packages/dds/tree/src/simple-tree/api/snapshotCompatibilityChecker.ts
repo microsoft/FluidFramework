@@ -33,6 +33,7 @@ import type {
  * The document configuration supplies the historical schema and application-defined versions,
  * while the client configuration supplies the schema and versions the application now expects.
  * The comparison uses those definitions rather than inspecting document content.
+ * The document schema is initialized from its configuration and staged upgrade policy; previously composed upgrades are not reconstructed.
  * Schema metadata does not affect content compatibility.
  * Application-defined versions additionally constrain which upgrades are allowed.
  *
@@ -79,9 +80,9 @@ import type {
  * ```
  *
  * @param documentViewConfiguration - Configuration whose schema and application-defined versions represent the stored schema in the document.
- * This function assumes the stored schema was generated with the default restrictive staged upgrade policy.
+ * The stored schema is initialized using this configuration's staged upgrade policy.
  * @param clientViewConfiguration - Configuration with the view schema being used by the current client.
- * This function assumes a stored schema derived from this view would be generated with the default restrictive staged upgrade policy.
+ * Its staged upgrade policy selects which new upgrades the client may enable.
  *
  * @returns The compatibility status that a {@link TreeView} using `clientViewConfiguration.schema` would report for the document's stored schema.
  * As with {@link SchemaCompatibilityStatusBeta}, check `view` to determine whether the document is accessible
@@ -98,16 +99,13 @@ export function checkCompatibility(
 	documentViewConfiguration: ITreeViewConfigurationAlpha,
 	clientViewConfiguration: ITreeViewConfigurationAlpha,
 ): Omit<SchemaCompatibilityStatusBeta, "canInitialize"> {
-	const viewAsAlpha = new TreeViewConfigurationAlpha({
-		schema: clientViewConfiguration.schema,
-		schemaIdentity: clientViewConfiguration.schemaIdentity,
-	});
+	const viewAsAlpha = new TreeViewConfigurationAlpha(clientViewConfiguration);
 	const stored = toInitialSchema(
 		documentViewConfiguration.schema,
-		undefined,
+		documentViewConfiguration.stagedUpgradePolicy,
 		documentViewConfiguration.schemaIdentity?.schemaVersion,
 	);
-	return checkSchemaCompatibility(viewAsAlpha, stored);
+	return checkSchemaCompatibility(viewAsAlpha, stored, viewAsAlpha.stagedUpgradePolicy);
 }
 
 /**

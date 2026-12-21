@@ -31,7 +31,7 @@ export type SortedSegmentSetItem =
 export class SortedSegmentSet<
 	T extends SortedSegmentSetItem = ISegmentInternal,
 > extends SortedSet<T> {
-	private getOrdinal(item: T): string {
+	#getOrdinal(item: T): string {
 		const maybeRef = item as Partial<LocalReferencePosition>;
 		if (maybeRef.getSegment !== undefined && maybeRef.isLeaf?.() === false) {
 			const lref = maybeRef as LocalReferencePosition;
@@ -62,8 +62,8 @@ export class SortedSegmentSet<
 	}
 
 	protected compare(a: T, b: T): number {
-		const aOrdinal = this.getOrdinal(a);
-		const bOrdinal = this.getOrdinal(b);
+		const aOrdinal = this.#getOrdinal(a);
+		const bOrdinal = this.#getOrdinal(b);
 
 		if (aOrdinal < bOrdinal) {
 			return -1;

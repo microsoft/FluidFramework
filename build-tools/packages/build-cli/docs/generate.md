@@ -12,6 +12,7 @@ Generate commands are used to create/update code, docs, readmes, etc.
 * [`flub generate changeset`](#flub-generate-changeset)
 * [`flub generate compatLayerGeneration`](#flub-generate-compatlayergeneration)
 * [`flub generate entrypoints`](#flub-generate-entrypoints)
+* [`flub generate entrypointSources`](#flub-generate-entrypointsources)
 * [`flub generate node10Entrypoints`](#flub-generate-node10entrypoints)
 * [`flub generate packlist`](#flub-generate-packlist)
 * [`flub generate releaseNotes`](#flub-generate-releasenotes)
@@ -437,6 +438,37 @@ DESCRIPTION
 ```
 
 _See code: [src/commands/generate/entrypoints.ts](https://github.com/microsoft/FluidFramework/blob/main/build-tools/packages/build-cli/src/commands/generate/entrypoints.ts)_
+
+## `flub generate entrypointSources`
+
+Generates TypeScript entrypoint sources defined by package.json "exports", with contents determined by API tags.
+
+```
+USAGE
+  $ flub generate entrypointSources [-v | --quiet] [--mainEntrypoint <value>] [--outDir <value>] [--tsconfigMain <value>]
+    [--tsconfigEntrypoints <value>]
+
+FLAGS
+  --mainEntrypoint=<value>       [default: ./src/index.ts] Main source file containing all untrimmed exports.
+  --outDir=<value>               [default: ./src/entrypoints] Directory to contain the generated entrypoint sources.
+  --tsconfigEntrypoints=<value>  TypeScript configuration file for output sources. Defaults to searching for
+                                 "<outDir>/tsconfig.json", "./tsconfig.entrypoints.json", then a "tsconfig.json" from
+                                 outDir up.
+  --tsconfigMain=<value>         TypeScript configuration file for the given mainEntrypoint file. Defaults to searching
+                                 from mainEntrypoint directory up for tsconfig.json.
+
+LOGGING FLAGS
+  -v, --verbose  Enable verbose logging.
+      --quiet    Disable all logging.
+
+DESCRIPTION
+  Generates TypeScript entrypoint sources defined by package.json "exports", with contents determined by API tags.
+
+  Exports for any given entrypoint source is determined by the API tags present in its file name, separated by dots,
+  hyphens, or underscores. For example "legacy.beta.js" would correspond to the "@legacy @beta" tag set.
+```
+
+_See code: [src/commands/generate/entrypointSources.ts](https://github.com/microsoft/FluidFramework/blob/main/build-tools/packages/build-cli/src/commands/generate/entrypointSources.ts)_
 
 ## `flub generate node10Entrypoints`
 

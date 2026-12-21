@@ -43,6 +43,8 @@ import {
 import {
 	asIndex,
 	getKernel,
+	unknownSchema,
+	type UnknownSchema,
 	TreeNode,
 	type Unhydrated,
 	tryGetSchema,
@@ -244,6 +246,19 @@ export interface TreeIdentifierUtils {
  * @sealed @alpha
  */
 export interface TreeAlpha {
+	/**
+	 * Gets the application schema for a node or leaf value.
+	 *
+	 * @param node - The node or leaf value to query.
+	 * @returns The declared schema, or {@link SchemaStaticsAlpha.unknown} for a node whose type is absent from the view schema.
+	 *
+	 * @remarks
+	 * Unknown nodes retain their identity; they are not replaced with the symbol.
+	 * Leaf values always return their built-in schemas because primitive values carry no view context.
+	 * This alpha lookup does not change {@link TreeNodeApi.schema}.
+	 */
+	schema(node: TreeNode | TreeLeafValue): TreeNodeSchema | UnknownSchema;
+
 	/**
 	 * {@inheritDoc (TreeBeta:interface).on}
 	 * @deprecated Use {@link (TreeBeta:interface).on} instead.
@@ -634,8 +649,8 @@ class NodeSubscription {
 	 * If "deep", subscribes to all changes in the subtree.
 	 * Otherwise only subscribes to the keys in the set.
 	 */
-	private keys: Set<FieldKey> | undefined | "deep";
-	private readonly unsubscribe: () => void;
+	#keys: Set<FieldKey> | undefined | "deep";
+	readonly #unsubscribe: () => void;
 	private constructor(
 		private readonly onInvalidation: () => void,
 		flexNode: FlexTreeNode,
@@ -645,10 +660,10 @@ class NodeSubscription {
 		assert(node instanceof TreeNode, 0xc54 /* Unexpected leaf value */);
 
 		const handler = (data: NodeChangedData): void => {
-			if (this.keys === "deep") {
+			if (this.#keys === "deep") {
 				return;
 			}
-			if (this.keys === undefined || data.changedProperties === undefined) {
+			if (this.#keys === undefined || data.changedProperties === undefined) {
 				this.onInvalidation();
 			} else {
 				let keyMap: ReadonlyMap<FieldKey, string> | undefined;
@@ -657,7 +672,7 @@ class NodeSubscription {
 					keyMap = schema.storedKeyToPropertyKey;
 				}
 				// TODO:Performance: Ideally this would use Set.prototype.isDisjointFrom when available.
-				for (const flexKey of this.keys) {
+				for (const flexKey of this.#keys) {
 					// TODO:Performance: doing everything at the flex tree layer could avoid this translation
 					const key = keyMap?.get(flexKey) ?? flexKey;
 
@@ -672,11 +687,11 @@ class NodeSubscription {
 		// TODO:Performance: It would be better to defer subscribing to events so that this can subscribe to the correct one instead of both.
 		const shallow = TreeBeta.on(node, "nodeChanged", handler);
 		const deep = TreeBeta.on(node, "treeChanged", () => {
-			if (this.keys === "deep") {
+			if (this.#keys === "deep") {
 				this.onInvalidation();
 			}
 		});
-		this.unsubscribe = () => {
+		this.#unsubscribe = () => {
 			shallow();
 			deep();
 		};
@@ -700,11 +715,11 @@ class NodeSubscription {
 				const subscription = subscriptions.get(flexNode);
 				if (subscription === undefined) {
 					const newSubscription = new NodeSubscription(invalidate, flexNode);
-					newSubscription.keys = "deep";
+					newSubscription.#keys = "deep";
 					subscriptions.set(flexNode, newSubscription);
 				} else {
 					// Already subscribed to this node.
-					subscription.keys = "deep"; // Now subscribed to subtree changes (deep observation).
+					subscription.#keys = "deep"; // Now subscribed to subtree changes (deep observation).
 				}
 			},
 			observeNodeFields(flexNode: FlexTreeNode): void {
@@ -721,8 +736,8 @@ class NodeSubscription {
 					subscriptions.set(flexNode, newSubscription);
 				} else {
 					// Already subscribed to this node.
-					if (subscription.keys instanceof Set) {
-						subscription.keys = undefined; // Now subscribed to all keys.
+					if (subscription.#keys instanceof Set) {
+						subscription.#keys = undefined; // Now subscribed to all keys.
 					}
 				}
 			},
@@ -734,14 +749,14 @@ class NodeSubscription {
 				const subscription = subscriptions.get(flexNode);
 				if (subscription === undefined) {
 					const newSubscription = new NodeSubscription(invalidate, flexNode);
-					newSubscription.keys = new Set([key]);
+					newSubscription.#keys = new Set([key]);
 					subscriptions.set(flexNode, newSubscription);
 				} else {
 					// Already subscribed to this node: if not subscribed to all keys or "deep", subscribe to this one.
-					if (subscription.keys instanceof Set) {
+					if (subscription.#keys instanceof Set) {
 						// TODO:Performance: due to how JavaScript set ordering works,
 						// it might be faster to check `has` and only add if not present in case the same field is viewed many times.
-						subscription.keys.add(key);
+						subscription.#keys.add(key);
 					}
 				}
 			},
@@ -781,7 +796,7 @@ class NodeSubscription {
 				}
 				subscribed = false;
 				for (const subscription of subscriptions.values()) {
-					subscription.unsubscribe();
+					subscription.#unsubscribe();
 				}
 			},
 		};
@@ -821,6 +836,16 @@ function trackObservations<TResult>(
  * @alpha
  */
 export const TreeAlpha: TreeAlpha = {
+	schema(node: TreeNode | TreeLeafValue): TreeNodeSchema | UnknownSchema {
+		if (isTreeNode(node)) {
+			const kernel = getKernel(node);
+			return kernel.context.knownSchema.get(kernel.schema.identifier) === kernel.schema
+				? kernel.schema
+				: unknownSchema;
+		}
+		return treeNodeApi.schema(node);
+	},
+
 	on<K extends keyof TreeChangeEventsBeta<TNode>, TNode extends TreeNode>(
 		node: TNode,
 		eventName: K,

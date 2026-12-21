@@ -1,5 +1,13 @@
 # @fluid-experimental/presence
 
+## 3.17.0
+
+Dependency updates only.
+
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -316,6 +324,7 @@ Dependency updates only.
 ### Minor Changes
 
 #### Latest and LatestMap support more types ([#24417](https://github.com/microsoft/FluidFramework/pull/24417)) [619af0b05e2](https://github.com/microsoft/FluidFramework/commit/619af0b05e23c469feb754e93351b7edca1a74a4)
+
 - `Latest` (`StateFactory.latest`) permits `null` so that nullable types may be used.
 - `LatestMap` (`StateFactory.latestMap`) permits `boolean`, `number`, `string`, and `null`.
 
@@ -436,6 +445,7 @@ Dependency updates only.
 
 The [presence value managers](https://fluidframework.com/docs/build/presence#value-managers) now raise events for local
 value changes. The new events are as follows:
+
 - LatestValueManager
   - `localUpdated` raised when `local` is assigned
 - LatestMapValueManager
@@ -529,6 +539,7 @@ Some type names have shifted within the API though no consumers are expected to 
 ##### Package scope advanced from `@fluid-experimental` ([#23073](https://github.com/microsoft/FluidFramework/pull/23073))
 
 To update existing:
+
 - package.json: replace `@fluid-experimental/presence` with `@fluidframework/presence`
 - code imports: replace `@fluid-experimental/presence` with `@fluidframework/presence/alpha`
 

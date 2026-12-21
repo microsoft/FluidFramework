@@ -155,6 +155,7 @@ export {
   SchemaUpgradeViewIncompatibility,
   SchemaValueSchemaDiscrepancy,
   SchemaViewIncompatibility,
+  SchemaViewToleratedDiscrepancy,
   SharedTreeOptionsBeta,
   SnapshotFileSystem,
   SnapshotSchemaCompatibilityOptions,
@@ -198,7 +199,10 @@ export {
   // #endregion
 
   // #region @alpha APIs
+  AllowedTypesAlpha,
+  AllowedTypesFullFromMixedAlpha,
   AllowedTypesFullUnsafe,
+  AllowedTypesWithUnknown,
   ArrayNodeCustomizableSchema,
   ArrayNodeCustomizableSchemaAlpha,
   ArrayNodeCustomizableSchemaUnsafe,
@@ -209,6 +213,8 @@ export {
   ChangeMetadata,
   CodecName,
   CodecWriteOptions,
+  CollectionFieldPropsAlpha,
+  CollectionSchemaOptionsAlpha,
   CommitRevision,
   Component,
   CreateIndependentTreeAlphaOptions,
@@ -239,6 +245,7 @@ export {
   ITreeViewConfigurationAlpha,
   IdentifySchemaOptions,
   IdentifySchemaWithHashOptions,
+  ImplicitAllowedTypesAlpha,
   IncrementalEncodingPolicy,
   IndependentViewOptions,
   IndependentViewTelemetryOptions,
@@ -345,6 +352,7 @@ export {
   TreeViewAlpha,
   TreeViewConfigurationAlpha,
   TreeViewSchemaVersions,
+  UnknownSchema,
   UnsafeUnknownSchema,
   UntypedTreeViewAlpha,
   ValueSchema,
@@ -394,6 +402,7 @@ export {
   replaceHandles,
   replaceVerboseTreeHandles,
   trackDirtyNodes,
+  unknownSchema,
   unsafeArrayToTuple,
   utf16LengthForCodePoints,
   // #endregion

@@ -44,8 +44,8 @@ export class InsecureUrlResolver implements IUrlResolver {
 		if (request.headers?.[DriverHeader.createNew]) {
 			const [, queryString] = request.url.split("?");
 			const searchParams = new URLSearchParams(queryString);
-			const fileName = searchParams.get("fileName");
-			return this.resolveHelper(fileName);
+			const fileName = searchParams.get("fileName") ?? undefined;
+			return this.#resolveHelper(fileName);
 		}
 		const parsedUrl = new URL(request.url);
 		// If hosts match then we use the local tenant information. Otherwise we make a REST call out to the hosting
@@ -53,12 +53,12 @@ export class InsecureUrlResolver implements IUrlResolver {
 		if (this.isForNodeTest) {
 			const [, documentId, tmpRelativePath] = parsedUrl.pathname.slice(1).split("/");
 			const relativePath = tmpRelativePath ?? "";
-			return this.resolveHelper(documentId, relativePath, parsedUrl.search);
+			return this.#resolveHelper(documentId, relativePath, parsedUrl.search);
 		} else if (parsedUrl.host === window.location.host) {
 			const fullPath = parsedUrl.pathname.slice(1);
 			const documentId = fullPath.split("/")[0];
 			const documentRelativePath = fullPath.slice(documentId.length);
-			return this.resolveHelper(documentId, documentRelativePath);
+			return this.#resolveHelper(documentId, documentRelativePath);
 		} else {
 			const maybeResolvedUrl = this.cache.get(request.url);
 			if (maybeResolvedUrl) {
@@ -86,8 +86,8 @@ export class InsecureUrlResolver implements IUrlResolver {
 		}
 	}
 
-	private resolveHelper(
-		documentId: string | null,
+	#resolveHelper(
+		documentId: string | undefined,
 		documentRelativePath: string = "",
 		queryParams: string = "",
 	): IResolvedUrl {

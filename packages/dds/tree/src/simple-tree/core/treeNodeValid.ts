@@ -7,6 +7,7 @@ import { assert, fail } from "@fluidframework/core-utils/internal";
 import { tagSchemaArtifacts, UsageError } from "@fluidframework/telemetry-utils/internal";
 
 import { type FlexTreeNode, isFlexTreeNode } from "../../feature-libraries/index.js";
+import type { CollectionFieldPropsAlpha } from "../api/index.js";
 
 import type { AllowedTypesFull } from "./allowedTypes.js";
 import type { SimpleNodeSchemaBase } from "./simpleNodeSchemaBase.js";
@@ -258,13 +259,14 @@ export function isClassBasedSchema(
 export function createTreeNodeSchemaPrivateData(
 	schema: TreeNodeSchemaCore<string, NodeKind, boolean>,
 	childAllowedTypes: readonly AllowedTypesFull[],
+	fieldProps?: CollectionFieldPropsAlpha,
 ): TreeNodeSchemaPrivateData {
 	const schemaValid = schemaAsTreeNodeValid(schema);
 	// Since this refers to the schema, ensure this schema is marked as most derived
 	// so if some other subclass is used later, it will error instead of giving inconsistent results.
 	schemaValid.markMostDerived();
 
-	return new ClassSchemaPrivateData(schemaValid, childAllowedTypes);
+	return new ClassSchemaPrivateData(schemaValid, childAllowedTypes, fieldProps);
 }
 
 /**
@@ -276,6 +278,7 @@ class ClassSchemaPrivateData implements TreeNodeSchemaPrivateData {
 	public constructor(
 		private readonly schema: typeof TreeNodeValid & TreeNodeSchema,
 		public readonly childAllowedTypes: readonly AllowedTypesFull[],
+		public readonly fieldProps: CollectionFieldPropsAlpha | undefined,
 	) {}
 
 	public idempotentInitialize(): TreeNodeSchemaInitializedData {
