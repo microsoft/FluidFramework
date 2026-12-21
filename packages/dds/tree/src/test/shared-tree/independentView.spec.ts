@@ -16,6 +16,7 @@ import {
 } from "@fluidframework/id-compressor/internal";
 
 import { FluidClientVersion } from "../../codec/index.js";
+import { DetachedFieldIndexFormatVersion } from "../../core/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { ChunkedForest } from "../../feature-libraries/chunked-forest/chunkedForest.js";
 import {
@@ -26,9 +27,15 @@ import {
 	createIndependentTreeView,
 	createIndependentTreeViewAlpha,
 	independentView,
+	type IndependentViewOptions,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../shared-tree/independentView.js";
-import { ForestTypeExpensiveDebug, TreeAlpha } from "../../shared-tree/index.js";
+import {
+	ForestTypeExpensiveDebug,
+	SchematizingSimpleTreeView,
+	TreeAlpha,
+	TreeCheckout,
+} from "../../shared-tree/index.js";
 import {
 	extractPersistedSchema,
 	FieldKind,
@@ -44,7 +51,7 @@ import {
 	importCompatibilitySchemaSnapshot,
 } from "../../simple-tree/index.js";
 import { ajvValidator } from "../codec/index.js";
-import { testIdCompressor } from "../utils.js";
+import { NumberArray, testIdCompressor } from "../utils.js";
 
 describe("independentView", () => {
 	it("uses ChunkedForest by default", () => {
@@ -58,6 +65,91 @@ describe("independentView", () => {
 		assert.equal(view.root, 2);
 		view.dispose();
 		checkout.dispose();
+	});
+
+	describe("detached-range format opt-in", () => {
+		const config = new TreeViewConfiguration({ schema: NumberArray });
+		const cases: readonly {
+			name: string;
+			options: IndependentViewOptions;
+			grouped: boolean;
+		}[] = [
+			{ name: "default", options: {}, grouped: false },
+			{
+				name: "supported opt-in",
+				options: { minVersionForCollab: FluidClientVersion.v3_18 },
+				grouped: true,
+			},
+			{
+				name: "legacy override",
+				options: {
+					minVersionForCollab: FluidClientVersion.v3_18,
+					writeVersionOverrides: new Map([
+						["DetachedFieldIndex", DetachedFieldIndexFormatVersion.v2],
+					]),
+				},
+				grouped: false,
+			},
+			{
+				name: "acknowledged range override",
+				options: {
+					writeVersionOverrides: new Map([
+						["DetachedFieldIndex", DetachedFieldIndexFormatVersion.v3],
+					]),
+					allowPossiblyIncompatibleWriteVersionOverrides: true,
+				},
+				grouped: true,
+			},
+		];
+		for (const { name, options, grouped } of cases) {
+			it(`${name} uses the selected writer policy`, () => {
+				const view = createIndependentTreeViewAlpha(config, options);
+				view.initialize([1, 2, 3, 4]);
+				view.root.removeRange(0, 3);
+				assert(view instanceof SchematizingSimpleTreeView);
+				assert(view.checkout instanceof TreeCheckout);
+				assert.deepEqual(
+					[...view.checkout.removedRoots.ranges()].map(({ count }) => count),
+					grouped ? [3] : [1, 1, 1],
+				);
+				assert.deepEqual([...view.root], [4]);
+				view.dispose();
+			});
+		}
+
+		it("rejects an incompatible range override without acknowledgment", () => {
+			assert.throws(
+				() =>
+					createIndependentTreeViewAlpha(config, {
+						writeVersionOverrides: new Map([
+							["DetachedFieldIndex", DetachedFieldIndexFormatVersion.v3],
+						]),
+					}),
+				/only compatible back to client version/,
+			);
+		});
+
+		it("loading compressed content preserves the default producer policy", () => {
+			const view = independentInitializedView(
+				config,
+				{ jsonValidator: ajvValidator },
+				{
+					schema: extractPersistedSchema(NumberArray, FluidClientVersion.v3_18, () => true),
+					tree: TreeAlpha.exportCompressed(new NumberArray([1, 2, 3, 4]), {
+						minVersionForCollab: FluidClientVersion.v3_18,
+					}),
+					idCompressor: testIdCompressor,
+				},
+			);
+			view.root.removeRange(0, 3);
+			assert(view instanceof SchematizingSimpleTreeView);
+			assert(view.checkout instanceof TreeCheckout);
+			assert.deepEqual(
+				[...view.checkout.removedRoots.ranges()].map(({ count }) => count),
+				[1, 1, 1],
+			);
+			view.dispose();
+		});
 	});
 
 	it("createIndependentTreeViewAlpha", () => {

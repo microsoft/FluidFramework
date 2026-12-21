@@ -4,14 +4,22 @@
  */
 
 import {
-	type AnnotatedAllowedType,
 	type ImplicitAllowedTypes,
-	type LazyItem,
-	type TreeNodeSchema,
 	normalizeAllowedTypes,
 	isTreeNode,
 	createSchemaUpgrade,
 	deprecateAllowedType,
+	unknownSchema,
+	type UnknownSchema,
+	type ImplicitAllowedTypesAlpha,
+	type AllowedTypesWithUnknown,
+	type AnnotatedAllowedType,
+	type LazyItem,
+	type TreeNodeSchema,
+	type AllowedTypesMetadata,
+	type AllowedTypesFullFromMixedAlpha,
+	type AllowedTypesFullFromMixed,
+	type AnnotatedAllowedTypes,
 } from "../core/index.js";
 import {
 	type FieldSchemaAlpha,
@@ -26,12 +34,18 @@ import {
 import { unhydratedFlexTreeFromInsertableNode } from "../unhydratedFlexTreeFromInsertable.js";
 
 import { cloneTree } from "./cloneTree.js";
+import { schemaStatics } from "./schemaStatics.js";
+import {
+	normalizeUnknownAllowedTypes,
+	normalizeUnknownAnnotatedAllowedTypes,
+} from "./unknownTypes.js";
 import type {
 	AnnotatedAllowedTypeUnsafe,
 	FieldSchemaAlphaUnsafe,
 	System_Unsafe,
-	UnannotateAllowedTypeUnsafe,
 	Unenforced,
+	UnannotateAllowedTypeUnsafe,
+	UnannotateAllowedTypesListUnsafe,
 } from "./typesUnsafe.js";
 
 /**
@@ -76,6 +90,148 @@ export type NodeProvider<T> = T | (() => T);
  * @system @sealed @alpha
  */
 export interface SchemaStaticsAlpha {
+	/**
+	 * The shared symbol that permits undeclared stored types in an allowed-types list.
+	 */
+	readonly unknown: UnknownSchema;
+
+	/**
+	 * Normalizes annotated allowed types and an optional unknown-type marker.
+	 * @param t - Known types, staged types, and optionally {@link unknownSchema}.
+	 * @param metadata - Annotations for the entire allowed-types list.
+	 * @returns Concrete allowed types retaining staged upgrades and the view-only unknown-type policy.
+	 */
+	readonly types: {
+		<const T extends readonly (AnnotatedAllowedType | LazyItem<TreeNodeSchema>)[]>(
+			t: T,
+			metadata?: AllowedTypesMetadata,
+		): AllowedTypesFullFromMixed<T>;
+		<
+			const T extends readonly (
+				| AnnotatedAllowedType
+				| LazyItem<TreeNodeSchema>
+				| UnknownSchema
+			)[],
+		>(
+			t: T,
+			metadata?: AllowedTypesMetadata,
+		): AllowedTypesFullFromMixedAlpha<T>;
+	};
+
+	/**
+	 * {@link SchemaStaticsAlpha.types} with relaxed constraints for recursive schemas.
+	 * @param t - Known types, staged types, and optionally {@link unknownSchema}.
+	 * @param metadata - Annotations for the entire allowed-types list.
+	 * @returns Concrete allowed types retaining staged upgrades and the view-only unknown-type policy.
+	 * @remarks
+	 * Use with {@link ValidateRecursiveSchema} for improved type safety.
+	 */
+	readonly typesRecursiveAlpha: <
+		const T extends readonly Unenforced<
+			AnnotatedAllowedType | LazyItem<TreeNodeSchema> | UnknownSchema
+		>[],
+	>(
+		t: T,
+		metadata?: AllowedTypesMetadata,
+	) => AllowedTypesWithUnknown<UnannotateAllowedTypesListUnsafe<T>, true> &
+		AnnotatedAllowedTypes;
+
+	/**
+	 * Creates a required field, optionally tolerating undeclared stored types.
+	 * @param t - Known types and, optionally, {@link unknownSchema}.
+	 * @param props - Additional field options.
+	 * @returns A required field with concrete insertion types and widened reads when the marker is present.
+	 */
+	readonly required: {
+		<const T extends ImplicitAllowedTypes, const TCustomMetadata = unknown>(
+			t: T,
+			props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider">,
+		): FieldSchemaAlpha<
+			FieldKind.Required,
+			T,
+			TCustomMetadata,
+			FieldPropsAlpha<TCustomMetadata>
+		>;
+		<const T extends ImplicitAllowedTypesAlpha, const TCustomMetadata = unknown>(
+			t: T,
+			props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider">,
+		): FieldSchemaAlpha<
+			FieldKind.Required,
+			AllowedTypesWithUnknown<T>,
+			TCustomMetadata,
+			FieldPropsAlpha<TCustomMetadata>
+		>;
+	};
+
+	/**
+	 * Creates an optional field, optionally tolerating undeclared stored types.
+	 * @param t - Known types and, optionally, {@link unknownSchema}.
+	 * @param props - Additional field options.
+	 * @returns An optional field with concrete insertion types and widened reads when the marker is present.
+	 */
+	readonly optional: {
+		<const T extends ImplicitAllowedTypes, const TCustomMetadata = unknown>(
+			t: T,
+			props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider">,
+		): FieldSchemaAlpha<
+			FieldKind.Optional,
+			T,
+			TCustomMetadata,
+			FieldPropsAlpha<TCustomMetadata>
+		>;
+		<const T extends ImplicitAllowedTypesAlpha, const TCustomMetadata = unknown>(
+			t: T,
+			props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider">,
+		): FieldSchemaAlpha<
+			FieldKind.Optional,
+			AllowedTypesWithUnknown<T>,
+			TCustomMetadata,
+			FieldPropsAlpha<TCustomMetadata>
+		>;
+	};
+
+	/**
+	 * {@link SchemaStaticsAlpha.required} with relaxed constraints for recursive schemas.
+	 * @param t - Known types and, optionally, {@link unknownSchema}.
+	 * @param props - Additional field options.
+	 * @returns A required recursive field with concrete insertion types.
+	 * @remarks
+	 * Use with {@link ValidateRecursiveSchema} for improved type safety.
+	 */
+	readonly requiredRecursiveAlpha: <
+		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
+		const TCustomMetadata = unknown,
+	>(
+		t: T,
+		props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider">,
+	) => FieldSchemaAlphaUnsafe<
+		FieldKind.Required,
+		AllowedTypesWithUnknown<T, true>,
+		TCustomMetadata,
+		FieldPropsAlpha<TCustomMetadata>
+	>;
+
+	/**
+	 * {@link SchemaStaticsAlpha.optional} with relaxed constraints for recursive schemas.
+	 * @param t - Known types and, optionally, {@link unknownSchema}.
+	 * @param props - Additional field options.
+	 * @returns An optional recursive field with concrete insertion types.
+	 * @remarks
+	 * Use with {@link ValidateRecursiveSchema} for improved type safety.
+	 */
+	readonly optionalRecursiveAlpha: <
+		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
+		const TCustomMetadata = unknown,
+	>(
+		t: T,
+		props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider">,
+	) => FieldSchemaAlphaUnsafe<
+		FieldKind.Optional,
+		AllowedTypesWithUnknown<T, true>,
+		TCustomMetadata,
+		FieldPropsAlpha<TCustomMetadata>
+	>;
+
 	/**
 	 * Creates a field schema with a default value.
 	 *
@@ -179,7 +335,7 @@ export interface SchemaStaticsAlpha {
 	 * See {@link FieldSchemaMetadata.custom}.
 	 */
 	readonly stagedOptional: <
-		const T extends ImplicitAllowedTypes,
+		const T extends ImplicitAllowedTypesAlpha,
 		const TCustomMetadata = unknown,
 	>(
 		t: T,
@@ -189,7 +345,7 @@ export interface SchemaStaticsAlpha {
 		>,
 	) => FieldSchemaAlpha<
 		FieldKind.Optional,
-		T,
+		AllowedTypesWithUnknown<T>,
 		TCustomMetadata,
 		FieldPropsAlpha<TCustomMetadata>
 	>;
@@ -211,7 +367,7 @@ export interface SchemaStaticsAlpha {
 		>,
 	) => FieldSchemaAlphaUnsafe<
 		FieldKind.Optional,
-		T,
+		AllowedTypesWithUnknown<T, true>,
 		TCustomMetadata,
 		FieldPropsAlpha<TCustomMetadata>
 	>;
@@ -350,16 +506,19 @@ const withDefault = <
 	);
 };
 
-const stagedOptional = <const T extends ImplicitAllowedTypes, const TCustomMetadata = unknown>(
+const stagedOptional = <
+	const T extends ImplicitAllowedTypesAlpha,
+	const TCustomMetadata = unknown,
+>(
 	t: T,
 	props?: Omit<FieldPropsAlpha<TCustomMetadata>, "defaultProvider" | "stagedOptionalUpgrade">,
 ): FieldSchemaAlpha<
 	FieldKind.Optional,
-	T,
+	AllowedTypesWithUnknown<T>,
 	TCustomMetadata,
 	FieldPropsAlpha<TCustomMetadata>
 > => {
-	return createFieldSchema(FieldKind.Optional, t, {
+	return createFieldSchema(FieldKind.Optional, normalizeUnknownAllowedTypes(t), {
 		defaultProvider: getDefaultProvider(() => []),
 		...props,
 		stagedOptionalUpgrade: createSchemaUpgrade(),
@@ -367,6 +526,21 @@ const stagedOptional = <const T extends ImplicitAllowedTypes, const TCustomMetad
 };
 
 export const schemaStaticsAlpha: SchemaStaticsAlpha = {
+	unknown: unknownSchema,
+	types: normalizeUnknownAnnotatedAllowedTypes,
+	typesRecursiveAlpha: normalizeUnknownAnnotatedAllowedTypes,
+	required: schemaStatics.required as SchemaStaticsAlpha["required"],
+	optional: schemaStatics.optional as SchemaStaticsAlpha["optional"],
+	requiredRecursiveAlpha: (types, props) =>
+		schemaStatics.requiredRecursive(
+			normalizeUnknownAllowedTypes<typeof types, true>(types),
+			props,
+		),
+	optionalRecursiveAlpha: (types, props) =>
+		schemaStatics.optionalRecursive(
+			normalizeUnknownAllowedTypes<typeof types, true>(types),
+			props,
+		),
 	deprecated: deprecateAllowedType,
 	deprecatedRecursive: deprecateAllowedType as SchemaStaticsAlpha["deprecatedRecursive"],
 	withDefault,

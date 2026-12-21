@@ -3,7 +3,8 @@
  * Licensed under the MIT License.
  */
 
-import { unreachableCase, fail } from "@fluidframework/core-utils/internal";
+import { Lazy, unreachableCase, fail } from "@fluidframework/core-utils/internal";
+import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
 import {
 	NodeKind,
@@ -11,12 +12,7 @@ import {
 	type AllowedTypesFull,
 	SchemaUpgrade,
 } from "../core/index.js";
-import {
-	type FieldSchema,
-	type FieldSchemaAlpha,
-	FieldKind,
-	type FieldProps,
-} from "../fieldSchema.js";
+import { type FieldSchemaAlpha, FieldKind, type FieldProps } from "../fieldSchema.js";
 import type {
 	SchemaType,
 	SimpleAllowedTypeAttributes,
@@ -31,48 +27,108 @@ import { SchemaFactoryAlpha } from "./schemaFactory.js";
 const factory = new SchemaFactoryAlpha(undefined);
 
 /**
- * Create {@link FieldSchema} from a SimpleTreeSchema.
+ * Generates runtime schemas from a {@link SimpleTreeSchema}.
+ *
  * @remarks
- * Only use this API if hand written schema (produced using {@link SchemaFactory} cannot be provided.
+ * Only use this utility when handwritten schemas (produced using {@link SchemaFactory})
+ * are unavailable for some or all types.
+ * If you have handwritten schemas for every type, use them directly instead.
  *
- * Using generated schema with schema aware APIs (designed to work with strongly typed schema) like {@link TreeViewConfiguration}
- * will produce a poor TypeScript typing experience which is subject to change.
+ * Omit `knownTypes` to generate all definitions with {@link SchemaFactoryAlpha}.
+ * To preserve existing classes and methods, pass the available schemas in `knownTypes`.
+ * Only definitions not supplied in that map are generated.
+ * Generated schemas reuse each type's schema object, including for recursive references.
  *
- * Editing through a view produced using this schema can easily violate invariants other users of the document might expect and must be done with great care.
+ * Schemas in `knownTypes` are reused without compatibility checks against `simple`.
+ * Their allowed types are unchanged, so check compatibility before viewing stored data.
  *
- * This API bakes in some arbitrary policy choices for how to handle data that is not included in the SimpleTreeSchema API, for example the value of `allowUnknownOptionalFields`.
- * If any particular choice is required for such cases, this API should not be used.
+ * Views created with {@link TreeViewConfiguration} have limited TypeScript type information.
+ * When editing through these views, preserve application rules not enforced by the schema.
+ *
+ * For information missing from {@link SimpleTreeSchema}, this utility chooses defaults.
+ * For example, generated object schemas default to rejecting unknown optional fields.
+ * Do not use this utility if your application requires other defaults.
+ *
+ * @param simple - The schema to convert.
+ * @param knownTypes - Schemas to reuse and their dependencies, keyed by schema identifiers.
+ * Each key must match its schema identifier.
+ * Schemas outside {@link SimpleTreeSchema.definitions | simple.definitions} are also retained.
+ *
+ * @returns A {@link TreeSchema} containing reused and generated definitions.
+ *
+ * @throws An error with `errorType: "usageError"` if a key differs from its schema identifier.
  *
  * @privateRemarks
- * TODO: Add the ability for consumers to inject custom policy.
- * For example, allow nodes with table schema identifiers to dispatch to `TableSchema` factory APIs.
+ * TODO: Allow callers to choose generation policies for built-in domain types.
  *
  * @alpha
  */
-export function generateSchemaFromSimpleSchema(simple: SimpleTreeSchema): TreeSchema {
-	const context: Context = new Map(
-		[...simple.definitions].map(
-			([id, schema]): [string, () => TreeNodeSchema & SimpleNodeSchema<SchemaType.View>] => [
-				id,
-				// This relies on the caching in evaluateLazySchema so that it only runs once.
-				() => generateNode(id, schema, context),
-			],
-		),
-	);
+export function generateSchemaFromSimpleSchema(
+	simple: SimpleTreeSchema,
+	knownTypes?: ReadonlyMap<string, TreeNodeSchema>,
+): TreeSchema {
+	const context = createSchemaGenerationContext(simple.definitions, knownTypes);
 	const root = generateFieldSchema(simple.root, context, undefined);
-	const definitions = new Map<string, TreeNodeSchema & SimpleNodeSchema<SchemaType.View>>();
-	for (const [id, lazy] of context) {
-		definitions.set(id, lazy());
-	}
 	return {
 		root,
-		definitions,
+		definitions: evaluateSchemaDefinitions(context),
 		// Application versions are preserved without changing unversioned output.
 		...(simple.schemaVersion === undefined ? {} : { schemaVersion: simple.schemaVersion }),
 	};
 }
 
-type Context = ReadonlyMap<string, () => TreeNodeSchema & SimpleNodeSchema<SchemaType.View>>;
+/**
+ * Generates runtime definitions without creating a root field schema.
+ *
+ * @param definitions - Simple node definitions, keyed by schema identifiers.
+ * @param knownTypes - Application schemas to reuse, keyed by their identifiers.
+ * @returns A map containing the reused and generated schemas.
+ * @internal
+ */
+export function generateSchemaDefinitions(
+	definitions: ReadonlyMap<string, SimpleNodeSchema>,
+	knownTypes?: ReadonlyMap<string, TreeNodeSchema>,
+): TreeSchema["definitions"] {
+	return evaluateSchemaDefinitions(createSchemaGenerationContext(definitions, knownTypes));
+}
+
+type Context = ReadonlyMap<string, () => TreeNodeSchema>;
+
+/**
+ * Registers shared references before generating schemas so recursive references can resolve.
+ */
+function createSchemaGenerationContext(
+	definitions: ReadonlyMap<string, SimpleNodeSchema>,
+	knownTypes?: ReadonlyMap<string, TreeNodeSchema>,
+): Context {
+	const context = new Map<string, () => TreeNodeSchema>();
+	for (const [id, schema] of knownTypes ?? []) {
+		if (id !== schema.identifier) {
+			throw new UsageError(
+				`Known schema key ${JSON.stringify(id)} does not match its identifier ${JSON.stringify(schema.identifier)}.`,
+			);
+		}
+		context.set(id, () => schema);
+	}
+	for (const [id, schema] of definitions) {
+		if (!context.has(id)) {
+			const generated = new Lazy(() => generateNode(id, schema, context));
+			context.set(id, () => generated.value);
+		}
+	}
+	return context;
+}
+
+/**
+ * Resolves the registered references into a runtime definition map.
+ */
+function evaluateSchemaDefinitions(context: Context): TreeSchema["definitions"] {
+	const definitions = new Map<string, TreeNodeSchema & SimpleNodeSchema<SchemaType.View>>();
+	for (const [id, lazy] of context) {
+		definitions.set(id, lazy() as TreeNodeSchema & SimpleNodeSchema<SchemaType.View>);
+	}
+	return definitions;
+}
 
 function generateFieldSchema(
 	simple: SimpleFieldSchema,
@@ -129,10 +185,12 @@ function generateNode(
 ): TreeNodeSchema & SimpleNodeSchema<SchemaType.View> {
 	switch (schema.kind) {
 		case NodeKind.Object: {
-			const fields: Record<string, FieldSchema> = {};
-			for (const [key, field] of schema.fields) {
-				fields[key] = generateFieldSchema(field, context, field.storedKey);
-			}
+			const fields = Object.fromEntries(
+				Array.from(schema.fields, ([key, field]) => [
+					key,
+					generateFieldSchema(field, context, field.storedKey),
+				]),
+			);
 			// Here allowUnknownOptionalFields is implicitly defaulting in the case where the input schema does not explicitly specify the value.
 			// This is a subjective policy choice: users of this code are expected to handle what ever choice this code makes for cases like this.
 			return factory.objectAlpha(id, fields, {

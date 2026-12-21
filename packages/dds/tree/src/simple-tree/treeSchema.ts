@@ -73,10 +73,23 @@ export function createTreeSchema(rootSchema: ImplicitFieldSchema): TreeSchema {
 }
 
 /**
+ * Checks whether any field in a view permits unknown types.
+ *
+ * @param schema - The view schema to check.
+ *
+ * @returns Whether unknown types are permitted at the root or in any node field.
+ *
+ * @internal
+ */
+export function schemaAllowsUnknownTypes(schema: TreeSchema): boolean {
+	return getRootSchemaDerivedData(schema.root).allowsUnknownTypes;
+}
+
+/**
  * Transitive schema information shared by node components and root fields.
  * @remarks
  * Includes references with staged upgrades, regardless of the policy used for stored conversion.
- * Definitions and contexts are computed on demand; staging reachability is computed during schema analysis.
+ * Definitions and contexts are computed on demand; staging, deprecation, and unknown-type tolerance are computed during schema analysis.
  */
 export interface TransitiveSchemaInfo {
 	/**
@@ -100,6 +113,11 @@ export interface TransitiveSchemaInfo {
 	 * Whether this schema or any schema reachable from it declares a {@link SchemaStaticsAlpha.deprecated | deprecated allowed type}.
 	 */
 	readonly hasDeprecatedTypes: boolean;
+
+	/**
+	 * Whether the root or any reachable field permits unknown types.
+	 */
+	readonly allowsUnknownTypes: boolean;
 
 	/**
 	 * Default unhydrated context for the reachable nodes, excluding root-field annotations.
@@ -145,6 +163,7 @@ export class SchemaComponent implements TransitiveSchemaInfo {
 		public readonly dependencies: ReadonlySet<SchemaComponent>,
 		public readonly hasStagedSchema: boolean,
 		public readonly hasDeprecatedTypes: boolean,
+		public readonly allowsUnknownTypes: boolean,
 	) {
 		assert(members.length > 0, 0xd9e /* A schema component must contain at least one node */);
 	}
@@ -282,6 +301,7 @@ export class RootSchemaDerivedData implements TransitiveSchemaInfo {
 	#context: Context | undefined;
 	public readonly hasStagedSchema: boolean;
 	public readonly hasDeprecatedTypes: boolean;
+	public readonly allowsUnknownTypes: boolean;
 
 	/**
 	 * Creates root-derived data without initializing an unhydrated context.
@@ -305,6 +325,9 @@ export class RootSchemaDerivedData implements TransitiveSchemaInfo {
 		this.hasDeprecatedTypes =
 			types.hasDeprecatedTypes ||
 			[...components].some((component) => component.hasDeprecatedTypes);
+		this.allowsUnknownTypes =
+			types.allowsUnknownTypes ||
+			[...components].some((component) => component.allowsUnknownTypes);
 	}
 
 	/**
@@ -827,12 +850,14 @@ function getOrCreateSchemaComponent(root: TreeNodeSchema): SchemaComponent {
 				const dependencies = new Set<SchemaComponent>();
 				let hasStagedSchema = false;
 				let hasDeprecatedTypes = false;
+				let allowsUnknownTypes = false;
 				for (const schema of members) {
-					// Allowed type staging
+					// Allowed type annotations
 					for (const field of getTreeNodeSchemaPrivateData(schema).childAllowedTypes) {
 						const allowedTypes = normalizeAndEvaluateAnnotatedAllowedTypes(field);
 						hasStagedSchema ||= allowedTypes.hasStagedTypes;
 						hasDeprecatedTypes ||= allowedTypes.hasDeprecatedTypes;
+						allowsUnknownTypes ||= allowedTypes.allowsUnknownTypes;
 						for (const type of allowedTypes.types) {
 							if (!identities.has(type.type)) {
 								dependencies.add(getCompletedComponent(type.type));
@@ -850,12 +875,14 @@ function getOrCreateSchemaComponent(root: TreeNodeSchema): SchemaComponent {
 				for (const dependency of dependencies) {
 					hasStagedSchema ||= dependency.hasStagedSchema;
 					hasDeprecatedTypes ||= dependency.hasDeprecatedTypes;
+					allowsUnknownTypes ||= dependency.allowsUnknownTypes;
 				}
 				const component = new SchemaComponent(
 					members,
 					dependencies,
 					hasStagedSchema,
 					hasDeprecatedTypes,
+					allowsUnknownTypes,
 				);
 				for (const schema of members) {
 					schemaComponentCache.set(schema, component);

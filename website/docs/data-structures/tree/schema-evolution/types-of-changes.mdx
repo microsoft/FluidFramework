@@ -120,7 +120,7 @@ class Note extends factory.object("Note", {
 
 BC | FC
 ---| ---
-✅ | ❌
+✅ | ✅ if the earlier view already accepts unknown types at that location; otherwise ❌
 
 ```typescript
 class Note extends factory.object("Note", {
@@ -132,6 +132,9 @@ class Note extends factory.object("Note", {
 
 To achieve [forwards compatibility](./index.mdx#forwards-compatibility), staged allowed types can be used to [roll out](./index.mdx#staged-rollouts) support for reading before writing, allowing older clients to read data created with new types.
 See [Rolling Out New Allowed Types](./allowed-types-rollout.mdx) for details.
+
+An earlier view can also accept new stored types if it already enables the alpha [unknown type support](./unknown-types.mdx) at the affected location.
+Deploy this reading support before enabling the new stored types, and keep the other schema compatibility requirements unchanged.
 
 ### Deprecating an Allowed Type
 

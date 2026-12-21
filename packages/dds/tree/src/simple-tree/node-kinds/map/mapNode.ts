@@ -23,7 +23,7 @@ import {
 	type RestrictiveStringRecord,
 } from "../../../util/index.js";
 import type {
-	NodeSchemaOptionsAlpha,
+	CollectionSchemaOptionsAlpha,
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Referenced by TSDoc {@link} in this file.
 	RunTransactionParamsBeta,
 } from "../../api/index.js";
@@ -450,7 +450,7 @@ export function mapSchema<
 	info: T,
 	implicitlyConstructable: ImplicitlyConstructable,
 	useMapPrototype: boolean,
-	nodeOptions: NodeSchemaOptionsAlpha<TCustomMetadata> = {},
+	nodeOptions: CollectionSchemaOptionsAlpha<TCustomMetadata> = {},
 ) {
 	const normalizedTypes = normalizeAllowedTypes(info);
 	const lazyAllowedTypesIdentifiers = new Lazy(
@@ -525,7 +525,11 @@ export function mapSchema<
 		}
 
 		public static get [privateDataSymbol](): TreeNodeSchemaPrivateData {
-			return (privateData ??= createTreeNodeSchemaPrivateData(this, [normalizedTypes]));
+			return (privateData ??= createTreeNodeSchemaPrivateData(
+				this,
+				[normalizedTypes],
+				nodeOptions.fieldProps,
+			));
 		}
 	}
 	const schemaErased: MapNodeCustomizableSchema<

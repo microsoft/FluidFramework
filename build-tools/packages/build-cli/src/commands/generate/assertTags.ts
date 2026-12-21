@@ -7,7 +7,15 @@ import { strict as assert } from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
 import type { FluidRepo, Package } from "@fluidframework/build-tools";
+import {
+	getTaskDefinitions,
+	isConcurrentlyCommand,
+	normalizeGlobalTaskDefinitions,
+	parseConcurrentlyCommand,
+	TscUtils,
+} from "@fluidframework/build-tools";
 import { Flags } from "@oclif/core";
+import { pathExists } from "fs-extra";
 import { lilconfig } from "lilconfig";
 import {
 	type Node,
@@ -99,6 +107,8 @@ The format of the configuration is specified by the "AssertTaggingPackageConfig"
 
 	protected defaultSelection = undefined;
 
+	private readonly packageTsconfigPaths = new Map<Package, readonly string[]>();
+
 	// TODO:
 	// Refactor regex based filtering logic.
 	// Consider doing one the below instead of applying this filtering here:
@@ -143,27 +153,29 @@ The format of the configuration is specified by the "AssertTaggingPackageConfig"
 
 		// Further filter packages based on the path regex
 		const before = this.filteredPackages?.length ?? 0;
-		this.filteredPackages = this.filteredPackages?.filter((pkg) => {
-			const tsconfigPath = context.repo.relativeToRepo(
-				path.join(pkg.directory, "tsconfig.json"),
-			);
+		const filteredPackages: PackageWithKind[] = [];
+		for (const pkg of this.filteredPackages ?? []) {
+			const packagePath = context.repo.relativeToRepo(pkg.directory);
 
-			if (!fs.existsSync(tsconfigPath)) {
-				this.verbose(`Skipping '${pkg.name}' because '${tsconfigPath}' doesn't exist.`);
-				return false;
-			}
-			if (assertTaggingEnabledPaths !== undefined) {
-				if (assertTaggingEnabledPaths.some((regex) => regex.test(tsconfigPath))) {
-					return true;
-				}
+			if (
+				assertTaggingEnabledPaths !== undefined &&
+				!assertTaggingEnabledPaths.some((regex) => regex.test(packagePath))
+			) {
 				this.verbose(
-					`Skipping '${pkg.name}' because '${tsconfigPath}' doesn't match configured regexes.`,
+					`Skipping '${pkg.name}' because '${packagePath}' doesn't match configured regexes.`,
 				);
-				return false;
+				continue;
 			}
 
-			return true;
-		});
+			// eslint-disable-next-line no-await-in-loop
+			const tsconfigPaths = await this.getTsConfigPaths(pkg);
+			if (tsconfigPaths.length === 0) {
+				this.verbose(`Skipping '${pkg.name}' because no tsconfig was found.`);
+				continue;
+			}
+			filteredPackages.push(pkg);
+		}
+		this.filteredPackages = filteredPackages;
 
 		const after = this.filteredPackages?.length ?? 0;
 		const difference = before - after;
@@ -201,7 +213,7 @@ The format of the configuration is specified by the "AssertTaggingPackageConfig"
 		for (const pkg of packages) {
 			// Package configuration:
 			// eslint-disable-next-line no-await-in-loop
-			const tsconfigPath = await this.getTsConfigPath(pkg);
+			const tsconfigPaths = await this.getTsConfigPaths(pkg);
 			// eslint-disable-next-line no-await-in-loop
 			const packageConfig = await config.search(pkg.directory);
 			let assertionFunctions: AssertionFunctions;
@@ -220,86 +232,93 @@ The format of the configuration is specified by the "AssertTaggingPackageConfig"
 				);
 			}
 
-			// Load the project from its tsconfig. To keep repository verification fast for developers,
-			// the settings below skip work that assertion tagging does not need.
-			const project = new Project({
-				// Follow local imports, including files omitted from the tsconfig's initial file list.
-				skipFileDependencyResolution: false,
-				// No standard library declarations needed.
-				skipLoadingLibFiles: true,
-				// No ambient type packages needed.
-				compilerOptions: { types: [] },
-				tsConfigFilePath: tsconfigPath,
-				// Avoid loading external imports; the filter below controls which files are scanned.
-				// Assumes no additional local files are reachable only through external imports or
-				// ambient type packages: if any exist their assertions will be missed.
-				resolutionHost: (moduleResolutionHost, getCompilerOptions) => {
-					// Cache resolutions to avoid repeated filesystem lookups for shared imports.
-					const resolutionCache = ts.createModuleResolutionCache(
-						moduleResolutionHost.getCurrentDirectory!(),
-						(fileName) =>
-							ts.sys.useCaseSensitiveFileNames ? fileName : fileName.toLowerCase(),
-						getCompilerOptions(),
-					);
-					return {
-						resolveModuleNames: (...args) => {
-							const [
-								moduleNames,
-								containingFile,
-								_reusedNames,
-								redirectedReference,
-								compilerOptions,
-								containingSourceFile,
-							] = args;
-							return moduleNames.map((moduleName, index) => {
-								const { resolvedModule } = ts.resolveModuleName(
-									moduleName,
+			const sourceFiles = new Map<string, SourceFile>();
+			for (const configPath of tsconfigPaths) {
+				// Load each production project with its own compiler options.
+				// To keep repository verification fast for developers,
+				// the settings below skip work that assertion tagging does not need.
+				const project = new Project({
+					// Follow local imports, including files omitted from the tsconfig's initial file list.
+					skipFileDependencyResolution: false,
+					// No standard library declarations needed.
+					skipLoadingLibFiles: true,
+					// No ambient type packages needed.
+					compilerOptions: { types: [] },
+					tsConfigFilePath: configPath,
+					// Avoid loading external imports; the filter below controls which files are scanned.
+					// Assumes no additional local files are reachable only through external imports or
+					// ambient type packages: if any exist their assertions will be missed.
+					resolutionHost: (moduleResolutionHost, getCompilerOptions) => {
+						// Cache resolutions to avoid repeated filesystem lookups for shared imports.
+						const resolutionCache = ts.createModuleResolutionCache(
+							moduleResolutionHost.getCurrentDirectory!(),
+							(fileName) =>
+								ts.sys.useCaseSensitiveFileNames ? fileName : fileName.toLowerCase(),
+							getCompilerOptions(),
+						);
+						return {
+							resolveModuleNames: (...args) => {
+								const [
+									moduleNames,
 									containingFile,
-									compilerOptions,
-									moduleResolutionHost,
-									resolutionCache,
+									_reusedNames,
 									redirectedReference,
-									containingSourceFile === undefined
+									compilerOptions,
+									containingSourceFile,
+								] = args;
+								return moduleNames.map((moduleName, index) => {
+									const { resolvedModule } = ts.resolveModuleName(
+										moduleName,
+										containingFile,
+										compilerOptions,
+										moduleResolutionHost,
+										resolutionCache,
+										redirectedReference,
+										containingSourceFile === undefined
+											? undefined
+											: ts.getModeForResolutionAtIndex(
+													containingSourceFile,
+													index,
+													compilerOptions,
+												),
+									);
+									if (resolvedModule === undefined) {
+										return undefined;
+									}
+									const relativePath = path.relative(
+										pkg.directory,
+										resolvedModule.resolvedFileName,
+									);
+									return relativePath.startsWith(`..${path.sep}`) ||
+										path.isAbsolute(relativePath)
 										? undefined
-										: ts.getModeForResolutionAtIndex(
-												containingSourceFile,
-												index,
-												compilerOptions,
-											),
-								);
-								if (resolvedModule === undefined) {
-									return undefined;
-								}
-								const relativePath = path.relative(
-									pkg.directory,
-									resolvedModule.resolvedFileName,
-								);
-								return relativePath.startsWith(`..${path.sep}`) ||
-									path.isAbsolute(relativePath)
-									? undefined
-									: resolvedModule;
-							});
-						},
-					};
-				},
-			});
+										: resolvedModule;
+								});
+							},
+						};
+					},
+				});
 
-			// Keep only package-local sources, excluding .d.ts files. Tsconfig entries and reference directives
-			// can include external files without going through the resolver, so there may be some to remove.
-			const sourceFiles = project
-				.getSourceFiles(
-					// Limit to sources in the current package directory
-					`${pkg.directory.replaceAll("\\", "/")}/**`,
-				)
-				// Exclude declaration files.
-				.filter((source) => source.getExtension() !== ".d.ts");
+				// Keep only package-local sources, excluding .d.ts files. Tsconfig entries and reference directives
+				// can include external files without going through the resolver, so there may be some to remove.
+				const projectSources = project
+					.getSourceFiles(
+						// Limit to sources in the current package directory
+						`${pkg.directory.replaceAll("\\", "/")}/**`,
+					)
+					// Exclude declaration files.
+					.filter((source) => source.getExtension() !== ".d.ts");
+				for (const source of projectSources) {
+					sourceFiles.set(source.getFilePath(), source);
+				}
+			}
 
 			this.info(
-				`Processing '${pkg.name}'s (${repo.relativeToRepo(pkg.directory)}) ${sourceFiles.length} source files.`,
+				`Processing '${pkg.name}'s (${repo.relativeToRepo(pkg.directory)}) ${sourceFiles.size} source files.`,
 			);
 			const newAssertFiles = this.collectAssertData(
 				repo,
-				sourceFiles,
+				sourceFiles.values(),
 				assertionFunctions,
 				collected,
 				errors,
@@ -522,12 +541,113 @@ The format of the configuration is specified by the "AssertTaggingPackageConfig"
 		return modifications;
 	}
 
-	private async getTsConfigPath(pkg: Package): Promise<string> {
+	/**
+	 * Resolves and caches the TypeScript configs that select a package's assert-tagging sources.
+	 *
+	 * @remarks
+	 * Follows compiler tasks from a task expected to build production sources.
+	 * Referenced projects (also expected to contain production sources) are
+	 * expected to appear in the build task dependencies.
+	 * The starting task is configurable and defaults to `compile:esm:packages`.
+	 * Uses the root `tsconfig.json` when discovery is disabled or finds no compiler tasks.
+	 *
+	 * @param pkg - The package whose build configuration selects the source projects.
+	 * @returns A promise resolving to unique absolute config paths, or an empty array if no config is available.
+	 */
+	private async getTsConfigPaths(pkg: Package): Promise<readonly string[]> {
+		const cached = this.packageTsconfigPaths.get(pkg);
+		if (cached !== undefined) {
+			return cached;
+		}
 		const context = await this.getContext();
-		const tsconfigPath = context.repo.relativeToRepo(
-			path.join(pkg.directory, "tsconfig.json"),
-		);
-		return tsconfigPath;
+		const discoveryTask =
+			context.flubConfig.assertTagging?.tsconfigDiscoveryTask ?? "compile:esm:packages";
+		// Use the build system's task definitions so package overrides and inherited dependencies apply.
+		const definitions =
+			discoveryTask === false
+				? undefined
+				: getTaskDefinitions(
+						pkg.packageJson,
+						normalizeGlobalTaskDefinitions(context.fluidBuildConfig.tasks),
+						{ isReleaseGroupRoot: pkg.isReleaseGroupRoot },
+					);
+		const scripts = pkg.packageJson.scripts ?? {};
+		const visited = new Set<string>();
+		const configPaths = new Set<string>();
+
+		function visitCommand(command: string): void {
+			// Resolve command chains, concurrently invocations, and script aliases without executing them.
+			for (const step of command.split("&&")) {
+				const candidate = step.trim();
+				if (/^(?:tsc|fluid-tsc)(?:\s|$)/.test(candidate)) {
+					const utils = TscUtils.getTscUtils(pkg.directory);
+					const parsed = utils.parseCommandLine(candidate);
+					if (parsed === undefined) {
+						throw new Error(`Cannot parse TypeScript command in ${pkg.name}: ${candidate}`);
+					}
+					const configPath = utils.findConfigFile(pkg.directory, parsed);
+					if (configPath === undefined || !fs.existsSync(configPath)) {
+						throw new Error(`Cannot find tsconfig for ${pkg.name}: ${candidate}`);
+					}
+					configPaths.add(path.resolve(configPath));
+				} else if (isConcurrentlyCommand(candidate)) {
+					parseConcurrentlyCommand(candidate, Object.keys(scripts), visitTask, visitCommand);
+				} else {
+					const runScript = /^(?:npm|pnpm|yarn) run (\S+)$/.exec(candidate);
+					if (runScript !== null) {
+						visitTask(runScript[1]);
+					}
+				}
+			}
+		}
+
+		function visitTask(taskReference: string): void {
+			let task = taskReference;
+			// Dependency-package builds must not select sources for this package.
+			if (task.startsWith("^")) {
+				return;
+			}
+			if (task.includes("#")) {
+				const [packageName, taskName] = task.split("#");
+				if (packageName !== pkg.name) {
+					return;
+				}
+				task = taskName;
+			}
+			// Dependencies and script aliases can form cycles or reach the same task more than once.
+			if (visited.has(task)) {
+				return;
+			}
+			visited.add(task);
+			const definition = definitions?.[task];
+			// Only required dependencies select sources; before/after constraints describe ordering.
+			for (const dependency of definition?.dependsOn ?? []) {
+				visitTask(dependency);
+			}
+			// Alias-only tasks must not inspect an unrelated package script with the same name.
+			if (definition?.script !== false) {
+				for (const child of definition?.children ?? []) {
+					visitTask(child);
+				}
+				const command = scripts[task];
+				if (command !== undefined) {
+					visitCommand(command);
+				}
+			}
+		}
+
+		if (discoveryTask !== false) {
+			visitTask(discoveryTask);
+		}
+		if (configPaths.size === 0) {
+			const rootConfig = path.join(pkg.directory, "tsconfig.json");
+			if (await pathExists(rootConfig)) {
+				configPaths.add(rootConfig);
+			}
+		}
+		const result = [...configPaths];
+		this.packageTsconfigPaths.set(pkg, result);
+		return result;
 	}
 }
 

@@ -97,6 +97,14 @@ export {
 } from "./walkSchema.js";
 export { Context, HydratedContext } from "./context.js";
 export {
+	unknownSchema,
+	type UnknownSchema,
+	type AllowedTypesAlpha,
+	type ImplicitAllowedTypesAlpha,
+	type AllowedTypesWithUnknown,
+	type AllowedTypesFullFromMixedAlpha,
+} from "./unknownSchema.js";
+export {
 	getOrCreateNodeFromInnerNode,
 	getOrCreateNodeFromInnerUnboxedNode,
 } from "./getOrCreateNode.js";

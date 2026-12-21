@@ -23,7 +23,7 @@ import {
 	validateIndexRange,
 	type JsonCompatibleReadOnlyObject,
 } from "../../../util/index.js";
-import type { NodeSchemaOptionsAlpha, System_Unsafe } from "../../api/index.js";
+import type { CollectionSchemaOptionsAlpha, System_Unsafe } from "../../api/index.js";
 import {
 	CompatibilityLevel,
 	type WithType,
@@ -1274,11 +1274,16 @@ abstract class CustomArrayNodeBase<const T extends ImplicitAllowedTypes>
 			? innerNode.context.checkout.transaction
 			: undefined;
 		transaction?.start();
-		this.removeRange(actualStart, actualStart + actualDeleteCount);
-		if (items.length > 0) {
-			this.insertAt(actualStart, ...items);
+		try {
+			this.removeRange(actualStart, actualStart + actualDeleteCount);
+			if (items.length > 0) {
+				this.insertAt(actualStart, ...items);
+			}
+			transaction?.commit();
+		} catch (error) {
+			transaction?.abort();
+			throw error;
 		}
-		transaction?.commit();
 		return removed;
 	}
 
@@ -1467,7 +1472,7 @@ export function arraySchema<
 	info: T,
 	implicitlyConstructable: ImplicitlyConstructable,
 	customizable: boolean,
-	nodeOptions: NodeSchemaOptionsAlpha<TCustomMetadata>,
+	nodeOptions: CollectionSchemaOptionsAlpha<TCustomMetadata>,
 ) {
 	type Output = ArrayNodeCustomizableSchema<
 		TName,
@@ -1597,7 +1602,11 @@ export function arraySchema<
 		}
 
 		public static get [privateDataSymbol](): TreeNodeSchemaPrivateData {
-			return (privateData ??= createTreeNodeSchemaPrivateData(this, [normalizedTypes]));
+			return (privateData ??= createTreeNodeSchemaPrivateData(
+				this,
+				[normalizedTypes],
+				nodeOptions.fieldProps,
+			));
 		}
 	}
 
