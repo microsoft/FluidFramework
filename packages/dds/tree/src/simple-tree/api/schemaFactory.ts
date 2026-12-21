@@ -7,22 +7,26 @@ import { debugAssert } from "@fluidframework/core-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
 import { type RestrictiveStringRecord, compareSets, getOrCreate } from "../../util/index.js";
-import { normalizeAllowedTypes } from "../core/index.js";
-import type {
-	NodeKind,
-	WithType,
-	TreeNodeSchema,
-	TreeNodeSchemaClass,
-	TreeNodeSchemaNonClass,
-	TreeNodeSchemaBoth,
-	ImplicitAllowedTypes,
-	InsertableTreeNodeFromImplicitAllowedTypes,
+import {
+	type NodeKind,
+	type WithType,
+	type TreeNodeSchema,
+	type TreeNodeSchemaClass,
+	type TreeNodeSchemaNonClass,
+	type TreeNodeSchemaBoth,
+	type ImplicitAllowedTypes,
+	type InsertableTreeNodeFromImplicitAllowedTypes,
+	normalizeAllowedTypes,
+	unknownSchema,
+	type UnknownSchema,
+	type ImplicitAllowedTypesAlpha,
+	type AllowedTypesWithUnknown,
 } from "../core/index.js";
 import {
 	FieldKind,
 	type FieldSchema,
 	type ImplicitFieldSchema,
-	// eslint-disable-next-line unused-imports/no-unused-imports, @typescript-eslint/no-unused-vars -- Keep API report references named FieldProps rather than FieldProps_2.
+	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Keep API report references named FieldProps rather than FieldProps_2.
 	type FieldProps,
 	// eslint-disable-next-line unused-imports/no-unused-imports, @typescript-eslint/no-unused-vars -- Keep API report references named FieldPropsAlpha rather than FieldPropsAlpha_2.
 	type FieldPropsAlpha,
@@ -63,6 +67,7 @@ import { schemaStaticsBeta } from "./schemaFactoryBeta.js";
 import type {
 	NodeSchemaOptions,
 	NodeSchemaOptionsAlpha,
+	CollectionSchemaOptionsAlpha,
 	ObjectSchemaOptions,
 	ObjectSchemaOptionsAlpha,
 	ObjectSchemaOptionsBeta,
@@ -72,6 +77,7 @@ import type {
 } from "./schemaFactoryOptions.js";
 import { scoped, structuralName, type ScopedSchemaName } from "./schemaFactoryUtils.js";
 import { SchemaFactory_base, schemaStatics } from "./schemaStatics.js";
+import { normalizeUnknownAllowedTypes } from "./unknownTypes.js";
 import type {
 	ArrayNodeCustomizableSchemaUnsafe,
 	// eslint-disable-next-line unused-imports/no-unused-imports, @typescript-eslint/no-unused-vars -- Keep inferred return types named to preserve API report indentation.
@@ -239,6 +245,10 @@ function resolveObjectSchemaOptions(
  *
  * @see {@link SchemaFactoryAlpha}
  * @see {@link SchemaFactoryBeta}
+ * @see {@link (asAlpha:6)} to access alpha APIs on this factory
+ * @see {@link asBeta} to access beta APIs on this factory
+ * @see {@link https://fluidframework.com/docs/data-structures/tree/schema-patterns/ | Schema Patterns} for schema boundaries, package exports, and configurable models.
+ *
  * @sealed @public
  */
 export class SchemaFactory<
@@ -313,6 +323,15 @@ export class SchemaFactory<
 			typeof scopeOrOptions === "object"
 				? { objectOptions: scopeOrOptions.objectOptions }
 				: {};
+		if (new.target !== SchemaFactoryAlpha) {
+			// All supported factory instances implement the alpha API so conversions can preserve identity.
+			// Forward normalized settings to avoid reading user-provided accessors more than once.
+			return new SchemaFactoryAlpha<TScope, TName>(
+				typeof scopeOrOptions === "object"
+					? { ...this.settings, scope: this.scope }
+					: scopeOrOptions,
+			);
+		}
 	}
 
 	/**
@@ -895,8 +914,19 @@ export class SchemaFactory<
 
 /**
  * {@link SchemaFactory} with additional beta APIs.
- * @beta
+ *
+ * @remarks
+ * Use {@link asBeta} to access these APIs on an existing {@link SchemaFactory}.
+ * Use {@link SchemaStaticsBeta.types} to normalize allowed types and preserve their annotations.
+ *
+ * @see {@link SchemaFactoryAlpha}
+ * @see {@link (asAlpha:6)}
+ *
  * @privateRemarks
+ * The SchemaFactory constructor redirects construction to SchemaFactoryAlpha.
+ * If SchemaFactoryBeta adds constructor parameters for extra state, update SchemaFactory to forward that state to SchemaFactoryAlpha.
+ *
+ * @beta
  */
 export class SchemaFactoryBeta<
 	out TScope extends string | undefined = string | undefined,
@@ -905,7 +935,7 @@ export class SchemaFactoryBeta<
 	/**
 	 * This property stores factory options without the {@link SchemaFactory.scope | scope}.
 	 */
-	public override readonly settings: SchemaFactoryBetaOptions;
+	public declare readonly settings: SchemaFactoryBetaOptions;
 
 	/**
 	 * Creates a schema factory with optional defaults for object schemas.
@@ -915,11 +945,7 @@ export class SchemaFactoryBeta<
 	public constructor(
 		scopeOrOptions: TScope | (SchemaFactoryBetaOptions & { readonly scope: TScope }),
 	) {
-		super(typeof scopeOrOptions === "object" ? scopeOrOptions.scope : scopeOrOptions);
-		this.settings =
-			typeof scopeOrOptions === "object"
-				? { objectOptions: scopeOrOptions.objectOptions }
-				: {};
+		super(scopeOrOptions);
 	}
 
 	/**
@@ -1316,7 +1342,14 @@ export class SchemaFactoryBeta<
 /**
  * {@link SchemaFactory} with additional alpha APIs.
  *
+ * @remarks
+ * Use {@link (asAlpha:6)} to access these APIs on an existing factory.
+ *
+ * @see {@link SchemaFactoryBeta}
+ * @see {@link asBeta}
+ *
  * @alpha
+ *
  * @privateRemarks
  * When building schema, when `options` is not provided, `TCustomMetadata` is inferred as `unknown`.
  * If desired, this could be made to infer `undefined` instead by adding overloads for everything,
@@ -1329,7 +1362,7 @@ export class SchemaFactoryAlpha<
 	/**
 	 * This property stores factory options without the {@link SchemaFactory.scope | scope}.
 	 */
-	public override readonly settings: SchemaFactoryAlphaOptions;
+	public declare readonly settings: SchemaFactoryAlphaOptions;
 
 	/**
 	 * Creates a schema factory with optional defaults for object schemas.
@@ -1339,11 +1372,7 @@ export class SchemaFactoryAlpha<
 	public constructor(
 		scopeOrOptions: TScope | (SchemaFactoryAlphaOptions & { readonly scope: TScope }),
 	) {
-		super(typeof scopeOrOptions === "object" ? scopeOrOptions.scope : scopeOrOptions);
-		this.settings =
-			typeof scopeOrOptions === "object"
-				? { objectOptions: scopeOrOptions.objectOptions }
-				: {};
+		super(scopeOrOptions);
 	}
 
 	/**
@@ -1500,14 +1529,52 @@ export class SchemaFactoryAlpha<
 	public static override readonly leaves = schemaStatics.leaves;
 
 	/**
-	 * {@inheritDoc SchemaStatics.optional}
+	 * Allows this location to read node types absent from the view schema.
+	 *
+	 * @remarks
+	 * Include the symbol in an alpha allowed-types list, for example `sf.required([Known, sf.unknown])`.
+	 * Use `[sf.unknown]` when no types are known.
+	 * Reads can return any tree node or leaf value, but writes must satisfy both the declared types and stored schema.
+	 * The marker contributes no insertable values, does not relax node-definition or field-kind checks, and is omitted from stored schema.
+	 * Use `TreeAlpha.schema(node) === sf.unknown` to identify a node with a generated runtime schema.
+	 * All factories share the same symbol.
 	 */
-	public static override readonly optional = schemaStatics.optional;
+	public static readonly unknown: UnknownSchema = unknownSchema;
 
 	/**
-	 * {@inheritDoc SchemaStatics.required}
+	 * The shared symbol that permits undeclared stored types in an allowed-types list.
 	 */
-	public static override readonly required = schemaStatics.required;
+	public readonly unknown: UnknownSchema = unknownSchema;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.types}
+	 */
+	public static override readonly types = schemaStaticsAlpha.types;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.types}
+	 */
+	public override readonly types = schemaStaticsAlpha.types;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.typesRecursiveAlpha}
+	 */
+	public static readonly typesRecursiveAlpha = schemaStaticsAlpha.typesRecursiveAlpha;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.typesRecursiveAlpha}
+	 */
+	public readonly typesRecursiveAlpha = schemaStaticsAlpha.typesRecursiveAlpha;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.optional}
+	 */
+	public static override readonly optional = schemaStaticsAlpha.optional;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.required}
+	 */
+	public static override readonly required = schemaStaticsAlpha.required;
 
 	/**
 	 * {@inheritDoc SchemaStatics.optionalRecursive}
@@ -1515,9 +1582,19 @@ export class SchemaFactoryAlpha<
 	public static override readonly optionalRecursive = schemaStatics.optionalRecursive;
 
 	/**
+	 * {@inheritDoc SchemaStaticsAlpha.optionalRecursiveAlpha}
+	 */
+	public static readonly optionalRecursiveAlpha = schemaStaticsAlpha.optionalRecursiveAlpha;
+
+	/**
 	 * {@inheritDoc SchemaStatics.requiredRecursive}
 	 */
 	public static override readonly requiredRecursive = schemaStatics.requiredRecursive;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.requiredRecursiveAlpha}
+	 */
+	public static readonly requiredRecursiveAlpha = schemaStaticsAlpha.requiredRecursiveAlpha;
 
 	/**
 	 * Like {@link SchemaFactory.identifier} but static and a factory function that can be provided {@link FieldProps}.
@@ -1530,14 +1607,14 @@ export class SchemaFactoryAlpha<
 	public override readonly leaves = schemaStatics.leaves;
 
 	/**
-	 * {@inheritDoc SchemaStatics.optional}
+	 * {@inheritDoc SchemaStaticsAlpha.optional}
 	 */
-	public override readonly optional = schemaStatics.optional;
+	public override readonly optional = schemaStaticsAlpha.optional;
 
 	/**
-	 * {@inheritDoc SchemaStatics.required}
+	 * {@inheritDoc SchemaStaticsAlpha.required}
 	 */
-	public override readonly required = schemaStatics.required;
+	public override readonly required = schemaStaticsAlpha.required;
 
 	/**
 	 * {@inheritDoc SchemaStatics.optionalRecursive}
@@ -1545,9 +1622,19 @@ export class SchemaFactoryAlpha<
 	public override readonly optionalRecursive = schemaStatics.optionalRecursive;
 
 	/**
+	 * {@inheritDoc SchemaStaticsAlpha.optionalRecursiveAlpha}
+	 */
+	public readonly optionalRecursiveAlpha = schemaStaticsAlpha.optionalRecursiveAlpha;
+
+	/**
 	 * {@inheritDoc SchemaStatics.requiredRecursive}
 	 */
 	public override readonly requiredRecursive = schemaStatics.requiredRecursive;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.requiredRecursiveAlpha}
+	 */
+	public readonly requiredRecursiveAlpha = schemaStaticsAlpha.requiredRecursiveAlpha;
 
 	/**
 	 * {@inheritdoc SchemaStaticsAlpha.withDefault}
@@ -1605,16 +1692,21 @@ export class SchemaFactoryAlpha<
 	 */
 	public mapAlpha<
 		Name extends TName,
-		const T extends ImplicitAllowedTypes,
+		const T extends ImplicitAllowedTypesAlpha,
 		const TCustomMetadata = unknown,
 	>(
 		name: Name,
 		allowedTypes: T,
-		options?: NodeSchemaOptionsAlpha<TCustomMetadata>,
-	): MapNodeCustomizableSchema<ScopedSchemaName<TScope, Name>, T, true, TCustomMetadata> {
+		options?: CollectionSchemaOptionsAlpha<TCustomMetadata>,
+	): MapNodeCustomizableSchema<
+		ScopedSchemaName<TScope, Name>,
+		AllowedTypesWithUnknown<T>,
+		true,
+		TCustomMetadata
+	> {
 		return mapSchema(
 			scoped<TScope, TName, Name>(this, name),
-			allowedTypes,
+			normalizeUnknownAllowedTypes(allowedTypes),
 			true,
 			true,
 			options,
@@ -1629,16 +1721,45 @@ export class SchemaFactoryAlpha<
 		Name extends TName,
 		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
 		const TCustomMetadata = unknown,
-	>(name: Name, allowedTypes: T, options?: NodeSchemaOptionsAlpha<TCustomMetadata>) {
-		return this.mapAlpha(
-			name,
+	>(name: Name, allowedTypes: T, options?: CollectionSchemaOptionsAlpha<TCustomMetadata>) {
+		return mapSchema(
+			scoped<TScope, TName, Name>(this, name),
 			allowedTypes as T & ImplicitAllowedTypes,
+			/* implicitlyConstructable */ false,
+			/* useMapPrototype */ false,
 			options,
 		) as unknown as MapNodeCustomizableSchemaUnsafe<
 			ScopedSchemaName<TScope, Name>,
 			T,
 			TCustomMetadata
 		>;
+	}
+
+	/**
+	 * Alpha version of {@link SchemaFactoryAlpha.mapRecursive} accepting the unknown-type marker.
+	 * @param name - The schema name within this factory.
+	 * @param allowedTypes - Known types and the optional unknown-type marker.
+	 * @param options - Options for this schema and its content fields.
+	 * @returns A recursive collection schema with concrete insertion types.
+	 */
+	public mapRecursiveAlpha<
+		Name extends TName,
+		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
+		const TCustomMetadata = unknown,
+	>(
+		name: Name,
+		allowedTypes: T,
+		options?: CollectionSchemaOptionsAlpha<TCustomMetadata>,
+	): MapNodeCustomizableSchemaUnsafe<
+		ScopedSchemaName<TScope, Name>,
+		AllowedTypesWithUnknown<T, true>,
+		TCustomMetadata
+	> {
+		return this.mapRecursive(
+			name,
+			normalizeUnknownAllowedTypes<T, true>(allowedTypes),
+			options,
+		);
 	}
 
 	/**
@@ -1655,27 +1776,27 @@ export class SchemaFactoryAlpha<
 	 */
 	public arrayAlpha<
 		const Name extends TName,
-		const T extends ImplicitAllowedTypes,
+		const T extends ImplicitAllowedTypesAlpha,
 		const TCustomMetadata = unknown,
 	>(
 		name: Name,
 		allowedTypes: T,
-		options?: NodeSchemaOptionsAlpha<TCustomMetadata>,
+		options?: CollectionSchemaOptionsAlpha<TCustomMetadata>,
 	): ArrayNodeCustomizableSchemaAlpha<
 		ScopedSchemaName<TScope, Name>,
-		T,
+		AllowedTypesWithUnknown<T>,
 		true,
 		TCustomMetadata
 	> {
 		return arraySchema(
 			scoped<TScope, TName, Name>(this, name),
-			allowedTypes,
+			normalizeUnknownAllowedTypes(allowedTypes),
 			true,
 			true,
 			options ?? {},
 		) as unknown as ArrayNodeCustomizableSchemaAlpha<
 			ScopedSchemaName<TScope, Name>,
-			T,
+			AllowedTypesWithUnknown<T>,
 			true,
 			TCustomMetadata
 		>;
@@ -1689,16 +1810,45 @@ export class SchemaFactoryAlpha<
 		const Name extends TName,
 		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
 		const TCustomMetadata = unknown,
-	>(name: Name, allowedTypes: T, options?: NodeSchemaOptionsAlpha<TCustomMetadata>) {
-		return this.arrayAlpha(
-			name,
+	>(name: Name, allowedTypes: T, options?: CollectionSchemaOptionsAlpha<TCustomMetadata>) {
+		return arraySchema(
+			scoped<TScope, TName, Name>(this, name),
 			allowedTypes as T & ImplicitAllowedTypes,
-			options,
+			false,
+			true,
+			options ?? {},
 		) as unknown as ArrayNodeCustomizableSchemaUnsafe<
 			ScopedSchemaName<TScope, Name>,
 			T,
 			TCustomMetadata
 		>;
+	}
+
+	/**
+	 * Alpha version of {@link SchemaFactoryAlpha.arrayRecursive} accepting the unknown-type marker.
+	 * @param name - The schema name within this factory.
+	 * @param allowedTypes - Known types and the optional unknown-type marker.
+	 * @param options - Options for this schema and its content fields.
+	 * @returns A recursive collection schema with concrete insertion types.
+	 */
+	public arrayRecursiveAlpha<
+		const Name extends TName,
+		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
+		const TCustomMetadata = unknown,
+	>(
+		name: Name,
+		allowedTypes: T,
+		options?: CollectionSchemaOptionsAlpha<TCustomMetadata>,
+	): ArrayNodeCustomizableSchemaUnsafe<
+		ScopedSchemaName<TScope, Name>,
+		AllowedTypesWithUnknown<T, true>,
+		TCustomMetadata
+	> {
+		return this.arrayRecursive(
+			name,
+			normalizeUnknownAllowedTypes<T, true>(allowedTypes),
+			options,
+		);
 	}
 
 	/**
@@ -1715,16 +1865,21 @@ export class SchemaFactoryAlpha<
 	 */
 	public recordAlpha<
 		const Name extends TName,
-		const T extends ImplicitAllowedTypes,
+		const T extends ImplicitAllowedTypesAlpha,
 		const TCustomMetadata = unknown,
 	>(
 		name: Name,
 		allowedTypes: T,
-		options?: NodeSchemaOptionsAlpha<TCustomMetadata>,
-	): RecordNodeCustomizableSchema<ScopedSchemaName<TScope, Name>, T, true, TCustomMetadata> {
+		options?: CollectionSchemaOptionsAlpha<TCustomMetadata>,
+	): RecordNodeCustomizableSchema<
+		ScopedSchemaName<TScope, Name>,
+		AllowedTypesWithUnknown<T>,
+		true,
+		TCustomMetadata
+	> {
 		return recordSchema({
 			identifier: scoped<TScope, TName, Name>(this, name),
-			info: allowedTypes,
+			info: normalizeUnknownAllowedTypes(allowedTypes),
 			customizable: true,
 			implicitlyConstructable: true,
 			nodeOptions: options,
@@ -1743,7 +1898,7 @@ export class SchemaFactoryAlpha<
 		Name extends TName,
 		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
 		const TCustomMetadata = unknown,
-	>(name: Name, allowedTypes: T, options?: NodeSchemaOptionsAlpha<TCustomMetadata>) {
+	>(name: Name, allowedTypes: T, options?: CollectionSchemaOptionsAlpha<TCustomMetadata>) {
 		const RecordSchema = recordSchema({
 			identifier: scoped<TScope, TName, Name>(this, name),
 			info: allowedTypes as T & ImplicitAllowedTypes,
@@ -1771,6 +1926,43 @@ export class SchemaFactoryAlpha<
 			/* TConstructorExtra */ undefined,
 			/* TCustomMetadata */ TCustomMetadata
 		>;
+	}
+
+	/**
+	 * Alpha version of {@link SchemaFactoryAlpha.recordRecursive} accepting the unknown-type marker.
+	 * @param name - The schema name within this factory.
+	 * @param allowedTypes - Known types and the optional unknown-type marker.
+	 * @param options - Options for this schema and its content fields.
+	 * @returns A recursive collection schema with concrete insertion types.
+	 */
+	public recordRecursiveAlpha<
+		Name extends TName,
+		const T extends System_Unsafe.ImplicitAllowedTypesUnsafe,
+		const TCustomMetadata = unknown,
+	>(
+		name: Name,
+		allowedTypes: T,
+		options?: CollectionSchemaOptionsAlpha<TCustomMetadata>,
+	): TreeNodeSchemaClass<
+		ScopedSchemaName<TScope, Name>,
+		NodeKind.Record,
+		TreeRecordNodeUnsafe<AllowedTypesWithUnknown<T, true>> &
+			WithType<ScopedSchemaName<TScope, Name>, NodeKind.Record>,
+		{
+			readonly [P in string]: System_Unsafe.InsertableTreeNodeFromImplicitAllowedTypesUnsafe<
+				AllowedTypesWithUnknown<T, true>
+			>;
+		},
+		false,
+		AllowedTypesWithUnknown<T, true>,
+		undefined,
+		TCustomMetadata
+	> {
+		return this.recordRecursive(
+			name,
+			normalizeUnknownAllowedTypes<T, true>(allowedTypes),
+			options,
+		);
 	}
 
 	/**

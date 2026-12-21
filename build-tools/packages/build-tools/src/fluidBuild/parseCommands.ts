@@ -29,8 +29,12 @@ export function parseConcurrentlyCommand(
 	onNpmCommand: (scriptName: string) => void,
 	onDirectCommand: (command: string) => void,
 ): void {
-	const steps = command.substring("concurrently ".length).split(/ +/);
-	for (const step of steps) {
+	// Each quoted argument is a complete command; remove its outer quoting before recursion.
+	const steps = command
+		.substring("concurrently ".length)
+		.matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g);
+	for (const [, doubleQuoted, singleQuoted, unquoted] of steps) {
+		const step = doubleQuoted?.replace(/\\(["\\$`])/g, "$1") ?? singleQuoted ?? unquoted;
 		const npmMatch = regexNpmConcurrentlySpec.exec(step);
 		if (npmMatch?.groups !== undefined) {
 			const scriptSpec = npmMatch.groups.script;

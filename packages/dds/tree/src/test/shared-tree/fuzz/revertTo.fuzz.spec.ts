@@ -12,7 +12,7 @@ import {
 } from "@fluid-private/test-dds-utils";
 
 import { ForestTypeExpensiveDebug } from "../../../shared-tree/index.js";
-import { SharedTreeTestFactory, validateFuzzTreeConsistency } from "../../utils.js";
+import { validateFuzzTreeConsistency } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -21,6 +21,7 @@ import {
 } from "./fuzzEditGenerators.js";
 import { fuzzReducer } from "./fuzzEditReducers.js";
 import {
+	SharedTreeFuzzTestFactory,
 	createOnCreate,
 	deterministicIdCompressorFactory,
 	failureDirectory,
@@ -48,14 +49,18 @@ describe("Fuzz - revertTo", () => {
 		takeAsync(opsPerRun, makeOpGenerator(weights));
 
 	const model: DDSFuzzModel<
-		SharedTreeTestFactory,
+		SharedTreeFuzzTestFactory,
 		Operation,
-		DDSFuzzTestState<SharedTreeTestFactory>
+		DDSFuzzTestState<SharedTreeFuzzTestFactory>
 	> = {
 		workloadName: "revert to random past revision",
-		factory: SharedTreeTestFactory.build(createOnCreate(populatedInitialState), undefined, {
-			forest: ForestTypeExpensiveDebug,
-		}),
+		factory: SharedTreeFuzzTestFactory.build(
+			createOnCreate(populatedInitialState),
+			undefined,
+			{
+				forest: ForestTypeExpensiveDebug,
+			},
+		),
 		generatorFactory,
 		reducer: fuzzReducer,
 		validateConsistency: validateFuzzTreeConsistency,

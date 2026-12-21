@@ -1,6 +1,6 @@
 {
 	"name": "@fluidframework/core-utils",
-	"version": "3.17.0",
+	"version": "3.18.0",
 	"description": "Not intended for use outside the Fluid client repo.",
 	"homepage": "https://fluidframework.com",
 	"repository": {
@@ -12,6 +12,15 @@
 	"author": "Microsoft and contributors",
 	"sideEffects": false,
 	"type": "module",
+	"imports": {
+		"#debugAssertions": {
+			"types": "./lib/skipInProduction.dev.d.ts",
+			"production": "./lib/skipInProduction.prod.js",
+			"development": "./lib/skipInProduction.dev.js",
+			"node": "./lib/skipInProduction.dev.js",
+			"default": "./lib/skipInProduction.prod.js"
+		}
+	},
 	"exports": {
 		".": {
 			"types": "./lib/public.d.ts",
@@ -104,7 +113,7 @@
 		"@fluid-tools/build-cli": "catalog:buildTools",
 		"@fluidframework/build-common": "^2.0.3",
 		"@fluidframework/build-tools": "catalog:buildTools",
-		"@fluidframework/core-utils-previous": "npm:@fluidframework/core-utils@3.15.0",
+		"@fluidframework/core-utils-previous": "npm:@fluidframework/core-utils@3.16.0",
 		"@fluidframework/eslint-config-fluid": "catalog:eslint",
 		"@microsoft/api-extractor": "7.60.1",
 		"@types/mocha": "^10.0.10",

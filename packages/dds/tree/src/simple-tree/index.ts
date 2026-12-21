@@ -68,6 +68,14 @@ export {
 export { walkFieldSchema } from "./walkFieldSchema.js";
 export type { UnsafeUnknownSchema, Insertable } from "./unsafeUnknownSchema.js";
 export {
+	unknownSchema,
+	type UnknownSchema,
+	type AllowedTypesAlpha,
+	type ImplicitAllowedTypesAlpha,
+	type AllowedTypesWithUnknown,
+	type AllowedTypesFullFromMixedAlpha,
+} from "./core/index.js";
+export {
 	type CommitRevision,
 	type ITree,
 	type TreeView,
@@ -120,6 +128,8 @@ export {
 	type SchemaFactoryAlphaOptions,
 	type SchemaStaticsAlpha,
 	type NodeProvider,
+	type CollectionFieldPropsAlpha,
+	type CollectionSchemaOptionsAlpha,
 	type ObjectSchemaOptionsAlpha,
 	type ObjectSchemaOptionsBeta,
 	type ObjectSchemaOptions,
@@ -247,6 +257,7 @@ export {
 	type VoidTransactionCallbackStatusBeta,
 	rollback,
 	generateSchemaFromSimpleSchema,
+	generateSchemaDefinitions,
 	replaceConciseTreeHandles,
 	replaceHandles,
 	replaceVerboseTreeHandles,
@@ -385,6 +396,7 @@ export {
 	type TreeSchema,
 	type TransitiveSchemaInfo,
 	createTreeSchema,
+	schemaAllowsUnknownTypes,
 	getSchemaUpgradeCandidate,
 	SchemaComponent,
 	toStoredSchema,

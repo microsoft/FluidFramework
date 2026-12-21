@@ -27,7 +27,16 @@ import type {
 	ISummarizeResults,
 } from "./summaryResultTypes.js";
 
+/**
+ * Collects the results and failure telemetry category for one summary attempt.
+ */
 export class SummarizeResultBuilder {
+	/**
+	 * The category captured when the attempt fails, before result consumers can observe later cancellation.
+	 * Failures without an explicit classification remain errors.
+	 */
+	public failureCategory: "generic" | "error" = "error";
+
 	public readonly summarySubmitted = new Deferred<
 		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		SummarizeResultPart<SubmitSummaryResult, SubmitSummaryFailureData>
@@ -46,6 +55,7 @@ export class SummarizeResultBuilder {
 	 * If submit fails, all three results fail.
 	 * If op broadcast fails, only op broadcast result and ack nack result fails.
 	 * If ack nack fails, only ack nack result fails.
+	 * @param failureCategory - Telemetry category captured by the generator for this failure.
 	 */
 	public fail(
 		message: string,
@@ -55,11 +65,14 @@ export class SummarizeResultBuilder {
 		submitFailureResult?: SubmitSummaryFailureData,
 		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		nackSummaryResult?: INackSummaryResult,
+		failureCategory: "generic" | "error" = "error",
 	): void {
 		assert(
 			!this.receivedSummaryAckOrNack.isCompleted,
 			0x25e /* "no reason to call fail if all promises have been completed" */,
 		);
+
+		this.failureCategory = failureCategory;
 
 		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		const result: SummarizeResultPart<undefined> = {
