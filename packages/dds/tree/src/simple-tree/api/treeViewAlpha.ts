@@ -134,7 +134,7 @@ export interface InitializeOptions {
 	 * Since retention is local to each SharedTree instance, apply the policy to clients that need this history or can write summaries.
 	 * Increasing retention cannot recover metadata whose commit has already been trimmed.
 	 */
-	readonly customMetadata?: JsonCompatibleReadOnlyObject;
+	readonly initialCommitMetadata?: JsonCompatibleReadOnlyObject;
 }
 
 /**
@@ -175,7 +175,7 @@ export interface TreeViewAlpha<
 	 *
 	 * Initialization records the stored schema and content together in a single commit.
 	 * The stored schema includes staged schema upgrades declared by {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy}.
-	 * To attach information about tree creation to that commit, pass {@link InitializeOptions.customMetadata | options.customMetadata}.
+	 * To attach information about tree creation to that commit, pass {@link InitializeOptions.initialCommitMetadata | options.initialCommitMetadata}.
 	 *
 	 * If the initial content fails schema validation, you can retry on the same view with valid content.
 	 * An already initialized tree cannot be initialized again: this method throws without changing the tree or invalidating the view.
@@ -289,7 +289,7 @@ export namespace TreeViewAlpha {
 	 *
 	 * @remarks
 	 * This function creates a view using `config` and initializes the tree's stored schema and content in a single commit.
-	 * To record information about tree creation on that commit, pass {@link InitializeOptions.customMetadata | options.customMetadata};
+	 * To record information about tree creation on that commit, pass {@link InitializeOptions.initialCommitMetadata | options.initialCommitMetadata};
 	 * you do not need to wrap initialization in an outer transaction.
 	 *
 	 * When creating a container, prefer to initialize its tree before attaching it so other clients cannot open the tree before it is ready.

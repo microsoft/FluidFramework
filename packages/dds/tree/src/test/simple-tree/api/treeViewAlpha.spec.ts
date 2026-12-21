@@ -224,7 +224,7 @@ describe("treeViewAlpha", () => {
 						noteConfig,
 						// @ts-expect-error -- A JavaScript caller can supply a number for the string title.
 						{ title: 42 },
-						{ customMetadata: { attempt: "invalid" } },
+						{ initialCommitMetadata: { attempt: "invalid" } },
 					),
 				validateUsageError(/./),
 			);
@@ -233,7 +233,7 @@ describe("treeViewAlpha", () => {
 				tree,
 				noteConfig,
 				{ title: "Retry" },
-				{ customMetadata: { attempt: "valid" } },
+				{ initialCommitMetadata: { attempt: "valid" } },
 			);
 			assert.equal(view.root.title, "Retry");
 			assert.equal(view.branchHistory.length, 1);
@@ -259,7 +259,7 @@ describe("treeViewAlpha", () => {
 			assert.throws(
 				() =>
 					TreeViewAlpha.initializeNew(tree, numberConfig, 10, {
-						customMetadata: { tag: "rejected" },
+						initialCommitMetadata: { tag: "rejected" },
 					}),
 				validateUsageError(/initializ/i),
 			);
@@ -343,12 +343,12 @@ describe("treeViewAlpha", () => {
 						const options =
 							getter === "options"
 								? {
-										get customMetadata() {
+										get initialCommitMetadata() {
 											return { title: readChild() };
 										},
 									}
 								: {
-										customMetadata: {
+										initialCommitMetadata: {
 											get title() {
 												return readChild();
 											},
@@ -382,9 +382,9 @@ describe("treeViewAlpha", () => {
 						const sentinel = new Error("metadata getter failed");
 						const options =
 							failure === "cyclic metadata"
-								? { customMetadata: cyclic }
+								? { initialCommitMetadata: cyclic }
 								: {
-										get customMetadata(): never {
+										get initialCommitMetadata(): never {
 											throw sentinel;
 										},
 									};
@@ -398,7 +398,7 @@ describe("treeViewAlpha", () => {
 						assert.deepEqual(tree.exportSimpleSchema(), before);
 						assert.equal(Tree.status(input), TreeStatus.New);
 
-						const view = initialize({ customMetadata: { attempt: "retry" } });
+						const view = initialize({ initialCommitMetadata: { attempt: "retry" } });
 						assert.equal(view.root, input);
 						assert.equal(view.branchHistory.length, 1);
 						assert.deepEqual(view.branchHistory.getHead()?.custom, { attempt: "retry" });
@@ -409,7 +409,10 @@ describe("treeViewAlpha", () => {
 				it("ignores transaction options outside InitializeOptions", () => {
 					const { initialize } = prepareInitialization();
 					const options = {
-						customMetadata: { tag: "creation" },
+						initialCommitMetadata: { tag: "creation" },
+						get customMetadata(): never {
+							throw new Error("Initialization must only read initialCommitMetadata.");
+						},
 						preconditions: false,
 						get label(): never {
 							throw new Error("Initialization must not read transaction labels.");
@@ -441,7 +444,7 @@ describe("treeViewAlpha", () => {
 					},
 				};
 				const options = {
-					get customMetadata() {
+					get initialCommitMetadata() {
 						if (phase === "metadata") {
 							view.dispose();
 						}
@@ -463,7 +466,7 @@ describe("treeViewAlpha", () => {
 			view.initialize(
 				{ title: "Draft" },
 				{
-					get customMetadata() {
+					get initialCommitMetadata() {
 						assert.throws(
 							() => view.checkout.updateSchema(view.checkout.storedSchema),
 							validateUsageError(/forbidden during custom metadata evaluation/),
@@ -1057,7 +1060,7 @@ describe("view creation collaboration", () => {
 			const creator = await getTree(detached);
 			assert.equal(creator.isAttached(), false);
 			const initialized = TreeViewAlpha.initializeNew(creator, numberConfig, 5, {
-				customMetadata: { action: "create" },
+				initialCommitMetadata: { action: "create" },
 			});
 			if (subsequentEdit) {
 				initialized.root = 6;

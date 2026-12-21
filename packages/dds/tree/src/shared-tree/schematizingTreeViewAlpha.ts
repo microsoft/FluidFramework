@@ -5,7 +5,11 @@
 
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
-import type { ImplicitFieldSchema, InitializeOptions } from "../simple-tree/index.js";
+import type {
+	ImplicitFieldSchema,
+	InitializeOptions,
+	RunTransactionParamsAlpha,
+} from "../simple-tree/index.js";
 
 import type { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
 import { canInitialize } from "./schematizeTree.js";
@@ -18,17 +22,22 @@ type InitializingView = Pick<
 /**
  * Snapshots alpha initialization metadata before content is prepared.
  * @remarks
- * Metadata getters can access unhydrated input nodes, so they must run before hydration preparation records those nodes.
- * Since getters can also dispose the view, recheck it before continuing.
+ * Reading the initialization option can invoke application getters, so defer it to the checkout's guarded metadata snapshot.
+ * Those getters must run before hydration preparation because they can access unhydrated input nodes.
+ * After they run, recheck the view in case a getter disposed it.
  * @param view - The view being initialized.
  * @param options - The alpha initialization options to snapshot.
- * @returns Only the supported initialization options, with their metadata snapshotted.
+ * @returns Transaction options containing only the snapshotted initialization metadata.
  */
 export function prepareAlphaInitializeOptions(
 	view: InitializingView,
 	options: InitializeOptions,
-): InitializeOptions {
-	const customMetadata = view.checkout.snapshotCustomMetadata(options);
+): Pick<RunTransactionParamsAlpha, "customMetadata"> {
+	const customMetadata = view.checkout.snapshotCustomMetadata({
+		get customMetadata() {
+			return options.initialCommitMetadata;
+		},
+	});
 	checkAlphaInitialization(view);
 	return { customMetadata };
 }

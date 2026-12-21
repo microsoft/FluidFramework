@@ -783,7 +783,7 @@ export interface IndependentViewTelemetryOptions {
 
 // @alpha @input
 export interface InitializeOptions {
-    readonly customMetadata?: JsonCompatibleReadOnlyObject;
+    readonly initialCommitMetadata?: JsonCompatibleReadOnlyObject;
 }
 
 // @public @system

@@ -5,7 +5,7 @@
 ---
 Attach custom metadata when initializing a SharedTree
 
-To record information about how a tree was created, pass `customMetadata` to the alpha API `TreeViewAlpha.initializeNew` or `TreeViewAlpha.initialize` through the new optional `InitializeOptions` argument.
+To record information about how a tree was created, pass `initialCommitMetadata` to the alpha API `TreeViewAlpha.initializeNew` or `TreeViewAlpha.initialize` through the new optional `InitializeOptions` argument.
 The metadata is attached to the same commit that sets the initial stored schema and content, so you no longer need to wrap initialization in an outer transaction.
 
 To save this metadata in the document and share it with other clients, configure SharedTree with `minVersionForCollab` set to `"2.117.0"` or later before initializing the tree.
@@ -24,7 +24,7 @@ After configuring the collaboration format and history retention, you can initia
 
 ```typescript
 const view = TreeViewAlpha.initializeNew(tree, config, initialContent, {
-	customMetadata: { action: "create" },
+	initialCommitMetadata: { action: "create" },
 });
 ```
 

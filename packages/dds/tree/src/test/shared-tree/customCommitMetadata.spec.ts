@@ -159,7 +159,7 @@ describe("custom commit metadata", () => {
 				it("annotates the single creation commit and replicates it to a peer", () => {
 					const provider = new TestTreeProviderLite(2, makeFactory({ retainHistory: true }));
 					const [tree, peer] = provider.trees;
-					const view = initializeTree(tree, { customMetadata: { tag: "creation" } });
+					const view = initializeTree(tree, { initialCommitMetadata: { tag: "creation" } });
 					assert.deepEqual([...view.root], ["created"]);
 					assert.equal(view.branchHistory.length, 1);
 					assert.deepEqual(headMetadata(view.branchHistory), { tag: "creation" });
@@ -182,7 +182,7 @@ describe("custom commit metadata", () => {
 					const provider = new TestTreeProviderLite(1, factory);
 					const tree = provider.trees[0];
 					const metadata = { tag: "creation", nested: { count: 1 } };
-					const view = initializeTree(tree, { customMetadata: metadata });
+					const view = initializeTree(tree, { initialCommitMetadata: metadata });
 					metadata.nested.count = 2;
 					view.root.insertAtEnd("later");
 					provider.synchronizeMessages();
@@ -203,7 +203,7 @@ describe("custom commit metadata", () => {
 				schema: SchemaFactory.optional(SchemaFactory.number),
 			});
 			const view = TreeViewAlpha.initializeNew(provider.trees[0], optionalConfig, undefined, {
-				customMetadata: {},
+				initialCommitMetadata: {},
 			});
 			provider.synchronizeMessages();
 
