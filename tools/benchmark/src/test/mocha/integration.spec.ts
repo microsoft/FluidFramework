@@ -20,6 +20,7 @@ import {
 import { benchmarkIt } from "../../mocha/index.js";
 import { argv } from "node:process";
 import { visitSuitesArray } from "../../reporterUtilities.js";
+import { isChildProcess } from "../../Configuration.js";
 
 const sampleResult: CollectedData = [
 	{
@@ -108,15 +109,19 @@ describe("mocha integration", () => {
 	}
 
 	for (const hookName of ["before", "beforeEach", "afterEach", "after"] as const) {
-		for (const parallel of [false, true]) {
-			it(`reports ${hookName} hook failures${parallel ? " in parallel mode" : ""}`, () => {
+		for (const mode of ["serial", "parallel", "parentProcess"] as const) {
+			it(`reports ${hookName} hook failures in ${mode} mode`, function () {
+				if (mode === "parentProcess") {
+					this.timeout(10_000);
+				}
 				const directory = mkdtempSync(path.join(tmpdir(), "benchmark-hook-"));
 				try {
 					const reportFile = path.join(directory, "report.json");
 					const { stdout, stderr } = integrationTest(
 						[
 							...perfModeArgs,
-							...(parallel ? ["--parallel", "--jobs", "2"] : []),
+							...(mode === "parallel" ? ["--parallel", "--jobs", "2"] : []),
+							...(mode === "parentProcess" ? ["--parentProcess"] : []),
 							"--reporterOptions",
 							`reportFile=${reportFile}`,
 						],
@@ -132,9 +137,13 @@ describe("mocha integration", () => {
 					);
 					assert.match(stdout + stderr, /hook: failing hook.*failed:/);
 					assert.match(stdout + stderr, /Example Hook Error/);
-					assert.match(stdout, /hook: failing hook.*Example Hook Error/);
+					if (mode !== "parentProcess") {
+						assert.match(stdout, /hook: failing hook.*Example Hook Error/);
+					}
 					const count =
-						hookName === "before" || hookName === "beforeEach"
+						mode === "parentProcess" ||
+						hookName === "before" ||
+						hookName === "beforeEach"
 							? "0 out of 1"
 							: "1 out of 2";
 					assert.match(stdout, new RegExp(`Total +${count}`));
@@ -144,12 +153,26 @@ describe("mocha integration", () => {
 					visitSuitesArray({ content: report }, ({ content }) => {
 						for (const entry of content) {
 							if (!isSuiteNode(entry) && isResultError(entry.data)) {
-								assert.match(entry.benchmarkName, /hook: failing hook/);
+								if (mode === "parentProcess") {
+									assert.match(entry.benchmarkName, /hook benchmark/);
+									assert.match(
+										entry.data.error,
+										/^Child process logged errors:\nHook /,
+									);
+									assert.match(entry.data.error, /hook: failing hook/);
+									assert.match(entry.data.error, /Example Hook Error/);
+								} else {
+									assert.match(entry.benchmarkName, /hook: failing hook/);
+								}
 								errors.push(entry.data.error);
 							}
 						}
 					});
-					assert.deepEqual(errors, ["Example Hook Error"]);
+					if (mode === "parentProcess") {
+						assert.equal(errors.length, 1);
+					} else {
+						assert.deepEqual(errors, ["Example Hook Error"]);
+					}
 				} finally {
 					rmSync(directory, { recursive: true, force: true });
 				}
@@ -160,7 +183,10 @@ describe("mocha integration", () => {
 			describe(`${hookName}-hook-integration-inner`, () => {
 				const hook = { before, beforeEach, afterEach, after }[hookName];
 				hook("failing hook", () => {
-					throw new Error("Example Hook Error");
+					// Isolate parent-process failures to the child to verify error propagation.
+					if (!argv.includes("--parentProcess") || isChildProcess) {
+						throw new Error("Example Hook Error");
+					}
 				});
 				benchmarkIt({
 					title: "hook benchmark",

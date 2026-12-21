@@ -54,7 +54,12 @@ module.exports = class {
 						: String(err);
 				if (test.type === "hook") {
 					// Failed hooks emit neither EVENT_HOOK_END nor EVENT_TEST_END.
-					this.recordResult(test, { error });
+					if (isChildProcess) {
+						// Keep stdout limited to the benchmark result; the parent also propagates stderr.
+						process.stderr.write(`Hook ${test.fullTitle()} failed:\n${error}\n`);
+					} else {
+						this.recordResult(test, { error });
+					}
 					return;
 				}
 
