@@ -316,6 +316,10 @@ This documentation is intended to be kept up-to-date with the most recent releas
 
 For now, this means we publish documentation (including generated API documentation) for versions `1.x`, `2.x`, and `3.x`.
 
+-   For the current major version, `download-doc-models` uses Git to find the latest stable `client_v<major>.<minor>.<patch>` tag in `microsoft/FluidFramework`.
+    It downloads the API models published for that commit, not the unreleased code in the local checkout.
+    If the archive is missing, check the `publish-api-model-artifact` run for that release commit.
+-   Previous major versions use their `latest-v<major>.tar.gz` archives.
 -   We also support generating API documentation for the local repo code in local development only.
     See [Local API docs build](#local-api-docs-build), but these are not intended to be published.
 

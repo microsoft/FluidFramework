@@ -94,7 +94,7 @@ The symbol applies only to the selected location: adding it to a collection's ch
 Use `[sf.unknown]` when no types are known at that location.
 The symbol is view-only and is omitted from stored allowed types and node definitions.
 Other compatibility requirements, such as matching node definitions and field kinds, still apply.
-Unknown type support does not enable unknown object fields; see <ApiLink package="fluid-framework" api="ObjectSchemaOptions.allowUnknownOptionalFields">`allowUnknownOptionalFields`</ApiLink> for that separate option.
+To [omit an optional field](./index.mdx#removing-optional-fields-and-rolling-back-code) from an object schema, use <ApiLink package="fluid-framework" api="ObjectSchemaOptions.allowUnknownOptionalFields">`allowUnknownOptionalFields`</ApiLink>, not `sf.unknown`.
 
 ## Read and write through the view
 

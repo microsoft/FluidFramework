@@ -282,6 +282,31 @@ For comparing against serialized schemas without a live document, use <ApiLink p
 Its API documentation describes the persisted-schema input and validator options.
 Pair schema comparisons with the actual domain operations your rollout promises to support.
 
+To compare two view configurations with different staged upgrade policies, use <ApiLink package="fluid-framework" api="checkCompatibility">`checkCompatibility(documentConfig, clientConfig)`</ApiLink> from `@fluidframework/tree/alpha`.
+It uses the first policy to initialize the stored schema and the second to determine which upgrades the client can make.
+It does not account for later upgrades to an existing document.
+
+### Reading a snapshot compatibility error
+
+Use <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">`snapshotSchemaCompatibility`</ApiLink> to check your current schema against snapshots from earlier releases.
+Start with the two versions in the error message.
+Your current view must be able to view or upgrade documents from every historical snapshot.
+For versions at or above <ApiLink package="fluid-framework" api="SnapshotSchemaCompatibilityOptions.minVersionForCollaboration">`minVersionForCollaboration`</ApiLink>, the historical view must also be able to view or upgrade documents created with the current schema.
+
+If neither operation works, the error explains each failure separately:
+
+-   **Viewing failed** identifies what the view cannot read or write, such as an unsupported type in a field.
+-   **Upgrade failed** explains why an upgrade cannot resolve the difference.
+    If the proposed stored schema would still prevent viewing, the nested reason identifies the remaining conflict.
+
+For example, suppose you [remove `notes` from a task](./index.mdx#removing-optional-fields-and-rolling-back-code) and later reuse its stored key for a list instead of a string.
+Viewing fails because the new view does not accept strings.
+Upgrading fails because adding support for lists must preserve support for the strings that existing documents still allow.
+Use a new stored key for the list, even if no task currently has notes.
+
+The check compares schemas, not document contents, and [does not run older clients](./index.mdx#checking-compatibility).
+Use the diagnostics to investigate a failure, not as text to match in your tests.
+
 ## Tips
 
 -   **Use independent trees** for isolated tests that don't require a Fluid service connection.
@@ -289,7 +314,6 @@ Pair schema comparisons with the actual domain operations your rollout promises 
 -   **Use `StagedSchemaUpgradePolicy.permissive`** to enable _all_ staged upgrades at once — useful for broad integration tests that exercise the fully-upgraded schema without listing individual tokens.
 -   **Test all schema states**: original → staged → upgraded → cleanup (staged wrappers removed).
     Assert the expected compatibility actions and unsupported-client failures at each transition.
--   **Combine with** <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility">**`snapshotSchemaCompatibility`**</ApiLink> tests to catch regressions when your schema changes across releases.
 -   **Test edge cases**: What happens when a staged field is absent? When a staged type appears in a sequence? Ensure your application logic handles these gracefully.
 
 ## Testing Schema Libraries

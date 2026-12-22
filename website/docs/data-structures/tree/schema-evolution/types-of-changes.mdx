@@ -75,7 +75,7 @@ class Note extends factory.object("Note", {
 
 BC | FC
 ---| ---
-✅ if the **newer view's object schema** allows unknown optional fields\* | ✅
+✅ if the **newer view's object schema** allows unknown optional fields | ✅
 
 ```typescript
 // Remove the optional `color` field from application code.
@@ -88,7 +88,7 @@ class Note extends factory.object("Note", {
 ```
 
 On an existing document, the reduced view treats `color` as unknown content.
-It can still read and edit `id` and `text`, and later compatible upgrades retain `color` with its allowed types, referenced node definitions, and data.
+It can still read and edit `id` and `text` without an upgrade, and later compatible upgrades retain `color` with its allowed types, referenced node definitions, and data.
 Removing the view declaration therefore does not erase historical data or reduce document storage.
 
 In contrast, a new document initialized with the reduced view has no `color` field in its stored schema.

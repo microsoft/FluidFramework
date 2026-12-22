@@ -190,6 +190,33 @@ The RGB-capable library can preserve its existing package API while the applicat
 Conversely, removing `replaceText()` in favor of a differently named method would break the package API, but would not require a document upgrade if identifiers and stored fields stayed the same.
 Package versions are not document-schema versions.
 
+### Application-defined schema versions
+
+You do not need version numbers to [remove an optional field](./index.mdx#removing-optional-fields-and-rolling-back-code).
+Application-defined versions let you order changes that preserve the same content, such as switching between a required string field and an identifier field.
+
+:::caution Experimental preview
+
+Storing these versions requires an experimental format that is not suitable for production.
+Use the same Fluid Framework version on every client that opens a test document.
+Future releases might not be able to read it.
+
+:::
+
+To try the preview, first <ApiLink package="fluid-framework" api="SchemaIdentity.schemaVersion">configure SharedTree to write the experimental format</ApiLink>.
+Set <ApiLink package="fluid-framework" api="TreeViewConfigurationAlpha.schemaIdentity">`TreeViewConfigurationAlpha.schemaIdentity`</ApiLink> with <ApiLink package="fluid-framework" api="identifySchema">`identifySchema`</ApiLink> from `@fluidframework/tree/alpha`.
+Use a non-negative safe integer for the whole schema, as in `identifySchema({ schemaVersion: 2 })`, or assign versions to individual parts, as in `identifySchema({ schemaVersion: { tasks: 2, comments: 1 } })`.
+
+New documents start with the configured versions.
+Starting in Fluid Framework `3.16.0`, an additive upgrade keeps the highest version for each identifier, including identifiers the application omits.
+For example, suppose a document stores `{ tasks: 2, comments: 1 }`.
+If you roll back to `{ tasks: 1 }` and add an optional field, that document keeps both `tasks: 2` and `comments: 1`.
+New documents created after the rollback start with only `{ tasks: 1 }`.
+
+To switch between a required string and an identifier in a versioned document, include every stored identifier without decreasing any version, and increase at least one version or add an identifier.
+Reversing the change requires another increase.
+No version increase lets you discard previously allowed content or skip compatibility checks.
+
 ### Encapsulate representation changes
 
 Keep representation-specific operations behind a [component-root boundary](../schema-patterns/encapsulation-and-exports.mdx#encapsulate-a-component-root).
