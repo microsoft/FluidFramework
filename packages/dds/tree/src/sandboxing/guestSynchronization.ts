@@ -361,7 +361,7 @@ export class GuestSynchronization {
 		this.stop(new Error("Guest synchronization disposed before synchronization completed."));
 		this.#state = GuestSynchronizationState.Disposed;
 
-		// TODO: Support cleanup of already-broken checkouts and invalidation of retained node references.
+		// TODO: Support invalidation of retained node references.
 
 		this.hostCheckout.dispose();
 		if (!this.checkout.disposed) {

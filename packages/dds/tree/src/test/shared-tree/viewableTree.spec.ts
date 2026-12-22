@@ -109,6 +109,39 @@ describe("viewableTree", () => {
 				}
 			});
 
+			it("keeps automatic schema upgrades local until the branch is merged", () => {
+				const tree = makeTree();
+				const sourceView = tree.viewWith(config);
+				sourceView.initialize(1);
+				const before = tree.exportSimpleSchema();
+				const branch = tree.forkBranch();
+				const wider = new TreeViewConfigurationAlpha({
+					schema: [SchemaFactory.number, SchemaFactory.string],
+					autoUpgradeSchema: true,
+				});
+				try {
+					const branchView = branch.viewWith(wider);
+					assert.equal(branchView.root, 1);
+					branchView.root = "branch only";
+					assert.equal(sourceView.root, 1);
+					assert.deepEqual(tree.exportSimpleSchema(), before);
+					asAlpha(sourceView).merge(branchView);
+					assert.notDeepEqual(tree.exportSimpleSchema(), before);
+					assert.equal(sourceView.compatibility.canView, false);
+					sourceView.dispose();
+					const reopened = tree.viewWith(wider);
+					assert.equal(reopened.root, "branch only");
+					reopened.dispose();
+				} finally {
+					if (!branch.disposed) {
+						branch.dispose();
+					}
+					if (!sourceView.disposed) {
+						sourceView.dispose();
+					}
+				}
+			});
+
 			it("rejects forking during a source transaction", () => {
 				const tree = makeTree();
 				const sourceView = asAlpha(tree.viewWith(config));

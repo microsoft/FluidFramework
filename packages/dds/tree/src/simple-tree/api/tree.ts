@@ -81,22 +81,41 @@ import type { TreeViewAlpha } from "./treeViewAlpha.js";
  */
 export interface ViewableTree {
 	/**
-	 * Returns a {@link TreeView} using the provided schema.
-	 * If the stored schema is compatible with the view schema specified by `config`,
-	 * the returned {@link TreeView} will expose the root with a schema-aware API based on the provided view schema.
-	 * If the provided schema is incompatible with the stored schema, the view will instead expose a status indicating the incompatibility.
+	 * Returns a {@link TreeView} whose schema-aware API uses the schema specified by `config`.
 	 *
 	 * @remarks
+	 * By default, this method does not upgrade the stored schema.
+	 * If the stored schema supports the requested view, you can access {@link TreeView.root}.
+	 * Otherwise, inspect {@link TreeView.compatibility} and decide when to call {@link TreeView.upgradeSchema}; root access throws until the schemas are compatible.
+	 *
+	 * To let this method apply required upgrades, pass a {@link TreeViewConfigurationAlpha} with {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} set to `true`.
+	 * For an initialized tree, a permitted upgrade is applied before the view is returned.
+	 * If no permitted upgrade can make the view usable, the call throws instead of returning an incompatible view.
+	 * Upgrade errors propagate to the caller, and the failed call does not retain a view.
+	 * Since an upgrade changes the shared document, it can also affect other clients.
+	 *
+	 * Automatic upgrades leave already-viewable trees and uninitialized trees unchanged.
 	 * If the tree is uninitialized (has no schema and no content), use {@link TreeView.initialize} on the returned view to set the schema and content together.
-	 * Using `viewWith` followed by {@link TreeView.upgradeSchema} to initialize only the schema for a document is technically valid when the schema
-	 * permits trees with no content.
+	 * If the schema permits trees with no content, calling `upgradeSchema` on that view can instead initialize only the stored schema.
 	 *
-	 * Note that other clients can modify the document at any time, causing the view to change its compatibility status: see {@link TreeView.events} for how to handle invalidation in these cases.
+	 * Automatic upgrading applies only when this method creates the view.
+	 * Other clients can later change the document and invalidate the view, so use {@link TreeView.events} to handle subsequent compatibility changes.
 	 *
-	 * Only one schematized view may exist for a given ITree at a time.
-	 * If creating a second, the first must be disposed before calling `viewWith` again.
+	 * Because an automatically upgrading call can make an edit, it throws if the branch being viewed is applying a change, even when no upgrade is needed.
+	 * Defer calls made in response to these change notifications until the callback returns.
+	 * Catching this rejection inside the callback keeps the tree usable; an error that escapes a callback can invalidate the tree.
+	 *
+	 * Only one schematized view may exist for a given {@link ITree} at a time.
+	 * Dispose the current view before calling `viewWith` again.
 	 *
 	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree, or {@link (TreeViewAlpha:namespace).openExisting} to open an initialized one.
+	 *
+	 * @throws An error with `errorType: "usageError"` and `schemaUpgradeFailure: "incompatibleSchema"`
+	 * if automatic upgrades are enabled and an initialized tree cannot be viewed or upgraded.
+	 * For diagnostic details, read its `schemaViewIncompatibilityDetails` and `schemaUpgradeIncompatibilityDetails` properties.
+	 * Each is a `{ tag, value }` object: `tag` marks schema artifacts, and `value` contains the JSON-encoded incompatibility list.
+	 * @throws An error with `errorType: "usageError"` if automatic upgrades are enabled and the branch being viewed is applying a change.
+	 * This rejection occurs before a new view is created.
 	 *
 	 * @privateRemarks
 	 * TODO: Support adapters for handling out-of-schema data.
@@ -208,6 +227,10 @@ export interface ITreeAlpha extends ITree, ViewableTreeAlpha {
 	/**
 	 * Returns a view of the tree on the specified shared branch, using the provided schema.
 	 * See {@link ViewableTree.viewWith}.
+	 *
+	 * @remarks
+	 * A shared branch can have a different schema from the main branch, but edits using that difference have a known alpha limitation.
+	 * After an explicit or automatic upgrade succeeds, a later edit can still fail and invalidate the tree if it uses content that the main branch's schema does not allow, such as branch-only node types or fields.
 	 */
 	viewSharedBranchWith<TRoot extends ImplicitFieldSchema>(
 		branchId: string,
@@ -809,11 +832,12 @@ export interface UntypedTreeViewAlpha
  * See also {@link (TreeViewAlpha:interface) | TreeViewAlpha}, {@link TreeViewBeta} and {@link UntypedTreeView} for additional APIs that are in earlier stages of development.
  *
  * @privateRemarks
- * From an API design perspective, `upgradeSchema` could be merged into `viewWith` and/or `viewWith` could return errors explicitly on incompatible documents.
- * Such approaches would make it discoverable that out of schema handling may need to be done.
- * Doing that would however complicate trivial "hello world" style example slightly, as well as be a breaking API change.
- * It also seems more complex to handle invalidation with that pattern.
- * Thus this design was chosen at the risk of apps blindly accessing `root` then breaking unexpectedly when the document is incompatible.
+ * Keeping {@link TreeView.upgradeSchema} separate from {@link ViewableTree.viewWith} lets applications inspect compatibility before deciding whether to upgrade.
+ * Combining them, or rejecting incompatible documents by default, would make compatibility handling more discoverable but would also change existing behavior and complicate simple "hello world" examples.
+ * Neither approach removes the need to handle later invalidation, so the default API leaves the decision to the application.
+ * As a result, applications that access {@link TreeView.root} without checking compatibility can fail when opening an incompatible document.
+ * The alpha `autoUpgradeSchema` option lets existing `viewWith` callers opt into initial upgrades and rejection of incompatible documents without changing that default.
+ * Applications that opt in must still handle later compatibility changes.
  *
  * @see {@link (TreeViewAlpha:interface) | TreeViewAlpha}
  * @see {@link TreeViewBeta}
@@ -849,16 +873,22 @@ export interface TreeView<in out TSchema extends ImplicitFieldSchema> extends ID
 	readonly compatibility: SchemaCompatibilityStatus;
 
 	/**
-	 * When {@link SchemaCompatibilityStatus.canUpgrade} is true,
-	 * this can be used to modify the stored schema to make it compatible with the view.
+	 * Upgrades the stored schema to support this view when {@link SchemaCompatibilityStatus.canUpgrade} is true.
 	 * @remarks
+	 * Use this method when you want to control when an upgrade is applied, including after a later schema change or to enable an optional staged upgrade.
+	 * To apply required upgrades when opening the view instead, use {@link ViewableTree.viewWith} with the alpha option {@link ITreeViewConfigurationAlpha.autoUpgradeSchema} set to `true`.
+	 *
+	 * Check {@link SchemaCompatibilityStatus.canUpgrade} before calling this method; calling it when that flag is `false` is an error.
+	 * A permitted call can be a no-op if the requested schema changes have already been applied.
+	 * When an upgrade is applied, {@link SchemaCompatibilityStatus.canView} becomes `true` and {@link TreeView.root} becomes available.
+	 *
 	 * An upgrade makes the schema changes needed by this view while preserving content permitted by the existing stored schema.
 	 * For example, it can add an allowed type or make a required field optional, but cannot remove an allowed type that existing content may use.
 	 * Preserving content does not guarantee that other application versions can read newly allowed values, so check their compatibility before deploying the change.
 	 *
-	 * When the stored schema is upgraded, {@link SchemaCompatibilityStatus.canView} becomes `true`, and {@link TreeView.root} becomes available.
-	 *
-	 * Use {@link SchemaCompatibilityStatus.canUpgrade} to check whether calling this method is permitted; calling it when that flag is `false` is an error.
+	 * While this branch is applying a change, calls that would edit the stored schema throw, but no-op upgrades remain allowed.
+	 * Defer required upgrades in response to these change notifications until the callback returns.
+	 * Catching this rejection inside the callback keeps the tree usable; an error that escapes a callback can invalidate the tree.
 	 *
 	 * When using {@link TreeViewConfigurationAlpha} with a {@link ITreeViewConfigurationAlpha.stagedUpgradePolicy},
 	 * the configured policy selects which staged upgrades to enable.
