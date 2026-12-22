@@ -67,6 +67,7 @@ export type {
 export {
 	asTreeViewAlpha,
 	TreeViewAlpha,
+	type InitializeOptions,
 	type ViewExistingFailure,
 	type ViewExistingResult,
 	type ViewExistingSuccess,

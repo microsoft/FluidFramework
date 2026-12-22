@@ -1558,6 +1558,21 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	/**
+	 * Validates metadata for alpha initialization without starting a transaction.
+	 * @remarks
+	 * Reuses transaction metadata's edit guard and JSON normalization so invalid input can be rejected before content preparation.
+	 * @param options - Options containing the metadata to read and snapshot.
+	 * @returns A JSON-normalized copy of the metadata, or `undefined` if none was supplied.
+	 */
+	@throwIfBroken
+	public snapshotCustomMetadata(
+		options: { readonly customMetadata?: JsonCompatibleReadOnlyObject } | undefined,
+	): JsonCompatibleReadOnlyObject | undefined {
+		this.#checkNotDisposed();
+		return this.#snapshotCustomMetadata(options);
+	}
+
+	/**
 	 * Reads and snapshots metadata under the edit lock, since getters and serialization hooks can run application code.
 	 */
 	#snapshotCustomMetadata(

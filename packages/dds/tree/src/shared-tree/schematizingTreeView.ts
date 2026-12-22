@@ -47,6 +47,7 @@ import {
 	type StagedSchemaUpgradePolicy,
 	type TreeViewConfiguration,
 	type TreeViewAlpha,
+	type InitializeOptions,
 	type TreeViewSchemaVersions,
 	type InsertableField,
 	type ReadableField,
@@ -97,6 +98,10 @@ import {
 } from "../util/index.js";
 
 import { canInitialize, initialize, initializerFromChunk } from "./schematizeTree.js";
+import {
+	checkAlphaInitialization,
+	prepareAlphaInitializeOptions,
+} from "./schematizingTreeViewAlpha.js";
 import { exportSimpleSchema, getRuntimeSchemaDefinitions } from "./sharedTree.js";
 import { type CheckoutBase, TreeCheckout } from "./treeCheckout.js";
 
@@ -338,7 +343,7 @@ export class SchematizingSimpleTreeView<
 	// Opt out of `@breakingClass` during validation so the caller can retry on the same view.
 	// `runSchemaEdit` still breaks the checkout if initialization fails during the edit.
 	@throwIfBroken
-	public initialize(content: InsertableField<TRootSchema>): void {
+	public initialize(content: InsertableField<TRootSchema>, options?: InitializeOptions): void {
 		this.ensureUndisposed();
 
 		const compatibility = this.compatibility;
@@ -346,6 +351,8 @@ export class SchematizingSimpleTreeView<
 			throw new UsageError("Tree cannot be initialized more than once.");
 		}
 
+		const transactionOptions =
+			options === undefined ? undefined : prepareAlphaInitializeOptions(this, options);
 		const schema = toInitialSchema(
 			this.config.schema,
 			this.#stagedUpgradePolicy,
@@ -382,6 +389,10 @@ export class SchematizingSimpleTreeView<
 			},
 		);
 
+		if (transactionOptions !== undefined) {
+			checkAlphaInitialization(this);
+		}
+
 		// Reading initial content can run application getters. Recheck before entering the
 		// breaking edit scope in case the checkout observed an initialization during preparation.
 		if (!canInitialize(this.checkout)) {
@@ -404,7 +415,7 @@ export class SchematizingSimpleTreeView<
 						);
 					}),
 				);
-			});
+			}, transactionOptions);
 		});
 		if (schemaHash !== undefined) {
 			this.breaker.logger?.sendTelemetryEvent({
