@@ -5,7 +5,6 @@
 
 import { strict as assert } from "node:assert";
 
-import { IsoBuffer } from "@fluid-internal/client-utils";
 import {
 	BenchmarkType,
 	benchmarkDuration,
@@ -58,7 +57,7 @@ import type { JsonCompatibleReadOnly } from "../../util/index.js";
 import { iterationSettings } from "../memory/utils.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { FormattedTextTest } from "../text/formattedTextTest.js";
-import { configureBenchmarkHooks } from "../utils.js";
+import { configureBenchmarkHooks, serializedSummarySize } from "../utils.js";
 
 import {
 	assertApproximatelyConstant,
@@ -842,7 +841,7 @@ describe("Text benchmarks", () => {
 									title: `${size}-character document`,
 									run: async () => {
 										const { summary } = attachSummary(size);
-										const summarySize = IsoBuffer.from(JSON.stringify(summary)).byteLength;
+										const summarySize = serializedSummarySize(summary);
 										return [
 											{
 												name: "Summary size",
