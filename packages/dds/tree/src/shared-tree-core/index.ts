@@ -42,6 +42,8 @@ export {
 } from "./summaryTypes.js";
 export { VersionedSummarizer } from "./versionedSummarizer.js";
 
+export type { CompactionPairs } from "./compactionTypes.js";
+
 export type { ResubmitMachine } from "./resubmitMachine.js";
 export { DefaultResubmitMachine } from "./defaultResubmitMachine.js";
 

@@ -15,9 +15,18 @@ import {
 	type RevisionTag,
 	emptyDelta,
 } from "../../../core/index.js";
-import { EditManager } from "../../../shared-tree-core/index.js";
+import {
+	EditManager,
+	type Commit,
+	type SharedTreeBranch,
+} from "../../../shared-tree-core/index.js";
 import { type RecursiveReadonly, brand, makeArray } from "../../../util/index.js";
-import { TestChange, asDelta, testChangeFamilyFactory } from "../../testChange.js";
+import {
+	TestChange,
+	asDelta,
+	testChangeFamilyFactory,
+	type TestChangeFamily,
+} from "../../testChange.js";
 import { mintRevisionTag, testIdCompressor } from "../../utils.js";
 export type TestEditManager = EditManager<ChangeFamilyEditor, TestChange>;
 
@@ -514,4 +523,92 @@ function subscribeToLocalBranch<TChange>(
 		// Reading the change property causes lazy computation to occur, and is important to accurately emulate SharedTree behavior
 		const _change = branchChange.change;
 	});
+}
+
+/**
+ * A {@link Commit} that is also usable as a {@link GraphCommit}.
+ * @remarks
+ * {@link Commit} declares `customMetadata` optionally, but these commits are handed to
+ * `addSequencedChanges`, which requires the `GraphCommit` shape where the property is always present.
+ */
+export type SequencedTestCommit = GraphCommit<TestChange> & { readonly sessionId: SessionId };
+
+/**
+ * Sequences `count` commits, each building on the last.
+ * @param manager - The edit manager to sequence commits on.
+ * @param count - The number of commits to sequence.
+ * @param startSequenceNumber - the sequence number of the first commit to sequence.
+ * @param startIntention - the intention of the first commit to sequence.
+ * @param sessionId - The session ID of the peer sequencing the commits. Defaults to `"1"`.
+ */
+export function sequencePeerCommits(
+	manager: EditManager<ChangeFamilyEditor, TestChange>,
+	count: number,
+	startSequenceNumber: number,
+	startIntention: number,
+	sessionId: SessionId = "1" as SessionId,
+): void {
+	for (let i = 0; i < count; i += 1) {
+		const intention = startIntention + i;
+		manager.addSequencedChanges(
+			[
+				{
+					change: TestChange.mint(
+						makeArray(intention - 1, (j) => j + 1),
+						[intention],
+					),
+					revision: mintRevisionTag(),
+					customMetadata: undefined,
+				},
+			],
+			sessionId,
+			brand(startSequenceNumber + i),
+			brand(startSequenceNumber + i - 1),
+			"main",
+		);
+	}
+}
+
+export function applyLocalCommit(
+	manager: EditManager<ChangeFamilyEditor, TestChange>,
+	inputContext: readonly number[] = [],
+	intention: number | number[] = [],
+): SequencedTestCommit {
+	return applyBranchCommit(manager.getLocalBranch("main"), inputContext, intention);
+}
+
+export function applyBranchCommit(
+	branch: SharedTreeBranch<ChangeFamilyEditor, TestChange, TestChangeFamily>,
+	inputContext: readonly number[] = [],
+	intention: number | number[] = [],
+): SequencedTestCommit {
+	const revision = mintRevisionTag();
+	branch.apply(
+		{
+			change: TestChange.mint(inputContext, intention),
+			revision,
+		},
+		CommitKind.Default,
+		undefined,
+	);
+	const commit = branch.getHead();
+	return {
+		change: commit.change,
+		revision: commit.revision,
+		sessionId: "0" as SessionId,
+		customMetadata: commit.customMetadata,
+	};
+}
+
+export function peerCommit(
+	peer: SessionId = "1" as SessionId,
+	inputContext: readonly number[] = [],
+	intention: number | number[] = [],
+): SequencedTestCommit {
+	return {
+		change: TestChange.mint(inputContext, intention),
+		revision: mintRevisionTag(),
+		sessionId: peer,
+		customMetadata: undefined,
+	};
 }

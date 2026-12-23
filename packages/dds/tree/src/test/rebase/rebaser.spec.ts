@@ -5,17 +5,20 @@
 
 import { strict as assert } from "node:assert";
 
-import type {
-	ChangeRebaser,
-	ChangeFamily,
-	RevisionTag,
-	ChangeFamilyEditor,
-	ChangeDecodingContext,
-	ChangeEncodingContext,
+import {
+	type ChangeRebaser,
+	type ChangeFamily,
+	type RevisionTag,
+	type RevisionInfo,
+	type TaggedChange,
+	type ChangeFamilyEditor,
+	type ChangeDecodingContext,
+	type ChangeEncodingContext,
+	type GraphCommit,
+	invalidateRollbackCache,
+	rebaseBranch,
+	rollbackFromCommit,
 } from "../../core/index.js";
-// Allow importing from these specific files which are being tested:
-/* eslint-disable-next-line import-x/no-internal-modules */
-import { type GraphCommit, rebaseBranch } from "../../core/rebase/index.js";
 import { mintRevisionTag } from "../utils.js";
 import type { ICodecFamily } from "../../codec/index.js";
 
@@ -49,6 +52,12 @@ export class DummyChangeRebaser implements ChangeRebaser<typeof dummyChange> {
 		return new Set();
 	}
 
+	public getRevisionInfos(change: TaggedChange<typeof dummyChange>): readonly RevisionInfo[] {
+		return change.revision === undefined
+			? []
+			: [{ revision: change.revision, rollbackOf: change.rollbackOf }];
+	}
+
 	public changeRevision(): typeof dummyChange {
 		return {};
 	}
@@ -76,6 +85,29 @@ class DummyChangeFamily implements ChangeFamily<ChangeFamilyEditor, typeof dummy
 }
 
 describe("rebaser", () => {
+	describe("rollback cache", () => {
+		it("clears a cached rollback before the next use", () => {
+			// Example: invalidating a commit's cached inverse forces a new inverse, which is then reused.
+			// Setup
+			const rebaser = new DummyChangeRebaser();
+			const commit: DummyCommit = {
+				revision: mintRevisionTag(),
+				change: dummyChange,
+				customMetadata: undefined,
+			};
+			const first = rollbackFromCommit(rebaser, commit, mintRevisionTag, true);
+			assert.equal(rollbackFromCommit(rebaser, commit, mintRevisionTag), first);
+
+			// Act
+			invalidateRollbackCache(commit);
+			const replacement = rollbackFromCommit(rebaser, commit, mintRevisionTag, true);
+
+			// Verify
+			assert.notEqual(replacement, first);
+			assert.equal(rollbackFromCommit(rebaser, commit, mintRevisionTag), replacement);
+		});
+	});
+
 	/**
 	 * This suite of tests ensures that the `Rebaser` class properly structures its output branches.
 	 * It does not test the rebasing of the changes within the branches, only that the edges in the

@@ -68,16 +68,22 @@ import type { AtomIdAliasAllocator } from "./fieldChangeHandler.js";
 import { DefaultAtomIdAliasAllocator } from "./defaultAtomIdAliasAllocator.js";
 
 /**
+ * Inverts a modular change for undo or rollback.
+ *
  * @param change - The change to invert.
  * @param isRollback - Whether the inverted change is meant to rollback a change on a branch as is the case when
  * performing a sandwich rebase.
  * @param revisionForInvert - The revision for the invert changeset.
+ * @param fieldKinds - Field handlers used for inversion.
+ * @param getInverseRevision - Supplies distinct, stable inverse tags for multi-revision rollbacks.
+ * Required when `isRollback` is true and the input contains multiple revisions.
  */
 export function invertModularChange(
 	change: TaggedChange<ModularChangeset>,
 	isRollback: boolean,
 	revisionForInvert: RevisionTag,
 	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
+	getInverseRevision?: (originalRevision: RevisionTag) => RevisionTag,
 ): ModularChangeset {
 	strictRebaseValidation("Malformed invert input", () =>
 		isChangesetValid(change.change, fieldKinds),
@@ -100,6 +106,7 @@ export function invertModularChange(
 					},
 				],
 				revisionForInvert,
+				getInverseRevision,
 			)
 		: [{ revision: revisionForInvert }];
 
@@ -722,10 +729,24 @@ function invertBuilds(
 	return undefined;
 }
 
+/**
+ * Builds rollback metadata in reverse composition order, preserving each original revision as a rollback target.
+ */
 function getRevInfosForRollback(
 	revisions: readonly RevisionInfo[],
 	revisionForInvert: RevisionTag,
+	getInverseRevision?: (originalRevision: RevisionTag) => RevisionTag,
 ): readonly RevisionInfo[] {
-	assert(hasSingle(revisions), 0xdad /* Can only roll back a single revision at a time */);
-	return [{ revision: revisionForInvert, rollbackOf: revisions[0].revision }];
+	if (getInverseRevision === undefined) {
+		assert(
+			hasSingle(revisions),
+			"Rolling back multiple revisions requires an inverse revision allocator",
+		);
+		return [{ revision: revisionForInvert, rollbackOf: revisions[0].revision }];
+	}
+
+	return [...revisions].reverse().map(({ revision: originalRevision }) => ({
+		revision: getInverseRevision(originalRevision),
+		rollbackOf: originalRevision,
+	}));
 }

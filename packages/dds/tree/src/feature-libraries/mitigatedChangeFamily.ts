@@ -9,6 +9,7 @@ import type {
 	ChangeRebaser,
 	ProcessChangeFn,
 	RevisionMetadataSource,
+	RevisionInfo,
 	RevisionReplacer,
 	RevisionTag,
 	TaggedChange,
@@ -87,8 +88,11 @@ export function makeMitigatedRebaser<TChange>(
 			changes: TaggedChange<TChange>,
 			isRollback: boolean,
 			revision: RevisionTag,
+			getInverseRevision?: (originalRevision: RevisionTag) => RevisionTag,
 		): TChange => {
-			return withFallback(() => unmitigatedRebaser.invert(changes, isRollback, revision));
+			return withFallback(() =>
+				unmitigatedRebaser.invert(changes, isRollback, revision, getInverseRevision),
+			);
 		},
 		rebase: (
 			change: TaggedChange<TChange>,
@@ -106,6 +110,14 @@ export function makeMitigatedRebaser<TChange>(
 			} catch (error: unknown) {
 				onError(error);
 				return new Set();
+			}
+		},
+		getRevisionInfos: (change: TaggedChange<TChange>): readonly RevisionInfo[] => {
+			try {
+				return unmitigatedRebaser.getRevisionInfos(change);
+			} catch (error: unknown) {
+				onError(error);
+				return [];
 			}
 		},
 		changeRevision: (change: TChange, replacer: RevisionReplacer): TChange =>
