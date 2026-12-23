@@ -8,12 +8,13 @@ import { strict as assert } from "node:assert";
 import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
 import { asAlpha } from "../../../api.js";
+import { currentVersion } from "../../../codec/index.js";
 import { EmptyKey, moveToDetachedField, storedEmptyFieldSchema } from "../../../core/index.js";
 import {
 	defaultSchemaPolicy,
 	jsonableTreeFromFieldCursor,
 } from "../../../feature-libraries/index.js";
-import { TreeBeta } from "../../../shared-tree/index.js";
+import { TreeAlpha, TreeBeta } from "../../../shared-tree/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { getIncompatibilitiesInAllowedContent } from "../../../simple-tree/api/incompatibilities.js";
 import {
@@ -28,7 +29,13 @@ import {
 	schemaStatics,
 	toUpgradeSchema,
 } from "../../../simple-tree/index.js";
-import { expectSchemaEqual, TestSchemaRepository, TestTreeProviderLite } from "../../utils.js";
+import { ajvValidator } from "../../codec/index.js";
+import {
+	expectSchemaEqual,
+	getView,
+	TestSchemaRepository,
+	TestTreeProviderLite,
+} from "../../utils.js";
 
 /**
  * Asserts that two numeric enum values are equal.
@@ -1936,6 +1943,30 @@ describe("Schema Evolution Examples", () => {
 		}) {}
 
 		const v3ViewConfig = new TreeViewConfiguration({ schema: NoteV3 });
+
+		it("does not reuse a rejected note as the next root", () => {
+			const view = getView(v2ViewConfig);
+			view.initialize({ color: "red" });
+			const rejected = new NoteV2({ color: 1 });
+			assert.throws(
+				() => {
+					view.root = rejected;
+				},
+				validateUsageError(/not allowed/),
+			);
+
+			view.root = { color: "blue" };
+			assert.equal(view.root.color, "blue");
+			assert.notEqual(view.root, rejected);
+		});
+
+		it("round-trips a deprecated numeric color through compressed export and import", () => {
+			const options = { minVersionForCollab: currentVersion, jsonValidator: ajvValidator };
+			const note = new NoteV2({ color: 1 });
+			const compressed = TreeAlpha.exportCompressed(note, options);
+			const imported = TreeAlpha.importCompressed(NoteV2, compressed, options);
+			assert.equal(imported.color, 1);
+		});
 
 		/**
 		 * Open a V1 document with V2, then apply an upgrade that adds an optional label without changing the color declaration.
