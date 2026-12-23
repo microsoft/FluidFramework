@@ -231,6 +231,31 @@ function composeAllEdits(
 		crossFieldTable.newToBaseNodeId,
 	);
 
+	// A nested transaction can constrain a node inserted earlier in the same transaction.
+	// The node is detached in the composed input (including on redo), so constrain its
+	// insertion parent instead. A concurrent removal of that parent must still block the edit.
+	for (const newId of crossFieldTable.baseAttachIdToNewNodeId.values()) {
+		const id = normalizeNodeId(newId, composedNodeAliases);
+		const node = getFromChangeAtomIdMap(composedNodeChanges, id);
+		if (
+			node?.nodeExistsConstraint === undefined ||
+			getFromChangeAtomIdMap(composedNodeToParent, id)?.root === undefined
+		) {
+			continue;
+		}
+
+		const { nodeExistsConstraint, ...rest } = node;
+		setInChangeAtomIdMap(composedNodeChanges, id, rest);
+		const parent = getNodeParent(change2, newId).field?.nodeId;
+		if (parent !== undefined) {
+			const parentId = normalizeNodeId(parent, composedNodeAliases);
+			setInChangeAtomIdMap(composedNodeChanges, parentId, {
+				...getFromChangeAtomIdMap(composedNodeChanges, parentId),
+				nodeExistsConstraint,
+			});
+		}
+	}
+
 	return {
 		fieldChanges: composedFields,
 		nodeChanges: composedNodeChanges,
@@ -598,11 +623,7 @@ function composeNodeChanges(
 	revisionMetadata: RevisionMetadataSource,
 	fieldKinds: ReadonlyMap<FieldKindIdentifier, FlexFieldKind>,
 ): NodeChangeset {
-	// WARNING: this composition logic assumes that we never make compositions of the following form:
-	// change1: a changeset that impact the existence of a node
-	// change2: a node-exists constraint on that node.
-	// This is currently enforced by the fact that constraints which apply to the input context are included first in the composition.
-	// If that weren't the case, we would need to rebase the status of the constraint backward over the changes from change1.
+	// composeAllEdits handles constraints on nodes attached by the first change.
 	const nodeExistsConstraint = change1.nodeExistsConstraint ?? change2.nodeExistsConstraint;
 
 	// WARNING: this composition logic assumes that we never make compositions of the following form:
