@@ -49,6 +49,9 @@ Lets you specify the path to a custom reporter to output the tests' results.
 This package includes `dist/mocha/Reporter.js`.
 If you don't specify one, the default mocha reporter will take over and you won't see benchmark information.
 
+Failed Mocha hooks appear as error entries in the report and count as failures in the summary.
+This includes setup failures that prevent a benchmark from running and cleanup failures after a benchmark completes.
+
 ### `--reporterOptions reportFile=<output-path>`
 
 If you use the reporter from this package, you can set the output file path with this.

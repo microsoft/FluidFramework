@@ -23,7 +23,7 @@
 		"test": "node --test \"test/*.test.js\""
 	},
 	"dependencies": {
-		"@azure/identity": "4.13.2"
+		"@azure/identity": "4.14.1"
 	},
 	"devDependencies": {
 		"esbuild": "0.28.2",

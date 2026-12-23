@@ -1,5 +1,31 @@
 # @fluidframework/core-utils
 
+## 3.17.0
+
+### Minor Changes
+
+#### Disable Fluid's internal debug checks in production independently of minification ([#28903](https://github.com/microsoft/FluidFramework/pull/28903)) [d0345403a36](https://github.com/microsoft/FluidFramework/commit/d0345403a366b46477652b4a45eb11358a29208d)
+
+The package condition now determines whether Fluid runs its internal debug assertions and other development-only checks.
+Previously, production builds relied on the optimizer to disable these checks.
+
+| Build                   | Before                             | Now                                 |
+| ----------------------- | ---------------------------------- | ----------------------------------- |
+| Development, unminified | Run                                | Run                                 |
+| Development, minified   | Could be disabled by the optimizer | Run                                 |
+| Production, unminified  | Run                                | Disabled                            |
+| Production, minified    | Normally disabled by the optimizer | Disabled regardless of optimization |
+
+Plain Node.js still runs debug checks by default. To disable them, use `node --conditions=production`; setting `NODE_ENV=production` alone does not select that condition.
+The `production` condition takes precedence over `node`. Resolvers that select neither `development` nor `node` use the production fallback.
+
+Disabled checks do not run. Whether their code is also removed from the bundle depends on the optimizer.
+Ordinary assertions still enforce their conditions in every build.
+
+## 3.16.0
+
+Dependency updates only.
+
 ## 3.15.0
 
 Dependency updates only.
@@ -75,6 +101,7 @@ See [Removal of direct CommonJS support in v3.0](https://github.com/microsoft/Fl
 
 Fluid Framework Client packages no longer include type declaration compatibility entrypoints for TypeScript's legacy Node10 resolution mode (`"moduleResolution": "node"` or `"node10"`).
 Applications upgrading to Fluid Framework 3.0 must use one of the following supported configurations:
+
 - `"module": "Node16"` with `"moduleResolution": "Node16"`
 - `"module": "NodeNext"` with `"moduleResolution": "NodeNext"`
 - `"module": "ESNext"` with `"moduleResolution": "Bundler"`
@@ -385,6 +412,7 @@ field](https://nodejs.org/docs/latest-v18.x/api/packages.html#exports) to define
 TypeScript types and implementation code.
 
 This means that using Fluid Framework packages require the following TypeScript settings in tsconfig.json:
+
 - `"moduleResolution": "Node16"` with `"module": "Node16"`
 - `"moduleResolution": "Bundler"` with `"module": "ESNext"`
 

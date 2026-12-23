@@ -28,8 +28,9 @@ import {
 import { brand } from "../../util/index.js";
 import {
 	NodeKind,
-	normalizeAndEvaluateAnnotatedAllowedTypes,
+	normalizeAllowedTypesInternal,
 	type AnnotatedAllowedType,
+	type ImplicitAllowedTypes,
 	type SchemaUpgrade,
 	type TreeNodeSchema,
 } from "../core/index.js";
@@ -37,6 +38,7 @@ import {
 	createFieldSchema,
 	FieldKind,
 	FieldSchemaAlpha,
+	getFieldProps,
 	type FieldSchema,
 } from "../fieldSchema.js";
 import { LeafNodeSchema } from "../leafNodeSchema.js";
@@ -72,8 +74,12 @@ export interface UpgradeLocationCollector {
 }
 
 /**
- * Discriminated union (keyed on `mismatch`) of incompatibilities between a view and stored schema which
- * make it possible for content matching the stored schema to be incompatible with the view schema.
+ * A discriminated union of the differences between a view schema and a stored schema.
+ * The `mismatch` property is the key of the union.
+ *
+ * @remarks
+ * A difference with `tolerated` does not prevent viewing or upgrading.
+ * A difference without `tolerated` prevents viewing, because content that agrees with the stored schema can be incompatible with the view schema.
  */
 export type Incompatibility = FieldIncompatibility | NodeKindIncompatibility;
 
@@ -94,6 +100,11 @@ export interface FieldIncompatibilityLocation extends SchemaIncompatibilityLocat
 	 * Omitted when false.
 	 */
 	readonly viewIsStagedOptional?: true;
+	/**
+	 * True when this difference does not prevent viewing or upgrading.
+	 * This property is not present when the difference prevents viewing or upgrading.
+	 */
+	readonly tolerated?: true;
 }
 
 /**
@@ -197,17 +208,36 @@ function doesNodeKindMatchStoredNodeKind(
 /**
  * Finds and reports incompatibilities between a view schema and a stored schema which make "canView" false.
  *
- * Optionally collects upgrade location information for staged schema upgrades during the same walk.
- *
  * @remarks
- * See documentation on {@link Incompatibility} and its subtypes for details of possible incompatibilities.
+ * This function does not return the differences that {@link getDiscrepanciesInAllowedContent} returns with `tolerated`.
  */
 export function* getIncompatibilitiesInAllowedContent(
 	view: TreeSchema,
 	stored: TreeStoredSchema,
+): Iterable<Incompatibility> {
+	for (const discrepancy of getDiscrepanciesInAllowedContent(view, stored)) {
+		if (!("tolerated" in discrepancy)) {
+			yield discrepancy;
+		}
+	}
+}
+
+/**
+ * Finds all differences between a view schema and a stored schema.
+ * The result also includes the differences that do not prevent viewing or upgrading.
+ *
+ * Optionally collects upgrade location information for staged schema upgrades during the same walk.
+ *
+ * @remarks
+ * For the types of differences, see {@link Incompatibility} and its subtypes.
+ * Each difference that does not prevent viewing or upgrading has its own entry, and that entry has `tolerated`.
+ */
+export function* getDiscrepanciesInAllowedContent(
+	view: TreeSchema,
+	stored: TreeStoredSchema,
 	upgradeCollector?: UpgradeLocationCollector,
 ): Iterable<Incompatibility> {
-	// check root field incompatibilities
+	// Check root field incompatibilities.
 	yield* getFieldIncompatibilities(
 		view.root,
 		stored.rootFieldSchema,
@@ -276,7 +306,7 @@ function* getNodeIncompatibilities(
 			}
 
 			yield* getAllowedTypeIncompatibilities(
-				normalizeAndEvaluateAnnotatedAllowedTypes(view.info).types,
+				view.info,
 				arrayStoredSchema,
 				brand(view.identifier),
 				EmptyKey,
@@ -293,7 +323,7 @@ function* getNodeIncompatibilities(
 			);
 
 			yield* getFieldIncompatibilities(
-				createFieldSchema(FieldKind.Optional, view.info),
+				createFieldSchema(FieldKind.Optional, view.info, getFieldProps(view) ?? {}),
 				(stored as MapNodeStoredSchema).mapFields,
 				identifier,
 				undefined,
@@ -308,7 +338,7 @@ function* getNodeIncompatibilities(
 			);
 
 			yield* getFieldIncompatibilities(
-				createFieldSchema(FieldKind.Optional, view.info),
+				createFieldSchema(FieldKind.Optional, view.info, getFieldProps(view) ?? {}),
 				(stored as MapNodeStoredSchema).mapFields,
 				identifier,
 				undefined,
@@ -409,7 +439,7 @@ function* getFieldIncompatibilities(
 	}
 
 	yield* getAllowedTypeIncompatibilities(
-		view.allowedTypesFull.evaluate().types,
+		view.allowedTypesFull,
 		stored.types,
 		identifier,
 		fieldKey,
@@ -423,11 +453,10 @@ function* getFieldIncompatibilities(
 
 	// This checks if the field kind in the view schema is not compatible with the stored schema.
 	// A staged optional field (optional in the view) is compatible with a required stored field
-	// during the rollout period — suppress the kind incompatibility in that case.
-	if (
-		viewKind.identifier !== stored.kind &&
-		!(view.isStagedOptional !== false && stored.kind === FieldKinds.required.identifier)
-	) {
+	// during the rollout period. Report that difference with `tolerated`.
+	if (viewKind.identifier !== stored.kind) {
+		const isToleratedStagedOptional =
+			view.isStagedOptional !== false && stored.kind === FieldKinds.required.identifier;
 		yield {
 			identifier,
 			fieldKey,
@@ -435,6 +464,7 @@ function* getFieldIncompatibilities(
 			view: viewKind.identifier,
 			stored: stored.kind,
 			...(view.isStagedOptional === false ? {} : { viewIsStagedOptional: true }),
+			...(isToleratedStagedOptional ? { tolerated: true } : {}),
 		} satisfies FieldKindIncompatibility;
 	}
 }
@@ -452,16 +482,17 @@ function* getFieldIncompatibilities(
  * @param fieldKey - If the key is missing, it indicates that this is the root field schema.
  */
 function* getAllowedTypeIncompatibilities(
-	view: readonly AnnotatedAllowedType<TreeNodeSchema>[],
+	view: ImplicitAllowedTypes,
 	stored: TreeTypeSet,
 	identifier: TreeNodeSchemaIdentifier | undefined,
 	fieldKey: FieldKey | undefined,
 	viewIsStagedOptional: boolean,
 	upgradeCollector?: UpgradeLocationCollector,
 ): Iterable<FieldIncompatibility> {
+	const allowedTypes = normalizeAllowedTypesInternal(view).evaluate();
 	// Collect staged allowed type upgrade locations if present.
 	if (upgradeCollector !== undefined) {
-		for (const allowedType of view) {
+		for (const allowedType of allowedTypes.types) {
 			if (allowedType.metadata.stagedSchemaUpgrade !== undefined) {
 				upgradeCollector.allowedType(
 					allowedType.metadata.stagedSchemaUpgrade,
@@ -471,14 +502,31 @@ function* getAllowedTypeIncompatibilities(
 		}
 	}
 
-	const incompatibilities = findExtraAllowedTypes(view, stored);
-	if (incompatibilities.view.length > 0 || incompatibilities.stored.length > 0) {
+	const incompatibilities = findExtraAllowedTypes(allowedTypes.types, stored);
+	if (
+		!allowedTypes.allowsUnknownTypes &&
+		(incompatibilities.view.length > 0 || incompatibilities.stored.length > 0)
+	) {
 		yield {
 			...incompatibilities,
 			identifier,
 			fieldKey,
 			mismatch: "allowedTypes",
 			...(viewIsStagedOptional ? { viewIsStagedOptional: true } : {}),
+		} satisfies AllowedTypeIncompatibility;
+	}
+	// Staged types that the stored schema does not allow yet do not prevent viewing or upgrading.
+	// These types get their own entry. The entry above can also show them as context.
+	if (incompatibilities.stagedView !== undefined) {
+		yield {
+			view: [],
+			stagedView: incompatibilities.stagedView,
+			stored: [],
+			identifier,
+			fieldKey,
+			mismatch: "allowedTypes",
+			...(viewIsStagedOptional ? { viewIsStagedOptional: true } : {}),
+			tolerated: true,
 		} satisfies AllowedTypeIncompatibility;
 	}
 }
@@ -555,16 +603,17 @@ function* computeObjectNodeIncompatibilities(
 		// If the stored schema has a field that's not in the view schema
 		// When the application has opted into it, we allow viewing documents which have additional
 		// optional fields in the stored schema that are not present in the view schema.
-		if (
-			!viewKeys.has(fieldKey) &&
-			(!view.allowUnknownOptionalFields || schema.kind !== FieldKinds.optional.identifier)
-		) {
+		// Report that difference with `tolerated`.
+		if (!viewKeys.has(fieldKey)) {
+			const isToleratedUnknownOptional =
+				view.allowUnknownOptionalFields && schema.kind === FieldKinds.optional.identifier;
 			yield {
 				identifier,
 				fieldKey,
 				mismatch: "fieldKind",
 				view: storedEmptyFieldSchema.kind,
 				stored: schema.kind,
+				...(isToleratedUnknownOptional ? { tolerated: true } : {}),
 			} satisfies FieldKindIncompatibility;
 		}
 	}

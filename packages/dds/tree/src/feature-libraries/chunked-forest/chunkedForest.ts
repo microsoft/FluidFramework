@@ -138,6 +138,9 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 			0x76a /* Must release existing visitor before acquiring another */,
 		);
 
+		// acquireChild replaces a shared root with a copy even if the visitor never edits the tree.
+		// Notify readers now so they clear cursors that still point at the old root.
+		this.#events.emit("beforeChange");
 		const rootSequenceEditor = this.#rootSequence.acquireEditor();
 		const rootScope = rootSequenceEditor.acquireChild(0);
 		const compressor = {
@@ -384,6 +387,7 @@ export class ChunkedForest implements IEditableForest, WithBreakable {
 		);
 		if (destination.parent === undefined) {
 			cursorToMove.setToDetachedSequence(destination.fieldKey);
+			cursorToMove.state = ITreeSubscriptionCursorState.Current;
 			return TreeNavigationResult.Ok;
 		}
 		const result = this.tryMoveCursorToNode(destination.parent, cursorToMove);

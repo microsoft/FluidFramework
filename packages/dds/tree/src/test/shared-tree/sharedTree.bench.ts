@@ -44,7 +44,7 @@ import {
 	readWideFlexTree,
 	readWideTreeAsJSObject,
 } from "../scalableTestTrees.js";
-import { insert } from "../sequenceRootUtils.js";
+import { insert, jsonSequenceRootSchema } from "../sequenceRootUtils.js";
 import {
 	StringArray,
 	TestTreeProviderLite,
@@ -78,7 +78,6 @@ const nodesCountDeep = [
 		: []),
 ];
 
-// TODO: ADO#7111 Schema should be fixed to enable schema based encoding.
 const factory = configuredSharedTree({
 	jsonValidator: FormatValidatorBasic,
 	treeEncodeType: TreeCompressionStrategy.Uncompressed,
@@ -341,8 +340,9 @@ describe("SharedTree benchmarks", () => {
 						do {
 							// Setup
 							const provider = new TestTreeProviderLite(1, factory);
-							// TODO: specify a schema for these trees.
 							const [tree] = provider.trees;
+							tree.kernel.checkout.updateSchema(jsonSequenceRootSchema);
+							provider.synchronizeMessages();
 							for (let i = 0; i < size; i++) {
 								insert(tree.kernel.checkout, i, "test");
 							}
@@ -385,6 +385,8 @@ describe("SharedTree benchmarks", () => {
 								// Since this setup one collects data from one iteration, assert that this is what is expected.
 								assert.equal(state.iterationsPerBatch, 1);
 								const provider = new TestTreeProviderLite(peerCount, factory);
+								provider.trees[0].kernel.checkout.updateSchema(jsonSequenceRootSchema);
+								provider.synchronizeMessages();
 
 								// This is the start of the stream of commits.
 								// Earlier commits are less out of date and therefore not representative.
@@ -454,6 +456,8 @@ describe("SharedTree benchmarks", () => {
 			);
 			const sender = provider.trees[0];
 			const receiver = provider.trees[1];
+			sender.kernel.checkout.updateSchema(jsonSequenceRootSchema);
+			provider.synchronizeMessages();
 			sender.containerRuntime.pauseInboundProcessing();
 			receiver.containerRuntime.pauseInboundProcessing();
 			return { provider, sender, receiver };
