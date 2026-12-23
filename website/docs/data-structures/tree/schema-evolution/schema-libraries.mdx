@@ -205,12 +205,12 @@ Follow the [schema-change rules](./types-of-changes.mdx) when changing stored st
 Publish a policy that lets applications plan their rollout:
 
 -   **Format support and opt-in:** identify the first release supporting each representation and the controls for enabling schema upgrades and writes.
--   **Supported configurations:** document accepted child schemas, stable identifier construction, and which configuration choices affect stored schemas.
+-   **Supported configurations:** document accepted child schemas, [how identifiers are assigned](../schema-patterns/configuration-and-composition.mdx#avoiding-schema-identifier-collisions), and which configuration choices affect stored schemas.
     An unchanged factory signature does not guarantee an unchanged schema; defaults and contributed types can also change the result.
 -   **Deployment prerequisites:** identify the support applications must deploy before enabling an upgrade, including a suitable rollback build.
 -   **Write-mode lifetime:** announce when an old creation/write mode will be deprecated or removed, separately from support for existing data.
 
-Independently deployed applications may need model variants, feature flags, or compatibility thresholds.
+Independently deployed applications may need [model variants, feature flags, or compatibility thresholds](../schema-patterns/configuration-and-composition.mdx#versioning-configurable-libraries).
 These are explicit choices based on the library's compatibility policy, not automatic detection that every client has updated.
 
 ## Responsibilities of applications
