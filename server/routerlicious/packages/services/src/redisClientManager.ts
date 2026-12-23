@@ -78,6 +78,15 @@ export class ClientManager implements IClientManager {
 	}
 
 	/**
+	 * {@inheritDoc @fluidframework/server-services-core#IClientManager.getClientCount}
+	 */
+	public async getClientCount(tenantId: string, documentId: string): Promise<number> {
+		return this.redisClientConnectionManager
+			.getRedisClient()
+			.hlen(this.getKey(tenantId, documentId));
+	}
+
+	/**
 	 * Returns all clients currently connected including a keep alive time.
 	 * Should be used with delis read only client functionality.
 	 */
