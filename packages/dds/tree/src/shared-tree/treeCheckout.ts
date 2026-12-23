@@ -93,6 +93,8 @@ import {
 	SquashingTransactionStack,
 	SharedTreeBranch,
 	TransactionResult as InternalTransactionResult,
+	type BranchTrimmingEvents,
+	type BranchTrimState,
 	type SharedTreeBranchChange,
 	type SquashingTransactionOptions,
 	type Transactor,
@@ -129,6 +131,7 @@ import {
 	throwIfBroken,
 	type JsonCompatibleReadOnly,
 	type JsonCompatibleReadOnlyObject,
+	type Mutable,
 	type WithBreakable,
 } from "../util/index.js";
 
@@ -404,8 +407,17 @@ export function createTreeCheckout(
 		 * Providing a newer finalized ancestor can enable optimizations that depend on finalized history.
 		 */
 		getFinalizedCommit?: () => GraphCommit<SharedTreeChange>;
+		/**
+		 * See {@link CheckoutHistoryBound.maxRevertibles}.
+		 * Must not be provided with `branch`: the checkout trims the history of the branch it creates.
+		 */
+		maxRevertibles?: number;
 	},
 ): TreeCheckout {
+	assert(
+		args?.maxRevertibles === undefined || args.branch === undefined,
+		"History trimming requires the checkout to create its own branch",
+	);
 	const schema = args?.schema ?? new TreeStoredSchemaRepository();
 	const forest =
 		args?.forest ??
@@ -431,6 +443,7 @@ export function createTreeCheckout(
 			idCompressor,
 		);
 
+	const trimState: Mutable<BranchTrimState> = { trimmedCommitCount: 0 };
 	// TODO: If a branch is passed in, is it supposed to be local main?
 	// Otherwise shouldn't we set `isSharedBranch` to false?
 	const branch =
@@ -444,7 +457,7 @@ export function createTreeCheckout(
 			},
 			changeFamily,
 			() => idCompressor.generateCompressedId(),
-			{ trimmedCommitCount: 0 },
+			trimState,
 		);
 
 	return new TreeCheckout({
@@ -461,6 +474,10 @@ export function createTreeCheckout(
 		allowGroupedDetaches: args?.allowGroupedDetaches,
 		disposeForksAfterTransaction: true,
 		getFinalizedCommit: args?.getFinalizedCommit,
+		historyBound:
+			args?.maxRevertibles === undefined
+				? undefined
+				: { maxRevertibles: args.maxRevertibles, trimState },
 	});
 }
 
@@ -646,6 +663,34 @@ export interface TreeCheckoutOptions {
 	 * Defaults to the current root of the checkout's commit graph.
 	 */
 	readonly getFinalizedCommit?: () => GraphCommit<SharedTreeChange>;
+
+	/**
+	 * Bounds the number of revertibles created by this checkout that are valid at once, and the history the checkout retains.
+	 * @remarks
+	 * When defined, creating a revertible beyond {@link CheckoutHistoryBound.maxRevertibles} disposes the oldest valid revertible,
+	 * and after each commit is applied, the checkout trims the history of its branch to the commits that its valid revertibles need.
+	 * Trimming is skipped while a transaction is in progress, during change events, and while the branch has undisposed forks
+	 * (other than the branches held by revertibles).
+	 *
+	 * Must only be defined for a checkout that owns its branch and cannot switch it to another branch.
+	 * Forks of the checkout do not inherit this option.
+	 */
+	readonly historyBound?: CheckoutHistoryBound;
+}
+
+/**
+ * See {@link TreeCheckoutOptions.historyBound}.
+ */
+export interface CheckoutHistoryBound {
+	/**
+	 * The maximum number of revertibles created by the checkout that are valid at once.
+	 * Must be a positive integer or `Number.POSITIVE_INFINITY`.
+	 */
+	readonly maxRevertibles: number;
+	/**
+	 * The trim state shared by the checkout's branch and its forks, which the checkout updates when it trims the branch's history.
+	 */
+	readonly trimState: Mutable<BranchTrimState>;
 }
 
 /**
@@ -730,6 +775,65 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			SharedTreeChangeProcessingContext
 		>
 	>();
+
+	/**
+	 * {@inheritDoc TreeCheckoutOptions.historyBound}
+	 */
+	readonly #historyBound: CheckoutHistoryBound | undefined;
+
+	/**
+	 * Notifies this checkout's branch (and its forks) when `CheckoutBase.#trimHistory` trims the branch's history.
+	 * @remarks Defined if and only if `CheckoutBase.#historyBound` is defined.
+	 */
+	readonly #historyTrimmer: ReturnType<typeof createEmitter<BranchTrimmingEvents>> | undefined;
+
+	/**
+	 * Undisposed branches forked (directly or transitively) from this checkout's branch, excluding the branches held by this checkout's revertibles.
+	 * Each is mapped to a function which stops tracking its forks.
+	 * @remarks
+	 * Such a branch may share history with this checkout's branch, so history is not trimmed while any exist.
+	 * Only tracked when `CheckoutBase.#historyBound` is defined.
+	 */
+	readonly #liveForks = new Map<
+		SharedTreeBranch<
+			SharedTreeEditBuilder,
+			SharedTreeChange,
+			SharedTreeChangeProcessingContext
+		>,
+		() => void
+	>();
+
+	/**
+	 * Revertibles which were disposed because more than {@link CheckoutHistoryBound.maxRevertibles} revertibles were valid.
+	 */
+	readonly #revertiblesDisposedByLimit = new WeakSet<RevertibleAlpha>();
+
+	/**
+	 * The revision of the commit being reverted by a revertible which will be disposed once the revert completes.
+	 * @remarks
+	 * Such a revertible does not count toward {@link CheckoutHistoryBound.maxRevertibles} while the revert creates new revertibles.
+	 */
+	#revisionBeingReverted: RevisionTag | undefined;
+
+	/**
+	 * Incremented whenever an entry of `CheckoutBase.#revertibleCommitBranches` is added or removed.
+	 */
+	#revertibleCommitBranchesVersion = 0;
+
+	/**
+	 * The result of the last search by `CheckoutBase.#trimHistory` for the oldest commit its revertibles need.
+	 * @remarks
+	 * While the branch's history only grows by appending commits to `head`, and the revertibles do not change (`version`),
+	 * the oldest commit they need (`oldestNeeded`) stays the same, so it need not be searched for again.
+	 * `oldestNeeded` is undefined if some commit a revertible needs was not found in the branch's history.
+	 */
+	#retentionBoundary:
+		| {
+				readonly head: GraphCommit<SharedTreeChange>;
+				readonly oldestNeeded: GraphCommit<SharedTreeChange> | undefined;
+				readonly version: number;
+		  }
+		| undefined;
 
 	/**
 	 * The name of the telemetry event logged for calls to `CheckoutBase.#revertRevertible`.
@@ -817,6 +921,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		allowGroupedDetaches = () => false,
 		disposeForksAfterTransaction = true,
 		getFinalizedCommit,
+		historyBound,
 	}: TreeCheckoutOptions) {
 		this.#branch = branch;
 		this.isSharedBranch = isSharedBranch;
@@ -831,6 +936,14 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		this.#allowGroupedDetaches = allowGroupedDetaches;
 		this.disposeForksAfterTransaction = disposeForksAfterTransaction;
 		this.#getFinalizedCommitOverride = getFinalizedCommit;
+		this.#historyBound = historyBound;
+		if (historyBound === undefined) {
+			this.#historyTrimmer = undefined;
+		} else {
+			this.#historyTrimmer = createEmitter<BranchTrimmingEvents>();
+			branch.trimmer = this.#historyTrimmer;
+			this.#trackForks(branch);
+		}
 		this.#serializedChangeCodec = makeSerializedChangeCodec(
 			this.#changeFamily,
 			this.#jsonValidator,
@@ -1093,6 +1206,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 						if (this.transaction.size === 0) {
 							// The changes in a transaction squash commit have already applied to the checkout and are known to be valid, so we can validate the squash commit automatically.
 							this.#validateCommit(newHead);
+							this.#trimHistory();
 						}
 						break;
 					}
@@ -1192,11 +1306,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 								onRevertibleDisposed,
 								commitLabelTree,
 							);
-							this.#revertibleCommitBranches.set(
+							this.#registerRevertible(
 								revision,
+								revertible,
 								this.#transaction.branch.fork(commit),
 							);
-							this.#revertibles.set(revision, revertible);
 							return revertible;
 						};
 
@@ -1291,6 +1405,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 				this.#validateCommit(commit);
 			}
 		}
+		this.#trimHistory();
 	};
 
 	/**
@@ -1517,6 +1632,10 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	}
 
 	readonly #onAncestryTrimmed = (revisions: RevisionTag[]): void => {
+		for (const revision of revisions) {
+			// A trimmed commit can no longer settle, so its events will never be emitted.
+			this.#localCommitEventEmitters.delete(revision);
+		}
 		// When the branch is trimmed, we can garbage collect any repair data whose latest relevant revision is one of the
 		// trimmed revisions.
 		// Commits without repair data (such as inserts) need no edit to the forest.
@@ -1538,6 +1657,198 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			}
 		});
 	};
+
+	/**
+	 * Adds the forks of `branch` to `CheckoutBase.#liveForks` as they are created, along with their own forks.
+	 * @returns A function which stops tracking the forks of `branch`.
+	 */
+	#trackForks(
+		branch: SharedTreeBranch<
+			SharedTreeEditBuilder,
+			SharedTreeChange,
+			SharedTreeChangeProcessingContext
+		>,
+	): () => void {
+		return branch.events.on("fork", (fork) => {
+			this.#liveForks.set(fork, this.#trackForks(fork));
+			fork.events.on("dispose", () => this.#liveForks.delete(fork));
+		});
+	}
+
+	/**
+	 * Removes a branch held by a revertible of this checkout from `CheckoutBase.#liveForks`.
+	 * @remarks
+	 * The history that such a branch needs is retained by `CheckoutBase.#trimHistory`.
+	 * Its forks are not tracked: they hold revertibles cloned into this checkout, whose history is also retained,
+	 * or into forks of this checkout, which are tracked themselves.
+	 */
+	#untrackRevertibleBranch(
+		branch: SharedTreeBranch<
+			SharedTreeEditBuilder,
+			SharedTreeChange,
+			SharedTreeChangeProcessingContext
+		>,
+	): void {
+		this.#liveForks.get(branch)?.();
+		this.#liveForks.delete(branch);
+	}
+
+	/**
+	 * Registers `revertible`, which reverts the commit at the head of `branch`, as a revertible of this checkout.
+	 * @remarks
+	 * The revertible counts toward {@link CheckoutHistoryBound.maxRevertibles}, so registering it may dispose the oldest revertibles.
+	 */
+	#registerRevertible(
+		revision: RevisionTag,
+		revertible: RevertibleAlpha,
+		branch: SharedTreeBranch<
+			SharedTreeEditBuilder,
+			SharedTreeChange,
+			SharedTreeChangeProcessingContext
+		>,
+	): void {
+		this.#untrackRevertibleBranch(branch);
+		this.#revertibleCommitBranches.set(revision, branch);
+		this.#revertibleCommitBranchesVersion++;
+		this.#revertibles.set(revision, revertible);
+		this.#disposeRevertiblesOverLimit();
+	}
+
+	/**
+	 * Disposes the oldest revertibles until no more than {@link CheckoutHistoryBound.maxRevertibles} are valid.
+	 */
+	#disposeRevertiblesOverLimit(): void {
+		if (this.#historyBound === undefined) {
+			return;
+		}
+		const beingReverted =
+			this.#revisionBeingReverted !== undefined &&
+			this.#revertibles.has(this.#revisionBeingReverted)
+				? this.#revisionBeingReverted
+				: undefined;
+		let excess =
+			this.#revertibles.size -
+			this.#historyBound.maxRevertibles -
+			(beingReverted === undefined ? 0 : 1);
+		// `#revertibles` iterates in creation order, so the oldest revertibles come first.
+		for (const [revision, revertible] of this.#revertibles) {
+			if (excess <= 0) {
+				break;
+			}
+			if (revision !== beingReverted) {
+				this.#revertiblesDisposedByLimit.add(revertible);
+				revertible.dispose();
+				excess--;
+			}
+		}
+	}
+
+	/**
+	 * Trims the history of this checkout's branch to the commits that its valid revertibles need, if `CheckoutBase.#historyBound` is defined.
+	 * @remarks
+	 * The oldest commit needed by a revertible (or the head commit, if there are no revertibles) is retained along with all commits after it.
+	 * Its parent becomes the new base of the branch's history, and older commits are discarded together with the repair data that only they use.
+	 * The history is cut as `EditManager` trims the trunk, and the `ancestryTrimmed` event it emits is handled the same way.
+	 *
+	 * Must only be called once the head commit has been applied to the forest.
+	 * Does nothing while a transaction is in progress, while the edit lock is held, or while `CheckoutBase.#liveForks` is not empty.
+	 * The branch of a transaction is a fork, so this also does nothing while a transaction is ending.
+	 */
+	#trimHistory(): void {
+		const trimmer = this.#historyTrimmer;
+		if (
+			trimmer === undefined ||
+			this.#historyBound === undefined ||
+			this.disposed ||
+			this.#transaction.size > 0 ||
+			this.#editLock.isLocked ||
+			this.#liveForks.size > 0
+		) {
+			return;
+		}
+
+		const head = this.#transaction.branch.getHead();
+		const oldestNeeded = this.#findOldestNeededCommit(head);
+		this.#retentionBoundary = {
+			head,
+			oldestNeeded,
+			version: this.#revertibleCommitBranchesVersion,
+		};
+		if (oldestNeeded === undefined) {
+			// A revertible's commit is not in the retained history of this branch, so it is unclear what can be trimmed.
+			return;
+		}
+
+		const newBase = oldestNeeded.parent as Mutable<GraphCommit<SharedTreeChange>> | undefined;
+		if (newBase?.parent === undefined) {
+			return;
+		}
+		const trimmedCommits: Mutable<GraphCommit<SharedTreeChange>>[] = [];
+		findAncestor([newBase, trimmedCommits]);
+		const trimmedRevisions = trimmedCommits.map((commit) => commit.revision);
+		for (const commit of trimmedCommits) {
+			commit.wasTrimmed = true;
+		}
+		// The new base remains reachable as the sentinel commit of the remaining history,
+		// so release its change and metadata, which no longer have any use.
+		newBase.change = this.#changeFamily.rebaser.compose([]);
+		newBase.customMetadata = undefined;
+		// Dropping the parent removes all references to the older commits so they can be garbage collected.
+		delete newBase.parent;
+		// The trim state must be updated before notifying the branches, so that their commit counts are consistent.
+		this.#historyBound.trimState.trimmedCommitCount += trimmedRevisions.length;
+		trimmer.emit("ancestryTrimmed", trimmedRevisions);
+	}
+
+	/**
+	 * Finds the oldest commit of the history ending at `head` which is needed by a revertible of this checkout,
+	 * or `head` if there are no revertibles.
+	 * @returns The commit, or undefined if some commit a revertible needs is not in that history.
+	 * @remarks
+	 * Reuses `CheckoutBase.#retentionBoundary` when `head` was reached by appending commits to its `head`
+	 * and the revertibles have not changed since, so the time taken is proportional to the number of commits appended since then.
+	 * Otherwise, searches the history back to the oldest needed commit.
+	 */
+	#findOldestNeededCommit(
+		head: GraphCommit<SharedTreeChange>,
+	): GraphCommit<SharedTreeChange> | undefined {
+		if (this.#revertibleCommitBranches.size === 0) {
+			return head;
+		}
+
+		const boundary = this.#retentionBoundary;
+		if (boundary?.version === this.#revertibleCommitBranchesVersion) {
+			// Commits appended since the boundary was found are not needed by any revertible:
+			// every revertible's commit was already in the history (or missing from it) when the boundary was found.
+			for (
+				let commit: GraphCommit<SharedTreeChange> | undefined = head;
+				commit !== undefined;
+				commit = commit.parent
+			) {
+				if (commit === boundary.head) {
+					return boundary.oldestNeeded;
+				}
+			}
+		}
+
+		const neededCommits = new Set<GraphCommit<SharedTreeChange>>();
+		for (const revertibleBranch of this.#revertibleCommitBranches.values()) {
+			neededCommits.add(revertibleBranch.getHead());
+		}
+		let oldestNeeded = head;
+		let remaining = neededCommits.size - (neededCommits.has(oldestNeeded) ? 1 : 0);
+		while (remaining > 0) {
+			const parent = oldestNeeded.parent;
+			if (parent === undefined) {
+				return undefined;
+			}
+			oldestNeeded = parent;
+			if (neededCommits.has(oldestNeeded)) {
+				remaining--;
+			}
+		}
+		return oldestNeeded;
+	}
 
 	@breakingMethod
 	private withCombinedVisitor(fn: (visitor: DeltaVisitor) => void): void {
@@ -1623,6 +1934,11 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			},
 			revert: (releaseOrOptions: boolean | RevertOptionsAlpha = true) => {
 				if (revertible.status === RevertibleStatus.Disposed) {
+					if (checkout.#revertiblesDisposedByLimit.has(revertible)) {
+						throw new UsageError(
+							`Unable to revert a revertible that was disposed because more than ${checkout.#historyBound?.maxRevertibles} revertibles were valid (see "maxRevertibles").`,
+						);
+					}
 					throw new UsageError("Unable to revert a revertible that has been disposed.");
 				}
 
@@ -1630,18 +1946,25 @@ export abstract class CheckoutBase implements ITreeCheckout {
 					typeof releaseOrOptions === "boolean"
 						? { dispose: releaseOrOptions }
 						: releaseOrOptions;
-				const revertMetrics = checkout.#revertRevertible(
-					revision,
-					kind,
-					labelTree,
-					checkout.#snapshotCustomMetadata(options),
-				);
+				const disposeAfterRevert = options.dispose ?? true;
+				checkout.#revisionBeingReverted = disposeAfterRevert ? revision : undefined;
+				let revertMetrics: RevertMetrics;
+				try {
+					revertMetrics = checkout.#revertRevertible(
+						revision,
+						kind,
+						labelTree,
+						checkout.#snapshotCustomMetadata(options),
+					);
+				} finally {
+					checkout.#revisionBeingReverted = undefined;
+				}
 				checkout.#logger?.sendTelemetryEvent({
 					eventName: CheckoutBase.revertTelemetryEventName,
 					...revertMetrics,
 				});
 
-				if (options.dispose ?? true) {
+				if (disposeAfterRevert) {
 					revertible.dispose();
 				}
 			},
@@ -1663,15 +1986,19 @@ export abstract class CheckoutBase implements ITreeCheckout {
 					);
 				}
 
-				targetCheckout.#revertibleCommitBranches.set(revision, revertibleBranch.fork());
-
-				return this.#createRevertible(
+				const clone = this.#createRevertible(
 					revision,
 					kind,
 					targetCheckout,
 					onRevertibleDisposed,
 					labelTree,
 				);
+				// A clone into a checkout which already has a revertible for this commit shares that revertible's registration,
+				// so reverting or disposing either disposes both.
+				if (!targetCheckout.#revertibleCommitBranches.has(revision)) {
+					targetCheckout.#registerRevertible(revision, clone, revertibleBranch.fork());
+				}
+				return clone;
 			},
 			dispose: () => {
 				if (revertible.status === RevertibleStatus.Disposed) {
@@ -2133,7 +2460,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 
 	#disposeRevertible(revision: RevisionTag): void {
 		this.#revertibleCommitBranches.get(revision)?.dispose();
-		this.#revertibleCommitBranches.delete(revision);
+		if (this.#revertibleCommitBranches.delete(revision)) {
+			this.#revertibleCommitBranchesVersion++;
+		}
 		this.#revertibles.delete(revision);
 	}
 
@@ -2187,6 +2516,18 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			);
 		}
 
+		// Derive some stats about the reversion to return to the caller.
+		// This must read the history before the revert is applied: applying it can trim that history.
+		let revertAge = 0;
+		let currentCommit = headCommit;
+		while (commitToRevert.revision !== currentCommit.revision) {
+			revertAge++;
+
+			const parentCommit = currentCommit.parent;
+			assert(parentCommit !== undefined, 0x9a9 /* expected to find a parent commit */);
+			currentCommit = parentCommit;
+		}
+
 		// Install the original commit's label tree so the revert commit's metadata inherits
 		// the same labels. Reusing the captured tree (rather than wrapping it) ensures
 		// revert-of-revert does not introduce new nesting.
@@ -2202,17 +2543,6 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			);
 		} finally {
 			this.#labelTreeNode = previousLabelTreeNode;
-		}
-
-		// Derive some stats about the reversion to return to the caller.
-		let revertAge = 0;
-		let currentCommit = headCommit;
-		while (commitToRevert.revision !== currentCommit.revision) {
-			revertAge++;
-
-			const parentCommit = currentCommit.parent;
-			assert(parentCommit !== undefined, 0x9a9 /* expected to find a parent commit */);
-			currentCommit = parentCommit;
 		}
 
 		return { age: revertAge };
