@@ -58,7 +58,6 @@ data:
             "ephemeralDocumentTTLSec": {{ .Values.gitrest.git.ephemeralDocumentTTLSec }},
             "persistLatestFullSummary": {{ .Values.gitrest.git.persistLatestFullSummary }},
             "persistLatestFullEphemeralSummary": {{ .Values.gitrest.git.persistLatestFullEphemeralSummary }},
-            "repoPerDocEnabled": {{ .Values.gitrest.git.repoPerDocEnabled }},
             "enableRepositoryManagerMetrics": {{ .Values.gitrest.git.enableRepositoryManagerMetrics }},
             "apiMetricsSamplingPeriod": {{ .Values.gitrest.git.apiMetricsSamplingPeriod }},
             {{- if eq (toString .Values.gitrest.git.enableLowIoWrite) "initial" }}

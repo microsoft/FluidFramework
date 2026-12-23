@@ -155,7 +155,6 @@ export async function computeLowIoSummaryTreeEntries(
 			defaultFileSystemManagerFactory: inMemoryFsManagerFactory,
 		},
 		new NullExternalStorageManager(),
-		true /* repoPerDocEnabled */,
 		false /* enableRepositoryManagerMetrics */,
 	);
 	const inMemoryRepoManager = await inMemoryRepoManagerFactory.create({

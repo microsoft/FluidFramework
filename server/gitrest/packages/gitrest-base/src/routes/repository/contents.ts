@@ -5,7 +5,6 @@
 
 import { handleResponse } from "@fluidframework/server-services-shared";
 import { Router } from "express";
-import type nconf from "nconf";
 
 import {
 	checkSoftDeleted,
@@ -16,13 +15,14 @@ import {
 	logAndThrowApiError,
 } from "../../utils";
 
+/**
+ * Creates content lookup routes backed by document repositories.
+ */
 export function create(
-	store: nconf.Provider,
 	fileSystemManagerFactories: IFileSystemManagerFactories,
 	repoManagerFactory: IRepositoryManagerFactory,
 ): Router {
 	const router: Router = Router();
-	const repoPerDocEnabled: boolean = store.get("git:repoPerDocEnabled") ?? false;
 
 	// eslint-disable-next-line @typescript-eslint/no-misused-promises
 	router.get("/repos/:owner/:repo/contents/*", async (request, response, next) => {
@@ -38,12 +38,7 @@ export function create(
 					...repoManagerParams.fileSystemManagerParams,
 					rootDir: repoManager.path,
 				});
-				await checkSoftDeleted(
-					fsManager,
-					repoManager.path,
-					repoManagerParams,
-					repoPerDocEnabled,
-				);
+				await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 				return repoManager.getContent(request.query.ref as string, request.params[0]);
 			})
 			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));

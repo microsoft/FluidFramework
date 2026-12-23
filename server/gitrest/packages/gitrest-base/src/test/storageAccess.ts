@@ -91,10 +91,8 @@ export function checkInitialWriteStorageAccessBaselinePerformance(
 		? initialWriteStorageAccessBaselinePerformanceLowIo
 		: initialWriteStorageAccessBaselinePerformance;
 	const baseline = { ..._baseline, mkdir: _baseline.mkdir ?? 0 };
-	if (testMode.repoPerDocEnabled) {
-		// repoPerDoc adds a small amount of overhead for `mkdir`.
-		baseline.mkdir += 2;
-	}
+	// Creating a document repository adds two mkdir calls to the historical baseline.
+	baseline.mkdir += 2;
 	assertBaselineMaintained(baseline, callCount);
 }
 export function checkFullStorageAccessBaselinePerformance(
@@ -105,9 +103,7 @@ export function checkFullStorageAccessBaselinePerformance(
 		? fullTestStorageAccessBaselinePerformanceLowIo
 		: fullTestStorageAccessBaselinePerformance;
 	const baseline = { ..._baseline, mkdir: _baseline.mkdir ?? 0 };
-	if (testMode.repoPerDocEnabled) {
-		// repoPerDoc adds a small amount of overhead for `mkdir`.
-		baseline.mkdir += 2;
-	}
+	// Creating a document repository adds two mkdir calls to the historical baseline.
+	baseline.mkdir += 2;
 	assertBaselineMaintained(baseline, callCount);
 }

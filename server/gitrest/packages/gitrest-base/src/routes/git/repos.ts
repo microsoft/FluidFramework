@@ -3,11 +3,9 @@
  * Licensed under the MIT License.
  */
 
-import type { ICreateRepoParams } from "@fluidframework/gitresources";
 import { NetworkError } from "@fluidframework/server-services-client";
 import { handleResponse } from "@fluidframework/server-services-shared";
 import { Router } from "express";
-import type nconf from "nconf";
 
 import {
 	Constants,
@@ -16,12 +14,11 @@ import {
 	logAndThrowApiError,
 } from "../../utils";
 
-export function create(
-	store: nconf.Provider,
-	repoManagerFactory: IRepositoryManagerFactory,
-): Router {
+/**
+ * Creates document storage backfill and legacy repository compatibility routes.
+ */
+export function create(repoManagerFactory: IRepositoryManagerFactory): Router {
 	const router: Router = Router();
-	const repoPerDocEnabled: boolean = store.get("git:repoPerDocEnabled") ?? false;
 
 	router.post("/repos/:owner/:repo/internal/document-storage/backfill", (request, response) => {
 		const params = getRepoManagerParamsFromRequest(request);
@@ -30,7 +27,7 @@ export function create(
 			if (routing?.length !== 2 || routing.some((part) => part.length === 0)) {
 				throw new NetworkError(400, "Invalid document storage routing identity.", false);
 			}
-			if (!repoPerDocEnabled || params.isEphemeralContainer === true) {
+			if (params.isEphemeralContainer === true) {
 				throw new NetworkError(400, "Durable document storage is required.", false);
 			}
 			if (repoManagerFactory.backfillDocumentStorage === undefined) {
@@ -42,72 +39,21 @@ export function create(
 	});
 
 	/**
-	 * Creates a new git repository
+	 * Acknowledges legacy repository creation requests without accessing storage.
+	 * Document repositories are created by write APIs.
 	 */
 	router.post("/:owner/repos", (request, response, next) => {
-		if (repoPerDocEnabled) {
-			// GitRest now supports an alternative setup called "repo-per-doc model". In that setup,
-			// the idea is that we map Git repositories to Fluid documents - previously, we would map
-			// each repo to a tenantId, and each document would be a branch in that repo. "repo-per-doc"
-			// provides interesting advantages in terms of Git performance, Garbage Collection, etc.
-			// Traditionally, getOrCreateRepository() from services-utils would be used to create Git repos.
-			// Now, repos would be created "just in time" by GitRest Write APIs. To avoid making "repo-per-doc"
-			// a breaking change and to reduce changing components as much as possible, we scoped the change down
-			// to GitRest. In other words, getOrCreateRepository() will temporarily keep calling these "repo" APIs.
-			// But they will be no-op when `repoPerDocEnabled` is true. So in that case, we just reply with a
-			// dummy 201 response.
-			// TODO: remove this repos.ts file once Routerlicious can function without getOrCreateRepository().
-			return response.status(201).send();
-		}
-
-		const createParams = request.body as ICreateRepoParams;
-		if (!createParams?.name) {
-			return response.status(400).json("Invalid repo name");
-		}
-
-		const repoManagerParams = getRepoManagerParamsFromRequest(request);
-		const repoManagerP = repoManagerFactory
-			.create({ ...repoManagerParams, repoName: createParams.name })
-			.then(() => undefined)
-			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));
-
-		handleResponse(repoManagerP, response, undefined, undefined, 201);
+		return response.status(201).send();
 	});
 
 	/**
-	 * Retrieves an existing get repository
+	 * Acknowledges legacy repository lookup requests without accessing storage.
+	 * The returned name identifies the legacy tenant repository, not a document repository.
 	 */
 	router.get("/repos/:owner/:repo", (request, response, next) => {
 		const result = { name: request.params.repo };
 
-		if (repoPerDocEnabled) {
-			// GitRest now supports an alternative setup called "repo-per-doc model". In that setup,
-			// the idea is that we map Git repositories to Fluid documents - previously, we would map
-			// each repo to a tenantId, and each document would be a branch in that repo. "repo-per-doc"
-			// provides interesting advantages in terms of Git performance, Garbage Collection, etc.
-			// Traditionally, getOrCreateRepository() from services-utils would be used to create Git repos.
-			// Now, repos would be created "just in time" by GitRest Write APIs. To avoid making "repo-per-doc"
-			// a breaking change and to reduce changing components as much as possible, we scoped the change down
-			// to GitRest. In other words, getOrCreateRepository() will temporarily keep calling these "repo" APIs.
-			// But they will be no-op when `repoPerDocEnabled` is true. So in that case, we just reply with a
-			// dummy 200 response. Please note that the body of the response is semantically inaccurate, though:
-			// In the "repo-per-doc" model, the repo name would be `tenantId/documentId`. Here, we are using the
-			// body from the request sent by getOrCreateRepository(), which maps to `tenantId` only.
-			// getOrCreateRepository() does not have any knowledge about documentId, which means this route
-			// does not either. Since this is just a workaround until GitRest fully uses "repo-per-doc",
-			// it's ok for the repo name in the dummy response to be inaccurate - it's actually never read by
-			// getOrCreateRepository().
-			// TODO: remove this repos.ts file once Routerlicious can function without getOrCreateRepository().
-			return response.status(200).json(result);
-		}
-
-		const repoManagerParams = getRepoManagerParamsFromRequest(request);
-		const repoManagerP = repoManagerFactory
-			.open(repoManagerParams)
-			.then(() => result)
-			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));
-
-		handleResponse(repoManagerP, response);
+		return response.status(200).json(result);
 	});
 
 	return router;

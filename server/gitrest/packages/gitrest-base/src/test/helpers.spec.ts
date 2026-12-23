@@ -33,7 +33,6 @@ describe("helpers", () => {
 				{ useRepoOwner: false, baseDir: "/" },
 				{ defaultFileSystemManagerFactory: new MemFsManagerFactory() },
 				new NullExternalStorageManager(),
-				true,
 			);
 			await assert.rejects(
 				getRepoManagerFromWriteAPI(
@@ -48,7 +47,6 @@ describe("helpers", () => {
 						repoName: "tenant",
 						storageRoutingId: { tenantId: "tenant", documentId: "document" },
 					},
-					true,
 				),
 				(error: unknown) => error === failure,
 			);
@@ -62,7 +60,6 @@ describe("helpers", () => {
 					{ useRepoOwner: false, baseDir: "/" },
 					{ defaultFileSystemManagerFactory: new MemFsManagerFactory() },
 					new NullExternalStorageManager(),
-					true,
 				);
 				const repository = await getRepoManagerFromWriteAPI(
 					{
@@ -76,7 +73,6 @@ describe("helpers", () => {
 						repoName: "tenant",
 						storageRoutingId: { tenantId: "tenant", documentId: "document" },
 					},
-					true,
 					false,
 					missingStatus === 404,
 				);
@@ -98,35 +94,30 @@ describe("helpers", () => {
 							},
 						},
 						{ repoOwner: "owner", repoName: "tenant" },
-						true,
 					),
 					(error: unknown) => error === failure,
 				);
 			});
 		}
-		for (const ephemeral of [true, false]) {
-			it(`preserves missing-storage failure outside durable per-document writes, ephemeral=${ephemeral}`, async () => {
-				const failure = new NetworkError(404, "Missing");
-				await assert.rejects(
-					getRepoManagerFromWriteAPI(
-						{
-							open: async () => {
-								throw failure;
-							},
-							create: async () => {
-								throw new Error("Unexpected creation");
-							},
+		it("preserves missing-storage failure for an initial ephemeral write", async () => {
+			const failure = new NetworkError(404, "Missing");
+			await assert.rejects(
+				getRepoManagerFromWriteAPI(
+					{
+						open: async () => {
+							throw failure;
 						},
-						{ repoOwner: "owner", repoName: "tenant", isEphemeralContainer: ephemeral },
-						ephemeral,
-						false,
-						true,
-					),
-					(error: unknown) => error === failure,
-				);
-			});
-		}
-
+						create: async () => {
+							throw new Error("Unexpected creation");
+						},
+					},
+					{ repoOwner: "owner", repoName: "tenant", isEphemeralContainer: true },
+					false,
+					true,
+				),
+				(error: unknown) => error === failure,
+			);
+		});
 		for (const optimized of [false, true]) {
 			it(`creates an initial durable summary after missing storage, optimized=${optimized}`, async () => {
 				const fileSystem = new MemFsManagerFactory();
@@ -134,10 +125,9 @@ describe("helpers", () => {
 					{ useRepoOwner: false, baseDir: "/" },
 					{ defaultFileSystemManagerFactory: fileSystem },
 					new NullExternalStorageManager(),
-					true,
 				);
 				const config = new Provider({}).use("memory").defaults({
-					git: { repoPerDocEnabled: true, enableOptimizedInitialSummary: optimized },
+					git: { enableOptimizedInitialSummary: optimized },
 				});
 				const api = request(
 					express()
@@ -399,60 +389,56 @@ describe("helpers", () => {
 	});
 
 	describe("summary routes with malformed routing headers", () => {
-		for (const repoPerDocEnabled of [false, true]) {
-			const received: unknown[] = [];
-			const repositoryAccess: IRepositoryManagerFactory = {
-				open: async (params) => {
-					received.push(params);
-					throw new NetworkError(404, "Missing");
-				},
-				create: async (params) => {
-					received.push(params);
-					throw new NetworkError(404, "Missing");
-				},
-			};
-			const api = request(
-				express()
-					.use(express.json())
-					.use(
-						createSummaryRoutes(
-							new Provider({}).use("memory").defaults({ git: { repoPerDocEnabled } }),
-							{ defaultFileSystemManagerFactory: new MemFsManagerFactory() },
-							repositoryAccess,
-						),
+		const received: unknown[] = [];
+		const repositoryAccess: IRepositoryManagerFactory = {
+			open: async (params) => {
+				received.push(params);
+				throw new NetworkError(404, "Missing");
+			},
+			create: async (params) => {
+				received.push(params);
+				throw new NetworkError(404, "Missing");
+			},
+		};
+		const api = request(
+			express()
+				.use(express.json())
+				.use(
+					createSummaryRoutes(
+						new Provider({}).use("memory"),
+						{ defaultFileSystemManagerFactory: new MemFsManagerFactory() },
+						repositoryAccess,
 					),
-			);
+				),
+		);
 
-			it(`reaches storage for a well-formed header, repoPerDocEnabled=${repoPerDocEnabled}`, async () => {
+		it("reaches storage for a well-formed header", async () => {
+			received.length = 0;
+			await api
+				.get("/repos/owner/tenant/git/summaries/latest")
+				.set(Constants.StorageRoutingIdHeader, "tenant:document")
+				.expect(404);
+			assert.strictEqual(received.length, 1);
+		});
+
+		for (const header of ["tenant:document:extra", "tenant:", "tenant"]) {
+			it(`rejects ${JSON.stringify(header)}`, async () => {
 				received.length = 0;
 				await api
 					.get("/repos/owner/tenant/git/summaries/latest")
-					.set(Constants.StorageRoutingIdHeader, "tenant:document")
-					.expect(404);
-				assert.strictEqual(received.length, 1);
+					.set(Constants.StorageRoutingIdHeader, header)
+					.expect(400);
+				await api
+					.post("/repos/owner/tenant/git/summaries")
+					.set(Constants.StorageRoutingIdHeader, header)
+					.send({ type: "container", sequenceNumber: 1, entries: [], message: "m" })
+					.expect(400);
+				await api
+					.delete("/repos/owner/tenant/git/summaries")
+					.set(Constants.StorageRoutingIdHeader, header)
+					.expect(400);
+				assert.deepStrictEqual(received, []);
 			});
-
-			for (const header of ["tenant:document:extra", "tenant:", "tenant"]) {
-				it(`rejects ${JSON.stringify(
-					header,
-				)}, repoPerDocEnabled=${repoPerDocEnabled}`, async () => {
-					received.length = 0;
-					await api
-						.get("/repos/owner/tenant/git/summaries/latest")
-						.set(Constants.StorageRoutingIdHeader, header)
-						.expect(400);
-					await api
-						.post("/repos/owner/tenant/git/summaries")
-						.set(Constants.StorageRoutingIdHeader, header)
-						.send({ type: "container", sequenceNumber: 1, entries: [], message: "m" })
-						.expect(400);
-					await api
-						.delete("/repos/owner/tenant/git/summaries")
-						.set(Constants.StorageRoutingIdHeader, header)
-						.expect(400);
-					assert.deepStrictEqual(received, []);
-				});
-			}
 		}
 	});
 
