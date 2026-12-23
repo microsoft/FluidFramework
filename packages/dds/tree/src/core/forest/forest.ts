@@ -224,6 +224,12 @@ export interface ITreeSubscriptionCursor extends ITreeCursor {
 	fork(source?: string): ITreeSubscriptionCursor;
 
 	/**
+	 * Copies the position of a current cursor from the same forest.
+	 * This cursor must not be freed. The cursors can navigate independently after copying.
+	 */
+	copyFrom(source: ITreeSubscriptionCursor): void;
+
+	/**
 	 * Release any resources this cursor is holding onto.
 	 * After doing this, further use of this object other than reading `state` is forbidden (undefined behavior).
 	 */
@@ -232,7 +238,7 @@ export interface ITreeSubscriptionCursor extends ITreeCursor {
 	/**
 	 * Release any resources this cursor is holding onto.
 	 * After doing this, further use of this object other than reading `state` or passing to `tryGet`
-	 * or calling `free` is forbidden (undefined behavior).
+	 * or calling `copyFrom` or `free` is forbidden (undefined behavior).
 	 */
 	clear(): void;
 

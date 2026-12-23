@@ -17,6 +17,7 @@ import {
 	type TreeNodeStoredSchema,
 	type Value,
 	inCursorField,
+	inCursorNode,
 	mapCursorFields,
 	rootFieldKey,
 } from "../../core/index.js";
@@ -28,11 +29,12 @@ import {
 	FlexTreeEntityKind,
 	type FlexTreeField,
 	type HydratedFlexTreeNode,
+	type FlexTreeUnknownUnboxed,
 	flexTreeMarker,
 	flexTreeSlot,
 } from "./flexTreeTypes.js";
 import { LazyEntity } from "./lazyEntity.js";
-import { getCachedField, makeField } from "./lazyField.js";
+import { getCachedField, makeField, unboxedFlexNode } from "./lazyField.js";
 import { currentObserver } from "./observer.js";
 
 /**
@@ -53,6 +55,7 @@ export function getOrCreateHydratedFlexTreeNode(
 		context.checkout.forest.anchors.forget(anchor);
 		assert(cached.context === context, 0x782 /* contexts must match */);
 		assert(cached instanceof LazyTreeNode, 0x92c /* Expected LazyTreeNode */);
+		cached.restoreCursor(cursor);
 		return cached;
 	}
 	return new LazyTreeNode(context, cursor.type, cursor, anchorNode, anchor);
@@ -141,7 +144,32 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 			if (cursor.getFieldLength() === 0) {
 				return undefined;
 			}
-			return getCachedField(this, fieldKey) ?? makeField(this.context, schema.kind, cursor);
+			const cached = getCachedField(this, fieldKey);
+			if (cached !== undefined) {
+				cached.restoreCursor(cursor);
+				return cached;
+			}
+			return makeField(this.context, schema.kind, cursor);
+		});
+	}
+
+	/** {@inheritDoc HydratedFlexTreeNode.getFieldValue} */
+	public getFieldValue(key: FieldKey): FlexTreeUnknownUnboxed | undefined {
+		currentObserver?.observeNodeField(this, key);
+		return inCursorField(this.cursor, key, (cursor) => {
+			if (cursor.getFieldLength() === 0) {
+				return undefined;
+			}
+			const kind = this.#storedSchema.getFieldSchema(key).kind;
+			assert(
+				kind === FieldKinds.required.identifier ||
+					kind === FieldKinds.optional.identifier ||
+					kind === FieldKinds.identifier.identifier,
+				"Expected a single-value field",
+			);
+			return inCursorNode(cursor, 0, (child) =>
+				unboxedFlexNode(this.context, child, { parent: this.anchor, fieldKey: key }),
+			);
 		});
 	}
 
@@ -151,6 +179,10 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		this.ensureValidForAccess();
 		const cached = getCachedField(this, key);
 		if (cached !== undefined) {
+			const cursor = this.cursorIfCurrent;
+			if (cursor !== undefined) {
+				inCursorField(cursor, key, (fieldCursor) => cached.restoreCursor(fieldCursor));
+			}
 			return cached;
 		}
 
