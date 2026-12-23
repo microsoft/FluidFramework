@@ -132,7 +132,7 @@ first we create a tree using a special view configuration that enables the stage
 and initialize it with our test content.
 We then close that view, and re-view the tree with the production configuration we want to test and validate that it handles the new feature correctly.
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":40,"end":64} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":40,"end":63} */}
 
 {/* prettier-ignore-start */}
 
@@ -161,7 +161,6 @@ function readFutureRgbDocument(): void {
 	const color = consumerView.root.color;
 	assert(color instanceof RgbColor);
 	assert.equal(color.r, 255);
-	consumerView.dispose();
 }
 ```
 
@@ -184,7 +183,7 @@ The test below deliberately attempts such a write to verify that the tree reject
 In your application tests, verify the other side of that behavior:
 normal editing operations still work without attempting the disallowed write.
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":67,"end":75} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":66,"end":73} */}
 
 {/* prettier-ignore-start */}
 
@@ -197,7 +196,6 @@ function rejectPrematureRgbWrite(): void {
 	assert.throws(() => {
 		view.root.color = new RgbColor({ r: 255, g: 0, b: 0 });
 	});
-	view.dispose();
 }
 ```
 
@@ -245,7 +243,7 @@ export class Item extends sf.objectAlpha("Item", {
 
 Using that module's `Item` and `optionalPolicy` exports and the same testing imports, initialize a future document with the field absent, then reopen it with the restrictive consumer:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":78,"end":94} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaUpgradeExamples.integration.ts","language":"typescript","start":76,"end":91} */}
 
 {/* prettier-ignore-start */}
 
@@ -266,7 +264,6 @@ function readFutureOptionalDocument(): void {
 	const consumerView = tree.viewWith(new TreeViewConfiguration({ schema: Item }));
 	assert(consumerView.compatibility.canView);
 	assert.equal(consumerView.root.description, undefined);
-	consumerView.dispose();
 }
 ```
 

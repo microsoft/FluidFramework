@@ -416,9 +416,7 @@ describe("tree indexes", () => {
 			undo.revert();
 			assertContents(["green", nest]);
 			stopTracking();
-			index.dispose();
 			unsubscribe();
-			view.dispose();
 		});
 	});
 

@@ -76,7 +76,6 @@ describe("chunkCursor", () => {
 				field: EmptyKey,
 			});
 			assert.deepEqual(fork.getFieldPath(), { parent: undefined, field: key });
-			chunk.referenceRemoved();
 		});
 	});
 
@@ -148,7 +147,6 @@ describe("chunkCursor", () => {
 			cursor.exitField();
 			assert.equal(cursor.nextNode(), false);
 			assert.equal(cursor.getFieldLength(), 1);
-			root.referenceRemoved();
 		});
 
 		it("prepares owned storage before obtaining an adapter and rejects editing forks", () => {
@@ -190,7 +188,6 @@ describe("chunkCursor", () => {
 			cursor.releaseNavigation();
 			assert.throws(() => cursor.value, validateAssertionError("Cursor has been freed"));
 			assert.equal(replacement.isUnreferenced(), false);
-			replacement.referenceRemoved();
 		});
 
 		it("retains specialized inline reads when uniform chunks also support editing", () => {
@@ -220,7 +217,6 @@ describe("chunkCursor", () => {
 			const editor = chunk.getEditCursor();
 			assert.equal(editor.getFieldChunks, undefined);
 			editor.release();
-			chunk.referenceRemoved();
 		});
 
 		it("refreshes inline capabilities after reset and releases them on clear without changing forks", () => {
@@ -255,8 +251,6 @@ describe("chunkCursor", () => {
 			cursor.select(basic);
 			assert(cursor.firstNode());
 			assert.equal(cursor.value, 1);
-			basic.referenceRemoved();
-			uniform.referenceRemoved();
 		});
 
 		it("atRoot, not nested", () => {
@@ -366,7 +360,6 @@ describe("chunkCursor", () => {
 					assert.equal(cursor.seekNodes(-1), index > 0);
 				}
 				assert(fieldLookups < 10, `Expected bounded field lookups, observed ${fieldLookups}`);
-				root.referenceRemoved();
 			});
 
 			it("jumps to nodes without scanning through the chunk list", () => {
@@ -400,7 +393,6 @@ describe("chunkCursor", () => {
 					cursor.exitNode();
 				}
 				assert(lengthReads < 1000, `Unexpected sibling scans: ${lengthReads} length reads`);
-				root.referenceRemoved();
 			});
 
 			it("scans sibling chunks with linear length lookups in both directions", () => {
@@ -434,7 +426,6 @@ describe("chunkCursor", () => {
 					lengthReads < chunks.length * 20,
 					`Expected linear traversal, observed ${lengthReads} length reads`,
 				);
-				root.referenceRemoved();
 			});
 
 			it("skips empty sequence chunks across forward and backward boundaries", () => {
@@ -454,7 +445,6 @@ describe("chunkCursor", () => {
 				assert.equal(cursor.value, 1);
 				assert.equal(cursor.seekNodes(-1), false);
 				assert.equal(cursor.getFieldLength(), 2);
-				root.referenceRemoved();
 			});
 
 			for (const depth of [1, 4, 8, 64]) {
@@ -504,7 +494,6 @@ describe("chunkCursor", () => {
 					assert.equal(cursor.value, 40);
 					assert.equal(cursor.nextNode(), false);
 					assert.equal(cursor.getFieldLength(), 5);
-					root.referenceRemoved();
 				});
 			}
 			it("root", () => {
