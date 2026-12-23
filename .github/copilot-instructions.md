@@ -33,6 +33,15 @@ API report files are **generated artifacts** — never hand-edit them. If they n
 When writing Markdown and documentation comments, prefer line breaks at semantically significant boundaries, such as the end of a sentence or a meaningful clause.
 Do not wrap prose at an arbitrary fixed column unless syntax, established file style, or readability requires it.
 
+## Pull Requests
+
+- Don't open a PR from `main`, a `release/*` branch, or a detached `HEAD`.
+- Push branches to a fork, never to `microsoft/FluidFramework`.
+  The exception is a `test/` branch used for Azure Pipelines testing.
+  Check where a push goes with `git remote get-url --push --all <remote>`; a remote can fetch from `microsoft/FluidFramework` and push to a fork.
+- When writing a PR title or body, load the `fluid-pr-guide` skill.
+  In short: build-tools PRs use Conventional Commits titles, the template line "Feel free to remove or alter parts of this template..." must be removed or CI fails, and ADO work items are referenced as `AB#<id>`.
+
 ## Azure DevOps
 
 The ADO project for work items and pipelines is **`internal`** (not `FluidFramework`).
