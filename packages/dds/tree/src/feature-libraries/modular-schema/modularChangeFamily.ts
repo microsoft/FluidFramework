@@ -83,6 +83,7 @@ import {
 	getChangeHandler,
 	isChangesetValid,
 	makeModularChangeset,
+	moveConstraintsToInputAncestors,
 	newRootTable,
 	normalizeFieldId,
 	normalizeNodeId,
@@ -184,7 +185,7 @@ export class ModularChangeFamily
 		const getInputRootId = (id: ChangeAtomId, count: number): RangeQueryResult<ChangeAtomId> =>
 			firstDetachIdFromAttachId(change.rootNodes, id, count);
 
-		return {
+		const compatible: ModularChangeset = {
 			...change,
 			fieldChanges: this.#ensureCompatForFieldChanges(
 				change.fieldChanges,
@@ -197,6 +198,8 @@ export class ModularChangeFamily
 				),
 			),
 		};
+		moveConstraintsToInputAncestors(change, compatible.nodeChanges);
+		return compatible;
 	}
 
 	#ensureCompatForFieldChanges(
