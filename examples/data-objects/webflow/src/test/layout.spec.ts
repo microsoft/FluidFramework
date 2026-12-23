@@ -46,13 +46,21 @@ describeCompat("Layout", "LoaderCompat", (getTestObjectProvider) => {
 	let layout: Layout;
 
 	let provider: ITestObjectProvider;
+	let container: Awaited<ReturnType<ITestObjectProvider["createContainer"]>> | undefined;
 	before(async function () {
 		// Initialization of compat variants can take several seconds, especially with newer jsdom versions.
 		this.timeout(30000);
 
 		provider = getTestObjectProvider({ resetAfterEach: false });
-		const container = await provider.createContainer(FlowDocument.getFactory());
+		container = await provider.createContainer(FlowDocument.getFactory());
 		doc = (await container.getEntryPoint()) as FlowDocument;
+	});
+
+	// The provider does not reset between tests, so dispose the shared container before the suite's
+	// cleanup closes the local server.
+	after(() => {
+		container?.dispose();
+		container = undefined;
 	});
 
 	beforeEach(() => {
