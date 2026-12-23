@@ -3260,7 +3260,7 @@ packages:
     engines: {node: '>= 0.8'}
 
   http-errors@2.0.1:
-    resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
+    resolution: {integrity: sha1-NtL2W8kJyHkAGN02+02T2myq4Gs=}
     engines: {node: '>= 0.8'}
 
   http-proxy-agent@5.0.0:
@@ -4614,7 +4614,7 @@ packages:
     engines: {node: '>= 0.6'}
 
   raw-body@2.5.3:
-    resolution: {integrity: sha512-s4VSOf6yN0rvbRZGxs8Om5CWj6seneMwK3oDb4lWDH0UPhWcxwOWw5+qk24bxq87szX1ydrwylIOp2uG1ojUpA==}
+    resolution: {integrity: sha1-EcZlDudwp94bSU8ZeSfeDJI4IuI=}
     engines: {node: '>= 0.8'}
 
   rc@1.2.8:
@@ -5072,7 +5072,7 @@ packages:
     engines: {node: '>= 0.8'}
 
   statuses@2.0.2:
-    resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
+    resolution: {integrity: sha1-j3XuzvdlteHPzcCA2llAntQk44I=}
     engines: {node: '>= 0.8'}
 
   stop-iteration-iterator@1.1.0:
@@ -5214,8 +5214,8 @@ packages:
     resolution: {integrity: sha1-jqVdqzeXIlPZqa+Q/c1VmuQ1xVU=}
     engines: {node: '>= 0.8.0'}
 
-  tar@7.5.22:
-    resolution: {integrity: sha1-ppb5mBNucUh9w/hpqFu6LGeXG6k=}
+  tar@7.5.24:
+    resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
     engines: {node: '>=18'}
 
   telegrafjs@0.1.3:
@@ -12571,7 +12571,7 @@ snapshots:
       xtend: 4.0.2
     optional: true
 
-  tar@7.5.22:
+  tar@7.5.24:
     dependencies:
       '@isaacs/fs-minipass': 4.0.1
       chownr: 3.0.0
@@ -13162,6 +13162,6 @@ snapshots:
       nan: 2.23.0
       node-gyp-build: 4.6.0
       shelljs: 0.10.0
-      tar: 7.5.22
+      tar: 7.5.24
 
   zwitch@2.0.4: {}
