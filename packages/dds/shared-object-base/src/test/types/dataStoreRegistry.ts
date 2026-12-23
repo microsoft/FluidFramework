@@ -8,10 +8,43 @@ import type {
 	ServiceClient,
 } from "@fluidframework/driver-definitions/internal";
 
-import { dataStoreRegistryFromIterable } from "../../dataStoreKind.js";
+import { dataStoreRegistryFromIterable, defineDataStore } from "../../dataStoreKind.js";
 
 interface Root {
 	value: string;
+}
+
+/**
+ * Compile-time checks only; this function is not executed.
+ */
+export function checkRootInference(
+	rootKind: DataStoreKind<Root>,
+	numberKind: DataStoreKind<number>,
+): void {
+	const registry = dataStoreRegistryFromIterable<Root | number>([rootKind, numberKind]);
+	const identity = defineDataStore({
+		type: "identity",
+		registry,
+		instantiateFirstTime: async (creator) => creator.createDataStore(rootKind),
+		view: async (root) => {
+			root satisfies Root;
+			// @ts-expect-error The inferred root is neither `any` nor the other registered type.
+			root satisfies number;
+			return root;
+		},
+	});
+	identity satisfies DataStoreKind<Root>;
+
+	defineDataStore<number, Root>({
+		type: "explicit",
+		registry,
+		async instantiateFirstTime(creator) {
+			// @ts-expect-error The root creator accepts only kinds that produce Root.
+			await creator.createDataStore(numberKind);
+			return creator.createDataStore(rootKind);
+		},
+		view: async (root) => root.value.length,
+	});
 }
 
 /**
