@@ -11,6 +11,7 @@ export {
 	type ISharedObjectKind,
 	type SharedObjectKind,
 	type SharedObjectKindAlpha,
+	type SharedObjectTransport,
 	createSharedObjectKind,
 	createSharedObjectKindAlpha,
 	type SharedObjectKey,
@@ -33,8 +34,25 @@ export {
 	type SharedKernelFactory,
 	type FactoryOut,
 	type SharedObjectOptions,
+	type SharedKernelMessageCollection,
+	type SharedKernelConfiguration,
+	type SharedKernelConfigurationFactory,
+	type SharedKernelConfigurationFactoryArgs,
 	mergeAPIs,
 } from "./sharedObjectKernel.js";
+export { makeSharedKernelConfiguration } from "./channelConfigurationDeltaHandler.js";
+export type {
+	ChannelConfiguration,
+	ChannelConfigurationState,
+	ChannelConfigurationDefinition,
+	ChannelConfigurationFacet,
+	ChannelConfigurationChange,
+	ChannelConfigurationChangeContext,
+	ChannelConfigurationDetachedContext,
+	ChannelConfigurationAttachedContext,
+	ChannelConfigurationEvents,
+	ConfigurationChangeResult,
+} from "./channelConfiguration.js";
 export {
 	dataStoreRegistryFromIterable,
 	defineDataStore,
