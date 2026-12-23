@@ -797,7 +797,7 @@ describe("Presence/Runtime", () => {
 				// Act & Verify
 				assert.throws(
 					() => processUnrecognizedMessage({ optional: false }),
-					validateAssertionError("0xcbc"),
+					validateAssertionError("Unrecognized message type in critical message"),
 				);
 
 				// Verify
