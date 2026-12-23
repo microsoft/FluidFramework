@@ -64,15 +64,15 @@ export {
 	toDeltaManagerInternal,
 } from "./deltaManager.js";
 export {
-	configValueToMinVersionForCollab,
+	configValueToOldestSupportedClient,
 	defaultMinVersionForCollab,
 	validateConfigMapOverrides,
-	getConfigForMinVersionForCollab,
-	getConfigsForMinVersionForCollab,
-	isValidMinVersionForCollab,
-	validateMinimumVersionForCollab,
-	lowestMinVersionForCollab,
-	getConfigForMinVersionForCollabIterable,
+	getConfigForOldestSupportedClient,
+	getConfigsForOldestSupportedClient,
+	isValidOldestSupportedClient,
+	validateOldestSupportedClient,
+	oldestSupportedClientVersionFloor,
+	getConfigForOldestSupportedClientIterable,
 	cleanedPackageVersion,
 	selectVersionRoundedDown,
 } from "./compatibilityBase.js";
