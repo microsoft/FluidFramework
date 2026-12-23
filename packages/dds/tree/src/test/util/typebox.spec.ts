@@ -5,7 +5,7 @@
 
 import { strict as assert } from "node:assert";
 
-import type { Static } from "typebox";
+import type { Static, TSchema } from "typebox";
 import { Settings } from "typebox/system";
 import * as Type from "typebox/type";
 
@@ -13,6 +13,7 @@ import { extractJsonValidator } from "../../codec/index.js";
 import { EncodedJsonableTree } from "../../core/index.js";
 import { FormatValidatorBasic } from "../../external-utilities/index.js";
 import {
+	memoizeSchemaFactory,
 	stringKeyRecord,
 	typeboxInterface,
 	type areSafelyAssignable,
@@ -275,5 +276,44 @@ describe("TypeBox builders", () => {
 		type _TreeType = requireTrue<
 			areSafelyAssignable<Static<typeof EncodedJsonableTree>, EncodedJsonableTree>
 		>;
+	});
+
+	describe("memoizeSchemaFactory", () => {
+		it("returns the same schema for the same arguments", () => {
+			let calls = 0;
+			const factory = memoizeSchemaFactory(
+				<T extends TSchema>(itemSchema: T, flag: boolean, name: string) => {
+					calls++;
+					return Type.Object({
+						item: itemSchema,
+						flag: Type.Literal(flag),
+						name: Type.Literal(name),
+					});
+				},
+			);
+			const item = Type.String();
+			const first = factory(item, true, "a");
+			type _Preserved = requireTrue<
+				areSafelyAssignable<
+					Static<typeof first>,
+					{ item: string; flag: boolean; name: string }
+				>
+			>;
+
+			assert.equal(factory(item, true, "a"), first);
+			assert.equal(calls, 1);
+		});
+
+		it("distinguishes schema arguments by identity and other arguments by value", () => {
+			const factory = memoizeSchemaFactory(<T extends TSchema>(itemSchema: T, flag: boolean) =>
+				Type.Object({ item: itemSchema, flag: Type.Literal(flag) }),
+			);
+			const item = Type.String();
+			const first = factory(item, true);
+
+			assert.notEqual(factory(Type.String(), true), first);
+			assert.notEqual(factory(item, false), first);
+			assert.equal(factory(item, false), factory(item, false));
+		});
 	});
 });

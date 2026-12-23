@@ -4,7 +4,7 @@
  */
 
 import { assert } from "@fluidframework/core-utils/internal";
-import type { Static, TSchema } from "typebox";
+import type { Static, TSchema, TUnsafe } from "typebox";
 import * as Type from "typebox/type";
 
 import type { IJsonCodec } from "../../codec/index.js";
@@ -24,6 +24,12 @@ import type {
 	Major,
 } from "./detachedFieldIndexTypes.js";
 
+/**
+ * Revision tag schemas wrapped by {@link makeDetachedFieldIndexCodecFromMajorCodec}, keyed by the wrapped schema.
+ * @remarks Reusing the wrapper lets {@link Format} return the same schema for every codec built from the same revision tag schema.
+ */
+const unsafeRevisionTagSchemas = new WeakMap<TSchema, TUnsafe>();
+
 // Return type is intentionally derived.
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function makeDetachedFieldIndexCodecFromMajorCodec<
@@ -36,7 +42,11 @@ export function makeDetachedFieldIndexCodecFromMajorCodec<
 	encodedRevisionTagSchema: TEncodedRevisionTagSchema,
 ) {
 	// A concrete revision schema lets TypeBox resolve tuple modifiers for the generic revision type.
-	const revisionTagSchema = Type.Unsafe<TEncodedRevisionTag>(encodedRevisionTagSchema);
+	const revisionTagSchema = getOrCreate(
+		unsafeRevisionTagSchemas,
+		encodedRevisionTagSchema,
+		(schema) => Type.Unsafe(schema),
+	) as TUnsafe<TEncodedRevisionTag>;
 	const formatSchema = Format(version, revisionTagSchema);
 	return {
 		schema: formatSchema,

@@ -23,6 +23,12 @@ import type { MessageFormatVersion } from "./messageFormat.js";
 import { Message } from "./messageFormatVSharedBranches.js";
 import type { DecodedMessage } from "./messageTypes.js";
 
+/**
+ * Change schema used when the change codec does not provide one.
+ * @remarks Shared so the message schema built from it can be reused.
+ */
+const anyChangeSchema = Type.Any();
+
 export function makeSharedBranchesCodecWithVersion<TChangeset>(
 	changeCodec: ChangeFamilyCodec<TChangeset>,
 	revisionTagCodec: IJsonCodec<
@@ -33,7 +39,7 @@ export function makeSharedBranchesCodecWithVersion<TChangeset>(
 	>,
 	version: typeof MessageFormatVersion.vSharedBranches,
 ): CodecAndSchema<DecodedMessage<TChangeset>, MessageEncodingContext> {
-	const schema: TSchema = Message(changeCodec.encodedSchema ?? Type.Any());
+	const schema: TSchema = Message(changeCodec.encodedSchema ?? anyChangeSchema);
 
 	return {
 		schema,

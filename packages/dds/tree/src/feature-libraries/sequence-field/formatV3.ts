@@ -7,7 +7,7 @@ import * as Type from "typebox/type";
 import type { TObjectOptions, Static, TSchema } from "typebox";
 
 import { unionOptions } from "../../codec/index.js";
-import { typeboxInterface } from "../../util/index.js";
+import { memoizeSchemaFactory, typeboxInterface } from "../../util/index.js";
 
 import {
 	CellId,
@@ -36,10 +36,9 @@ const MarkEffect = typeboxInterface(
 const Mark = <Schema extends TSchema>(tNodeChange: Schema) =>
 	CellMark(MarkEffect, tNodeChange);
 
-// Return type is intentionally derived.
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export const Changeset = <Schema extends TSchema>(tNodeChange: Schema) =>
-	Type.Array(Mark(tNodeChange));
+export const Changeset = memoizeSchemaFactory(<Schema extends TSchema>(tNodeChange: Schema) =>
+	Type.Array(Mark(tNodeChange)),
+);
 
 /**
  * @privateRemarks Many of these names are currently used in the sequence-field types. Putting them in a namespace makes codec code more readable.
