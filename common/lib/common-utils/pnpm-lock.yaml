@@ -5156,8 +5156,8 @@ packages:
       uglify-js:
         optional: true
 
-  terser@5.36.0:
-    resolution: {integrity: sha1-iw2+1FmsQP97TJ/Vo6ICneEFGA4=}
+  terser@5.51.4:
+    resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -12025,10 +12025,10 @@ snapshots:
       jest-worker: 27.5.1
       schema-utils: 4.3.3
       serialize-javascript: 7.0.4
-      terser: 5.36.0
+      terser: 5.51.4
       webpack: 5.103.0
 
-  terser@5.36.0:
+  terser@5.51.4:
     dependencies:
       '@jridgewell/source-map': 0.3.3
       acorn: 8.15.0
