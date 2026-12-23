@@ -3897,8 +3897,12 @@ export class ContainerRuntime
 							this.rollbackStagedChange(message.runtimeOp, message.localOpMetadata),
 						);
 						this.updateDocumentDirtyState();
-						stageControls?.discardChanges();
-						stageControls = undefined;
+						if (stageControls === undefined) {
+							this.updateHasStagedChangesState();
+						} else {
+							stageControls.discardChanges();
+							stageControls = undefined;
+						}
 					} catch (error_) {
 						const error2 = wrapError(error_, (message) => {
 							return DataProcessingError.create(
@@ -5172,7 +5176,7 @@ export class ContainerRuntime
 
 	/**
 	 * Emit "hasStagedChangesChanged" if the current staged-changes state differs from what was last emitted.
-	 * This must be called explicitly at each place staged changes can be added or removed (submit, flush,
+	 * This must be called explicitly at each place staged changes can be added or removed (submit, flush, rollback,
 	 * discardChanges, commitChanges) -- unlike {@link ContainerRuntime.updateDocumentDirtyState}, it is not
 	 * safe to call this unconditionally alongside dirty tracking, since most dirty-state transitions (e.g.
 	 * acking ops, reconnecting) can't affect staged changes.
