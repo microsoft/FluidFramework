@@ -35,6 +35,7 @@ export type {
 	SchemaCompatibilityStatusBeta,
 	CompatibilityResult,
 	SchemaViewIncompatibility,
+	SchemaViewToleratedDiscrepancy,
 	SchemaUpgradeIncompatibility,
 	SchemaDiscrepancy,
 	SchemaDiscrepancyFieldLocation,
@@ -66,6 +67,7 @@ export type {
 export {
 	asTreeViewAlpha,
 	TreeViewAlpha,
+	type InitializeOptions,
 	type ViewExistingFailure,
 	type ViewExistingResult,
 	type ViewExistingSuccess,
@@ -97,6 +99,10 @@ export {
 } from "./schemaFactory.js";
 export type { SchemaStaticsBeta } from "./schemaFactoryBeta.js";
 export type { SchemaStaticsAlpha, NodeProvider } from "./schemaFactoryAlpha.js";
+export type {
+	CollectionFieldPropsAlpha,
+	CollectionSchemaOptionsAlpha,
+} from "./schemaFactoryOptions.js";
 export {
 	type SchemaFactoryOptions,
 	type SchemaFactoryBetaOptions,
@@ -260,7 +266,10 @@ export {
 	type WithValue,
 } from "./transactionTypes.js";
 
-export { generateSchemaFromSimpleSchema } from "./schemaFromSimple.js";
+export {
+	generateSchemaFromSimpleSchema,
+	generateSchemaDefinitions,
+} from "./schemaFromSimple.js";
 export type { TreeChangeEvents } from "./treeChangeEvents.js";
 export {
 	incrementalEncodingPolicyForAllowedTypes,

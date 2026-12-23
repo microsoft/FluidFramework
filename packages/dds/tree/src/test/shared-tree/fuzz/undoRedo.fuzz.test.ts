@@ -25,11 +25,7 @@ import {
 	type Value,
 } from "../../../core/index.js";
 import type { ISharedTree } from "../../../treeFactory.js";
-import {
-	SharedTreeTestFactory,
-	toJsonableTree,
-	validateFuzzTreeConsistency,
-} from "../../utils.js";
+import { toJsonableTree, validateFuzzTreeConsistency } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -39,6 +35,7 @@ import {
 } from "./fuzzEditGenerators.js";
 import { checkTreesAreSynchronized, fuzzReducer } from "./fuzzEditReducers.js";
 import {
+	SharedTreeFuzzTestFactory,
 	createAnchors,
 	createOnCreate,
 	deterministicIdCompressorFactory,
@@ -75,7 +72,7 @@ type TreeFuzzFactory<TClientConfiguration> =
 	| DDSFuzzClientFactory<IChannelFactory<ISharedTree>, TClientConfiguration>;
 
 export function createRevertFuzzTestSuites<TClientConfiguration = unknown>(
-	treeFactory: TreeFuzzFactory<TClientConfiguration> = SharedTreeTestFactory.build(
+	treeFactory: TreeFuzzFactory<TClientConfiguration> = SharedTreeFuzzTestFactory.build(
 		createOnCreate(populatedInitialState),
 	),
 ): void {
@@ -84,7 +81,7 @@ export function createRevertFuzzTestSuites<TClientConfiguration = unknown>(
 }
 
 function fuzzTestRevertLastToFirst<TClientConfiguration>(
-	treeFactory: TreeFuzzFactory<TClientConfiguration> = SharedTreeTestFactory.build(
+	treeFactory: TreeFuzzFactory<TClientConfiguration> = SharedTreeFuzzTestFactory.build(
 		createOnCreate(populatedInitialState),
 	),
 ): void {
@@ -97,7 +94,7 @@ function fuzzTestRevertLastToFirst<TClientConfiguration>(
 		const model: DDSFuzzModel<
 			IChannelFactory<ISharedTree>,
 			Operation,
-			DDSFuzzTestState<SharedTreeTestFactory, TClientConfiguration>,
+			DDSFuzzTestState<SharedTreeFuzzTestFactory, TClientConfiguration>,
 			TClientConfiguration
 		> = {
 			workloadName: "revert sequenced commits last-to-first",
@@ -185,7 +182,7 @@ function fuzzTestRevertLastToFirst<TClientConfiguration>(
 }
 
 function fuzzTestRevertFirstToLast<TClientConfiguration>(
-	treeFactory: TreeFuzzFactory<TClientConfiguration> = SharedTreeTestFactory.build(
+	treeFactory: TreeFuzzFactory<TClientConfiguration> = SharedTreeFuzzTestFactory.build(
 		createOnCreate(populatedInitialState),
 	),
 ): void {
@@ -196,7 +193,7 @@ function fuzzTestRevertFirstToLast<TClientConfiguration>(
 		const model: DDSFuzzModel<
 			IChannelFactory<ISharedTree>,
 			Operation,
-			DDSFuzzTestState<SharedTreeTestFactory, TClientConfiguration>,
+			DDSFuzzTestState<SharedTreeFuzzTestFactory, TClientConfiguration>,
 			TClientConfiguration
 		> = {
 			workloadName: "revert unsequenced commits first-to-last",

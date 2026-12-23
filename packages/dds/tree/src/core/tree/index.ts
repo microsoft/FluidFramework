@@ -92,7 +92,7 @@ export {
 	rootField,
 	aboveRootPlaceholder,
 } from "./types.js";
-export { type DeltaVisitor, visitDelta } from "./visitDelta.js";
+export { type DeltaVisitor, visitDelta, destroyDetachedRange } from "./visitDelta.js";
 export {
 	type AnnouncedVisitor,
 	applyDelta,
@@ -141,7 +141,11 @@ export {
 	type DetachedNodeRange,
 } from "./detachedFieldIndexTypes.js";
 
-export { detachedFieldIndexCodecBuilder } from "./detachedFieldIndexCodecs.js";
+export {
+	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
+	supportsGroupedDetaches,
+} from "./detachedFieldIndexCodecs.js";
 export { DetachedFieldIndexFormatVersion } from "./detachedFieldIndexFormatCommon.js";
 export { type FormatV1 } from "./detachedFieldIndexFormatV1.js";
 

@@ -1,0 +1,12 @@
+diff --git a/build/parser-v3/index.d.ts b/build/parser-v3/index.d.ts
+--- a/build/parser-v3/index.d.ts
++++ b/build/parser-v3/index.d.ts
+@@ -52,7 +52,7 @@
+  */
+ export declare function decodeBase64Packet(msg: any, binaryType: any): {
+     type: string;
+-    data: Buffer<ArrayBuffer>;
++    data: ReturnType<typeof Buffer.from>;
+ };
+ /**
+  * Encodes multiple messages (payload).

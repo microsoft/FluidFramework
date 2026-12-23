@@ -15,7 +15,6 @@ import { type EditGeneratorOpWeights, makeOpGenerator } from "./fuzzEditGenerato
 import { fuzzReducer } from "./fuzzEditReducers.js";
 import { SharedTreeFuzzTestFactory, createOnCreate } from "./fuzzUtils.js";
 import type { Operation } from "./operationTypes.js";
-import { currentVersion } from "../../../codec/index.js";
 
 export const runsPerBatch = 50;
 // TODO: Enable other types of ops.
@@ -48,7 +47,6 @@ export const baseTreeModel: DDSFuzzModel<
 > = {
 	workloadName: "SharedTree (Reference Forest)",
 	factory: SharedTreeFuzzTestFactory.build(createOnCreate(undefined), undefined, {
-		minVersionForCollab: currentVersion,
 		forest: ForestTypeReference,
 	}),
 	generatorFactory,
@@ -69,7 +67,6 @@ export const comparisonForestTreeModel: DDSFuzzModel<
 > = {
 	workloadName: "SharedTree (Optimized Forest)",
 	factory: SharedTreeFuzzTestFactory.build(createOnCreate(undefined), undefined, {
-		minVersionForCollab: currentVersion,
 		forest: ForestTypeExpensiveDebug,
 	}),
 	generatorFactory,

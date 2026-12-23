@@ -27,6 +27,7 @@ overrides:
   '@types/node': ~22.19.17
   eslint: ~9.39.2
   jws: ^3.2.3
+  mongodb@>=6 <7: ^7.8.0
   mongodb>@aws-sdk/credential-providers: '-'
   nanoid: ^3.3.9
   oclif>@aws-sdk/client-cloudfront: '-'
@@ -47,6 +48,9 @@ overrides:
   serialize-javascript@>=6 <7: ^7.0.4
   picomatch@>=2 <3: ^2.3.2
   picomatch@>=4 <5: ^4.0.4
+
+patchedDependencies:
+  engine.io@6.6.13: dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733
 
 importers:
 
@@ -123,10 +127,10 @@ importers:
         version: 8.0.0-423517(supports-color@10.2.2)
       body-parser:
         specifier: ^1.20.3
-        version: 1.20.3(supports-color@10.2.2)
+        version: 1.20.9(supports-color@10.2.2)
       compression:
         specifier: ^1.7.3
-        version: 1.7.4(supports-color@10.2.2)
+        version: 1.8.2(supports-color@10.2.2)
       cors:
         specifier: ^2.8.5
         version: 2.8.5
@@ -214,7 +218,7 @@ importers:
         version: 3.2.0
       '@fluidframework/server-services':
         specifier: 8.0.0-423517
-        version: 8.0.0-423517(socks@2.8.3)(supports-color@8.1.1)
+        version: 8.0.0-423517(supports-color@8.1.1)
       '@fluidframework/server-services-client':
         specifier: 8.0.0-423517
         version: 8.0.0-423517(supports-color@8.1.1)
@@ -235,10 +239,10 @@ importers:
         version: 1.20.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       body-parser:
         specifier: ^1.20.3
-        version: 1.20.3(supports-color@8.1.1)
+        version: 1.20.9(supports-color@8.1.1)
       compression:
         specifier: ^1.7.3
-        version: 1.7.4(supports-color@8.1.1)
+        version: 1.8.2(supports-color@8.1.1)
       cors:
         specifier: ^2.8.5
         version: 2.8.5
@@ -1465,8 +1469,8 @@ packages:
   '@types/webidl-conversions@7.0.0':
     resolution: {integrity: sha1-K45g4zkGRZIZqlh+nRphKumUz+c=}
 
-  '@types/whatwg-url@11.0.5':
-    resolution: {integrity: sha1-qqJUbmDwyZIJyhM2DDLHjK8sQJ8=}
+  '@types/whatwg-url@13.0.0':
+    resolution: {integrity: sha512-N8WXpbE6Wgri7KUSvrmQcqrMllKZ9uxkYWMt+mCSGwNc0Hsw9VQTW7ApqI4XNrx6/SaM2QQJCzMPDEXE058s+Q==}
 
   '@types/wrap-ansi@3.0.0':
     resolution: {integrity: sha1-GLl6ly+U9gpnn9XHltlkIbmruf0=}
@@ -2049,8 +2053,8 @@ packages:
   bl@2.2.1:
     resolution: {integrity: sha1-jBGntzBlXF1WiYzchxIk9A/ZAdU=}
 
-  body-parser@1.20.3:
-    resolution: {integrity: sha1-GVNDEiHG+1zWPEs21T+rCSjlSMY=}
+  body-parser@1.20.9:
+    resolution: {integrity: sha512-FISIQxV5u91Y9gvuFq3q/tA/qTqLJn3AhRcEvyozyhJTh5OBFFtv827AdHU7Rbyct4r+Ba1/99oFa1Y3yuFsdw==}
     engines: {node: '>= 0.8', npm: 1.2.8000 || >= 1.4.16}
 
   brace-expansion@1.1.22:
@@ -2075,9 +2079,9 @@ packages:
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
     hasBin: true
 
-  bson@6.10.4:
-    resolution: {integrity: sha1-1TBzO7W7FvslwWLgGjNE+rMy/Ss=}
-    engines: {node: '>=16.20.1'}
+  bson@7.3.4:
+    resolution: {integrity: sha512-eb33j2Ha6xgygjJ8bhI3sYaI9cLAbSaopZLRJQ5/rxk32XyBSoVVcbeHIzVGJx1SyQpyyoElkoEZgQrg+RVVoA==}
+    engines: {node: '>=20.19.0'}
 
   buffer-alloc-unsafe@1.1.0:
     resolution: {integrity: sha1-vX3CauKXLQ7aJTvgYdupkjScGfA=}
@@ -2113,10 +2117,6 @@ packages:
   builtin-modules@3.3.0:
     resolution: {integrity: sha1-yuYoEriYAellYzbkYiPgMDhr57Y=}
     engines: {node: '>=6'}
-
-  bytes@3.0.0:
-    resolution: {integrity: sha1-0ygVQE1olpn4Wk6k+odV3ROpYEg=}
-    engines: {node: '>= 0.8'}
 
   bytes@3.1.2:
     resolution: {integrity: sha1-iwvuuYYFrfGxKPpDhkA8AJ4CIaU=}
@@ -2327,8 +2327,8 @@ packages:
     resolution: {integrity: sha1-r1PMprBw1MPAdQ+9dyhqbXzEb7o=}
     engines: {node: '>= 0.6'}
 
-  compression@1.7.4:
-    resolution: {integrity: sha1-lVI+/xcMpXwpoMpB5v4TH0Hlu48=}
+  compression@1.8.2:
+    resolution: {integrity: sha512-o8vI5RE5A6EVVOd9o41jKp41aJom+QTEO/Bx8MYNjexMo/Bv2WOjUfZr+aL0WnYSgymUy6zeguqLTsIhV0gMvQ==}
     engines: {node: '>= 0.8.0'}
 
   concat-map@0.0.1:
@@ -2629,8 +2629,8 @@ packages:
     resolution: {integrity: sha1-ANxbl7HyM6I8k5jQIJUEz1+U2S8=}
     engines: {node: '>=10.0.0'}
 
-  engine.io@6.6.9:
-    resolution: {integrity: sha1-/Rfp9OOiVkI1kldLYKwmLpGvS4I=}
+  engine.io@6.6.13:
+    resolution: {integrity: sha512-KoGsH77uceU1N1dyTEYgHTsEk9aEpwraBlzGtgph/OiCX5v3S27h/uwqKi8K2QLxWNoHDKWE/jW0bWbQrwwSmQ==}
     engines: {node: '>=10.2.0'}
 
   enhanced-resolve@5.20.1:
@@ -2913,8 +2913,8 @@ packages:
     resolution: {integrity: sha1-fIPOOnvkiYJBpGVg1R3hD2U/djQ=}
     engines: {node: '>=6'}
 
-  fast-uri@4.1.3:
-    resolution: {integrity: sha512-7+72G6vLt7jjNas8SmSATx2qeyRIjxeqO3i4IkmDTxlqYZRKANhOe1bnovcp4WZmvsYrp60WyqPyHqgRiX0yXw==}
+  fast-uri@4.2.4:
+    resolution: {integrity: sha512-ARrctoImibWG27hlPe0Gc93d6HwZBYipqd9QhnXyYzS101vKmqx2J/1R8kzhnnYTph0umtJqu9rqIuYtVDaAOg==}
 
   fastest-levenshtein@1.0.16:
     resolution: {integrity: sha1-IQ5htv8YHekeqbPRuE/e3UfgNOU=}
@@ -3259,6 +3259,10 @@ packages:
     resolution: {integrity: sha1-t3dKFIbvc892Z6ya4IWMASxXudM=}
     engines: {node: '>= 0.8'}
 
+  http-errors@2.0.1:
+    resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
+    engines: {node: '>= 0.8'}
+
   http-proxy-agent@5.0.0:
     resolution: {integrity: sha1-USmAAgNSDUNPFCvHj/PBcIAPK0M=}
     engines: {node: '>= 6'}
@@ -3377,10 +3381,6 @@ packages:
   ioredis@5.6.1:
     resolution: {integrity: sha1-HtfckTEIHnc0JQNCWvzq9zV65Zk=}
     engines: {node: '>=12.22.0'}
-
-  ip-address@10.5.0:
-    resolution: {integrity: sha1-/NbX3+nmhBa3y3Gv6byWCz44wTs=}
-    engines: {node: '>= 12'}
 
   ipaddr.js@1.9.1:
     resolution: {integrity: sha1-v/OFQ+64mEglB5/zoqjmy9RngbM=}
@@ -4111,20 +4111,21 @@ packages:
   module-replacements@2.11.0:
     resolution: {integrity: sha1-lH7NeoZjAfMnLxoWSd0mB7tSDcw=}
 
-  mongodb-connection-string-url@3.0.2:
-    resolution: {integrity: sha1-4iMInfoKX6m/UF+K7cvGewd7M+c=}
+  mongodb-connection-string-url@7.0.3:
+    resolution: {integrity: sha512-5I/pX3C2gPEz1EDdYMdZwBx1b/jE/f+J+KItSUJ02uQZ66bbe7kHKjv2uqCHJWaMCagem3dyfWqoAcv+XYZ6aw==}
+    engines: {node: '>=20.19.0'}
 
-  mongodb@6.21.0:
-    resolution: {integrity: sha1-+DNVkFkA8uepElk/AxXV4uC9pXY=}
-    engines: {node: '>=16.20.1'}
+  mongodb@7.10.0:
+    resolution: {integrity: sha512-BQuCo2KC+3iqWKYDJNMX3m/v5brHryW8HFzNLhZ0JVhfAxmAYd9n7bnFrbUj01vhQB6jc3EibillgxioT9ruxw==}
+    engines: {node: '>=20.19.0'}
     peerDependencies:
       '@aws-sdk/credential-providers': '*'
-      '@mongodb-js/zstd': ^1.1.0 || ^2.0.0
-      gcp-metadata: ^5.2.0
-      kerberos: ^2.0.1
-      mongodb-client-encryption: '>=6.0.0 <7'
+      '@mongodb-js/zstd': ^7.0.0
+      gcp-metadata: ^7.0.1
+      kerberos: ^7.0.0
+      mongodb-client-encryption: ^7.2.0
       snappy: ^7.3.2
-      socks: ^2.7.1
+      socks: ^2.8.6
     peerDependenciesMeta:
       '@aws-sdk/credential-providers':
         optional: true
@@ -4199,6 +4200,10 @@ packages:
 
   negotiator@0.6.3:
     resolution: {integrity: sha1-WOMjpy/twNb5zU0x/kn1FHlZDM0=}
+    engines: {node: '>= 0.6'}
+
+  negotiator@0.6.5:
+    resolution: {integrity: sha512-vW9jHoEh5h9LhFq1ty5UHkTKj41A4KXFxNhGt9NjLgftg+90zM0JztED16gRa9p+b/8R36ACwBTomlsQVgXnFQ==}
     engines: {node: '>= 0.6'}
 
   neo-async@2.6.2:
@@ -4608,8 +4613,8 @@ packages:
     resolution: {integrity: sha1-PPNwI9GZ4cJNGlW4SADC8+ZGgDE=}
     engines: {node: '>= 0.6'}
 
-  raw-body@2.5.2:
-    resolution: {integrity: sha1-mf69g7kOCJdQh+jx+UGaFJNmtoo=}
+  raw-body@2.5.3:
+    resolution: {integrity: sha512-s4VSOf6yN0rvbRZGxs8Om5CWj6seneMwK3oDb4lWDH0UPhWcxwOWw5+qk24bxq87szX1ydrwylIOp2uG1ojUpA==}
     engines: {node: '>= 0.8'}
 
   rc@1.2.8:
@@ -4982,10 +4987,6 @@ packages:
     resolution: {integrity: sha1-zWtGVeKYqNG96wQlCkMwlLNHuak=}
     engines: {node: '>=18'}
 
-  smart-buffer@4.2.0:
-    resolution: {integrity: sha1-bh1x+k8YwF99D/IW3RakgdDo2a4=}
-    engines: {node: '>= 6.0.0', npm: '>= 3.0.0'}
-
   snake-case@3.0.4:
     resolution: {integrity: sha1-Tyu9Vo6ZNavf1ZPzTGkdrbScRSw=}
 
@@ -5002,10 +5003,6 @@ packages:
   socket.io@4.8.3:
     resolution: {integrity: sha1-ymuhQxxpUy4eCm9Jbe6+tgHbxN8=}
     engines: {node: '>=10.2.0'}
-
-  socks@2.8.3:
-    resolution: {integrity: sha1-Hr0PCcUrqVoJdQr+Pz+fckqADLU=}
-    engines: {node: '>= 10.0.0', npm: '>= 3.0.0'}
 
   sort-json@2.0.1:
     resolution: {integrity: sha1-czh4O++AcYXcN9WwLjr9kF1TfPs=}
@@ -5072,6 +5069,10 @@ packages:
 
   statuses@2.0.1:
     resolution: {integrity: sha1-VcsADM8dSHKL0jxoWgY5mM8aG2M=}
+    engines: {node: '>= 0.8'}
+
+  statuses@2.0.2:
+    resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
 
   stop-iteration-iterator@1.1.0:
@@ -5285,9 +5286,9 @@ packages:
   tr46@0.0.3:
     resolution: {integrity: sha1-gYT9NH2snNwYWZLzpmIuFLnZq2o=}
 
-  tr46@5.1.1:
-    resolution: {integrity: sha1-lq6GfN24/bZKScwwWajUKLzyOMo=}
-    engines: {node: '>=18'}
+  tr46@6.0.0:
+    resolution: {integrity: sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==}
+    engines: {node: '>=20'}
 
   traverse@0.3.9:
     resolution: {integrity: sha1-cXuPIgzAu3tE5AUUwisui7xw2Lk=}
@@ -5524,9 +5525,9 @@ packages:
   webidl-conversions@3.0.1:
     resolution: {integrity: sha1-JFNCdeKnvGvnvIZhHMFq4KVlSHE=}
 
-  webidl-conversions@7.0.0:
-    resolution: {integrity: sha1-JWtOGIK+feu/AdBfCqIDl3jqCAo=}
-    engines: {node: '>=12'}
+  webidl-conversions@8.0.1:
+    resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
+    engines: {node: '>=20'}
 
   webpack-sources@3.3.4:
     resolution: {integrity: sha1-ozi5XrSE7MdfuxlsvoookGGLSJE=}
@@ -5542,9 +5543,9 @@ packages:
       webpack-cli:
         optional: true
 
-  whatwg-url@14.2.0:
-    resolution: {integrity: sha1-TuAtXXJRVdrgBPaulcc+fvXZVmM=}
-    engines: {node: '>=18'}
+  whatwg-url@15.1.0:
+    resolution: {integrity: sha512-2ytDk0kiEj/yu90JOAp44PVPUkO9+jVhyf+SybKlRHSDlvOOZhdPIrr7xTH64l4WixO2cP+wQIcgujkGBPPz6g==}
+    engines: {node: '>=20'}
 
   whatwg-url@5.0.0:
     resolution: {integrity: sha1-lmRU6HZUYuN2RNNib2dCzotwll0=}
@@ -5717,8 +5718,8 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  zod@4.3.6:
-    resolution: {integrity: sha1-icVuCqfSsFEH2JRBIicIeIWrESo=}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
   zookeeper@7.3.0:
     resolution: {integrity: sha512-c0KUUlqTNE9ytlZOgaejGelN7lxaOcEKTELmBthy1jz7NPna8UGCCf69oyrnnlnDdyi3LShEsNL8K6zW/494Cg==}
@@ -6415,7 +6416,7 @@ snapshots:
       '@fluidframework/server-services-utils': 8.0.0-423517(supports-color@10.2.2)
       '@socket.io/redis-adapter': 8.3.0(socket.io-adapter@2.5.6(supports-color@10.2.2))(supports-color@10.2.2)
       '@socket.io/sticky': 1.0.4
-      body-parser: 1.20.3(supports-color@10.2.2)
+      body-parser: 1.20.9(supports-color@10.2.2)
       debug: 4.4.3(supports-color@10.2.2)
       events: 3.3.0
       express: 4.22.1(supports-color@10.2.2)
@@ -6447,7 +6448,7 @@ snapshots:
       '@fluidframework/server-services-utils': 8.0.0-423517(supports-color@8.1.1)
       '@socket.io/redis-adapter': 8.3.0(socket.io-adapter@2.5.6(supports-color@8.1.1))(supports-color@8.1.1)
       '@socket.io/sticky': 1.0.4
-      body-parser: 1.20.3(supports-color@8.1.1)
+      body-parser: 1.20.9(supports-color@8.1.1)
       debug: 4.4.3(supports-color@8.1.1)
       events: 3.3.0
       express: 4.22.1(supports-color@8.1.1)
@@ -6519,7 +6520,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@fluidframework/server-services@8.0.0-423517(socks@2.8.3)(supports-color@8.1.1)':
+  '@fluidframework/server-services@8.0.0-423517(supports-color@8.1.1)':
     dependencies:
       '@fluidframework/common-utils': 3.1.0
       '@fluidframework/protocol-definitions': 3.2.0
@@ -6538,7 +6539,7 @@ snapshots:
       ioredis: 5.6.1(supports-color@8.1.1)
       lodash: 4.18.1
       lru-cache: 6.0.0
-      mongodb: 6.21.0(socks@2.8.3)
+      mongodb: 7.10.0
       nconf: 0.12.0
       socket.io: 4.8.3(supports-color@8.1.1)
       telegrafjs: 0.1.3
@@ -6615,7 +6616,7 @@ snapshots:
     dependencies:
       '@github/copilot': 1.0.59
       vscode-jsonrpc: 8.2.1
-      zod: 4.3.6
+      zod: 4.6.7
 
   '@github/copilot-win32-arm64@1.0.59':
     optional: true
@@ -7586,7 +7587,7 @@ snapshots:
 
   '@types/webidl-conversions@7.0.0': {}
 
-  '@types/whatwg-url@11.0.5':
+  '@types/whatwg-url@13.0.0':
     dependencies:
       '@types/webidl-conversions': 7.0.0
 
@@ -8165,14 +8166,14 @@ snapshots:
   ajv@8.18.0:
     dependencies:
       fast-deep-equal: 3.1.3
-      fast-uri: 4.1.3
+      fast-uri: 4.2.4
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
 
   ajv@8.20.0:
     dependencies:
       fast-deep-equal: 3.1.3
-      fast-uri: 4.1.3
+      fast-uri: 4.2.4
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
 
@@ -8417,35 +8418,35 @@ snapshots:
       readable-stream: 2.3.8
       safe-buffer: 5.2.1
 
-  body-parser@1.20.3(supports-color@10.2.2):
+  body-parser@1.20.9(supports-color@10.2.2):
     dependencies:
       bytes: 3.1.2
       content-type: 1.0.5
       debug: 2.6.9(supports-color@10.2.2)
       depd: 2.0.0
       destroy: 1.2.0
-      http-errors: 2.0.0
+      http-errors: 2.0.1
       iconv-lite: 0.4.24
       on-finished: 2.4.1
       qs: 6.15.3
-      raw-body: 2.5.2
+      raw-body: 2.5.3
       type-is: 1.6.18
       unpipe: 1.0.0
     transitivePeerDependencies:
       - supports-color
 
-  body-parser@1.20.3(supports-color@8.1.1):
+  body-parser@1.20.9(supports-color@8.1.1):
     dependencies:
       bytes: 3.1.2
       content-type: 1.0.5
       debug: 2.6.9(supports-color@8.1.1)
       depd: 2.0.0
       destroy: 1.2.0
-      http-errors: 2.0.0
+      http-errors: 2.0.1
       iconv-lite: 0.4.24
       on-finished: 2.4.1
       qs: 6.15.3
-      raw-body: 2.5.2
+      raw-body: 2.5.3
       type-is: 1.6.18
       unpipe: 1.0.0
     transitivePeerDependencies:
@@ -8478,7 +8479,7 @@ snapshots:
       node-releases: 2.0.53
       update-browserslist-db: 1.3.0(browserslist@4.28.7)
 
-  bson@6.10.4: {}
+  bson@7.3.4: {}
 
   buffer-alloc-unsafe@1.1.0:
     optional: true
@@ -8512,8 +8513,6 @@ snapshots:
   buffers@0.1.1: {}
 
   builtin-modules@3.3.0: {}
-
-  bytes@3.0.0: {}
 
   bytes@3.1.2: {}
 
@@ -8739,26 +8738,28 @@ snapshots:
     dependencies:
       mime-db: 1.52.0
 
-  compression@1.7.4(supports-color@10.2.2):
+  compression@1.8.2(supports-color@10.2.2):
     dependencies:
-      accepts: 1.3.8
-      bytes: 3.0.0
+      bytes: 3.1.2
       compressible: 2.0.18
       debug: 2.6.9(supports-color@10.2.2)
+      destroy: 1.2.0
+      negotiator: 0.6.5
       on-headers: 1.1.0
-      safe-buffer: 5.1.2
+      safe-buffer: 5.2.1
       vary: 1.1.2
     transitivePeerDependencies:
       - supports-color
 
-  compression@1.7.4(supports-color@8.1.1):
+  compression@1.8.2(supports-color@8.1.1):
     dependencies:
-      accepts: 1.3.8
-      bytes: 3.0.0
+      bytes: 3.1.2
       compressible: 2.0.18
       debug: 2.6.9(supports-color@8.1.1)
+      destroy: 1.2.0
+      negotiator: 0.6.5
       on-headers: 1.1.0
-      safe-buffer: 5.1.2
+      safe-buffer: 5.2.1
       vary: 1.1.2
     transitivePeerDependencies:
       - supports-color
@@ -9074,13 +9075,12 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.9(supports-color@10.2.2):
+  engine.io@6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@10.2.2):
     dependencies:
       '@types/cors': 2.8.13
       '@types/node': 22.19.17
       '@types/ws': 8.18.1
       accepts: 1.3.8
-      base64id: 2.0.0
       cookie: 0.7.2
       cors: 2.8.5
       debug: 4.4.3(supports-color@10.2.2)
@@ -9091,13 +9091,12 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  engine.io@6.6.9(supports-color@8.1.1):
+  engine.io@6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@8.1.1):
     dependencies:
       '@types/cors': 2.8.13
       '@types/node': 22.19.17
       '@types/ws': 8.18.1
       accepts: 1.3.8
-      base64id: 2.0.0
       cookie: 0.7.2
       cors: 2.8.5
       debug: 4.4.3(supports-color@8.1.1)
@@ -9382,8 +9381,8 @@ snapshots:
       '@babel/parser': 7.29.2
       eslint: 9.39.3(jiti@2.6.1)(supports-color@10.2.2)
       hermes-parser: 0.25.1
-      zod: 4.3.6
-      zod-validation-error: 4.0.2(zod@4.3.6)
+      zod: 4.6.7
+      zod-validation-error: 4.0.2(zod@4.6.7)
     transitivePeerDependencies:
       - supports-color
 
@@ -9393,8 +9392,8 @@ snapshots:
       '@babel/parser': 7.29.2
       eslint: 9.39.3(jiti@2.6.1)(supports-color@8.1.1)
       hermes-parser: 0.25.1
-      zod: 4.3.6
-      zod-validation-error: 4.0.2(zod@4.3.6)
+      zod: 4.6.7
+      zod-validation-error: 4.0.2(zod@4.6.7)
     transitivePeerDependencies:
       - supports-color
 
@@ -9665,7 +9664,7 @@ snapshots:
     dependencies:
       accepts: 1.3.8
       array-flatten: 1.1.1
-      body-parser: 1.20.3(supports-color@10.2.2)
+      body-parser: 1.20.9(supports-color@10.2.2)
       content-disposition: 0.5.4
       content-type: 1.0.5
       cookie: 0.7.2
@@ -9701,7 +9700,7 @@ snapshots:
     dependencies:
       accepts: 1.3.8
       array-flatten: 1.1.1
-      body-parser: 1.20.3(supports-color@8.1.1)
+      body-parser: 1.20.9(supports-color@8.1.1)
       content-disposition: 0.5.4
       content-type: 1.0.5
       cookie: 0.7.2
@@ -9763,7 +9762,7 @@ snapshots:
 
   fast-redact@3.3.0: {}
 
-  fast-uri@4.1.3: {}
+  fast-uri@4.2.4: {}
 
   fastest-levenshtein@1.0.16: {}
 
@@ -10163,6 +10162,14 @@ snapshots:
       statuses: 2.0.1
       toidentifier: 1.0.1
 
+  http-errors@2.0.1:
+    dependencies:
+      depd: 2.0.0
+      inherits: 2.0.4
+      setprototypeof: 1.2.0
+      statuses: 2.0.2
+      toidentifier: 1.0.1
+
   http-proxy-agent@5.0.0(supports-color@8.1.1):
     dependencies:
       '@tootallnate/once': 2.0.0
@@ -10321,9 +10328,6 @@ snapshots:
       standard-as-callback: 2.1.0
     transitivePeerDependencies:
       - supports-color
-
-  ip-address@10.5.0:
-    optional: true
 
   ipaddr.js@1.9.1: {}
 
@@ -11206,18 +11210,16 @@ snapshots:
 
   module-replacements@2.11.0: {}
 
-  mongodb-connection-string-url@3.0.2:
+  mongodb-connection-string-url@7.0.3:
     dependencies:
-      '@types/whatwg-url': 11.0.5
-      whatwg-url: 14.2.0
+      '@types/whatwg-url': 13.0.0
+      whatwg-url: 15.1.0
 
-  mongodb@6.21.0(socks@2.8.3):
+  mongodb@7.10.0:
     dependencies:
       '@mongodb-js/saslprep': 1.5.0
-      bson: 6.10.4
-      mongodb-connection-string-url: 3.0.2
-    optionalDependencies:
-      socks: 2.8.3
+      bson: 7.3.4
+      mongodb-connection-string-url: 7.0.3
 
   morgan@1.11.0(supports-color@10.2.2):
     dependencies:
@@ -11290,6 +11292,8 @@ snapshots:
       yargs: 16.2.2
 
   negotiator@0.6.3: {}
+
+  negotiator@0.6.5: {}
 
   neo-async@2.6.2: {}
 
@@ -11709,10 +11713,10 @@ snapshots:
 
   range-parser@1.2.1: {}
 
-  raw-body@2.5.2:
+  raw-body@2.5.3:
     dependencies:
       bytes: 3.1.2
-      http-errors: 2.0.0
+      http-errors: 2.0.1
       iconv-lite: 0.4.24
       unpipe: 1.0.0
 
@@ -12203,9 +12207,6 @@ snapshots:
       ansi-styles: 6.2.3
       is-fullwidth-code-point: 5.0.0
 
-  smart-buffer@4.2.0:
-    optional: true
-
   snake-case@3.0.4:
     dependencies:
       dot-case: 3.0.4
@@ -12256,7 +12257,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.4.3(supports-color@10.2.2)
-      engine.io: 6.6.9(supports-color@10.2.2)
+      engine.io: 6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@10.2.2)
       socket.io-adapter: 2.5.6(supports-color@10.2.2)
       socket.io-parser: 4.2.7(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -12270,19 +12271,13 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.4.3(supports-color@8.1.1)
-      engine.io: 6.6.9(supports-color@8.1.1)
+      engine.io: 6.6.13(patch_hash=dda5f663d6a931a6ec50ffda2e418c9eae59f5d3105543ebe91dd87d6174f733)(supports-color@8.1.1)
       socket.io-adapter: 2.5.6(supports-color@8.1.1)
       socket.io-parser: 4.2.7(supports-color@8.1.1)
     transitivePeerDependencies:
       - bufferutil
       - supports-color
       - utf-8-validate
-
-  socks@2.8.3:
-    dependencies:
-      ip-address: 10.5.0
-      smart-buffer: 4.2.0
-    optional: true
 
   sort-json@2.0.1:
     dependencies:
@@ -12361,6 +12356,8 @@ snapshots:
   standard-as-callback@2.1.0: {}
 
   statuses@2.0.1: {}
+
+  statuses@2.0.2: {}
 
   stop-iteration-iterator@1.1.0:
     dependencies:
@@ -12641,7 +12638,7 @@ snapshots:
 
   tr46@0.0.3: {}
 
-  tr46@5.1.1:
+  tr46@6.0.0:
     dependencies:
       punycode: 2.3.1
 
@@ -12913,7 +12910,7 @@ snapshots:
 
   webidl-conversions@3.0.1: {}
 
-  webidl-conversions@7.0.0: {}
+  webidl-conversions@8.0.1: {}
 
   webpack-sources@3.3.4: {}
 
@@ -12949,10 +12946,10 @@ snapshots:
       - esbuild
       - uglify-js
 
-  whatwg-url@14.2.0:
+  whatwg-url@15.1.0:
     dependencies:
-      tr46: 5.1.1
-      webidl-conversions: 7.0.0
+      tr46: 6.0.0
+      webidl-conversions: 8.0.1
 
   whatwg-url@5.0.0:
     dependencies:
@@ -13153,11 +13150,11 @@ snapshots:
 
   yoga-wasm-web@0.3.3: {}
 
-  zod-validation-error@4.0.2(zod@4.3.6):
+  zod-validation-error@4.0.2(zod@4.6.7):
     dependencies:
-      zod: 4.3.6
+      zod: 4.6.7
 
-  zod@4.3.6: {}
+  zod@4.6.7: {}
 
   zookeeper@7.3.0:
     dependencies:

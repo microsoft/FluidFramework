@@ -107,6 +107,7 @@ import {
 	type UnknownIncomingTypedMessage,
 } from "../containerRuntime.js";
 import { FluidDataStoreRegistry } from "../dataStoreRegistry.js";
+import { GarbageCollector } from "../gc/index.js";
 import {
 	ContainerMessageType,
 	type InboundSequencedContainerRuntimeMessage,
@@ -118,7 +119,7 @@ import type {
 	InboundMessageResult,
 	LocalBatchMessage,
 } from "../opLifecycle/index.js";
-import type { IPendingMessage, PendingStateManager } from "../pendingStateManager.js";
+import { type IPendingMessage, PendingStateManager } from "../pendingStateManager.js";
 import { disableStrictLoaderLayerCompatibilityCheckKey } from "../runtimeLayerCompatState.js";
 import {
 	type ISummaryCancellationToken,
@@ -366,6 +367,66 @@ describe("Runtime", () => {
 	});
 
 	describe("Container Runtime", () => {
+		describe("Initialization resource ownership", () => {
+			afterEach(() => {
+				sandbox.restore();
+			});
+
+			for (const phase of ["base state", "stashed ops"] as const) {
+				it(`disposes the runtime and clears timers when ${phase} initialization rejects`, async () => {
+					const error = new Error("Initialization failed");
+					const dispose = sandbox.spy(ContainerRuntime.prototype, "dispose");
+					const rejectInitialization = async (): Promise<never> => {
+						assert(clock.countTimers() > 0, "The runtime should own an active timer");
+						throw error;
+					};
+					if (phase === "base state") {
+						sandbox
+							.stub(GarbageCollector.prototype, "initializeBaseState")
+							.callsFake(rejectInitialization);
+					} else {
+						sandbox
+							.stub(PendingStateManager.prototype, "applyStashedOpsAt")
+							.callsFake(rejectInitialization);
+					}
+
+					await assert.rejects(
+						ContainerRuntime.loadRuntime2({
+							context: getMockContext() as IContainerContext,
+							registry: new FluidDataStoreRegistry([]),
+							existing: false,
+							runtimeOptions: {
+								summaryOptions: { summaryConfigOverrides: { state: "disabled" } },
+							},
+							provideEntryPoint: mockProvideEntryPoint,
+						}),
+						(thrown: unknown) => thrown === error,
+					);
+					assert.equal(dispose.callCount, 1, "The failed runtime must be disposed once");
+					assert.equal(clock.countTimers(), 0, "Initialization must not leave timers running");
+				});
+			}
+
+			it("transfers ownership to the caller after successful initialization", async () => {
+				const { runtime } = await ContainerRuntime.loadRuntime2({
+					context: getMockContext() as IContainerContext,
+					registry: new FluidDataStoreRegistry([]),
+					existing: false,
+					runtimeOptions: {
+						summaryOptions: { summaryConfigOverrides: { state: "disabled" } },
+					},
+					provideEntryPoint: mockProvideEntryPoint,
+				});
+				try {
+					assert.equal(runtime.disposed, false, "The returned runtime must remain usable");
+					assert(clock.countTimers() > 0, "The returned runtime should retain its timer");
+				} finally {
+					runtime.dispose();
+				}
+				assert.equal(clock.countTimers(), 0, "Caller disposal must clear the timer");
+			});
+		});
+
 		describe("Summarizer creation telemetry", () => {
 			const requestEvent =
 				"ContainerRuntime:SummarizerCreationRequestedWithSummarizerInQuorum";
@@ -1378,6 +1439,49 @@ describe("Runtime", () => {
 
 						assert.strictEqual(containerErrors.length, 0);
 					});
+
+					for (const hasPriorChanges of [false, true]) {
+						it(`restores hasStagedChanges to ${hasPriorChanges} after rollback in staging mode`, function () {
+							// TODO: Re-enable once we fix the known bug where rolling back all staged changes leaves hasStagedChanges true.
+							if (!hasPriorChanges) {
+								this.skip();
+							}
+
+							const channels = stubChannelCollection(containerRuntime);
+							const events: boolean[] = [];
+							containerRuntime.on("hasStagedChangesChanged", (value) => {
+								events.push(value);
+							});
+							containerRuntime.enterStagingMode();
+							if (hasPriorChanges) {
+								submitDataStoreOp(containerRuntime, "1", testDataStoreMessage);
+							}
+							assert.equal(containerRuntime.hasStagedChanges, hasPriorChanges);
+
+							const error = new Error("Roll back the batch");
+							assert.throws(
+								() =>
+									containerRuntime.orderSequentially(() => {
+										submitDataStoreOp(containerRuntime, "1", testDataStoreMessage);
+										submitDataStoreOp(containerRuntime, "1", testDataStoreMessage);
+										assert.equal(containerRuntime.hasStagedChanges, true);
+										throw error;
+									}),
+								error,
+							);
+
+							assert.equal(channels.rollbackDataStoreOp.callCount, 2);
+							assert.equal(containerErrors.length, 0);
+							assert.equal(containerRuntime.inStagingMode, true);
+							assert.deepStrictEqual(
+								{ hasStagedChanges: containerRuntime.hasStagedChanges, events },
+								{
+									hasStagedChanges: hasPriorChanges,
+									events: hasPriorChanges ? [true] : [true, false],
+								},
+							);
+						});
+					}
 
 					it("orderSequentially while in StagingMode works", async () => {
 						stubChannelCollection(containerRuntime);

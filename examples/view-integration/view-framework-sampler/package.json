@@ -1,6 +1,6 @@
 {
 	"name": "@fluid-example/view-framework-sampler",
-	"version": "3.16.0",
+	"version": "3.18.0",
 	"private": true,
 	"description": "Example of integrating a Fluid data object with a variety of view frameworks.",
 	"homepage": "https://fluidframework.com",
@@ -44,7 +44,7 @@
 		"react": "^18.3.1",
 		"react-dom": "^18.3.1",
 		"style-loader": "^4.0.0",
-		"vue": "~3.4.21"
+		"vue": "~3.5.42"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "~2.4.5",
