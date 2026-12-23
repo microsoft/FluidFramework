@@ -5,6 +5,7 @@
 
 import * as path from "node:path";
 
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import type { Response } from "express";
 import type nconf from "nconf";
 
@@ -27,6 +28,11 @@ export function handleResponse<T>(
 			response.status(status).json(result);
 		},
 		(error) => {
+			Lumberjack.error(
+				"Tinylicious storage request failed",
+				{ method: response.req.method, path: response.req.path },
+				error,
+			);
 			response.status(400).json(error);
 		},
 	);

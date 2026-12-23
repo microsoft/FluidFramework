@@ -8,6 +8,7 @@ import type { TypedEventEmitter } from "@fluidframework/common-utils";
 import type { ICollaborationSessionEvents } from "@fluidframework/server-lambdas";
 import type { IDocumentStorage, MongoManager } from "@fluidframework/server-services-core";
 import { RestLessServer } from "@fluidframework/server-services-shared";
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 import { json, urlencoded } from "body-parser";
 import compression from "compression";
 import cookieParser from "cookie-parser";
@@ -29,6 +30,23 @@ const split = require("split");
 const stream = split().on("data", (message) => {
 	winston.info(message);
 });
+
+/**
+ * Returns the error to log for a failed request.
+ * @remarks Body parser errors include the request body, and their messages can quote it, so only their status and
+ * type are logged.
+ */
+function getLoggedError(error: unknown): unknown {
+	const { body, status, type } = (error ?? {}) as {
+		body?: unknown;
+		status?: unknown;
+		type?: unknown;
+	};
+	if (body === undefined) {
+		return error;
+	}
+	return Object.assign(new Error("Failed to parse the request body"), { status, type });
+}
 
 export function create(
 	config: Provider,
@@ -90,6 +108,11 @@ export function create(
 
 	// Error handlers
 	app.use((err, req, res, next) => {
+		Lumberjack.error(
+			"Tinylicious request failed",
+			{ method: req.method, path: req.path },
+			getLoggedError(err),
+		);
 		res.status(err.status || 500);
 		res.json({ error: safeStringify(err), message: err.message });
 	});

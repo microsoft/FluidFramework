@@ -3,15 +3,15 @@
  * Licensed under the MIT License.
  */
 
-import fs from "node:fs";
-
 import { Uint8ArrayToString } from "@fluidframework/common-utils";
 import type { IBlob, ICreateBlobParams, ICreateBlobResponse } from "@fluidframework/gitresources";
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 // eslint-disable-next-line import-x/no-deprecated
 import { Router } from "express";
 import * as git from "isomorphic-git";
 import type nconf from "nconf";
 
+import { gitFs as fs } from "../gitFs";
 import * as utils from "../utils";
 
 export async function createBlob(
@@ -114,6 +114,11 @@ export function create(store: nconf.Provider): Router {
 					.write(Buffer.from(blob.content, "base64"), () => response.end());
 			},
 			(error) => {
+				Lumberjack.error(
+					"Tinylicious raw blob request failed",
+					{ method: request.method, path: request.path },
+					error,
+				);
 				response.status(400).json(error);
 			},
 		);

@@ -8,7 +8,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import type { ICollection, IDb } from "@fluidframework/server-services-core";
+import {
+	type ICollection,
+	type IDb,
+	type IDeliState,
+	MongoCheckpointRepository,
+} from "@fluidframework/server-services-core";
 import { Provider } from "nconf";
 import { rimraf } from "rimraf";
 
@@ -177,6 +182,24 @@ describe("Tinylicious", () => {
 
 						assert.deepStrictEqual(found, obj);
 					});
+
+					// Deli and Scribe write their checkpoints to the same document through separate collections.
+					it("update - keeps concurrent updates of different fields", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						await c.insertOne(createTestDocument(testTenantId, testDocumentId));
+						await Promise.all([
+							c.update(query, { deli: "deli" }, undefined),
+							db
+								.collection<ITestDocument>("documents")
+								.update(query, { scribe: "scribe" }, undefined),
+						]);
+
+						assert.deepStrictEqual(await c.findOne(query), {
+							...query,
+							deli: "deli",
+							scribe: "scribe",
+						});
+					});
 				});
 
 				describe("deltas", () => {
@@ -295,8 +318,226 @@ describe("Tinylicious", () => {
 							deltas.slice(0, 2),
 						);
 					});
+
+					// Scribe removes the ops it no longer needs with inclusive range queries.
+					it("find - with inclusive range query", async () => {
+						const deltas = [1, 2, 3, 4].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+
+						const query = {
+							"tenantId": testTenantId,
+							"documentId": testDocumentId,
+							"operation.sequenceNumber": { $gte: 2, $lte: 3 },
+						};
+
+						assert.deepStrictEqual(
+							await c.find(query, { "operation.sequenceNumber": 1 }),
+							deltas.slice(1, 3),
+						);
+					});
+
+					it("find - returns the retained tail after pruning past the fetch limit", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [4000, 4001, 4002].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						await c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $lte: 4000 },
+						});
+
+						assert.deepStrictEqual(await c.find(query, {}), deltas.slice(1));
+					});
+
+					it('find - excludes ops of a document whose ID is the queried ID followed by "!"', async () => {
+						const deltas = [createTestDelta(testTenantId, "a", 1)];
+						await c.insertMany(
+							[...deltas, createTestDelta(testTenantId, "a!E", 1)],
+							false,
+						);
+
+						assert.deepStrictEqual(
+							await c.find({ tenantId: testTenantId, documentId: "a" }, {}),
+							deltas,
+						);
+					});
+
+					it("deleteMany - numeric equality removes only the matching op", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [1, 2, 3].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						const filter = { ...query, "operation.sequenceNumber": 2 };
+						assert.deepStrictEqual(await c.find(filter, {}), [deltas[1]]);
+						await c.deleteMany(filter);
+
+						assert.deepStrictEqual(await c.find(query, {}), [deltas[0], deltas[2]]);
+					});
+
+					it("deleteMany - with range query", async () => {
+						const otherDocumentId = "other";
+						const deltas = [1, 2, 3, 4, 5].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						const otherDeltas = [1, 2, 3].map((sequenceNumber) =>
+							createTestDelta(testTenantId, otherDocumentId, sequenceNumber),
+						);
+						await c.insertMany([...deltas, ...otherDeltas], false);
+
+						await c.deleteMany({
+							"documentId": testDocumentId,
+							"operation.sequenceNumber": { $lte: 2 },
+							"tenantId": testTenantId,
+						});
+						await c.deleteMany({
+							"documentId": testDocumentId,
+							"operation.sequenceNumber": { $gte: 5 },
+							"tenantId": testTenantId,
+						});
+
+						const findDeltas = async (documentId: string) =>
+							c.find(
+								{
+									"tenantId": testTenantId,
+									documentId,
+									"operation.sequenceNumber": { $gt: 0 },
+								},
+								{ "operation.sequenceNumber": 1 },
+							);
+						assert.deepStrictEqual(
+							await findDeltas(testDocumentId),
+							deltas.slice(2, 4),
+						);
+						assert.deepStrictEqual(await findDeltas(otherDocumentId), otherDeltas);
+					});
+
+					it("deleteMany - applies every bound of a range", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [0, 1, 2, 3, 4, 5].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						await c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $gt: 1, $gte: 4 },
+						});
+						await c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $lt: 3, $lte: 0 },
+						});
+
+						assert.deepStrictEqual(await c.find(query, {}), deltas.slice(1, 4));
+					});
+
+					it("deleteMany - keeps ops excluded by a field that is not indexed", async () => {
+						const query = { tenantId: testTenantId, documentId: testDocumentId };
+						const deltas = [1, 2].map((sequenceNumber) =>
+							createTestDelta(testTenantId, testDocumentId, sequenceNumber),
+						);
+						await c.insertMany(deltas, false);
+						const deleteP = c.deleteMany({
+							...query,
+							"operation.sequenceNumber": { $lte: 2 },
+							"operation.clientId": "other",
+						});
+
+						// LevelDB selects values only by their indexed fields, so it rejects other fields.
+						await (configFactory.name === "levelDb"
+							? assert.rejects(deleteP, /indexed/)
+							: deleteP);
+						assert.deepStrictEqual(await c.find(query, {}), deltas);
+					});
+
+					it("deleteMany - keeps ops of another document with the same key prefix", async () => {
+						// LevelDB keys join the IDs with "!", so both documents' keys start with "tenant!a!document!".
+						const deltas = [1, 2].map((sequenceNumber) =>
+							createTestDelta("tenant", "a!document", sequenceNumber),
+						);
+						const otherDeltas = [3, 4].map((sequenceNumber) =>
+							createTestDelta("tenant!a", "document", sequenceNumber),
+						);
+						await c.insertMany([...deltas, ...otherDeltas], false);
+						await c.deleteMany({
+							"tenantId": "tenant",
+							"documentId": "a!document",
+							"operation.sequenceNumber": { $lte: 4 },
+						});
+
+						assert.deepStrictEqual(
+							await c.find({ tenantId: "tenant!a", documentId: "document" }, {}),
+							otherDeltas,
+						);
+					});
+				});
+
+				// The local orderer opens this collection for every document, even when local checkpoints are disabled.
+				describe("checkpoints", () => {
+					function getRepository(): MongoCheckpointRepository {
+						return new MongoCheckpointRepository(db.collection("checkpoints"), "deli");
+					}
+
+					it("findOne - missing", async () => {
+						assert.strictEqual(
+							await getRepository().getCheckpoint(testDocumentId, testTenantId),
+							null,
+						);
+					});
+
+					if (configFactory.name === "levelDb") {
+						it("reads a new checkpoint after reopening the database", async () => {
+							const checkpoint: IDeliState = {
+								clients: undefined,
+								durableSequenceNumber: 1,
+								logOffset: 0,
+								sequenceNumber: 1,
+								signalClientConnectionNumber: 0,
+								expHash1: "hash",
+								lastSentMSN: undefined,
+								nackMessages: undefined,
+								checkpointTimestamp: 1,
+							};
+							await getRepository().writeCheckpoint(
+								testDocumentId,
+								testTenantId,
+								checkpoint,
+							);
+							await db.close();
+
+							const provider = new Provider().defaults(config.value);
+							const factory = await getDbFactory(provider);
+							db = await factory.connect(false);
+							const stored = await getRepository().getCheckpoint(
+								testDocumentId,
+								testTenantId,
+							);
+							assert(stored !== null);
+							assert.strictEqual(stored.documentId, testDocumentId);
+							assert.strictEqual(stored.deli, JSON.stringify(checkpoint));
+						});
+					}
 				});
 			});
 		}
+
+		// Writes to LevelDB report their failures through callbacks, which must not be dropped.
+		it("levelDb - insertMany fails when the write fails", async () => {
+			const levelDir = fs.mkdtempSync(path.join(os.tmpdir(), "level-"));
+			try {
+				const provider = new Provider().defaults({
+					db: { inMemory: false, path: levelDir },
+				});
+				const db = await (await getDbFactory(provider)).connect(false);
+				const c = db.collection<ITestDelta>("deltas");
+				await db.close();
+
+				await assert.rejects(c.insertMany([createTestDelta("test", "document", 1)], false));
+			} finally {
+				await rimraf(levelDir);
+			}
+		});
 	});
 });

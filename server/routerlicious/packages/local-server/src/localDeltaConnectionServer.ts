@@ -35,6 +35,7 @@ import {
 	TestTenantManager,
 } from "@fluidframework/server-test-utils";
 
+import { throwIfErrors } from "./errors";
 import { LocalOrdererManager } from "./localOrdererManager";
 import { LocalWebSocketServer } from "./localWebSocketServer";
 
@@ -134,6 +135,8 @@ export class LocalDeltaConnectionServer implements ILocalDeltaConnectionServer {
 		);
 	}
 
+	private closeP: Promise<void> | undefined;
+
 	private constructor(
 		public webSocketServer: LocalWebSocketServer,
 		public databaseManager: IDatabaseManager,
@@ -143,9 +146,29 @@ export class LocalDeltaConnectionServer implements ILocalDeltaConnectionServer {
 		private readonly logger: ILogger,
 	) {}
 
-	public async close() {
-		await this.webSocketServer.close();
-		await this.ordererManager.close();
+	// Disconnects all clients and closes all orderers.
+	// Closing is idempotent: later calls return the result of the first.
+	// Both the web socket server and the orderers are closed even if closing one of them fails; failures are then
+	// rethrown.
+	public async close(): Promise<void> {
+		this.closeP ??= this.closeCore();
+		return this.closeP;
+	}
+
+	private async closeCore(): Promise<void> {
+		const errors: unknown[] = [];
+		// Disconnect clients first so that no new work reaches the orderers while they close.
+		try {
+			await this.webSocketServer.close();
+		} catch (error) {
+			errors.push(error);
+		}
+		try {
+			await this.ordererManager.close();
+		} catch (error) {
+			errors.push(error);
+		}
+		throwIfErrors(errors, "Errors occurred while closing the local delta connection server");
 	}
 
 	/**
@@ -183,7 +206,6 @@ export class LocalDeltaConnectionServer implements ILocalDeltaConnectionServer {
 				Lumberjack.info(`Queued early ops: ${msgs.length}`);
 				queuedMessages.push(...msgs);
 			};
-			socket.on("op", earlyOpHandler);
 
 			const earlySignalHandler = (msg: ISignalMessage | ISignalMessage[]) => {
 				this.logger.info("Queued early signals");
@@ -194,16 +216,27 @@ export class LocalDeltaConnectionServer implements ILocalDeltaConnectionServer {
 					queuedSignals.push(msg);
 				}
 			};
-			socket.on("signal", earlySignalHandler);
 
-			// Listen for connection issues
-			socket.on("connect_error", (error) => {
-				reject(error);
-			});
-
-			socket.on("connect_document_success", (response: IConnected) => {
+			const removeListeners = () => {
 				socket.removeListener("op", earlyOpHandler);
 				socket.removeListener("signal", earlySignalHandler);
+				socket.removeListener("connect_error", fail);
+				socket.removeListener("connect_document_success", succeed);
+				socket.removeListener("connect_document_error", fail);
+				socket.removeListener("disconnect", failOnDisconnect);
+			};
+
+			const fail = (error: unknown) => {
+				removeListeners();
+				reject(error);
+			};
+
+			const failOnDisconnect = () => {
+				fail(new Error("Socket disconnected before connecting to the document"));
+			};
+
+			const succeed = (response: IConnected) => {
+				removeListeners();
 
 				if (queuedMessages.length > 0) {
 					// Some messages were queued.
@@ -219,9 +252,15 @@ export class LocalDeltaConnectionServer implements ILocalDeltaConnectionServer {
 				}
 
 				resolve(response);
-			});
+			};
 
-			socket.on("connect_document_error", reject);
+			socket.on("op", earlyOpHandler);
+			socket.on("signal", earlySignalHandler);
+			// Listen for connection issues
+			socket.on("connect_error", fail);
+			socket.on("connect_document_success", succeed);
+			socket.on("connect_document_error", fail);
+			socket.on("disconnect", failOnDisconnect);
 
 			socket.emit("connect_document", connectMessage);
 		});

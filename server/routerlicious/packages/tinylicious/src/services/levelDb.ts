@@ -9,12 +9,13 @@ import type { ICollection, IDb, IDbFactory } from "@fluidframework/server-servic
 import { Level } from "level";
 import sublevel from "level-sublevel";
 
-import { Collection, type ICollectionProperty } from "./levelDbCollection";
+import { Collection, callbackToPromise, type ICollectionProperty } from "./levelDbCollection";
 
 const MaxFetchSize = 2000;
 
 export class LevelDb extends EventEmitter implements IDb {
 	private readonly db: any;
+	private readonly collections = new Map<string, Collection<any>>();
 
 	constructor(private readonly path: string) {
 		super();
@@ -26,13 +27,17 @@ export class LevelDb extends EventEmitter implements IDb {
 	}
 
 	public async close(): Promise<void> {
-		// eslint-disable-next-line @typescript-eslint/no-unsafe-return
-		return this.db.close();
+		return callbackToPromise((callback) => this.db.close(callback));
 	}
 
 	public collection<T>(name: string): ICollection<T> {
-		const collectionDb = this.db.sublevel(name);
-		return new Collection(collectionDb, this.getProperty(name)) as ICollection<T>;
+		// A collection serializes its own updates, so every user of a collection must share its instance.
+		let collection = this.collections.get(name);
+		if (collection === undefined) {
+			collection = new Collection(this.db.sublevel(name), this.getProperty(name));
+			this.collections.set(name, collection);
+		}
+		return collection as ICollection<T>;
 	}
 
 	public async dropCollection(name: string): Promise<boolean> {
@@ -69,6 +74,11 @@ export class LevelDb extends EventEmitter implements IDb {
 				return {
 					indexes: ["tenantId", "documentId", "sequenceNumber"],
 					limit: MaxFetchSize,
+				};
+			}
+			case "checkpoints": {
+				return {
+					indexes: ["_id"],
 				};
 			}
 			default: {
