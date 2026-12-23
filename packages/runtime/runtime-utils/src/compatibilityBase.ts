@@ -24,7 +24,7 @@ export const oldestSupportedClientVersionFloor =
  *
  * @remarks
  * This aliases {@link oldestSupportedClientVersionFloor} in Client 3.0. Remove this fallback when
- * customer-facing APIs require `oldestSupportedClient` in Client 3.10.
+ * customer-facing APIs require `oldestSupportedClient` in Client 3.20.
  * See {@link https://github.com/microsoft/FluidFramework/issues/27180}.
  *
  * @internal
