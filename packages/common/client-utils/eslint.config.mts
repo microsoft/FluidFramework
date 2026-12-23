@@ -18,8 +18,7 @@ const config: Linter.Config[] = [
 				projectService: false,
 				project: [
 					"./tsconfig.json",
-					"./src/test/mocha/tsconfig.json",
-					"./src/test/playwright/tsconfig.json",
+					"./src/test/tsconfig.json",
 					"./src/test/types/tsconfig.json",
 				],
 			},
