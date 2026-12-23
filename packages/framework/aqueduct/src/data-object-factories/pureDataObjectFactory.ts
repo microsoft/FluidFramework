@@ -5,7 +5,7 @@
 
 import { FluidDataStoreRegistry } from "@fluidframework/container-runtime/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
-import type { FluidObject, IRequest } from "@fluidframework/core-interfaces";
+import type { FluidObject, IRequest, IResponse } from "@fluidframework/core-interfaces";
 import { assert } from "@fluidframework/core-utils/internal";
 import {
 	FluidDataStoreRuntime,
@@ -51,6 +51,47 @@ interface CreateDataObjectProps<TObj extends PureDataObject, I extends DataObjec
 	initialState?: I["InitialState"];
 	policies?: Partial<IFluidDataStorePolicies>;
 }
+
+/**
+ * Routes requests that the data store runtime can't resolve to the data object that is its entry point.
+ */
+async function requestDataObject(
+	request: IRequest,
+	runtime: FluidDataStoreRuntime,
+): Promise<IResponse> {
+	// The provideEntryPoint callback in createDataObject always returns a PureDataObject, so this cast is safe
+	const dataObject = (await runtime.entryPoint.get()) as PureDataObject;
+	assert(
+		dataObject.request !== undefined,
+		0x795 /* Data store runtime entryPoint does not have request */,
+	);
+	return dataObject.request(request);
+}
+
+/**
+ * Runtime classes with {@link requestDataObject} mixed in, keyed by the runtime class they extend.
+ * @remarks
+ * Mixing in the request handler once per base class, rather than once per data store, gives all data store runtimes
+ * created from the same base class the same prototype.
+ * A distinct class per data store makes property accesses on data store runtimes megamorphic,
+ * which is costly when many data stores are loaded.
+ */
+const runtimeClassesWithRequestHandler = new WeakMap<
+	typeof FluidDataStoreRuntime,
+	typeof FluidDataStoreRuntime
+>();
+
+function getRuntimeClassWithRequestHandler(
+	runtimeClass: typeof FluidDataStoreRuntime,
+): typeof FluidDataStoreRuntime {
+	let runtimeClassWithRequestHandler = runtimeClassesWithRequestHandler.get(runtimeClass);
+	if (runtimeClassWithRequestHandler === undefined) {
+		runtimeClassWithRequestHandler = mixinRequestHandler(requestDataObject, runtimeClass);
+		runtimeClassesWithRequestHandler.set(runtimeClass, runtimeClassWithRequestHandler);
+	}
+	return runtimeClassWithRequestHandler;
+}
+
 /**
  * Proxy over PureDataObject
  * Does delayed creation & initialization of PureDataObject
@@ -71,22 +112,8 @@ async function createDataObject<
 	instance: TObj;
 	runtime: FluidDataStoreRuntime;
 }> {
-	// base
-	let runtimeClass = runtimeClassArg;
-
 	// request mixin in
-	runtimeClass = mixinRequestHandler(
-		async (request: IRequest, runtimeArg: FluidDataStoreRuntime) => {
-			// The provideEntryPoint callback below always returns TObj, so this cast is safe
-			const dataObject = (await runtimeArg.entryPoint.get()) as TObj;
-			assert(
-				dataObject.request !== undefined,
-				0x795 /* Data store runtime entryPoint does not have request */,
-			);
-			return dataObject.request(request);
-		},
-		runtimeClass,
-	);
+	const runtimeClass = getRuntimeClassWithRequestHandler(runtimeClassArg);
 
 	// Create a new runtime for our data store, as if via new FluidDataStoreRuntime,
 	// but using the runtimeClass that's been augmented with mixins

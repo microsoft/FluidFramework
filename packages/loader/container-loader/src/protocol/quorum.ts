@@ -326,6 +326,11 @@ export class QuorumProposals
 	 * becomes an approved value.
 	 */
 	public updateMinimumSequenceNumber(message: ISequencedDocumentMessage): void {
+		// Every sequenced message reaches here, but proposals are rare, so skip the scan when there are none.
+		if (this.proposals.size === 0) {
+			return;
+		}
+
 		const msn = message.minimumSequenceNumber;
 
 		// Accept proposals proposals whose sequenceNumber is <= the minimumSequenceNumber
