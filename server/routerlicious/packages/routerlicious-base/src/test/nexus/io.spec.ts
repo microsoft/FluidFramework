@@ -4,6 +4,7 @@
  */
 
 import { strict as assert } from "assert";
+import { EventEmitter } from "events";
 import { Deferred } from "@fluidframework/common-utils";
 import {
 	IClientJoin,
@@ -23,7 +24,7 @@ import {
 import { KafkaOrdererFactory } from "@fluidframework/server-kafka-orderer";
 import { LocalWebSocket, LocalWebSocketServer } from "@fluidframework/server-local-server";
 import { configureWebSocketServices } from "@fluidframework/server-lambdas";
-import { LocalOrderManager, PubSub } from "@fluidframework/server-memory-orderer";
+import { LocalOrderer, LocalOrderManager, PubSub } from "@fluidframework/server-memory-orderer";
 import * as services from "@fluidframework/server-services";
 import { generateToken } from "@fluidframework/server-services-utils";
 import {
@@ -90,6 +91,52 @@ interface TestSignalClient {
 
 describe("Routerlicious", () => {
 	describe("Nexus", () => {
+		it("logs a local orderer close rejection after the last connection leaves", async () => {
+			const sandbox = Sinon.createSandbox();
+			try {
+				const clock = sandbox.useFakeTimers();
+				const log = sandbox.stub(Lumberjack, "error");
+				const url = "http://test";
+				const tenants = new TestTenantManager(url);
+				const tenant = await tenants.getTenant("tenant");
+				sandbox.stub(tenant, "orderer").get(() => ({ type: "local", url }));
+				const orderer = sandbox.createStubInstance(LocalOrderer);
+				const failure = new Error("Unconfirmed delta write");
+				orderer.close.rejects(failure);
+				const node = Object.assign(new EventEmitter(), {
+					id: "node",
+					valid: true,
+					connectOrderer: async () => orderer,
+				});
+				const local = new LocalOrderManager(
+					{ create: async () => node },
+					{ getOrReserve: async () => node },
+				);
+				const manager = new OrdererManager(
+					false,
+					url,
+					tenants,
+					local,
+					sandbox.createStubInstance(KafkaOrdererFactory),
+					{ ordererConnectionCleanupTimeoutMs: 100 },
+				);
+
+				assert.strictEqual(await manager.getOrderer("tenant", "doc"), orderer);
+				await manager.removeOrderer("tenant", "doc");
+				assert(orderer.close.notCalled);
+				await clock.tickAsync(100);
+				assert(orderer.close.calledOnce);
+				Sinon.assert.calledOnceWithExactly(
+					log,
+					"Failed to cleanup orderer connection",
+					{ tenantId: "tenant", documentId: "doc" },
+					failure,
+				);
+			} finally {
+				sandbox.restore();
+			}
+		});
+
 		const testClient: IClient = {
 			details: { capabilities: { interactive: true } },
 			mode: "write",
