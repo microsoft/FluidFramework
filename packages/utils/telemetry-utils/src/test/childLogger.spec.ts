@@ -13,6 +13,7 @@ import {
 
 import { ChildLogger, createChildLogger, createMultiSinkLogger } from "../logger.js";
 import { MockLogger } from "../mockLogger.js";
+import type { ITelemetryGenericEventExt } from "../telemetryTypes.js";
 
 describe("ChildLogger", () => {
 	it("Properties & Getters Propagate", () => {
@@ -278,6 +279,56 @@ describe("ChildLogger", () => {
 
 		childLogger1.send({ category: "generic", eventName: "testEvent" }, LogLevel.info);
 		assert(sent, "info event should be sent");
+	});
+
+	it("does not see changes made to property bags after it was created", () => {
+		const events: ITelemetryBaseEvent[] = [];
+		const logger: ITelemetryBaseLogger = {
+			send(event: ITelemetryBaseEvent): void {
+				events.push(event);
+			},
+		};
+		const parentProperties = { all: { parentProp: 1 } };
+		const parent = createChildLogger({ logger, properties: parentProperties });
+		const inheritsParentProperties = createChildLogger({ logger: parent, namespace: "test" });
+		const childProperties = { all: { childProp: 1 } };
+		const hasChildProperties = createChildLogger({
+			logger: createChildLogger({ logger }),
+			properties: childProperties,
+		});
+
+		parentProperties.all.parentProp = 2;
+		childProperties.all.childProp = 2;
+		inheritsParentProperties.sendTelemetryEvent({ eventName: "inherits" });
+		hasChildProperties.sendTelemetryEvent({ eventName: "has" });
+
+		assert.strictEqual(events[0].parentProp, 1);
+		assert.strictEqual(events[1].childProp, 1);
+	});
+
+	it("does not let a __proto__ event property set the prototype of sent events", () => {
+		const events: ITelemetryBaseEvent[] = [];
+		const logger: ITelemetryBaseLogger = {
+			send(event: ITelemetryBaseEvent): void {
+				events.push(event);
+			},
+		};
+		const childLogger = createChildLogger({
+			logger,
+			properties: { all: { tag: "default", value: "default" } },
+		});
+
+		childLogger.sendTelemetryEvent(
+			JSON.parse(
+				'{"eventName":"test","__proto__":{"tag":"UserData","value":"private"}}',
+			) as ITelemetryGenericEventExt,
+		);
+
+		const [sent] = events;
+		assert.strictEqual(Object.getPrototypeOf(sent), Object.prototype);
+		assert.deepStrictEqual(Object.keys(sent), ["category", "eventName", "tag", "value"]);
+		assert.strictEqual(sent.tag, "default");
+		assert.strictEqual(sent.value, "default");
 	});
 });
 describe("logLevel forwarding", () => {

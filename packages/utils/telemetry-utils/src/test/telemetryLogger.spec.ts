@@ -54,6 +54,33 @@ propertyCases.push(
 
 describe("TelemetryLogger", () => {
 	describe("Properties", () => {
+		it("send copies the event like object spread", () => {
+			const logger = new TestTelemetryLogger("namespace", { all: { allProp: 1 } });
+			const symbol = Symbol("test");
+			const event = JSON.parse(
+				'{"category":"anything","eventName":"whatever","__proto__":"own","a":1}',
+			) as ITelemetryBaseEvent;
+			(event as unknown as Record<symbol, unknown>)[symbol] = "symbolValue";
+			Object.defineProperty(event, "hidden", { value: "hidden", enumerable: false });
+			logger.send(event, LogLevel.essential);
+
+			const sent = logger.events[0];
+			assert.notStrictEqual(sent, event);
+			assert.strictEqual(event.eventName, "whatever", "input event should not be modified");
+			assert.strictEqual(event.allProp, undefined, "input event should not be modified");
+			assert.deepStrictEqual(Object.keys(sent), [
+				"category",
+				"eventName",
+				"__proto__",
+				"a",
+				"allProp",
+			]);
+			assert.strictEqual(Object.getPrototypeOf(sent), Object.prototype);
+			assert.strictEqual(Object.getOwnPropertyDescriptor(sent, "__proto__")?.value, "own");
+			assert.strictEqual((sent as unknown as Record<symbol, unknown>)[symbol], "symbolValue");
+			assert.strictEqual(Object.getOwnPropertyDescriptor(sent, "hidden"), undefined);
+		});
+
 		it("send", () => {
 			for (const props of propertyCases) {
 				const logger = new TestTelemetryLogger("namespace", props);

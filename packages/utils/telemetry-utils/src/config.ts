@@ -198,6 +198,15 @@ export class CachedConfigProvider implements IConfigProvider {
 		private readonly logger?: ITelemetryBaseLogger,
 		...orderedBaseProviders: (IConfigProviderBase | undefined)[]
 	) {
+		// Child loggers commonly wrap the provider of their parent.
+		// Its base providers are already flattened and deduplicated, and are never modified, so they can be shared.
+		if (
+			orderedBaseProviders.length === 1 &&
+			orderedBaseProviders[0] instanceof CachedConfigProvider
+		) {
+			this.orderedBaseProviders = orderedBaseProviders[0].orderedBaseProviders;
+			return;
+		}
 		this.orderedBaseProviders = [];
 		const knownProviders = new Set<IConfigProviderBase>();
 		const candidateProviders = [...orderedBaseProviders];
