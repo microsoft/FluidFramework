@@ -240,6 +240,7 @@ export {
 } from "./identifierIndex.js";
 
 export {
+	encodeStoredSchema,
 	extractPersistedSchema,
 	comparePersistedSchema,
 } from "./storedSchema.js";

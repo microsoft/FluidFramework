@@ -61,7 +61,7 @@ import {
 	verboseFromCursor,
 	type TreeEncodingOptions,
 	type VerboseTree,
-	extractPersistedSchema,
+	encodeStoredSchema,
 	type UntypedTreeView,
 	TreeViewConfigurationAlpha,
 	getStoredKey,
@@ -1032,10 +1032,12 @@ export const TreeAlpha: TreeAlpha = {
 		} & CodecWriteOptions,
 	): Unhydrated<TreeFieldFromImplicitField<TSchema>> {
 		const config = new TreeViewConfigurationAlpha({ schema });
+		// Import creates an unhydrated node. Only its eventual destination can rule out deprecated types.
+		const importSchema = toStoredSchema(config.schema, toUnhydratedSchema);
 		const content: ViewContent = {
 			// Always use a v1 schema codec for consistency.
 			// TODO: reevaluate how staged schema should behave in schema import/export APIs before stabilizing this.
-			schema: extractPersistedSchema(config.schema, FluidClientVersion.v2_0, () => true),
+			schema: encodeStoredSchema(importSchema, FluidClientVersion.v2_0),
 			tree: compressedData,
 			idCompressor: options.idCompressor ?? createIdCompressor(SerializationVersion.V3),
 		};

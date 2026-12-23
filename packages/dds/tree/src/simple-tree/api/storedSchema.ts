@@ -6,6 +6,7 @@
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
 
 import { FormatValidatorNoOp, type ICodecOptions } from "../../codec/index.js";
+import type { TreeStoredSchema } from "../../core/index.js";
 import { schemaCodecBuilder } from "../../feature-libraries/index.js";
 import type { JsonCompatible } from "../../util/index.js";
 import type { SchemaUpgrade } from "../core/index.js";
@@ -55,6 +56,16 @@ export function extractPersistedSchema(
 		includeStaged,
 		includeStagedOptional: includeStaged,
 	});
+	return encodeStoredSchema(stored, minVersionForCollab);
+}
+
+/**
+ * Encodes a stored schema after the caller has selected the allowed types.
+ */
+export function encodeStoredSchema(
+	stored: TreeStoredSchema,
+	minVersionForCollab: OldestSupportedClientVersion,
+): JsonCompatible {
 	const codec = schemaCodecBuilder.build({
 		minVersionForCollab,
 		jsonValidator: FormatValidatorNoOp,
