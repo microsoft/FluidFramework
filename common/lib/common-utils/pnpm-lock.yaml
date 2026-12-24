@@ -3257,8 +3257,8 @@ packages:
   html-escaper@2.0.2:
     resolution: {integrity: sha1-39YAJ9o2o238viNiYsAKWCJoFFM=}
 
-  http-cache-semantics@4.1.1:
-    resolution: {integrity: sha1-q+AvyymFRgvwMjvmZENuw0dqbVo=}
+  http-cache-semantics@4.3.0:
+    resolution: {integrity: sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA==}
 
   http-call@5.3.0:
     resolution: {integrity: sha1-Te2BWxP0I94XbrCULWnEOyWxSNs=}
@@ -8252,7 +8252,7 @@ snapshots:
     dependencies:
       '@types/http-cache-semantics': 4.0.1
       get-stream: 6.0.1
-      http-cache-semantics: 4.1.1
+      http-cache-semantics: 4.3.0
       keyv: 5.6.0
       mimic-response: 4.0.0
       normalize-url: 8.0.0
@@ -9616,7 +9616,7 @@ snapshots:
 
   html-escaper@2.0.2: {}
 
-  http-cache-semantics@4.1.1: {}
+  http-cache-semantics@4.3.0: {}
 
   http-call@5.3.0(supports-color@8.1.1):
     dependencies:
