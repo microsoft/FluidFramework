@@ -203,6 +203,7 @@ export {
 	type FieldHasDefaultAlphaUnsafe,
 	type InsertableObjectFromSchemaRecordAlphaUnsafe,
 	TreeViewAlpha,
+	type InitializeOptions,
 	type ViewExistingFailure,
 	type ViewExistingResult,
 	type ViewExistingSuccess,
