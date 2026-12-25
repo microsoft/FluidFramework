@@ -5,6 +5,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { PerformanceEvent, createChildLogger } from "@fluidframework/telemetry-utils/internal";
 
@@ -60,7 +61,27 @@ export async function parseBundleAndExportFile(
 				// a driver letter like 'c:" will have drive interpreted as URL protocol.
 				// file:// URLs are always absolute so prepend file:// exactly when absolute.
 				const codeLoaderSpec = `${path.isAbsolute(codeLoader) ? "file://" : ""}${codeLoader}`;
-				const codeLoaderBundle = await import(codeLoaderSpec);
+				const codeLoaderBundle = await import(codeLoaderSpec).catch(
+					async (error: NodeJS.ErrnoException) => {
+						// import() reads a relative path as a package name or as relative to this module. When
+						// nothing is found there, use the file in the working directory, like the other path
+						// arguments. A Windows path such as sub\bundle.js is an invalid specifier for import().
+						// An import that fails inside the bundle can have the same codes, but its message names
+						// the bundle as the importer.
+						const codeLoaderPath = path.resolve(codeLoader);
+						if (
+							["ERR_MODULE_NOT_FOUND", "ERR_INVALID_MODULE_SPECIFIER"].includes(
+								error?.code ?? "",
+							) &&
+							/ imported from .*parseBundleAndExportFile\.js/.test(error.message) &&
+							fs.existsSync(codeLoaderPath) &&
+							fs.statSync(codeLoaderPath).isFile()
+						) {
+							return import(pathToFileURL(codeLoaderPath).href) as Promise<unknown>;
+						}
+						throw error;
+					},
+				);
 				if (!isCodeLoaderBundle(codeLoaderBundle)) {
 					const eventName = clientArgsValidationError;
 					const errorMessage = "Code loader bundle is not of type ICodeLoaderBundle";
