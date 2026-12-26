@@ -136,25 +136,28 @@ describe("parseBundleAndExportFile", () => {
 			);
 		});
 
-		it("keeps the error of a bundle with a missing dependency", async () => {
-			// This path names a bundle relative to the module and another one relative to the working directory.
-			const codeLoader = "../src/test/outputFolder/bundle.mjs";
-			fs.writeFileSync(path.join(outputFolder, "bundle.mjs"), 'import "missing-dependency";');
-			const directory = path.join(outputFolder, "directory");
-			const otherBundle = path.resolve(directory, codeLoader);
-			fs.mkdirSync(directory);
-			fs.mkdirSync(path.dirname(otherBundle), { recursive: true });
-			fs.writeFileSync(otherBundle, "export const fluidExport = {};");
-			process.chdir(directory);
+		// The second name contains the file name of the module that calls import().
+		for (const fileName of ["bundle.mjs", "parseBundleAndExportFile.js.mjs"]) {
+			it(`keeps the error of ${fileName} with a missing dependency`, async () => {
+				// This path names a bundle relative to the module and another one relative to the working directory.
+				const codeLoader = `../src/test/outputFolder/${fileName}`;
+				fs.writeFileSync(path.join(outputFolder, fileName), 'import "missing-dependency";');
+				const directory = path.join(outputFolder, "directory");
+				const otherBundle = path.resolve(directory, codeLoader);
+				fs.mkdirSync(directory);
+				fs.mkdirSync(path.dirname(otherBundle), { recursive: true });
+				fs.writeFileSync(otherBundle, "export const fluidExport = {};");
+				process.chdir(directory);
 
-			const result = await exportWith(codeLoader);
+				const result = await exportWith(codeLoader);
 
-			assert(!result.success, "result should not be successful");
-			assert(
-				result.error?.message.includes("missing-dependency"),
-				`error does not name the missing dependency [${result.error?.message ?? result.errorMessage}]`,
-			);
-		});
+				assert(!result.success, "result should not be successful");
+				assert(
+					result.error?.message.includes("missing-dependency"),
+					`error does not name the missing dependency [${result.error?.message ?? result.errorMessage}]`,
+				);
+			});
+		}
 	});
 
 	it("fails on timeout", async () => {

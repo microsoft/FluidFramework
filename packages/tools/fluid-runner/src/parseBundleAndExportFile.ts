@@ -73,7 +73,7 @@ export async function parseBundleAndExportFile(
 							["ERR_MODULE_NOT_FOUND", "ERR_INVALID_MODULE_SPECIFIER"].includes(
 								error?.code ?? "",
 							) &&
-							/ imported from .*parseBundleAndExportFile\.js/.test(error.message) &&
+							/ imported from .*parseBundleAndExportFile\.js$/m.test(error.message) &&
 							fs.existsSync(codeLoaderPath) &&
 							fs.statSync(codeLoaderPath).isFile()
 						) {
