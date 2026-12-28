@@ -5,7 +5,6 @@
 
 import { bufferToString } from "@fluid-internal/client-utils";
 import type { IChannelStorageService } from "@fluidframework/datastore-definitions/internal";
-import type { IIdCompressor } from "@fluidframework/id-compressor";
 import type {
 	IExperimentalIncrementalSummaryContext,
 	ITelemetryContext,
@@ -14,18 +13,8 @@ import type {
 // eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import type { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 
-import {
-	type CodecWriteOptions,
-	FluidClientVersion,
-	FormatValidatorNoOp,
-	type IJsonCodec,
-} from "../codec/index.js";
-import {
-	type DetachedFieldIndex,
-	type DetachedFieldSummaryData,
-	type RevisionTagCodec,
-	detachedFieldIndexCodecBuilder,
-} from "../core/index.js";
+import { FluidClientVersion, type IJsonCodec } from "../codec/index.js";
+import type { DetachedFieldIndex, DetachedFieldSummaryData } from "../core/index.js";
 import {
 	type Summarizable,
 	type SummaryElementParser,
@@ -79,31 +68,17 @@ export class DetachedFieldIndexSummarizer
 	extends VersionedSummarizer<DetachedFieldIndexSummaryFormatVersion>
 	implements Summarizable
 {
-	private readonly codec: IJsonCodec<DetachedFieldSummaryData>;
-
 	public constructor(
 		private readonly detachedFieldIndex: DetachedFieldIndex,
-		revisionTagCodec: RevisionTagCodec,
-		idCompressor: IIdCompressor,
-		options?: CodecWriteOptions,
+		private readonly codec: IJsonCodec<DetachedFieldSummaryData>,
+		minVersionForCollab: OldestSupportedClientVersion = FluidClientVersion.v2_0,
 	) {
-		const normalizedOptions = options ?? {
-			jsonValidator: FormatValidatorNoOp,
-			minVersionForCollab: FluidClientVersion.v2_0,
-		};
 		super(
 			"DetachedFieldIndex",
-			minVersionToDetachedFieldIndexSummaryFormatVersion(
-				normalizedOptions.minVersionForCollab,
-			),
+			minVersionToDetachedFieldIndexSummaryFormatVersion(minVersionForCollab),
 			supportedVersions,
 			true,
 		);
-		this.codec = detachedFieldIndexCodecBuilder.build({
-			...normalizedOptions,
-			revisionTagCodec,
-			idCompressor,
-		});
 	}
 
 	protected summarizeInternal(props: {

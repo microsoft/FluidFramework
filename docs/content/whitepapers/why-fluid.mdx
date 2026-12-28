@@ -1,0 +1,324 @@
+# Fluid Framework Makes it Easy
+
+Building applications is hard.
+Building enterprise applications where data is shared between multiple users and is subject to performance, durability, cost, and compliance requirements is even harder.
+There are several critical design areas that are incredibly difficult to get right, requiring the coordination of multiple teams with specialized knowledge.
+For example, a typical application which merely renders some shared, mutable state needs to solve (or give up on):
+
+- Collaboration where every user converges to the same document state, even in the face of concurrent edits
+- Durable storage that supports sharing, permissions, and version restore
+- Centralized search, audit logs, eDiscovery, retention/legal hold, and service-level compliance controls
+- Schema evolution that lets new app features ship without breaking older clients still in the wild
+- Identity preservation of data so that references, attribution, and concurrent edits survive when content changes/moves
+- Atomic transactions to maintain document data invariants when writing
+
+That's just a baseline document-powered application, and the requirements are already enormous.
+Modern competitive applications also demand:
+
+- Creating branches to stage edits for review and merge (essential for human-in-the-loop AI workflows)
+- Blob storage for large binary content (images, attachments) with automatic cleanup of unreferenced data
+- Reliable undo and redo operations
+- High frequency edits (many edits per second per client)
+- Presence information - which users are viewing/editing what, in real time
+- A service whose COGS start low and stay low, even as documents grow/age
+
+The **Fluid Framework addresses every one of these hurdles in one tidy package**.
+_And it even has an ecosystem-friendly and developer-friendly API._
+
+Fluid has a mature client library and a robust service implementation, powered by SharePoint Embedded and easily hostable on Azure.
+Put simply, if you want to build a document-based enterprise app in the Microsoft ecosystem, Fluid is the defacto option.
+
+## How is this possible?
+
+Fluid's state-of-the-art hybrid OT and CRDT-inspired architecture efficiently manages the full stack of the application, from server to client.
+It provides durable persistence, real-time collaborative editing and conflict-free concurrency via a hyper-friendly query model while still remaining cheap, fast, simple and enterprise-compliant.
+
+Fluid's architecture takes inspiration from decentralized architectures - like serverless, P2P CRDTs for example.
+CRDTs are excellent at:
+
+- Merging concurrent edits without coordination
+- Local responsiveness; every edit applies instantly with no server roundtrip
+- Horizontal scalability; there's no single bottleneck or coordinator to overload
+- Cheap infrastructure; "servers" are relays at most, all meaningful logic is performed by the clients
+
+But these decentralized systems suffer from various drawbacks which are typically non-starters for enterprise applications:
+
+- No total ordering of edits, therefore only commutative edits are possible
+- No agreed serialization point, so ACID transactions and global invariants/constraints are essentially impossible to enforce
+- Every peer eventually pays the full bandwidth and storage cost of every change ever made
+- No trusted service layer to index data for search/discovery, control access, or collect garbage; schema enforcement must be coordinated by every client
+
+Fluid both reaps the rewards and dodges the downsides by introducing a centralized service - but one that is extremely minimal.
+Its primary duty is to provide a total ordering to edits - a trivially simple duty in both complexity and service COGS.
+A total-ordering service is used by other "operational transform"-style architectures (e.g. Google Docs), but Fluid goes the extra mile to **do everything possible on the client, not the service.**
+
+That service boundary matters: some features are not just clever client-library capabilities.
+Enterprise search, audit/eDiscovery, retention/legal hold, durable permissions, and blob lifetime management categorically require a trusted central service that can own, index, govern, and audit the data.
+If a framework does not provide that service, the application must provide or integrate one before those features can exist.
+
+## But Does My Application Need Collaboration at All?
+
+**Very likely, your application needs collaborative capabilities**.
+Consider a "document-based application" - one whose data is stored in documents that are created and owned by users.
+Office applications like Word, Excel and PowerPoint follow this model.
+
+The application needs to handle collaboration (multiple views of the same document at the same time) if:
+
+- Users can share files with other users
+- A user can open a file on two devices at once
+- A user can open two web browser tabs viewing the same file at once
+- An AI agent outside of the application (e.g. Copilot) can read or edit a document
+
+Most modern applications will have all or most of these needs.
+
+## Fluid Features
+
+**There are no other software packages available that do as much for as little cost.**
+Below, this document highlights some of Fluid's most high-value features and note their equivalent support (or lack thereof) in various frameworks tackling a similar problem space.
+
+> This survey was done on 12/16/2026 and may not remain accurate as various frameworks continue to evolve.
+
+For this comparison, we assume Fluid is hosted on SharePoint Embedded (SPE) or OneDrive and SharePoint (ODSP).
+The tree-specific examples use SharedTree.
+
+We compare the JavaScript/TypeScript APIs of [Yjs 13](https://github.com/yjs/yjs/releases/tag/v13.6.33) and its standard protocols, Collabs with its providers, Automerge with Repo, Yorkie with its server, Cloud Firestore's full client SDK, native Liveblocks Storage, Convex, Loro and [Jazz 2 beta](https://github.com/garden-co/jazz/releases/tag/v2.0.0-beta.10) (not [Jazz Classic](https://classic.jazz.tools/docs/react-native/upgrade/0-18-0)).
+Additional products and bindings are named where used.
+
+| Key | Meaning                                                                                                             |
+| --- | ------------------------------------------------------------------------------------------------------------------- |
+| ✔   | The framework or service directly provides the capability.                                                          |
+| ○   | Part of the capability is available, or it requires a separate provider, binding, client mode or application logic. |
+| —   | No dedicated equivalent is documented for the stack being compared. An application could still implement it.        |
+| ?   | The available documentation is insufficient or conflicting.                                                         |
+| N/A | The architecture being compared doesn't apply.                                                                      |
+
+### Optimistic Edits
+
+**When clients write data they immediately update their own local state optimistically.**
+They then send deltas (descriptions of the changes) to the service.
+The service replies, and even if other clients made concurrent edits at the same time, all clients will order and rebase their changes in the same way, remaining consistent.
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                   |
+| --------------- | :-----: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | Local edits are visible before sequencing. Fluid rebases them over concurrent edits as they arrive.                                                                                                                                                                                     |
+| Yjs             |    ✔    | [Shared types](https://docs.yjs.dev/getting-started/working-with-shared-types) update locally. Replicas merge document updates without requiring a central order.                                                                                                                       |
+| Collabs         |    ✔    | Local CRDT operations take effect immediately. Replicas apply remote [updates](https://collabs.readthedocs.io/en/latest/advanced/updates.html) in causal order.                                                                                                                         |
+| Automerge       |    ✔    | [`change()`](https://automerge.org/automerge/api-docs/js/functions/change.html) returns a new local document. Replicas [merge concurrent changes](https://automerge.org/docs/reference/under-the-hood/merge-rules/) rather than rebasing them onto a central log.                       |
+| Yorkie          |    ✔    | [`doc.update()`](https://yorkie.dev/docs/sdks/js-sdk) edits the local replica. The server synchronizes changes; [CRDT rules](https://yorkie.dev/docs/internals/crdt-concepts) determine how concurrent edits combine.                                                                   |
+| Firebase        |    ✔    | Firestore's [latency compensation](https://firebase.google.com/docs/firestore/query-data/listen#events_for_local_changes) notifies listeners of ordinary local writes before acknowledgement. `hasPendingWrites` distinguishes pending results. Persistent disk caching isn't required. |
+| Liveblocks      |    ✔    | [Sync](https://liveblocks.io/docs/products/sync) applies local Storage edits optimistically and synchronizes them in the background.                                                                                                                                                    |
+| Convex          |    ○    | [`withOptimisticUpdate()`](https://docs.convex.dev/client/react/optimistic-updates) lets the application predict a mutation's effect on cached queries. Convex can rerun that prediction and removes it when the mutation settles.                                                      |
+| Loro            |    ✔    | Container edits update local state. Replicas [exchange and import updates](https://loro.dev/docs/tutorial/sync).                                                                                                                                                                        |
+| Jazz 2 β        |    ○    | The [default thin client](https://jazz.tools/docs/setup/web-client/thin-client) waits for a round trip. The [local-first client](https://jazz.tools/docs/setup/web-client/local-first-client) shows edits immediately, including offline.                                               |
+
+### Persistence
+
+Application data is stored in documents by the service.
+One document maps to one file on SharePoint.
+Like any SharePoint file, these **files can be shared, permissioned, and rolled back with ease**.
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                                                                              |
+| --------------- | :-----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | SharePoint and OneDrive provide [file storage and sharing](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/manage-files), permissions and [version restore](https://learn.microsoft.com/en-us/graph/api/driveitemversion-restoreversion?view=graph-rest-1.0).                                                                      |
+| Yjs             |    ○    | [Providers](https://github.com/yjs/yjs/blob/v13.6.33/README.md) include local persistence and hosted backends. Access control and version restore depend on the provider and retained history.                                                                                                                                                     |
+| Collabs         |    ○    | [IndexedDB and localStorage providers](https://collabs.readthedocs.io/en/latest/guide/providers.html) persist documents. The supplied [WebSocket server store](https://github.com/composablesys/collabs/blob/master/ws-server/src/server_doc_store.ts) is in memory; durable server storage is pluggable.                                          |
+| Automerge       |    ○    | [Repo storage adapters](https://automerge.org/docs/reference/repositories/storage/) persist history. [Keyhive](https://automerge.org/docs/keyhive/ark-api-guide/) adds document membership, access levels and encryption. Viewing a historical version doesn't itself restore the live document.                                                   |
+| Yorkie          |    ✔    | The server persists documents and supports [named revisions and live restore](https://yorkie.dev/docs/advanced/revisions). Yorkie enforces access decisions through the application's [Auth Webhook](https://yorkie.dev/docs/security).                                                                                                            |
+| Firebase        |    ○    | [Point-in-time recovery](https://firebase.google.com/docs/firestore/pitr) permits historical reads and selective recovery, including individual documents, for up to seven days when enabled. Restoring selected data requires writing it back.                                                                                                    |
+| Liveblocks      |    ✔    | Rooms persist Storage, have [room permissions](https://liveblocks.io/docs/api-reference/authentication/permissions), and support [creating, previewing and restoring Storage versions](https://liveblocks.io/docs/products/sync/version-history).                                                                                                  |
+| Convex          |    ○    | [Backups](https://docs.convex.dev/database/backup-restore) capture a deployment's table data and optionally files. The app defines [authorization](https://docs.convex.dev/auth/overview) and any user-facing per-document restore workflow.                                                                                                       |
+| Loro            |    ○    | [Snapshots and updates](https://loro.dev/docs/tutorial/persistence) can be persisted. `checkout()` visits history; [`revertTo()`](https://github.com/loro-dev/loro/blob/main/skills/loro/references/sync-versioning-and-events.md) creates edits that restore a retained version. The app or provider supplies durable hosting and access control. |
+| Jazz 2 β        |    ○    | Jazz provides [permissions](https://jazz.tools/docs/schemas/policies) and [row history](https://jazz.tools/docs/reading/history). [`restore()`](https://jazz.tools/docs/writing/writing-data) restores a soft-deleted row with supplied values; it doesn't roll a live document back to any prior version.                                         |
+
+### Compaction + Coordination
+
+As an optimization, the service is periodically updated with a compaction of the document's delta log into a cumulative snapshot of the data, which is also stored in the file.
+This means old edits can be forgotten - Fluid's storage cost scales with the _size_ of the file, not with _time_ (the number of edits to the file).
+The snapshot is produced by a client, not the service itself, to keep service costs minimal.
+Therefore, **service storage _and_ compute costs remain radically low without any additional work by the application developer.**
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                                                         |
+| --------------- | :-----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | An elected client's [summarizer](https://fluidframework.com/docs/concepts/summarizer) produces summaries so new clients can start from a snapshot plus later operations.                                                                                                                                                      |
+| Yjs             |    ○    | [`mergeUpdates()`](https://docs.yjs.dev/api/document-updates) combines updates but doesn't garbage-collect deleted content. A loaded document can collect eligible content; [y-indexeddb](https://github.com/yjs/y-indexeddb/blob/master/src/y-indexeddb.js) also consolidates its own stored updates.                        |
+| Collabs         |    ✔    | The [server store protocol](https://github.com/composablesys/collabs/blob/master/ws-server/src/server_doc_store.ts) can ask a client for a checkpoint and retire covered updates. The [reference store](https://github.com/composablesys/collabs/blob/master/ws-server/src/in_memory_doc_store.ts) implements this in memory. |
+| Automerge       |    ○    | [Repo automatically compacts](https://automerge.org/docs/reference/under-the-hood/storage/) incremental records into snapshots, including under concurrent writes. A compact snapshot can still contain the document's change history.                                                                                        |
+| Yorkie          |    ○    | [Server housekeeping](https://yorkie.dev/docs/internals/housekeeping) compacts eligible, unattached documents. Separately, the server [coordinates client tombstone collection](https://yorkie.dev/docs/internals/crdt-concepts) with version vectors.                                                                        |
+| Firebase        |   N/A   | Firestore manages database storage. The ordinary client API doesn't expose a collaborative document log that the app must checkpoint.                                                                                                                                                                                         |
+| Liveblocks      |    ?    | The [v2 storage engine](https://liveblocks.io/docs/guides/about-the-new-storage-engine) persists and processes mutations in the storage layer. Its documentation doesn't specify how it retires old operations.                                                                                                               |
+| Convex          |   N/A   | The client calls database mutations. The underlying database's storage maintenance isn't a client document-checkpoint protocol.                                                                                                                                                                                               |
+| Loro            |    ○    | A [shallow snapshot](https://loro.dev/docs/api/js) discards history before a cutoff. The application must account for older peers and ensure [durable recovery](https://loro.dev/docs/tutorial/persistence) before discarding updates. Savings depend on the workload.                                                        |
+| Jazz 2 β        |    ?    | Jazz documents [row history and delta sync](https://jazz.tools/docs/recipes/local-first/how-sync-works), but not whether clients coordinate the retirement of old updates.                                                                                                                                                    |
+
+### Blob storage + Lifetime Management
+
+Applications may also upload large, unstructured blobs of data (e.g. images) to the service and embed them by reference into the application document.
+**If blob references are removed from the document, the corresponding blobs are automatically garbage collected.**
+This is critical for document longevity and extremely difficult to implement from scratch.
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                                                       |
+| --------------- | :-----: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | Documents reference attachment blobs through handles. The runtime [tracks these references](https://github.com/microsoft/FluidFramework/blob/bf665ecc043f55afdc25459567ba7a9a9bd5a91f/packages/runtime/container-runtime/src/blobManager/blobManager.ts#L939-L975) so its garbage collector can reclaim unreferenced blobs. |
+| Yjs             |    —    | Binary values and app-defined file IDs aren't a managed attachment store. External file ownership and cleanup depend on the backend.                                                                                                                                                                                        |
+| Collabs         |    —    | Durable attachments and tracking which documents reference them are outside the supplied document providers.                                                                                                                                                                                                                |
+| Automerge       |    —    | [Binary document values](https://automerge.org/docs/reference/documents/values/) aren't separately stored attachments with reference-aware collection.                                                                                                                                                                      |
+| Yorkie          |    —    | Yorkie supports [bytes](https://yorkie.dev/docs/advanced/schema-validation). Attaching a client to a document isn't uploading a file or managing its lifetime.                                                                                                                                                              |
+| Firebase        |    ○    | Cloud Storage stores objects. [Explicit deletion](https://firebase.google.com/docs/storage/web/delete-files) and storage lifecycle rules don't automatically track the last reference in Firestore.                                                                                                                         |
+| Liveblocks      |    ○    | [`LiveFile`](https://liveblocks.io/blog/livefile-upload-and-share-files-on-collaborative-apps) references an uploaded file in Storage. The [retention documentation](https://liveblocks.io/docs/platform/data-storage) doesn't promise deletion of the underlying file on removal of its last reference.                    |
+| Convex          |    ○    | Storage IDs reference files. The app can [delete a file](https://docs.convex.dev/file-storage/delete-files) in a mutation, but must decide when it's no longer referenced.                                                                                                                                                  |
+| Loro            |    —    | The application or storage provider manages external attachments. Document history truncation doesn't collect externally referenced files.                                                                                                                                                                                  |
+| Jazz 2 β        |    ○    | [Byte columns and streaming writes](https://jazz.tools/docs/writing/writing-data#uploading-and-downloading-files) support files, e.g. `insertStreaming()`. Automatic cleanup upon removal of the last reference isn't documented.                                                                                           |
+
+### Compliance
+
+The SharePoint service ensures the application's data remains compliant with enterprise requirements.
+Because Fluid documents are SharePoint/OneDrive files, they inherit a broad Microsoft 365 compliance surface: central content search, audit logs, eDiscovery, retention/legal hold, encryption, access controls, and relevant service compliance programs such as SOC 2 Type II and HIPAA.
+**The important distinction is service ownership: these controls require a trusted central service that can index, govern, and audit the data.**
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                    |
+| --------------- | :-----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | SharePoint and OneDrive integrate with [Microsoft Purview](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/security-compliance-governance) for audit, retention, eDiscovery and legal hold.                                                                               |
+| Yjs             |    —    | The core library doesn't operate a managed governance service. A hosted provider may supply additional controls.                                                                                                                                                                         |
+| Collabs         |    —    | The supplied synchronization and storage providers don't constitute a managed content-governance suite.                                                                                                                                                                                  |
+| Automerge       |    —    | [Keyhive](https://automerge.org/docs/keyhive/ark-api-guide/) can protect documents and grant access. This is distinct from centralized content search, retention and eDiscovery.                                                                                                         |
+| Yorkie          |    ○    | [Event webhooks](https://yorkie.dev/docs/advanced/event-webhook) can feed an application-owned audit log. The app is responsible for operating the log and implementing any legal-hold workflow.                                                                                         |
+| Firebase        |    ○    | Firestore supports [Cloud Audit Logs](https://docs.cloud.google.com/firestore/native/docs/audit-logging). [Enterprise edition supports text search](https://firebase.google.com/docs/firestore/enterprise/text-search) over indexed fields. These aren't a complete eDiscovery workflow. |
+| Liveblocks      |    ○    | Liveblocks documents [SOC 2 Type II and plan-dependent HIPAA support](https://liveblocks.io/security) and [data retention](https://liveblocks.io/docs/platform/data-storage). These don't by themselves establish a content-level audit trail or legal hold.                             |
+| Convex          |    ○    | Convex has [full-text search](https://docs.convex.dev/search/text-search). [Enterprise](https://www.convex.dev/enterprise) advertises audit logging and SIEM integration. The scope of logged events matters for content-level audits.                                                   |
+| Loro            |    —    | Governance depends on the service operating the replica or document store, not on the CRDT format.                                                                                                                                                                                       |
+| Jazz 2 β        |    —    | [Permissions](https://jazz.tools/docs/schemas/policies) and row history aren't a managed legal-hold or discovery system. [Deployment](https://jazz.tools/docs/how-jazz-works) is not necessarily on Jazz Cloud.                                                                          |
+
+### Data Migration
+
+The document data schema is defined, enforced, and evolved in the client application code.
+This makes it easy for application developers to reason about their service-stored data schema alongside their customer-facing feature code.
+Fluid provides simple and robust APIs for defining an application data schema.
+The schema is enforced during all client writes to prevent document corruption.
+
+The schema may also be changed as the application evolves.
+This is also done in the client code, with careful APIs that guarantee reading, writing, and collaboration remain seamless between clients - even across different application versions with different schemas!
+This **allows developers to deliver new features with minimal friction and with well-defined guardrails around how and when rollouts must happen.**
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                                   |
+| --------------- | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | [SharedTree](https://fluidframework.com/docs/data-structures/tree/schema-evolution/) checks the application's view schema against the document's stored schema and supports compatible upgrades and staged rollouts.                                                                                    |
+| Yjs             |    —    | The app or editor defines its model and coordinates migrations. Core shared types don't enforce an application-wide versioned schema.                                                                                                                                                                   |
+| Collabs         |    —    | [`CObject` models](https://collabs.readthedocs.io/en/latest/guide/data_modeling.html) provide typed structure. Applications coordinate compatible changes across versions.                                                                                                                              |
+| Automerge       |    ○    | The [official cookbook](https://automerge.org/docs/cookbook/modeling-data/) describes reusable migration changes that replicas can apply without duplicating a migration. Authors still design those changes and compatibility policy.                                                                  |
+| Yorkie          |    ○    | [Versioned schemas](https://yorkie.dev/docs/advanced/schema-validation) validate local edits. Changing an existing binding requires detaching all clients and using the Admin API with compatible content. Reattaching alone isn't the migration.                                                       |
+| Firebase        |    ○    | [Security Rules](https://firebase.google.com/docs/firestore/security/rules-fields) can enforce required fields, types and permitted changes for client writes. The app supplies migrations; privileged server SDKs don't use these rules.                                                               |
+| Liveblocks      |    ?    | [Storage types](https://liveblocks.io/docs/products/sync/storage) provide TypeScript checking. A [preview guide](https://preview.liveblocks.io/docs/platform/schema-validation) describes versioned room validation, but its general availability and support for mixed-version migrations are unclear. |
+| Convex          |    ○    | [Optional schemas](https://docs.convex.dev/database/schemas) validate stored data. The [Migrations component](https://www.convex.dev/components/migrations) runs online backfills. The app still coordinates compatibility with deployed clients.                                                       |
+| Loro            |    ○    | [Loro Mirror](https://github.com/loro-dev/loro-mirror) validates updates and can tolerate unknown properties. That doesn't establish a general protocol for negotiating schema upgrades.                                                                                                                |
+| Jazz 2 β        |    ✔    | [Versioned migration lenses](https://jazz.tools/docs/schemas/migrations) translate rows on reads and writes across retained versions. Developers review generated mappings and supply missing conversions.                                                                                              |
+
+### JSON-Compatible POJO Read/Write API
+
+Because the application data schema is defined in the client, Fluid can produce type-safe read and write APIs for the document data from a single source of truth.
+Fluid provides a friendly API that looks and feels like "plain old JavaScript objects" - **developers do not need to learn a new language or even a new API in order to interact with the data.**
+Specialized features of Fluid, like Branching and Moves, are given intuitive APIs that mimic common JavaScript conventions as closely as possible.
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                   |
+| --------------- | :-----: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | [SharedTree object fields](https://fluidframework.com/docs/data-structures/tree/reading-and-editing) support property reads and writes. Array edits and moves have their own methods.                                                   |
+| Yjs             |    ○    | Core types are method-based. The [Yjs README](https://github.com/yjs/yjs/blob/v13.6.33/README.md) lists third-party bindings such as SyncedStore and valtio-yjs. Directly mutating JSON stored in a shared type doesn't synchronize it. |
+| Collabs         |    —    | Typed models use collaborative variables and collections. Assigning arbitrary properties on an ordinary JS object isn't the shared-write API.                                                                                           |
+| Automerge       |    ✔    | Mutate an object-like draft inside [`change()`](https://automerge.org/automerge/api-docs/js/functions/change.html); use the returned document afterward. Treat snapshots as immutable, even when they aren't frozen by JavaScript.      |
+| Yorkie          |    ✔    | [`doc.update()`](https://yorkie.dev/docs/sdks/js-sdk) exposes a mutable root. Collaborative text, trees and counters have additional APIs.                                                                                              |
+| Firebase        |    —    | Firestore reads document data as objects. Changes must be submitted through write APIs; mutating the returned object isn't a write.                                                                                                     |
+| Liveblocks      |    —    | [Storage](https://liveblocks.io/docs/products/sync/storage) offers immutable JSON-like reads in React and mutations via live types such as `LiveObject.set()` and `LiveList.push()`.                                                    |
+| Convex          |    —    | Queries return values; database writes use [mutation functions](https://docs.convex.dev/functions/mutation-functions), not direct mutation of query results.                                                                            |
+| Loro            |    ○    | Core containers are method-based, but [Mirror](https://github.com/loro-dev/loro-mirror) supports mutating a draft inside `setState()`. The draft API is a separate binding.                                                             |
+| Jazz 2 β        |    —    | Typed rows are written through [database methods](https://jazz.tools/docs/writing/writing-data), not direct property assignment. Classic CoValues use a different API.                                                                  |
+
+### Branching
+
+Fluid can create **version-control-style local branches that allow edits to be applied and rebased in isolation before being merged** in later.
+_Branches are essential for staging edits performed by agentic AI before final approval by a human-in-the-loop._
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                       |
+| --------------- | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | [SharedTree branches](https://github.com/microsoft/FluidFramework/blob/bf665ecc043f55afdc25459567ba7a9a9bd5a91f/packages/dds/tree/src/simple-tree/api/tree.ts#L319-L366) support `fork()`, `rebaseOnto()` and `merge()` for isolated edits. |
+| Yjs             |    ○    | An app can seed another `Y.Doc` from [encoded state](https://docs.yjs.dev/api/document-updates), edit it independently and apply the differences back. The app manages the branch.                                                          |
+| Collabs         |    ○    | An app can load [saved state](https://collabs.readthedocs.io/en/latest/advanced/updates.html) into a separate replica and later merge its updates. There isn't a dedicated branch lifecycle API.                                            |
+| Automerge       |    ✔    | In JavaScript, [`clone()`](https://automerge.org/automerge/api-docs/js/functions/clone.html) creates a writable copy, `view()` selects a historical version, and `merge()` incorporates changes.                                            |
+| Yorkie          |    —    | [Revisions](https://yorkie.dev/docs/advanced/revisions) capture and restore earlier state. Restoring a revision isn't merging an independently edited branch.                                                                               |
+| Firebase        |    —    | [Database cloning and point-in-time recovery](https://firebase.google.com/docs/firestore/pitr) can create a separate copy. They don't merge concurrent document edits back into the source.                                                 |
+| Liveblocks      |    —    | [Version history](https://liveblocks.io/docs/products/sync/version-history) provides preview and restore, not a native fork-and-merge API for Storage.                                                                                      |
+| Convex          |    —    | [Preview deployments](https://docs.convex.dev/production/overview) and restored backups are separate environments, not document branches with a merge operation.                                                                            |
+| Loro            |    ✔    | [`fork()` and `forkAt()`](https://loro.dev/docs/api/js) create independent histories. Exchange updates via export/import to merge. `checkout()` alone is a historical view.                                                                 |
+| Jazz 2 β        |    ✔    | [Branch columns and views](https://jazz.tools/docs/recipes/drafts-and-branches) support drafts over a live or frozen base. Merges become target writes in a transaction; the app owns branch lifecycle and merge policy.                    |
+
+### Identity + Moves
+
+Fluid gives all data strong identities that are easy to reference with JavaScript bindings.
+Even **when data moves from one part of the document to another, clients will effortlessly retain any existing references to it and all concurrent edits will merge properly.**
+
+| Framework       | Support | Notes                                                                                                                                                                                                                                                                                |
+| --------------- | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fluid Framework |    ✔    | [SharedTree array moves](https://fluidframework.com/docs/data-structures/tree/reading-and-editing) transfer nodes between compatible arrays without reconstructing them. Existing references still point to the same nodes.                                                          |
+| Yjs             |    ○    | [Integrated shared types can't be reinserted](https://docs.yjs.dev/getting-started/working-with-shared-types). Relative positions aren't movable objects. An ID-based model or a [third-party ordered tree](https://github.com/ProjectWR/yjs-orderedtree) can provide logical moves. |
+| Collabs         |    ○    | [`CList.move()`](https://github.com/composablesys/collabs/blob/master/crdts/src/list/c_list.ts) moves existing items within a list. Stable references and in-list moves don't imply arbitrary cross-parent moves.                                                                    |
+| Automerge       |    ○    | [`getObjectId()`](https://automerge.org/automerge/api-docs/js/) identifies an object. An app can order IDs separately from the objects; copying and reinserting a nested object is not an identity-preserving move.                                                                  |
+| Yorkie          |    ○    | [Array operations](https://github.com/yorkie-team/yorkie-js-sdk/blob/v0.7.33/packages/sdk/src/document/json/array.ts) such as `moveAfter()` use element IDs within one array. Some [concurrent undo cases](https://yorkie.dev/blog/undo-in-a-shared-document) have limitations.      |
+| Firebase        |    ○    | A [document path](https://firebase.google.com/docs/firestore/data-model) identifies a document. Keeping it fixed while changing a parent or sort field models a logical move; changing the path changes identity.                                                                    |
+| Liveblocks      |    ○    | [`LiveList.move()`](https://github.com/liveblocks/liveblocks/blob/main/packages/liveblocks-core/src/crdts/LiveList.ts) repositions an existing item in that list. It isn't a cross-list transfer API.                                                                                |
+| Convex          |    ○    | A [stable `_id`](https://docs.convex.dev/database/document-ids) lets an app update a parent or sort key transactionally. The application defines ordering and resolves conflicting moves.                                                                                            |
+| Loro            |    ✔    | [`LoroTree` supports reparenting](https://github.com/loro-dev/loro/blob/main/skills/loro/references/containers-and-encoding.md); `LoroMovableList` supports native reorder. A regular `LoroList` is different.                                                                       |
+| Jazz 2 β        |    ○    | [Row IDs](https://jazz.tools/docs/recipes/drafts-and-branches) persist across edits and branches. The app models ordering or parentage in columns.                                                                                                                                   |
+
+### Presence
+
+**Fluid natively provides lightweight network side channels for transient data that doesn't need to be persisted, like presence signals.**
+Like everything else, this capability is provided as a first-class friendly API and makes it easy for applications to broadcast messages that don't belong in the document itself.
+
+| Framework       | Support | Notes                                                                                                                                                                                                                            |
+| --------------- | :-----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fluid Framework |    ✔    | [Presence](https://fluidframework.com/docs/build/presence) provides ephemeral session state and notifications.                                                                                                                   |
+| Yjs             |    ✔    | [Awareness](https://docs.yjs.dev/api/about-awareness) is the standard separate `y-protocols` protocol used by providers, not content stored in `Y.Doc`.                                                                          |
+| Collabs         |    ○    | [`CPresence`](https://github.com/composablesys/collabs/blob/master/crdts/src/map/c_presence.ts) has heartbeats and timeouts. Present entries can be serialized in a saved state, so expiry isn't a guarantee of non-persistence. |
+| Automerge       |    ✔    | Repo's [`DocHandle.broadcast()`](https://automerge.org/docs/reference/repositories/ephemeral/) sends ephemeral messages. The app can use them to build a roster or cursors.                                                      |
+| Yorkie          |    ✔    | The [JS SDK](https://yorkie.dev/docs/sdks/js-sdk) has built-in document presence and separate Channels for ephemeral broadcasts.                                                                                                 |
+| Firebase        |    ○    | Realtime Database has `onDisconnect()`. [Firestore presence](https://firebase.google.com/docs/firestore/solutions/presence) typically uses Realtime Database plus Cloud Functions to mirror status.                              |
+| Liveblocks      |    ✔    | [Presence](https://liveblocks.io/docs/products/sync/presence) shares transient per-connection state separately from Storage.                                                                                                     |
+| Convex          |    ○    | The [Presence component](https://www.convex.dev/components/presence) supplies heartbeats and scheduled cleanup; it isn't a separate document signal protocol.                                                                    |
+| Loro            |    ✔    | [`EphemeralStore`](https://github.com/loro-dev/loro/blob/main/skills/loro/references/sync-versioning-and-events.md) represents short-lived state. The app transports its updates separately from document updates.               |
+| Jazz 2 β        |    ○    | [ProseMirror selection helpers](https://github.com/garden-co/jazz/blob/v2.0.0-beta.10/packages/jazz-tools/src/prosemirror/presence.ts) support cursors. The application chooses how to share and expire them.                    |
+
+### Transactions + Undo/Redo
+
+**Fluid has first-class support for ACID transactions** with optional rollback conditions (a.k.a. "constraints").
+**Undo/redo support is native.**
+Every edit produces a callable inverse edit that can be used to cleanly revert the first edit - even in the face of arbitrary intermediate edits from other clients.
+Undo/redo works seamlessly with branching - each branch has its own undo/redo stack.
+
+| Framework       | Grouped edits | Read/write isolation | Undo/redo | Notes                                                                                                                                                                                                                                                                                                                                                        |
+| --------------- | :-----------: | :------------------: | :-------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fluid Framework |       ✔       | Explicit constraints |     ✔     | [SharedTree transactions](https://fluidframework.com/docs/data-structures/tree/transactions) apply edits together. A `noChange` precondition rejects the transaction if the tree is no longer in the state it was in when the transaction was authored. [Revertibles](https://fluidframework.com/docs/data-structures/tree/undo-redo) support undo and redo. |
+| Yjs             |       ✔       |          —           |     ✔     | [`transact()`](https://docs.yjs.dev/api/y.doc) batches changes and observer notifications. [`Y.UndoManager`](https://docs.yjs.dev/api/undo-manager) can track selected scopes and origins.                                                                                                                                                                   |
+| Collabs         |       ✔       |          —           |     —     | [Transactions](https://collabs.readthedocs.io/en/latest/advanced/updates.html) apply together without interleaving at a replica. The [undo guide](https://github.com/composablesys/collabs/blob/master/docs/src/advanced/undo_redo.md) describes app-level implementations.                                                                                  |
+| Automerge       |       ✔       |          —           |     —     | [`change()`](https://automerge.org/automerge/api-docs/js/functions/change.html) groups edits. A thrown callback causes [internal rollback](https://github.com/automerge/automerge/blob/main/javascript/src/implementation.ts), not a public callback `rollback()` API. Retained history isn't an undo manager.                                               |
+| Yorkie          |       ✔       |          —           |     ✔     | `doc.update()` groups changes. [`doc.history.undo()` and `redo()`](https://yorkie.dev/blog/undo-in-a-shared-document) operate on local history. [50 is the configurable default](https://github.com/yorkie-team/yorkie-js-sdk/blob/v0.7.33/packages/sdk/src/document/history.ts), not a fixed limit.                                                         |
+| Firebase        |       ✔       |     Serializable     |     —     | [Firestore transactions](https://firebase.google.com/docs/firestore/transaction-data-contention) are serializable by commit time. [Transaction callbacks may retry and require connectivity](https://firebase.google.com/docs/firestore/manage-data/transactions); atomic write batches are distinct.                                                        |
+| Liveblocks      |       ✔       |          —           |     ✔     | [`room.batch()`](https://liveblocks.io/docs/api-reference/liveblocks-client#Room.batch) groups modifications for delivery and undo history. [Room history](https://liveblocks.io/docs/products/sync/storage#multiplayer-undo-redo) supports multiplayer undo/redo.                                                                                           |
+| Convex          |       ✔       |     Serializable     |     —     | Database [mutations](https://docs.convex.dev/functions/mutation-functions) provide [serializable transactions and retries](https://docs.convex.dev/database/advanced/occ). The app defines user-level undo.                                                                                                                                                  |
+| Loro            |       ✔       |          —           |     ✔     | JS edits are grouped at `commit()` or implicit commit boundaries. [UndoManager](https://github.com/loro-dev/loro/blob/main/skills/loro/references/sync-versioning-and-events.md) tracks local edits. A Loro transaction doesn't provide database rollback.                                                                                                   |
+| Jazz 2 β        |       ✔       |     Serializable     |     —     | [`db.transaction()` and `db.serializableTransaction()`](https://jazz.tools/docs/writing/transactions) have different guarantees. Only the latter provides the serializable mode, subject to authority acceptance. Row history isn't a general undo manager.                                                                                                  |
+
+## Framework Feature Summary
+
+| Feature                             |   Fluid Framework    | Yjs | Collabs | Automerge | Yorkie |   Firebase   | Liveblocks |    Convex    | Loro |   Jazz 2 β   |
+| ----------------------------------- | :------------------: | :-: | :-----: | :-------: | :----: | :----------: | :--------: | :----------: | :--: | :----------: |
+| Optimistic Edits                    |          ✔           |  ✔  |    ✔    |     ✔     |   ✔    |      ✔       |     ✔      |      ○       |  ✔   |      ○       |
+| Persistence                         |          ✔           |  ○  |    ○    |     ○     |   ✔    |      ○       |     ✔      |      ○       |  ○   |      ○       |
+| Compaction + Coordination           |          ✔           |  ○  |    ✔    |     ○     |   ○    |     N/A      |     ?      |     N/A      |  ○   |      ?       |
+| Blob storage + Lifetime Management  |          ✔           |  —  |    —    |     —     |   —    |      ○       |     ○      |      ○       |  —   |      ○       |
+| Compliance                          |          ✔           |  —  |    —    |     —     |   ○    |      ○       |     ○      |      ○       |  —   |      —       |
+| Data Migration                      |          ✔           |  —  |    —    |     ○     |   ○    |      ○       |     ?      |      ○       |  ○   |      ✔       |
+| JSON-Compatible POJO Read/Write API |          ✔           |  ○  |    —    |     ✔     |   ✔    |      —       |     —      |      —       |  ○   |      —       |
+| Branching                           |          ✔           |  ○  |    ○    |     ✔     |   —    |      —       |     —      |      —       |  ✔   |      ✔       |
+| Identity + Moves                    |          ✔           |  ○  |    ○    |     ○     |   ○    |      ○       |     ○      |      ○       |  ✔   |      ○       |
+| Presence                            |          ✔           |  ✔  |    ○    |     ✔     |   ✔    |      ○       |     ✔      |      ○       |  ✔   |      ○       |
+| Grouped edits                       |          ✔           |  ✔  |    ✔    |     ✔     |   ✔    |      ✔       |     ✔      |      ✔       |  ✔   |      ✔       |
+| Read/write isolation                | Explicit constraints |  —  |    —    |     —     |   —    | Serializable |     —      | Serializable |  —   | Serializable |
+| Undo/redo primitives                |          ✔           |  ✔  |    —    |     —     |   ✔    |      —       |     ✔      |      —       |  ✔   |      —       |

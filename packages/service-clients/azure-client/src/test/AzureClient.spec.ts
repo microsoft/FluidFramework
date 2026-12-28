@@ -82,6 +82,17 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 	describe(`AzureClient (oldestSupportedClient: ${oldestSupportedClient})`, function () {
 		const connectTimeoutMs = 1000;
 		let client: AzureClient;
+		const containers: IFluidContainer[] = [];
+
+		afterEach(() => {
+			for (const container of containers) {
+				if (!container.disposed) {
+					container.dispose();
+				}
+			}
+			containers.length = 0;
+		});
+
 		let schema: {
 			initialObjects: {
 				map1: typeof SharedMap;
@@ -112,6 +123,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				() => true,
 				"container cannot be created in Azure Fluid Relay",
 			);
+			const { container } = await resourcesP;
+			containers.push(container);
 		});
 
 		/**
@@ -123,6 +136,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 		 */
 		it("created container is detached", async function () {
 			const { container } = await client.createContainer(schema, oldestSupportedClient);
+			containers.push(container);
 			assert.strictEqual(
 				container.attachState,
 				AttachState.Detached,
@@ -138,6 +152,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 		 */
 		it("can attach a container", async function () {
 			const { container } = await client.createContainer(schema, oldestSupportedClient);
+			containers.push(container);
 			const containerId = await container.attach();
 
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison -- container.connectionState is typed as ConnectionState but test doesn't type it precisely
@@ -164,6 +179,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 		 */
 		it("cannot attach a container twice", async function () {
 			const { container } = await client.createContainer(schema, oldestSupportedClient);
+			containers.push(container);
 			const containerId = await container.attach();
 
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison -- container.connectionState is typed as ConnectionState but test doesn't type it precisely
@@ -198,6 +214,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(newContainer);
 			const containerId = await newContainer.attach();
 
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison -- container.connectionState is typed as ConnectionState but test doesn't type it precisely
@@ -214,6 +231,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				() => true,
 				"container cannot be retrieved from Azure Fluid Relay",
 			);
+			const { container } = await resources;
+			containers.push(container);
 		});
 
 		/**
@@ -258,6 +277,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+
+			containers.push(container);
 			const containerId = await container.attach();
 			await timeoutPromise((resolve) => container.once("connected", resolve), {
 				durationMs: 1000,
@@ -268,6 +289,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(containerGet);
 
 			assert.strictEqual(
 				connectionModeOf(container),
@@ -298,6 +320,8 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+
+			containers.push(container);
 			const containerId = await container.attach();
 			await timeoutPromise((resolve) => container.once("connected", resolve), {
 				durationMs: 1000,
@@ -308,6 +332,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(containerGet);
 
 			assert.strictEqual(
 				connectionModeOf(container),
@@ -327,6 +352,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 				schema,
 				oldestSupportedClient,
 			);
+			containers.push(container_defaultConfig);
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 			const { sweepEnabled, throwOnTombstoneLoad } =
 				// eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
@@ -358,6 +384,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 					},
 					oldestSupportedClient,
 				);
+				containers.push(container);
 
 				// Ensure that the 'map' API is accessible without casting or suppressing lint rules:
 				assert.equal(container.initialObjects.map.get("nonexistent"), undefined);
@@ -372,6 +399,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 					},
 					oldestSupportedClient,
 				);
+				containers.push(container);
 
 				// Ensure that the 'tree' API is accessible without casting or suppressing lint rules:
 				const tree = container.initialObjects.tree;
@@ -397,6 +425,7 @@ for (const oldestSupportedClient of ["2.0.0"] as const) {
 					schema,
 					oldestSupportedClient,
 				);
+				containers.push(container_defaultConfig);
 
 				const expectedRuntimeOptions = {
 					summaryOptions: {},

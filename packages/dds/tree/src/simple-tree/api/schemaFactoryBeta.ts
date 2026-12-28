@@ -4,7 +4,6 @@
  */
 
 import {
-	AnnotatedAllowedTypesInternal,
 	createSchemaUpgrade,
 	normalizeToAnnotatedAllowedType,
 	type AllowedTypesFullFromMixed,
@@ -20,6 +19,7 @@ import type {
 	UnannotateAllowedTypeUnsafe,
 	Unenforced,
 } from "./typesUnsafe.js";
+import { normalizeUnknownAnnotatedAllowedTypes } from "./unknownTypes.js";
 
 /**
  * Stateless APIs exposed via {@link SchemaFactoryBeta} as both instance properties and as statics.
@@ -120,12 +120,7 @@ const staged = <const T extends LazyItem<TreeNodeSchema>>(
 	};
 };
 
-const types = <const T extends readonly (AnnotatedAllowedType | LazyItem<TreeNodeSchema>)[]>(
-	t: T,
-	metadata: AllowedTypesMetadata = {},
-): AllowedTypesFullFromMixed<T> => {
-	return AnnotatedAllowedTypesInternal.createMixed<T>(t, metadata);
-};
+const types: SchemaStaticsBeta["types"] = normalizeUnknownAnnotatedAllowedTypes;
 
 export const schemaStaticsBeta: SchemaStaticsBeta = {
 	staged,

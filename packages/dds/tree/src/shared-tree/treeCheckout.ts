@@ -81,8 +81,8 @@ import {
 	type FieldBatchCodec,
 	type TreeCompressionStrategy,
 	allowsRepoSuperset,
-	buildForest,
 	createNodeIdentifierManager,
+	defaultIncrementalEncodingPolicy,
 	defaultSchemaPolicy,
 	fieldBatchCodecBuilder,
 	TreeStatus,
@@ -133,6 +133,8 @@ import {
 } from "../util/index.js";
 
 import { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
+import { buildConfiguredForest } from "./forestType.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import { DefaultTreeBranchHistory } from "./history.js";
 import { DefaultTreeLocationResolver, type LocationRevisionSource } from "./locations.js";
 import { SharedTreeChangeEnricher } from "./sharedTreeChangeEnricher.js";
@@ -393,7 +395,7 @@ export function createTreeCheckout(
 		/**
 		 * {@inheritDoc TreeCheckoutOptions.allowGroupedDetaches}
 		 */
-		allowGroupedDetaches?: boolean;
+		allowGroupedDetaches?: () => boolean;
 		chunkCompressionStrategy?: TreeCompressionStrategy;
 		codecOptions?: Partial<CodecWriteOptions>;
 		/**
@@ -405,7 +407,15 @@ export function createTreeCheckout(
 	},
 ): TreeCheckout {
 	const schema = args?.schema ?? new TreeStoredSchemaRepository();
-	const forest = args?.forest ?? buildForest(new Breakable("TreeCheckout"), schema);
+	const forest =
+		args?.forest ??
+		buildConfiguredForest(
+			new Breakable("TreeCheckout"),
+			ForestTypeOptimized,
+			schema,
+			idCompressor,
+			defaultIncrementalEncodingPolicy,
+		);
 	const defaultCodecOptions: CodecWriteOptions = {
 		jsonValidator: FormatValidatorNoOp,
 		minVersionForCollab: FluidClientVersion.v2_0,
@@ -619,10 +629,11 @@ export interface TreeCheckoutOptions {
 
 	/**
 	 * Policy for creating detached fields with multiple nodes.
-	 * Currently reserved: delta traversal still creates singleton detached fields.
-	 * @defaultValue false
+	 * The owner must ensure its summary writer supports those fields.
+	 * This policy does not restrict reading existing grouped content.
+	 * @defaultValue A policy that returns false.
 	 */
-	readonly allowGroupedDetaches?: boolean;
+	readonly allowGroupedDetaches?: () => boolean;
 
 	/**
 	 * Whether to dispose forks created during a transaction when that transaction ends.
@@ -778,7 +789,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 	private readonly idCompressor: IIdCompressor;
 	readonly #jsonValidator: FormatValidator;
 	readonly #removedRoots: DetachedFieldIndex;
-	readonly #allowGroupedDetaches: boolean;
+	readonly #allowGroupedDetaches: () => boolean;
 	/**
 	 * {@inheritDoc TreeCheckoutOptions.disposeForksAfterTransaction}
 	 */
@@ -803,7 +814,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		idCompressor,
 		jsonValidator,
 		removedRoots = makeDetachedFieldIndex("repair"),
-		allowGroupedDetaches = false,
+		allowGroupedDetaches = () => false,
 		disposeForksAfterTransaction = true,
 		getFinalizedCommit,
 	}: TreeCheckoutOptions) {
@@ -1459,7 +1470,13 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			if (innerChange.type === "data") {
 				const delta = intoDelta(tagChange(innerChange.innerChange, revision));
 				this.withCombinedVisitor((visitor) => {
-					visitDelta(delta, visitor, this.#removedRoots, revision, this.#allowGroupedDetaches);
+					visitDelta(
+						delta,
+						visitor,
+						this.#removedRoots,
+						revision,
+						this.#allowGroupedDetaches(),
+					);
 				});
 			} else if (innerChange.type === "schema") {
 				// Schema changes from a current to a new schema are expected to be backwards compatible.
@@ -1538,6 +1555,21 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			}
 			fail(0x911 /* Invalid operation on a disposed TreeCheckout */);
 		}
+	}
+
+	/**
+	 * Validates metadata for alpha initialization without starting a transaction.
+	 * @remarks
+	 * Reuses transaction metadata's edit guard and JSON normalization so invalid input can be rejected before content preparation.
+	 * @param options - Options containing the metadata to read and snapshot.
+	 * @returns A JSON-normalized copy of the metadata, or `undefined` if none was supplied.
+	 */
+	@throwIfBroken
+	public snapshotCustomMetadata(
+		options: { readonly customMetadata?: JsonCompatibleReadOnlyObject } | undefined,
+	): JsonCompatibleReadOnlyObject | undefined {
+		this.#checkNotDisposed();
+		return this.#snapshotCustomMetadata(options);
 	}
 
 	/**
@@ -2319,7 +2351,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			() => (this.#enrichmentStats.refreshers += 1),
 			() => (this.#enrichmentStats.forks += 1),
 			() => (this.#enrichmentStats.applied += 1),
-			this.#allowGroupedDetaches,
+			this.#allowGroupedDetaches(),
 		);
 		// This `lastCommitApplied` may be on the main branch or on a transaction branch.
 		// In either case, it is crucial that the state of the forest & detached field index reflects all changes up to and including this commit.

@@ -120,7 +120,7 @@ async function createAndLoadRuntime(
 		ILayerCompatDetails: compatibilityDetails,
 	};
 
-	await ContainerRuntime.loadRuntime({
+	const runtime = await ContainerRuntime.loadRuntime({
 		context: mockContext as IContainerContext,
 		registry: new FluidDataStoreRegistry([]),
 		existing: false,
@@ -128,13 +128,18 @@ async function createAndLoadRuntime(
 			myProp: "myValue",
 		}),
 	});
+	runtime.dispose();
 }
 
 async function createAndLoadDataStore(
 	compatibilityDetails?: ILayerCompatDetails,
 ): Promise<void> {
 	const localDataStoreContext = createLocalDataStoreContext({}, compatibilityDetails);
-	await localDataStoreContext.realize();
+	try {
+		await localDataStoreContext.realize();
+	} finally {
+		localDataStoreContext.dispose();
+	}
 }
 
 describe("Runtime Layer compatibility", () => {

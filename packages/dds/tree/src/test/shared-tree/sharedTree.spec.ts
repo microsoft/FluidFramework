@@ -352,7 +352,6 @@ describe("SharedTree", () => {
 	});
 
 	it("handle in op", async () => {
-		// TODO: ADO#7111 schema should be specified to enable compressed encoding.
 		const provider = await TestTreeProvider.create(
 			2,
 			SummarizeType.disabled,
@@ -363,6 +362,9 @@ describe("SharedTree", () => {
 		);
 		assert(provider.trees[0].isAttached());
 		assert(provider.trees[1].isAttached());
+		provider.trees[0].kernel.checkout.updateSchema(
+			toInitialSchema(SchemaFactory.optional(handleSchema)),
+		);
 
 		const field = provider.trees[0].kernel.getEditor().optionalField({
 			parent: undefined,
@@ -377,6 +379,7 @@ describe("SharedTree", () => {
 			]),
 			true,
 		);
+		await provider.ensureSynchronized();
 	});
 
 	it("end-to-end", () => {
@@ -3529,14 +3532,14 @@ describe("SharedTree", () => {
 	});
 
 	describe("Creates a SharedTree using specific ForestType", () => {
-		it("unspecified ForestType uses ObjectForest", () => {
+		it("unspecified ForestType uses ChunkedForest", () => {
 			const { trees } = new TestTreeProviderLite(
 				1,
 				configuredSharedTree({
 					jsonValidator: FormatValidatorBasic,
 				}).getFactory(),
 			);
-			assert.equal(trees[0].kernel.checkout.forest instanceof ObjectForest, true);
+			assert(trees[0].kernel.checkout.forest instanceof ChunkedForest);
 		});
 
 		it("ForestTypeReference uses ObjectForest with additionalAsserts flag set to false", () => {
@@ -3581,6 +3584,60 @@ describe("SharedTree", () => {
 			assert.equal(forest.reference.breaker, trees[0].kernel.checkout.breaker);
 			assert.equal(forest.reference.additionalAsserts, true);
 		});
+
+		const referenceFactory = SharedTreeTestFactory.build(() => {}, undefined, {
+			forest: ForestTypeReference,
+		});
+		const defaultFactory = SharedTreeTestFactory.build(() => {});
+		for (const [name, sourceFactory, targetFactory] of [
+			["reference to default", referenceFactory, defaultFactory],
+			["default to reference", defaultFactory, referenceFactory],
+		] as const) {
+			it(`loads a summary and collaborates across forests (${name})`, async () => {
+				const runtimeFactory = new MockContainerRuntimeFactory();
+				const sourceRuntime = new MockFluidDataStoreRuntime();
+				const targetRuntime = new MockFluidDataStoreRuntime();
+				runtimeFactory.createContainerRuntime(sourceRuntime);
+				runtimeFactory.createContainerRuntime(targetRuntime);
+				const source = sourceFactory.create(sourceRuntime, "source");
+				source.connect({
+					deltaConnection: sourceRuntime.createDeltaConnection(),
+					objectStorage: new MockStorage(),
+				});
+				const config = new TreeViewConfiguration({
+					schema: StringArray,
+					enableSchemaValidation,
+				});
+				const sourceView = source.viewWith(config);
+				sourceView.initialize(["a", "b"]);
+				runtimeFactory.processAllMessages();
+
+				const { summary } = await source.summarize();
+				const target = await targetFactory.load(
+					targetRuntime,
+					"target",
+					{
+						deltaConnection: targetRuntime.createDeltaConnection(),
+						objectStorage: MockStorage.createFromSummary(summary),
+					},
+					targetFactory.attributes,
+				);
+				assert.notEqual(
+					source.kernel.checkout.forest.constructor,
+					target.kernel.checkout.forest.constructor,
+				);
+				const targetView = target.viewWith(config);
+				assert.deepEqual([...targetView.root], ["a", "b"]);
+
+				sourceView.root.insertAtEnd("source");
+				targetView.root.insertAtStart("target");
+				runtimeFactory.processAllMessages();
+				assert.deepEqual([...sourceView.root], ["target", "a", "b", "source"]);
+				assert.deepEqual([...targetView.root], ["target", "a", "b", "source"]);
+				sourceView.dispose();
+				targetView.dispose();
+			});
+		}
 	});
 	describe("Schema based op encoding", () => {
 		// TODO:#8915: This test will fail until bug #8915 is fixed

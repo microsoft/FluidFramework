@@ -67,6 +67,7 @@ describe("container heartbeat telemetry", () => {
 	});
 
 	afterEach(() => {
+		mockFluidContainer.dispose();
 		clock.restore();
 	});
 
@@ -137,7 +138,12 @@ describe("container telemetry via", () => {
 	});
 
 	afterEach(function restoreSpy() {
+		mockFluidContainer.dispose();
 		trackEventSpy.restore();
+	});
+
+	after(() => {
+		appInsightsClient.unload(false);
 	});
 
 	it("Emitting 'connected' container system event produces expected ContainerConnectedTelemetry using Azure App Insights", () => {

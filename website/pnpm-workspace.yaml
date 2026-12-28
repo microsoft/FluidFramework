@@ -82,8 +82,8 @@ overrides:
   on-headers@>=1 <2: ^1.1.0
   uuid@>=7 <12: ^11.1.1
 
-  # Resolve a known security vulnerability (CVE-2026-54466).
-  websocket-driver: ^0.7.5
+  # Resolve CVE-2026-140004; no patched 0.7.x release exists.
+  websocket-driver: ^0.8.0
 
   # Resolve a known security vulnerability.
   ws@>=8 <9: ^8.21.0

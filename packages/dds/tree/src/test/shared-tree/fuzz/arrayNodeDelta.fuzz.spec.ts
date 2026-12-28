@@ -27,9 +27,12 @@ import {
 } from "../../../simple-tree/index.js";
 import { TreeBeta } from "../../../shared-tree/index.js";
 import { getOrCreate } from "../../../util/index.js";
-import { SharedTreeTestFactory } from "../../utils.js";
 
-import { deterministicIdCompressorFactory, failureDirectory } from "./fuzzUtils.js";
+import {
+	SharedTreeFuzzTestFactory,
+	deterministicIdCompressorFactory,
+	failureDirectory,
+} from "./fuzzUtils.js";
 
 const sf = new SchemaFactory("arrayDeltaFuzz");
 const NumArray = sf.array("NumArray", sf.number);
@@ -42,7 +45,7 @@ type ParentNode = InstanceType<typeof Parent>;
 // concurrent views on the same branch, so we cache rather than re-creating.
 const viewCache = new WeakMap<object, TreeView<typeof Parent>>();
 
-function getRoot(client: Client<SharedTreeTestFactory>): ParentNode {
+function getRoot(client: Client<SharedTreeFuzzTestFactory>): ParentNode {
 	let view = viewCache.get(client.channel);
 	if (view === undefined) {
 		view = client.channel.viewWith(viewConfig);
@@ -85,7 +88,7 @@ type Op =
 	  }
 	| { readonly type: "synchronize" };
 
-type FuzzState = DDSFuzzTestState<SharedTreeTestFactory>;
+type FuzzState = DDSFuzzTestState<SharedTreeFuzzTestFactory>;
 
 interface OpWeights {
 	insert: number;
@@ -181,7 +184,7 @@ const shadowCache = new WeakMap<object, ClientShadow>();
  * Returns the shadow for `client`, creating and subscribing it if this is the first access.
  * Must be called before any operations that could fire `nodeChanged` on this client.
  */
-function getShadow(client: Client<SharedTreeTestFactory>): ClientShadow {
+function getShadow(client: Client<SharedTreeFuzzTestFactory>): ClientShadow {
 	return getOrCreate(shadowCache, client.channel, () => {
 		const root = getRoot(client);
 		const shadow: ClientShadow = { arr1: [...root.arr1], arr2: [...root.arr2] };
@@ -204,7 +207,7 @@ function getShadow(client: Client<SharedTreeTestFactory>): ClientShadow {
 }
 
 /** Asserts that the shadow for `client` matches the live tree state. */
-function verifyShadow(client: Client<SharedTreeTestFactory>, label: string): void {
+function verifyShadow(client: Client<SharedTreeFuzzTestFactory>, label: string): void {
 	const shadow = getShadow(client);
 	const root = getRoot(client);
 	assert.deepEqual(shadow.arr1, [...root.arr1], `${label} arr1 shadow diverged`);
@@ -362,9 +365,9 @@ describe("Fuzz - ArrayNodeDelta: delta events keep per-client shadow consistent 
 	const runsPerBatch = 10;
 	const opsPerRun = 30;
 
-	const model: DDSFuzzModel<SharedTreeTestFactory, Op, FuzzState> = {
+	const model: DDSFuzzModel<SharedTreeFuzzTestFactory, Op, FuzzState> = {
 		workloadName: "arrayNodeDelta",
-		factory: SharedTreeTestFactory.build((tree) => {
+		factory: SharedTreeFuzzTestFactory.build((tree) => {
 			const view = tree.viewWith(viewConfig);
 			view.initialize({ arr1: [1, 2, 3, 4, 5], arr2: [10, 20, 30, 40, 50] });
 			view.dispose();

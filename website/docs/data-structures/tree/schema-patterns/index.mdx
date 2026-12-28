@@ -1,0 +1,52 @@
+---
+title: Schema Patterns
+sidebar_position: 4
+---
+
+Once you can [define a SharedTree schema](../schema-definition/index.mdx) and [read and edit nodes](../reading-and-editing.mdx), you may need to share your model across modules or packages.
+These guides help you choose what to expose, what callers can configure, and how independently authored models fit together.
+
+Start with concrete schema classes and inferred types when the data model itself is the intended public contract.
+Add a boundary only when it addresses a consumer or reuse requirement.
+The guides below are independent entry points, not a required reading sequence.
+
+<span id="match-boundaries-to-requirements" />
+
+## Choose a guide by need
+
+| Your need                                                            | Guide and outcome                                                                                                                                                                                       |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hide stored fields while exposing useful operations                  | [Encapsulation and Exports](./encapsulation-and-exports.mdx): define a public contract, then construct, read, edit, and observe nodes through it.                                                       |
+| Use a model whose public contract already exists                     | [Using an encapsulated model](./encapsulation-and-exports.mdx#read-edit-and-observe-an-existing-item): work with an existing node without learning its implementation.                                  |
+| Fit existing domain interfaces or service layers                     | [Nodes and adapters](./encapsulation-and-exports.mdx#adapt-to-existing-interfaces-and-layers): choose a boundary that fits the model's ownership and lifetime.                                          |
+| Verify a reusable model or publish a schema package                  | [Testing Schema Libraries](./testing-schema-libraries.mdx): test behavior, public exports, persisted compatibility, and the final application composition.                                              |
+| Release a schema change without excluding deployed clients too early | [Schema Libraries and Versioning](../schema-evolution/schema-libraries.mdx): separate package releases, document upgrades, and application rollout decisions.                                           |
+| Support an isolated-declaration build                                | [Declaration strategies](https://github.com/microsoft/FluidFramework/blob/main/packages/dds/tree/docs/user-facing/isolated-declarations.md): choose explicit types or an appropriate declaration build. |
+
+For recursion within a known model, start with [recursive schema definitions](../schema-definition/index.mdx#recursive-schema).
+Component composition addresses the different problem of libraries referring to an application's final selected type set.
+
+<span id="keep-schema-and-behavior-together" />
+<span id="separate-composition-from-ordinary-use" />
+
+## Combining patterns
+
+These choices are independent.
+A component can hide its storage without being configurable.
+A configurable library can expose concrete schemas.
+An application can also configure a library and then expose a smaller public contract, or compose components whose implementations are encapsulated.
+Each guide explains the public contracts it uses without requiring all the other patterns.
+
+<span id="plan-for-persistent-data" />
+
+Keep representation-specific behavior with its implementation, but do not assume an unchanged public API guarantees compatible stored schemas.
+Before publishing a reusable model, establish its [compatibility policy](../schema-evolution/schema-libraries.mdx).
+Keep schema identifiers and [stored field keys](../schema-evolution/index.mdx#stored-schema-invariants) stable across releases.
+
+<span id="public-and-experimental-apis" />
+
+## API support levels
+
+Some encapsulation and composition helpers are alpha APIs.
+Each walkthrough identifies its imports; check [release tags and import paths](../../../build/releases-and-apitags.mdx#api-support-levels) before adopting them.
+Exporting a public contract that refers to an alpha API also makes consumers depend on that API.
