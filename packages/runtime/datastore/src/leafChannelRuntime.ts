@@ -32,7 +32,7 @@ import {
 } from "@fluidframework/runtime-definitions/internal";
 import {
 	create404Response,
-	getConfigForMinVersionForCollab,
+	getConfigForOldestSupportedClient,
 	toDeltaManagerErased,
 	toFluidHandleInternal,
 } from "@fluidframework/runtime-utils/internal";
@@ -160,7 +160,7 @@ export class LeafChannelRuntime
 		// A DDS in a legacy child slot keeps its existing format; direct hosting at a data-store identity is new.
 		if (
 			(context as FluidDataStoreContextInternal).isSharedObjectChannel !== true &&
-			!getConfigForMinVersionForCollab(context.oldestSupportedClient, {
+			!getConfigForOldestSupportedClient(context.oldestSupportedClient, {
 				"2.0.0": false,
 				"3.17.0": true,
 			})
