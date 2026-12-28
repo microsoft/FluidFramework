@@ -5,7 +5,7 @@
 
 import type { IIdCompressor } from "@fluidframework/id-compressor";
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 
 import {
 	VersionDispatchingCodecBuilder,
@@ -89,7 +89,7 @@ export function makeMessageCodecBuilder<TChangeset>(): VersionDispatchingCodecBu
 		makeDiscontinuedCodecAndSchema(MessageFormatVersion.v1, "2.73.0"),
 		makeDiscontinuedCodecAndSchema(MessageFormatVersion.v2, "2.73.0"),
 		{
-			minVersionForCollab: lowestMinVersionForCollab,
+			minVersionForCollab: oldestSupportedClientVersionFloor,
 			formatVersion: MessageFormatVersion.v3,
 			codec: (options: MessageCodecBuilderOptions<TChangeset>) =>
 				makeV1ToV4CodecWithVersion(

@@ -5,8 +5,8 @@
 
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
 import {
-	getConfigForMinVersionForCollab,
-	lowestMinVersionForCollab,
+	getConfigForOldestSupportedClient,
+	oldestSupportedClientVersionFloor,
 } from "@fluidframework/runtime-utils/internal";
 
 import { FluidClientVersion } from "../../codec/index.js";
@@ -21,8 +21,8 @@ import { summaryContentBlobKey as summaryContentBlobKeyV3 } from "./summaryForma
 export function minVersionToForestSummaryFormatVersion(
 	version: OldestSupportedClientVersion,
 ): ForestSummaryFormatVersion {
-	return getConfigForMinVersionForCollab(version, {
-		[lowestMinVersionForCollab]: ForestSummaryFormatVersion.v2,
+	return getConfigForOldestSupportedClient(version, {
+		[oldestSupportedClientVersionFloor]: ForestSummaryFormatVersion.v2,
 		[FluidClientVersion.v2_74]: ForestSummaryFormatVersion.v3,
 	});
 }
