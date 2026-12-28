@@ -4,7 +4,6 @@
  */
 
 import type {
-	SeaDirectoryEntry,
 	SeaError,
 	SeaErrorKind,
 	SeaLoadResult,
@@ -28,9 +27,9 @@ type EventResult = Extract<SeaLoadResult, { readonly kind: "event" }>;
 export type EventPositionIsRequired = Assert<Equal<EventResult["position"], bigint>>;
 /** Compile fixture proving event payloads are required after load-result narrowing. */
 export type EventPayloadIsRequired = Assert<Equal<EventResult["payload"], Uint8Array>>;
-/** Compile fixture proving directory reads return named neutral entries. */
-export type DirectoryEntriesAreTyped = Assert<
-	Equal<Awaited<ReturnType<SeaSession["getDirectory"]>>, readonly SeaDirectoryEntry[]>
+/** Compile fixture proving node reads return ordered neutral identities. */
+export type NodeChildrenAreTyped = Assert<
+	Equal<Awaited<ReturnType<SeaSession["getNode"]>>, readonly SeaTreeId[]>
 >;
 /** Compile fixture proving submissions return committed positions directly. */
 export type SubmissionReturnsPosition = Assert<
@@ -43,6 +42,6 @@ export type CreationReturnsDocument = Assert<
 	Equal<Awaited<ReturnType<SeaMemoryService["open"]>>["document"], Uint8Array>
 >;
 /** Compile fixture proving tree identity kind uses a closed neutral union. */
-export type TreeKindIsClosed = Assert<Equal<SeaTreeId["kind"], "blob" | "directory">>;
+export type TreeKindIsClosed = Assert<Equal<SeaTreeId["kind"], "blob" | "node">>;
 /** Compile fixture proving service errors preserve their closed category. */
 export type ServiceErrorKindIsClosed = Assert<Equal<SeaError["kind"], SeaErrorKind>>;

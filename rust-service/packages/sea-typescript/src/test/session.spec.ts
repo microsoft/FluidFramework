@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, it } from "mocha";
 import ts from "typescript";
+import * as generatedMemory from "../../generated/memory/node/sea_wasm.js";
 import {
 	createMemoryService as rootCreateMemoryService,
 	openWebTransport as rootOpenWebTransport,
@@ -14,6 +15,7 @@ import {
 	type SeaBlobTreeItem,
 	type SeaSession,
 	type SeaStream,
+	type SeaTreeId,
 } from "../index.js";
 import { createMemoryService } from "../memory.js";
 import { openWebTransport } from "../webtransport.js";
@@ -205,6 +207,98 @@ describe("Neutral sessions", () => {
 		assert.equal(await pending, undefined);
 	});
 
+	it("generated putNode borrows repeated JavaScript identities without consuming them", async () => {
+		const service = new generatedMemory.SeaMemoryService();
+		const options = new generatedMemory.SeaSessionOptions(undefined, false, 0, 0);
+		const session = await service.open(undefined, options);
+		const ids: generatedMemory.SeaTreeId[] = [];
+		try {
+			const payload = encode("reusable");
+			const leaf = await session.putBlob(payload);
+			ids.push(leaf);
+			const pair = await session.putNode([leaf, leaf]);
+			ids.push(pair);
+			assert.deepEqual(await session.getBlob(leaf), payload);
+			const parent = await session.putNode([pair, leaf, pair]);
+			ids.push(parent);
+			const children: generatedMemory.SeaTreeId[] = await session.getNode(parent);
+			ids.push(...children);
+			assert.deepEqual(
+				children.map((id) => id.bytes),
+				[pair.bytes, leaf.bytes, pair.bytes],
+			);
+		} finally {
+			for (const id of ids) id.free();
+			await session.close();
+			session.free();
+			options.free();
+			service.free();
+		}
+	});
+
+	it("validates unsigned hint fields before WASM conversion on open, load, and demand", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const session = await service.open(undefined, {});
+		try {
+			for (const field of ["blobChildPrefix", "maxExtraItems"] as const) {
+				for (const value of [-1, 0.5, Number.NaN, 0x1_0000_0000]) {
+					const hint = { [field]: value };
+					const error = new RegExp(field);
+					await assert.rejects(service.open(undefined, { loadingHint: hint }), error);
+					await assert.rejects(session.load(undefined, hint), error);
+					assert.throws(() => session.getBlobTrees([], hint), error);
+				}
+			}
+		} finally {
+			await session.close();
+			service.close();
+		}
+	});
+
+	it("selects eligible positions before deduplication on snapshot loads and demand reads", async () => {
+		const { open, ownStream } = await sessionFixture();
+		const session = await open(undefined, "writer");
+		const leaf = await session.putBlob(encode("leaf"));
+		const other = await session.putBlob(encode("other"));
+		const last = await session.putBlob(encode("last"));
+		const inner = await session.putNode([leaf, other, last]);
+		const empty = await session.putNode([]);
+		assert.deepEqual(await session.getNode(empty), []);
+		const root = await session.putNode([inner, leaf, empty]);
+		const position = await session.submit(undefined, encode("state"), root);
+		const authority = ownStream(await session.coordinateSnapshots("clientSelected"));
+		await authority.next();
+		await session.publishSnapshot(undefined, undefined, position, root);
+
+		/** Requires exact breadth-first order and finite completion. */
+		async function check(
+			stream: SeaStream<SeaBlobTreeItem>,
+			expected: readonly SeaTreeId[],
+		): Promise<void> {
+			ownStream(stream);
+			for (const id of expected) assert.deepEqual((await stream.next())?.id, id);
+			assert.equal(await stream.next(), undefined);
+		}
+		for (const [blobChildPrefix, expected] of [
+			[0, [root, inner, empty]],
+			[1, [root, inner, empty, leaf]],
+			[2, [root, inner, leaf, empty, other]],
+			[0xffff_ffff, [root, inner, leaf, empty, other, last]],
+		] as const) {
+			const hint = { blobChildPrefix, maxExtraItems: 10 };
+			const load = await session.load(undefined, hint);
+			load.events.cancel();
+			await check(load.content, expected);
+			await check(session.getBlobTrees([root], hint), expected);
+		}
+		await check(session.getBlobTrees([root, leaf, root], { maxExtraItems: 1 }), [
+			root,
+			leaf,
+			inner,
+		]);
+		await check(session.getBlobTrees([root], { blobChildPrefix: 1 }), [root]);
+	});
+
 	it("neutral sessions preserve recursive content and idempotent snapshot publication", async () => {
 		const { open, ownStream } = await sessionFixture();
 		const session = await open(undefined, "writer-session");
@@ -213,11 +307,11 @@ describe("Neutral sessions", () => {
 		const blob = await session.putBlob(encode("content"));
 		assert.equal(blob.kind, "blob");
 		assert.deepEqual(await session.getBlob(blob), encode("content"));
-		const child = await session.putDirectory([{ name: "leaf", child: blob }]);
-		const root = await session.putDirectory([{ name: "child", child }]);
-		assert.equal(root.kind, "directory");
-		assert.deepEqual(await session.getDirectory(root), [{ name: "child", child }]);
-		assert.deepEqual(await session.getDirectory(child), [{ name: "leaf", child: blob }]);
+		const child = await session.putNode([blob]);
+		const root = await session.putNode([child, blob, child]);
+		assert.equal(root.kind, "node");
+		assert.deepEqual(await session.getNode(root), [child, blob, child]);
+		assert.deepEqual(await session.getNode(child), [blob]);
 		const position = await session.submit(undefined, encode("initial state"), root);
 		const snapshot = await session.publishSnapshot(undefined, undefined, position, root);
 		assert.deepEqual(await session.getSnapshot(), snapshot);
@@ -421,11 +515,11 @@ describe("Neutral sessions", () => {
 							await rawReader.close();
 						}
 					}
-					const root = await writer.putDirectory([{ name: "state", child: blob }]);
-					assert.deepEqual(await reader.getDirectory(root), [{ name: "state", child: blob }]);
+					const root = await writer.putNode([blob, blob]);
+					assert.deepEqual(await reader.getNode(root), [blob, blob]);
 					assert.equal(await reader.getSnapshot(), undefined);
 					const position = await writer.submit(undefined, payload, root);
-					assert.deepEqual(await writer.getDirectory(root), [{ name: "state", child: blob }]);
+					assert.deepEqual(await writer.getNode(root), [blob, blob]);
 					const events = reader.read(undefined, position);
 					let observed = false;
 					for (;;) {
@@ -444,7 +538,7 @@ describe("Neutral sessions", () => {
 					await coordination.next();
 					await writer.publishSnapshot(undefined, undefined, position, root);
 					const loaded = await reader.load(undefined, {
-						includeDescendantBlobs: true,
+						blobChildPrefix: 1,
 						maxExtraItems: 256,
 					});
 					const snapshot = await loaded.events.next();
@@ -458,7 +552,7 @@ describe("Neutral sessions", () => {
 						content.push(item);
 					}
 					assert.deepEqual(content, [
-						{ kind: "directory", id: root, entries: [{ name: "state", child: blob }] },
+						{ kind: "node", id: root, children: [blob, blob] },
 						{ kind: "blob", id: blob, bytes: payload },
 					]);
 					const direct = reader.getBlobTrees([blob]);

@@ -52,17 +52,22 @@ export function makeOptions(
 	return new bindings.SeaSessionOptions(
 		options.reference,
 		options.compression ?? false,
-		hint.includeDescendantBlobs,
+		hint.blobChildPrefix,
 		hint.maxExtraItems,
 	);
 }
 
-/** Rejects invalid budgets before generated bindings can truncate them to u32. */
-function normalizedHint(hint?: SeaBlobTreeHint): Required<SeaBlobTreeHint> {
-	const maxExtraItems = hint?.maxExtraItems ?? 0;
-	if (!Number.isInteger(maxExtraItems) || maxExtraItems < 0 || maxExtraItems > 0xffff_ffff)
-		throw new Error("maxExtraItems must be an unsigned 32-bit integer");
-	return { includeDescendantBlobs: hint?.includeDescendantBlobs ?? false, maxExtraItems };
+/** Rejects invalid hints before generated bindings can truncate them to u32. */
+function normalizedHint({
+	blobChildPrefix = 0,
+	maxExtraItems = 0,
+}: SeaBlobTreeHint = {}): Required<SeaBlobTreeHint> {
+	for (const [key, value] of Object.entries({ blobChildPrefix, maxExtraItems })) {
+		if (!Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
+			throw new Error(`${key} must be an unsigned 32-bit integer`);
+		}
+	}
+	return { blobChildPrefix, maxExtraItems };
 }
 
 /** Releases all generated identities in one content value. */
@@ -74,10 +79,7 @@ function copyContent(value: unknown): SeaBlobTreeItem {
 		: {
 				...item,
 				id,
-				entries: item.entries.map((entry) => ({
-					name: entry.name,
-					child: copyIdentity(entry.child as Generated.SeaTreeId),
-				})),
+				children: item.children.map((child) => copyIdentity(child as Generated.SeaTreeId)),
 			};
 }
 
@@ -146,7 +148,7 @@ export async function openBoundWebTransport(
 function copyIdentity(id: Generated.SeaTreeId): SeaTreeId {
 	try {
 		const kind = id.kind;
-		if (kind !== "blob" && kind !== "directory") {
+		if (kind !== "blob" && kind !== "node") {
 			throw new Error("unknown content identity kind");
 		}
 		return { kind, bytes: id.bytes };
@@ -157,9 +159,9 @@ function copyIdentity(id: Generated.SeaTreeId): SeaTreeId {
 
 /** Constructs a temporary identity inside the session's own module. */
 function generatedIdentity(bindings: BindingModule, id: SeaTreeId): Generated.SeaTreeId {
-	return id.kind === "blob"
-		? bindings.SeaTreeId.blob(id.bytes)
-		: bindings.SeaTreeId.directory(id.bytes);
+	if (id.kind === "blob") return bindings.SeaTreeId.blob(id.bytes);
+	if (id.kind === "node") return bindings.SeaTreeId.node(id.bytes);
+	throw new Error("unknown content identity kind");
 }
 
 /** Copies generated stream identities before returning neutral application data. */
@@ -347,7 +349,7 @@ export function wrapSession(
 			return wrapStream(
 				session.getBlobTrees(
 					roots.map((root) => generatedIdentity(bindings, root)),
-					hint.includeDescendantBlobs,
+					hint.blobChildPrefix,
 					hint.maxExtraItems,
 				),
 				copyContent,
@@ -362,27 +364,22 @@ export function wrapSession(
 					tree.free();
 				}
 			}),
-		putDirectory: (entries) =>
+		putNode: (children) =>
 			invoke(async () => {
-				return copyIdentity(
-					await session.putDirectory(
-						entries.map((entry) => entry.name),
-						entries.map((entry) => generatedIdentity(bindings, entry.child)),
-					),
-				);
+				const references: Generated.SeaTreeId[] = [];
+				try {
+					for (const child of children) references.push(generatedIdentity(bindings, child));
+					return copyIdentity(await session.putNode(references));
+				} finally {
+					for (const reference of references) reference.free();
+				}
 			}),
-		getDirectory: (id) =>
+		getNode: (id) =>
 			invoke(async () => {
 				const tree = generatedIdentity(bindings, id);
 				try {
-					const entries = (await session.getDirectory(tree)) as {
-						name: string;
-						child: Generated.SeaTreeId;
-					}[];
-					return entries.map((entry) => ({
-						name: entry.name,
-						child: copyIdentity(entry.child),
-					}));
+					const children: Generated.SeaTreeId[] = await session.getNode(tree);
+					return children.map(copyIdentity);
 				} finally {
 					tree.free();
 				}
@@ -406,7 +403,7 @@ export function wrapSession(
 				const hint = normalizedHint(options);
 				const loaded = (await session.load(
 					required,
-					hint.includeDescendantBlobs,
+					hint.blobChildPrefix,
 					hint.maxExtraItems,
 				)) as {
 					events: Generated.SeaEventStream;

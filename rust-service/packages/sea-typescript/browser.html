@@ -26,6 +26,20 @@ async function nextMatching(stream, predicate) {
     }
 }
 
+/** Checks exact prefetch order, stored identities, and decoded application content. */
+async function checkContent(stream, expected, blob, payload) {
+    try {
+        for (const id of expected) {
+            const item = await stream.next();
+            assert(item?.kind === id.kind && item.id.bytes.every((byte, index) => byte === id.bytes[index]), "unexpected content order");
+            if (id === blob) {
+                assert(item.bytes.length === payload.length && item.bytes.every((byte, index) => byte === payload[index]), "prefetched blob did not decode");
+            }
+        }
+        assert(await stream.next() === undefined, "unexpected extra content");
+    } finally { stream.cancel(); }
+}
+
 window.__seaPackageResult = (async () => {
     const results = [];
     for (const compression of compressions) {
@@ -63,8 +77,13 @@ window.__seaPackageResult = (async () => {
                     assert(stored.length < payload.length, "compression factory did not encode stored bytes");
                 } finally { await rawReader.close(); }
             }
-            const root = await writer.putDirectory([{ name: "state", child: blob }]);
-            assert((await reader.getDirectory(root))[0].name === "state", "directory did not round trip");
+            const other = await writer.putBlob(encode("other"));
+            const last = await writer.putBlob(encode("last"));
+            const inner = await writer.putNode([blob, other, last]);
+            const empty = await writer.putNode([]);
+            const children = [inner, blob, empty, inner];
+            const root = await writer.putNode(children);
+            assert(JSON.stringify(await reader.getNode(root)) === JSON.stringify(children), "ordered node did not round trip");
             const position = await writer.submit(undefined, payload, root);
             const delivery = await nextMatching(live, (item) => item.kind === "event");
             assert(delivery.position === position, "live peer delivery position mismatch");
@@ -99,25 +118,25 @@ window.__seaPackageResult = (async () => {
             while (observedSnapshot.latest !== position) observedSnapshot = await coordination.next();
             assert((await writer.getSnapshot()).atEvent === position, "latest snapshot mismatch");
             assert((await writer.getSnapshot(position)).atEvent === position, "bounded snapshot mismatch");
-            const loadingHint = { includeDescendantBlobs: true, maxExtraItems: 256 };
-            const reloaded = await openWebTransport(service, writer.document, { ...options("reload"), loadingHint });
-            try {
-                const loaded = await reloaded.load(undefined, loadingHint);
+            for (const [blobChildPrefix, expected] of [
+                [0, [root, inner, empty]],
+                [1, [root, inner, empty, blob]],
+                [2, [root, inner, blob, empty, other]],
+                [0xffffffff, [root, inner, blob, empty, other, last]],
+            ]) {
+                const loadingHint = { blobChildPrefix, maxExtraItems: 256 };
+                await checkContent(reader.getBlobTrees([root], loadingHint), expected, blob, payload);
+                const reloaded = await openWebTransport(service, writer.document, { ...options("reload"), loadingHint });
                 try {
-                    const snapshot = await loaded.events.next();
-                    assert(snapshot.kind === "snapshot" && snapshot.atEvent === position, "snapshot did not reopen");
-                    let prefetchedBlob = false;
-                    while (true) {
-                        const item = await loaded.content.next();
-                        if (item === undefined) break;
-                        if (item.kind === "blob") {
-                            assert(new TextDecoder().decode(item.bytes) === new TextDecoder().decode(payload), "prefetched blob did not decode");
-                            prefetchedBlob = true;
-                        }
-                    }
-                    assert(prefetchedBlob, "snapshot descendants were not prefetched");
-                } finally { loaded.events.cancel(); loaded.content.cancel(); }
-            } finally { await reloaded.close(); }
+                    const loaded = await reloaded.load(undefined, loadingHint);
+                    try {
+                        const snapshot = await loaded.events.next();
+                        assert(snapshot.kind === "snapshot" && snapshot.atEvent === position, "snapshot did not reopen");
+                        await checkContent(loaded.content, expected, blob, payload);
+                    } finally { loaded.events.cancel(); loaded.content.cancel(); }
+                } finally { await reloaded.close(); }
+            }
+            await checkContent(reader.getBlobTrees([root, blob, root], { maxExtraItems: 1 }), [root, blob, inner], blob, payload);
             const remoteConfiguration = `${preset === "combined" ? "combined" : "webtransport"}${compression ? "-compression" : ""}`;
             const remoteArtifacts = artifacts().filter((name) => !before.includes(name));
             assert(remoteArtifacts.length === 2 && remoteArtifacts.every((name) => name.includes(`/generated/${remoteConfiguration}/web/`)), `unexpected remote artifact loading: ${remoteArtifacts}`);

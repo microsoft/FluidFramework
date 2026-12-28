@@ -18,7 +18,7 @@ export function openWebTransport(service: SeaWebTransportOptions, document: Uint
 
 // @internal
 export interface SeaBlobTreeHint {
-    readonly includeDescendantBlobs?: boolean;
+    readonly blobChildPrefix?: number;
     readonly maxExtraItems?: number;
 }
 
@@ -28,16 +28,10 @@ export type SeaBlobTreeItem = {
     readonly id: SeaTreeId;
     readonly bytes: Uint8Array;
 } | {
-    readonly kind: "directory";
+    readonly kind: "node";
     readonly id: SeaTreeId;
-    readonly entries: readonly SeaDirectoryEntry[];
+    readonly children: readonly SeaTreeId[];
 };
-
-// @internal
-export interface SeaDirectoryEntry {
-    readonly child: SeaTreeId;
-    readonly name: string;
-}
 
 // @internal
 export interface SeaError extends Error {
@@ -116,13 +110,13 @@ export interface SeaSession {
     readonly document: Uint8Array;
     getBlob(id: SeaTreeId): Promise<Uint8Array>;
     getBlobTrees(roots: readonly SeaTreeId[], hint?: SeaBlobTreeHint): SeaStream<SeaBlobTreeItem>;
-    getDirectory(id: SeaTreeId): Promise<readonly SeaDirectoryEntry[]>;
+    getNode(id: SeaTreeId): Promise<readonly SeaTreeId[]>;
     getSnapshot(required?: bigint): Promise<SeaSnapshot | undefined>;
     load(required?: bigint, hint?: SeaBlobTreeHint): Promise<SeaSessionLoad>;
     openSignals(member: SeaSignalMember): Promise<SeaSignals>;
     publishSnapshot(parent: bigint | undefined, fence: bigint | undefined, position: bigint, root: SeaTreeId): Promise<SeaSnapshot>;
     putBlob(payload: Uint8Array): Promise<SeaTreeId>;
-    putDirectory(entries: readonly SeaDirectoryEntry[]): Promise<SeaTreeId>;
+    putNode(children: readonly SeaTreeId[]): Promise<SeaTreeId>;
     read(after?: bigint, stopAfter?: bigint): SeaStream<SeaLoadResult>;
     readonly sessionId: Uint8Array;
     submit(reference: bigint | undefined, payload: Uint8Array, blobTree?: SeaTreeId): Promise<bigint>;
@@ -200,7 +194,7 @@ export interface SeaStream<Item> {
 // @internal
 export interface SeaTreeId {
     readonly bytes: Uint8Array;
-    readonly kind: "blob" | "directory";
+    readonly kind: "blob" | "node";
 }
 
 // @internal

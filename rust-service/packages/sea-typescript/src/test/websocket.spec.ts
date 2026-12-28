@@ -92,7 +92,7 @@ describe("WebSocket compatibility", () => {
 				100,
 			);
 			const attempts = sockets.length;
-			const options = new websocketBindings.SeaSessionOptions(undefined, false, false, 0);
+			const options = new websocketBindings.SeaSessionOptions(undefined, false, 0, 0);
 			try {
 				await assert.rejects(
 					websocketBindings.openRemote(
@@ -254,6 +254,20 @@ describe("WebSocket compatibility", () => {
 			stream.cancel();
 			const blob = await first.putBlob(encoder.encode("blob"));
 			assert.deepEqual(await second.getBlob(blob), encoder.encode("blob"));
+			const empty = await first.putNode([]);
+			const root = await first.putNode([empty, blob, empty]);
+			assert.deepEqual(await second.getNode(root), [empty, blob, empty]);
+			for (const blobChildPrefix of [0, 1, 2, 0xffff_ffff]) {
+				const content = second.getBlobTrees([root], { blobChildPrefix, maxExtraItems: 2 });
+				try {
+					assert.deepEqual((await content.next())?.id, root);
+					assert.deepEqual((await content.next())?.id, empty);
+					if (blobChildPrefix >= 2) assert.deepEqual((await content.next())?.id, blob);
+					assert.equal(await content.next(), undefined);
+				} finally {
+					content.cancel();
+				}
+			}
 		} finally {
 			await first.close();
 			await second?.close();

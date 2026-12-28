@@ -39,7 +39,7 @@ export interface SeaError extends Error {
  */
 export interface SeaTreeId {
 	/** Content kind. */
-	readonly kind: "blob" | "directory";
+	readonly kind: "blob" | "node";
 	/** Fixed-size content digest. */
 	readonly bytes: Uint8Array;
 }
@@ -60,9 +60,12 @@ export interface SeaSessionOptions {
  * @internal
  */
 export interface SeaBlobTreeHint {
-	/** Includes descendant leaves. Defaults to false. */
-	readonly includeDescendantBlobs?: boolean;
-	/** Maximum additional items beyond explicit roots. Defaults to zero. */
+	/**
+	 * At each node, prefetch blobs in the first N positions, counting children of both kinds.
+	 * Node children always qualify. Defaults to zero. Use 0xffffffff to include all blobs.
+	 */
+	readonly blobChildPrefix?: number;
+	/** Maximum additional unique items across all roots. Defaults to zero. */
 	readonly maxExtraItems?: number;
 }
 
@@ -73,9 +76,9 @@ export interface SeaBlobTreeHint {
 export type SeaBlobTreeItem =
 	| { readonly kind: "blob"; readonly id: SeaTreeId; readonly bytes: Uint8Array }
 	| {
-			readonly kind: "directory";
+			readonly kind: "node";
 			readonly id: SeaTreeId;
-			readonly entries: readonly SeaDirectoryEntry[];
+			readonly children: readonly SeaTreeId[];
 	  };
 
 /** Independent streams from one snapshot selection.
@@ -87,16 +90,6 @@ export interface SeaSessionLoad {
 	readonly events: SeaStream<SeaLoadResult>;
 	/** Finite advisory content for that same selected snapshot. */
 	readonly content: SeaStream<SeaBlobTreeItem>;
-}
-
-/** One named child of an immutable directory.
- * @internal
- */
-export interface SeaDirectoryEntry {
-	/** Child name. */
-	readonly name: string;
-	/** Serializable child identity. */
-	readonly child: SeaTreeId;
 }
 
 /** Selected or published snapshot.
@@ -238,10 +231,10 @@ export interface SeaSession {
 	putBlob(payload: Uint8Array): Promise<SeaTreeId>;
 	/** Fetches and decodes a blob. */
 	getBlob(id: SeaTreeId): Promise<Uint8Array>;
-	/** Publishes a complete immutable directory. */
-	putDirectory(entries: readonly SeaDirectoryEntry[]): Promise<SeaTreeId>;
-	/** Reads named children of a directory. */
-	getDirectory(id: SeaTreeId): Promise<readonly SeaDirectoryEntry[]>;
+	/** Publishes an immutable sequence of available children. Empty sequences and repeated references are valid. */
+	putNode(children: readonly SeaTreeId[]): Promise<SeaTreeId>;
+	/** Reads all child identities in stored order, including repeated references. */
+	getNode(id: SeaTreeId): Promise<readonly SeaTreeId[]>;
 	/** Reads roots and bounded advisory descendants; repeated items are permitted. */
 	getBlobTrees(
 		roots: readonly SeaTreeId[],

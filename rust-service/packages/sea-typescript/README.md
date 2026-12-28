@@ -12,7 +12,10 @@ Sessions expose opaque event submission with optional content references, monito
 `getSnapshot()` selects the latest snapshot; an event bound selects the newest snapshot at or before that bound, or returns `undefined` when none exists.
 Automatic reconnect, implicit retries, authentication, and arbitrary runtime decorator composition are not provided.
 
-`getBlobTrees(roots, hint)` returns a finite stream of typed `blob` and `directory` items.
+`putNode(children)` publishes an ordered sequence of available blob and node identities.
+An empty sequence and repeated references are valid. Applications own names and any other metadata.
+`getNode(id)` returns every child in position order, even if a content request returns each distinct identity only once.
+`getBlobTrees(roots, hint)` returns a finite stream of typed `blob` and `node` items.
 `load(required, hint)` returns separate `events` and `content` streams from the same selected snapshot.
 Consume content concurrently with events, observe errors, and cancel both streams on disposal.
 Content is verified below the binding and decoded by the selected decorators; its identity remains the stored identity.
@@ -20,10 +23,14 @@ Storage validates encoded bytes before decorators transform them.
 Do not hash decoded blob bytes against the stored identity: compression and encryption can change those bytes.
 Prefetch is advisory: repeated items are permitted, and completion does not prove complete descendant coverage.
 Request missing roots explicitly rather than treating omitted content as unavailable.
-The default hint requests no extra descendants.
-To prefetch leaves, use `{ includeDescendantBlobs: true, maxExtraItems: 256 }`.
+Both hint fields are unsigned 32-bit integers and default to zero.
+`maxExtraItems` limits the number of additional unique items across all requested roots.
+At each node, all node children qualify, but only blobs in the first `blobChildPrefix` positions qualify.
+For `[node A, blob B, node C]`, a prefix of `1` skips B and a prefix of `2` includes it.
+The same rule applies within A and C. A skipped reference remains eligible at another position.
+Use `0xffff_ffff` to include every blob subject to the budget. Explicit roots do not depend on the prefix.
 Pass the same hint as `loadingHint` in session-opening options and to `load` to reuse the remote opening stream without another request.
-`getBlob` and `getDirectory` remain single-root convenience adapters over the content-stream primitive.
+`getBlob` and `getNode` remain single-root convenience adapters over the content-stream primitive.
 
 `announceMembership(metadata)` opts a session into ordered membership records.
 History reports `eventType: "joined"`, `"application"`, or `"left"`; joined payloads contain immutable public metadata, and left payloads are empty.
@@ -38,7 +45,8 @@ Unannounced sessions retain application-only history.
 `minimumReference` is the durable document-wide admission floor, not an active-member minimum.
 It never decreases, including after new membership or recovery; an absent submission reference is below every concrete floor.
 Advances commit atomically with their carrying event and arrive in the same live/replay order.
-Remote consumers must rebuild client and server together for protocol version 14, which uses byte-based opening-stream credits instead of item counts.
+Remote consumers must rebuild client and server together for protocol version 15 and use fresh storage.
+Version 2 hints replace the boolean leaf option. Older hint versions disable prefetch.
 The sequencer allocates each session identity; opening options no longer accept one.
 `session.sessionId` and delivered event `session` values encode the document-scoped nonzero `u64` as eight big-endian bytes, preserving its full precision.
 Applications own author attribution.
@@ -56,7 +64,7 @@ import {
 	type SeaStream,
 } from "@fluidframework/sea-typescript/internal";
 
-const loadingHint = { includeDescendantBlobs: true, maxExtraItems: 256 };
+const loadingHint = { blobChildPrefix: 0xffff_ffff, maxExtraItems: 256 };
 const session = await openWebTransport(endpoint, document, { loadingHint });
 try {
 	const loaded = await session.load(undefined, loadingHint);
@@ -107,7 +115,7 @@ try {
 	if (item.kind === "blob") {
 		useBlob(item.id, item.bytes);
 	} else {
-		useDirectory(item.id, item.entries);
+		useNode(item.id, item.children);
 	}
 } finally {
 	content.cancel();
