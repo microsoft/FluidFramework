@@ -17,10 +17,9 @@ export const DetachedFieldIndexFormatVersion = strictEnum("DetachedFieldIndexFor
 	v1: 1,
 	v2: 2,
 	/**
-	 * Experimental: this codec supports encoding ranges of detached node IDs as runs.
-	 * Not yet registered with the production codec builder.
+	 * Supports encoding ranges of detached node IDs in fields containing multiple nodes.
 	 */
-	vRangeExperimental: "vRangeExperimental",
+	v3: 3,
 });
 export type DetachedFieldIndexFormatVersion = Values<typeof DetachedFieldIndexFormatVersion>;
 

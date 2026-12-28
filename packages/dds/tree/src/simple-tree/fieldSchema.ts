@@ -30,7 +30,12 @@ import type {
 	AllowedTypesFull,
 	SchemaUpgrade,
 } from "./core/index.js";
-import { AnnotatedAllowedTypesInternal, normalizeAllowedTypes } from "./core/index.js";
+import {
+	AnnotatedAllowedTypesInternal,
+	normalizeAllowedTypes,
+	normalizeAllowedTypesInternal,
+	getTreeNodeSchemaPrivateData,
+} from "./core/index.js";
 import type {
 	SchemaType,
 	SimpleAllowedTypeAttributes,
@@ -477,10 +482,23 @@ export class FieldSchemaAlpha<
 	) {
 		super(kind, types, props);
 
-		const normalizedTypes = normalizeAllowedTypes(types);
-		this.allowedTypesFull = normalizedTypes;
+		this.allowedTypesFull = normalizeAllowedTypes(types);
 		this.propsAlpha = props as TProps;
 	}
+}
+
+/**
+ * Reads options from a root or object field, or from a collection's child fields.
+ *
+ * @param schema - The field schema or collection node schema.
+ * @returns The declared field options, or `undefined` if none were provided.
+ */
+export function getFieldProps(
+	schema: FieldSchema | TreeNodeSchema,
+): FieldPropsAlpha | undefined {
+	return schema instanceof FieldSchema
+		? schema.props
+		: getTreeNodeSchemaPrivateData(schema).fieldProps;
 }
 
 /**
@@ -529,6 +547,13 @@ export function areFieldSchemaEqual(a: FieldSchema, b: FieldSchema): boolean {
 	}
 
 	if (!areFieldPropsEqual(a.props, b.props)) {
+		return false;
+	}
+
+	if (
+		normalizeAllowedTypesInternal(a.allowedTypes).allowsUnknownTypes !==
+		normalizeAllowedTypesInternal(b.allowedTypes).allowsUnknownTypes
+	) {
 		return false;
 	}
 

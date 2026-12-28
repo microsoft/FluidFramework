@@ -24,12 +24,7 @@ import type {
 // eslint-disable-next-line import-x/no-internal-modules
 import { jsonableTreeFromForest } from "../../../feature-libraries/treeTextCursor.js";
 import type { NodeBuilderData } from "../../../internalTypes.js";
-import {
-	SharedTreeTestFactory,
-	createTestUndoRedoStacks,
-	expectSchemaEqual,
-	validateTree,
-} from "../../utils.js";
+import { createTestUndoRedoStacks, expectSchemaEqual, validateTree } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -39,6 +34,7 @@ import {
 } from "./fuzzEditGenerators.js";
 import { fuzzReducer } from "./fuzzEditReducers.js";
 import {
+	SharedTreeFuzzTestFactory,
 	type RevertibleSharedTreeView,
 	createAnchors,
 	deterministicIdCompressorFactory,
@@ -97,12 +93,12 @@ describe("Fuzz - anchor stability", () => {
 			takeAsync(opsPerRun, makeOpGenerator(editGeneratorOpWeights));
 
 		const model: DDSFuzzModel<
-			SharedTreeTestFactory,
+			SharedTreeFuzzTestFactory,
 			Operation,
-			DDSFuzzTestState<SharedTreeTestFactory>
+			DDSFuzzTestState<SharedTreeFuzzTestFactory>
 		> = {
 			workloadName: "anchors",
-			factory: SharedTreeTestFactory.build(createOnCreate(initialTreeState)),
+			factory: SharedTreeFuzzTestFactory.build(createOnCreate(initialTreeState)),
 			generatorFactory,
 			reducer: fuzzReducer,
 			validateConsistency: () => {},
@@ -168,12 +164,12 @@ describe("Fuzz - anchor stability", () => {
 		const generatorFactory = () =>
 			takeAsync(opsPerRun, makeOpGenerator(editGeneratorOpWeights));
 		const model: DDSFuzzModel<
-			SharedTreeTestFactory,
+			SharedTreeFuzzTestFactory,
 			Operation,
-			DDSFuzzTestState<SharedTreeTestFactory>
+			DDSFuzzTestState<SharedTreeFuzzTestFactory>
 		> = {
 			workloadName: "anchors-undo-redo",
-			factory: SharedTreeTestFactory.build(createOnCreate(initialTreeState)),
+			factory: SharedTreeFuzzTestFactory.build(createOnCreate(initialTreeState)),
 			generatorFactory,
 			reducer: fuzzReducer,
 			validateConsistency: () => {},

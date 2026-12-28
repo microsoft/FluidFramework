@@ -26,6 +26,7 @@ import {
 } from "../../../core/index.js";
 import {
 	detachedFieldIndexCodecBuilder,
+	supportsGroupedDetaches,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../../core/tree/detachedFieldIndexCodecs.js";
 // eslint-disable-next-line import-x/no-internal-modules
@@ -224,7 +225,10 @@ function generateTestCases(
 		},
 		{
 			name: "Unfinalized id",
-			validFor: new Set([DetachedFieldIndexFormatVersion.v2]),
+			validFor: new Set([
+				DetachedFieldIndexFormatVersion.v2,
+				DetachedFieldIndexFormatVersion.v3,
+			]),
 			data: {
 				maxId,
 				fields: makeFields(unfinalizedRevision, [[0, 1]]),
@@ -347,6 +351,28 @@ describe("DetachedFieldIndex Codecs", () => {
 				idCompressor: testIdCompressor,
 			});
 
+			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
+				const majorA = mintRevisionTag();
+				const majorB = mintRevisionTag();
+				const fields: DetachedFieldSummary[] = [
+					{ root: brand(2), ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
+					{ root: brand(0), ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
+					{ root: brand(1), ranges: [{ id: makeDetachedNodeId(majorA, 1), count: 1 }] },
+				];
+				const decoded = codec.decode(codec.encode({ fields, maxId: brand(5) }));
+				assert.deepEqual(new Set(decoded.fields), new Set(fields));
+				assert.equal(decoded.maxId, 5);
+				const loaded = makeDetachedFieldIndex();
+				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
+				assert.deepEqual(new Set(loaded.getSummaryData().fields), new Set(fields));
+			});
+
+			// The raw payloads and singleton-only restrictions below belong to the legacy formats.
+			// The range codec's validation is covered in detachedFieldIndexCodec.spec.ts.
+			if (supportsGroupedDetaches(format.formatVersion)) {
+				continue;
+			}
+
 			describe(`loads version ${format.formatVersion} independently of entry order`, () => {
 				const expected = new Map([
 					[makeDetachedNodeId(mintedTag, 2), 5],
@@ -389,22 +415,6 @@ describe("DetachedFieldIndex Codecs", () => {
 						assert.equal(index.getSummaryData().maxId, 7);
 					});
 				}
-			});
-
-			it(`round-trips interleaved field revisions in version ${format.formatVersion}`, () => {
-				const majorA = mintRevisionTag();
-				const majorB = mintRevisionTag();
-				const fields: DetachedFieldSummary[] = [
-					{ root: brand(2), ranges: [{ id: makeDetachedNodeId(majorA, 0), count: 1 }] },
-					{ root: brand(0), ranges: [{ id: makeDetachedNodeId(majorB, 0), count: 1 }] },
-					{ root: brand(1), ranges: [{ id: makeDetachedNodeId(majorA, 1), count: 1 }] },
-				];
-				const decoded = codec.decode(codec.encode({ fields, maxId: brand(5) }));
-				assert.deepEqual(new Set(decoded.fields), new Set(fields));
-				assert.equal(decoded.maxId, 5);
-				const loaded = makeDetachedFieldIndex();
-				loaded.loadData({ ...decoded, fields: [...decoded.fields].reverse() });
-				assert.deepEqual(new Set(loaded.getSummaryData().fields), new Set(fields));
 			});
 
 			describe(`rejects invalid fields when encoding version ${format.formatVersion}`, () => {
@@ -917,6 +927,7 @@ describe("DetachedFieldIndex methods", () => {
 			const root = index.createRange(makeDetachedNodeId(undefined, 0), revision, 100);
 			index.deleteRange(root, { start: 20, end: 40 });
 			assert.equal([...index.ranges()].length, 2);
+			assert.equal(index.getFieldLength(root), 80);
 			assert.deepEqual(index.getFieldRanges(root, { start: 10, end: 30 }), [
 				{ id: makeDetachedNodeId(undefined, 10), count: 10 },
 				{ id: makeDetachedNodeId(undefined, 40), count: 10 },
@@ -938,7 +949,9 @@ describe("DetachedFieldIndex methods", () => {
 				length: 20,
 			});
 			index.updateLatestRevision(makeDetachedNodeId(undefined, 50), laterRevision, 10);
+			assert.equal(index.getFieldLength(root), 80);
 			index.deleteRange(root, { start: 15, end: 45 });
+			assert.equal(index.getFieldLength(root), 50);
 			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 50 }), [
 				{ id: makeDetachedNodeId(undefined, 0), count: 15 },
 				{ id: makeDetachedNodeId(undefined, 65), count: 35 },
@@ -946,6 +959,7 @@ describe("DetachedFieldIndex methods", () => {
 			assert.deepEqual([...index.getRangesLastTouchedByRevision(laterRevision)], []);
 			assert.equal(index.tryGetLocation(makeDetachedNodeId(undefined, 64)), undefined);
 			index.deleteRange(root, { start: 0, end: 50 });
+			assert.throws(() => index.getFieldLength(root));
 			assert.deepEqual([...index.ranges()], []);
 			assert.deepEqual([...index.getRangesLastTouchedByRevision(revision)], []);
 			assert.deepEqual(index.getFieldRanges(root, { start: 0, end: 0 }), []);

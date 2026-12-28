@@ -8,6 +8,7 @@ import { assert } from "@fluidframework/core-utils/internal";
 
 import type { FieldKey, NodeData } from "../../core/index.js";
 import type { UnionToIntersection } from "../../util/index.js";
+import type { CollectionFieldPropsAlpha } from "../api/index.js";
 import type {
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by TSDoc links.
 	getRootSchemaDerivedData,
@@ -378,6 +379,12 @@ export interface TreeNodeSchemaCorePrivate<
  * see {@link TreeNodeSchemaInitializedData}, which can be accessed via {@link TreeNodeSchemaPrivateData.idempotentInitialize}.
  */
 export interface TreeNodeSchemaPrivateData {
+	/**
+	 * Options for the content field of an array, or the value fields of a map or record.
+	 * Object fields retain their options on their field schemas.
+	 */
+	readonly fieldProps?: CollectionFieldPropsAlpha;
+
 	/**
 	 * All possible annotated allowed types that a field under a node with this schema could have.
 	 * @remarks

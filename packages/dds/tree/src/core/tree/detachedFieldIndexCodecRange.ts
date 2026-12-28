@@ -24,7 +24,7 @@ import type {
 type IndexedRange = DetachedNodeRange & { readonly index: number };
 
 /**
- * Creates a standalone range codec, without registering a production read or write version.
+ * Creates the range codec for detached-index format v3.
  * Encoding derives node indices from each field's ordered ranges.
  */
 export function makeDetachedNodeToFieldCodecRange(
@@ -59,7 +59,7 @@ export function makeDetachedNodeToFieldCodecRange(
 				data.push([majorCodec.encode(major), records]);
 			}
 			return {
-				version: DetachedFieldIndexFormatVersion.vRangeExperimental,
+				version: DetachedFieldIndexFormatVersion.v3,
 				data,
 				maxId: summary.maxId,
 			};

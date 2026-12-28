@@ -294,32 +294,23 @@ class ObjectNodeSchema extends sf.object("objectNodeSchema", {
 	}),
 }) {}
 
-class FooMap extends sf.mapAlpha(
-	"fooMap",
-	sf.types([{ type: sf.string, metadata: {} }], {
-		custom: { [incrementalSummaryHint]: true },
-	}),
-) {}
+class FooMap extends sf.mapAlpha("fooMap", sf.string, {
+	fieldProps: { summarizeIncrementally: true },
+}) {}
 class MapNodeSchema extends sf.object("mapNodeSchema", {
 	fooMap: FooMap,
 }) {}
 
-class FooArray extends sf.arrayAlpha(
-	"fooArray",
-	sf.types([{ type: sf.string, metadata: {} }], {
-		custom: { [incrementalSummaryHint]: true },
-	}),
-) {}
+class FooArray extends sf.arrayAlpha("fooArray", sf.string, {
+	fieldProps: { summarizeIncrementally: true },
+}) {}
 class ArrayNodeSchema extends sf.object("arrayNodeSchema", {
 	fooArray: FooArray,
 }) {}
 
-class FooRecord extends sf.recordAlpha(
-	"fooRecord",
-	sf.types([{ type: sf.string, metadata: {} }], {
-		custom: { [incrementalSummaryHint]: true },
-	}),
-) {}
+class FooRecord extends sf.recordAlpha("fooRecord", sf.string, {
+	fieldProps: { summarizeIncrementally: true },
+}) {}
 class RecordNodeSchema extends sf.object("recordNodeSchema", {
 	fooRecord: FooRecord,
 }) {}
@@ -511,6 +502,37 @@ describe("ForestSummarizer", () => {
 	});
 
 	describe("Incremental summarization", () => {
+		it("lets field options override a shared legacy hint", () => {
+			const allowedTypes = sf.types([sf.string], {
+				custom: { [incrementalSummaryHint]: true },
+			});
+			const fieldProps = { summarizeIncrementally: false };
+			class Items extends sf.arrayAlpha("fieldPolicyItems", allowedTypes, { fieldProps }) {}
+			class Entries extends sf.mapAlpha("fieldPolicyEntries", allowedTypes, { fieldProps }) {}
+			class Properties extends sf.recordAlpha("fieldPolicyProperties", allowedTypes, {
+				fieldProps,
+			}) {}
+			class InheritedItems extends sf.arrayAlpha("inheritedFieldPolicyItems", allowedTypes) {}
+			class Root extends sf.object("fieldPolicyRoot", {
+				disabled: sf.required(allowedTypes, fieldProps),
+				inherited: sf.required(allowedTypes),
+				items: Items,
+				entries: Entries,
+				properties: Properties,
+				inheritedItems: InheritedItems,
+			}) {}
+			const policy = incrementalEncodingPolicyForAllowedTypes(
+				new TreeViewConfigurationAlpha({ schema: Root }),
+			);
+
+			assert.equal(policy(Root.identifier, "disabled"), false);
+			assert.equal(policy(Root.identifier, "inherited"), true);
+			assert.equal(policy(Items.identifier, ""), false);
+			assert.equal(policy(Entries.identifier), false);
+			assert.equal(policy(Properties.identifier), false);
+			assert.equal(policy(InheritedItems.identifier, ""), true);
+		});
+
 		describe("simple schema", () => {
 			it("object nodes", async () => {
 				await summarizeAndValidateIncrementality(

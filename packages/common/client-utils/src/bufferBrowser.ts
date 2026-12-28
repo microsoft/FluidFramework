@@ -102,7 +102,7 @@ function assertArrayBufferLike(obj: ArrayBufferLike): void {
 				typeof maybe.slice === "function" &&
 				maybe.byteOffset === undefined &&
 				maybe.buffer === undefined),
-		"Expected an ArrayBufferLike.",
+		0xe8b /* Expected an ArrayBufferLike. */,
 	);
 }
 

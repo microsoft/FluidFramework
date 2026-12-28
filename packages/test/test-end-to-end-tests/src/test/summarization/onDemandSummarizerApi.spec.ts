@@ -35,10 +35,18 @@ import { wrapObjectAndOverride } from "../../mocking.js";
 describeCompat("on-demand summarizer api", "NoCompat", (getTestObjectProvider, apis) => {
 	let logger: MockLogger;
 	let provider: ITestObjectProvider;
+	// Summarizer containers are not tracked by the test object provider, so close them here.
+	const summarizersToClose: { close(): void }[] = [];
 
 	beforeEach(() => {
 		provider = getTestObjectProvider();
 		logger = new MockLogger();
+	});
+
+	afterEach(() => {
+		for (const summarizer of summarizersToClose.splice(0)) {
+			summarizer.close();
+		}
 	});
 
 	const summarizerEventName = "fluid:telemetry:SummarizerOnDemand:SummarizerOnDemandSummary";
@@ -284,6 +292,7 @@ describeCompat("on-demand summarizer api", "NoCompat", (getTestObjectProvider, a
 			mainContainer,
 			enabledSummarizerConfig,
 		);
+		summarizersToClose.push(summarizer);
 		const mainDataObject = (await mainContainer.getEntryPoint()) as ITestFluidObject;
 		mainDataObject.root.set("normal", "summary");
 		await provider.ensureSynchronized(mainContainer);

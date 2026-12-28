@@ -57,11 +57,12 @@ interface JUnitTestLike {
 }
 
 /**
- * Minimal typing for mocha's built-in `xunit` reporter constructor and the `test` instance method
+ * Minimal typing for mocha's built-in `xunit` reporter constructor and the instance methods
  * {@link FluidXunitReporter} overrides.
  */
 interface XUnitReporterInstance {
 	test(test: JUnitTestLike, options?: unknown): void;
+	write(line: string): void;
 }
 
 const XUnitReporterCtor = Mocha.reporters.XUnit as unknown as new (
@@ -70,8 +71,7 @@ const XUnitReporterCtor = Mocha.reporters.XUnit as unknown as new (
 ) => XUnitReporterInstance;
 
 /**
- * A JUnit reporter for Mocha, based on mocha's built-in `xunit` reporter, that fixes two issues with the
- * default `xunit` output when many packages' reports are viewed together in Azure DevOps's Tests tab.
+ * A JUnit reporter for Mocha with unique test titles, file-based grouping, and XML-safe output.
  *
  * `name` (the `<testcase>`'s display title in Azure DevOps): `xunit` sets this to the test's own,
  * non-fully-qualified title (e.g. `"increments"`), which frequently collides with other tests of the same
@@ -84,6 +84,10 @@ const XUnitReporterCtor = Mocha.reporters.XUnit as unknown as new (
  * `xunit` sets this to the fully qualified title as well, so that grouping showed test titles instead of
  * file names. This override sets it to the path (relative to the repo root) of the file containing the
  * test.
+ *
+ * Output excludes characters forbidden by XML 1.0, including numeric character references produced by
+ * Mocha's HTML escaping. Otherwise, control characters in failure diagnostics can cause Azure DevOps
+ * to reject the entire report.
  *
  * All other behavior — notably, `xunit`'s single flat `<testsuite>` per report file — is unchanged, so
  * this reporter is not subject to the Azure DevOps "Test Run" naming regression that `mocha-junit-reporter`
@@ -109,5 +113,30 @@ export class FluidXunitReporter extends XUnitReporterCtor {
 			parent: { value: wrappedParent, enumerable: true },
 		}) as JUnitTestLike;
 		super.test(wrapped, options);
+	}
+
+	/**
+	 * Writes XML without forbidden characters or numeric references to them.
+	 */
+	public write(line: string): void {
+		super.write(
+			line
+				.replaceAll(/&#(x[\da-f]+|\d+);/gi, (reference: string, value: string): string => {
+					const codePoint =
+						value[0]?.toLowerCase() === "x"
+							? Number.parseInt(value.slice(1), 16)
+							: Number.parseInt(value, 10);
+					// XML 1.0's Char production also applies to numeric character references.
+					return codePoint === 0x09 ||
+						codePoint === 0x0a ||
+						codePoint === 0x0d ||
+						(codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+						(codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+						(codePoint >= 0x10000 && codePoint <= 0x10ffff)
+						? reference
+						: "";
+				})
+				.replaceAll(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, ""),
+		);
 	}
 }

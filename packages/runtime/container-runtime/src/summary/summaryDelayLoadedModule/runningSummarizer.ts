@@ -665,9 +665,10 @@ export class RunningSummarizer
 						numUnsummarizedNonRuntimeOps: this.heuristicData.numNonRuntimeOps,
 						isLastSummary,
 					});
-					summaryLogger.sendErrorEvent(
+					summaryLogger.sendTelemetryEvent(
 						{
 							eventName: "SummarizeFailed",
+							category: resultsBuilder.failureCategory,
 							maxAttempts: 1,
 							summaryAttempts: 1,
 							isLastSummary,
@@ -744,6 +745,7 @@ export class RunningSummarizer
 			summarizeProps: ISummarizeTelemetryProperties;
 			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			summarizeResult: ISummarizeResults;
+			resultsBuilder: SummarizeResultBuilder;
 		} => {
 			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			const attemptSummarizeOptions: ISummarizeOptions = {
@@ -767,8 +769,9 @@ export class RunningSummarizer
 				finalAttempt,
 				latestSummaryRefSeqNum: this.heuristicData.lastSuccessfulSummary.refSequenceNumber,
 			};
-			const summarizeResult = this.generator.summarize(summaryOptions);
-			return { summarizeProps, summarizeResult };
+			const resultsBuilder = new SummarizeResultBuilder();
+			const summarizeResult = this.generator.summarize(summaryOptions, resultsBuilder);
+			return { summarizeProps, summarizeResult, resultsBuilder };
 		};
 
 		// Report each attempt's result, even if another attempt will follow.
@@ -791,10 +794,12 @@ export class RunningSummarizer
 			// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 			error: IRetriableFailureError,
 			failureMessage: string,
+			failureCategory: "generic" | "error",
 		): void => {
-			this.mc.logger.sendErrorEvent(
+			this.mc.logger.sendTelemetryEvent(
 				{
 					eventName: "SummarizeFailed",
+					category: failureCategory,
 					maxAttempts,
 					summaryAttempts: currentAttempt,
 					summarizeReason: reason,
@@ -856,7 +861,11 @@ export class RunningSummarizer
 			// A failure must set retryAfterSeconds to permit another attempt, including the final retry.
 			// An undefined value ends the retry sequence; zero permits an immediate retry.
 			if (retryAfterSeconds === undefined) {
-				reportFailureAndStop(error, failureMessage);
+				reportFailureAndStop(
+					error,
+					failureMessage,
+					attemptResult.resultsBuilder.failureCategory,
+				);
 				return results;
 			}
 
@@ -875,17 +884,15 @@ export class RunningSummarizer
 		// On the final attempt, unacknowledged local writes (for example, from a summarize handler)
 		// are logged without blocking submission. The same applies if a failed ACK refresh leaves a
 		// node tracking a different previous summary reference sequence number than the runner.
-		const { summarizeResult: finalAttemptResults } = attemptSummarize(
-			++currentAttempt,
-			true /* finalAttempt */,
-		);
+		const { summarizeResult: finalAttemptResults, resultsBuilder: finalResultsBuilder } =
+			attemptSummarize(++currentAttempt, true /* finalAttempt */);
 		const finalResult = await finalAttemptResults.receivedSummaryAckOrNack;
 		if (finalResult.success) {
 			emitAttemptResult("success", { error: undefined, failureMessage: undefined });
 		} else {
 			const { error, message: failureMessage } = finalResult;
 			emitAttemptResult("failure", { error, failureMessage });
-			reportFailureAndStop(error, failureMessage);
+			reportFailureAndStop(error, failureMessage, finalResultsBuilder.failureCategory);
 		}
 		return finalAttemptResults;
 	}

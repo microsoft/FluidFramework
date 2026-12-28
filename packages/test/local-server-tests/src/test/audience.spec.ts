@@ -17,7 +17,10 @@ import {
 	LocalResolver,
 } from "@fluidframework/local-driver/internal";
 import { SharedMap } from "@fluidframework/map/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 import {
 	defaultTestOldestSupportedClient,
 	TestFluidObjectFactory,
@@ -26,6 +29,21 @@ import {
 } from "@fluidframework/test-utils/internal";
 
 describe("Audience correctness", () => {
+	let deltaConnectionServer: ILocalDeltaConnectionServer;
+	const containers = new Set<IContainer>();
+
+	beforeEach(() => {
+		deltaConnectionServer = LocalDeltaConnectionServer.create();
+	});
+
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		await deltaConnectionServer.close();
+	});
+
 	const mapId = "mapKey";
 	const codeDetails: IFluidCodeDetails = {
 		package: "connectionModeTestPackage",
@@ -88,7 +106,6 @@ describe("Audience correctness", () => {
 		};
 
 		const testDocumentUrl = "https://localhost:8080/test_document_id";
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
 		const documentServiceFactory = new LocalDocumentServiceFactory(deltaConnectionServer);
 		const urlResolver = new LocalResolver();
 
@@ -99,6 +116,7 @@ describe("Audience correctness", () => {
 			codeLoader,
 		});
 		const container1 = await loader.createDetachedContainer(codeDetails);
+		containers.add(container1);
 		await container1.attach({
 			url: testDocumentUrl,
 			headers: {
@@ -110,6 +128,7 @@ describe("Audience correctness", () => {
 		const container2 = await loader.resolve({
 			url: testDocumentUrl,
 		});
+		containers.add(container2);
 
 		await waitForContainerConnection(container1);
 		await waitForContainerConnection(container2);

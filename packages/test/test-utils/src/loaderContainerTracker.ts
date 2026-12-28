@@ -52,6 +52,7 @@ interface ContainerRecord {
  */
 export class LoaderContainerTracker implements IOpProcessingController {
 	private readonly containers = new Map<IContainer, ContainerRecord>();
+	private readonly summarizerContainers = new Set<IContainer>();
 	private lastProposalSeqNum: number = 0;
 
 	constructor(private readonly syncSummarizerClients: boolean = false) {}
@@ -86,7 +87,7 @@ export class LoaderContainerTracker implements IOpProcessingController {
 	 */
 	public addContainer(container: IContainer): void {
 		// don't add container that is already tracked
-		if (this.containers.has(container)) {
+		if (this.containers.has(container) || this.summarizerContainers.has(container)) {
 			return;
 		}
 
@@ -115,11 +116,12 @@ export class LoaderContainerTracker implements IOpProcessingController {
 			containerWithClone.clone = patch(containerWithClone.clone);
 		}
 
-		// ignore summarizer
+		// Exclude summarizers from synchronization, but retain them for teardown.
 		if (
 			!container.deltaManager.clientDetails.capabilities.interactive &&
 			!this.syncSummarizerClients
 		) {
+			this.summarizerContainers.add(container);
 			return;
 		}
 
@@ -192,17 +194,18 @@ export class LoaderContainerTracker implements IOpProcessingController {
 	}
 
 	/**
-	 * Reset the tracker, closing all containers and stop tracking them.
+	 * Resets the tracker and disposes all containers, including summarizers excluded from synchronization.
 	 */
 	public reset(): void {
 		this.lastProposalSeqNum = 0;
-		for (const container of this.containers.keys()) {
+		for (const container of [...this.summarizerContainers, ...this.containers.keys()]) {
 			container.close();
 			// Optional chaining here is because containers made with LTS loaders don't have a dispose method or process
 			// and this package is used with various previous versions of Fluid layers in our compat testing.
 			container.dispose?.();
 		}
 		this.containers.clear();
+		this.summarizerContainers.clear();
 
 		// REVIEW: do we need to unpatch the loaders?
 	}
