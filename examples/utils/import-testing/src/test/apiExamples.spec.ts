@@ -13,6 +13,8 @@ import {
 	TreeViewConfiguration,
 	SchemaFactory,
 	configuredSharedTree,
+	configuredSharedTreeAlpha,
+	SharedTreeAlpha,
 	defineDataStore,
 	dataStoreRegistryFromIterable,
 	type DataStoreKind,
@@ -150,6 +152,9 @@ describe("examples", () => {
 		assert.equal(loads, 1);
 
 		const extra = await container.createDataStore(SharedTree);
+		assert(SharedTree.is(extra));
+		assert(configuredSharedTreeAlpha({}).is(extra));
+		assert(SharedTreeAlpha.is(extra));
 		extra.viewWith(config).initialize(7);
 		localView.root = extra.handle;
 		await service.synchronize();

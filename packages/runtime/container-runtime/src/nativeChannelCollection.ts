@@ -49,6 +49,7 @@ import {
 import { ContainerMessageType } from "./messageTypes.js";
 
 const aliasesBlob = ".aliases";
+const generatedIdPrefix = "__";
 
 // Keep native hosting in one lazy module rather than adding a separate chunk graph to each DDS.
 export { LeafChannelRuntime } from "@fluidframework/datastore/internal";
@@ -189,7 +190,7 @@ export class NativeChannelCollection
 				"Explicit child IDs require a detached collection. Omit the ID and use trySetAlias to name the child after attachment.",
 			);
 		}
-		const childId = id ?? this.createDataStoreId("_");
+		const childId = id ?? this.createDataStoreId(generatedIdPrefix);
 		// Handles use the ID verbatim as a URL path segment.
 		if (
 			childId.length === 0 ||
@@ -213,6 +214,10 @@ export class NativeChannelCollection
 		let store: IDataStore;
 		try {
 			store = await context.attachRuntime(factory);
+			if (id !== undefined) {
+				// Publish explicit IDs with the parent so all clients agree on alias conflicts.
+				this.bind(store.entryPoint);
+			}
 		} catch (error) {
 			if (this.contexts.isNotBound(childId)) {
 				context.dispose();
@@ -224,6 +229,9 @@ export class NativeChannelCollection
 		return {
 			entryPoint: store.entryPoint,
 			trySetAlias: async (alias) => {
+				if (alias.startsWith(generatedIdPrefix)) {
+					throw new UsageError("Child aliases cannot use the generated ID prefix");
+				}
 				if (this.contexts.has(aliasesBlob)) {
 					throw new UsageError("Cannot add alias metadata over an existing .aliases child");
 				}
@@ -414,6 +422,12 @@ export class NativeChannelCollection
 	public override getAttachSummary(
 		telemetryContext?: ITelemetryContext,
 	): ISummaryTreeWithStats {
+		// A named child may still be awaiting its factory when attachment starts.
+		for (const [id] of this.contexts) {
+			if (!id.startsWith(generatedIdPrefix) && this.contexts.isNotBound(id)) {
+				throw new UsageError("Finish creating named children before attaching the collection");
+			}
+		}
 		const summary = super.getAttachSummary(telemetryContext);
 		if (this.aliases.size > 0) {
 			this.validateAliasMetadataSlot();

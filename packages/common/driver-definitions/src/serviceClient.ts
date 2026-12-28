@@ -306,6 +306,10 @@ export interface FluidContainerAttached<TData = unknown> extends FluidContainer<
  * More specific helpers are also available,
  * such as {@link @fluidframework/tree#defineTreeDataStore} for a {@link @fluidframework/tree#TreeView}-backed data store.
  *
+ * To use a shared object directly as the container root or another container-level item,
+ * set {@link ServiceOptions.oldestSupportedClient} to `3.17.0` or later.
+ * Older clients can still read shared objects stored as DDS children of a data store.
+ *
  * Since it implements {@link DataStoreKey}, a `DataStoreKind` can also be used directly as the key to look
  * itself up in a {@link Registry}.
  * @typeParam T - The API surface that instances of this data store kind expose.

@@ -5,8 +5,10 @@
 
 import { strict as assert } from "node:assert";
 
+import type { DataStoreKind } from "@fluidframework/driver-definitions/internal";
 import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
 
+import type { ITree } from "../simple-tree/index.js";
 import { configuredSharedTreeAlpha, SharedTreeAlpha } from "../treeFactory.js";
 import type { requireAssignableTo } from "../util/index.js";
 
@@ -23,7 +25,7 @@ describe("treeFactory", () => {
 				assert.equal(configured.type, SharedTreeAlpha.type);
 
 				const adapted = await configured.adapt(Promise.resolve(configured));
-				type _adaptedKind = requireAssignableTo<typeof adapted, typeof SharedTreeAlpha>;
+				type _adaptedKind = requireAssignableTo<typeof adapted, DataStoreKind<ITree>>;
 				assert.equal(adapted, configured);
 
 				// Adaptation checks kind identity, not just the common SharedTree type identifier.

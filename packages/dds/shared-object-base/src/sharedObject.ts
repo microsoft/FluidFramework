@@ -26,7 +26,6 @@ import type {
 	IDocumentMessage,
 	ISequencedDocumentMessage,
 	DataStoreKind,
-	DataStoreKey,
 } from "@fluidframework/driver-definitions/internal";
 import {
 	type IExperimentalIncrementalSummaryContext,
@@ -984,21 +983,7 @@ export interface SharedObjectKind<out TSharedObject = unknown>
 }
 
 /**
- * Internal alias for the unified data-store key.
- * @remarks
- * This is implemented by {@link SharedObjectKind}, but alternative implementations can be used if needed.
- *
- * If you want lazy loading and need a key that does not eagerly load the {@link SharedObjectKind}, an alternative {@link SharedObjectKey} can be implemented.
- * @privateRemarks
- * TODO: A built in common pattern for the lazy key case should be provided.
- * TODO: things probably break if "adapt" does anything except throw or return the result from the input promise.
- * @input
- * @internal
- */
-export type SharedObjectKey<T> = DataStoreKey<T>;
-
-/**
- * A {@link SharedObjectKind} that also implements {@link SharedObjectKey}.
+ * A {@link SharedObjectKind} that also implements {@link @fluidframework/driver-definitions#DataStoreKind}.
  * @privateRemarks
  * All concrete shared object kinds (produced by {@link createSharedObjectKind}) implement this interface.
  * @sealed

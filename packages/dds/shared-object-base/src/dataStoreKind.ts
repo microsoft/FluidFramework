@@ -145,7 +145,7 @@ export interface DataStoreOptions<
  * @remarks
  * Place `instantiateFirstTime` before `view` to infer the view's root parameter from the initializer's return type.
  *
- * Nested data stores require an oldest supported client version of at least 3.17.0.
+ * To nest data stores, set `oldestSupportedClient` to `3.17.0` or later.
  * Older targets support shared-object children using the existing DDS representation.
  * Loading an existing DDS-based data store preserves its DDS children and operation format.
  * The framework-version target does not check application readiness; applications must coordinate use of new capabilities.
@@ -217,8 +217,6 @@ async function createNativeDataStore<T, TRoot>(
 			root = await initializeRoot(options, inner, async (key) => {
 				const kind = await lookupKind(options.registry, key);
 				const store = await collection.createDataStore(kind.IFluidDataStoreFactory, rootId);
-				// Bind the channel identity, not its application value, which need not expose a handle.
-				collection.bind(store.entryPoint);
 				return (await store.entryPoint.get()) as TRoot;
 			});
 		}

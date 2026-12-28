@@ -313,7 +313,7 @@ export type ConciseTree<THandle = IFluidHandle> = Exclude<TreeLeafValue, IFluidH
 };
 
 // @alpha
-export function configuredSharedTreeAlpha(options: SharedTreeOptions): DataStoreKind<ITree>;
+export function configuredSharedTreeAlpha(options: SharedTreeOptions): SharedObjectKind<ITree> & DataStoreKind<ITree>;
 
 // @beta
 export function configuredSharedTreeBeta(options: SharedTreeOptionsBeta): SharedObjectKind<ITree>;
@@ -1829,7 +1829,7 @@ export type SchemaViewToleratedDiscrepancy = SchemaDiscrepancy & {
 type ScopedSchemaName<TScope extends string | undefined, TName extends number | string> = TScope extends undefined ? `${TName}` : `${TScope}.${TName}`;
 
 // @alpha
-export const SharedTreeAlpha: DataStoreKind<ITree>;
+export const SharedTreeAlpha: SharedObjectKind<ITree> & DataStoreKind<ITree>;
 
 // @alpha @input
 export interface SharedTreeFormatOptions {

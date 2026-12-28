@@ -157,6 +157,9 @@ export class LeafChannelRuntime
 		existing: boolean,
 		factory: IChannelFactory,
 	): Promise<LeafChannelRuntime> {
+		// TODO: Before merging, confirm the first client release that can read the new layout.
+		// Update the provisional 3.17.0 in both hosting and nesting checks, tests, examples, API docs, and the changeset.
+		// https://github.com/microsoft/FluidFramework/pull/28666#discussion_r4881699573
 		// A DDS in a legacy child slot keeps its existing format; direct hosting at a data-store identity is new.
 		if (
 			(context as FluidDataStoreContextInternal).isSharedObjectChannel !== true &&

@@ -171,7 +171,9 @@ export const SharedTree: SharedObjectKind<ITree> = OriginalSharedTree;
  * ```
  * @alpha
  */
-export function configuredSharedTree(options: SharedTreeOptions): DataStoreKind<ITree> {
+export function configuredSharedTree(
+	options: SharedTreeOptions,
+): SharedObjectKind<ITree> & DataStoreKind<ITree> {
 	return originalConfiguredSharedTree(options);
 }
 

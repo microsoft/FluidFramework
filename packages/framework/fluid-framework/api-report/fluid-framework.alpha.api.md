@@ -320,10 +320,10 @@ export type ConciseTree<THandle = IFluidHandle> = Exclude<TreeLeafValue, IFluidH
 };
 
 // @alpha
-export function configuredSharedTree(options: SharedTreeOptions): DataStoreKind<ITree>;
+export function configuredSharedTree(options: SharedTreeOptions): SharedObjectKind<ITree> & DataStoreKind<ITree>;
 
 // @alpha
-export function configuredSharedTreeAlpha(options: SharedTreeOptions): DataStoreKind<ITree>;
+export function configuredSharedTreeAlpha(options: SharedTreeOptions): SharedObjectKind<ITree> & DataStoreKind<ITree>;
 
 // @beta
 export function configuredSharedTreeBeta(options: SharedTreeOptionsBeta): SharedObjectKind<ITree>;
@@ -2420,7 +2420,7 @@ export interface SharedObjectKind<out TSharedObject = unknown> extends ErasedTyp
 export const SharedTree: SharedObjectKind<ITree>;
 
 // @alpha
-export const SharedTreeAlpha: DataStoreKind<ITree>;
+export const SharedTreeAlpha: SharedObjectKind<ITree> & DataStoreKind<ITree>;
 
 // @alpha @input
 export interface SharedTreeFormatOptions {

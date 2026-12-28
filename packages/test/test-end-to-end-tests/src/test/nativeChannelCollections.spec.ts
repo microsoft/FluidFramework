@@ -195,7 +195,6 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const retainedMap = (await retained.entryPoint.get()) as ISharedMap;
 		retainedMap.set("value", 42);
 		root.set("retained", retained.entryPoint);
-		// Reserve the next count-derived candidate as an alias as well.
 		assert.equal(await retained.trySetAlias("_6"), "Success");
 		const retainedPath = toFluidHandleInternal(retained.entryPoint).absolutePath;
 		const snapshot = detached.serialize();
@@ -525,6 +524,37 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 			collection.createDataStore(leafFactory, "reserved"),
 			/Invalid or duplicate child channel ID/,
 		);
+	});
+
+	it("retries detached aliases after conflicts and accepts repeated assignments", async () => {
+		const container = await provider.createDetachedContainer(runtimeFactory);
+		const parent = (await container.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		const first = await parent.createDataStore(leafFactory);
+		const second = await parent.createDataStore(leafFactory);
+		assert.equal(await first.trySetAlias("tasks"), "Success");
+		assert.equal(await first.trySetAlias("tasks"), "Success");
+		assert.equal(await second.trySetAlias("tasks"), "Conflict");
+		assert.equal(await second.trySetAlias("notes"), "Success");
+		assert.equal(await second.trySetAlias("other"), "AlreadyAliased");
+	});
+
+	it("publishes explicit child IDs before peers can claim them as aliases", async () => {
+		const first = await provider.createDetachedContainer(runtimeFactory);
+		const parent = (await first.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		const creating = parent.createDataStore(leafFactory, "tasks");
+		assert.throws(() => parent.getAttachSummary(), /Finish creating named children/);
+		const named = await creating;
+		const map = (await named.entryPoint.get()) as ISharedMap;
+		map.set("value", 42);
+		await provider.attachDetachedContainer(first);
+		const second = await provider.loadContainer(runtimeFactory);
+		const peer = (await second.getEntryPoint()) as IFluidDataStoreChannelCollection;
+		const child = await peer.createDataStore(leafFactory);
+		await assert.rejects(child.trySetAlias("__A"), /generated ID prefix/);
+		assert.equal(await child.trySetAlias("tasks"), "Conflict");
+		await provider.ensureSynchronized();
+		const remote = (await (await peer.getDataStoreEntryPoint("tasks")).get()) as ISharedMap;
+		assert.equal(remote.get("value"), 42);
 	});
 
 	it("resolves competing child names by alias after attachment", async () => {

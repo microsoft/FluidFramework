@@ -119,7 +119,8 @@ export const SharedTree: ISharedObjectKind<ITree> & SharedObjectKind<ITree> =
  * {@link SharedTree} but without legacy types, and with alpha types.
  * @alpha
  */
-export const SharedTreeAlpha: DataStoreKind<ITree> = configuredSharedTree({});
+export const SharedTreeAlpha: SharedObjectKind<ITree> & DataStoreKind<ITree> =
+	configuredSharedTree({});
 
 /**
  * {@link SharedTree} but allowing a non-default configuration.
@@ -170,7 +171,9 @@ export function configuredSharedTreeBetaLegacy(
  * @returns A configured SharedTree kind with experimental capabilities.
  * @alpha
  */
-export function configuredSharedTreeAlpha(options: SharedTreeOptions): DataStoreKind<ITree> {
+export function configuredSharedTreeAlpha(
+	options: SharedTreeOptions,
+): SharedObjectKind<ITree> & DataStoreKind<ITree> {
 	return configuredSharedTree(options);
 }
 
