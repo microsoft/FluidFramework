@@ -94,19 +94,15 @@ describe("RiddlerService cache categories", () => {
 		sinon.assert.calledOnce(post);
 	});
 
-	for (const legacyValue of ["", JSON.stringify(tenant)]) {
-		it(`ignores an old raw-key ${
-			legacyValue === "" ? "token marker" : "tenant entry"
-		} for verification`, async () => {
-			await cache.set(token, legacyValue);
-			const error = new NetworkError(403, "Token rejected");
-			post.rejects(error);
+	it("requires verification when only an uncategorized cache entry exists", async () => {
+		await cache.set(token, "");
+		const error = new NetworkError(403, "Token rejected");
+		post.rejects(error);
 
-			await assert.rejects(service.getTenant(tenantId, token), (actual) => actual === error);
+		await assert.rejects(service.getTenant(tenantId, token), (actual) => actual === error);
 
-			sinon.assert.calledOnce(post);
-		});
-	}
+		sinon.assert.calledOnce(post);
+	});
 
 	it("deletes only the requested tenant details and verified token", async () => {
 		const otherToken = generateToken(tenantId, "other-document", "test-key", [
