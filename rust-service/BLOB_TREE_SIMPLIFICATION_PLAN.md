@@ -69,6 +69,9 @@ Explicit roots do not depend on the prefix. A completed response still need not 
 ### Named directories
 
 Expose raw node reads and writes on [SeaDriverClient](packages/sea-driver/src/wasmClient.ts) instead of passing named Sea entries across that interface.
+For a targeted read, return the child references **and** the requested child content if the response included it.
+Match that content by typed identity, not response position.
+Pass it directly to the consumer rather than requiring a second lookup through the shared cache.
 Use one Fluid codec for both the [flattened summary builder](packages/sea-driver/src/sessionClient.ts) and the [direct incremental summary builder](packages/sea-driver/src/storage.ts).
 Each builder creates one writer per summary and passes it through all recursive writes.
 The writer owns the map from encoded names lists to pending or completed uploads.
@@ -87,6 +90,9 @@ Sort name and child pairs by JavaScript UTF-16 code unit order, without locale c
 Encode the sorted names with `JSON.stringify` and UTF-8.
 Name `i` identifies child `i + 1`.
 An empty Fluid directory contains one blob with `[]`; a zero-child Sea node is not a valid Fluid directory.
+The codec and direct tree writer preserve empty directories.
+The existing flattened summary API represents only paths to blobs, so it still omits empty directories.
+Do not add placeholder entries or change that API to preserve them.
 
 Use the same segment check on both write paths, handle resolution, and directory decoding.
 Reject empty segments, `.` and `..`, and segments containing `/` or NUL.
@@ -122,6 +128,10 @@ This avoids a redundant names upload before submitting the event.
 
 - In [incremental summary publication](packages/sea-driver/src/storage.ts), resolve handles against the base summary and reuse referenced subtree identities without re-encoding descendants.
   For rebuilt directories, share one upload per distinct encoded names list within a summary, including concurrent uploads.
+  Collect names lists while preparing the tree, without descending into reused handles.
+  Schedule their uploads alongside application leaves under the same concurrency limit in both builders.
+  Do not wait until each node is ready to publish to start its names upload.
+  Publish a node only after all its child uploads have succeeded.
   Use the returned stored identity. Do not assume that equal plaintext yields equal encrypted identities.
   Do not add a persistent names cache or fetch previous metadata solely to avoid an upload.
 - Select hints per request as described below.
@@ -137,6 +147,9 @@ This avoids a redundant names upload before submitting the event.
 ### Request-specific prefetch
 
 Pass the hint into the content read instead of applying the session's loading hint to every request.
+Group queued reads by session and effective hint before combining requests or sharing pending results.
+The extra-item budget applies to the entire request, not to each root.
+Keep targeted reads that need one extra item per distinct root separate, even when their hints match.
 The Fluid loading policy selects the prefix for a full load, overriding any caller-supplied prefix when lazy or eager mode is selected.
 Preserve the caller's `maxExtraItems` budget, including zero.
 Without a selected policy, retain the caller's hint and Sea defaults.
@@ -146,13 +159,20 @@ Keep explicit prefetch disablement effective for all reads.
 | --- | --- | --- |
 | Lazy snapshot load | `1` | Configured budget |
 | Eager snapshot load | `u32::MAX` | Configured budget |
-| Single handle path segment or projection wrapper | `1` | At most `1`, within the configured budget |
+| Single handle path segment or wrapper for projection restoration | `1` | At most `1`, within the configured budget |
+| Wrapper followed by a summary tree read | `0` | At most `1`, within the configured budget |
+| Wrapper for summary root identity only | `0` | `0` |
 | Explicit batch of missing metadata blobs | `0` | `0` |
 
 For a valid directory or wrapper, the first child is the metadata blob.
 With one extra item, breadth-first traversal can return it alongside the node without fetching sibling subtrees, even in eager mode.
 Consume that result directly even when the cache is disabled.
 If the response omits the blob, request it explicitly before resolving the next segment or restoring projection state.
+
+Do not fetch the projection checkpoint merely to resolve a version or read a summary.
+With prefix `0` and one extra item, traversal skips the projection blob and can return the summary root node.
+Pass that node directly to summary reconstruction if present; otherwise fetch it by identity.
+For an identity-only lookup, the wrapper itself suffices.
 
 ## Implementation sequence
 
@@ -182,17 +202,20 @@ Do not introduce a temporary compatibility API to make intermediate builds pass.
 | --- | --- |
 | Codec and storage | Exact bytes and identities for empty, mixed, reordered, and repeated children; malformed count and tag rejection; missing-child publication failure; restart and old-format rejection without mutation. |
 | Sessions and wire | Matching native and browser results for prefixes `0`, `1`, `2`, and maximum; mixed positions, nested nodes, skipped then eligible references, explicit roots, budget truncation, and incompatible peers. |
-| Fluid | Round trips for empty directories, quotes, backslashes, Unicode ordering, and the former reserved name; reject malformed layouts and invalid segments on both write paths and read. Accept equivalent JSON. Verify both snapshot modes, latest and historical reads, and projection-only changes. |
+| Fluid | Verify empty-directory round trips through the codec and direct writer, and unchanged omission in flattened summaries. Round-trip quotes, backslashes, Unicode ordering, and the former reserved name. Reject malformed layouts and invalid segments on both write paths and read. Accept equivalent JSON. Verify both snapshot modes, latest and historical reads, and projection-only changes. |
 | Event attachments | Verify attachment reachability and handle resolution after replay. Require no names upload, no node for an empty attachment list, and no additional pre-submit round trips relative to the baseline. |
-| Targeted reads | With prefetch enabled, sufficient response space, and an empty or disabled cache, require one request per uncached path segment or projection wrapper and no sibling subtree fetches. Verify explicit fallback when metadata is omitted or prefetch is disabled. |
+| Targeted reads | With one extra item available, sufficient response space, and an empty or disabled cache, require one request per uncached path segment or projection restoration and no sibling subtree fetches. Exercise concurrent reads with equal and different hints. Verify explicit fallback when metadata is omitted or prefetch is disabled. |
+| Wrapper reads | Count the wrapper request for latest and historical snapshots. For identity-only reads, require no descendants. For immediate summary reads with sufficient budget, require the wrapper and summary root node in one request, no repeat root read with caching disabled, and no projection download. |
 | Incremental upload | Count names uploads for repeated lists, including concurrent publication. Verify unchanged subtree IDs, no descendant uploads for reused handles, and no extra base reads solely for deduplication. |
 | Loading | Exercise disabled, partial, and complete prefetch with zero and small caches. In a wide fixture that fits one batch, verify one request for all missing names, not one per directory. Verify lazy attachments stay lazy. |
 | Composition | Repeat representative publication and reload cases with compression and encryption, including reconnect and recovery. Verify application metadata follows the ordinary blob path. |
 
 Use the [snapshot integration harness](tests/sea-integration-tests/README.md) and the [streaming measurements](BLOB_STREAMING_PLAN.md) as the comparison method.
-Run matched baseline and candidate loads with fresh equivalent documents on durable file storage, both transports, lazy and eager policies, 1 MiB and 10 MiB SharedTree snapshots, and zero and 100 ms added round-trip time.
+Run matched baseline and candidate publications and loads with fresh equivalent documents on durable file storage, both transports, lazy and eager policies, 1 MiB and 10 MiB SharedTree snapshots, and zero and 100 ms added round-trip time.
+Time full and incremental publication separately, from the start of summary upload through publication acknowledgment.
+Include a workload with many rebuilt directories and distinct names lists to expose serialized metadata uploads.
 Verify loaded content on every run.
-Use at least five paired runs per configuration and investigate median tree-ready regressions above 15% before acceptance.
+Use at least five paired runs per configuration and investigate median publication or tree-ready latency regressions above 15% before acceptance.
 Do not infer tail latency from these samples.
 
 Report node bytes **and** total stored and transferred bytes including names, object counts, upload and fetch requests, incremental summary reuse, and load latency.
