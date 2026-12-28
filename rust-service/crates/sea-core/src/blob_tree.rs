@@ -5,7 +5,7 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 
 use crate::{
-    BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, ClassifiedError, ErrorKind, SeaArchive,
+    BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, ErrorKind, SeaArchive,
     SessionStream,
 };
 
@@ -15,14 +15,15 @@ pub const MAX_BLOB_TREE_ROOTS: usize = 4096;
 pub const MAX_BLOB_TREE_ITEMS: usize = 4096;
 /// Soft response-byte limit; the first root is returned even when it exceeds this limit.
 pub const MAX_BLOB_TREE_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum directory entries inspected by one content request.
+/// Maximum node entries inspected by one content request.
 pub const MAX_BLOB_TREE_WORK: usize = 65_536;
 
 /// Advisory descendant selection; explicit roots are always eligible.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BlobTreeHint {
-    /// Includes descendant leaves as well as directories.
-    pub include_descendant_blobs: bool,
+    /// At each node, include leaves in the first `blob_child_prefix` positions.
+    /// Node children always qualify and count toward the index. Zero selects nodes only.
+    pub blob_child_prefix: u32,
     /// Maximum additional unique items, excluding all explicit roots.
     pub max_extra_items: u32,
 }
@@ -32,10 +33,12 @@ pub struct BlobTreeHint {
 pub enum BlobTreeItem {
     /// A leaf, with bytes decoded by any session decorators.
     Blob { id: BlobId, bytes: Bytes },
-    /// An immutable directory.
-    Directory {
-        id: BlobDirectoryId,
-        directory: BlobDirectory,
+    /// An immutable node.
+    Node {
+        /// Identity of the encoded sequence.
+        id: BlobTreeNodeId,
+        /// Ordered references, including children absent from this response.
+        node: BlobTreeNode,
     },
 }
 
@@ -45,7 +48,7 @@ impl BlobTreeItem {
     pub const fn id(&self) -> BlobTreeId {
         match self {
             Self::Blob { id, .. } => BlobTreeId::Blob(*id),
-            Self::Directory { id, .. } => BlobTreeId::Directory(*id),
+            Self::Node { id, .. } => BlobTreeId::Node(*id),
         }
     }
 }
@@ -62,12 +65,12 @@ pub enum BlobTreeBodyItem {
         /// Owns the payload source independently of traversal.
         body: crate::BlobBody,
     },
-    /// A materialized immutable directory.
-    Directory {
-        /// Identity of the canonical directory bytes.
-        id: BlobDirectoryId,
-        /// Validated directory entries.
-        directory: BlobDirectory,
+    /// A materialized immutable node.
+    Node {
+        /// Identity of the canonical node bytes.
+        id: BlobTreeNodeId,
+        /// Validated node entries.
+        node: BlobTreeNode,
     },
 }
 
@@ -77,7 +80,7 @@ impl BlobTreeBodyItem {
     pub const fn id(&self) -> BlobTreeId {
         match self {
             Self::Blob { id, .. } => BlobTreeId::Blob(*id),
-            Self::Directory { id, .. } => BlobTreeId::Directory(*id),
+            Self::Node { id, .. } => BlobTreeId::Node(*id),
         }
     }
 }
@@ -94,7 +97,7 @@ impl BlobTreeItem {
                 id,
                 body: bytes.into(),
             },
-            Self::Directory { id, directory } => BlobTreeBodyItem::Directory { id, directory },
+            Self::Node { id, node } => BlobTreeBodyItem::Node { id, node },
         }
     }
 }
@@ -104,13 +107,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_directory_construction_needs_no_payload_type_annotation() {
-        let directory = BlobDirectory::default();
-        let id = directory.id().unwrap();
-        assert_eq!(
-            BlobTreeItem::Directory { id, directory }.id(),
-            BlobTreeId::Directory(id)
-        );
+    fn materialized_node_construction_needs_no_payload_type_annotation() {
+        let node = BlobTreeNode::default();
+        let id = node.id().unwrap();
+        assert_eq!(BlobTreeItem::Node { id, node }.id(), BlobTreeId::Node(id));
     }
 }
 
@@ -176,25 +176,22 @@ pub trait SeaArchiveExt: SeaArchive {
         }
     }
 
-    /// Reads one directory without requesting descendants.
+    /// Reads one node without requesting descendants.
     ///
     /// # Errors
     /// Returns source failures or a malformed first-root response.
-    async fn get_directory(
+    async fn get_node(
         &self,
-        id: BlobDirectoryId,
-    ) -> Result<BlobDirectory, BlobTreeReadError<Self::Error>> {
+        id: BlobTreeNodeId,
+    ) -> Result<BlobTreeNode, BlobTreeReadError<Self::Error>> {
         match self
-            .get_blob_trees(vec![BlobTreeId::Directory(id)], BlobTreeHint::default())
+            .get_blob_trees(vec![BlobTreeId::Node(id)], BlobTreeHint::default())
             .next()
             .await
             .ok_or(BlobTreeReadError::MissingRoot)?
             .map_err(BlobTreeReadError::Source)?
         {
-            BlobTreeItem::Directory {
-                id: actual,
-                directory,
-            } if actual == id => Ok(directory),
+            BlobTreeItem::Node { id: actual, node } if actual == id => Ok(node),
             _ => Err(BlobTreeReadError::UnexpectedItem),
         }
     }

@@ -19,8 +19,8 @@ Handles from another document are rejected even when their content identities or
 
 ## Publication and Reads
 
-Blobs and directories deduplicate by content identity.
-Every object reachable from a stored directory is also stored: publication requires all direct children to exist, and content is never removed or modified.
+Blobs and nodes deduplicate by content identity.
+Every object reachable from a stored node is also stored: publication requires all direct children to exist, and content is never removed or modified.
 This invariant makes tree availability a single membership lookup, without traversing descendants.
 The direct view establishes blob availability before appending a referencing event and both blob and event availability before publishing a snapshot.
 Raw event components deliberately treat blob identities as opaque.

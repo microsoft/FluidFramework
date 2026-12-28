@@ -15,7 +15,7 @@ use futures_util::{
     stream,
 };
 use sea_core::{
-    ArchiveEventStream, BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, ClassifiedError,
+    ArchiveEventStream, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
     ErrorKind, Event, EventPosition, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus,
     archive::{
@@ -985,24 +985,13 @@ where
         }
     }
 
-    async fn put_directory(
-        &self,
-        directory: BlobDirectory,
-    ) -> Result<Self::BlobHandle, Self::Error> {
-        let entries = directory
-            .entries()
-            .iter()
-            .map(|(name, child)| protocol::DirectoryEntry {
-                name: name.clone(),
-                child: tree_to_wire(*child),
-            })
-            .collect();
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
         match self
-            .one_content_response(protocol::Request::PutDirectory { entries })
+            .one_content_response(protocol::Request::PutNode { node })
             .await?
         {
-            protocol::Response::DirectoryStored { id } => Ok(self.handle(BlobTreeId::Directory(
-                BlobDirectoryId::from_bytes(&id).expect("fixed directory identity"),
+            protocol::Response::NodeStored { id } => Ok(self.handle(BlobTreeId::Node(
+                BlobTreeNodeId::from_bytes(&id).expect("fixed node identity"),
             ))),
             response => Err(response_error(response)),
         }
@@ -1314,7 +1303,7 @@ fn event_to_wire(event: &Event) -> protocol::Event {
 ///
 /// Storage verifies leaf bytes before decorators transform them. A transport hop may sit
 /// above those decorators, so its leaf payload need not hash to its stable stored identity.
-/// Directories remain canonical and can also be verified here.
+/// Nodes remain canonical and can also be verified here.
 fn blob_tree_from_response(
     response: protocol::Response,
 ) -> Result<sea_core::session::BlobTreeItem, SeaClientError> {
@@ -1325,16 +1314,16 @@ fn blob_tree_from_response(
                 id,
                 bytes: Bytes::from(payload),
             }),
-            BlobTreeId::Directory(id) if BlobDirectoryId::for_encoded_bytes(&payload) == id => {
-                let directory = BlobDirectory::decode(&payload).map_err(|error| {
+            BlobTreeId::Node(id) if BlobTreeNodeId::for_encoded_bytes(&payload) == id => {
+                let node = BlobTreeNode::decode(&payload).map_err(|error| {
                     SeaClientError::new(SeaClientErrorReason::Service(
                         protocol::ErrorKind::Corrupt,
                         error.to_string(),
                     ))
                 })?;
-                Ok(BlobTreeItem::Directory { id, directory })
+                Ok(BlobTreeItem::Node { id, node })
             }
-            BlobTreeId::Directory(_) => Err(SeaClientError::new(SeaClientErrorReason::Service(
+            BlobTreeId::Node(_) => Err(SeaClientError::new(SeaClientErrorReason::Service(
                 protocol::ErrorKind::Corrupt,
                 "blob-tree digest mismatch".to_owned(),
             ))),
@@ -1351,16 +1340,16 @@ fn tree_from_wire(id: protocol::TreeId) -> BlobTreeId {
         protocol::TreeId::Blob(bytes) => {
             BlobTreeId::Blob(BlobId::from_bytes(&bytes).expect("fixed blob identity"))
         }
-        protocol::TreeId::Directory(bytes) => BlobTreeId::Directory(
-            BlobDirectoryId::from_bytes(&bytes).expect("fixed directory identity"),
-        ),
+        protocol::TreeId::Node(bytes) => {
+            BlobTreeId::Node(BlobTreeNodeId::from_bytes(&bytes).expect("fixed node identity"))
+        }
     }
 }
 
 fn tree_to_wire(id: BlobTreeId) -> protocol::TreeId {
     match id {
         BlobTreeId::Blob(id) => protocol::TreeId::Blob(*id.as_bytes()),
-        BlobTreeId::Directory(id) => protocol::TreeId::Directory(*id.as_bytes()),
+        BlobTreeId::Node(id) => protocol::TreeId::Node(*id.as_bytes()),
     }
 }
 
@@ -2197,7 +2186,7 @@ mod tests {
     }
 
     #[test]
-    fn prefetched_content_preserves_decoded_blob_identity_and_verifies_directories() {
+    fn prefetched_content_preserves_decoded_blob_identity_and_verifies_nodes() {
         let payload = vec![1, 2, 3];
         let id = BlobId::for_bytes(&payload);
         assert!(
@@ -2214,18 +2203,18 @@ mod tests {
             })
             .is_ok()
         );
-        let directory = BlobDirectory::new(std::collections::BTreeMap::new()).unwrap();
-        let (encoded, id) = directory.encode_with_id().unwrap();
+        let node = BlobTreeNode::default();
+        let (encoded, id) = node.encode_with_id().unwrap();
         assert!(
             blob_tree_from_response(Response::BlobTree {
-                id: protocol::TreeId::Directory(*id.as_bytes()),
+                id: protocol::TreeId::Node(*id.as_bytes()),
                 payload: encoded.to_vec(),
             })
             .is_ok()
         );
         assert!(
             blob_tree_from_response(Response::BlobTree {
-                id: protocol::TreeId::Directory(*id.as_bytes()),
+                id: protocol::TreeId::Node(*id.as_bytes()),
                 payload,
             })
             .is_err()

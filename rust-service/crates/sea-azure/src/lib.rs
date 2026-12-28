@@ -21,7 +21,7 @@ const SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// High location bits select a segment; low bits select its frame offset.
 const LOCATION_STRIDE: u64 = 1 << 32;
 /// Versioned manifest encoding.
-const MAGIC: &[u8; 8] = b"SEAAZR01";
+const MAGIC: &[u8; 8] = b"SEAAZR02";
 /// Maximum manifest response accepted during recovery.
 const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
 
@@ -96,7 +96,7 @@ impl AzureFactory {
         let root = format!("{document}/manifest");
         let response = self
             .http
-            .request(Method::HEAD, &root, &[], Headers::new(), Bytes::new())
+            .request(Method::GET, &root, &[], Headers::new(), Bytes::new())
             .await?;
         if response.status() == StatusCode::NOT_FOUND
             && response
@@ -106,7 +106,12 @@ impl AzureFactory {
         {
             return Ok(None);
         }
-        Http::expect(response, StatusCode::OK)?;
+        // Reject old manifests before any lease mutation. Recovery rereads under the lease.
+        let manifest =
+            Http::body(Http::expect(response, StatusCode::OK)?, MAX_MANIFEST_BYTES).await?;
+        if !manifest.starts_with(MAGIC) {
+            return Err(Error::corrupt("Azure manifest version"));
+        }
         let root_lease = Uuid::new_v4().to_string();
         self.http.lease(&root, "acquire", &root_lease).await?;
         let ownership = Arc::new(Mutex::new(Ownership {

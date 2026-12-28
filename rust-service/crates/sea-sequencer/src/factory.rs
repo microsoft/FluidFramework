@@ -61,13 +61,13 @@ impl<Storage: SeaStorage + 'static> SessionFactory for LocalSessionFactory<Stora
 mod tests {
     use bytes::Bytes;
     use futures_util::StreamExt;
+    use sea_core::{BlobTreeHint, SeaArchiveExt};
     use sea_core::{
-        BlobDirectory, BlobTreeId, Event, EventSubmission, MonitoredStreamItem, SeaArchive,
+        BlobTreeId, BlobTreeNode, Event, EventSubmission, MonitoredStreamItem, SeaArchive,
         SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SnapshotParticipation,
         factory::{PassThroughFactory, PassThroughSession},
         storage::{LoadStart, Snapshot, StorageHandle},
     };
-    use sea_core::{BlobTreeHint, SeaArchiveExt};
     use sea_memory::MemoryStorage;
 
     use super::*;
@@ -156,20 +156,19 @@ mod tests {
         let payload = Bytes::from_static(b"snapshot state");
         let root = author.put_blob(payload.clone()).await.unwrap();
         let BlobTreeId::Blob(blob_id) = root.id() else {
-            panic!("blob publication returned a directory");
+            panic!("blob publication returned a node");
         };
         assert_eq!(author.get_blob(blob_id).await.unwrap(), payload);
         assert_eq!(
             author.resolve_tree(root.id()).await.unwrap().unwrap().id(),
             root.id()
         );
-        let directory =
-            BlobDirectory::new([(String::from("child"), root.id())].into_iter().collect()).unwrap();
-        let directory_handle = author.put_directory(directory.clone()).await.unwrap();
-        let BlobTreeId::Directory(directory_id) = directory_handle.id() else {
-            panic!("directory publication returned a blob");
+        let node = BlobTreeNode::new(vec![root.id()]);
+        let node_handle = author.put_node(node.clone()).await.unwrap();
+        let BlobTreeId::Node(node_id) = node_handle.id() else {
+            panic!("node publication returned a blob");
         };
-        assert_eq!(author.get_directory(directory_id).await.unwrap(), directory);
+        assert_eq!(author.get_node(node_id).await.unwrap(), node);
         let at_event = author.resolve_position(position).await.unwrap().unwrap();
         let mut coordination = author
             .coordinate_snapshots(SnapshotParticipation::SeaSelected)

@@ -453,7 +453,7 @@ async fn snapshot_cleanup_failure_preserves_primary_timeout_classification() {
                 fence: None,
                 expected_parent: None,
                 at_event: 1,
-                root: protocol::TreeId::Directory([0; 32]),
+                root: protocol::TreeId::Node([0; 32]),
             }
         } else {
             Request::LatestSnapshot
@@ -738,7 +738,7 @@ async fn interleaved_snapshot_notifications_cannot_extend_publication_budget() {
         fence: None,
         expected_parent: None,
         at_event: 1,
-        root: protocol::TreeId::Directory([0; 32]),
+        root: protocol::TreeId::Node([0; 32]),
     };
     let mut pending = Box::pin(snapshot.request(request));
     assert!(pending.as_mut().now_or_never().is_none());

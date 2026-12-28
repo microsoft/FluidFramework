@@ -61,14 +61,16 @@ Cached unbounded reads register at creation, so closure also terminates subscrip
 Loads use `LoadStart`, returning a selected handle-based snapshot and the live suffix without an atomic captured head.
 `load(start, hint)` also returns a lazy content stream rooted at that snapshot.
 `load_bodies` selects that same snapshot and live suffix once and returns owned leaf sources; `open_blob_trees` also exposes them for demand reads.
-Content traversal opens one body at a time, verifies directory identities, and visits unique typed IDs breadth-first after all explicit roots.
+Content traversal opens one body at a time, verifies node identities, and visits unique typed IDs breadth-first after all explicit roots.
 Ordinary blob reads trust the backend's integrity policy without recomputing blob hashes.
 Declared body lengths count toward traversal's byte budget without reading rejected or omitted payloads.
 The byte-returning APIs collect the same traversal one leaf at a time, reporting deferred I/O failures as `SessionError::BlobRead`.
 Each request accepts at most 4,096 explicit roots and returns at most 4,096 unique items.
-Traversal inspects at most 65,536 directory entries and stops at a soft 16 MiB response limit.
+Traversal inspects at most 65,536 edges, including skipped and repeated references, and stops at a soft 16 MiB response limit.
 The first root is returned even if it exceeds that byte limit, ensuring progress; subsequent omitted identities can be requested explicitly.
-The hint can further limit additional unique items or exclude descendant leaves without suppressing explicit roots.
+At every node, only leaves in the first `blob_child_prefix` positions qualify, counting all child kinds.
+Selection precedes deduplication, so a skipped occurrence cannot suppress a later eligible one.
+The hint can further limit additional unique items without suppressing explicit roots.
 Dropping a content stream cancels its pending traversal without affecting the event stream.
 Already-yielded bodies retain their backend resources independently of the traversal or session; closing the session prevents further traversal admission but does not revoke those bodies.
 Backend monitored streams provide gap-free catch-up and live delivery.

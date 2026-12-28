@@ -193,10 +193,10 @@ Historical findings and resolved investigations are retained in [Historical reco
 - **Severity:** Medium
 - **Area:** Confidentiality and transforms
 - **Evidence:** Session decorators transform event payloads and blob leaves.
-  Directory names, topology, event ordering metadata, and snapshot metadata remain visible so the server can validate references.
+  Child order, topology, event ordering metadata, and snapshot metadata remain visible so the server can validate references.
   No separate authenticated plaintext identity is exposed.
-- **Impact:** Encryption does not hide archive shape or directory names.
-- **Trigger:** Design encrypted directories or plaintext identity only for a concrete consumer requirement.
+- **Impact:** Encryption does not hide archive shape. Names stored as blobs use the same encryption as application content.
+- **Trigger:** Design topology protection or plaintext identity only for a concrete consumer requirement.
 
 ## RS-022: The Fluid adapter is not a production driver
 

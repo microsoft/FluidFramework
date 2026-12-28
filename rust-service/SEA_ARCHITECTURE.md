@@ -39,7 +39,7 @@ The [`sea-core::storage`](crates/sea-core/src/storage/mod.rs) module defines ind
 
 | Abstraction | Role |
 | --- | --- |
-| [`BlobStore`](crates/sea-core/src/storage/blob_store.rs) | Stores immutable, content-addressed blobs and directory trees. |
+| [`BlobStore`](crates/sea-core/src/storage/blob_store.rs) | Stores immutable, content-addressed blobs and ordered nodes. |
 | [`EventArchive`](crates/sea-core/src/storage/event_archive.rs) | Stores ordered, opaque application events. |
 | [`SnapshotArchive`](crates/sea-core/src/storage/snapshot_archive.rs) | Stores materialized state associated with committed event positions. |
 | [`Archive`](crates/sea-core/src/storage/ordered_archive.rs) | Common append-only history contract for event and snapshot archives, with bounded reads and live streams. |
@@ -133,7 +133,8 @@ It consumes the shared protocol; the production client does not depend on the se
 | [`EncryptionSession`](crates/sea-encryption/README.md) | Encrypts and authenticates event payloads and blob content. |
 
 These decorators transform application-event payloads and blob leaves.
-Membership, directory, and snapshot metadata remain visible.
+Membership, node identities, child order, sizes, and snapshot metadata remain visible.
+Sea interprets no child names. Applications can store names in ordinary leaves that use the same decorators as other content.
 
 ## Application Adapters
 

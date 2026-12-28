@@ -537,12 +537,12 @@ fn unsupported_version(version: u16) -> protocol::Response {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, net::SocketAddr, sync::Arc, time::Duration};
+    use std::{net::SocketAddr, sync::Arc, time::Duration};
 
     use bytes::Bytes;
     use futures_util::StreamExt as _;
     use sea_core::{
-        BlobDirectory, BlobTreeId, Event, EventPosition,
+        BlobTreeId, BlobTreeNode, Event, EventPosition,
         archive::{EventSubmission, SnapshotParticipation},
         session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
         storage::{LoadStart, Snapshot, StorageHandle},
@@ -615,7 +615,7 @@ mod tests {
             .await
             .unwrap();
         opening.document = document.as_bytes().to_vec();
-        opening.version += 1;
+        opening.version = 14;
         assert!(matches!(
             connection.open_signals(opening.clone()).await,
             Err(protocol::Response::Error {
@@ -783,21 +783,23 @@ mod tests {
                     .await
                     .is_err()
             );
-            assert!(matches!(
-                host.connect(LivenessPolicy::default())
-                    .open_event_stream(protocol::Request::OpenEventStream {
-                        version: protocol::PROTOCOL_VERSION + 1,
-                        archive: Vec::new(),
-                        intent: protocol::ArchiveIntent::Create,
-                        resume_after: None,
-                        hint: protocol::LoadingHint::default(),
+            for version in [14, protocol::PROTOCOL_VERSION + 1] {
+                assert!(matches!(
+                    host.connect(LivenessPolicy::default())
+                        .open_event_stream(protocol::Request::OpenEventStream {
+                            version,
+                            archive: Vec::new(),
+                            intent: protocol::ArchiveIntent::Create,
+                            resume_after: None,
+                            hint: protocol::LoadingHint::default(),
+                        })
+                        .await,
+                    Err(protocol::Response::Error {
+                        kind: protocol::ErrorKind::Rejected,
+                        ..
                     })
-                    .await,
-                Err(protocol::Response::Error {
-                    kind: protocol::ErrorKind::Rejected,
-                    ..
-                })
-            ));
+                ));
+            }
             let (document, created_id, created) = host
                 .open_session(Vec::new(), protocol::ArchiveIntent::Create, None)
                 .await
@@ -1959,14 +1961,12 @@ mod tests {
             .await
             .unwrap();
         let root = client
-            .put_directory(
-                BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), blob.id())])).unwrap(),
-            )
+            .put_node(BlobTreeNode::new(vec![blob.id()]))
             .await
             .unwrap();
         client.close().await.unwrap();
-        let BlobTreeId::Directory(root) = root.id() else {
-            panic!("directory");
+        let BlobTreeId::Node(root) = root.id() else {
+            panic!("node");
         };
         abandon_raw_snapshot_publication(
             address,
@@ -2042,7 +2042,7 @@ mod tests {
                 fence: Some(fence),
                 expected_parent: None,
                 at_event: receipt.get(),
-                root: protocol::TreeId::Directory(root),
+                root: protocol::TreeId::Node(root),
             },
         )
         .await;

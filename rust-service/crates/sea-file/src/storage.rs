@@ -30,8 +30,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{Stream, stream, task::AtomicWaker};
 use sea_core::{
-    BlobBody, BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, CommittedEvent, Durability,
-    Event, EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
+    BlobBody, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, CommittedEvent, Durability, Event,
+    EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus,
     storage::{
         Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, ReferenceableStore,
@@ -90,6 +90,13 @@ impl Factory {
         }
         fs::create_dir_all(root.as_ref())?;
         let root = fs::canonicalize(root)?;
+        // Check both journal kinds before creation or recovery can mutate the namespace.
+        for entry in fs::read_dir(&root)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|extension| extension == "sea") {
+                Journal::check_format(&path)?;
+            }
+        }
         if durable {
             sync_namespace(&root, |directory| fs::File::open(directory)?.sync_all())?;
         }
@@ -760,7 +767,7 @@ impl State {
     fn content_path(&self, id: BlobTreeId) -> PathBuf {
         let (tag, hash) = match &id {
             BlobTreeId::Blob(id) => (1, id.as_bytes()),
-            BlobTreeId::Directory(id) => (2, id.as_bytes()),
+            BlobTreeId::Node(id) => (2, id.as_bytes()),
         };
         let name: String = std::iter::once(tag)
             .chain(hash.iter().copied())
@@ -842,7 +849,7 @@ impl State {
         Ok(true)
     }
 
-    /// Membership implies transitive closure for immutable published directories.
+    /// Membership implies transitive closure for immutable published nodes.
     fn contains(&self, id: BlobTreeId) -> Result<bool, FileStorageError> {
         let publication = self.unpublished.lock().unwrap();
         if publication.contains(&Key::Content(id)) {
@@ -920,10 +927,10 @@ fn record_key(record: &[u8]) -> Result<Key, FileStorageError> {
         Some(1) => Ok(Key::Content(BlobTreeId::Blob(BlobId::for_bytes(
             &record[1..],
         )))),
-        Some(2) => Ok(Key::Content(BlobTreeId::Directory(
-            BlobDirectory::decode(&record[1..])
-                .and_then(|directory| directory.id())
-                .map_err(|_| FileStorageError::Corrupt("directory identity"))?,
+        Some(2) => Ok(Key::Content(BlobTreeId::Node(
+            BlobTreeNode::decode(&record[1..])
+                .and_then(|node| node.id())
+                .map_err(|_| FileStorageError::Corrupt("node identity"))?,
         ))),
         Some(3) if record.len() >= 9 => Ok(Key::Event(EventPosition::new(u64::from_be_bytes(
             record[1..9].try_into().unwrap(),
@@ -1218,7 +1225,7 @@ fn encode_tree(output: &mut Vec<u8>, tree: BlobTreeId) {
             output.push(0);
             output.extend_from_slice(id.as_bytes());
         }
-        BlobTreeId::Directory(id) => {
+        BlobTreeId::Node(id) => {
             output.push(1);
             output.extend_from_slice(id.as_bytes());
         }
@@ -1229,7 +1236,7 @@ fn encode_tree(output: &mut Vec<u8>, tree: BlobTreeId) {
 fn decode_tree(bytes: &[u8]) -> Result<BlobTreeId, FileStorageError> {
     match bytes.first() {
         Some(0) => BlobId::from_bytes(&bytes[1..]).map(BlobTreeId::Blob),
-        Some(1) => BlobDirectoryId::from_bytes(&bytes[1..]).map(BlobTreeId::Directory),
+        Some(1) => BlobTreeNodeId::from_bytes(&bytes[1..]).map(BlobTreeId::Node),
         _ => return Err(FileStorageError::Corrupt("tree tag")),
     }
     .map_err(|_| FileStorageError::Corrupt("tree identity"))
@@ -1331,32 +1338,32 @@ impl BlobStore for FileBlobs {
         let component = self.clone();
         self.0.query(move || component.open_blob_blocking(id)).await
     }
-    async fn put_directory(&self, directory: BlobDirectory) -> Result<Self::Handle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
         self.0.admission()?;
-        let charge = directory.entries().keys().fold(128usize, |total, name| {
-            total
-                .saturating_add(name.len().saturating_mul(3))
-                .saturating_add(256)
-        });
+        // The boxed children, canonical encoding and tagged file record can coexist.
+        let charge = node
+            .encoded_len()
+            .ok()
+            .and_then(|bytes| bytes.checked_mul(2))
+            .and_then(|bytes| bytes.checked_add(size_of_val(node.children())))
+            .and_then(|bytes| bytes.checked_add(129))
+            .ok_or(FileStorageError::Rejected("node preparation size overflow"))?;
         let preparation = self.0.preparation.reserve(charge)?;
-        let (encoded, id) = directory
+        let (encoded, id) = node
             .encode_with_id()
-            .map_err(|_| FileStorageError::Rejected("directory encoding"))?;
+            .map_err(|_| FileStorageError::Rejected("node encoding"))?;
         let children_pending = self.0.buffered.is_some()
             && self
                 .0
-                .all_pending(directory.entries().values().copied().map(Key::Content))?;
-        if self
-            .0
-            .all_pending([Key::Content(BlobTreeId::Directory(id))])?
-        {
-            return Ok(self.0.handle(BlobTreeId::Directory(id)));
+                .all_pending(node.children().iter().copied().map(Key::Content))?;
+        if self.0.all_pending([Key::Content(BlobTreeId::Node(id))])? {
+            return Ok(self.0.handle(BlobTreeId::Node(id)));
         }
-        if !children_pending && let Some(handle) = self.resolve(BlobTreeId::Directory(id)).await? {
+        if !children_pending && let Some(handle) = self.resolve(BlobTreeId::Node(id)).await? {
             return Ok(handle);
         }
         if self.0.buffered.is_some() {
-            let id = BlobTreeId::Directory(id);
+            let id = BlobTreeId::Node(id);
             if !children_pending {
                 let component = self.clone();
                 let retained_preparation = preparation.clone();
@@ -1364,35 +1371,30 @@ impl BlobStore for FileBlobs {
                     .query(move || {
                         let _preparation = retained_preparation;
                         let state = component.0.published()?;
-                        for child in directory.entries().values() {
+                        for child in node.children() {
                             if !state.contains(*child)? {
-                                return Err(FileStorageError::Rejected("missing directory child"));
+                                return Err(FileStorageError::Rejected("missing node child"));
                             }
                         }
                         Ok(())
                     })
                     .await?;
             }
-            let mut record = vec![2];
+            let mut record = Vec::with_capacity(1 + encoded.len());
+            record.push(2);
             record.extend_from_slice(&encoded);
             return self.admit_content(id, Bytes::from(record)).await;
         }
         let component = self.clone();
         self.0
-            .execute(
-                encoded
-                    .len()
-                    .saturating_mul(3)
-                    .saturating_add(directory.entries().len().saturating_mul(128)),
-                move || component.put_directory_blocking(&directory, &encoded, id),
-            )
+            .execute(charge, move || {
+                component.put_node_blocking(&node, &encoded, id)
+            })
             .await
     }
-    async fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory, Self::Error> {
+    async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
         let component = self.clone();
-        self.0
-            .query(move || component.get_directory_blocking(id))
-            .await
+        self.0.query(move || component.get_node_blocking(id)).await
     }
 }
 
@@ -1888,39 +1890,36 @@ impl FileBlobs {
             )),
         })
     }
-    /// Rechecks directory membership in mutation order and validates children only for new content.
-    fn put_directory_blocking(
+    /// Rechecks node membership in mutation order and validates children only for new content.
+    fn put_node_blocking(
         &self,
-        directory: &BlobDirectory,
+        node: &BlobTreeNode,
         encoded: &[u8],
-        id: BlobDirectoryId,
+        id: BlobTreeNodeId,
     ) -> Result<FileHandle<BlobTreeId>, FileStorageError> {
         let state = self.0.published()?;
-        if !state.contains(BlobTreeId::Directory(id))? {
-            for child in directory.entries().values() {
+        if !state.contains(BlobTreeId::Node(id))? {
+            for child in node.children() {
                 if !state.contains(*child)? {
-                    return Err(FileStorageError::Rejected("missing directory child"));
+                    return Err(FileStorageError::Rejected("missing node child"));
                 }
             }
-            let mut record = vec![2];
+            let mut record = Vec::with_capacity(1 + encoded.len());
+            record.push(2);
             record.extend_from_slice(encoded);
             self.0
-                .publish_content(&state, BlobTreeId::Directory(id), &record)?;
+                .publish_content(&state, BlobTreeId::Node(id), &record)?;
         }
-        Ok(self.0.handle(BlobTreeId::Directory(id)))
+        Ok(self.0.handle(BlobTreeId::Node(id)))
     }
-    /// Decodes a pending directory or reads one with persisted checksum and typed-identity validation.
-    fn get_directory_blocking(
-        &self,
-        id: BlobDirectoryId,
-    ) -> Result<BlobDirectory, FileStorageError> {
+    /// Decodes a pending node or reads one with persisted checksum and typed-identity validation.
+    fn get_node_blocking(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, FileStorageError> {
         let record = self
             .0
             .published()?
-            .content_record(BlobTreeId::Directory(id))?
-            .ok_or(FileStorageError::Rejected("missing directory"))?;
-        BlobDirectory::decode(&record[1..])
-            .map_err(|_| FileStorageError::Corrupt("directory encoding"))
+            .content_record(BlobTreeId::Node(id))?
+            .ok_or(FileStorageError::Rejected("missing node"))?;
+        BlobTreeNode::decode(&record[1..]).map_err(|_| FileStorageError::Corrupt("node encoding"))
     }
 }
 
@@ -2358,7 +2357,6 @@ mod tests {
     use crate::journal::JournalFault;
     use futures_util::{FutureExt, StreamExt};
     use sea_core::ClassifiedError;
-    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU64, Ordering};
     /// Prevents collisions between concurrent tests and namespace factories.
     static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
@@ -3004,17 +3002,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn blob_trust_does_not_relax_directory_or_checkpoint_checksums() {
+    async fn blob_trust_does_not_relax_node_or_checkpoint_checksums() {
         for durable in [false, true] {
             let (root, storage, created) = create_test_document(durable).await;
-            let directory = BlobDirectory::default();
-            let id = directory.id().unwrap();
-            created
-                .components
-                .blobs
-                .put_directory(directory)
-                .await
-                .unwrap();
+            let node = BlobTreeNode::default();
+            let id = node.id().unwrap();
+            created.components.blobs.put_node(node).await.unwrap();
             created
                 .components
                 .checkpoints
@@ -3026,14 +3019,14 @@ mod tests {
             let path = opening
                 .published()
                 .unwrap()
-                .content_path(BlobTreeId::Directory(id));
+                .content_path(BlobTreeId::Node(id));
             for path in [path, opening.path.with_extension("checkpoint")] {
                 let mut bytes = fs::read(&path).unwrap();
                 bytes[0] ^= 1;
                 fs::write(path, bytes).unwrap();
             }
             assert!(matches!(
-                created.components.blobs.get_directory(id).await,
+                created.components.blobs.get_node(id).await,
                 Err(FileStorageError::Corrupt("atomic value checksum"))
             ));
             assert!(matches!(
@@ -3167,12 +3160,12 @@ mod tests {
             &mut snapshot_record,
             BlobTreeId::Blob(BlobId::for_bytes(b"root")),
         );
-        let mut directory_record = vec![2];
-        directory_record.extend_from_slice(&BlobDirectory::default().encode().unwrap());
+        let mut node_record = vec![2];
+        node_record.extend_from_slice(&BlobTreeNode::default().encode().unwrap());
         for snapshot_log in [false, true] {
             for record in [
                 vec![1],
-                directory_record.clone(),
+                node_record.clone(),
                 if snapshot_log {
                     event_record.clone()
                 } else {
@@ -3383,7 +3376,7 @@ mod tests {
     fn fixed_snapshot_layout_matches_encoding_and_checks_ordinal_arithmetic() {
         for root in [
             BlobTreeId::Blob(BlobId::for_bytes(b"root")),
-            BlobTreeId::Directory(BlobDirectory::default().id().unwrap()),
+            BlobTreeId::Node(BlobTreeNode::default().id().unwrap()),
         ] {
             let position = EventPosition::new(137);
             let mut encoded = vec![4];
@@ -3480,7 +3473,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trusted_blob_reads_keep_header_checks_and_directory_validation() {
+    async fn trusted_blob_reads_keep_header_checks_and_node_validation() {
         for durable in [false, true] {
             let (root, storage, created) = create_test_document(durable).await;
             let blobs = &created.components.blobs;
@@ -3491,16 +3484,16 @@ mod tests {
             let BlobTreeId::Blob(id) = blob.id() else {
                 panic!("expected blob");
             };
-            let directory = BlobDirectory::new(BTreeMap::new()).unwrap();
-            let directory_id = directory.id().unwrap();
-            blobs.put_directory(directory).await.unwrap();
+            let node = BlobTreeNode::default();
+            let node_id = node.id().unwrap();
+            blobs.put_node(node).await.unwrap();
             storage.flush().await.unwrap();
             let path = blobs.0.lock().unwrap().content_path(blob.id());
-            let directory_path = blobs
+            let node_path = blobs
                 .0
                 .lock()
                 .unwrap()
-                .content_path(BlobTreeId::Directory(directory_id));
+                .content_path(BlobTreeId::Node(node_id));
             let original = fs::read(&path).unwrap();
             drop(created.components);
 
@@ -3527,12 +3520,12 @@ mod tests {
                 ));
                 drop(components);
             }
-            let mut record = fs::read(&directory_path).unwrap();
+            let mut record = fs::read(&node_path).unwrap();
             record[0] ^= 1;
-            fs::write(&directory_path, record).unwrap();
+            fs::write(&node_path, record).unwrap();
             let components = storage.open_document(&created.id).await.unwrap().unwrap();
             assert!(matches!(
-                components.blobs.get_directory(directory_id).await,
+                components.blobs.get_node(node_id).await,
                 Err(FileStorageError::Corrupt(_))
             ));
             drop(components);
@@ -3630,10 +3623,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn directory_deduplication_does_not_wait_for_writer() {
+    async fn node_deduplication_does_not_wait_for_writer() {
         for reopened in [false, true] {
             for durable in [false, true] {
-                check_directory_deduplication(durable, reopened).await;
+                check_node_deduplication(durable, reopened).await;
             }
         }
     }
@@ -3671,14 +3664,13 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// Checks that dependency-closed directories can be reused while another mutation owns the journal.
-    async fn check_directory_deduplication(durable: bool, reopened: bool) {
+    /// Checks that dependency-closed nodes can be reused while another mutation owns the journal.
+    async fn check_node_deduplication(durable: bool, reopened: bool) {
         let (root, storage, created) = create_test_document(durable).await;
         let blobs = &created.components.blobs;
         let leaf = blobs.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
-        let directory =
-            BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), leaf.id())])).unwrap();
-        let original = blobs.put_directory(directory.clone()).await.unwrap();
+        let node = BlobTreeNode::new(vec![leaf.id()]);
+        let original = blobs.put_node(node.clone()).await.unwrap();
         let components = if reopened {
             created
                 .components
@@ -3709,8 +3701,7 @@ mod tests {
             let journal = blobs.0.writer().unwrap();
             let syncs = journal.syncs;
             let worker = tokio::task::spawn_blocking(move || {
-                let result =
-                    tokio::runtime::Handle::current().block_on(duplicate.put_directory(directory));
+                let result = tokio::runtime::Handle::current().block_on(duplicate.put_node(node));
                 let _ = completed.send(result);
             });
             let result = completion.recv_timeout(std::time::Duration::from_secs(5));
@@ -3731,51 +3722,42 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn directory_publication_preserves_closure_and_failed_deduplication_is_rejected() {
+    async fn node_publication_preserves_closure_and_failed_deduplication_is_rejected() {
         let (root, storage, created) = create_test_document(true).await;
         let blobs = &created.components.blobs;
         let leaf = blobs.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
-        let child = BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), leaf.id())])).unwrap();
-        let child_handle = blobs.put_directory(child.clone()).await.unwrap();
-        let parent =
-            BlobDirectory::new(BTreeMap::from([("child".to_owned(), child_handle.id())])).unwrap();
-        let parent_handle = blobs.put_directory(parent.clone()).await.unwrap();
+        let child = BlobTreeNode::new(vec![leaf.id()]);
+        let child_handle = blobs.put_node(child.clone()).await.unwrap();
+        let parent = BlobTreeNode::new(vec![child_handle.id()]);
+        let parent_handle = blobs.put_node(parent.clone()).await.unwrap();
         let missing_blob = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
-        let missing_directory =
-            BlobDirectory::new(BTreeMap::from([("missing".to_owned(), missing_blob)])).unwrap();
-        for missing in [
-            missing_blob,
-            BlobTreeId::Directory(missing_directory.id().unwrap()),
-        ] {
-            let incomplete = BlobDirectory::new(BTreeMap::from([
-                ("available".to_owned(), child_handle.id()),
-                ("missing".to_owned(), missing),
-            ]))
-            .unwrap();
-            let id = BlobTreeId::Directory(incomplete.id().unwrap());
+        let missing_node = BlobTreeNode::new(vec![missing_blob]);
+        for missing in [missing_blob, BlobTreeId::Node(missing_node.id().unwrap())] {
+            let incomplete = BlobTreeNode::new(vec![child_handle.id(), missing]);
+            let id = BlobTreeId::Node(incomplete.id().unwrap());
             assert!(matches!(
-                blobs.put_directory(incomplete).await,
-                Err(FileStorageError::Rejected("missing directory child"))
+                blobs.put_node(incomplete).await,
+                Err(FileStorageError::Rejected("missing node child"))
             ));
             assert!(blobs.resolve(id).await.unwrap().is_none());
         }
         assert_eq!(blobs.0.value_syncs.load(Ordering::Relaxed), 3);
         *blobs.0.value_fault.lock().unwrap() = Some(JournalFault::BeforeWrite);
         assert_eq!(
-            blobs.put_directory(parent.clone()).await.unwrap().id(),
+            blobs.put_node(parent.clone()).await.unwrap().id(),
             parent_handle.id()
         );
         assert!(matches!(
-            blobs.put_directory(BlobDirectory::default()).await,
+            blobs.put_node(BlobTreeNode::default()).await,
             Err(FileStorageError::Rejected(_))
         ));
         *blobs.0.value_fault.lock().unwrap() = Some(JournalFault::PartialWrite);
         assert!(matches!(
-            blobs.put_directory(BlobDirectory::default()).await,
+            blobs.put_node(BlobTreeNode::default()).await,
             Err(FileStorageError::Ambiguous)
         ));
         assert!(matches!(
-            blobs.put_directory(parent.clone()).await,
+            blobs.put_node(parent.clone()).await,
             Err(FileStorageError::Ambiguous)
         ));
         drop(created.components);
@@ -3785,14 +3767,10 @@ mod tests {
             .ensure_available(&parent_handle)
             .await
             .unwrap();
-        for directory in [child, parent] {
+        for node in [child, parent] {
             assert_eq!(
-                reopened
-                    .blobs
-                    .get_directory(directory.id().unwrap())
-                    .await
-                    .unwrap(),
-                directory
+                reopened.blobs.get_node(node.id().unwrap()).await.unwrap(),
+                node
             );
         }
         assert_eq!(
@@ -3806,9 +3784,7 @@ mod tests {
         assert!(
             reopened
                 .blobs
-                .resolve(BlobTreeId::Directory(
-                    BlobDirectory::default().id().unwrap()
-                ))
+                .resolve(BlobTreeId::Node(BlobTreeNode::default().id().unwrap()))
                 .await
                 .unwrap()
                 .is_none()
@@ -3818,33 +3794,32 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn directory_sync_failure_does_not_publish_parent() {
+    async fn node_sync_failure_does_not_publish_parent() {
         let (root, _storage, created) = create_test_document(true).await;
         let blobs = &created.components.blobs;
         let child = blobs.put_blob(Bytes::from_static(b"child")).await.unwrap();
-        let parent =
-            BlobDirectory::new(BTreeMap::from([("child".to_owned(), child.id())])).unwrap();
+        let parent = BlobTreeNode::new(vec![child.id()]);
         let parent_id = parent.id().unwrap();
         *blobs.0.value_fault.lock().unwrap() = Some(JournalFault::BeforeSync);
 
         assert!(matches!(
-            blobs.put_directory(parent).await,
+            blobs.put_node(parent).await,
             Err(FileStorageError::Ambiguous)
         ));
         {
             let state = blobs.0.state.lock().unwrap();
             assert!(state.contains(child.id()).unwrap());
             assert!(
-                !state.contains(BlobTreeId::Directory(parent_id)).unwrap(),
+                !state.contains(BlobTreeId::Node(parent_id)).unwrap(),
                 "the parent must not be published before synchronization succeeds"
             );
         }
         assert!(matches!(
-            blobs.resolve(BlobTreeId::Directory(parent_id)).await,
+            blobs.resolve(BlobTreeId::Node(parent_id)).await,
             Err(FileStorageError::Ambiguous)
         ));
         assert!(matches!(
-            blobs.get_directory(parent_id).await,
+            blobs.get_node(parent_id).await,
             Err(FileStorageError::Ambiguous)
         ));
         drop(created);
@@ -3921,17 +3896,16 @@ mod tests {
             .await
             .unwrap();
         let workers = storage.workers.clone().acquire_many_owned(3).await.unwrap();
-        let directory =
-            BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), blob.id())])).unwrap();
+        let node = BlobTreeNode::new(vec![blob.id()]);
         let parent = components
             .blobs
-            .put_directory(directory.clone())
+            .put_node(node.clone())
             .now_or_never()
             .unwrap()
             .unwrap();
         let duplicate = components
             .blobs
-            .put_directory(directory)
+            .put_node(node)
             .now_or_never()
             .unwrap()
             .unwrap();
@@ -4343,6 +4317,25 @@ mod tests {
             }
         }
         check_fault(true, JournalFault::BeforeSync).await;
+    }
+
+    #[test]
+    fn old_journals_are_rejected_before_repair_or_lock_creation() {
+        for durable in [false, true] {
+            for suffix in ["", "-snapshots"] {
+                let root = root();
+                fs::create_dir_all(&root).unwrap();
+                let path = root.join(format!("0000000000000001{suffix}.sea"));
+                fs::write(&path, b"SEANEXT2").unwrap();
+                assert!(matches!(
+                    Factory::open(&root, durable),
+                    Err(FileStorageError::Corrupt("incompatible journal format"))
+                ));
+                assert_eq!(fs::read(&path).unwrap(), b"SEANEXT2");
+                assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
     }
 
     /// Exercises the same state transition under both durability policies.

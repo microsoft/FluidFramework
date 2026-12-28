@@ -9,6 +9,8 @@ Set `sslmode=require` for remote deployments; the PostgreSQL default `prefer` pe
 Call `PostgresFactory::initialize` once before creating documents to install the `sea_documents` and `sea_records` tables in the configured database.
 Use a dedicated database and restrict direct writes to these tables.
 Initialization is idempotent and can run concurrently.
+The `sea_format_v2` column identifies the ordered-node schema even for empty documents.
+Initialization rejects the older schema without migration. Use a fresh database.
 Document IDs are database-assigned positive 64-bit integers, encoded in big-endian order.
 
 Each active document owns a dedicated PostgreSQL connection with a session advisory lock.

@@ -8,7 +8,7 @@ use bytes::Bytes;
 
 use crate::storage::{ArchiveStream, LoadStart, Snapshot};
 use crate::{
-    BlobDirectory, BlobTreeHint, BlobTreeId, BlobTreeStream, EventPosition, EventSubmission,
+    BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, EventPosition, EventSubmission,
     SeaArchive, SeaAuthorSession, SeaService, SeaSession, SeaSnapshotCoordinator,
     SessionCommittedEvent, SessionId, SessionLoad, SessionStream, SnapshotCoordination,
     SnapshotParticipation,
@@ -201,15 +201,15 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
         self.source.open_blob_trees(roots, hint)
     }
 
-    fn put_directory<'life0, 'async_trait>(
+    fn put_node<'life0, 'async_trait>(
         &'life0 self,
-        directory: BlobDirectory,
+        node: BlobTreeNode,
     ) -> SessionFuture<'async_trait, Result<Self::BlobHandle, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
     {
-        self.source.put_directory(directory)
+        self.source.put_node(node)
     }
 
     fn resolve_tree<'life0, 'async_trait>(
@@ -329,7 +329,7 @@ mod tests {
     use futures_util::{StreamExt, task::noop_waker};
 
     use super::*;
-    use crate::{BlobDirectoryId, BlobId, BlobTreeItem};
+    use crate::{BlobId, BlobTreeItem, BlobTreeNodeId};
     use crate::{
         ClassifiedError, ErrorKind, Event, MonitoredStream, MonitoredStreamItem,
         MonitoredStreamProgress, MonitoredStreamStatus, storage::StorageHandle,
@@ -618,12 +618,9 @@ mod tests {
             Box::pin(futures_util::stream::once(async { Err(error) }))
         }
 
-        async fn put_directory(
-            &self,
-            directory: BlobDirectory,
-        ) -> Result<Self::BlobHandle, Self::Error> {
-            self.calls.lock().unwrap().push("put_directory");
-            assert_eq!(directory, BlobDirectory::default());
+        async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+            self.calls.lock().unwrap().push("put_node");
+            assert_eq!(node, BlobTreeNode::default());
             Err(self.error.clone())
         }
 
@@ -808,16 +805,14 @@ mod tests {
             &source.error,
         );
         assert_error(
-            ready(session.put_directory(BlobDirectory::default())),
+            ready(session.put_node(BlobTreeNode::default())),
             &source.error,
         );
         assert_error(
             ready(Box::pin(
                 session
                     .get_blob_trees(
-                        vec![BlobTreeId::Directory(BlobDirectoryId::for_encoded_bytes(
-                            b"directory",
-                        ))],
+                        vec![BlobTreeId::Node(BlobTreeNodeId::for_encoded_bytes(b"node"))],
                         BlobTreeHint::default(),
                     )
                     .next(),
@@ -917,7 +912,7 @@ mod tests {
             *source.stream.lock().unwrap() = Some(stream);
             let events = if load {
                 let hint = BlobTreeHint {
-                    include_descendant_blobs: true,
+                    blob_child_prefix: u32::MAX,
                     max_extra_items: 17,
                 };
                 let mut loaded = ready(session.load(LoadStart::LatestSnapshot, hint)).unwrap();

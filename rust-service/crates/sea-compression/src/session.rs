@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use sea_core::{
-    BlobDirectory, BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeStream, EventPosition,
+    BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeStream, EventPosition,
     archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
     map_monitored_stream,
     session::{
@@ -44,7 +44,7 @@ fn decode_content<E: sea_core::ClassifiedError>(
                 id,
                 bytes: decompress_payload(&bytes).map_err(CompressionError::Corrupt)?,
             }),
-            directory @ BlobTreeItem::Directory { .. } => Ok(directory),
+            node @ BlobTreeItem::Node { .. } => Ok(node),
         }),
     )
 }
@@ -99,12 +99,9 @@ impl<Session: SeaArchive> SeaArchive for CompressionSession<Session> {
     ) -> BlobTreeStream<Self::Error> {
         decode_content(self.inner.get_blob_trees(roots, hint))
     }
-    async fn put_directory(
-        &self,
-        directory: BlobDirectory,
-    ) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
         self.inner
-            .put_directory(directory)
+            .put_node(node)
             .await
             .map_err(CompressionError::Store)
     }
@@ -249,29 +246,25 @@ mod tests {
             wrapped.resolve_tree(blob.id()).await.unwrap().unwrap().id(),
             blob.id()
         );
-        let directory =
-            BlobDirectory::new([("leaf".to_owned(), blob.id())].into_iter().collect()).unwrap();
-        let root = wrapped.put_directory(directory.clone()).await.unwrap();
-        let BlobTreeId::Directory(directory_id) = root.id() else {
-            panic!("expected directory")
+        let node = BlobTreeNode::new(vec![blob.id()]);
+        let root = wrapped.put_node(node.clone()).await.unwrap();
+        let BlobTreeId::Node(node_id) = root.id() else {
+            panic!("expected node")
         };
-        assert_eq!(raw.get_directory(directory_id).await.unwrap(), directory);
-        assert_eq!(
-            wrapped.get_directory(directory_id).await.unwrap(),
-            directory
-        );
+        assert_eq!(raw.get_node(node_id).await.unwrap(), node);
+        assert_eq!(wrapped.get_node(node_id).await.unwrap(), node);
         let mut content = wrapped.get_blob_trees(
             vec![root.id()],
             BlobTreeHint {
-                include_descendant_blobs: true,
+                blob_child_prefix: u32::MAX,
                 max_extra_items: 1,
             },
         );
         assert_eq!(
             content.next().await.unwrap().unwrap(),
-            BlobTreeItem::Directory {
-                id: directory_id,
-                directory: directory.clone(),
+            BlobTreeItem::Node {
+                id: node_id,
+                node: node.clone(),
             }
         );
         assert_eq!(

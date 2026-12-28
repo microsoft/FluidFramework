@@ -150,7 +150,7 @@ impl DocumentPolicy for TestPolicy {
         let bytes = match request {
             WriteRequest::Submit(submission) => submission.event.payload.len(),
             WriteRequest::Blob(payload) => payload.len(),
-            WriteRequest::Directory(directory) => directory.encode().unwrap().len(),
+            WriteRequest::Node(node) => node.encode().unwrap().len(),
         };
         let mut capacity = self.capacity.lock().unwrap();
         if capacity.requests >= self.max_requests
@@ -301,7 +301,7 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
     policy.refuse_reader.store(false, Ordering::SeqCst);
     let drops = install_stream(&source);
     let hint = BlobTreeHint {
-        include_descendant_blobs: true,
+        blob_child_prefix: u32::MAX,
         max_extra_items: 19,
     };
     let mut loaded = ready(session.load(LoadStart::LatestSnapshot, hint)).unwrap();
@@ -625,7 +625,7 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
         &source.error,
     );
     source_error(
-        ready(session.put_directory(BlobDirectory::default())),
+        ready(session.put_node(BlobTreeNode::default())),
         &source.error,
     );
     assert_eq!(policy.capacity.lock().unwrap().requests, 0);
@@ -646,9 +646,7 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
         ready(Box::pin(
             session
                 .get_blob_trees(
-                    vec![BlobTreeId::Directory(BlobDirectoryId::for_encoded_bytes(
-                        b"directory",
-                    ))],
+                    vec![BlobTreeId::Node(BlobTreeNodeId::for_encoded_bytes(b"node"))],
                     BlobTreeHint::default(),
                 )
                 .next(),

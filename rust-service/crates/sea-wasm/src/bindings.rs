@@ -6,7 +6,9 @@
     clippy::must_use_candidate
 )]
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+#[cfg(feature = "memory")]
+use std::collections::BTreeMap;
+use std::{cell::RefCell, rc::Rc};
 
 use bytes::Bytes;
 use futures_util::{
@@ -15,8 +17,8 @@ use futures_util::{
 };
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use sea_core::{
-    BlobDirectory, BlobDirectoryId, BlobId, BlobTreeHint, BlobTreeId, BlobTreeItem,
-    ClassifiedError, Event, EventPosition, EventSubmission, MonitoredStreamItem, SeaArchiveExt,
+    BlobId, BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
+    Event, EventPosition, EventSubmission, MonitoredStreamItem, SeaArchiveExt,
     SeaSession as SessionContract, SessionId, SessionStream, SnapshotCoordination,
     SnapshotParticipation,
     storage::{LoadStart, Snapshot, StorageHandle},
@@ -76,7 +78,7 @@ fn tree_reference(value: &SeaTreeReference) -> Result<BlobTreeId, JsValue> {
         .as_deref()
     {
         Some("blob") => Ok(SeaTreeId::blob(&bytes)?.inner),
-        Some("directory") => Ok(SeaTreeId::directory(&bytes)?.inner),
+        Some("node") => Ok(SeaTreeId::node(&bytes)?.inner),
         _ => Err(invalid("unknown content identity kind")),
     }
 }
@@ -92,11 +94,11 @@ impl SeaTreeId {
         })
     }
 
-    /// Constructs a directory identity from its fixed-size digest.
-    pub fn directory(bytes: &[u8]) -> Result<SeaTreeId, JsValue> {
+    /// Constructs a node identity from its fixed-size digest.
+    pub fn node(bytes: &[u8]) -> Result<SeaTreeId, JsValue> {
         Ok(Self {
-            inner: BlobTreeId::Directory(
-                BlobDirectoryId::from_bytes(bytes).map_err(|error| invalid(&error.to_string()))?,
+            inner: BlobTreeId::Node(
+                BlobTreeNodeId::from_bytes(bytes).map_err(|error| invalid(&error.to_string()))?,
             ),
         })
     }
@@ -106,16 +108,16 @@ impl SeaTreeId {
     pub fn bytes(&self) -> Vec<u8> {
         match self.inner {
             BlobTreeId::Blob(id) => id.as_bytes().to_vec(),
-            BlobTreeId::Directory(id) => id.as_bytes().to_vec(),
+            BlobTreeId::Node(id) => id.as_bytes().to_vec(),
         }
     }
 
-    /// Returns `blob` or `directory`.
+    /// Returns `blob` or `node`.
     #[wasm_bindgen(getter)]
     pub fn kind(&self) -> String {
         match self.inner {
             BlobTreeId::Blob(_) => "blob",
-            BlobTreeId::Directory(_) => "directory",
+            BlobTreeId::Node(_) => "node",
         }
         .to_owned()
     }
@@ -140,14 +142,14 @@ impl SeaSessionOptions {
     pub fn new(
         reference: Option<u64>,
         compression: bool,
-        include_descendant_blobs: bool,
+        blob_child_prefix: u32,
         max_extra_items: u32,
     ) -> SeaSessionOptions {
         Self {
             reference: reference.map(EventPosition::new),
             compression,
             loading_hint: BlobTreeHint {
-                include_descendant_blobs,
+                blob_child_prefix,
                 max_extra_items,
             },
         }
@@ -221,13 +223,13 @@ impl SeaSession {
     pub fn get_blob_trees(
         &self,
         roots: Vec<SeaTreeId>,
-        include_descendant_blobs: bool,
+        blob_child_prefix: u32,
         max_extra_items: u32,
     ) -> SeaEventStream {
         content_stream(self.inner.get_blob_trees(
             roots.into_iter().map(|root| root.inner).collect(),
             BlobTreeHint {
-                include_descendant_blobs,
+                blob_child_prefix,
                 max_extra_items,
             },
         ))
@@ -272,59 +274,37 @@ impl SeaSession {
             .to_vec())
     }
 
-    /// Uploads an immutable directory of named identities.
-    ///
-    /// Pairs `names` and `children` by index.
-    /// Rejects unequal lengths, duplicate names, and names rejected by [`BlobDirectory::new`](sea_core::BlobDirectory::new).
-    #[wasm_bindgen(js_name = putDirectory)]
-    pub async fn put_directory(
-        &self,
-        names: Vec<String>,
-        children: Vec<SeaTreeId>,
-    ) -> Result<SeaTreeId, JsValue> {
-        if names.len() != children.len() {
-            return Err(invalid(
-                "directory names and children must have equal lengths",
-            ));
-        }
-        let count = names.len();
-        let entries: BTreeMap<_, _> = names
-            .into_iter()
-            .zip(children.into_iter().map(|child| child.inner))
-            .collect();
-        if entries.len() != count {
-            return Err(invalid("directory contains duplicate names"));
-        }
-        let directory = BlobDirectory::new(entries).map_err(|error| invalid(&error.to_string()))?;
+    /// Copies the ordered references without consuming the caller's identities.
+    #[wasm_bindgen(js_name = putNode)]
+    pub async fn put_node(&self, children: Vec<SeaTreeReference>) -> Result<SeaTreeId, JsValue> {
+        let node = BlobTreeNode::new(
+            children
+                .iter()
+                .map(tree_reference)
+                .collect::<Result<_, _>>()?,
+        );
         Ok(SeaTreeId {
             inner: self
                 .inner
-                .put_directory(directory)
+                .put_node(node)
                 .await
                 .map_err(|error| service_error(&error))?
                 .id(),
         })
     }
 
-    /// Reads a directory as `{ name, child }` entries in lexical name order.
-    #[wasm_bindgen(js_name = getDirectory)]
-    pub async fn get_directory(&self, id: &SeaTreeId) -> Result<Array, JsValue> {
-        let BlobTreeId::Directory(id) = id.inner else {
-            return Err(invalid("getDirectory requires a directory identity"));
+    /// Reads every typed child in position order.
+    #[wasm_bindgen(js_name = getNode)]
+    pub async fn get_node(&self, id: &SeaTreeId) -> Result<Array, JsValue> {
+        let BlobTreeId::Node(id) = id.inner else {
+            return Err(invalid("getNode requires a node identity"));
         };
-        let directory = self
+        let node = self
             .inner
-            .get_directory(id)
+            .get_node(id)
             .await
             .map_err(|error| service_error(&error))?;
-        let result = Array::new();
-        for (name, child) in directory.entries() {
-            let entry = Object::new();
-            set(&entry, "name", name.as_str())?;
-            set(&entry, "child", SeaTreeId { inner: *child })?;
-            result.push(&entry);
-        }
-        Ok(result)
+        Ok(node_children(&node))
     }
 
     /// Announces immutable public membership metadata in the ordered archive.
@@ -393,7 +373,7 @@ impl SeaSession {
     pub async fn load(
         &self,
         required: Option<u64>,
-        include_descendant_blobs: bool,
+        blob_child_prefix: u32,
         max_extra_items: u32,
     ) -> Result<JsValue, JsValue> {
         let loaded = self
@@ -403,7 +383,7 @@ impl SeaSession {
                     LoadStart::ReplayAtLeastAllAfter(EventPosition::new(position))
                 }),
                 BlobTreeHint {
-                    include_descendant_blobs,
+                    blob_child_prefix,
                     max_extra_items,
                 },
             )
@@ -556,22 +536,23 @@ fn content_stream(stream: sea_core::BlobTreeStream<BindingError>) -> SeaEventStr
                     set(&result, "kind", "blob")?;
                     set(&result, "bytes", Uint8Array::from(bytes.as_ref()))?;
                 }
-                BlobTreeItem::Directory { directory, .. } => {
-                    set(&result, "kind", "directory")?;
-                    let entries = Array::new();
-                    for (name, child) in directory.entries() {
-                        let entry = Object::new();
-                        set(&entry, "name", name.as_str())?;
-                        set(&entry, "child", SeaTreeId { inner: *child })?;
-                        entries.push(&entry);
-                    }
-                    set(&result, "entries", entries)?;
+                BlobTreeItem::Node { node, .. } => {
+                    set(&result, "kind", "node")?;
+                    set(&result, "children", node_children(&node))?;
                 }
             }
             Ok(result.into())
         })))),
         pending: RefCell::new(None),
     }
+}
+
+/// Exposes the same ordered references for individual and streamed reads.
+fn node_children(node: &BlobTreeNode) -> Array {
+    node.children()
+        .iter()
+        .map(|&inner| JsValue::from(SeaTreeId { inner }))
+        .collect()
 }
 
 /// Encodes one snapshot with neutral content identities.

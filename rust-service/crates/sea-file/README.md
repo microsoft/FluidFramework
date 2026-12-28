@@ -15,7 +15,7 @@ Typed event and snapshot cursors own selection and advancement, leaving the shar
 
 **Buffered mode is for tests, demonstrations, and comparisons, not production persistence.**
 Success acknowledges bounded process-local admission before OS writes.
-A crash, forced shutdown, or background disk error can lose acknowledged events, blobs, directories, and snapshots, leave corrupt or incomplete journals, or prevent reopening.
+A crash, forced shutdown, or background disk error can lose acknowledged events, blobs, nodes, and snapshots, leave corrupt or incomplete journals, or prevent reopening.
 Clients may already have discarded resubmission state; neither resubmission nor snapshot recovery is guaranteed to repair that loss.
 Use `SeaStorage::flush` for completed OS writes and `SeaStorage::shutdown` for orderly admission-stop and drain before stopping the runtime.
 Neither operation synchronizes buffered files or promises power-loss safety.
@@ -28,11 +28,13 @@ Journal helpers own checked frame-boundary arithmetic and prefix probing; matchi
 Buffered reservation and durable append share one event encoder, and admission overhead is derived from that layout.
 Event positions are literal byte offsets in the event journal; predecessor offsets support backward traversal for arbitrary range bounds.
 Snapshot positions remain event positions; their physical offsets and lookup belong only to storage.
-The current experimental formats have no supported migration from earlier versions.
+Factory opening checks the `SEANEXT3` header of each event and snapshot journal before recovery or allocation.
+Use a fresh namespace. Earlier formats are rejected without migration, even if their journals are empty.
 Buffered writes publish pending records and final byte offsets at admission, with `Durability::Buffered`.
 Readers span the written prefix and bounded pending suffix; draining never renumbers an acknowledged position.
 Durable mode appends to the journal and synchronizes it before acknowledgment, once per event batch.
 Durable creation synchronizes a temporary file, renames it, and synchronizes the namespace and newly created ancestors.
+Buffered creation hard-links a complete staged header into place without replacing an existing journal or synchronizing either file or directory.
 On Unix, namespace synchronization stops when the parent belongs to a different filesystem; synchronizing an unrelated parent filesystem cannot persist the namespace's entries.
 Mount configuration must already be stable and is outside this guarantee.
 See the [power-loss model](#power-loss-model) for filesystem assumptions and outstanding qualification.
@@ -65,12 +67,12 @@ In durable mode this adds a cursor-file synchronization and directory synchroniz
 Mutation admission is bounded as described below; oversized mutations are rejected before publication.
 The sequencer bounds its event batches and independently checkpoints its applied state.
 
-Blob and directory content is immutable and deduplicated; directory publication checks child availability before publishing its hash-addressed file.
-Directory membership proves transitive availability because publication and recovery establish closure and content is never removed.
-Reusing a stored directory checks membership without taking the journal writer lock or checking its children again.
+Blob and node content is immutable and deduplicated; node publication checks child availability before publishing its hash-addressed file.
+Node membership proves transitive availability because publication and recovery establish closure and content is never removed.
+Reusing a stored node checks membership without taking the journal writer lock or checking its children again.
 Membership checks the hash-addressed filename; writer independence does not imply an I/O-free lookup.
-New directories are encoded once for identity and persistence; durable publication rechecks membership within document mutation order.
-Publication hashing and failure handling, directory validation, and journal and checkpoint checks are independent of the [blob read policy](#blob-reads).
+New nodes are encoded once for identity and persistence; durable publication rechecks membership within document mutation order.
+Publication hashing and failure handling, node validation, and journal and checkpoint checks are independent of the [blob read policy](#blob-reads).
 The document opening owns content and checkpoint publication failures independently of the event and snapshot journals.
 Events are never deduplicated or retried, and snapshots must advance their event position.
 Session retry identities and conditional snapshot policy remain above storage.
@@ -243,10 +245,10 @@ Tests cover framing/corruption, batch visibility and uncertainty, lost acknowled
 Completed event and snapshot streams retain their exclusive opening until dropped, without dispatching more read workers.
 Policy tests cover bounded count/byte backpressure, cancelled waiters, durable prefix flush, shutdown wakeups, and hot/cold-document fairness.
 Direct preparation and durable-admission tests check independent request/byte limits, retained cancellation ownership, and capacity release after settlement.
-Paused-worker tests verify resident directory/snapshot admission, variable-sized offset reservation, checkpoint ordering, and orderly reopen.
+Paused-worker tests verify resident node/snapshot admission, variable-sized offset reservation, checkpoint ordering, and orderly reopen.
 Atomic-file tests cover every truncated unpublished replacement and complete old/new selection.
 Storage tests cover checkpoint size and historical-file independence, lazy historical corruption detection, byte-offset bounds, and snapshot lookup without sequencer state.
 Read-count regressions cover snapshot lookup and streaming complexity; recovery tests cover journal-type rejection, unchanged cursor reuse, and document-owned checkpoint failures.
 Layout tests check both snapshot root variants, invalid widths, and checked ordinal arithmetic; sparse-range reads check cursor initialization independently of public event positions.
 Seek-instrumented journal recovery never reads bytes before its storage cursor boundary.
-Directory tests cover writer-independent deduplication of recent and reopened content, missing-child rejection, failure-state checks, and recovery of nested content.
+Node tests cover writer-independent deduplication of recent and reopened content, missing-child rejection, failure-state checks, and recovery of nested content.

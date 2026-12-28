@@ -69,8 +69,8 @@ impl ClassifiedError for FileStorageError {
     }
 }
 
-/// Format marker intentionally unrelated to the transitional backend format.
-const MAGIC: &[u8; 8] = b"SEANEXT2";
+/// Ordered references require a new marker even when a journal contains no content.
+const MAGIC: &[u8; 8] = b"SEANEXT3";
 /// Physical offset of the first frame in either journal.
 pub(crate) const RECORD_START: u64 = MAGIC.len() as u64;
 /// Length, complemented length, and content hash protect frame boundaries.
@@ -155,6 +155,25 @@ pub(crate) enum JournalFault {
 }
 
 impl Journal {
+    /// Checks the format before acquiring sidecar locks or repairing either journal.
+    pub(crate) fn check_format(path: &Path) -> Result<(), FileStorageError> {
+        let mut file = File::open(path)?;
+        Self::read_header(&mut file)
+    }
+
+    /// Rejects incompatible archives before inspecting cursors or records.
+    fn read_header(file: &mut File) -> Result<(), FileStorageError> {
+        let mut magic = [0; 8];
+        match file.read_exact(&mut magic) {
+            Ok(()) if &magic == MAGIC => Ok(()),
+            Ok(()) => Err(FileStorageError::Corrupt("incompatible journal format")),
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                Err(FileStorageError::Corrupt("journal header"))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Creates or recovers a journal under its exclusive OS lock.
     pub(crate) fn open(
         path: &Path,
@@ -174,38 +193,20 @@ impl Journal {
         }
         #[cfg(test)]
         let mut opening_syncs = 0;
-        let mut file = if create && durable {
+        let mut file = if create {
             let mut staged = staging_file(path)?;
             staged.write_all(MAGIC)?;
-            publish(path, &staged)?;
+            publish(path, &staged, durable)?;
             #[cfg(test)]
-            {
+            if durable {
                 opening_syncs += 1;
             }
             staged
         } else {
-            let mut file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(create)
-                .open(path)?;
-            if create {
-                file.write_all(MAGIC)?;
-            }
-            file
+            OpenOptions::new().read(true).write(true).open(path)?
         };
         file.seek(SeekFrom::Start(0))?;
-        let mut magic = [0; 8];
-        match file.read_exact(&mut magic) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                return Err(FileStorageError::Corrupt("journal header"));
-            }
-            Err(error) => return Err(error.into()),
-        }
-        if &magic != MAGIC {
-            return Err(FileStorageError::Corrupt("journal header"));
-        }
+        Self::read_header(&mut file)?;
         let cursor = if create {
             None
         } else {
@@ -435,10 +436,15 @@ fn staging_file(path: &Path) -> Result<File, std::io::Error> {
         .open(pending)
 }
 
-/// Makes a complete replacement and its namespace entry stable before returning.
-fn publish(path: &Path, staged: &File) -> Result<(), std::io::Error> {
+/// Exposes the complete header atomically to concurrent namespace checks.
+fn publish(path: &Path, staged: &File, durable: bool) -> Result<(), std::io::Error> {
+    let pending = path.with_extension("pending");
+    if !durable {
+        // Preserve create_new semantics without syncing. Opening removes the staging link.
+        return fs::hard_link(pending, path);
+    }
     staged.sync_all()?;
-    fs::rename(path.with_extension("pending"), path)?;
+    fs::rename(pending, path)?;
     sync_parent(path)
 }
 
@@ -753,6 +759,38 @@ mod tests {
             Journal::open(&path, false, true),
             Err(FileStorageError::Corrupt(_))
         ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn buffered_creation_exposes_only_complete_headers_and_never_replaces_a_winner() {
+        let root = std::env::temp_dir().join(format!("sea-buffered-header-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("0000000000000001.sea");
+        let lock = lock_journal(&path, true).unwrap();
+        let mut staged = staging_file(&path).unwrap();
+        staged.write_all(&MAGIC[..3]).unwrap();
+        crate::storage::Factory::open(&root, false).unwrap();
+        assert!(!path.exists());
+        staged.write_all(&MAGIC[3..]).unwrap();
+        publish(&path, &staged, false).unwrap();
+        crate::storage::Factory::open(&root, false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), MAGIC);
+        drop(staged);
+        let mut loser = staging_file(&path).unwrap();
+        loser.write_all(b"loser").unwrap();
+        assert_eq!(
+            publish(&path, &loser, false).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&path).unwrap(), MAGIC);
+        drop((loser, lock));
+        let other = root.join("0000000000000002.sea");
+        let (journal, _) = Journal::open(&other, true, false).unwrap();
+        assert_eq!(journal.opening_syncs, 0);
+        assert!(!other.with_extension("pending").exists());
+        crate::storage::Factory::open(&root, false).unwrap();
+        drop(journal);
         fs::remove_dir_all(root).unwrap();
     }
 

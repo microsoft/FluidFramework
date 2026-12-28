@@ -4,7 +4,7 @@
 //! Trait publication returns [`crate::storage::ContentHandle`] evidence scoped to the store's canonical
 //! namespace; equal content identities from another namespace do not establish local availability.
 //!
-//! Directory publication verifies every child tree; handle resolution verifies the complete reachable tree.
+//! Node publication verifies every child tree; handle resolution verifies the complete reachable tree.
 //! Each tree verification visits shared subtrees once.
 //! A missing root resolves as absent, while a stored root with a missing descendant
 //! is corruption. Handles retain provenance but no writer lock, so a compatible reopened store can
@@ -14,7 +14,7 @@ use crate::{ContentStore, StoreError};
 use async_trait::async_trait;
 use bytes::Bytes;
 use sea_core::{
-    BlobBody, BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, ClassifiedError, ErrorKind,
+    BlobBody, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, ErrorKind,
     storage::{BlobStore, ReferenceableStore, StorageHandle, StorageSurface},
 };
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
@@ -43,7 +43,7 @@ impl ClassifiedError for StoreError {
             Self::Missing
             | Self::IncompatibleHandle
             | Self::BlobTooLarge { .. }
-            | Self::DirectoryTooLarge { .. } => ErrorKind::Rejected,
+            | Self::NodeTooLarge { .. } => ErrorKind::Rejected,
         }
     }
 }
@@ -67,8 +67,8 @@ impl ContentStore {
                         return Err(StoreError::Corrupt("blob identity mismatch"));
                     }
                 }
-                BlobTreeId::Directory(id) => {
-                    pending.extend(self.get_directory(id)?.entries().values().copied());
+                BlobTreeId::Node(id) => {
+                    pending.extend(self.get_node(id)?.children().iter().copied());
                 }
             }
         }
@@ -95,7 +95,7 @@ impl ReferenceableStore for ContentStore {
                 self.config.max_blob_bytes,
             )
             .map(|_| ()),
-            BlobTreeId::Directory(id) => self.get_directory(id).map(|_| ()),
+            BlobTreeId::Node(id) => self.get_node(id).map(|_| ()),
         };
         match present {
             Err(StoreError::Missing) => return Ok(None),
@@ -141,15 +141,15 @@ impl BlobStore for ContentStore {
             reader: Box::pin(reader),
         })
     }
-    async fn put_directory(&self, directory: BlobDirectory) -> Result<ContentHandle, StoreError> {
-        for child in directory.entries().values() {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<ContentHandle, StoreError> {
+        for child in node.children() {
             self.verify_tree(*child)?;
         }
-        self.put_directory(&directory)
-            .map(|id| self.handle(BlobTreeId::Directory(id)))
+        self.put_node(&node)
+            .map(|id| self.handle(BlobTreeId::Node(id)))
     }
-    async fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory, StoreError> {
-        self.get_directory(id)
+    async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, StoreError> {
+        self.get_node(id)
     }
 }
 
@@ -157,7 +157,7 @@ impl BlobStore for ContentStore {
 mod tests {
     use super::*;
     use crate::StoreConfig;
-    use std::{collections::BTreeMap, fs};
+    use std::fs;
 
     #[test]
     fn errors_preserve_caller_recovery_classification() {
@@ -177,7 +177,7 @@ mod tests {
                 ErrorKind::Rejected,
             ),
             (
-                StoreError::DirectoryTooLarge {
+                StoreError::NodeTooLarge {
                     actual: 2,
                     maximum: 1,
                 },
@@ -203,24 +203,13 @@ mod tests {
             store.ensure_available(&foreign).await,
             Err(StoreError::IncompatibleHandle)
         ));
-        let directory =
-            BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), blob.id())])).unwrap();
-        let tree = BlobStore::put_directory(&store, directory.clone())
-            .await
-            .unwrap();
-        let missing = BlobDirectory::new(BTreeMap::from([(
-            "missing".to_owned(),
-            BlobTreeId::Blob(BlobId::for_bytes(b"absent")),
-        )]))
-        .unwrap();
-        assert!(
-            BlobStore::put_directory(&store, missing.clone())
-                .await
-                .is_err()
-        );
+        let node = BlobTreeNode::new(vec![blob.id()]);
+        let tree = BlobStore::put_node(&store, node.clone()).await.unwrap();
+        let missing = BlobTreeNode::new(vec![BlobTreeId::Blob(BlobId::for_bytes(b"absent"))]);
+        assert!(BlobStore::put_node(&store, missing.clone()).await.is_err());
         assert!(
             store
-                .resolve(BlobTreeId::Directory(missing.id().unwrap()))
+                .resolve(BlobTreeId::Node(missing.id().unwrap()))
                 .await
                 .unwrap()
                 .is_none()
@@ -246,14 +235,10 @@ mod tests {
         let leaf = BlobStore::put_blob(&store, Bytes::from_static(b"leaf"))
             .await
             .unwrap();
-        let child = BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), leaf.id())])).unwrap();
-        let child_handle = BlobStore::put_directory(&store, child).await.unwrap();
-        let parent = BlobDirectory::new(BTreeMap::from([
-            ("left".to_owned(), child_handle.id()),
-            ("right".to_owned(), child_handle.id()),
-        ]))
-        .unwrap();
-        let parent_id = BlobTreeId::Directory(parent.id().unwrap());
+        let child = BlobTreeNode::new(vec![leaf.id()]);
+        let child_handle = BlobStore::put_node(&store, child).await.unwrap();
+        let parent = BlobTreeNode::new(vec![child_handle.id(), child_handle.id()]);
+        let parent_id = BlobTreeId::Node(parent.id().unwrap());
         let alias = ContentStore::open(root.join("."), StoreConfig::default()).unwrap();
         alias.ensure_available(&child_handle).await.unwrap();
         assert_eq!(
@@ -271,7 +256,7 @@ mod tests {
         let leaf_path = store.blobs.join(crate::hex(leaf_id.as_bytes()));
         fs::remove_file(&leaf_path).unwrap();
         assert!(matches!(
-            BlobStore::put_directory(&store, parent.clone()).await,
+            BlobStore::put_node(&store, parent.clone()).await,
             Err(StoreError::Missing)
         ));
         assert!(store.resolve(parent_id).await.unwrap().is_none());
@@ -286,7 +271,7 @@ mod tests {
         BlobStore::put_blob(&store, Bytes::from_static(b"leaf"))
             .await
             .unwrap();
-        let parent_handle = BlobStore::put_directory(&store, parent).await.unwrap();
+        let parent_handle = BlobStore::put_node(&store, parent).await.unwrap();
         alias.ensure_available(&parent_handle).await.unwrap();
         fs::write(&leaf_path, b"fake").unwrap();
         assert!(matches!(
@@ -302,9 +287,8 @@ mod tests {
         let reopened = ContentStore::open(&root, StoreConfig::default()).unwrap();
         assert!(reopened.resolve(leaf.id()).await.is_err());
         assert!(reopened.ensure_available(&parent_handle).await.is_err());
-        let another =
-            BlobDirectory::new(BTreeMap::from([("another".to_owned(), leaf.id())])).unwrap();
-        assert!(BlobStore::put_directory(&reopened, another).await.is_err());
+        let another = BlobTreeNode::new(vec![leaf.id(); 2]);
+        assert!(BlobStore::put_node(&reopened, another).await.is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

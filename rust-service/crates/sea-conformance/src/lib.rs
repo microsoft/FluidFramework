@@ -108,12 +108,10 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
     drop(authority);
 }
 
-use std::collections::BTreeMap;
-
 use bytes::Bytes;
 use futures_util::StreamExt;
 use sea_core::{
-    BlobDirectory, Event, EventPosition, MonitoredStreamItem,
+    BlobTreeNode, Event, EventPosition, MonitoredStreamItem,
     storage::{
         Archive, ArchiveStream, BlobStore, LoadStart, ReferenceableStore, SeaStorage, SeaView,
         Snapshot, SnapshotArchive, StorageHandle,
@@ -288,13 +286,30 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
         .put_blob(Bytes::from_static(b"state"))
         .await
         .expect("blob");
-    let directory =
-        BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), leaf.id())])).expect("directory");
-    let root = view
+    let empty = view
         .blobs()
-        .put_directory(directory)
+        .put_node(BlobTreeNode::default())
         .await
-        .expect("complete tree");
+        .expect("empty node");
+    let missing = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"missing"));
+    let incomplete = BlobTreeNode::new(vec![empty.id(), leaf.id(), missing]);
+    let absent = sea_core::BlobTreeId::Node(incomplete.id().unwrap());
+    assert!(view.blobs().put_node(incomplete).await.is_err());
+    assert!(
+        view.blobs()
+            .resolve(absent)
+            .await
+            .expect("resolve missing tree")
+            .is_none()
+    );
+    let node = BlobTreeNode::new(vec![leaf.id(), empty.id(), leaf.id()]);
+    let expected = node.id().unwrap();
+    let root = view.blobs().put_node(node).await.expect("complete tree");
+    assert_eq!(root.id(), sea_core::BlobTreeId::Node(expected));
+    assert_eq!(
+        view.blobs().get_node(expected).await.unwrap().children(),
+        &[leaf.id(), empty.id(), leaf.id()]
+    );
     assert_eq!(
         view.blobs()
             .resolve(root.id())

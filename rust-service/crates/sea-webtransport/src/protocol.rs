@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 /// Current Sea logical-stream opening version.
-pub const PROTOCOL_VERSION: u16 = 14;
+pub const PROTOCOL_VERSION: u16 = 15;
 
 /// Charged bytes allowed in unconsumed event delivery.
 pub const LOAD_EVENT_WINDOW_BYTES: u32 = 8 * 1024 * 1024;
@@ -29,8 +29,8 @@ pub enum MessageKind {
     Read = 5,
     /// Blob-publication request.
     PutBlob = 6,
-    /// Directory-publication request.
-    PutDirectory = 8,
+    /// Node-publication request.
+    PutNode = 8,
     /// Snapshot-lookup request.
     GetSnapshot = 10,
     /// Latest-snapshot request.
@@ -69,8 +69,8 @@ pub enum MessageKind {
     EventCommitted = 129,
     /// Blob-publication response.
     BlobStored = 131,
-    /// Directory-publication response.
-    DirectoryStored = 133,
+    /// Node-publication response.
+    NodeStored = 133,
     /// Snapshot lookup or publication response.
     Snapshot = 135,
     /// Recovery snapshot item.
@@ -89,7 +89,7 @@ pub enum MessageKind {
     SignalEvent = 142,
     /// Delivered event without a blob-tree reference.
     LoadEventWithoutBlob = 143,
-    /// Identified blob or canonical directory bytes.
+    /// Identified blob or canonical node bytes.
     BlobTree = 144,
     /// Optional load content has completed.
     LoadContentComplete = 145,
@@ -107,7 +107,7 @@ impl TryFrom<u8> for MessageKind {
             3 => Ok(Self::Submit),
             5 => Ok(Self::Read),
             6 => Ok(Self::PutBlob),
-            8 => Ok(Self::PutDirectory),
+            8 => Ok(Self::PutNode),
             10 => Ok(Self::GetSnapshot),
             11 => Ok(Self::LatestSnapshot),
             16 => Ok(Self::Close),
@@ -127,7 +127,7 @@ impl TryFrom<u8> for MessageKind {
             128 => Ok(Self::Acknowledged),
             129 => Ok(Self::EventCommitted),
             131 => Ok(Self::BlobStored),
-            133 => Ok(Self::DirectoryStored),
+            133 => Ok(Self::NodeStored),
             135 => Ok(Self::Snapshot),
             136 => Ok(Self::LoadSnapshot),
             137 => Ok(Self::LoadEvent),
@@ -173,7 +173,7 @@ impl MessageKind {
         Self::Submit,
         Self::Read,
         Self::PutBlob,
-        Self::PutDirectory,
+        Self::PutNode,
         Self::GetSnapshot,
         Self::LatestSnapshot,
         Self::Close,
@@ -193,7 +193,7 @@ impl MessageKind {
         Self::Acknowledged,
         Self::EventCommitted,
         Self::BlobStored,
-        Self::DirectoryStored,
+        Self::NodeStored,
         Self::Snapshot,
         Self::LoadSnapshot,
         Self::LoadEvent,
@@ -267,13 +267,13 @@ impl MessageKind {
                 Kind::Read
                     | Kind::OpenContentStream
                     | Kind::PutBlob
-                    | Kind::PutDirectory
+                    | Kind::PutNode
                     | Kind::GetBlobTrees
                     | Kind::BlobTree
                     | Kind::GetSnapshot
                     | Kind::LatestSnapshot
                     | Kind::BlobStored
-                    | Kind::DirectoryStored
+                    | Kind::NodeStored
                     | Kind::Snapshot
                     | Kind::LoadEvent
                     | Kind::LoadEventWithoutBlob
@@ -302,7 +302,7 @@ impl MessageKind {
             Self::Read
             | Self::OpenContentStream
             | Self::PutBlob
-            | Self::PutDirectory
+            | Self::PutNode
             | Self::GetBlobTrees
             | Self::GetSnapshot => Some(StreamRole::Content),
             Self::LatestSnapshot | Self::OpenSnapshotStream | Self::PublishSnapshot => {
@@ -341,7 +341,7 @@ pub struct Limits {
 pub struct NetworkFrame {
     /// Explicit message kind encoded as one assigned byte.
     pub kind: MessageKind,
-    /// Message-kind-specific postcard payload without an outer enum discriminator.
+    /// Canonical node bytes for `PutNode`; otherwise a kind-specific postcard payload.
     pub payload: Vec<u8>,
 }
 
@@ -427,6 +427,18 @@ pub fn encode_blob_tree_prefix(
     })
 }
 
+/// A canonical `PutNode` must also fit in a demand response, which adds a typed ID
+/// and sequence length. The digest has fixed width, so sizing needs no content hash.
+fn check_node_retrieval(length: usize, limits: Limits) -> Result<(), ProtocolError> {
+    encode_blob_tree_prefix(
+        StreamRole::Content,
+        TreeId::Node([0; 32]),
+        length as u64,
+        limits,
+    )?;
+    Ok(())
+}
+
 /// Encodes one complete bounded network envelope.
 ///
 /// # Errors
@@ -501,6 +513,9 @@ impl NetworkFrameDecoder {
             return Ok(None);
         };
         let kind = MessageKind::try_from(kind)?;
+        if kind == MessageKind::PutNode {
+            check_node_retrieval(complete_length - MIN_FRAME_BYTES, self.limits)?;
+        }
         Ok(Some((kind, complete_length)))
     }
 
@@ -555,13 +570,13 @@ impl Default for Limits {
     }
 }
 
-/// A typed blob or directory identity on the wire.
+/// A typed blob or node identity on the wire.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum TreeId {
     /// Domain-separated immutable leaf identity.
     Blob([u8; 32]),
-    /// Domain-separated immutable directory identity.
-    Directory([u8; 32]),
+    /// Domain-separated immutable node identity.
+    Node([u8; 32]),
 }
 
 /// Extensible optional content loading preferences.
@@ -576,8 +591,8 @@ pub struct LoadingHint {
 }
 
 #[derive(Deserialize, Serialize)]
-struct LoadingHintV1 {
-    include_descendant_blobs: bool,
+struct LoadingHintV2 {
+    blob_child_prefix: u32,
     max_extra_items: u32,
 }
 
@@ -587,13 +602,13 @@ impl LoadingHint {
     /// # Errors
     /// Returns an error when the preferences cannot be encoded.
     pub fn encode(hint: sea_core::session::BlobTreeHint) -> Result<Self, ProtocolError> {
-        let payload = postcard::to_allocvec(&LoadingHintV1 {
-            include_descendant_blobs: hint.include_descendant_blobs,
+        let payload = postcard::to_allocvec(&LoadingHintV2 {
+            blob_child_prefix: hint.blob_child_prefix,
             max_extra_items: hint.max_extra_items,
         })
         .map_err(ProtocolError::InvalidPayload)?;
         Ok(Self {
-            version: 1,
+            version: 2,
             payload,
         })
     }
@@ -603,13 +618,13 @@ impl LoadingHint {
     /// # Errors
     /// Rejects malformed known-version payloads, including trailing bytes.
     pub fn decode(&self) -> Result<sea_core::session::BlobTreeHint, ProtocolError> {
-        if self.version != 1 {
+        if self.version != 2 {
             return Ok(sea_core::session::BlobTreeHint {
-                include_descendant_blobs: false,
+                blob_child_prefix: 0,
                 max_extra_items: 0,
             });
         }
-        let (hint, trailing): (LoadingHintV1, _) =
+        let (hint, trailing): (LoadingHintV2, _) =
             postcard::take_from_bytes(&self.payload).map_err(ProtocolError::InvalidPayload)?;
         if !trailing.is_empty() {
             return Err(ProtocolError::InvalidPayload(
@@ -617,19 +632,10 @@ impl LoadingHint {
             ));
         }
         Ok(sea_core::session::BlobTreeHint {
-            include_descendant_blobs: hint.include_descendant_blobs,
+            blob_child_prefix: hint.blob_child_prefix,
             max_extra_items: hint.max_extra_items,
         })
     }
-}
-
-/// One deterministic directory entry.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DirectoryEntry {
-    /// UTF-8 child name containing one path segment.
-    pub name: String,
-    /// Typed child identity.
-    pub child: TreeId,
 }
 
 /// Snapshot metadata returned by the service.
@@ -759,8 +765,8 @@ pub mod payload {
     use serde::{Deserialize, Serialize};
 
     use super::{
-        ArchiveIntent, DirectoryEntry, ErrorKind, Event, LoadingHint, Snapshot,
-        SnapshotParticipation, StreamStatus, TreeId,
+        ArchiveIntent, ErrorKind, Event, LoadingHint, Snapshot, SnapshotParticipation,
+        StreamStatus, TreeId,
     };
 
     /// Payload for a message with no fields.
@@ -813,7 +819,7 @@ pub mod payload {
     pub struct BlobTree {
         /// Typed immutable content identity.
         pub id: TreeId,
-        /// Raw stored blob bytes or canonical `BlobDirectory::encode` bytes.
+        /// Raw stored blob bytes or canonical `BlobTreeNode::encode` bytes.
         pub payload: Vec<u8>,
     }
 
@@ -920,17 +926,10 @@ pub mod payload {
         pub id: [u8; 32],
     }
 
-    /// Immutable directory publication payload.
-    #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-    pub struct PutDirectory {
-        /// Canonically ordered directory entries.
-        pub entries: Vec<DirectoryEntry>,
-    }
-
-    /// Immutable directory identity payload.
+    /// Immutable node identity payload.
     #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-    pub struct DirectoryId {
-        /// Domain-separated directory identity.
+    pub struct NodeId {
+        /// Domain-separated node identity.
         pub id: [u8; 32],
     }
 
@@ -1002,7 +1001,8 @@ pub mod payload {
 }
 
 /// One request on a Sea session control or operation stream.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// Use [`encode_request_frame`] and [`decode_request_frame`] for its kind-specific framing.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
     /// Opens a document-scoped signal connection without append authority.
     OpenSignalStream(signals::OpenSignals),
@@ -1032,10 +1032,10 @@ pub enum Request {
         /// Exact stored bytes.
         payload: Vec<u8>,
     },
-    /// Publishes or deduplicates one directory.
-    PutDirectory {
-        /// Canonically ordered directory entries.
-        entries: Vec<DirectoryEntry>,
+    /// Publishes or deduplicates one node.
+    PutNode {
+        /// Complete ordered sequence, using the storage codec on the wire.
+        node: sea_core::BlobTreeNode,
     },
     /// Fetches authorized roots and optionally their descendants.
     GetBlobTrees {
@@ -1125,8 +1125,8 @@ pub enum Response {
         /// Domain-separated identity.
         id: [u8; 32],
     },
-    /// Published directory identity.
-    DirectoryStored {
+    /// Published node identity.
+    NodeStored {
         /// Domain-separated identity.
         id: [u8; 32],
     },
@@ -1134,7 +1134,7 @@ pub enum Response {
     BlobTree {
         /// Typed immutable content identity.
         id: TreeId,
-        /// Raw stored blob bytes or canonical `BlobDirectory::encode` bytes.
+        /// Raw stored blob bytes or canonical `BlobTreeNode::encode` bytes.
         payload: Vec<u8>,
     },
     /// Optional recovery content delivery has completed.
@@ -1207,7 +1207,7 @@ impl Request {
             Self::Submit { .. } => MessageKind::Submit,
             Self::Read { .. } => MessageKind::Read,
             Self::PutBlob { .. } => MessageKind::PutBlob,
-            Self::PutDirectory { .. } => MessageKind::PutDirectory,
+            Self::PutNode { .. } => MessageKind::PutNode,
             Self::GetBlobTrees { .. } => MessageKind::GetBlobTrees,
             Self::LoadCredit { .. } => MessageKind::LoadCredit,
             Self::CancelLoadContent => MessageKind::CancelLoadContent,
@@ -1234,7 +1234,7 @@ impl Request {
             Self::Read { .. }
             | Self::OpenContentStream { .. }
             | Self::PutBlob { .. }
-            | Self::PutDirectory { .. }
+            | Self::PutNode { .. }
             | Self::GetBlobTrees { .. }
             | Self::GetSnapshot { .. } => StreamRole::Content,
             Self::LatestSnapshot
@@ -1256,7 +1256,7 @@ impl Response {
             Self::ResponseComplete => MessageKind::ResponseComplete,
             Self::EventCommitted { .. } => MessageKind::EventCommitted,
             Self::BlobStored { .. } => MessageKind::BlobStored,
-            Self::DirectoryStored { .. } => MessageKind::DirectoryStored,
+            Self::NodeStored { .. } => MessageKind::NodeStored,
             Self::BlobTree { .. } => MessageKind::BlobTree,
             Self::LoadContentComplete => MessageKind::LoadContentComplete,
             Self::LoadContentError { .. } => MessageKind::LoadContentError,
@@ -1295,7 +1295,7 @@ fn decode_typed_payload<T: DeserializeOwned>(frame: &NetworkFrame) -> Result<T, 
     Ok(value)
 }
 
-/// Estimates retained opening-channel memory without decoding directory or application payloads.
+/// Estimates retained opening-channel memory without decoding node or application payloads.
 /// Terminal markers and the opening authority are outside the windows.
 /// Values too large to represent saturate and therefore cannot fit either window.
 #[must_use]
@@ -1478,14 +1478,13 @@ pub fn encode_request_frame(
             },
             limits,
         ),
-        Request::PutDirectory { entries } => encode_typed_payload(
-            role,
-            request.kind(),
-            &wire::PutDirectory {
-                entries: entries.clone(),
-            },
-            limits,
-        ),
+        Request::PutNode { node } => {
+            let kind = request.kind();
+            kind.validate_on(role)?;
+            check_node_retrieval(node.encoded_len()?, limits)?;
+            let payload = node.encode()?.into();
+            encode_network_frame(&NetworkFrame { kind, payload }, limits)
+        }
         Request::GetSnapshot { id } => {
             encode_typed_payload(role, request.kind(), &wire::SnapshotId { id: *id }, limits)
         }
@@ -1614,12 +1613,9 @@ pub fn decode_request_frame(
             let _: wire::Empty = decode_typed_payload(frame)?;
             Request::CancelLoadEvents
         }
-        MessageKind::PutDirectory => {
-            let value: wire::PutDirectory = decode_typed_payload(frame)?;
-            Request::PutDirectory {
-                entries: value.entries,
-            }
-        }
+        MessageKind::PutNode => Request::PutNode {
+            node: sea_core::BlobTreeNode::decode(&frame.payload)?,
+        },
         MessageKind::GetSnapshot => {
             let value: wire::SnapshotId = decode_typed_payload(frame)?;
             Request::GetSnapshot { id: value.id }
@@ -1696,12 +1692,9 @@ pub fn encode_response_frame(
             },
             limits,
         ),
-        Response::DirectoryStored { id } => encode_typed_payload(
-            role,
-            response.kind(),
-            &wire::DirectoryId { id: *id },
-            limits,
-        ),
+        Response::NodeStored { id } => {
+            encode_typed_payload(role, response.kind(), &wire::NodeId { id: *id }, limits)
+        }
         Response::Snapshot(snapshot) => encode_typed_payload(
             role,
             response.kind(),
@@ -1833,9 +1826,9 @@ pub fn decode_response_network_frame(
                 payload: value.payload,
             }
         }
-        MessageKind::DirectoryStored => {
-            let value: wire::DirectoryId = decode_typed_payload(frame)?;
-            Response::DirectoryStored { id: value.id }
+        MessageKind::NodeStored => {
+            let value: wire::NodeId = decode_typed_payload(frame)?;
+            Response::NodeStored { id: value.id }
         }
         MessageKind::Snapshot => {
             let value: wire::OptionalSnapshot = decode_typed_payload(frame)?;
@@ -1933,16 +1926,19 @@ pub enum ProtocolError {
     /// The typed payload is malformed or has trailing bytes.
     #[error("invalid Sea protocol payload: {0}")]
     InvalidPayload(postcard::Error),
+    /// The canonical ordered node payload is invalid.
+    #[error("invalid Sea node: {0}")]
+    InvalidNode(#[from] sea_core::BlobTreeError),
 }
 
 #[cfg(test)]
 mod tests {
     use super::signals;
     use super::{
-        ArchiveIntent, DirectoryEntry, ErrorKind, Event, Limits, LoadingHint, MessageKind,
-        NETWORK_LENGTH_BYTES, NetworkFrame, NetworkFrameDecoder, PROTOCOL_VERSION, ProtocolError,
-        Request, Response, Snapshot, SnapshotParticipation, StreamEvent, StreamRole, StreamStatus,
-        TreeId, decode_request_frame, decode_response_network_frame, encode_network_frame,
+        ArchiveIntent, ErrorKind, Event, Limits, LoadingHint, MessageKind, NETWORK_LENGTH_BYTES,
+        NetworkFrame, NetworkFrameDecoder, PROTOCOL_VERSION, ProtocolError, Request, Response,
+        Snapshot, SnapshotParticipation, StreamEvent, StreamRole, StreamStatus, TreeId,
+        decode_request_frame, decode_response_network_frame, encode_network_frame,
         encode_request_frame, encode_response_frame,
     };
 
@@ -1951,7 +1947,7 @@ mod tests {
         let limits = Limits::default();
         let maximum = limits.max_frame_bytes - 42;
         for role in [StreamRole::Event, StreamRole::Content] {
-            for id in [TreeId::Blob([0xa5; 32]), TreeId::Directory([0x71; 32])] {
+            for id in [TreeId::Blob([0xa5; 32]), TreeId::Node([0x71; 32])] {
                 for length in [0, 1, 127, 128, 16_383, 16_384, 1024 * 1024, maximum] {
                     let payload = vec![0x93; length];
                     let prefix =
@@ -2178,10 +2174,9 @@ mod tests {
             payload: b"payload".to_vec(),
             blob_tree: Some(TreeId::Blob([3; 32])),
         };
-        let entries = vec![DirectoryEntry {
-            name: "leaf".to_owned(),
-            child: TreeId::Blob([4; 32]),
-        }];
+        let node = sea_core::BlobTreeNode::new(vec![sea_core::BlobTreeId::Blob(
+            sea_core::BlobId::for_bytes(b"leaf"),
+        )]);
         let cases = vec![
             (
                 StreamRole::Signal,
@@ -2255,7 +2250,7 @@ mod tests {
                     fence: Some(3),
                     expected_parent: None,
                     at_event: 2,
-                    root: TreeId::Directory([9; 32]),
+                    root: TreeId::Node([9; 32]),
                 },
             ),
             (
@@ -2284,13 +2279,13 @@ mod tests {
                     payload: b"blob".to_vec(),
                 },
             ),
-            (StreamRole::Content, Request::PutDirectory { entries }),
+            (StreamRole::Content, Request::PutNode { node }),
             (
                 StreamRole::Content,
                 Request::GetBlobTrees {
-                    roots: vec![TreeId::Blob([5; 32]), TreeId::Directory([6; 32])],
+                    roots: vec![TreeId::Blob([5; 32]), TreeId::Node([6; 32])],
                     hint: LoadingHint::encode(sea_core::session::BlobTreeHint {
-                        include_descendant_blobs: true,
+                        blob_child_prefix: u32::MAX,
                         max_extra_items: 17,
                     })
                     .unwrap(),
@@ -2336,7 +2331,7 @@ mod tests {
         let limits = Limits::default();
         for (payload_length, length_bytes) in [(0, 1), (127, 1), (128, 2), (16383, 2), (16384, 3)] {
             for (position, position_bytes) in [(127, 1), (128, 2), (16383, 2), (16384, 3)] {
-                for blob_tree in [None, Some(TreeId::Directory([1; 32]))] {
+                for blob_tree in [None, Some(TreeId::Node([1; 32]))] {
                     let blob_bytes = if blob_tree.is_some() { 34 } else { 0 };
                     let event = Event {
                         payload: vec![42; payload_length],
@@ -2429,7 +2424,7 @@ mod tests {
     fn every_response_payload_round_trips_without_outer_enum_encoding() {
         let snapshot = Snapshot {
             at_event: 2,
-            root: TreeId::Directory([2; 32]),
+            root: TreeId::Node([2; 32]),
         };
         let stream_event = StreamEvent {
             kind: super::SessionEventKind::Application,
@@ -2503,7 +2498,7 @@ mod tests {
             (
                 StreamRole::Event,
                 Response::BlobTree {
-                    id: TreeId::Directory([4; 32]),
+                    id: TreeId::Node([4; 32]),
                     payload: vec![0],
                 },
             ),
@@ -2515,10 +2510,7 @@ mod tests {
                     message: "content unavailable".to_owned(),
                 },
             ),
-            (
-                StreamRole::Content,
-                Response::DirectoryStored { id: [4; 32] },
-            ),
+            (StreamRole::Content, Response::NodeStored { id: [4; 32] }),
             (
                 StreamRole::Snapshot,
                 Response::Snapshot(Some(snapshot.clone())),
@@ -2627,29 +2619,91 @@ mod tests {
     }
 
     #[test]
+    fn node_publication_requires_room_for_the_complete_demand_frame() {
+        let leaf = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"leaf"));
+        let limits = Limits::default();
+        for count in [127_098, 127_099] {
+            let node = sea_core::BlobTreeNode::new(vec![leaf; count]);
+            let payload = node.encode().unwrap().to_vec();
+            let id = TreeId::Node(*node.id().unwrap().as_bytes());
+            let demand = encode_response_frame(
+                StreamRole::Content,
+                &Response::BlobTree { id, payload },
+                limits,
+            );
+            let publish =
+                encode_request_frame(StreamRole::Content, &Request::PutNode { node }, limits);
+            if count == 127_098 {
+                demand.unwrap();
+                publish.unwrap();
+            } else {
+                assert!(matches!(demand, Err(ProtocolError::FrameTooLarge)));
+                assert!(matches!(publish, Err(ProtocolError::FrameTooLarge)));
+            }
+        }
+    }
+
+    #[test]
+    fn node_publication_uses_the_bounded_canonical_codec() {
+        let leaf = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"leaf"));
+        let node = sea_core::BlobTreeNode::new(vec![leaf, leaf]);
+        let bytes = node.encode().unwrap();
+        let request = Request::PutNode { node };
+        let role = StreamRole::Content;
+        let encoded = encode_request_frame(role, &request, Limits::default()).unwrap();
+        let mut frame = decode_one_network_frame(&encoded);
+        assert_eq!(frame.payload, bytes);
+        assert!(matches!(
+            encode_request_frame(
+                role,
+                &request,
+                Limits {
+                    max_frame_bytes: encoded.len() - 1
+                }
+            ),
+            Err(ProtocolError::FrameTooLarge)
+        ));
+        for malformed in [vec![0xff; 4], vec![0; 5], {
+            let mut invalid = bytes.to_vec();
+            invalid[4] = 2;
+            invalid
+        }] {
+            frame.payload = malformed;
+            assert!(matches!(
+                decode_request_frame(role, &frame),
+                Err(ProtocolError::InvalidNode(_))
+            ));
+        }
+    }
+
+    #[test]
     fn loading_hint_versions_round_trip_and_unknown_payloads_are_preserved() {
-        for include_descendant_blobs in [false, true] {
+        for blob_child_prefix in [0, 1, 2, u32::MAX] {
             for max_extra_items in [0, 1, 128, u32::MAX] {
                 let hint = LoadingHint::encode(sea_core::session::BlobTreeHint {
-                    include_descendant_blobs,
+                    blob_child_prefix,
                     max_extra_items,
                 })
                 .unwrap();
-                assert_eq!(hint.version, 1);
+                assert_eq!(hint.version, 2);
                 let decoded = hint.decode().unwrap();
-                assert_eq!(decoded.include_descendant_blobs, include_descendant_blobs);
+                assert_eq!(decoded.blob_child_prefix, blob_child_prefix);
                 assert_eq!(decoded.max_extra_items, max_extra_items);
             }
         }
         for hint in [
             LoadingHint::default(),
             LoadingHint {
+                version: 1,
+                payload: vec![1, 0x80, 0x20],
+            },
+            LoadingHint {
                 version: u16::MAX,
                 payload: vec![0xff, 0x80, 0],
             },
         ] {
             let decoded = hint.decode().unwrap();
-            assert!(!decoded.include_descendant_blobs);
+            assert_eq!(decoded.blob_child_prefix, 0);
             assert_eq!(decoded.max_extra_items, 0);
             for request in [
                 Request::GetBlobTrees {
@@ -2676,9 +2730,9 @@ mod tests {
 
     #[test]
     fn known_loading_hint_payloads_reject_malformed_and_trailing_bytes() {
-        for payload in [vec![], vec![2, 0], vec![1, 0x80], vec![0, 0, 0]] {
+        for payload in [vec![], vec![0xff; 6], vec![1, 0x80], vec![0, 0, 0]] {
             let hint = LoadingHint {
-                version: 1,
+                version: 2,
                 payload,
             };
             assert!(matches!(
@@ -2834,7 +2888,7 @@ mod tests {
 
     #[test]
     fn event_open_requires_the_loading_hint_field() {
-        assert_eq!(PROTOCOL_VERSION, 14);
+        assert_eq!(PROTOCOL_VERSION, 15);
         let frame = NetworkFrame {
             kind: MessageKind::OpenEventStream,
             payload: postcard::to_allocvec(&(12_u16, vec![1_u8], ArchiveIntent::Open, None::<u64>))
@@ -2874,7 +2928,7 @@ mod tests {
         let mut responses = vec![
             Response::LoadSnapshot(super::Snapshot {
                 at_event: u64::MAX,
-                root: super::TreeId::Directory([255; 32]),
+                root: super::TreeId::Node([255; 32]),
             }),
             Response::StreamProgress {
                 previous: Some(u64::MAX),
@@ -2885,7 +2939,7 @@ mod tests {
         for size in [0, 1, 4096, super::LOAD_CONTENT_MAX_ITEM_BYTES - 512] {
             for id in [
                 super::TreeId::Blob([255; 32]),
-                super::TreeId::Directory([255; 32]),
+                super::TreeId::Node([255; 32]),
             ] {
                 responses.push(Response::BlobTree {
                     id,
@@ -2900,7 +2954,7 @@ mod tests {
                 minimum_reference: Some(u64::MAX),
                 event: super::Event {
                     payload: vec![7; size],
-                    blob_tree: Some(super::TreeId::Directory([255; 32])),
+                    blob_tree: Some(super::TreeId::Node([255; 32])),
                 },
             })));
         }

@@ -5,7 +5,8 @@ Applications normally construct one of those backends instead of implementing th
 Neither provider client is a dependency of this crate or of `sea-core`.
 
 The adapter implements all document storage components over an exclusively owned, ordered record journal.
-Records have a versioned encoding and content checksum.
+Records use the `SEAREM02` ordered-node format and a content checksum.
+Earlier records are incompatible. Use fresh storage rather than mixing formats.
 Recovery validates the complete history and its blob, event, and snapshot dependencies.
 Archive positions are consecutive event ordinals; snapshot positions are sparse event ordinals.
 Blob payloads remain in remote storage, while an opening retains indexes of content identities and event record locations.
@@ -18,7 +19,7 @@ Event batches are split into groups of at most 128 records and 4 MiB including p
 The PostgreSQL and Azure providers commit each group atomically; a larger batch can commit only an input prefix.
 An invalid input preserves preceding successful groups and prevents later inputs from being attempted.
 An uncertain group reports ambiguous results for that group and stops publication.
-The journal format and existing document identities are unchanged.
+Grouping does not change document identities or record encoding.
 
 Components, streams, and availability handles retain exclusive writer ownership.
 Handles are compatible only with their original opening.

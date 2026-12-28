@@ -27,10 +27,10 @@ use std::{
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream};
+use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use sea_compression::CompressionSession;
 use sea_core::{
-    BlobDirectory, BlobTreeHint, BlobTreeId, ClassifiedError, ErrorKind, Event, EventPosition,
+    BlobTreeHint, BlobTreeId, BlobTreeNode, ClassifiedError, ErrorKind, Event, EventPosition,
     EventSubmission, MonitoredStreamItem, MonitoredStreamStatus, SeaArchive, SeaArchiveExt,
     SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionCommittedEvent,
     SnapshotParticipation,
@@ -541,6 +541,9 @@ async fn verify_network_factory_facets(
     second.session.close().await.unwrap();
 }
 
+/// Fluid-shaped metadata remains opaque to the session stack.
+const PROJECTION: &[u8] = br#"{"version":1,"atEvent":"1","positions":[["1","1"]],"members":[]}"#;
+
 /// Stored identities and original plaintext survive stack teardown; availability handles do not.
 struct Trace {
     /// Original input retained for history and terminal-rejection checks after rebuilding layers.
@@ -551,6 +554,10 @@ struct Trace {
     second: EventPosition,
     /// Stored root identity, resolved afresh through each new session.
     root: BlobTreeId,
+    /// Stored summary subtree retained by the projection wrapper.
+    summary: BlobTreeId,
+    /// Ordinary stored blobs for the Fluid names list and projection checkpoint.
+    metadata: [BlobTreeId; 2],
     /// Stored leaf identity, which can differ from a plaintext content hash.
     leaf: BlobTreeId,
 }
@@ -608,16 +615,59 @@ async fn verify_membership<Writer: SeaSession, Observer: SeaSession>(
     assert!(departed.committed.event.payload.is_empty());
 }
 
-/// Checks actual decoded content, including the directory-to-leaf identity mapping.
+/// Checks plaintext and stored references without assuming deterministic encryption.
 async fn check_content<Session: SeaArchive>(session: &Session, trace: &Trace) {
-    let BlobTreeId::Directory(root) = trace.root else {
-        panic!("expected directory")
+    let BlobTreeId::Node(root) = trace.root else {
+        panic!("expected node")
     };
     let BlobTreeId::Blob(leaf) = trace.leaf else {
         panic!("expected blob")
     };
-    let directory = session.get_directory(root).await.unwrap();
-    assert_eq!(directory.entries().get("state"), Some(&trace.leaf));
+    let node = session.get_node(root).await.unwrap();
+    let [names, projection] = trace.metadata;
+    assert_eq!(node.children(), &[projection, trace.summary]);
+    for (blob_child_prefix, expected) in [
+        (0, vec![trace.root, trace.summary]),
+        (1, vec![trace.root, projection, trace.summary, names]),
+        (
+            2,
+            vec![trace.root, projection, trace.summary, names, trace.leaf],
+        ),
+        (
+            u32::MAX,
+            vec![trace.root, projection, trace.summary, names, trace.leaf],
+        ),
+    ] {
+        let ids: Vec<_> = session
+            .get_blob_trees(
+                vec![trace.root],
+                BlobTreeHint {
+                    blob_child_prefix,
+                    max_extra_items: 4,
+                },
+            )
+            .map_ok(|item| item.id())
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(ids, expected);
+    }
+    let BlobTreeId::Node(summary) = trace.summary else {
+        panic!("expected summary node")
+    };
+    assert_eq!(
+        session.get_node(summary).await.unwrap().children(),
+        &[names, trace.leaf]
+    );
+    for (reference, plaintext) in [
+        (names, br#"["state"]"#.as_slice()),
+        (projection, PROJECTION),
+    ] {
+        let BlobTreeId::Blob(id) = reference else {
+            panic!("expected metadata blob")
+        };
+        assert_eq!(session.get_blob(id).await.unwrap(), plaintext);
+    }
     assert_eq!(
         session.get_blob(leaf).await.unwrap(),
         Bytes::from_static(b"snapshot content")
@@ -682,8 +732,23 @@ async fn write_trace<Session: SeaSession>(session: &Session) -> Trace {
         .await
         .unwrap()
         .id();
+    let names = session
+        .put_blob(Bytes::from_static(br#"["state"]"#))
+        .await
+        .unwrap()
+        .id();
+    let summary = session
+        .put_node(BlobTreeNode::new(vec![names, leaf]))
+        .await
+        .unwrap()
+        .id();
+    let projection = session
+        .put_blob(Bytes::from_static(PROJECTION))
+        .await
+        .unwrap()
+        .id();
     let root = session
-        .put_directory(BlobDirectory::new([("state".to_owned(), leaf)].into()).unwrap())
+        .put_node(BlobTreeNode::new(vec![projection, summary]))
         .await
         .unwrap()
         .id();
@@ -728,6 +793,8 @@ async fn write_trace<Session: SeaSession>(session: &Session) -> Trace {
         first,
         second,
         root,
+        summary,
+        metadata: [names, projection],
         leaf,
     };
     check_content(session, &trace).await;
@@ -814,7 +881,7 @@ struct ExpectedEvent {
 struct ContentTree {
     /// Root identity returned by the complete stack.
     root: BlobTreeId,
-    /// Shared directory referenced twice by the root.
+    /// Shared node referenced twice by the root.
     branch: BlobTreeId,
     /// Binary payload leaf in the stored identity domain.
     leaf: BlobTreeId,
@@ -824,7 +891,7 @@ struct ContentTree {
     payload: Bytes,
 }
 
-/// Builds a reproducible binary tree with repeated directory references.
+/// Builds a reproducible binary tree with repeated node references.
 async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> ContentTree {
     let payload = Bytes::from(
         (0..4096)
@@ -834,18 +901,12 @@ async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> Co
     let leaf = session.put_blob(payload.clone()).await.unwrap().id();
     let empty = session.put_blob(Bytes::new()).await.unwrap().id();
     let branch = session
-        .put_directory(
-            BlobDirectory::new([("binary".to_owned(), leaf), ("empty".to_owned(), empty)].into())
-                .unwrap(),
-        )
+        .put_node(BlobTreeNode::new(vec![leaf, empty]))
         .await
         .unwrap()
         .id();
     let root = session
-        .put_directory(
-            BlobDirectory::new([("left".to_owned(), branch), ("right".to_owned(), branch)].into())
-                .unwrap(),
-        )
+        .put_node(BlobTreeNode::new(vec![branch, branch]))
         .await
         .unwrap()
         .id();
@@ -860,11 +921,11 @@ async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> Co
 
 /// Traverses every level through a different session, checking plaintext and shared identities.
 async fn verify_tree<Session: SeaArchive>(session: &Session, tree: &ContentTree) {
-    let BlobTreeId::Directory(root) = tree.root else {
-        panic!("expected root directory")
+    let BlobTreeId::Node(root) = tree.root else {
+        panic!("expected root node")
     };
-    let BlobTreeId::Directory(branch) = tree.branch else {
-        panic!("expected nested directory")
+    let BlobTreeId::Node(branch) = tree.branch else {
+        panic!("expected nested node")
     };
     let BlobTreeId::Blob(leaf) = tree.leaf else {
         panic!("expected binary leaf")
@@ -873,20 +934,12 @@ async fn verify_tree<Session: SeaArchive>(session: &Session, tree: &ContentTree)
         panic!("expected empty leaf")
     };
     assert_eq!(
-        session.get_directory(root).await.unwrap().entries(),
-        &[
-            ("left".to_owned(), tree.branch),
-            ("right".to_owned(), tree.branch),
-        ]
-        .into()
+        session.get_node(root).await.unwrap().children(),
+        &[tree.branch, tree.branch]
     );
     assert_eq!(
-        session.get_directory(branch).await.unwrap().entries(),
-        &[
-            ("binary".to_owned(), tree.leaf),
-            ("empty".to_owned(), tree.empty),
-        ]
-        .into()
+        session.get_node(branch).await.unwrap().children(),
+        &[tree.leaf, tree.empty]
     );
     assert_eq!(session.get_blob(leaf).await.unwrap(), tree.payload);
     assert!(session.get_blob(empty).await.unwrap().is_empty());

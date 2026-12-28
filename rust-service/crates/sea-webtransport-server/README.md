@@ -80,7 +80,7 @@ Session setup without a decorator remains direct.
 
 ### Independent recovery delivery
 
-Protocol version 14 carries recovery events and advisory snapshot content on the opening stream.
+Protocol version 15 carries recovery events and advisory snapshot content on the opening stream.
 The host selects one load and uses that selection for both channels.
 Event delivery starts with an 8 MiB byte window and content delivery with 2 MiB; only consumption replenishes each independent window.
 Each message costs its opaque payload length plus a conservative 512-byte allowance for framing, fixed fields, allocations, and queue bookkeeping.
@@ -100,13 +100,13 @@ Explicit `GetBlobTrees` requests use ordinary content streams and may return a b
 The transport's configured complete-frame limit applies to demand bodies; dispatch does not impose a separate default transport limit.
 Demand delivery prepares at most two queued items while sending the current frame.
 Only reader bodies at most 4 KiB are collected during preparation, bounding newly collected queued payloads to 8 KiB plus their bounded reader buffers.
-This bound excludes already-resident bodies and materialized directories, whose backing allocations can be larger.
+This bound excludes already-resident bodies and materialized nodes, whose backing allocations can be larger.
 Larger bodies remain unread until their frame is sent.
 Preparation shares the frame's operation deadline and the existing filesystem-worker budget.
 Responses and failures stay in source order; cancellation or failure drops queued ownership.
 Opening delivery does not use this queue or read payloads while waiting for credit.
 The server-side `SeaContentStream` yields `SeaContentResponse`, separating ordinary wire messages from owned blob bodies.
-Session dispatch uses body traversal for both demand and opening content; directories remain materialized.
+Session dispatch uses body traversal for both demand and opening content; nodes remain materialized.
 `into_buffered` supports consumers that need the old wire-response representation and reports body-read failures as explicit errors.
 Both transport loops send checked framing followed by the exact owned body, without collecting large file-backed payloads.
 Resident bytes are written directly; readers use bounded asynchronous copy.
@@ -190,7 +190,7 @@ Declare `requires_live_cache()` when the decorator needs that observer.
 No membership is allocated before the composed factory opens a session.
 To preserve readers instead of shedding them, implement `wait_write` using `output.wait_below(entry_target, byte_target)` and do not call `revoke_lagging`.
 The [public-host integration test](tests/policy_injection.rs) contains a complete application decorator and bounded test policy, including durable-pressure waiting.
-Its policy allows only small event submissions; a production policy must also decide admission for blob and directory writes.
+Its policy allows only small event submissions; a production policy must also decide admission for blob and node writes.
 Custom policies must provide their own bounded request/byte charges, reader permits, admission decisions, and observation-error classification.
 An observation failure before source invocation must not classify the refused operation as ambiguous.
 There is no hidden default shedding task: `ReaderShedding` runs only when explicitly included.

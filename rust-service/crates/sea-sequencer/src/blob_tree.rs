@@ -52,22 +52,19 @@ pub(super) fn open<S: SeaStorage + 'static>(
                 let size = body.len();
                 (BlobTreeBodyItem::Blob { id, body }, size)
             }
-            BlobTreeId::Directory(id) => {
-                let directory = view
+            BlobTreeId::Node(id) => {
+                let node = view
                     .blobs()
-                    .get_directory(id)
+                    .get_node(id)
                     .await
                     .map_err(SessionError::Storage)?;
-                let (encoded, actual) = directory
+                let (encoded, actual) = node
                     .encode_with_id()
-                    .map_err(|_| SessionError::Corrupt("invalid directory encoding"))?;
+                    .map_err(|_| SessionError::Corrupt("invalid node encoding"))?;
                 if actual != id {
-                    return Err(SessionError::Corrupt("directory identity mismatch"));
+                    return Err(SessionError::Corrupt("node identity mismatch"));
                 }
-                (
-                    BlobTreeBodyItem::Directory { id, directory },
-                    encoded.len() as u64,
-                )
+                (BlobTreeBodyItem::Node { id, node }, encoded.len() as u64)
             }
         };
         if state.items > 0 && size > (MAX_BLOB_TREE_BYTES as u64).saturating_sub(state.bytes) {
@@ -75,8 +72,8 @@ pub(super) fn open<S: SeaStorage + 'static>(
         }
         state.bytes = state.bytes.saturating_add(size);
         state.items += 1;
-        if let BlobTreeBodyItem::Directory { directory, .. } = &item {
-            for child in directory.entries().values() {
+        if let BlobTreeBodyItem::Node { node, .. } = &item {
+            for (index, child) in node.children().iter().enumerate() {
                 if state.work >= MAX_BLOB_TREE_WORK
                     || state.extras >= state.hint.max_extra_items
                     || state.extras as usize >= MAX_BLOB_TREE_ITEMS
@@ -84,8 +81,8 @@ pub(super) fn open<S: SeaStorage + 'static>(
                     break;
                 }
                 state.work += 1;
-                if (state.hint.include_descendant_blobs
-                    || matches!(child, BlobTreeId::Directory(_)))
+                if (index < state.hint.blob_child_prefix as usize
+                    || matches!(child, BlobTreeId::Node(_)))
                     && state.seen.insert(*child)
                 {
                     state.extras += 1;
@@ -110,9 +107,7 @@ pub(super) fn materialize<E: sea_core::ClassifiedError>(
                 id,
                 bytes: body.collect().await.map_err(SessionError::BlobRead)?,
             },
-            BlobTreeBodyItem::Directory { id, directory } => {
-                BlobTreeItem::Directory { id, directory }
-            }
+            BlobTreeBodyItem::Node { id, node } => BlobTreeItem::Node { id, node },
         };
         Ok(Some((item, source)))
     }))
@@ -134,7 +129,7 @@ mod tests {
     use bytes::Bytes;
     use futures_util::{StreamExt, TryStreamExt};
     use sea_core::{
-        BlobDirectory, BlobId, ClassifiedError, ErrorKind, SeaArchive,
+        BlobId, BlobTreeNode, ClassifiedError, ErrorKind, SeaArchive,
         storage::{LoadStart, StorageHandle},
     };
     use sea_memory::MemoryStorage;
@@ -176,23 +171,108 @@ mod tests {
             .unwrap()
     }
 
-    async fn directory(
-        session: &LocalSession<MemoryStorage>,
-        children: &[(&str, BlobTreeId)],
-    ) -> BlobTreeId {
+    /// Publishes a node in the same document as its children.
+    async fn node(session: &LocalSession<MemoryStorage>, children: &[BlobTreeId]) -> BlobTreeId {
         session
-            .put_directory(
-                BlobDirectory::new(
-                    children
-                        .iter()
-                        .map(|(name, id)| ((*name).into(), *id))
-                        .collect(),
-                )
-                .unwrap(),
-            )
+            .put_node(BlobTreeNode::new(children.to_vec()))
             .await
             .unwrap()
             .id()
+    }
+
+    #[tokio::test]
+    async fn opening_and_explicit_reads_apply_the_prefix_at_each_node_before_deduplication() {
+        use sea_core::{
+            Event, EventSubmission, SeaSnapshotCoordinator, SnapshotParticipation,
+            storage::Snapshot,
+        };
+        let session = session().await;
+        let leaf = session
+            .put_blob(Bytes::from_static(b"leaf"))
+            .await
+            .unwrap()
+            .id();
+        let other = session
+            .put_blob(Bytes::from_static(b"other"))
+            .await
+            .unwrap()
+            .id();
+        let last = session
+            .put_blob(Bytes::from_static(b"last"))
+            .await
+            .unwrap()
+            .id();
+        let inner = node(&session, &[leaf, other, last]).await;
+        let empty = node(&session, &[]).await;
+        let root = node(&session, &[inner, leaf, empty]).await;
+        let position = session
+            .submit(EventSubmission {
+                reference: None,
+                event: Event {
+                    payload: Bytes::new(),
+                    blob_tree: Some(root),
+                },
+            })
+            .await
+            .unwrap();
+        let _authority = session
+            .coordinate_snapshots(SnapshotParticipation::ClientSelected)
+            .await
+            .unwrap();
+        session
+            .publish_snapshot(
+                None,
+                None,
+                Snapshot {
+                    root: session.resolve_tree(root).await.unwrap().unwrap(),
+                    at_event: session.resolve_position(position).await.unwrap().unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        for (blob_child_prefix, expected) in [
+            (0, vec![root, inner, empty]),
+            (1, vec![root, inner, empty, leaf]),
+            (2, vec![root, inner, leaf, empty, other]),
+            (u32::MAX, vec![root, inner, leaf, empty, other, last]),
+        ] {
+            let hint = BlobTreeHint {
+                blob_child_prefix,
+                max_extra_items: 10,
+            };
+            let load = session.load(LoadStart::LatestSnapshot, hint).await.unwrap();
+            for content in [load.content, session.get_blob_trees(vec![root], hint)] {
+                let items: Vec<_> = content
+                    .map_ok(|item| item.id())
+                    .try_collect()
+                    .await
+                    .unwrap();
+                assert_eq!(items, expected);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn skipped_and_repeated_edges_exhaust_the_work_budget() {
+        let session = session().await;
+        let leaf = session.put_blob(Bytes::new()).await.unwrap().id();
+        let empty = node(&session, &[]).await;
+        let mut children = vec![leaf; MAX_BLOB_TREE_WORK];
+        children.push(empty);
+        let root = node(&session, &children).await;
+        for (blob_child_prefix, expected) in [(0, vec![root]), (u32::MAX, vec![root, leaf])] {
+            let hint = BlobTreeHint {
+                blob_child_prefix,
+                max_extra_items: 2,
+            };
+            let items: Vec<_> = session
+                .get_blob_trees(vec![root], hint)
+                .map_ok(|item| item.id())
+                .try_collect()
+                .await
+                .unwrap();
+            assert_eq!(items, expected);
+        }
     }
 
     #[tokio::test]
@@ -208,15 +288,15 @@ mod tests {
             .await
             .unwrap()
             .id();
-        let deep = directory(&session, &[("leaf", leaf)]).await;
-        let left = directory(&session, &[("deep", deep), ("leaf", leaf)]).await;
-        let right = directory(&session, &[("deep", deep), ("other", other)]).await;
-        let root = directory(&session, &[("left", left), ("right", right)]).await;
+        let deep = node(&session, &[leaf]).await;
+        let left = node(&session, &[deep, leaf]).await;
+        let right = node(&session, &[deep, other]).await;
+        let root = node(&session, &[left, right]).await;
         let items: Vec<_> = session
             .get_blob_trees(
                 vec![root, leaf, root],
                 BlobTreeHint {
-                    include_descendant_blobs: true,
+                    blob_child_prefix: u32::MAX,
                     max_extra_items: 10,
                 },
             )
@@ -231,7 +311,7 @@ mod tests {
             .get_blob_trees(
                 vec![root, leaf],
                 BlobTreeHint {
-                    include_descendant_blobs: false,
+                    blob_child_prefix: 0,
                     max_extra_items: 10,
                 },
             )
@@ -246,7 +326,7 @@ mod tests {
             .get_blob_trees(
                 vec![root, left],
                 BlobTreeHint {
-                    include_descendant_blobs: false,
+                    blob_child_prefix: 0,
                     max_extra_items: 1,
                 },
             )
@@ -267,7 +347,7 @@ mod tests {
             .await
             .unwrap()
             .id();
-        let root = directory(&session, &[("leaf", leaf)]).await;
+        let root = node(&session, &[leaf]).await;
         let items: Vec<_> = session
             .get_blob_trees(vec![root], BlobTreeHint::default())
             .try_collect()
@@ -279,7 +359,7 @@ mod tests {
                 .load(
                     start,
                     BlobTreeHint {
-                        include_descendant_blobs: true,
+                        blob_child_prefix: u32::MAX,
                         max_extra_items: u32::MAX,
                     },
                 )
@@ -330,7 +410,6 @@ mod tests {
     async fn accepts_the_full_root_budget_and_bounds_descendant_responses() {
         let session = session().await;
         let mut roots = Vec::new();
-        let mut entries = Vec::new();
         for index in 0..MAX_BLOB_TREE_ROOTS {
             let id = session
                 .put_blob(Bytes::from(index.to_le_bytes().to_vec()))
@@ -338,7 +417,6 @@ mod tests {
                 .unwrap()
                 .id();
             roots.push(id);
-            entries.push((index.to_string(), id));
         }
         let items: Vec<_> = session
             .get_blob_trees(roots.clone(), BlobTreeHint::default())
@@ -351,7 +429,7 @@ mod tests {
         );
 
         let root = session
-            .put_directory(BlobDirectory::new(entries.into_iter().collect()).unwrap())
+            .put_node(BlobTreeNode::new(roots.clone()))
             .await
             .unwrap()
             .id();
@@ -359,7 +437,7 @@ mod tests {
             .get_blob_trees(
                 vec![root],
                 BlobTreeHint {
-                    include_descendant_blobs: true,
+                    blob_child_prefix: u32::MAX,
                     max_extra_items: u32::MAX,
                 },
             )

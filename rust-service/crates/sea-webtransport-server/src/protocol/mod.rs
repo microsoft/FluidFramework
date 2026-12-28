@@ -52,7 +52,7 @@ pub type SeaResponseStream = Pin<Box<dyn Stream<Item = protocol::Response> + Sen
 
 /// Server-owned content output; readers never enter the serializable wire schema.
 pub enum SeaContentResponse {
-    /// An ordinary materialized protocol response, including directories and terminal markers.
+    /// An ordinary materialized protocol response, including nodes and terminal markers.
     Message(protocol::Response),
     /// An owned leaf whose bytes have not been read for serialization.
     Blob {

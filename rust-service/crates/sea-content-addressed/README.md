@@ -1,9 +1,10 @@
 # Sea Content Addressed
 
-`sea-content-addressed` stores immutable BLAKE3-addressed blobs and canonical blob directories on a local filesystem.
+`sea-content-addressed` stores immutable BLAKE3-addressed blobs and ordered nodes on a local filesystem.
 
-`ContentStore` uses `BlobDirectory` and the typed blob and directory identities from `sea-core`.
-Blob and directory data occupy separate namespaces below the store root.
+`ContentStore` uses `BlobTreeNode` and the typed blob and node identities from `sea-core`.
+The physical `blobs` and `directories` paths are unchanged.
+The `.sea-format` marker identifies ordered-node stores. Use a fresh root; unmarked older stores are rejected.
 The constructor owns durable namespace creation.
 It synchronizes namespace bindings bottom-up from the canonical root through its filesystem before returning, including newly created ancestor names.
 On Unix, synchronization stops before an ancestor on a different device; mount configuration remains outside the store's guarantee.
@@ -13,21 +14,23 @@ Initialization propagates creation, metadata, canonicalization, and synchronizat
 
 `ContentStore` implements `sea_core::storage::BlobStore` and `ReferenceableStore` directly over the immutable object engine.
 Use the trait methods to obtain `storage::ContentHandle` availability evidence; the existing synchronous methods remain lower-level identity-based object primitives.
-Trait-based directory publication verifies every transitive child before publication.
-Low-level synchronous directory publication validates encoding but not closure.
+Trait-based node publication verifies every transitive child before publication.
+Low-level synchronous node publication validates encoding but not closure.
 Resolution and availability checks use the same policy, visiting shared subtrees once; a stored root with a missing descendant is corrupt rather than absent.
 Private handles record canonical namespace provenance, do not retain writer ownership, and can be revalidated by a reopened compatible store.
 An equal identity from a different namespace does not establish availability.
 
 ## Publication and Verification
 
-Blob and directory publication writes a same-directory temporary file, synchronizes it, atomically hard-links it to its identity path without replacing existing content, removes the temporary link, and synchronizes the destination directory before acknowledgement.
+Blob and node publication writes a same-directory temporary file, synchronizes it, atomically hard-links it to its identity path without replacing existing content, removes the temporary link, and synchronizes the destination directory before acknowledgement.
+If another publisher or an interrupted attempt already owns a staging name, publication retries with a fresh name and leaves the existing file untouched.
+The format marker follows the same rule, so an abandoned staging file does not block reopening.
 Repeated publication verifies and reuses an existing immutable object only when its bytes match.
 It synchronizes the containing directory before acknowledgement, including when a concurrent publisher installed the object.
 
-Directory encoding and identity validation are delegated to `sea-core`.
+Node encoding and identity validation are delegated to `sea-core`.
 Reads enforce configured byte limits.
-Ordinary blob reads trust published bytes without recomputing their identity; directory reads still validate their encoding and identity.
+Ordinary blob reads trust published bytes without recomputing their identity; node reads still validate their encoding and identity.
 Same-length corruption or a truncated blob can therefore be returned successfully.
 Publication collision checks and transitive availability verification still check blob identities.
 Consumers requiring content-address validation must verify the stored representation before decoding compression or encryption.

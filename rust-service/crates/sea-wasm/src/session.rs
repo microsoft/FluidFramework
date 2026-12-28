@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use sea_core::{
-    BlobDirectory, BlobTreeHint, BlobTreeId, BlobTreeStream, ClassifiedError, ErrorKind,
+    BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, ErrorKind,
     EventPosition, SeaArchive, SeaAuthorSession, SeaService, SeaSession, SeaSnapshotCoordinator,
     SessionLoad, SnapshotCoordination,
     archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
@@ -231,12 +231,9 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         )
     }
 
-    async fn put_directory(
-        &self,
-        directory: BlobDirectory,
-    ) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
         self.inner
-            .put_directory(directory)
+            .put_node(node)
             .await
             .map(BindingHandle::new)
             .map_err(|error| BindingError::from_error(&error))

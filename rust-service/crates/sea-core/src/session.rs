@@ -23,7 +23,7 @@ use futures_util::StreamExt as _;
 pub use crate::blob_tree::{BlobTreeHint, BlobTreeItem, BlobTreeStream};
 use crate::storage::{ArchiveStream, LoadStart, Snapshot, StorageHandle};
 use crate::{
-    BlobDirectory, BlobTreeId, EventPosition,
+    BlobTreeId, BlobTreeNode, EventPosition,
     archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
 };
 
@@ -136,11 +136,8 @@ pub trait SeaArchive: crate::SeaService {
                 .map(|item| item.map(BlobTreeItem::into_body)),
         )
     }
-    /// Publishes a complete directory tree.
-    async fn put_directory(
-        &self,
-        directory: BlobDirectory,
-    ) -> Result<Self::BlobHandle, Self::Error>;
+    /// Publishes a complete node tree.
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error>;
     /// Resolves an available tree identity at the receiving boundary.
     async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error>;
     /// Resolves any committed session-event position for snapshot publication.

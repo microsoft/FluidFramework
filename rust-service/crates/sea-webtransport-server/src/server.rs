@@ -2405,12 +2405,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn small_directories_complete_without_any_credit_roundtrip() {
+    async fn small_nodes_complete_without_any_credit_roundtrip() {
         let mut harness = LoadHarness::start(
             Box::pin(stream::pending()),
             Box::pin(stream::iter((0..326).map(|_| {
                 protocol::Response::BlobTree {
-                    id: protocol::TreeId::Directory([0; 32]),
+                    id: protocol::TreeId::Node([0; 32]),
                     payload: vec![0; 64],
                 }
             }))),
@@ -3210,6 +3210,80 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn server_rejects_nodes_that_fit_only_the_publication_frame() {
+        use sea_core::{
+            BlobTreeId, BlobTreeNode, SeaArchive as _,
+            storage::{SeaStorage as _, StorageHandle as _},
+        };
+        use sea_memory::MemoryStorage;
+        use sea_sequencer::session::LocalSequencer;
+
+        let (_, view) = MemoryStorage::new().create_view().await.unwrap();
+        let sequencer = LocalSequencer::<MemoryStorage>::recover(view)
+            .await
+            .unwrap();
+        let session = Arc::new(sequencer.open_session(None).await.unwrap());
+        let leaf = session.put_blob(bytes::Bytes::new()).await.unwrap().id();
+        let service = Arc::new(crate::SessionDispatcher::new(session.clone()));
+        let role = protocol::StreamRole::Content;
+        let accepted = BlobTreeNode::new(vec![leaf; 2]);
+        let rejected = BlobTreeNode::new(vec![leaf; 3]);
+        let config = TransportConfig {
+            max_frame_bytes: protocol::encode_blob_tree_prefix(
+                role,
+                protocol::TreeId::Node([0; 32]),
+                accepted.encoded_len().unwrap() as u64,
+                protocol::Limits::default(),
+            )
+            .unwrap()
+            .encoded_len(),
+            ..TransportConfig::default()
+        };
+        let (requests, receive) = tokio::sync::mpsc::unbounded_channel();
+        for node in [&accepted, &rejected] {
+            // A peer with a higher limit can send both requests to this server.
+            let frame = protocol::encode_request_frame(
+                role,
+                &protocol::Request::PutNode { node: node.clone() },
+                protocol::Limits::default(),
+            )
+            .unwrap();
+            assert!(frame.len() <= config.max_frame_bytes);
+            requests.send(frame).unwrap();
+        }
+        drop(requests);
+        let (_stop, stopped) = watch::channel(false);
+        let result = serve_content_stream(
+            TestSend {
+                writes: Arc::new(AtomicUsize::new(0)),
+                responses: None,
+                stopped,
+                fail: Arc::new(AtomicBool::new(false)),
+                finished: Arc::new(AtomicBool::new(false)),
+            },
+            TestReceive(receive),
+            service,
+            &config,
+            &Metrics::default(),
+            role,
+            protocol::Request::OpenContentStream {
+                authority: Vec::new(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(WebTransportError::SeaProtocol(
+                protocol::ProtocolError::FrameTooLarge
+            ))
+        ));
+        for (node, expected) in [(accepted, true), (rejected, false)] {
+            let id = BlobTreeId::Node(node.id().unwrap());
+            assert_eq!(session.resolve_tree(id).await.unwrap().is_some(), expected);
         }
     }
 

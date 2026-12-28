@@ -11,7 +11,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use sea_core::{BlobDirectory, BlobDirectoryId, BlobId};
+use sea_core::{BlobId, BlobTreeNode, BlobTreeNodeId};
 use thiserror::Error;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
@@ -21,15 +21,15 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 pub struct StoreConfig {
     /// Maximum stored bytes in one leaf.
     pub max_blob_bytes: u64,
-    /// Maximum canonical bytes in one directory.
-    pub max_directory_bytes: u64,
+    /// Maximum canonical bytes in one node.
+    pub max_node_bytes: u64,
 }
 
 impl Default for StoreConfig {
     fn default() -> Self {
         Self {
             max_blob_bytes: 512 * 1024,
-            max_directory_bytes: 4 * 1024 * 1024,
+            max_node_bytes: 4 * 1024 * 1024,
         }
     }
 }
@@ -48,9 +48,9 @@ pub enum StoreError {
         /// Configured maximum.
         maximum: u64,
     },
-    /// A directory encoding exceeds its configured bound.
-    #[error("directory has {actual} bytes; maximum is {maximum}")]
-    DirectoryTooLarge {
+    /// A node encoding exceeds its configured bound.
+    #[error("node has {actual} bytes; maximum is {maximum}")]
+    NodeTooLarge {
         /// Actual canonical bytes.
         actual: u64,
         /// Configured maximum.
@@ -72,7 +72,7 @@ pub enum StoreError {
 pub struct ContentStore {
     root: PathBuf,
     blobs: PathBuf,
-    directories: PathBuf,
+    nodes: PathBuf,
     config: StoreConfig,
 }
 
@@ -98,17 +98,23 @@ impl ContentStore {
         synchronize: impl FnMut(&Path) -> std::io::Result<()>,
     ) -> Result<Self, StoreError> {
         let blobs = root.join("blobs");
-        let directories = root.join("directories");
+        let nodes = root.join("directories");
+        // The old layout used the same paths, even for an empty store.
+        if (blobs.try_exists()? || nodes.try_exists()?) && !root.join(".sea-format").try_exists()? {
+            return Err(StoreError::Corrupt("incompatible content store format"));
+        }
+        fs::create_dir_all(root)?;
+        publish(root, ".sea-format", b"sea:ordered-nodes:v1")?;
         fs::create_dir_all(&blobs)?;
-        fs::create_dir_all(&directories)?;
+        fs::create_dir_all(&nodes)?;
         let root = fs::canonicalize(root)?;
         sync_namespace(&root, synchronize)?;
         let blobs = root.join("blobs");
-        let directories = root.join("directories");
+        let nodes = root.join("directories");
         Ok(Self {
             root,
             blobs,
-            directories,
+            nodes,
             config,
         })
     }
@@ -152,48 +158,47 @@ impl ContentStore {
         Ok(Bytes::from(bytes))
     }
 
-    /// Publishes or deduplicates one immutable directory without checking child availability.
+    /// Publishes or deduplicates one immutable node without checking child availability.
     ///
-    /// Use [`sea_core::storage::BlobStore::put_directory`] to verify the complete tree.
+    /// Use [`sea_core::storage::BlobStore::put_node`] to verify the complete tree.
     ///
     /// # Errors
     ///
     /// Returns an error when canonical encoding, bounds, or durable publication fails.
-    pub fn put_directory(&self, directory: &BlobDirectory) -> Result<BlobDirectoryId, StoreError> {
-        let encoded = directory
-            .encode()
-            .map_err(|_| StoreError::Corrupt("directory cannot be encoded"))?;
-        let length = u64::try_from(encoded.len()).map_err(|_| StoreError::DirectoryTooLarge {
+    pub fn put_node(&self, node: &BlobTreeNode) -> Result<BlobTreeNodeId, StoreError> {
+        let length = node.encoded_len().map_err(|_| StoreError::NodeTooLarge {
             actual: u64::MAX,
-            maximum: self.config.max_directory_bytes,
-        })?;
-        if length > self.config.max_directory_bytes {
-            return Err(StoreError::DirectoryTooLarge {
+            maximum: self.config.max_node_bytes,
+        })? as u64;
+        if length > self.config.max_node_bytes {
+            return Err(StoreError::NodeTooLarge {
                 actual: length,
-                maximum: self.config.max_directory_bytes,
+                maximum: self.config.max_node_bytes,
             });
         }
-        let id = BlobDirectoryId::for_encoded_bytes(&encoded);
-        publish(&self.directories, &hex(id.as_bytes()), &encoded)?;
+        let (encoded, id) = node
+            .encode_with_id()
+            .map_err(|_| StoreError::Corrupt("node cannot be encoded"))?;
+        publish(&self.nodes, &hex(id.as_bytes()), &encoded)?;
         Ok(id)
     }
 
-    /// Fetches and verifies one immutable directory.
+    /// Fetches and verifies one immutable node.
     ///
     /// # Errors
     ///
-    /// Returns an error when the directory is missing, malformed, oversized, or corrupt.
-    pub fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory, StoreError> {
+    /// Returns an error when the node is missing, malformed, oversized, or corrupt.
+    pub fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, StoreError> {
         let encoded = read_bounded(
-            &self.directories.join(hex(id.as_bytes())),
-            self.config.max_directory_bytes,
+            &self.nodes.join(hex(id.as_bytes())),
+            self.config.max_node_bytes,
         )?;
-        let directory = BlobDirectory::decode(&encoded)
-            .map_err(|_| StoreError::Corrupt("directory encoding is invalid"))?;
-        if BlobDirectoryId::for_encoded_bytes(&encoded) != id {
-            return Err(StoreError::Corrupt("directory identity mismatch"));
+        let node = BlobTreeNode::decode(&encoded)
+            .map_err(|_| StoreError::Corrupt("node encoding is invalid"))?;
+        if BlobTreeNodeId::for_encoded_bytes(&encoded) != id {
+            return Err(StoreError::Corrupt("node identity mismatch"));
         }
-        Ok(directory)
+        Ok(node)
     }
 
     /// Returns the store's root directory.
@@ -239,46 +244,48 @@ fn publish_with_sync(
         verify_existing(&target, bytes)?;
         return synchronize(directory);
     }
-    let temporary = directory.join(format!(
-        ".{name}.{}.tmp",
-        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
-    ));
-    publish_new(directory, &target, &temporary, bytes, synchronize)
+    let next_path = || {
+        directory.join(format!(
+            ".{name}.{}.tmp",
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ))
+    };
+    publish_new(directory, &target, next_path, bytes, synchronize)
 }
 
 /// Publishes through a fresh staging path and removes only a file created by this attempt.
 fn publish_new(
     directory: &Path,
     target: &Path,
-    temporary: &Path,
+    mut next_path: impl FnMut() -> PathBuf,
     bytes: &[u8],
     synchronize: impl FnOnce(&Path) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temporary)?;
+    // The counter restarts in each process. Never claim or remove another attempt's file.
+    let (temporary, mut file) = loop {
+        let path = next_path();
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => break (path, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    };
     let result = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        match fs::hard_link(temporary, target) {
-            Ok(()) => {
-                fs::remove_file(temporary)?;
-                synchronize(directory)
-            }
+        match fs::hard_link(&temporary, target) {
+            Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                fs::remove_file(temporary)?;
-                verify_existing(target, bytes)?;
-                synchronize(directory)
+                verify_existing(target, bytes)
             }
             Err(error) => Err(error.into()),
         }
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    let cleanup = fs::remove_file(temporary);
+    result?;
+    cleanup?;
+    synchronize(directory)
 }
 
 fn verify_existing(path: &Path, expected: &[u8]) -> Result<(), StoreError> {
@@ -341,7 +348,7 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, sync::atomic::AtomicU64};
+    use std::sync::atomic::AtomicU64;
 
     use sea_core::BlobTreeId;
 
@@ -422,16 +429,24 @@ mod tests {
     }
 
     #[test]
-    fn blobs_and_directories_reopen_and_verify() {
+    fn rejects_unmarked_content_before_creating_any_files() {
+        let root = test_directory();
+        fs::create_dir_all(root.join("directories")).unwrap();
+        assert!(matches!(
+            ContentStore::open(&root, StoreConfig::default()),
+            Err(StoreError::Corrupt("incompatible content store format"))
+        ));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn blobs_and_nodes_reopen_and_verify() {
         let root = test_directory();
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
         let blob = store.put_blob(&Bytes::from_static(b"content")).unwrap();
-        let directory = BlobDirectory::new(BTreeMap::from([(
-            "leaf".to_owned(),
-            BlobTreeId::Blob(blob),
-        )]))
-        .unwrap();
-        let directory_id = store.put_directory(&directory).unwrap();
+        let node = BlobTreeNode::new(vec![BlobTreeId::Blob(blob)]);
+        let node_id = store.put_node(&node).unwrap();
         drop(store);
 
         let reopened = ContentStore::open(&root, StoreConfig::default()).unwrap();
@@ -439,7 +454,7 @@ mod tests {
             reopened.get_blob(blob).unwrap(),
             Bytes::from_static(b"content")
         );
-        assert_eq!(reopened.get_directory(directory_id).unwrap(), directory);
+        assert_eq!(reopened.get_node(node_id).unwrap(), node);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -450,7 +465,7 @@ mod tests {
             &root,
             StoreConfig {
                 max_blob_bytes: 3,
-                max_directory_bytes: 1024,
+                max_node_bytes: 1024,
             },
         )
         .unwrap();
@@ -479,88 +494,77 @@ mod tests {
     }
 
     #[test]
-    fn rejects_directory_bounds_and_corruption() {
+    fn rejects_node_bounds_and_corruption() {
         let root = test_directory();
-        let directory = BlobDirectory::new(BTreeMap::new()).unwrap();
+        let node = BlobTreeNode::default();
         let bounded_store = ContentStore::open(
             &root,
             StoreConfig {
                 max_blob_bytes: 1024,
-                max_directory_bytes: 0,
+                max_node_bytes: 0,
             },
         )
         .unwrap();
         assert!(matches!(
-            bounded_store.put_directory(&directory),
-            Err(StoreError::DirectoryTooLarge {
+            bounded_store.put_node(&node),
+            Err(StoreError::NodeTooLarge {
                 actual: 4,
                 maximum: 0
             })
         ));
-        assert_eq!(fs::read_dir(&bounded_store.directories).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&bounded_store.nodes).unwrap().count(), 0);
         drop(bounded_store);
 
         let boundary_store = ContentStore::open(
             &root,
             StoreConfig {
                 max_blob_bytes: 1024,
-                max_directory_bytes: 4,
+                max_node_bytes: 4,
             },
         )
         .unwrap();
-        let boundary_id = boundary_store.put_directory(&directory).unwrap();
-        assert_eq!(
-            boundary_store.get_directory(boundary_id).unwrap(),
-            directory
-        );
+        let boundary_id = boundary_store.put_node(&node).unwrap();
+        assert_eq!(boundary_store.get_node(boundary_id).unwrap(), node);
         fs::write(
-            boundary_store.directories.join(hex(boundary_id.as_bytes())),
+            boundary_store.nodes.join(hex(boundary_id.as_bytes())),
             b"extra",
         )
         .unwrap();
         assert!(matches!(
-            boundary_store.get_directory(boundary_id),
+            boundary_store.get_node(boundary_id),
             Err(StoreError::Corrupt(
                 "stored object exceeds configured bound"
             ))
         ));
-        fs::remove_file(boundary_store.directories.join(hex(boundary_id.as_bytes()))).unwrap();
+        fs::remove_file(boundary_store.nodes.join(hex(boundary_id.as_bytes()))).unwrap();
         drop(boundary_store);
 
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
-        let directory_id = store.put_directory(&directory).unwrap();
-        fs::write(
-            store.directories.join(hex(directory_id.as_bytes())),
-            b"invalid",
-        )
-        .unwrap();
+        let node_id = store.put_node(&node).unwrap();
+        fs::write(store.nodes.join(hex(node_id.as_bytes())), b"invalid").unwrap();
         assert!(matches!(
-            store.get_directory(directory_id),
-            Err(StoreError::Corrupt("directory encoding is invalid"))
+            store.get_node(node_id),
+            Err(StoreError::Corrupt("node encoding is invalid"))
         ));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn rejects_directory_identity_mismatch() {
+    fn rejects_node_identity_mismatch() {
         let root = test_directory();
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
-        let expected = BlobDirectory::new(BTreeMap::new()).unwrap();
-        let expected_id = store.put_directory(&expected).unwrap();
-        let different = BlobDirectory::new(BTreeMap::from([(
-            "leaf".to_owned(),
-            BlobTreeId::Blob(BlobId::for_bytes(b"different")),
-        )]))
-        .unwrap();
+        let expected = BlobTreeNode::default();
+        let expected_id = store.put_node(&expected).unwrap();
+        let different = BlobTreeNode::new(vec![BlobTreeId::Blob(BlobId::for_bytes(b"different"))]);
         fs::write(
-            store.directories.join(hex(expected_id.as_bytes())),
+            store.nodes.join(hex(expected_id.as_bytes())),
             different.encode().unwrap(),
         )
         .unwrap();
 
         assert!(matches!(
-            store.get_directory(expected_id),
-            Err(StoreError::Corrupt("directory identity mismatch"))
+            store.get_node(expected_id),
+            Err(StoreError::Corrupt("node identity mismatch"))
         ));
         fs::remove_dir_all(root).unwrap();
     }
@@ -593,36 +597,49 @@ mod tests {
     }
 
     #[test]
-    fn publication_cleanup_preserves_unowned_staging_files() {
+    fn format_marker_skips_abandoned_staging_files_after_restart() {
+        let root = test_directory();
+        fs::create_dir_all(&root).unwrap();
+        let abandoned = root.join("..sea-format.1.tmp");
+        fs::write(&abandoned, b"other publisher").unwrap();
+        let mut names = [abandoned.clone(), root.join("..sea-format.2.tmp")].into_iter();
+        publish_new(
+            &root,
+            &root.join(".sea-format"),
+            || names.next().unwrap(),
+            b"sea:ordered-nodes:v1",
+            sync_directory,
+        )
+        .unwrap();
+        ContentStore::open(&root, StoreConfig::default()).unwrap();
+        assert_eq!(fs::read(&abandoned).unwrap(), b"other publisher");
+        assert!(!root.join("..sea-format.2.tmp").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn publication_cleanup_preserves_existing_content() {
         let root = test_directory();
         fs::create_dir_all(&root).unwrap();
         let target = root.join("object");
         let staging = root.join("staging");
-        fs::write(&staging, b"other publisher").unwrap();
-        assert!(matches!(
-            publish_new(&root, &target, &staging, b"new", sync_directory),
-            Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists
-        ));
-        let unowned_content = fs::read(&staging).ok();
-        assert!(!target.exists());
-
-        if staging.exists() {
-            fs::remove_file(&staging).unwrap();
-        }
         fs::write(&target, b"existing").unwrap();
         assert!(matches!(
-            publish_new(&root, &target, &staging, b"new", sync_directory),
+            publish_new(&root, &target, || staging.clone(), b"new", sync_directory),
             Err(StoreError::Corrupt(_))
         ));
         assert_eq!(fs::read(&target).unwrap(), b"existing");
         assert!(!staging.exists(), "an owned failed publication is cleaned");
-        publish_new(&root, &target, &staging, b"existing", sync_directory).unwrap();
+        publish_new(
+            &root,
+            &target,
+            || staging.clone(),
+            b"existing",
+            sync_directory,
+        )
+        .unwrap();
         assert!(!staging.exists(), "a deduplicated race is cleaned");
         fs::remove_dir_all(root).unwrap();
-        assert_eq!(
-            unowned_content.as_deref(),
-            Some(b"other publisher".as_slice())
-        );
     }
 
     #[test]
@@ -637,7 +654,7 @@ mod tests {
             Err(StoreError::Io(std::io::ErrorKind::PermissionDenied.into()))
         };
         let existing = publish_with_sync(&root, "object", b"existing", reject_sync);
-        let racing = publish_new(&root, &target, &staging, b"existing", reject_sync);
+        let racing = publish_new(&root, &target, || staging.clone(), b"existing", reject_sync);
         let fresh = publish_with_sync(&root, "fresh", b"new", reject_sync);
         assert!(!staging.exists());
         assert_eq!(fs::read(&target).unwrap(), b"existing");

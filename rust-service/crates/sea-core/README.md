@@ -5,7 +5,7 @@
 ## Contracts
 
 - `EventPosition` is an ordered `u64` newtype with a canonical eight-byte encoding. Ordering is meaningful only within one archive; adjacency and a starting value are not part of the contract.
-- `BlobId` and `BlobDirectoryId` use domain-separated BLAKE3 identities, while `BlobTreeId` preserves the leaf-or-directory kind.
+- `BlobId` and `BlobTreeNodeId` use domain-separated BLAKE3 identities, while `BlobTreeId` preserves the leaf-or-node kind.
 - `storage::Snapshot` holds tree and committed-event availability handles; its version is the event position, not a separate publication identity.
 - `storage::SeaStorage` allocates document IDs and exclusively opens blob, event, and snapshot components. `SeaView` composes their dependency checks and publication order.
 - `session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator}` separate content/history, ordered authors, and conditional snapshot coordination. `SeaSession` is their convenience marker.
@@ -37,6 +37,16 @@ The host owns active-document caching and sequencer lifetime.
 `Snapshot<BlobHandle, EventHandle>` carries availability handles and is shared by snapshot lookup, publication, and loading.
 Snapshot archives use event positions as their positions; initial empty state has no snapshot publication.
 
+### Ordered content
+
+`BlobTreeNode` is an immutable sequence of typed references.
+The empty sequence and repeated references are valid. Applications own names and other edge metadata.
+Each node starts with a big-endian `u32` count, then one tag byte (`0` for a blob, `1` for a node) and 32 digest bytes per child.
+The canonical size is `4 + 33 * count` bytes.
+Node identities hash `sea:node:v1` followed by NUL and the canonical bytes in order.
+Blob identities retain the `sea:blob:v2` domain.
+Publishing a node requires every referenced object to be available, including ordinary blobs used for application metadata.
+
 ### Loading
 
 `get_snapshot` and `load` share these `LoadStart` policies:
@@ -54,8 +64,10 @@ Use a selected snapshot plus bounded `read` to reconstruct a fixed event positio
 Session `load(start, hint)` also returns a separate finite `content` stream rooted at the selected snapshot.
 No selected snapshot means an empty content stream; content polling does not control event polling.
 `SeaArchive::get_blob_trees(roots, hint)` returns explicit roots first, followed by breadth-first descendants, deduplicated by typed identity.
-`BlobTreeHint::default()` requests no extras; `max_extra_items` counts unique additional directories and, when `include_descendant_blobs` is true, leaves.
-Explicit blob roots remain eligible regardless of that flag.
+`BlobTreeHint::default()` requests no extras; `max_extra_items` counts additional unique objects across the entire request.
+At each node, all node children qualify, as do blob children whose zero-based index among **all** children is below `blob_child_prefix`.
+Zero selects nodes only, one also selects a blob at index zero, and `u32::MAX` selects all children.
+Explicit roots remain eligible regardless of the prefix.
 Empty requests produce no items.
 A nonempty successful response includes its first root, but normal completion can truncate later roots or descendants at implementation limits.
 Track missing identities and request them explicitly; stream completion does not prove complete subtree coverage.
@@ -68,9 +80,9 @@ Readers are `Send` on native targets and may be browser-local on WASM.
 Dropping a body cannot cancel filesystem work already dispatched by a backend.
 Requests accept up to 4,096 explicit roots, including duplicates.
 Responses remain limited to 4,096 unique items and a soft 16 MiB byte budget, with an oversized first root allowed to ensure progress.
-Traversal inspects at most 65,536 directory entries and queues at most 4,096 additional identities, independently of explicit roots.
+Traversal inspects at most 65,536 edges and queues at most 4,096 additional identities, independently of explicit roots.
 These are fixed execution budgets, not adaptive resource-pressure detection.
-`SeaArchiveExt` provides single-root `get_blob` and `get_directory` convenience methods, separate from the session primitives.
+`SeaArchiveExt` provides single-root `get_blob` and `get_node` convenience methods, separate from the session primitives.
 Ordinary blob reads may trust published file contents without rehashing them.
 Payload decorators retain stored identities while transforming leaf bytes.
 An optional validating client or session adapter must therefore verify the stored representation before decoding, rather than hashing decoded bytes against stored IDs.
@@ -137,7 +149,7 @@ Streams preserve progress and release the source on an observed error or end; an
 Identity-scoped revocation and retention remain the source/cache's responsibility.
 A source-revoked but unpolled stream can retain its admission permit until dropped, even when source/cache retention has already been released independently.
 
-`acquire_write` synchronously reserves a policy-owned RAII permit before any ordering or pressure wait for `submit`, `put_blob`, or `put_directory`.
+`acquire_write` synchronously reserves a policy-owned RAII permit before any ordering or pressure wait for `submit`, `put_blob`, or `put_node`.
 Policies must independently bound waiting requests and charged bytes and reject when either reservation is unavailable.
 The borrowed `WriteRequest` exposes the input without requiring encoding or copying.
 The policy defines its byte unit; visible `Bytes` lengths do not bound larger shared backing allocations, upstream buffers, or never-polled caller futures.

@@ -1,21 +1,28 @@
 //! Versioned, checked records shared by remote journal providers.
 
 use bytes::{BufMut, Bytes, BytesMut};
-use sea_core::{BlobDirectory, BlobId, BlobTreeId, Event, EventPosition};
+use sea_core::{BlobId, BlobTreeId, BlobTreeNode, Event, EventPosition};
 
 use crate::{Error, Result};
 
 /// Largest encoded record accepted by either provider, including framing owned by this adapter.
 pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024 - 4;
 /// Version marker prevents interpreting unrelated persisted formats as this journal.
-const MAGIC: &[u8] = b"SEAREM01";
+const MAGIC: &[u8] = b"SEAREM02";
+
+#[test]
+fn old_empty_node_record_is_rejected_even_with_a_valid_checksum() {
+    let mut old = b"SEAREM01\x01\0\0\0\0".to_vec();
+    old.extend_from_slice(BlobId::for_bytes(&old).as_bytes());
+    assert!(Record::decode(&Bytes::from(old)).is_err());
+}
 
 /// One atomic publication in document order.
 pub(crate) enum Record {
     /// Immutable leaf content.
     Blob(Bytes),
-    /// Canonical immutable directory content.
-    Directory(BlobDirectory),
+    /// Canonical immutable node content.
+    Node(BlobTreeNode),
     /// Ordered application event.
     Event(Event),
     /// Snapshot root and its committed event.
@@ -34,13 +41,15 @@ impl Record {
                 body.put_u8(0);
                 body.extend_from_slice(bytes);
             }
-            Self::Directory(directory) => {
+            Self::Node(node) => {
+                if !node
+                    .encoded_len()
+                    .is_ok_and(|n| n <= MAX_RECORD_BYTES - MAGIC.len() - 1 - 32)
+                {
+                    return Err(Error::rejected("encoded record exceeds 4 MiB"));
+                }
                 body.put_u8(1);
-                body.extend_from_slice(
-                    &directory
-                        .encode()
-                        .map_err(|e| Error::rejected(e.to_string()))?,
-                );
+                body.extend_from_slice(&node.encode().map_err(|e| Error::rejected(e.to_string()))?);
             }
             Self::Event(event) => {
                 body.put_u8(2);
@@ -76,17 +85,18 @@ impl Record {
         if bytes.len() < MAGIC.len() + 33 || bytes.len() > MAX_RECORD_BYTES {
             return Err(Error::corrupt("record length"));
         }
+        if !bytes.starts_with(MAGIC) {
+            return Err(Error::corrupt("incompatible remote record format"));
+        }
         let body = bytes.slice(..bytes.len() - 32);
-        if BlobId::for_bytes(&body).as_bytes().as_slice() != &bytes[body.len()..]
-            || !body.starts_with(MAGIC)
-        {
+        if BlobId::for_bytes(&body).as_bytes().as_slice() != &bytes[body.len()..] {
             return Err(Error::corrupt("record version or checksum"));
         }
         let mut payload = body.slice(MAGIC.len() + 1..);
         match body[MAGIC.len()] {
             0 => Ok(Self::Blob(payload)),
-            1 => Ok(Self::Directory(
-                BlobDirectory::decode(&payload).map_err(|e| Error::corrupt(e.to_string()))?,
+            1 => Ok(Self::Node(
+                BlobTreeNode::decode(&payload).map_err(|e| Error::corrupt(e.to_string()))?,
             )),
             2 => {
                 let tag = take(&mut payload, 1)?[0];
@@ -119,7 +129,7 @@ fn put_tree(bytes: &mut BytesMut, id: BlobTreeId) {
             bytes.put_u8(0);
             bytes.extend_from_slice(id.as_bytes());
         }
-        BlobTreeId::Directory(id) => {
+        BlobTreeId::Node(id) => {
             bytes.put_u8(1);
             bytes.extend_from_slice(id.as_bytes());
         }
@@ -142,9 +152,8 @@ fn get_tree(bytes: &mut Bytes) -> Result<BlobTreeId> {
         0 => Ok(BlobTreeId::Blob(
             BlobId::from_bytes(&id).map_err(|e| Error::corrupt(e.to_string()))?,
         )),
-        1 => Ok(BlobTreeId::Directory(
-            sea_core::BlobDirectoryId::from_bytes(&id)
-                .map_err(|e| Error::corrupt(e.to_string()))?,
+        1 => Ok(BlobTreeId::Node(
+            sea_core::BlobTreeNodeId::from_bytes(&id).map_err(|e| Error::corrupt(e.to_string()))?,
         )),
         _ => Err(Error::corrupt("content identity tag")),
     }

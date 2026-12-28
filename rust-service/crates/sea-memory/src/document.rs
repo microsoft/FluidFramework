@@ -15,8 +15,8 @@ use sea_core::storage::{
     Snapshot, SnapshotArchive, StorageComponents, StorageHandle, StorageSurface,
 };
 use sea_core::{
-    BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, ClassifiedError, CommittedEvent,
-    Durability, ErrorKind, Event, EventPosition, map_monitored_stream,
+    BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, CommittedEvent, Durability,
+    ErrorKind, Event, EventPosition, map_monitored_stream,
 };
 use thiserror::Error;
 
@@ -82,17 +82,17 @@ impl PrehashedBlob {
     }
 }
 
-/// Immutable blobs and directories retained for the lifetime of their document.
+/// Immutable blobs and nodes retained for the lifetime of their document.
 /// Event payloads are stored separately in the event archive.
 ///
-/// Entries are immutable, never removed, and include every stored directory's descendants.
+/// Entries are immutable, never removed, and include every stored node's descendants.
 /// Requiring direct children at publication preserves this closure, so membership proves transitive availability.
 #[derive(Debug, Default)]
 struct BlobStorageData {
     /// Published leaf values keyed by their content hashes.
     blobs: BTreeMap<BlobId, Bytes>,
-    /// Published directories keyed by content identity.
-    directories: BTreeMap<BlobDirectoryId, BlobDirectory>,
+    /// Published nodes keyed by content identity.
+    nodes: BTreeMap<BlobTreeNodeId, BlobTreeNode>,
 }
 
 impl BlobStorageData {
@@ -100,7 +100,7 @@ impl BlobStorageData {
     fn contains_tree(&self, id: BlobTreeId) -> bool {
         match id {
             BlobTreeId::Blob(id) => self.blobs.contains_key(&id),
-            BlobTreeId::Directory(id) => self.directories.contains_key(&id),
+            BlobTreeId::Node(id) => self.nodes.contains_key(&id),
         }
     }
 
@@ -111,32 +111,26 @@ impl BlobStorageData {
         id
     }
 
-    /// Publishes a directory only after all direct children exist, preserving transitive closure.
+    /// Publishes a node only after all direct children exist, preserving transitive closure.
     /// Failure leaves both maps unchanged.
-    fn put_directory(
-        &mut self,
-        directory: BlobDirectory,
-    ) -> Result<BlobDirectoryId, MemoryStorageError> {
-        if !directory
-            .entries()
-            .values()
+    fn put_node(&mut self, node: BlobTreeNode) -> Result<BlobTreeNodeId, MemoryStorageError> {
+        if !node
+            .children()
+            .iter()
             .all(|child| self.contains_tree(*child))
         {
             return Err(MemoryStorageError::MissingContent);
         }
-        let id = directory
-            .id()
-            .map_err(|_| MemoryStorageError::MissingContent)?;
-        self.directories.entry(id).or_insert(directory);
+        let id = node.id().map_err(|_| MemoryStorageError::MissingContent)?;
+        self.nodes.entry(id).or_insert(node);
         Ok(id)
     }
 
     /// Checks closure on reopen, not ordinary lookups; direct-child checks cover every descendant.
     fn validate(&self) -> Result<(), MemoryStorageError> {
-        if self.directories.values().any(|directory| {
-            directory
-                .entries()
-                .values()
+        if self.nodes.values().any(|node| {
+            node.children()
+                .iter()
                 .any(|child| !self.contains_tree(*child))
         }) {
             return Err(MemoryStorageError::InconsistentHistory);
@@ -727,27 +721,27 @@ impl BlobStore for MemoryBlobStore {
             .ok_or(MemoryStorageError::MissingContent)
     }
 
-    async fn put_directory(&self, directory: BlobDirectory) -> Result<Self::Handle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
         let id = self
             .opening
             .document
             .blob_data
             .lock()
             .expect("content lock")
-            .put_directory(directory)?;
+            .put_node(node)?;
         Ok(MemoryBlobHandle {
             document: self.opening.document.clone(),
-            id: BlobTreeId::Directory(id),
+            id: BlobTreeId::Node(id),
         })
     }
 
-    async fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory, Self::Error> {
+    async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
         self.opening
             .document
             .blob_data
             .lock()
             .expect("content lock")
-            .directories
+            .nodes
             .get(&id)
             .cloned()
             .ok_or(MemoryStorageError::MissingContent)
@@ -1710,37 +1704,34 @@ mod tests {
         let mut content = BlobStorageData::default();
         let payload = Bytes::from_static(b"leaf");
         let leaf = BlobTreeId::Blob(content.put_blob(PrehashedBlob::new(payload.clone())));
-        let child = BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), leaf)])).unwrap();
-        let child_id = content.put_directory(child.clone()).unwrap();
-        let parent = BlobDirectory::new(BTreeMap::from([
-            ("left".to_owned(), BlobTreeId::Directory(child_id)),
-            ("right".to_owned(), BlobTreeId::Directory(child_id)),
-        ]))
-        .unwrap();
-        let parent_id = content.put_directory(parent.clone()).unwrap();
-        let empty = BlobDirectory::new(BTreeMap::new()).unwrap();
-        let empty_id = content.put_directory(empty.clone()).unwrap();
+        let child = BlobTreeNode::new(vec![leaf]);
+        let child_id = content.put_node(child.clone()).unwrap();
+        let parent =
+            BlobTreeNode::new(vec![BlobTreeId::Node(child_id), BlobTreeId::Node(child_id)]);
+        let parent_id = content.put_node(parent.clone()).unwrap();
+        let empty = BlobTreeNode::default();
+        let empty_id = content.put_node(empty.clone()).unwrap();
 
         assert_eq!(
             leaf,
             BlobTreeId::Blob(content.put_blob(PrehashedBlob::new(payload.clone())))
         );
-        assert_eq!(content.put_directory(child.clone()).unwrap(), child_id);
-        assert_eq!(content.put_directory(parent.clone()).unwrap(), parent_id);
-        assert_eq!(content.put_directory(empty.clone()).unwrap(), empty_id);
+        assert_eq!(content.put_node(child.clone()).unwrap(), child_id);
+        assert_eq!(content.put_node(parent.clone()).unwrap(), parent_id);
+        assert_eq!(content.put_node(empty.clone()).unwrap(), empty_id);
         assert_eq!(
             content.blobs,
             BTreeMap::from([(BlobId::for_bytes(&payload), payload)])
         );
         assert_eq!(
-            content.directories,
+            content.nodes,
             BTreeMap::from([(child_id, child), (parent_id, parent), (empty_id, empty),])
         );
         for id in [
             leaf,
-            BlobTreeId::Directory(child_id),
-            BlobTreeId::Directory(parent_id),
-            BlobTreeId::Directory(empty_id),
+            BlobTreeId::Node(child_id),
+            BlobTreeId::Node(parent_id),
+            BlobTreeId::Node(empty_id),
         ] {
             assert!(content.contains_tree(id));
         }
@@ -1752,25 +1743,20 @@ mod tests {
         let mut content = BlobStorageData::default();
         let leaf = BlobTreeId::Blob(content.put_blob(PrehashedBlob::new(Bytes::new())));
         let missing_leaf = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
-        let missing_directory =
-            BlobDirectory::new(BTreeMap::from([("missing".to_owned(), missing_leaf)])).unwrap();
-        let missing_directory_id = BlobTreeId::Directory(missing_directory.id().unwrap());
+        let missing_node = BlobTreeNode::new(vec![missing_leaf]);
+        let missing_node_id = BlobTreeId::Node(missing_node.id().unwrap());
         let original_blobs = content.blobs.clone();
-        let original_directories = content.directories.clone();
+        let original_nodes = content.nodes.clone();
 
-        for missing in [missing_leaf, missing_directory_id] {
+        for missing in [missing_leaf, missing_node_id] {
             assert!(!content.contains_tree(missing));
-            let directory = BlobDirectory::new(BTreeMap::from([
-                ("available".to_owned(), leaf),
-                ("missing".to_owned(), missing),
-            ]))
-            .unwrap();
+            let node = BlobTreeNode::new(vec![leaf, missing]);
             assert!(matches!(
-                content.put_directory(directory),
+                content.put_node(node),
                 Err(MemoryStorageError::MissingContent)
             ));
             assert_eq!(content.blobs, original_blobs);
-            assert_eq!(content.directories, original_directories);
+            assert_eq!(content.nodes, original_nodes);
             content.validate().unwrap();
         }
     }
@@ -1782,15 +1768,11 @@ mod tests {
         let blobs = &created.components.blobs;
         let leaf = blobs.put_blob(Bytes::new()).await.unwrap();
         let child = blobs
-            .put_directory(
-                BlobDirectory::new(BTreeMap::from([("leaf".to_owned(), leaf.id())])).unwrap(),
-            )
+            .put_node(BlobTreeNode::new(vec![leaf.id()]))
             .await
             .unwrap();
         let parent = blobs
-            .put_directory(
-                BlobDirectory::new(BTreeMap::from([("child".to_owned(), child.id())])).unwrap(),
-            )
+            .put_node(BlobTreeNode::new(vec![child.id()]))
             .await
             .unwrap();
         created
@@ -1824,12 +1806,8 @@ mod tests {
         let (id, view) = storage.create_view().await.unwrap();
         let mut root = view.blobs().put_blob(Bytes::new()).await.unwrap();
         for _ in 0..8 {
-            let directory = BlobDirectory::new(BTreeMap::from([
-                ("left".to_owned(), root.id()),
-                ("right".to_owned(), root.id()),
-            ]))
-            .unwrap();
-            root = view.blobs().put_directory(directory).await.unwrap();
+            let node = BlobTreeNode::new(vec![root.id(), root.id()]);
+            root = view.blobs().put_node(node).await.unwrap();
         }
         view.blobs().ensure_available(&root).await.unwrap();
         assert_eq!(
@@ -1860,20 +1838,18 @@ mod tests {
             Err(MemoryStorageError::ForeignHandle)
         ));
         assert!(other.resolve(handle.id()).await.unwrap().is_none());
-        let directory =
-            BlobDirectory::new(BTreeMap::from([("child".to_owned(), handle.id())])).unwrap();
+        let node = BlobTreeNode::new(vec![handle.id()]);
         assert!(matches!(
-            other.put_directory(directory.clone()).await,
+            other.put_node(node.clone()).await,
             Err(MemoryStorageError::MissingContent)
         ));
-        let tree = store.put_directory(directory.clone()).await.unwrap();
-        let BlobTreeId::Directory(id) = tree.id() else {
-            panic!("directory handle");
+        let tree = store.put_node(node.clone()).await.unwrap();
+        let BlobTreeId::Node(id) = tree.id() else {
+            panic!("node handle");
         };
-        assert_eq!(store.get_directory(id).await.unwrap(), directory);
-        let nested =
-            BlobDirectory::new(BTreeMap::from([("nested".to_owned(), tree.id())])).unwrap();
-        let nested_handle = store.put_directory(nested).await.unwrap();
+        assert_eq!(store.get_node(id).await.unwrap(), node);
+        let nested = BlobTreeNode::new(vec![tree.id()]);
+        let nested_handle = store.put_node(nested).await.unwrap();
         store.ensure_available(&nested_handle).await.unwrap();
         let BlobTreeId::Blob(blob_id) = handle.id() else {
             panic!("blob handle");

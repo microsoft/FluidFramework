@@ -11,8 +11,8 @@ use std::{
 use async_trait::async_trait;
 use bytes::Bytes;
 use sea_core::{
-    BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, CommittedEvent, Durability, ErrorKind,
-    Event, EventPosition,
+    BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, CommittedEvent, Durability, ErrorKind, Event,
+    EventPosition,
     storage::{
         Archive, ArchiveStream, BlobStore, CheckpointStore, CreatedDocument, DocumentId,
         ReferenceableStore, SeaStorage, Snapshot, SnapshotArchive, StorageComponents,
@@ -49,10 +49,7 @@ impl Index {
     fn validate(&self, record: &Record) -> Result<()> {
         let valid = match record {
             Record::Blob(_) => true,
-            Record::Directory(directory) => directory
-                .entries()
-                .values()
-                .all(|id| self.blobs.contains_key(id)),
+            Record::Node(node) => node.children().iter().all(|id| self.blobs.contains_key(id)),
             Record::Event(event) => {
                 event
                     .blob_tree
@@ -92,9 +89,9 @@ impl Index {
                 self.blobs
                     .insert(BlobTreeId::Blob(BlobId::for_bytes(&payload)), location);
             }
-            Record::Directory(directory) => {
-                let id = directory.id().map_err(|e| Error::corrupt(e.to_string()))?;
-                self.blobs.insert(BlobTreeId::Directory(id), location);
+            Record::Node(node) => {
+                let id = node.id().map_err(|e| Error::corrupt(e.to_string()))?;
+                self.blobs.insert(BlobTreeId::Node(id), location);
             }
             Record::Event(_) => {
                 let ordinal = self
@@ -363,8 +360,8 @@ impl<J: Journal> State<J> {
         let record = Record::decode(&self.journal.read(location).await?)?;
         let actual = match &record {
             Record::Blob(bytes) => BlobTreeId::Blob(BlobId::for_bytes(bytes)),
-            Record::Directory(directory) => {
-                BlobTreeId::Directory(directory.id().map_err(|e| Error::corrupt(e.to_string()))?)
+            Record::Node(node) => {
+                BlobTreeId::Node(node.id().map_err(|e| Error::corrupt(e.to_string()))?)
             }
             _ => {
                 return Err(Error::corrupt(
@@ -685,8 +682,8 @@ impl<J: Journal> ReferenceableStore for Blobs<J> {
             if !visited.insert(next) {
                 continue;
             }
-            if let Record::Directory(directory) = state.content(next).await? {
-                pending.extend(directory.entries().values().copied());
+            if let Record::Node(node) = state.content(next).await? {
+                pending.extend(node.children().iter().copied());
             }
         }
         Ok(Some(Handle {
@@ -729,26 +726,26 @@ impl<J: Journal> BlobStore for Blobs<J> {
             _ => Err(Error::corrupt("expected blob record")),
         }
     }
-    async fn put_directory(&self, directory: BlobDirectory) -> Result<Self::Handle> {
-        let id = BlobTreeId::Directory(directory.id().map_err(|e| Error::rejected(e.to_string()))?);
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle> {
+        let id = BlobTreeId::Node(node.id().map_err(|e| Error::rejected(e.to_string()))?);
         let mut state = self.0.state.lock().await;
         state.check().await?;
         if state.index.blobs.contains_key(&id) {
             state.content(id).await?;
         } else {
-            state.publish(Record::Directory(directory)).await?;
+            state.publish(Record::Node(node)).await?;
         }
         Ok(Handle {
             opening: self.0.clone(),
             id,
         })
     }
-    async fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory> {
+    async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode> {
         let mut state = self.0.state.lock().await;
         state.check().await?;
-        match state.content(BlobTreeId::Directory(id)).await? {
-            Record::Directory(directory) => Ok(directory),
-            _ => Err(Error::corrupt("expected directory record")),
+        match state.content(BlobTreeId::Node(id)).await? {
+            Record::Node(node) => Ok(node),
+            _ => Err(Error::corrupt("expected node record")),
         }
     }
 }

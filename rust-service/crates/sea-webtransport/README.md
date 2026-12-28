@@ -16,7 +16,10 @@ One document-bound connection supports five bidirectional logical stream roles:
 | Content | Ordered history/content/snapshot lookup; finite calls share a pool of at most four concurrent reusable streams, each monitored read owns its stream. |
 | Signal | Independent live membership and messages for an existing document, without archive mutations. |
 
-In protocol version 14, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a postcard-serialized kind-specific payload.
+In protocol version 15, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
+`PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
+Both peers check that the corresponding demand response, including its typed identity and length, fits the configured frame limit before publication.
+Other payloads use postcard.
 The payload must contain exactly one value of that kind, with no trailing bytes.
 No-blob submissions and deliveries have distinct kinds and omit the blob option tag; both decode into the same event model as blob-bearing messages.
 The decoder accepts fragmentation and coalescing and enforces `max_frame_bytes` before payload decoding.
@@ -61,9 +64,10 @@ The first matching session `load` consumes the snapshot/replay/live stream estab
 
 ## Blob-tree Prefetch
 
-`get_blob_trees(roots, hint)` replaces separate blob and directory wire reads with a finite stream of typed objects.
+`get_blob_trees(roots, hint)` returns a finite stream of typed blobs and nodes.
 Explicit roots precede breadth-first descendants; typed identities are deduplicated within the request.
-The hint controls descendant blob inclusion and the number of extra objects, not whether explicit blob roots are returned.
+Version 2 hints encode `blob_child_prefix` and `max_extra_items` as two postcard `u32` values.
+The prefix limits which child positions qualify for blob prefetch at each node, not whether explicit blob roots are returned.
 A nonempty successful request supplies at least one requested root; callers can request remaining roots after truncation.
 Empty roots complete without content.
 Completion does not guarantee that the entire reachable tree was transferred.
@@ -71,12 +75,12 @@ Storage verifies encoded content before compression or encryption decorators dec
 A transport above those decorators preserves stored identities while carrying decoded leaves, which need not hash to those identities.
 
 Opening requests carry the same versioned hint and deliver the selected snapshot's content on the existing event stream.
-Unknown hint versions use roots-only behavior.
+Version 1 and unknown hint versions disable speculative content. A version 1 boolean is never interpreted as a prefix.
 The request direction stays open for independent event/content credits and cancellation.
 Initial windows permit 8 MiB of charged event bytes and 2 MiB of charged content bytes; each unsolicited content frame is at most 256 KiB.
 Both peers charge opaque payload bytes plus a fixed 512-byte allowance for framing, fixed fields, allocations, and queue bookkeeping.
 Snapshot and progress messages have only the fixed charge.
-Directories remain encoded while queued, so accounting does not expand their child entries.
+Nodes remain encoded while queued, so accounting does not expand their child references.
 Separate bounded receivers return the same byte charge on consumption, so an unread content channel cannot fill the event receiver or prevent live events.
 Queue slot counts derive from the byte window divided by the minimum charge, plus a terminal slot; they impose no separate item window.
 The sender retains at most one lookahead message per channel while waiting for enough bytes.
@@ -85,7 +89,7 @@ These budgets bound queued delivery, not all transport, decoder, or application 
 Dropping one channel stops its production without cancelling the other; dropping both releases the physical stream.
 Content completion and errors are separate from event catch-up.
 Traversal also applies independent object, byte, and work limits; truncation leaves ordinary explicit fetches available.
-Rebuild both client and server for protocol version 14; version 13 used incompatible item-credit semantics.
+Rebuild both client and server for protocol version 15; version 14 used incompatible named directories.
 
 ## Signal Delivery
 

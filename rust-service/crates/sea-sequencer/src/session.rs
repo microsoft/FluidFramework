@@ -50,7 +50,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use sea_core::{
-    BlobDirectory, BlobTreeHint, BlobTreeId, BlobTreeStream, ClassifiedError, CommittedEvent,
+    BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, CommittedEvent,
     ErrorKind, Event, EventPosition, MonitoredStreamItem,
     archive::{
         EventSubmission, SessionCommittedEvent, SessionEventKind, SessionId, SessionStream,
@@ -1090,14 +1090,11 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
     ) -> sea_core::BlobTreeBodyStream<Self::Error> {
         blob_tree::open(self.clone(), roots, hint)
     }
-    async fn put_directory(
-        &self,
-        directory: BlobDirectory,
-    ) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
         self.view()
             .await?
             .blobs()
-            .put_directory(directory)
+            .put_node(node)
             .await
             .map_err(SessionError::Storage)
     }
@@ -2366,16 +2363,12 @@ mod tests {
             session.resolve_tree(blob.id()).await.unwrap().unwrap().id(),
             blob.id()
         );
-        let directory =
-            BlobDirectory::new([("leaf".to_owned(), blob.id())].into_iter().collect()).unwrap();
-        let root = session.put_directory(directory.clone()).await.unwrap();
-        let BlobTreeId::Directory(directory_id) = root.id() else {
-            panic!("expected directory")
+        let node = BlobTreeNode::new(vec![blob.id()]);
+        let root = session.put_node(node.clone()).await.unwrap();
+        let BlobTreeId::Node(node_id) = root.id() else {
+            panic!("expected node")
         };
-        assert_eq!(
-            session.get_directory(directory_id).await.unwrap(),
-            directory
-        );
+        assert_eq!(session.get_node(node_id).await.unwrap(), node);
         assert_eq!(
             session.resolve_tree(root.id()).await.unwrap().unwrap().id(),
             root.id()
@@ -2388,7 +2381,7 @@ mod tests {
             Err(sea_core::BlobTreeReadError::Source(SessionError::Closed))
         ));
         assert!(matches!(
-            session.put_directory(directory).await,
+            session.put_node(node).await,
             Err(SessionError::Closed)
         ));
         assert!(matches!(

@@ -26,7 +26,7 @@ impl PostgresFactory {
         Self { config }
     }
 
-    /// Installs the backend's version-one relational schema.
+    /// Installs the ordered-node schema only in a fresh database.
     ///
     /// # Errors
     /// Returns connection or schema errors; callers must provision a writable database.
@@ -37,8 +37,18 @@ impl PostgresFactory {
             .batch_execute(
                 "BEGIN;
              SELECT pg_advisory_xact_lock(-718263904);
+             DO $$
+             BEGIN
+                IF (to_regclass('sea_documents') IS NOT NULL OR to_regclass('sea_records') IS NOT NULL)
+                   AND NOT EXISTS (SELECT FROM pg_attribute
+                                   WHERE attrelid = to_regclass('sea_documents')
+                                     AND attname = 'sea_format_v2' AND NOT attisdropped)
+                THEN RAISE EXCEPTION 'incompatible Sea archive format';
+                END IF;
+             END $$;
              CREATE TABLE IF NOT EXISTS sea_documents (
                 id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                sea_format_v2 SMALLINT NOT NULL DEFAULT 2 CHECK (sea_format_v2 = 2),
                 records BIGINT NOT NULL DEFAULT 0 CHECK (records >= 0)
              );
              CREATE TABLE IF NOT EXISTS sea_records (
@@ -141,7 +151,10 @@ impl Factory for PostgresFactory {
             .await
             .map_err(unavailable)?;
         let id: i64 = transaction
-            .query_one("INSERT INTO sea_documents DEFAULT VALUES RETURNING id", &[])
+            .query_one(
+                "INSERT INTO sea_documents (sea_format_v2) VALUES (2) RETURNING id",
+                &[],
+            )
             .await
             .map_err(unavailable)?
             .get(0);
@@ -170,6 +183,18 @@ impl Factory for PostgresFactory {
             return Err(Error::rejected("PostgreSQL document ID must be positive"));
         }
         let mut journal = self.connect().await?;
+        // Factory users may skip initialize. Verify the schema even on an empty archive.
+        journal
+            .client()?
+            .prepare("SELECT sea_format_v2 FROM sea_documents")
+            .await
+            .map_err(|error| {
+                if error.code() == Some(&tokio_postgres::error::SqlState::UNDEFINED_COLUMN) {
+                    Error::corrupt("incompatible Sea archive format")
+                } else {
+                    unavailable(error)
+                }
+            })?;
         let acquired: bool = journal
             .client()?
             .query_one("SELECT pg_try_advisory_lock($1)", &[&id])

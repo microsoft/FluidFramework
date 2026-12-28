@@ -24,7 +24,8 @@ The rejection must reach the caller without commitment or traffic to deeper hops
 Removing the rejection and rebuilding the stack must restore submissions through every hop.
 Scenarios check endpoint counts for every connection generation, including all three hops of `repeated_stress` after reconnect.
 
-The collaboration scenarios use empty and binary event payloads up to 8 KiB, nested blob directories with shared subtrees, and exact plaintext history expectations independent of the returned events.
+The collaboration scenarios use empty and binary event payloads up to 8 KiB, nested nodes with shared subtrees, and exact plaintext history expectations independent of the returned events.
+Snapshot recovery checks a projection wrapper and a names blob through the same decorators as application leaves, using the returned stored identities.
 They cancel an initialized waiting read while other subscriptions remain active, reject read-only publication and stale fences, check client-selected suppression and renewed Sea selection, and reject wrong parents and conflicting snapshot roots.
 Rejected mutations and exact snapshot-publication retries must leave no extra history entries.
 

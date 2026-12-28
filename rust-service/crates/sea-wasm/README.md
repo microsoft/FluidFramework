@@ -19,7 +19,12 @@ The neutral bindings expose `getBlobTrees` and independent `events` and `content
 Both streams are cancellation-owned; consumers must observe content errors independently of event progress.
 Session options carry the initial loading hint through remote opening.
 Repeat that hint in `load` to consume the opening selection without a second request.
-Single-blob and single-directory methods are convenience adapters over the core content stream, not separate wire operations.
+`putNode` copies an ordered array of typed identities without taking ownership of the JavaScript objects.
+Callers can repeat the same object in multiple positions and reuse it after publication.
+`getNode` returns the same sequence, including repeated references.
+Streamed nodes expose `kind: "node"` and `children`. `SeaTreeId.node` constructs a node identity.
+`getBlobTrees`, `load`, and the session options accept a numeric child prefix and extra-item budget.
+Single-blob and single-node reads are convenience adapters over the core content stream, not separate wire operations.
 Handles from incompatible implementations are rejected rather than converted into availability claims.
 
 Opening options contain reference and compression settings, not a caller-selected session identity.

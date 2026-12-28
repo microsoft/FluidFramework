@@ -1835,7 +1835,7 @@ mod tests {
                     fence: Some(7),
                     expected_parent: None,
                     at_event: 3,
-                    root: protocol::TreeId::Directory([0; 32]),
+                    root: protocol::TreeId::Node([0; 32]),
                 })
                 .await
                 .unwrap(),

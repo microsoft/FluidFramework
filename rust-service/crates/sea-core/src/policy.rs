@@ -18,7 +18,7 @@ use futures_core::Stream;
 use futures_util::{StreamExt, future::poll_fn, task::AtomicWaker};
 
 use crate::{
-    BlobDirectory, BlobTreeHint, BlobTreeId, BlobTreeStream, ClassifiedError, ErrorKind,
+    BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, ErrorKind,
     EventPosition, EventSubmission, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus, SeaArchive, SeaAuthorSession, SeaService, SeaSession,
     SeaSnapshotCoordinator, SessionBounds, SessionCommittedEvent, SessionLoad, SessionStream,
@@ -36,8 +36,8 @@ pub enum WriteRequest<'a> {
     Submit(&'a EventSubmission),
     /// An immutable leaf publication.
     Blob(&'a Bytes),
-    /// An immutable directory publication.
-    Directory(&'a BlobDirectory),
+    /// An immutable node publication.
+    Node(&'a BlobTreeNode),
 }
 
 /// Document-wide admission decisions, independent of storage and transport implementations.
@@ -583,16 +583,11 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
         )
     }
 
-    async fn put_directory(
-        &self,
-        directory: BlobDirectory,
-    ) -> Result<Self::BlobHandle, Self::Error> {
-        let admission = self
-            .admit_write(WriteRequest::Directory(&directory))
-            .await?;
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+        let admission = self.admit_write(WriteRequest::Node(&node)).await?;
         drop(admission);
         self.source
-            .put_directory(directory)
+            .put_node(node)
             .await
             .map_err(PolicyError::Source)
     }

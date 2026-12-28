@@ -48,10 +48,11 @@ Decryption errors do not rewind the underlying stream's delivery progress.
 The body APIs deliberately use their materializing compatibility defaults over decrypted reads and loads.
 No plaintext body is returned before authentication completes, and raw inner ciphertext bodies are not forwarded.
 
-Membership metadata, directories, event metadata, and snapshot metadata pass through unchanged so the server can validate membership, ordering, and reachability.
+Membership metadata, ordered nodes, event metadata, and snapshot metadata pass through unchanged so the server can validate membership, ordering, and reachability.
 For compression plus encryption, wrap an `EncryptionSession` in `CompressionSession` so compression processes plaintext first.
 Snapshot handles and publisher participation/fences pass through unchanged, and loads decrypt the direct live suffix.
-Blob identities and handles identify stored ciphertext; directory references remain in that stored identity space.
+Blob identities and handles identify stored ciphertext; node references remain in that stored identity space.
+Reusing a stored node preserves its identity. Encrypting an application names blob again can change every rebuilt ancestor.
 Dropping a forwarded coordination stream revokes its underlying registration.
 
 ## Content identity and deduplication

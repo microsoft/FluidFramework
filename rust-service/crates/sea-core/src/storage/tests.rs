@@ -6,7 +6,7 @@ use futures_util::{FutureExt, StreamExt};
 
 use super::*;
 use crate::{
-    BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId, CommittedEvent, ErrorKind,
+    BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, CommittedEvent, ErrorKind,
     MonitoredStreamProgress, MonitoredStreamStatus, boxed_monitored_stream,
 };
 
@@ -118,11 +118,11 @@ impl BlobStore for Blobs {
         unreachable!("view publication must not fetch content")
     }
 
-    async fn put_directory(&self, _directory: BlobDirectory) -> Result<Self::Handle, TestError> {
+    async fn put_node(&self, _node: BlobTreeNode) -> Result<Self::Handle, TestError> {
         unreachable!("this fixture supplies handles directly")
     }
 
-    async fn get_directory(&self, _id: BlobDirectoryId) -> Result<BlobDirectory, TestError> {
+    async fn get_node(&self, _id: BlobTreeNodeId) -> Result<BlobTreeNode, TestError> {
         unreachable!("view publication must not fetch content")
     }
 }

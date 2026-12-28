@@ -1,12 +1,12 @@
 //! Sea protocol dispatch over an already-open typed session.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use sea_core::{
-    BlobDirectory, BlobDirectoryId, BlobId, BlobTreeBodyItem, BlobTreeId, Event, EventPosition,
+    BlobId, BlobTreeBodyItem, BlobTreeId, BlobTreeNodeId, Event, EventPosition,
     MonitoredStreamItem, MonitoredStreamStatus,
     archive::{EventSubmission, SnapshotParticipation as ArchiveSnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
@@ -370,31 +370,16 @@ where
                     .await
                     .map_err(error_response)?;
                 let BlobTreeId::Blob(id) = id.id() else {
-                    return Err(invalid("blob store returned a directory"));
+                    return Err(invalid("blob store returned a node"));
                 };
                 Ok(protocol::Response::BlobStored { id: *id.as_bytes() })
             }
-            protocol::Request::PutDirectory { entries } => {
-                let mut directory = BTreeMap::new();
-                for entry in entries {
-                    if directory
-                        .insert(entry.name, tree_from_wire(entry.child))
-                        .is_some()
-                    {
-                        return Err(invalid("directory contains a duplicate name"));
-                    }
-                }
-                let directory =
-                    BlobDirectory::new(directory).map_err(|error| invalid(&error.to_string()))?;
-                let id = self
-                    .session
-                    .put_directory(directory)
-                    .await
-                    .map_err(error_response)?;
-                let BlobTreeId::Directory(id) = id.id() else {
-                    return Err(invalid("directory store returned a blob"));
+            protocol::Request::PutNode { node } => {
+                let id = self.session.put_node(node).await.map_err(error_response)?;
+                let BlobTreeId::Node(id) = id.id() else {
+                    return Err(invalid("node store returned a blob"));
                 };
-                Ok(protocol::Response::DirectoryStored { id: *id.as_bytes() })
+                Ok(protocol::Response::NodeStored { id: *id.as_bytes() })
             }
         }
     }
@@ -403,12 +388,7 @@ where
 fn blob_tree_encoded_len(item: &BlobTreeBodyItem) -> Option<usize> {
     let length = match item {
         BlobTreeBodyItem::Blob { body, .. } => usize::try_from(body.len()).ok(),
-        BlobTreeBodyItem::Directory { directory, .. } => directory
-            .entries()
-            .iter()
-            .try_fold(4usize, |length, (name, _)| {
-                length.checked_add(37)?.checked_add(name.len())
-            }),
+        BlobTreeBodyItem::Node { node, .. } => node.encoded_len().ok(),
     };
     protocol::encode_blob_tree_prefix(
         protocol::StreamRole::Content,
@@ -437,7 +417,7 @@ fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: Option<usize>) -> SeaConte
                 body,
             };
         }
-        BlobTreeBodyItem::Directory { directory, .. } => match directory.encode() {
+        BlobTreeBodyItem::Node { node, .. } => match node.encode() {
             Ok(bytes) => bytes.to_vec(),
             Err(error) => return invalid(&error.to_string()).into(),
         },
@@ -483,16 +463,16 @@ fn tree_from_wire(id: protocol::TreeId) -> BlobTreeId {
         protocol::TreeId::Blob(bytes) => {
             BlobTreeId::Blob(BlobId::from_bytes(&bytes).expect("fixed blob identity"))
         }
-        protocol::TreeId::Directory(bytes) => BlobTreeId::Directory(
-            BlobDirectoryId::from_bytes(&bytes).expect("fixed directory identity"),
-        ),
+        protocol::TreeId::Node(bytes) => {
+            BlobTreeId::Node(BlobTreeNodeId::from_bytes(&bytes).expect("fixed node identity"))
+        }
     }
 }
 
 fn tree_to_wire(id: BlobTreeId) -> protocol::TreeId {
     match id {
         BlobTreeId::Blob(id) => protocol::TreeId::Blob(*id.as_bytes()),
-        BlobTreeId::Directory(id) => protocol::TreeId::Directory(*id.as_bytes()),
+        BlobTreeId::Node(id) => protocol::TreeId::Node(*id.as_bytes()),
     }
 }
 
@@ -1047,31 +1027,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn directory_wire_input_rejects_duplicate_and_invalid_names() {
-        let sequencer = sequencer().await;
-        let session = sequencer.open_session(None).await.unwrap();
-        let dispatcher = SessionDispatcher::new(Arc::new(session));
-        for names in [vec!["leaf", "leaf"], vec!["bad/name"], vec![""]] {
-            let entries = names
-                .into_iter()
-                .map(|name| protocol::DirectoryEntry {
-                    name: name.to_owned(),
-                    child: protocol::TreeId::Blob([0; 32]),
-                })
-                .collect();
-            assert!(matches!(
-                dispatcher
-                    .content_request(protocol::Request::PutDirectory { entries })
-                    .await,
-                Err(protocol::Response::Error {
-                    kind: protocol::ErrorKind::Invalid,
-                    ..
-                })
-            ));
-        }
-    }
-
-    #[tokio::test]
     async fn blob_tree_fetch_preserves_identity_and_can_truncate_descendants() {
         let sequencer = sequencer().await;
         let dispatcher =
@@ -1088,28 +1043,24 @@ mod tests {
             panic!("missing leaf")
         };
         let leaf = protocol::TreeId::Blob(id);
-        let Some(SeaContentResponse::Message(protocol::Response::DirectoryStored { id })) =
-            dispatcher
-                .content_request(protocol::Request::PutDirectory {
-                    entries: vec![protocol::DirectoryEntry {
-                        name: "child".to_owned(),
-                        child: leaf,
-                    }],
-                })
-                .await
-                .unwrap()
-                .next()
-                .await
+        let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
+            .content_request(protocol::Request::PutNode {
+                node: sea_core::BlobTreeNode::new(vec![super::tree_from_wire(leaf); 2]),
+            })
+            .await
+            .unwrap()
+            .next()
+            .await
         else {
-            panic!("missing directory")
+            panic!("missing node")
         };
-        let root = protocol::TreeId::Directory(id);
+        let root = protocol::TreeId::Node(id);
         for (max_extra_items, expected) in [(0, 1), (1, 2)] {
             let responses: Vec<_> = dispatcher
                 .content_request(protocol::Request::GetBlobTrees {
                     roots: vec![root],
                     hint: protocol::LoadingHint::encode(sea_core::BlobTreeHint {
-                        include_descendant_blobs: true,
+                        blob_child_prefix: u32::MAX,
                         max_extra_items,
                     })
                     .unwrap(),
@@ -1124,11 +1075,8 @@ mod tests {
                 panic!("missing root")
             };
             assert_eq!(*id, root);
-            let directory = sea_core::BlobDirectory::decode(payload).unwrap();
-            assert_eq!(
-                super::tree_to_wire(*directory.entries().get("child").unwrap()),
-                leaf
-            );
+            let node = sea_core::BlobTreeNode::decode(payload).unwrap();
+            assert_eq!(node.children(), &[super::tree_from_wire(leaf); 2]);
             if expected == 2 {
                 assert_eq!(
                     responses[1],
@@ -1292,22 +1240,18 @@ mod tests {
             panic!("missing leaf")
         };
         let leaf = protocol::TreeId::Blob(id);
-        let Some(SeaContentResponse::Message(protocol::Response::DirectoryStored { id })) =
-            dispatcher
-                .content_request(protocol::Request::PutDirectory {
-                    entries: vec![protocol::DirectoryEntry {
-                        name: "large".to_owned(),
-                        child: leaf,
-                    }],
-                })
-                .await
-                .unwrap()
-                .next()
-                .await
+        let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
+            .content_request(protocol::Request::PutNode {
+                node: sea_core::BlobTreeNode::new(vec![super::tree_from_wire(leaf)]),
+            })
+            .await
+            .unwrap()
+            .next()
+            .await
         else {
-            panic!("missing directory")
+            panic!("missing node")
         };
-        let root = protocol::TreeId::Directory(id);
+        let root = protocol::TreeId::Node(id);
         let mut coordination = dispatcher
             .snapshot_stream(protocol::Request::OpenSnapshotStream {
                 authority: Vec::new(),
@@ -1347,7 +1291,7 @@ mod tests {
             .event_stream(
                 None,
                 protocol::LoadingHint::encode(sea_core::BlobTreeHint {
-                    include_descendant_blobs: true,
+                    blob_child_prefix: u32::MAX,
                     max_extra_items: 1,
                 })
                 .unwrap(),

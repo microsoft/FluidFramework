@@ -172,12 +172,7 @@ impl<E: ClassifiedError> DocumentPolicy for AdmissionPolicy<E> {
         let bytes = match input {
             WriteRequest::Submit(submission) => submission.event.payload.len().checked_add(128),
             WriteRequest::Blob(payload) => payload.len().checked_add(128),
-            WriteRequest::Directory(directory) => directory
-                .entries()
-                .iter()
-                .try_fold(128_usize, |bytes, (name, _)| {
-                    bytes.checked_add(name.len())?.checked_add(64)
-                }),
+            WriteRequest::Node(node) => size_of_val(node.children()).checked_add(128),
         }
         .filter(|bytes| *bytes <= WRITE_BYTES)
         .ok_or(AdmissionError::Rejected(
@@ -592,8 +587,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_write_kind_reserves_its_logical_bytes_before_source_admission() {
-        use sea_core::{BlobDirectory, BlobId, BlobTreeId};
-        use std::collections::BTreeMap;
+        use sea_core::{BlobId, BlobTreeId, BlobTreeNode};
 
         let storage = sea_memory::MemoryStorage::new();
         let (_, view) = storage.create_view().await.unwrap();
@@ -609,27 +603,20 @@ mod tests {
                 blob_tree: None,
             },
         };
-        let directory = BlobDirectory::new(BTreeMap::from([
-            (
-                "first".to_owned(),
-                BlobTreeId::Blob(BlobId::for_bytes(b"first")),
-            ),
-            (
-                "second".to_owned(),
-                BlobTreeId::Blob(BlobId::for_bytes(b"second")),
-            ),
-        ]))
-        .unwrap();
+        let node = BlobTreeNode::new(vec![
+            BlobTreeId::Blob(BlobId::for_bytes(b"first")),
+            BlobTreeId::Blob(BlobId::for_bytes(b"second")),
+        ]);
         for (request, charge) in [
             (WriteRequest::Blob(&payload), 128 + payload.len()),
             (WriteRequest::Submit(&submission), 128 + payload.len()),
-            (WriteRequest::Directory(&directory), 128 + 64 + 5 + 64 + 6),
+            (WriteRequest::Node(&node), 128 + 2 * size_of::<BlobTreeId>()),
         ] {
             let permit = policy
                 .acquire_write(match &request {
                     WriteRequest::Blob(payload) => WriteRequest::Blob(payload),
                     WriteRequest::Submit(submission) => WriteRequest::Submit(submission),
-                    WriteRequest::Directory(directory) => WriteRequest::Directory(directory),
+                    WriteRequest::Node(node) => WriteRequest::Node(node),
                 })
                 .unwrap();
             assert_eq!(policy.requests.available_permits(), 127);

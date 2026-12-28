@@ -8,14 +8,14 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 
-use crate::{BlobDirectory, BlobDirectoryId, BlobId, BlobTreeId};
+use crate::{BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId};
 
 use super::ReferenceableStore;
 
-/// An independently useful store of immutable blobs and directory trees.
+/// An independently useful store of immutable blobs and node trees.
 ///
-/// Blob and directory publication is idempotent by content identity. Successfully publishing a
-/// directory guarantees that every transitive child is available. A backend may retain
+/// Blob and node publication is idempotent by content identity. Successfully publishing a
+/// node guarantees that every transitive child is available. A backend may retain
 /// unreachable content; collection is outside this contract.
 #[async_trait]
 pub trait BlobStore: ReferenceableStore<Id = BlobTreeId> {
@@ -38,9 +38,9 @@ pub trait BlobStore: ReferenceableStore<Id = BlobTreeId> {
         self.get_blob(id).await.map(crate::BlobBody::from)
     }
 
-    /// Publishes or deduplicates a directory after verifying all transitive children.
-    async fn put_directory(&self, directory: BlobDirectory) -> Result<Self::Handle, Self::Error>;
+    /// Publishes or deduplicates a node after verifying all transitive children.
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error>;
 
-    /// Fetches and verifies one immutable directory.
-    async fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory, Self::Error>;
+    /// Fetches and verifies one immutable node.
+    async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error>;
 }

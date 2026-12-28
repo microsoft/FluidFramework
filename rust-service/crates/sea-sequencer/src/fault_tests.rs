@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use sea_core::{
-    BlobDirectory, BlobDirectoryId, BlobId, ClassifiedError, Durability, ErrorKind, EventPosition,
+    BlobId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, Durability, ErrorKind, EventPosition,
     map_monitored_stream,
     session::{SeaArchive, SeaSnapshotCoordinator},
     storage::{
@@ -216,17 +216,11 @@ impl BlobStore for FaultStore<MemoryBlobStore> {
     async fn get_blob(&self, id: BlobId) -> Result<Bytes, Self::Error> {
         self.inner.get_blob(id).await.map_err(FaultError::Backend)
     }
-    async fn put_directory(&self, directory: BlobDirectory) -> Result<Self::Handle, Self::Error> {
-        self.inner
-            .put_directory(directory)
-            .await
-            .map_err(FaultError::Backend)
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
+        self.inner.put_node(node).await.map_err(FaultError::Backend)
     }
-    async fn get_directory(&self, id: BlobDirectoryId) -> Result<BlobDirectory, Self::Error> {
-        self.inner
-            .get_directory(id)
-            .await
-            .map_err(FaultError::Backend)
+    async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
+        self.inner.get_node(id).await.map_err(FaultError::Backend)
     }
 }
 
