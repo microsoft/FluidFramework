@@ -323,7 +323,7 @@ export function validateConfigMapOverrides<T extends Record<string, unknown>>(
 		if (requiredVersion !== undefined && gt(requiredVersion, oldestSupportedClient)) {
 			throw new UsageError(
 				`Runtime option ${passedRuntimeOption}:${JSON.stringify(passedRuntimeOptionValue)} requires ` +
-					`runtime version ${requiredVersion}. Please update oldestSupportedClient ` +
+					`runtime version ${requiredVersion}. Please update the compatibility version ` +
 					`(currently ${oldestSupportedClient}) to ${requiredVersion} or later to proceed.`,
 			);
 		}
