@@ -3,7 +3,6 @@
  * Licensed under the MIT License.
  */
 
-export { GitRepo } from "./common/gitRepo.js";
 export type { Logger } from "./common/logging.js";
 export { MonoRepo } from "./common/monoRepo.js";
 export {
