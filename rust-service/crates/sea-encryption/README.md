@@ -54,6 +54,25 @@ Snapshot handles and publisher participation/fences pass through unchanged, and 
 Blob identities and handles identify stored ciphertext; directory references remain in that stored identity space.
 Dropping a forwarded coordination stream revokes its underlying registration.
 
+## Content identity and deduplication
+
+Uploading the same plaintext twice normally produces different ciphertext and therefore different stored blob identities.
+Rebuilding a tree with a new leaf identity also changes the identities of its ancestors.
+If you already have a valid reference to unchanged content, reuse it instead of uploading the plaintext again.
+This preserves the stored identity without encryption work or a search for matching content.
+The [optional Fluid subtree reuse plan](../../SUBTREE_REUSE_PLAN.md) describes how the driver could preserve more of these references.
+
+Two other options for blob uploads are independent of that driver work.
+Neither is implemented or required by this crate:
+
+- A bounded cache could map plaintext digests to stored identities within a document and key scope.
+  Hits could avoid encryption and upload while references remain valid. Reuse would be visible to the store.
+- A separate deterministic authenticated encryption policy could make equal inputs produce equal ciphertext within a defined scope.
+  This would reveal equality even across independent uploads and would require its own confidentiality review.
+  It is not a change to the fresh-nonce contract of this implementation.
+
+Neither option applies to event submission. Equal event payloads remain distinct submissions.
+
 ## Validation
 
 From `rust-service/`:
