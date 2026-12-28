@@ -182,7 +182,7 @@ export const EditManagerFormatVersion = strictEnum("editManager.FormatVersion", 
 	/**
 	 * Introduced prior to 2.0 and used beyond.
 	 * Reading capability must be maintained for backwards compatibility.
-	 * Writing capability needs to be maintained so long as {@link lowestMinVersionForCollab} is less than 2.2.0.
+	 * Writing capability needs to be maintained so long as {@link oldestSupportedClientVersionFloor} is less than 2.2.0.
 	 */
 	v3: 3,
 	/**
