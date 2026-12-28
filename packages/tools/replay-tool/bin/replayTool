@@ -1,2 +1,2 @@
 #!/usr/bin/env node
-require('../dist/replayTool.js');
+import "../lib/replayTool.js";
