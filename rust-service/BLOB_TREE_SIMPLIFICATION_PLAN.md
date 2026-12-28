@@ -116,6 +116,8 @@ Decode flattened paths as strict UTF-8 with `ignoreBOM: true` so a leading `U+FE
 Apply this to path decoders, not unrelated payload decoders.
 Reject a missing or non-blob names child, invalid UTF-8 or JSON, a non-array, non-string entries, a count mismatch, invalid segments, duplicates, or names out of order.
 Accept equivalent JSON whitespace and escaping.
+Treat names as data throughout snapshot and full-summary reconstruction.
+Use dictionaries without inherited keys for every level, including the root, so names such as `constructor` and `__proto__` work like any other name.
 Do not expose metadata as summary entries or require Sea to validate Fluid data.
 
 ### Snapshot roots
@@ -136,6 +138,8 @@ Direct versions and raw summary digests remain untagged.
 In `getSnapshotTree`, validate the tag and digest, then resolve a tagged wrapper as part of reading the summary.
 Reject malformed tagged identifiers. Use `summaryRoot` for parent summary reads and handle resolution.
 `fetchSummary` accepts only a summary root. Never infer a wrapper from an arbitrary digest or child count.
+In [downloadSummary](packages/sea-driver/src/storage.ts), resolve a snapshot handle through the same resolver before calling `fetchSummary`.
+Preserve the raw summary digest path when no snapshot matches. Do not reinterpret a failed wrapper read as a raw digest.
 Remove insertion, collision checks, and filtering for `.sea-fluid-projection` in the [session client](packages/sea-driver/src/sessionClient.ts).
 Changing only the projection must not require reading or rebuilding the summary root.
 
@@ -171,6 +175,15 @@ This avoids a redundant names upload before submitting the event.
   For individual handle lookups, read only the required path and share reads of common ancestors.
 - Preserve the [SharedTree snapshot representation](packages/sea-tree/src/snapshotBlobs.ts) above the driver, including logical handle paths and lazy attachment reads.
 
+### Direct opening load
+
+Make `loadDirectSnapshot` return the reconstructed summary entries with the snapshot metadata.
+The [direct SharedTree loader](packages/sea-tree/src/directSharedTree.ts) uses those entries instead of issuing a separate `fetchSummary` call.
+The opening operation owns the reconstruction state from the first prefetched item until reconstruction finishes, not just until the content stream ends.
+Feed the opening stream into that state as items arrive, independently of live event delivery.
+Keep only the opening metadata needed for subsequent session coordination in the session's memoized opening result.
+Do not retain the entries there or rebuild the summary for callers that only need the event stream.
+
 ### Request-specific prefetch
 
 Pass the hint into the content read instead of applying the session's loading hint to every request.
@@ -178,6 +191,8 @@ Group queued reads by session and effective hint before combining requests or sh
 The extra-item budget applies to the entire request, not to each root.
 Keep targeted reads that need one extra item per distinct root separate, even when their hints match.
 The Fluid loading policy selects the prefix for a full load, overriding any caller-supplied prefix when lazy or eager mode is selected.
+The [standard projected Fluid client factory](packages/sea-driver/src/serviceClient.ts) selects lazy loading by default, with prefix `1` and the same default budget of 4096 extra items as direct loading.
+Apply this policy to summary reconstruction, not metadata probes or targeted wrapper reads.
 Preserve the caller's `maxExtraItems` budget, including zero.
 Without a selected policy, retain the caller's hint and Sea defaults.
 Keep explicit prefetch disablement effective for all reads.
@@ -234,12 +249,16 @@ Do not introduce a temporary compatibility API to make intermediate builds pass.
 | Sessions and wire | Matching native and browser results for prefixes `0`, `1`, `2`, and maximum; mixed positions, nested nodes, skipped then eligible references, explicit roots, budget truncation, and incompatible peers. Verify version 2 hint round trips, malformed payload rejection, and disabled prefetch for version 1 and unknown versions. |
 | Fluid | Verify empty-directory round trips through the codec and direct writer, and unchanged omission in flattened summaries. Round-trip quotes, backslashes, Unicode ordering, and the former reserved name. Reject malformed layouts and invalid segments on both write paths and read. Accept equivalent JSON. Verify both snapshot modes, latest and historical reads, and projection-only changes. |
 | Name collisions | In both builders distinguish `x` from `\uFEFFx` at the start of a path. Preserve `U+FFFD` and valid surrogate pairs. Reject lone high and low surrogates instead of mapping them to existing names. |
+| Dictionary keys | Round-trip `constructor/x`, `__proto__/x`, and `toString` through both `getSnapshotTree` and `downloadSummary`. Verify each name is an own entry at its intended level. |
 | Event attachments | Verify attachment reachability and handle resolution after replay. Require no names upload, no node for an empty attachment list, and no additional pre-submit round trips relative to the baseline. |
 | Targeted reads | With one extra item available, sufficient response space, and an empty or disabled cache, require one request per uncached path segment or projection restoration and no sibling subtree fetches. Exercise concurrent reads with equal and different hints. Verify explicit fallback when metadata is omitted or prefetch is disabled. |
 | Wrapper reads | Count requests on the projected `getVersions` then `getSnapshotTree(version)` path with caching disabled. Require no content reads for probes or version listing. With sufficient budget, fetch wrapper and summary root node together once without downloading the projection. Verify untagged summary digests and reject malformed tags. |
+| Summary downloads | Exercise `downloadSummary` with projected snapshot handles, direct snapshots, and raw summary digests. Verify malformed wrappers fail without a fallback read. |
+| Projected defaults | Load a deep summary through the standard factory. Verify bounded lazy prefetch avoids one request per level when the response fits, and that an explicit zero budget disables extras without changing the result. |
 | Incremental upload | In direct mode verify unchanged subtree IDs and no descendant uploads for reused handles. In flattened mode verify equivalent summary contents after handle expansion. In both modes count names uploads for repeated lists, including concurrent publication, and require no extra base reads solely for deduplication. |
 | Loading | Exercise disabled, partial, and complete prefetch with zero and small caches. In a wide fixture that fits one batch, verify one request for all missing names, not one per directory. Verify lazy attachments stay lazy. |
 | Prefetch retention | With caching disabled, load a deep chain that fits in one response and require no per-level refetch. With default caching, load a wide tree whose nodes alone fit the object limit but whose nodes plus distinct names blobs exceed it. Keep the full fixture within the prefetch budget. Verify no repeat reads of prefetched nodes or names, record peak memory, and check cleanup on cancellation. |
+| Direct opening | Exercise both retention fixtures through the direct SharedTree loader, including a stream that finishes before reconstruction. Verify no second summary fetch, no retained entries after handoff, and continued event delivery with and without a snapshot. |
 | Composition | Exercise publication, reload, and recovery with compression through the Fluid driver. In [Rust session composition tests](crates/sea-integration-tests/tests/session_composition.rs), use Fluid-shaped names and projection blobs with encryption alone and with compression. Verify metadata round trips and reuse of stored references, not equality after re-encryption. No TypeScript encryption support is required. |
 
 Use the [snapshot integration harness](tests/sea-integration-tests/README.md) and the [streaming measurements](BLOB_STREAMING_PLAN.md) as the comparison method.
