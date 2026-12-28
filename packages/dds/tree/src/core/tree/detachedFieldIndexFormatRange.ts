@@ -67,7 +67,7 @@ const SingleRevisionAffectedRanges = Type.Tuple([
  */
 export const FormatRange = Type.Object(
 	{
-		version: Type.Literal(DetachedFieldIndexFormatVersion.vRangeExperimental),
+		version: Type.Literal(DetachedFieldIndexFormatVersion.v3),
 		data: Type.Array(SingleRevisionAffectedRanges),
 		maxId: forestFieldId,
 	},

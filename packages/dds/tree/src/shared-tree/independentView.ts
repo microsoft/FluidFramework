@@ -17,6 +17,8 @@ import {
 	type RevisionTag,
 	RevisionTagCodec,
 	TreeStoredSchemaRepository,
+	detachedFieldIndexCodecBuilder,
+	supportsGroupedDetaches,
 } from "../core/index.js";
 import {
 	fieldBatchCodecBuilder,
@@ -278,6 +280,16 @@ export function createIndependentTreeCheckout(
 		createIdCompressor(SerializationVersion.V3);
 	const mintRevisionTag = (): RevisionTag => idCompressor.generateCompressedId();
 	const revisionTagCodec = new RevisionTagCodec(idCompressor);
+	const codecOptions: CodecWriteOptions = {
+		jsonValidator: defaultSharedTreeOptions.jsonValidator,
+		minVersionForCollab: defaultSharedTreeOptions.minVersionForCollab,
+		...options,
+	};
+	const detachedFieldIndexCodec = detachedFieldIndexCodecBuilder.build({
+		...codecOptions,
+		revisionTagCodec,
+		idCompressor,
+	});
 
 	// To ensure the forest is in schema when constructed, start it with an empty schema and set the schema repository content later.
 	const schemaRepository = new TreeStoredSchemaRepository();
@@ -293,7 +305,8 @@ export function createIndependentTreeCheckout(
 	const checkout = createTreeCheckout(idCompressor, mintRevisionTag, revisionTagCodec, {
 		forest,
 		schema: schemaRepository,
-		codecOptions: options,
+		allowGroupedDetaches: () => supportsGroupedDetaches(detachedFieldIndexCodec.writeVersion),
+		codecOptions,
 	});
 
 	if (options?.content !== undefined) {

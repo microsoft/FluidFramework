@@ -32,17 +32,19 @@ export class Context {
 	public constructor(
 		public readonly flexContext: FlexTreeContext,
 		/**
-		 * All schemas which could transitively be used under the associated node.
+		 * Runtime schemas used to create {@link TreeNode} instances from stored data.
+		 *
 		 * @remarks
-		 * While generally {@link TreeNodeSchema} are referenced as objects and thus do not need to be looked up by identifier,
-		 * there are a few cases (mainly constructing new TreeNodes from existing tree data) where such a lookup is useful.
-		 * Having this map in the context addresses this use-case.
-		 * This is immutable lookup data that may be shared across roots and hydrated or unhydrated contexts.
-		 * Sharing the map does not share the context's tree or document state.
-		 * @privateRemarks
-		 * This design mirrors how {@link FlexTreeSchema} are accessed off the {@link FlexTreeContext}, making the migration away from them simpler.
+		 * Schemas are looked up by identifier, including generated schemas for types missing from
+		 * the application's view schema.
+		 * These runtime definitions do not change compatibility checks or the stored schema.
+		 * The map contains no document state, so it can be shared across roots and contexts.
 		 */
 		public readonly schema: ReadonlyMap<string, TreeNodeSchema>,
+		/**
+		 * Schemas declared by the application, excluding generated runtime definitions.
+		 */
+		public readonly knownSchema: ReadonlyMap<string, TreeNodeSchema> = schema,
 	) {}
 }
 
@@ -54,7 +56,8 @@ export class HydratedContext extends Context {
 	public constructor(
 		public override readonly flexContext: FlexTreeHydratedContext,
 		schema: ReadonlyMap<string, TreeNodeSchema>,
+		knownSchema: ReadonlyMap<string, TreeNodeSchema> = schema,
 	) {
-		super(flexContext, schema);
+		super(flexContext, schema, knownSchema);
 	}
 }

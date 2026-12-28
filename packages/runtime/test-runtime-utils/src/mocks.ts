@@ -1281,7 +1281,7 @@ export class MockObjectStorageService implements IChannelStorageService {
 	}
 
 	public async readBlob(path: string): Promise<ArrayBufferLike> {
-		return stringToBuffer(this.contents[path], "utf8");
+		return stringToBuffer(this.contents[path] ?? fail(`Missing blob: ${path}`), "utf8");
 	}
 	public async contains(path: string): Promise<boolean> {
 		return this.contents[path] !== undefined;

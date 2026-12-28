@@ -18,6 +18,7 @@ import {
 	ChannelFactoryRegistry,
 	ITestFluidObject,
 	LocalCodeLoader,
+	LoaderContainerTracker,
 	SupportedExportInterfaces,
 	TestFluidObjectFactory,
 	createDocumentId,
@@ -30,6 +31,12 @@ import { pkgVersion } from "../packageVersion.js";
 describeCompat("SharedString", "NoCompat", (getTestObjectProvider, apis) => {
 	const { SharedString } = apis.dds;
 	const { Loader } = apis.loader;
+	// These containers are not created through the test object provider, so dispose them here.
+	const loaderContainerTracker = new LoaderContainerTracker();
+
+	afterEach(() => {
+		loaderContainerTracker.reset();
+	});
 
 	itExpects(
 		"Failure to Load in Shared String",
@@ -72,6 +79,7 @@ describeCompat("SharedString", "NoCompat", (getTestObjectProvider, apis) => {
 					codeLoader,
 					logger,
 				});
+				loaderContainerTracker.add(loader);
 
 				const container = await loader.createDetachedContainer(codeDetails);
 				const dataObject = (await container.getEntryPoint()) as ITestFluidObject;
@@ -95,6 +103,7 @@ describeCompat("SharedString", "NoCompat", (getTestObjectProvider, apis) => {
 					codeLoader,
 					logger,
 				});
+				loaderContainerTracker.add(loader);
 
 				const container = await loader.resolve({
 					url: await provider.driver.createContainerUrl(documentId, containerUrl),
@@ -144,6 +153,7 @@ describeCompat("SharedString", "NoCompat", (getTestObjectProvider, apis) => {
 					codeLoader,
 					logger,
 				});
+				loaderContainerTracker.add(loader);
 
 				const container = await loader.resolve({
 					url: await provider.driver.createContainerUrl(documentId, containerUrl),
@@ -179,6 +189,7 @@ describeCompat("SharedString", "NoCompat", (getTestObjectProvider, apis) => {
 				codeLoader,
 				logger,
 			});
+			loaderContainerTracker.add(loader);
 
 			const container = await loader.createDetachedContainer(codeDetails);
 			const dataObject = (await container.getEntryPoint()) as ITestFluidObject;
@@ -223,6 +234,7 @@ describeCompat("SharedString", "NoCompat", (getTestObjectProvider, apis) => {
 				codeLoader,
 				logger,
 			});
+			loaderContainerTracker.add(loader);
 
 			const container = await loader.resolve({
 				url: await provider.driver.createContainerUrl(documentId, containerUrl),

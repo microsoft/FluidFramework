@@ -13,7 +13,7 @@
 		"allowedIpRanges": ["AzureFrontDoor.Backend"]
 	},
 	"platform": {
-		"apiRuntime": "node:18"
+		"apiRuntime": "node:22"
 	},
 	"routes": [
 		{

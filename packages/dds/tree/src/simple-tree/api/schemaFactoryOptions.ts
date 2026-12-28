@@ -5,6 +5,7 @@
 
 import type { JsonCompatibleReadOnlyObject } from "../../util/index.js";
 import type { NodeSchemaMetadata } from "../core/index.js";
+import type { FieldPropsAlpha } from "../fieldSchema.js";
 
 /**
  * Options when declaring an {@link SchemaFactory.object|object node}'s schema.
@@ -125,6 +126,34 @@ export interface NodeSchemaOptionsAlpha<out TCustomMetadata = unknown>
 	 * This gets exposed via {@link SimpleNodeSchemaBaseAlpha.persistedMetadata}.
 	 */
 	readonly persistedMetadata?: JsonCompatibleReadOnlyObject | undefined;
+}
+
+/**
+ * Options for the content field of an array, or the value fields of a map or record.
+ *
+ * @remarks
+ * These use the same policies as object and root {@link FieldPropsAlpha | field options}.
+ *
+ * @input @alpha
+ */
+export type CollectionFieldPropsAlpha = Pick<FieldPropsAlpha, "summarizeIncrementally">;
+
+/**
+ * Options for an alpha array, map, or record schema.
+ *
+ * @typeParam TCustomMetadata - Custom metadata for the node schema.
+ * @input @alpha
+ */
+export interface CollectionSchemaOptionsAlpha<out TCustomMetadata = unknown>
+	extends NodeSchemaOptionsAlpha<TCustomMetadata> {
+	/**
+	 * Options for the array's content field, or for every value field in the map or record.
+	 *
+	 * @remarks
+	 * These options apply to the collection's children, not to the field that contains the collection.
+	 * Set {@link FieldPropsAlpha.summarizeIncrementally} to make the child fields incremental-summary boundaries.
+	 */
+	readonly fieldProps?: CollectionFieldPropsAlpha;
 }
 
 /**

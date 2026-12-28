@@ -14,7 +14,7 @@ import {
 	type FlexTreeOptionalField,
 } from "../../../feature-libraries/index.js";
 import { type JsonCompatibleReadOnlyObject, brand } from "../../../util/index.js";
-import type { NodeSchemaOptionsAlpha } from "../../api/index.js";
+import type { CollectionSchemaOptionsAlpha } from "../../api/index.js";
 import {
 	type TreeNodeSchema,
 	NodeKind,
@@ -230,7 +230,7 @@ export interface RecordSchemaOptions<
 
 	readonly implicitlyConstructable: TImplicitlyConstructable;
 
-	readonly nodeOptions?: NodeSchemaOptionsAlpha<TCustomMetadata>;
+	readonly nodeOptions?: CollectionSchemaOptionsAlpha<TCustomMetadata>;
 }
 
 /**
@@ -394,7 +394,11 @@ export function recordSchema<
 		}
 
 		public static get [privateDataSymbol](): TreeNodeSchemaPrivateData {
-			return (privateData ??= createTreeNodeSchemaPrivateData(this, [normalizedTypes]));
+			return (privateData ??= createTreeNodeSchemaPrivateData(
+				this,
+				[normalizedTypes],
+				nodeOptions?.fieldProps,
+			));
 		}
 	}
 

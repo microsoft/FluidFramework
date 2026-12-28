@@ -51,7 +51,7 @@ The dependencies between layers are enforced by the layer-check command._
 
 | Packages | Layer Dependencies |
 | --- | --- |
-| - [@fluid-internal/client-utils](/packages/common/client-utils) | - [Core-Interfaces](#Core-Interfaces) |
+| - [@fluid-internal/client-utils](/packages/common/client-utils)</br>&nbsp; | - [Core-Interfaces](#Core-Interfaces)</br>- [Core-Utils](#Core-Utils) |
 
 ### Protocol-Utils
 

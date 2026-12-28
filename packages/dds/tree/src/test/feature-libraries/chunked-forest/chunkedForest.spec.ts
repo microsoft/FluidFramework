@@ -848,8 +848,8 @@ describe("ChunkedForest", () => {
 		it("allows callback-time reads and reads between completed visitor operations", () => {
 			const forest = setupForest();
 			const snapshots: unknown[][] = [];
-			forest.events.on("beforeChange", () => snapshots.push(readValues(forest)));
 			const visitor = forest.acquireVisitor();
+			forest.events.on("beforeChange", () => snapshots.push(readValues(forest)));
 			visitor.enterField(rootFieldKey);
 			visitor.detach({ start: 1, end: 3 }, detachedKey, detachedId, false);
 			assert.deepEqual(readValues(forest), [0, 3, 4]);

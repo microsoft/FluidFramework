@@ -26,6 +26,7 @@ import {
 	type TreeNodeSchema,
 } from "./treeNodeSchema.js";
 import { schemaAsTreeNodeValid } from "./treeNodeValid.js";
+import { unknownSchema, type AllowedTypesAlpha } from "./unknownSchema.js";
 
 /**
  * Schema for types allowed in some location in a tree (like a field, map entry or array).
@@ -195,6 +196,12 @@ export class AnnotatedAllowedTypesInternal<
 	public readonly hasStagedTypes: boolean;
 
 	/**
+	 * Whether this location tolerates undeclared stored types.
+	 * The marker is excluded from all concrete-schema enumerations.
+	 */
+	public readonly allowsUnknownTypes: boolean;
+
+	/**
 	 * True if and only if there is at least one lazy schema reference in the types arrays.
 	 */
 	private readonly isLazy: boolean;
@@ -208,8 +215,10 @@ export class AnnotatedAllowedTypesInternal<
 	private constructor(
 		public readonly types: T,
 		public readonly metadata: AllowedTypesMetadata = {},
+		allowsUnknownTypes = false,
 	) {
 		super();
+		this.allowsUnknownTypes = allowsUnknownTypes;
 		this.unannotatedTypes = types.map((type) => type.type) as typeof this.unannotatedTypes;
 		this.hasStagedTypes = types.some(
 			(type) => type.metadata.stagedSchemaUpgrade !== undefined,
@@ -239,6 +248,7 @@ export class AnnotatedAllowedTypesInternal<
 							type: evaluateLazySchema(type.type),
 						})),
 						this.metadata,
+						this.allowsUnknownTypes,
 					)
 				: (proxy as AllowedTypesFullInternalEvaluated);
 			return {
@@ -358,27 +368,42 @@ export class AnnotatedAllowedTypesInternal<
 	public static create<const T extends readonly AnnotatedAllowedType[]>(
 		types: T,
 		metadata: AllowedTypesMetadata = {},
+		allowsUnknownTypes = false,
 	): AnnotatedAllowedTypesInternal<Readonly<T>> & AllowedTypesFull<Readonly<T>> {
-		const result = new AnnotatedAllowedTypesInternal(types, metadata);
+		const result = new AnnotatedAllowedTypesInternal(types, metadata, allowsUnknownTypes);
 		return result as typeof result & UnannotateAllowedTypesList<T>;
 	}
 
-	public static createUnannotated<const T extends AllowedTypes>(
+	public static createUnannotated<const T extends AllowedTypesAlpha>(
 		types: T,
 		metadata: AllowedTypesMetadata = {},
-	): AnnotatedAllowedTypesInternal & Readonly<T> {
+	): AllowedTypesFullInternal {
 		Object.freeze(types);
-		const annotatedTypes: AnnotatedAllowedType[] = types.map(normalizeToAnnotatedAllowedType);
-		const result = AnnotatedAllowedTypesInternal.create(annotatedTypes, metadata);
-		return result as typeof result & T;
+		const annotatedTypes = types
+			.filter((type): type is LazyItem<TreeNodeSchema> => type !== unknownSchema)
+			.map(normalizeToAnnotatedAllowedType);
+		const result = AnnotatedAllowedTypesInternal.create(
+			annotatedTypes,
+			metadata,
+			types.includes(unknownSchema),
+		);
+		return result;
 	}
 
 	public static createMixed<
 		const T extends readonly (AnnotatedAllowedType | LazyItem<TreeNodeSchema>)[],
-	>(types: T, metadata: AllowedTypesMetadata = {}): AllowedTypesFullFromMixed<T> {
+	>(
+		types: T,
+		metadata: AllowedTypesMetadata = {},
+		allowsUnknownTypes = false,
+	): AllowedTypesFullFromMixed<T> {
 		Object.freeze(types);
-		const annotatedTypes: AnnotatedAllowedType[] = types.map(normalizeToAnnotatedAllowedType);
-		const result = AnnotatedAllowedTypesInternal.create(annotatedTypes, metadata);
+		const annotatedTypes = types.map(normalizeToAnnotatedAllowedType);
+		const result = AnnotatedAllowedTypesInternal.create(
+			annotatedTypes,
+			metadata,
+			allowsUnknownTypes,
+		);
 		return result as AllowedTypesFullFromMixed<T>;
 	}
 }
@@ -554,11 +579,7 @@ export function normalizeAllowedTypesInternal(
 	return getOrCreate(cachedNormalize, type, () => {
 		const inputArray = isReadonlyArray(type) ? type : [type];
 		Object.freeze(inputArray);
-		const annotatedTypes: AnnotatedAllowedType[] = inputArray.map(
-			normalizeToAnnotatedAllowedType,
-		);
-
-		return AnnotatedAllowedTypesInternal.create(annotatedTypes);
+		return AnnotatedAllowedTypesInternal.createUnannotated(inputArray);
 	});
 }
 

@@ -46,7 +46,7 @@ export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
 		super();
 		if (NoopTimeFrequency !== Number.POSITIVE_INFINITY) {
 			this.timer = new Timer(NoopTimeFrequency, () => {
-				// We allow the timer to expire even if an op is sent or we disconnect.
+				// We allow the timer to expire even if an op is sent.
 				// This condition is to guard against trying to send a noop anyway in that case.
 				if (this.#opsProcessedSinceOpSent !== 0) {
 					this.emit("wantsNoop");
@@ -98,6 +98,10 @@ export class NoopHeuristic extends TypedEventEmitter<INoopSenderEvents> {
 	public notifyDisconnect(): void {
 		// No need to noop for any ops processed prior to disconnect - we are already removed from MSN calculation.
 		this.#opsProcessedSinceOpSent = 0;
+		// With no ops pending, the timer would expire without effect. Clear it so a pending timer does not
+		// retain a disconnected (possibly closed or disposed) container until it expires.
+		// It is restarted by the next processed op.
+		this.timer?.clear();
 	}
 
 	public notifyMessageSent(): void {

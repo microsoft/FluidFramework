@@ -5,8 +5,10 @@
 
 import { strict as assert } from "node:assert";
 
-import { validateUsageError } from "@fluidframework/test-runtime-utils/internal";
-import { validateAssertionError } from "@fluidframework/test-runtime-utils/internal";
+import {
+	validateUsageError,
+	validateAssertionError,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import {
 	AnnotatedAllowedTypesInternal,
@@ -36,6 +38,8 @@ import {
 	SchemaFactory,
 	SchemaFactoryAlpha,
 	stringSchema,
+	type FieldPropsAlpha,
+	type System_Unsafe,
 	type booleanSchema,
 	type InsertableObjectFromSchemaRecord,
 	type InsertableTreeFieldFromImplicitField,
@@ -49,6 +53,8 @@ import {
 	type TreeNodeSchemaClass,
 	type TreeNodeSchemaCore,
 	type TreeNodeSchemaNonClass,
+	type TreeView,
+	type ValidateRecursiveSchema,
 } from "../../../simple-tree/index.js";
 import type {
 	areSafelyAssignable,
@@ -60,6 +66,219 @@ import type {
 } from "../../../util/index.js";
 
 const schema = new SchemaFactory("com.example");
+
+// Compile-time tests for sf.unknown: widen reads without widening insertion types.
+// Preserve known write types, recursive schemas, and typing for locations without the marker.
+{
+	const sf = new SchemaFactoryAlpha("com.example.unknownTypes");
+	class Known extends sf.object("Known", { value: sf.string }) {}
+	const tolerant = sf.required([Known, sf.unknown]);
+	const strict = sf.required([sf.string]);
+	const unannotated = sf.required([sf.string]);
+	const emptyProps = sf.required([sf.string], {});
+	const empty = sf.required([sf.unknown]);
+	const dynamicProps: FieldPropsAlpha = {};
+	const dynamic = sf.required([sf.string], dynamicProps);
+	const single = sf.required(sf.string);
+	const staged = sf.stagedOptional([Known, sf.unknown]);
+	const custom = sf.required([Known, sf.unknown], { metadata: { custom: "field" } });
+	const recursive = sf.requiredRecursiveAlpha([() => Known, sf.unknown]);
+	class Recursive extends sf.arrayRecursiveAlpha("Recursive", [() => Recursive, sf.unknown]) {}
+	type _recursiveSchema = ValidateRecursiveSchema<typeof Recursive>;
+	class RecursiveMap extends sf.mapRecursiveAlpha("RecursiveMap", [
+		() => RecursiveMap,
+		sf.unknown,
+	]) {}
+	class RecursiveRecord extends sf.recordRecursiveAlpha("RecursiveRecord", [
+		() => RecursiveRecord,
+		sf.unknown,
+	]) {}
+	type _recursiveMapSchema = ValidateRecursiveSchema<typeof RecursiveMap>;
+	type _recursiveRecordSchema = ValidateRecursiveSchema<typeof RecursiveRecord>;
+	class RecursiveObject extends sf.objectRecursiveAlpha("RecursiveObject", {
+		child: sf.optionalRecursiveAlpha(
+			sf.typesRecursiveAlpha([sf.stagedRecursive(() => RecursiveObject), sf.unknown]),
+		),
+		staged: sf.stagedOptionalRecursive([() => RecursiveObject, sf.unknown]),
+	}) {}
+	type _recursiveObjectSchema = ValidateRecursiveSchema<typeof RecursiveObject>;
+	type _recursiveObjectRead = requireTrue<
+		areSafelyAssignable<RecursiveObject["child"], TreeNode | TreeLeafValue | undefined>
+	>;
+	allowUnused(() => {
+		new RecursiveObject({ child: new RecursiveObject({}) });
+		// @ts-expect-error Recursive constructors only accept declared types.
+		new RecursiveObject({ child: "unknown" });
+	});
+
+	type _tolerantRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof tolerant>["root"], TreeNode | TreeLeafValue>
+	>;
+	type _dynamicRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof dynamic>["root"], string>
+	>;
+	type _singleRead = requireTrue<areSafelyAssignable<TreeView<typeof single>["root"], string>>;
+	type _stagedRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof staged>["root"], TreeNode | TreeLeafValue | undefined>
+	>;
+	type _customMetadata = requireTrue<
+		areSafelyAssignable<typeof custom.metadata.custom, "field" | undefined>
+	>;
+	type _emptyRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof empty>["root"], TreeNode | TreeLeafValue>
+	>;
+	type _strictRead = requireTrue<areSafelyAssignable<TreeView<typeof strict>["root"], string>>;
+	type _unannotatedRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof unannotated>["root"], string>
+	>;
+	type _emptyPropsRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof emptyProps>["root"], string>
+	>;
+	type _recursiveRead = requireTrue<
+		areSafelyAssignable<
+			System_Unsafe.TreeNodeFromImplicitAllowedTypesUnsafe<typeof recursive.allowedTypes>,
+			TreeNodeFromImplicitAllowedTypes<typeof tolerant.allowedTypes>
+		>
+	>;
+	type _recursiveWrite = requireFalse<
+		isAssignableTo<
+			string,
+			System_Unsafe.InsertableTreeNodeFromImplicitAllowedTypesUnsafe<
+				typeof recursive.allowedTypes
+			>
+		>
+	>;
+	type _recursiveKnownWrite = requireAssignableTo<
+		Known,
+		System_Unsafe.InsertableTreeNodeFromImplicitAllowedTypesUnsafe<
+			typeof recursive.allowedTypes
+		>
+	>;
+	type _knownWrite = requireAssignableTo<
+		Known,
+		InsertableTreeNodeFromImplicitAllowedTypes<typeof tolerant.allowedTypes>
+	>;
+	type _unknownWrite = requireFalse<
+		isAssignableTo<
+			string,
+			InsertableTreeNodeFromImplicitAllowedTypes<typeof tolerant.allowedTypes>
+		>
+	>;
+	type _emptyWrite = requireTrue<
+		areSafelyAssignable<
+			InsertableTreeNodeFromImplicitAllowedTypes<typeof empty.allowedTypes>,
+			never
+		>
+	>;
+
+	class Items extends sf.arrayAlpha("Items", [Known, sf.unknown]) {}
+	class Entries extends sf.mapAlpha("Entries", [Known, sf.unknown]) {}
+	class Fields extends sf.object("Fields", {
+		required: tolerant,
+		optional: sf.optional([Known, sf.unknown]),
+	}) {}
+	class Properties extends sf.recordAlpha("Properties", [Known, sf.unknown]) {}
+	class StrictItems extends sf.arrayAlpha("StrictItems", sf.string) {}
+	class StrictEntries extends sf.mapAlpha("StrictEntries", sf.string) {}
+	class StrictProperties extends sf.recordAlpha("StrictProperties", sf.string, {
+		fieldProps: {},
+	}) {}
+	class DynamicEntries extends sf.mapAlpha("DynamicEntries", [sf.string], {
+		fieldProps: dynamicProps,
+	}) {}
+	type _strictArray = requireTrue<areSafelyAssignable<StrictItems[number], string>>;
+	type _strictMap = requireTrue<
+		areSafelyAssignable<ReturnType<StrictEntries["get"]>, string | undefined>
+	>;
+	type _strictRecord = requireTrue<
+		areSafelyAssignable<StrictProperties[string], string | undefined>
+	>;
+	type _dynamicMapRead = requireTrue<
+		areSafelyAssignable<ReturnType<DynamicEntries["get"]>, string | undefined>
+	>;
+	type _dynamicMapWrite = requireFalse<
+		isAssignableTo<number, Parameters<DynamicEntries["set"]>[1]>
+	>;
+	type _dynamicMapKnownWrite = requireAssignableTo<
+		string,
+		Parameters<DynamicEntries["set"]>[1]
+	>;
+	type _arrayRead = requireTrue<areSafelyAssignable<Items[number], TreeNode | TreeLeafValue>>;
+	type _mapRead = requireTrue<
+		areSafelyAssignable<ReturnType<Entries["get"]>, TreeNode | TreeLeafValue | undefined>
+	>;
+	type _objectRead = requireTrue<
+		areSafelyAssignable<Fields["required"], TreeNode | TreeLeafValue>
+	>;
+	type _optionalRead = requireTrue<
+		areSafelyAssignable<Fields["optional"], TreeNode | TreeLeafValue | undefined>
+	>;
+	type _recordRead = requireTrue<
+		areSafelyAssignable<Properties[string], TreeNode | TreeLeafValue | undefined>
+	>;
+	type _constructorWrite = requireFalse<
+		isAssignableTo<{ required: string }, ConstructorParameters<typeof Fields>[0]>
+	>;
+	type _arrayWrite = requireFalse<
+		isAssignableTo<string, Parameters<Items["insertAtEnd"]>[number]>
+	>;
+	type _mapWrite = requireFalse<isAssignableTo<string, Parameters<Entries["set"]>[1]>>;
+	type _rootWrite = requireFalse<
+		isAssignableTo<string, Parameters<TreeView<typeof tolerant>["initialize"]>[0]>
+	>;
+	type _rootKnownWrite = requireAssignableTo<
+		Known,
+		Parameters<TreeView<typeof tolerant>["initialize"]>[0]
+	>;
+	type _stagedKnownWrite = requireAssignableTo<
+		Known,
+		Parameters<TreeView<typeof staged>["initialize"]>[0]
+	>;
+	allowUnused((view: TreeView<typeof tolerant>, value: TreeNode | TreeLeafValue) => {
+		// @ts-expect-error Root replacements must use a declared type.
+		view.root = value;
+		// @ts-expect-error The marker does not itself describe insertable content.
+		view.initialize(sf.unknown);
+		// @ts-expect-error A symbol is an allowed-type marker, not a node schema.
+		const nodeSchema: TreeNodeSchema = sf.unknown;
+		allowUnused(nodeSchema);
+	});
+
+	allowUnused(
+		(options: { metadata: { description: string } } | { summarizeIncrementally: true }) => {
+			sf.required([sf.string], options);
+			sf.optional([sf.string, sf.unknown], options);
+			sf.stagedOptional([Known, sf.unknown], options);
+		},
+	);
+
+	const stableFactory = new SchemaFactory("com.example.stableUnknownTypes");
+	const stableField = stableFactory.required(tolerant.allowedTypes);
+	type _stableRead = requireTrue<
+		areSafelyAssignable<TreeView<typeof stableField>["root"], TreeNode | TreeLeafValue>
+	>;
+	allowUnused(() => {
+		// @ts-expect-error A raw marker list requires an alpha factory.
+		stableFactory.required([sf.string, sf.unknown]);
+	});
+	const annotated = sf.types([sf.string, sf.staged(Known), sf.unknown]);
+	type _annotatedRead = requireTrue<
+		areSafelyAssignable<
+			TreeNodeFromImplicitAllowedTypes<typeof annotated>,
+			TreeNode | TreeLeafValue
+		>
+	>;
+	type _annotatedWrite = requireAssignableTo<
+		Known | string,
+		InsertableTreeNodeFromImplicitAllowedTypes<typeof annotated>
+	>;
+	type _markerWrite = requireTrue<
+		areSafelyAssignable<
+			InsertableTreeNodeFromImplicitAllowedTypes<typeof empty.allowedTypes>,
+			never
+		>
+	>;
+}
 
 // Unconstrained
 {
@@ -268,6 +487,28 @@ const schema = new SchemaFactory("com.example");
 }
 
 describe("allowedTypes", () => {
+	it("normalizes the unknown marker separately from concrete and staged types", () => {
+		const sf = new SchemaFactoryAlpha("unknownNormalization");
+		class Known extends sf.object("Known", {}) {}
+		for (const allowed of [
+			[sf.string, sf.unknown, () => Known] as const,
+			sf.types([sf.string, sf.unknown, sf.staged(() => Known)]),
+			sf.typesRecursiveAlpha([sf.string, sf.unknown, sf.stagedRecursive(() => Known)]),
+		]) {
+			const concrete = sf.required(allowed).allowedTypes;
+			const normalized = normalizeAllowedTypesInternal(concrete);
+			assert.equal(normalized.allowsUnknownTypes, true);
+			assert.equal(normalizeAllowedTypesInternal(concrete), normalized);
+			assert.equal(normalized.evaluate().allowsUnknownTypes, true);
+			assert.deepEqual(normalized.evaluateSet(), new Set([sf.string, Known]));
+		}
+		assert.equal(normalizeAllowedTypesInternal([Known]).allowsUnknownTypes, false);
+		assert.equal(
+			normalizeAllowedTypesInternal(sf.required([sf.unknown]).allowedTypes).evaluateSet().size,
+			0,
+		);
+	});
+
 	describe("isAnnotatedAllowedType", () => {
 		it("returns true for AnnotatedAllowedType", () => {
 			assert(isAnnotatedAllowedType({ metadata: {}, type: schema.string }));

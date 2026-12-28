@@ -12,8 +12,14 @@ describe("TestTreeProvider", () => {
 	it("can create 1", async () => {
 		const provider = await TestTreeProvider.create(1);
 	});
-	it("can create 2", async () => {
+	it("closes every provider's containers during test cleanup", async () => {
 		const provider = await TestTreeProvider.create(2);
+		const other = await TestTreeProvider.create(1);
+		const containers = [...provider.containers, ...other.containers];
+		assert.equal(containers.length, 3);
+		assert(containers.every((container) => !container.closed));
+		await TestTreeProvider.cleanUp();
+		assert(containers.every((container) => container.closed));
 	});
 
 	it("can manually trigger summaries with summarizeOnDemand", async () => {

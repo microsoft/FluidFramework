@@ -182,6 +182,8 @@ class MockContext implements IContainerContext {
 	}
 }
 
+const runtimes: ContainerRuntime[] = [];
+
 async function createRuntimeWithMockContext(isReadonly: boolean = false): Promise<{
 	runtime: IContainerRuntimeInternal & Required<IRuntime>;
 	context: MockContext;
@@ -193,6 +195,7 @@ async function createRuntimeWithMockContext(isReadonly: boolean = false): Promis
 		existing: false,
 		provideEntryPoint: async () => ({}),
 	});
+	runtimes.push(runtime);
 	return { runtime, context };
 }
 
@@ -210,6 +213,7 @@ async function createRuntimeWithoutConnectionState(isReadonly: boolean = false):
 		existing: false,
 		provideEntryPoint: async () => ({}),
 	});
+	runtimes.push(runtime);
 	return { runtime, context };
 }
 
@@ -312,6 +316,13 @@ function setupExtensionEventListeners(extensionInterface: {
 describe("Runtime", () => {
 	let runtime: IContainerRuntimeInternal & Required<IRuntime>;
 	let context: MockContext;
+	afterEach(() => {
+		for (const testRuntime of runtimes) {
+			testRuntime.dispose();
+		}
+		runtimes.length = 0;
+	});
+
 	describe("Container Runtime", () => {
 		describe("Container Extension", () => {
 			let extension: { connectedToService: boolean; events: Listenable<ExtensionHostEvents> };

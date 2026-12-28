@@ -39,6 +39,8 @@ import {
 	TreeStoredSchemaRepository,
 	type TreeTypeSet,
 	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
+	supportsGroupedDetaches,
 	makeDetachedFieldIndex,
 	moveToDetachedField,
 } from "../core/index.js";
@@ -83,6 +85,8 @@ import {
 	type VerboseTree,
 	tryStoredSchemaAsArray,
 	type SimpleNodeSchema,
+	type TreeNodeSchema,
+	generateSchemaDefinitions,
 	FieldKind,
 	type ITreeAlpha,
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- This is referenced by doc comments.
@@ -100,11 +104,7 @@ import {
 
 import type { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
 import { buildConfiguredForest, type ForestType } from "./forestType.js";
-import type {
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Used by TSDoc links.
-	ForestTypeOptimized,
-} from "./forestTypeOptimized.js";
-import { ForestTypeReference } from "./forestTypeReference.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import {
 	getCodecTreeForChangeFormat,
 	SharedTreeChangeFormatVersion,
@@ -278,11 +278,15 @@ export class SharedTreeKernel
 			options.shouldEncodeIncrementally,
 		);
 		const revisionTagCodec = new RevisionTagCodec(idCompressor);
-		const removedRootsSummarizer = new DetachedFieldIndexSummarizer(
-			removedRoots,
+		const detachedFieldIndexCodec = buildDetachedFieldIndexSummaryCodec({
+			...options,
 			revisionTagCodec,
 			idCompressor,
-			options,
+		});
+		const removedRootsSummarizer = new DetachedFieldIndexSummarizer(
+			removedRoots,
+			detachedFieldIndexCodec,
+			options.minVersionForCollab,
 		);
 		const innerChangeFamily = new SharedTreeChangeFamily(
 			revisionTagCodec,
@@ -335,6 +339,8 @@ export class SharedTreeKernel
 			forest,
 			fieldBatchCodec,
 			removedRoots,
+			allowGroupedDetaches: () =>
+				supportsGroupedDetaches(detachedFieldIndexCodec.writeVersion),
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
 			getFinalizedCommit: () => this.getTrunkHead(),
@@ -513,6 +519,29 @@ export function exportSimpleSchema(
 			}),
 		),
 	};
+}
+
+/**
+ * Reuses application schemas and generates runtime schemas for missing stored types.
+ *
+ * @param storedSchema - The document's stored schema.
+ * @param knownTypes - Validated application definitions, keyed by their schema identifiers.
+ * @returns `knownTypes` if it covers all stored types; otherwise a map containing reused and generated schemas.
+ * @internal
+ */
+export function getRuntimeSchemaDefinitions(
+	storedSchema: TreeStoredSchema,
+	knownTypes: ReadonlyMap<string, TreeNodeSchema>,
+): ReadonlyMap<string, TreeNodeSchema> {
+	let missingDefinitions: Map<string, SimpleNodeSchema<SchemaType.Stored>> | undefined;
+	for (const [id, schema] of storedSchema.nodeSchema) {
+		if (!knownTypes.has(id)) {
+			(missingDefinitions ??= new Map()).set(id, exportSimpleNodeSchemaStored(schema));
+		}
+	}
+	return missingDefinitions === undefined
+		? knownTypes
+		: generateSchemaDefinitions(missingDefinitions, knownTypes);
 }
 
 /**
@@ -720,7 +749,7 @@ export interface SharedTreeOptions
 	 *
 	 * @remarks
 	 * This validation is more expensive than {@link SharedTreeOptions.validateRebasedCommitsBeforeResubmission} because it is likely to be performed more often.
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
 	 */
 	readonly validateCommitsOnFirstSubmission?: boolean;
 
@@ -734,7 +763,7 @@ export interface SharedTreeOptions
 	 * @defaultValue `false`
 	 *
 	 * @remarks
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
 	 */
 	readonly validateRebasedCommitsBeforeResubmission?: boolean;
 }
@@ -750,6 +779,7 @@ export interface SharedTreeOptionsInternal
 export interface ForestOptions {
 	/**
 	 * The {@link ForestType} indicating which forest type should be created for the SharedTree.
+	 * @defaultValue {@link ForestTypeOptimized}
 	 */
 	readonly forest?: ForestType;
 }
@@ -769,7 +799,7 @@ export interface SharedTreeFormatOptions {
 export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	jsonValidator: FormatValidatorNoOp,
 	minVersionForCollab: FluidClientVersion.v2_0,
-	forest: ForestTypeReference,
+	forest: ForestTypeOptimized,
 	treeEncodeType: TreeCompressionStrategy.Compressed,
 	shouldEncodeIncrementally: defaultIncrementalEncodingPolicy,
 	enableSharedBranches: false,

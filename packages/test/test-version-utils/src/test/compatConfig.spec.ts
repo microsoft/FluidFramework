@@ -7,7 +7,7 @@ import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 import * as semver from "semver";
 
 import {
@@ -266,8 +266,8 @@ describe("genCrossClientCompatConfig", () => {
 			);
 			for (const version of [config.createVersion, config.loadVersion]) {
 				assert(
-					semver.gte(version, lowestMinVersionForCollab),
-					`${version} should not be below ${lowestMinVersionForCollab}`,
+					semver.gte(version, oldestSupportedClientVersionFloor),
+					`${version} should not be below ${oldestSupportedClientVersionFloor}`,
 				);
 			}
 		}

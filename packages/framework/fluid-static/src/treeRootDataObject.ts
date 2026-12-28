@@ -32,7 +32,7 @@ import type {
 import type { SharedObjectKind } from "@fluidframework/shared-object-base/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
-import { defaultRuntimeOptionsForMinVersion } from "./compatibilityConfiguration.js";
+import { defaultRuntimeOptionsForOldestSupportedClient } from "./compatibilityConfiguration.js";
 import type {
 	IRootDataObject,
 	IStaticEntryPoint,
@@ -143,7 +143,7 @@ class TreeContainerRuntimeFactory extends BaseContainerRuntimeFactory {
 		super({
 			registryEntries: [treeRootDataObjectFactory.registryEntry],
 			runtimeOptions: {
-				...defaultRuntimeOptionsForMinVersion(config.oldestSupportedClient),
+				...defaultRuntimeOptionsForOldestSupportedClient(config.oldestSupportedClient),
 				...config.runtimeOptions,
 			},
 			provideEntryPoint,
@@ -236,7 +236,7 @@ export function createTreeContainerRuntimeFactory(props: {
  * The root data object's registry and shared objects are configured based on the provided
  * SharedTree and optionally data store registry.
  *
- * @deprecated 2.116.0. To be removed in 3.10.0. Pass `oldestSupportedClient` instead.
+ * @deprecated 2.116.0. To be removed in 3.20.0. Pass `oldestSupportedClient` instead.
  * See {@link https://github.com/microsoft/FluidFramework/issues/27851} for context.
  *
  * @legacy @beta

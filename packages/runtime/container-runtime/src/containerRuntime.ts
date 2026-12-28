@@ -141,10 +141,10 @@ import {
 	defaultMinVersionForCollab,
 	exceptionToResponse,
 	GCDataBuilder,
-	isValidMinVersionForCollab,
+	isValidOldestSupportedClient,
 	RequestParser,
 	RuntimeHeaders,
-	validateMinimumVersionForCollab,
+	validateOldestSupportedClient,
 	seqFromTree,
 	TelemetryContext,
 } from "@fluidframework/runtime-utils/internal";
@@ -199,7 +199,7 @@ import type { ICompressionRuntimeOptions } from "./compressionDefinitions.js";
 import { CompressionAlgorithms, disabledCompressionConfig } from "./compressionDefinitions.js";
 import { ReportOpPerfTelemetry } from "./connectionTelemetry.js";
 import {
-	getMinVersionForCollabDefaults,
+	getOldestSupportedClientDefaults,
 	type RuntimeOptionsAffectingDocSchema,
 	validateRuntimeOptions,
 	runtimeOptionKeysThatRequireExplicitSchemaControl,
@@ -810,7 +810,7 @@ export interface LoadContainerRuntimeParams {
 	 *
 	 * Specifying both `oldestSupportedClient` and `minVersionForCollab` is an error.
 	 *
-	 * @deprecated 2.116.0. To be removed in 3.10.0. Use
+	 * @deprecated 2.116.0. To be removed in 3.20.0. Use
 	 * {@link LoadContainerRuntimeParams.oldestSupportedClient} instead.
 	 * See {@link https://github.com/microsoft/FluidFramework/issues/27851} for context.
 	 */
@@ -1008,7 +1008,7 @@ export class ContainerRuntime
 		// For example, if minVersionForCollab is set to "2.0.0", the default configs will ensure compatibility with FF runtime
 		// 2.0.0 or later. If the minVersionForCollab is set to "2.10.0", the default values will be generated to ensure compatibility
 		// with FF runtime 2.10.0 or later.
-		if (!isValidMinVersionForCollab(minVersionForCollab)) {
+		if (!isValidOldestSupportedClient(minVersionForCollab)) {
 			throw new UsageError(
 				`Invalid minVersionForCollab: ${minVersionForCollab}. It must be an existing FF version (i.e. 2.22.1).`,
 			);
@@ -1017,7 +1017,7 @@ export class ContainerRuntime
 		// were manually set.
 		validateRuntimeOptions(minVersionForCollab, runtimeOptions);
 
-		const defaultsAffectingDocSchema = getMinVersionForCollabDefaults(minVersionForCollab);
+		const defaultsAffectingDocSchema = getOldestSupportedClientDefaults(minVersionForCollab);
 
 		// The following are the default values for the options that do not affect the DocumentSchema.
 		const defaultsNotAffectingDocSchema: Omit<
@@ -1302,7 +1302,7 @@ export class ContainerRuntime
 			disableSchemaUpgrade,
 		};
 
-		validateMinimumVersionForCollab(updatedMinVersionForCollab);
+		validateOldestSupportedClient(updatedMinVersionForCollab);
 		const runtime = new containerRuntimeCtor(
 			context,
 			registry,
@@ -1326,16 +1326,22 @@ export class ContainerRuntime
 			recentBatchInfo,
 		);
 
-		runtime.sharePendingBlobs();
+		try {
+			runtime.sharePendingBlobs();
 
-		// Initialize the base state of the runtime before it's returned.
-		await runtime.initializeBaseState(context.loader);
+			// Initialize the base state of the runtime before it's returned.
+			await runtime.initializeBaseState(context.loader);
 
-		// Apply stashed ops with a reference sequence number equal to the sequence number of the snapshot,
-		// or zero. This must be done before Container replays saved ops.
-		await runtime.pendingStateManager.applyStashedOpsAt(runtimeSequenceNumber ?? 0);
+			// Apply stashed ops with a reference sequence number equal to the sequence number of the snapshot,
+			// or zero. This must be done before Container replays saved ops.
+			await runtime.pendingStateManager.applyStashedOpsAt(runtimeSequenceNumber ?? 0);
 
-		return { runtime };
+			return { runtime };
+		} catch (error) {
+			// The loader cannot dispose this runtime until initialization returns it.
+			runtime.dispose(normalizeError(error));
+			throw error;
+		}
 	}
 
 	public readonly options: Record<string | number, unknown>;
