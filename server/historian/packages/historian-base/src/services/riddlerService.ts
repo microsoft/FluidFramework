@@ -92,7 +92,7 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 			Lumberjack.verbose(`Resolving tenant details from cache`, lumberProperties);
 			return JSON.parse(cachedDetail) as ITenantConfig;
 		}
-		const tenantUrl = `/api/tenants/${tenantId}`;
+		const tenantUrl = `/api/tenants/${encodeURIComponent(tenantId)}`;
 		const details = await this.restWrapper
 			.get<ITenantConfig>(tenantUrl, { includeDisabledTenant })
 			.catch(getRequestErrorTranslator(tenantUrl, "GET", lumberProperties));
@@ -156,7 +156,7 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 			return;
 		}
 
-		const tokenValidationUrl = `/api/tenants/${tenantId}/validate`;
+		const tokenValidationUrl = `/api/tenants/${encodeURIComponent(tenantId)}/validate`;
 		try {
 			await this.restWrapper
 				.post(tokenValidationUrl, { token }, { includeDisabledTenant })
