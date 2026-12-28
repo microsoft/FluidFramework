@@ -77,6 +77,9 @@ Explicit roots do not depend on the prefix. A completed response still need not 
 
 ## Fluid driver contract
 
+Keep version tags, path encoding, and operation-local prefetch handling inside the Fluid driver.
+They require no further Sea API, binding, storage, or protocol changes beyond the ordered nodes and prefix hint above.
+
 ### Named directories
 
 Expose raw node reads and writes on [SeaDriverClient](packages/sea-driver/src/wasmClient.ts) instead of passing named Sea entries across that interface.
@@ -107,7 +110,10 @@ Do not add placeholder entries or change that API to preserve them.
 
 Use the same segment check on both write paths, handle resolution, and directory decoding.
 Reject empty segments, `.` and `..`, and segments containing `/` or NUL.
-This preserves the existing restrictions without imposing them on other Sea clients.
+Reject unpaired UTF-16 surrogates before encoding paths and after parsing names, including escaped JSON strings.
+Otherwise UTF-8 encoding can silently replace a name with one containing `U+FFFD`.
+Decode flattened paths as strict UTF-8 with `ignoreBOM: true` so a leading `U+FEFF` remains part of the first segment.
+Apply this to path decoders, not unrelated payload decoders.
 Reject a missing or non-blob names child, invalid UTF-8 or JSON, a non-array, non-string entries, a count mismatch, invalid segments, duplicates, or names out of order.
 Accept equivalent JSON whitespace and escaping.
 Do not expose metadata as summary entries or require Sea to validate Fluid data.
@@ -124,7 +130,11 @@ Keep the [latency probe](packages/sea-driver/src/delta.ts) on this metadata-only
 Resolve `summaryRoot` on demand at the [session client](packages/sea-driver/src/sessionClient.ts) boundary.
 Use the same resolver for opening, latest, and historical snapshots.
 In direct mode the roots coincide. In projected mode validate the wrapper's arity and child kinds before using either child.
-Keep the snapshot version ID unchanged. Use `summaryRoot` for the Fluid version's `treeId`, parent summary reads, and handle resolution.
+Keep the snapshot version ID unchanged.
+For projected snapshots, `getVersions` returns the published root in `IVersion.treeId` with an explicit driver-only tag, such as `w:<hex>`.
+Direct versions and raw summary digests remain untagged.
+In `getSnapshotTree`, validate the tag and digest, then resolve a tagged wrapper as part of reading the summary.
+Reject malformed tagged identifiers. Use `summaryRoot` for parent summary reads and handle resolution.
 `fetchSummary` accepts only a summary root. Never infer a wrapper from an arbitrary digest or child count.
 Remove insertion, collision checks, and filtering for `.sea-fluid-projection` in the [session client](packages/sea-driver/src/sessionClient.ts).
 Changing only the projection must not require reading or rebuilding the summary root.
@@ -150,7 +160,11 @@ This avoids a redundant names upload before submitting the event.
 - Select hints per request as described below.
   Treat names and projection blobs as ordinary content for all budgets.
   Do not increase existing limits to compensate for extra objects.
-- During full summary reconstruction, discover child nodes from typed references without waiting for names.
+- During opening and full summary reconstruction, consume useful prefetched nodes and names directly from the response, including descendants not explicitly requested.
+  Discover child nodes from typed references without waiting for names.
+  Track results by typed identity for the current load so eviction from the shared cache cannot force a repeat traversal.
+  Process responses incrementally, retain only needed reconstruction state, and release it on completion, failure, cancellation, or session replacement.
+  Do not create an unbounded second payload cache or retain unrelated leaves.
   Collect missing metadata identities across directories and fetch them in bounded batches through the existing `readContents` path.
   Retain requested results independently of cache eviction, retry omitted roots, and propagate read failures.
   Resolve paths once the corresponding names are available.
@@ -187,8 +201,8 @@ With prefix `0` and one extra item, traversal skips the projection blob and can 
 Pass that node directly to summary reconstruction if present; otherwise fetch it by identity.
 For an identity-only lookup, the wrapper itself suffices.
 When one operation resolves and reads a summary, keep the prefetched root within that operation.
-When `getVersions` returns an `IVersion` to a later `getSnapshotTree(version)` call, only the identity crosses the interface.
-Use the identity-only hint in `getVersions`. Do not depend on cache retention across these calls.
+`getVersions` needs only snapshot metadata, not even an identity-only wrapper read.
+The tagged identity lets a later `getSnapshotTree(version)` combine the wrapper and root read without relying on cache retention between calls.
 
 ## Implementation sequence
 
@@ -219,11 +233,13 @@ Do not introduce a temporary compatibility API to make intermediate builds pass.
 | Codec and storage | Exact bytes and identities for empty, mixed, reordered, and repeated children; malformed count and tag rejection; missing-child publication failure; restart and old-format rejection without mutation. |
 | Sessions and wire | Matching native and browser results for prefixes `0`, `1`, `2`, and maximum; mixed positions, nested nodes, skipped then eligible references, explicit roots, budget truncation, and incompatible peers. Verify version 2 hint round trips, malformed payload rejection, and disabled prefetch for version 1 and unknown versions. |
 | Fluid | Verify empty-directory round trips through the codec and direct writer, and unchanged omission in flattened summaries. Round-trip quotes, backslashes, Unicode ordering, and the former reserved name. Reject malformed layouts and invalid segments on both write paths and read. Accept equivalent JSON. Verify both snapshot modes, latest and historical reads, and projection-only changes. |
+| Name collisions | In both builders distinguish `x` from `\uFEFFx` at the start of a path. Preserve `U+FFFD` and valid surrogate pairs. Reject lone high and low surrogates instead of mapping them to existing names. |
 | Event attachments | Verify attachment reachability and handle resolution after replay. Require no names upload, no node for an empty attachment list, and no additional pre-submit round trips relative to the baseline. |
 | Targeted reads | With one extra item available, sufficient response space, and an empty or disabled cache, require one request per uncached path segment or projection restoration and no sibling subtree fetches. Exercise concurrent reads with equal and different hints. Verify explicit fallback when metadata is omitted or prefetch is disabled. |
-| Wrapper reads | Require no content reads for metadata-only probes. Test separate version and tree calls without caching. For a combined resolve-and-read operation with sufficient budget, require the wrapper and summary root node in one request, no repeat root read with caching disabled, and no projection download. |
+| Wrapper reads | Count requests on the projected `getVersions` then `getSnapshotTree(version)` path with caching disabled. Require no content reads for probes or version listing. With sufficient budget, fetch wrapper and summary root node together once without downloading the projection. Verify untagged summary digests and reject malformed tags. |
 | Incremental upload | In direct mode verify unchanged subtree IDs and no descendant uploads for reused handles. In flattened mode verify equivalent summary contents after handle expansion. In both modes count names uploads for repeated lists, including concurrent publication, and require no extra base reads solely for deduplication. |
 | Loading | Exercise disabled, partial, and complete prefetch with zero and small caches. In a wide fixture that fits one batch, verify one request for all missing names, not one per directory. Verify lazy attachments stay lazy. |
+| Prefetch retention | With caching disabled, load a deep chain that fits in one response and require no per-level refetch. With default caching, load a wide tree whose nodes alone fit the object limit but whose nodes plus distinct names blobs exceed it. Keep the full fixture within the prefetch budget. Verify no repeat reads of prefetched nodes or names, record peak memory, and check cleanup on cancellation. |
 | Composition | Exercise publication, reload, and recovery with compression through the Fluid driver. In [Rust session composition tests](crates/sea-integration-tests/tests/session_composition.rs), use Fluid-shaped names and projection blobs with encryption alone and with compression. Verify metadata round trips and reuse of stored references, not equality after re-encryption. No TypeScript encryption support is required. |
 
 Use the [snapshot integration harness](tests/sea-integration-tests/README.md) and the [streaming measurements](BLOB_STREAMING_PLAN.md) as the comparison method.

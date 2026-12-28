@@ -38,7 +38,9 @@ Use that behavior as the baseline, not equality of independently reconstructed b
 
 - Reload the result and compare logical paths and contents with a full summary.
   Cover moved and repeated references, mixed blob and tree handles, and publication after reconnect.
-- Verify exact stored identities for referenced subtrees and no reads or uploads below a reused handle for publication.
+- Verify exact stored identities for referenced subtrees and no uploads to reconstruct their descendants.
+  Limit handle resolution reads, including prefetched items, to the union of required source ancestor paths and their names blobs.
+  For example, reusing `/` alongside `/ancestor/left` and `/ancestor/right` requires reading the root and `/ancestor`, but not the contents of either target or unrelated siblings.
   Count operations independently of shared cache hits or backend deduplication.
   Verify missing parents, invalid paths, and wrong target kinds fail before uploads.
 - Preserve direct-mode reuse and lazy attachment behavior in the [driver tests](packages/sea-driver/src/test/incrementalSummary.spec.ts) and [SharedTree tests](packages/sea-tree/src/test/incrementalSummary.spec.ts).
