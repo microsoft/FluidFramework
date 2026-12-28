@@ -68,7 +68,12 @@ Explicit roots do not depend on the prefix. A completed response still need not 
 
 ### Named directories
 
-Use one driver codec for flattened summaries and direct incremental summaries.
+Expose raw node reads and writes on [SeaDriverClient](packages/sea-driver/src/wasmClient.ts) instead of passing named Sea entries across that interface.
+Use one Fluid codec for both the [flattened summary builder](packages/sea-driver/src/sessionClient.ts) and the [direct incremental summary builder](packages/sea-driver/src/storage.ts).
+Each builder creates one writer per summary and passes it through all recursive writes.
+The writer owns the map from encoded names lists to pending or completed uploads.
+Discard the map when the summary succeeds or fails.
+
 For `n` named children, write a node with `n + 1` children:
 
 ```text
@@ -83,7 +88,9 @@ Encode the sorted names with `JSON.stringify` and UTF-8.
 Name `i` identifies child `i + 1`.
 An empty Fluid directory contains one blob with `[]`; a zero-child Sea node is not a valid Fluid directory.
 
-Check Fluid path segments in the driver on write and read.
+Use the same segment check on both write paths, handle resolution, and directory decoding.
+Reject empty segments, `.` and `..`, and segments containing `/` or NUL.
+This preserves the existing restrictions without imposing them on other Sea clients.
 Reject a missing or non-blob names child, invalid UTF-8 or JSON, a non-array, non-string entries, a count mismatch, invalid segments, duplicates, or names out of order.
 Accept equivalent JSON whitespace and escaping.
 Do not expose metadata as summary entries or require Sea to validate Fluid data.
@@ -95,19 +102,29 @@ Do not expose metadata as summary entries or require Sea to validate Fluid data.
 | Fluid with projection metadata | Two-child node `[projection blob, summary root node]` |
 | Direct mode without projection metadata | Summary root node itself |
 
-Use the session mode, not a guess based on child count, to select the layout.
+Unwrap snapshots at the [session client](packages/sea-driver/src/sessionClient.ts) boundary, using the session mode to select the layout.
+Use the same conversion for opening, latest, and historical snapshots.
 Validate the wrapper's arity and child kinds before restoring projection state.
-Keep the published snapshot identity distinct from the summary root used for path resolution.
+Expose `publishedRoot` and `summaryRoot` separately on driver snapshot records. They coincide in direct mode.
+Keep the snapshot version ID unchanged. Use `summaryRoot` for the Fluid version's `treeId`, parent summary reads, and handle resolution.
+`fetchSummary` accepts only a summary root. Never infer a wrapper from an arbitrary digest or child count.
 Remove insertion, collision checks, and filtering for `.sea-fluid-projection` in the [session client](packages/sea-driver/src/sessionClient.ts).
 Changing only the projection must not require reading or rebuilding the summary root.
 
-### Upload and recovery
+### Event attachments
+
+In [direct SharedTree submission](packages/sea-tree/src/directSharedTree.ts), keep the handle-to-digest mapping in the event payload.
+Upload one raw Sea node containing only the attachment references for reachability, bypassing the named summary writer.
+Omit the node when there are no attachments.
+This avoids a redundant names upload before submitting the event.
+
+### Summary upload and recovery
 
 - In [incremental summary publication](packages/sea-driver/src/storage.ts), resolve handles against the base summary and reuse referenced subtree identities without re-encoding descendants.
   For rebuilt directories, share one upload per distinct encoded names list within a summary, including concurrent uploads.
   Use the returned stored identity. Do not assume that equal plaintext yields equal encrypted identities.
   Do not add a persistent names cache or fetch previous metadata solely to avoid an upload.
-- Request prefix `1` for lazy Fluid loads and `u32::MAX` for eager loads when prefetch is enabled.
+- Select hints per request as described below.
   Treat names and projection blobs as ordinary content for all budgets.
   Do not increase existing limits to compensate for extra objects.
 - During full summary reconstruction, discover child nodes from typed references without waiting for names.
@@ -116,7 +133,26 @@ Changing only the projection must not require reading or rebuilding the summary 
   Resolve paths once the corresponding names are available.
   For individual handle lookups, read only the required path and share reads of common ancestors.
 - Preserve the [SharedTree snapshot representation](packages/sea-tree/src/snapshotBlobs.ts) above the driver, including logical handle paths and lazy attachment reads.
-  Keep application event references reachable without introducing named edges in Sea.
+
+### Request-specific prefetch
+
+Pass the hint into the content read instead of applying the session's loading hint to every request.
+The Fluid loading policy selects the prefix for a full load, overriding any caller-supplied prefix when lazy or eager mode is selected.
+Preserve the caller's `maxExtraItems` budget, including zero.
+Without a selected policy, retain the caller's hint and Sea defaults.
+Keep explicit prefetch disablement effective for all reads.
+
+| Request | `blobChildPrefix` | `maxExtraItems` |
+| --- | --- | --- |
+| Lazy snapshot load | `1` | Configured budget |
+| Eager snapshot load | `u32::MAX` | Configured budget |
+| Single handle path segment or projection wrapper | `1` | At most `1`, within the configured budget |
+| Explicit batch of missing metadata blobs | `0` | `0` |
+
+For a valid directory or wrapper, the first child is the metadata blob.
+With one extra item, breadth-first traversal can return it alongside the node without fetching sibling subtrees, even in eager mode.
+Consume that result directly even when the cache is disabled.
+If the response omits the blob, request it explicitly before resolving the next segment or restoring projection state.
 
 ## Implementation sequence
 
@@ -132,8 +168,9 @@ Do not introduce a temporary compatibility API to make intermediate builds pass.
 3. **Carry the contract through sessions and clients.** Update traversal, decorators, [protocol framing](crates/sea-webtransport/src/protocol.rs), server dispatch, both transports, [WebAssembly bindings](crates/sea-wasm/src/bindings.rs), and the [TypeScript client](packages/sea-typescript/src/).
    Cover both opening loads and explicit tree reads.
    Regenerate bindings through the normal build and update benchmark producers and fixtures.
-4. **Move naming into Fluid.** Implement the shared codec, per-upload deduplication, positional wrapper, batched fallback, and incremental path resolution.
-   Update the driver and direct SharedTree consumers and their tests together.
+4. **Move naming into Fluid.** Implement the shared codec, summary-scoped writer, positional wrapper, request-specific hints, batched fallback, and incremental path resolution.
+   Update driver interfaces, direct SharedTree consumers, test doubles, and the [driver loading examples](packages/sea-driver/README.md) together.
+   Regenerate affected TypeScript API reports through `build:api-reports` and verify the driver no longer depends on named Sea entries.
 5. **Validate and document.** Run the affected checks in [Development](DEVELOPMENT.md).
    Update [Sea architecture](SEA_ARCHITECTURE.md), package guides, examples, and format documentation.
    Remove obsolete directory-name validation, error variants, reserved names, and boolean hints from Sea.
@@ -145,7 +182,9 @@ Do not introduce a temporary compatibility API to make intermediate builds pass.
 | --- | --- |
 | Codec and storage | Exact bytes and identities for empty, mixed, reordered, and repeated children; malformed count and tag rejection; missing-child publication failure; restart and old-format rejection without mutation. |
 | Sessions and wire | Matching native and browser results for prefixes `0`, `1`, `2`, and maximum; mixed positions, nested nodes, skipped then eligible references, explicit roots, budget truncation, and incompatible peers. |
-| Fluid | Round trips for empty directories, quotes, backslashes, Unicode ordering, and the former reserved name; reject malformed layouts and accept equivalent JSON. Verify both snapshot modes and projection-only changes. |
+| Fluid | Round trips for empty directories, quotes, backslashes, Unicode ordering, and the former reserved name; reject malformed layouts and invalid segments on both write paths and read. Accept equivalent JSON. Verify both snapshot modes, latest and historical reads, and projection-only changes. |
+| Event attachments | Verify attachment reachability and handle resolution after replay. Require no names upload, no node for an empty attachment list, and no additional pre-submit round trips relative to the baseline. |
+| Targeted reads | With prefetch enabled, sufficient response space, and an empty or disabled cache, require one request per uncached path segment or projection wrapper and no sibling subtree fetches. Verify explicit fallback when metadata is omitted or prefetch is disabled. |
 | Incremental upload | Count names uploads for repeated lists, including concurrent publication. Verify unchanged subtree IDs, no descendant uploads for reused handles, and no extra base reads solely for deduplication. |
 | Loading | Exercise disabled, partial, and complete prefetch with zero and small caches. In a wide fixture that fits one batch, verify one request for all missing names, not one per directory. Verify lazy attachments stay lazy. |
 | Composition | Repeat representative publication and reload cases with compression and encryption, including reconnect and recovery. Verify application metadata follows the ordinary blob path. |
