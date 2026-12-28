@@ -31,6 +31,7 @@ export {
 	type IDocumentAccessControl,
 	type IDocumentAccessControlFactory,
 	type IDocumentAccessProof,
+	type INamespacedTenantCacheKey,
 	type ITrustedCreateContext,
 	type ITrustedCreateContextResolver,
 	getReusableDocumentAccessProof,

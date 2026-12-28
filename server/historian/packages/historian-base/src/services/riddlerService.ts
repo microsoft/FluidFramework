@@ -29,20 +29,20 @@ import { v4 as uuid } from "uuid";
 import { getRequestErrorTranslator } from "../utils";
 
 import type { ITenantService } from "./definitions";
-import type { RedisTenantCache } from "./redisTenantCache";
+import type { INamespacedTenantCacheKey, RedisTenantCache } from "./redisTenantCache";
 
 /**
  * Namespaces tenant details separately from verified-token markers.
  */
-function getTenantDetailsCacheKey(tenantId: string): string {
-	return `tenantDetails:${tenantId}`;
+function getTenantDetailsCacheKey(tenantId: string): INamespacedTenantCacheKey {
+	return { namespace: "tenantDetails", key: tenantId };
 }
 
 /**
  * Namespaces verified-token markers separately from tenant details and raw-key entries.
  */
-function getVerifiedTokenCacheKey(token: string): string {
-	return `verifiedToken:${token}`;
+function getVerifiedTokenCacheKey(token: string): INamespacedTenantCacheKey {
+	return { namespace: "verifiedToken", key: token };
 }
 
 export class RiddlerService implements ITenantService, ITenantConfigManager {

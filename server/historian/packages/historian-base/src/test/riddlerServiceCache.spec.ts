@@ -77,8 +77,11 @@ describe("RiddlerService cache categories", () => {
 
 			assert.deepEqual(await service.getTenant(tenantId, token), tenant);
 			assert.equal(await service.getTenantStorageName(token), "storage");
-			assert.equal(await cache.get(`tenantDetails:${token}`), JSON.stringify(tenant));
-			assert.equal(await cache.get(`verifiedToken:${token}`), "");
+			assert.equal(
+				await cache.get({ namespace: "tenantDetails", key: token }),
+				JSON.stringify(tenant),
+			);
+			assert.equal(await cache.get({ namespace: "verifiedToken", key: token }), "");
 			sinon.assert.calledTwice(get);
 			sinon.assert.calledOnce(post);
 		});
@@ -104,6 +107,27 @@ describe("RiddlerService cache categories", () => {
 		sinon.assert.calledOnce(post);
 	});
 
+	it("requires verification when an uncategorized key includes the token category", async () => {
+		await cache.set(`verifiedToken:${token}`, JSON.stringify(tenant));
+		const error = new NetworkError(403, "Token rejected");
+		post.rejects(error);
+
+		await assert.rejects(service.getTenant(tenantId, token), (actual) => actual === error);
+
+		sinon.assert.calledOnce(post);
+	});
+
+	it("fetches details when an uncategorized key includes the tenant-details category", async () => {
+		await cache.set(
+			`tenantDetails:${tenantId}`,
+			JSON.stringify({ ...tenant, customData: { storageName: "other-storage" } }),
+		);
+
+		assert.equal(await service.getTenantStorageName(tenantId), "storage");
+
+		sinon.assert.calledOnce(get);
+	});
+
 	it("deletes only the requested tenant details and verified token", async () => {
 		const otherToken = generateToken(tenantId, "other-document", "test-key", [
 			ScopeType.DocRead,
@@ -113,10 +137,14 @@ describe("RiddlerService cache categories", () => {
 		await service.getTenantStorageName(token);
 		await cache.set(tenantId, "legacy tenant");
 		await cache.set(token, "legacy token");
+		await cache.set(`tenantDetails:${tenantId}`, "category-named tenant");
+		await cache.set(`verifiedToken:${token}`, "category-named token");
 
 		assert.equal(await service.deleteFromCache(tenantId, token), true);
 		assert.equal(await cache.get(tenantId), "legacy tenant");
 		assert.equal(await cache.get(token), "legacy token");
+		assert.equal(await cache.get(`tenantDetails:${tenantId}`), "category-named tenant");
+		assert.equal(await cache.get(`verifiedToken:${token}`), "category-named token");
 		get.resetHistory();
 		post.resetHistory();
 
@@ -142,13 +170,24 @@ describe("RiddlerService cache categories", () => {
 		sinon.assert.calledOnce(post);
 	});
 
-	it("preserves the configured tenant expiry and reduced token lifetime", async () => {
-		await service.getTenant(tenantId, token);
-		const redis = redisClientConnectionManager.getRedisClient();
+	for (const prefix of ["tenant", "custom:tenant"]) {
+		it(`preserves expiry with cache prefix '${prefix}'`, async () => {
+			const configuredCache = new RedisTenantCache(redisClientConnectionManager, {
+				prefix,
+				expireAfterSeconds: 120,
+			});
+			const configuredService = new RiddlerService(
+				"http://localhost",
+				configuredCache,
+				maxTokenLifetimeSec,
+			);
+			await configuredService.getTenant(tenantId, token);
+			const redis = redisClientConnectionManager.getRedisClient();
 
-		assert.equal(await redis.ttl(`tenant:tenantDetails:${tenantId}`), 120);
-		assert.equal(await redis.ttl(`tenant:verifiedToken:${token}`), 3420);
-	});
+			assert.equal(await redis.ttl(`${prefix}-tenantDetails:${tenantId}`), 120);
+			assert.equal(await redis.ttl(`${prefix}-verifiedToken:${token}`), 3420);
+		});
+	}
 
 	it("keeps invalid-token cache entries authoritative over verified-token entries", async () => {
 		await service.getTenant(tenantId, token);
