@@ -714,7 +714,7 @@ describeCompat("Native channel collections", "NoCompat", (getTestObjectProvider,
 		const child = await collection.createDataStore(leafFactory, "child");
 		collection.bind(child.entryPoint);
 		await provider.attachDetachedContainer(container);
-		await provider.ensureSynchronized();
+		await waitForContainerConnection(container);
 
 		await provider.opProcessingController.pauseProcessing(container);
 		void child.trySetAlias("named");
