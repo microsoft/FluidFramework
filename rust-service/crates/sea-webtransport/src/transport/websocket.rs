@@ -249,8 +249,6 @@ struct Socket {
     ordinary: Option<OrdinarySocket>,
     /// Native `WebSocketStream` object, never the traditional WebSocket API.
     object: JsValue,
-    /// Explicitly aborts a handshake when its deadline or owning future ends.
-    abort: web_sys::AbortController,
     /// Reader supplied when the handshake completes.
     reader: RefCell<JsValue>,
     /// Writer supplied when the handshake completes.
@@ -268,7 +266,6 @@ impl Socket {
             return Ok(Rc::new(Self {
                 ordinary: Some(OrdinarySocket::connect(url).await?),
                 object: JsValue::UNDEFINED,
-                abort: web_sys::AbortController::new()?,
                 reader: RefCell::new(JsValue::UNDEFINED),
                 writer: RefCell::new(JsValue::UNDEFINED),
                 pending: RefCell::new(None),
@@ -279,8 +276,6 @@ impl Socket {
             .dyn_into::<Function>()
             .map_err(|_| js_error("native WebSocketStream is unavailable"))?;
         let options = Object::new();
-        let abort = web_sys::AbortController::new()?;
-        Reflect::set(&options, &JsValue::from_str("signal"), &abort.signal())?;
         let protocols = Array::new();
         protocols.push(&JsValue::from_str(SUBPROTOCOL));
         Reflect::set(&options, &JsValue::from_str("protocols"), &protocols)?;
@@ -290,7 +285,6 @@ impl Socket {
         let socket = Rc::new(Self {
             ordinary: None,
             object: Reflect::construct(&constructor, &arguments)?,
-            abort,
             reader: RefCell::new(JsValue::UNDEFINED),
             writer: RefCell::new(JsValue::UNDEFINED),
             pending: RefCell::new(None),
@@ -372,7 +366,8 @@ impl Socket {
             return;
         }
         if !self.closed.replace(true) {
-            self.abort.abort();
+            // close() also cancels a pending handshake. Aborting it first and then
+            // closing the same WebSocketStream can crash Chromium during session teardown.
             let _ = call_method(&self.object, "close", &[]);
         }
     }

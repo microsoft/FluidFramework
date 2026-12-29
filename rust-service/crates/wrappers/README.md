@@ -7,5 +7,5 @@ The packages formerly grouped here now live directly under `crates/`.
 
 This directory remains only as a historical grouping-document location.
 
-Payload wrappers preserve underlying availability handles, stored identity references, progress, and classified errors.
+Payload wrappers preserve stored identity references, progress, and classified errors.
 For authenticated compression, place compression outside encryption.

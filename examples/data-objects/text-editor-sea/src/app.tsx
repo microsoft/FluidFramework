@@ -190,7 +190,7 @@ async function createDirectClient(
 ): Promise<DirectSharedTreeClient> {
 	return DirectSharedTreeClient.create(
 		new SeaSessionDriverClient(openSession, "seaSelected", {
-			loadingHint: { includeDescendantBlobs: false, maxExtraItems: 4096 },
+			loadingHint: { blobChildPrefix: 1, maxExtraItems: 4096 },
 		}),
 		documentId,
 		subscriptionBatchMaxOperations,

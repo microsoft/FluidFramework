@@ -9,11 +9,12 @@ The [session adapter](src/session.rs) is available on native and WASM targets.
 The [JavaScript bindings](src/bindings.rs) and [signal adapters](src/signals.rs) compile only for WASM.
 The [core session contracts](../sea-core/src/session.rs) define archive, author, and snapshot behavior; this crate adapts those contracts rather than defining another session model.
 
-The transport-independent session adapter preserves concrete availability handles while hiding their implementation types.
+The transport-independent session adapter exposes typed identities and hides concrete error types.
 Its Rust body APIs forward owned bodies and preserve error classification without collecting them.
 The JavaScript-facing byte APIs still return materialized payloads.
 Storage, transport, and decorator construction remain separate from session operations.
-Errors retain their core service classification, and snapshot publication delegates to the original session with its original handles.
+`publishSnapshot` forwards the supplied identities directly, without reading the tree or history.
+The receiving service validates the dependencies. The JavaScript API reports invalid snapshot references as rejected input.
 
 The neutral bindings expose `getBlobTrees` and independent `events` and `content` streams from `load`.
 Both streams are cancellation-owned; consumers must observe content errors independently of event progress.

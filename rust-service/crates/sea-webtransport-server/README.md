@@ -383,7 +383,8 @@ Listener drains flush their accepted storage prefix within the drain deadline wi
 The binary shuts down the shared protocol adapter after both listeners finish; direct typed-host owners call `DocumentHost::shutdown` themselves.
 An expired flush deadline reports cancellation, and a failed flush reports a storage error, not successful persistence.
 
-Snapshot dispatch resolves wire roots and committed event positions through the session before constructing availability handles.
+Snapshot dispatch passes the typed root and committed event position to the session in one call.
+The receiving sequencer resolves both dependencies against the document's storage before publication.
 Session replacement preserves the [logical-stream authority binding](#logical-stream-authority) established at admission.
 Committed membership `Joined` and `Left` positions are valid snapshot dependencies, just like application-kind event positions.
 Snapshots are versioned by event position, not publication-operation IDs.

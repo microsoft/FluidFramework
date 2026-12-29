@@ -129,8 +129,7 @@ mod tests {
     use bytes::Bytes;
     use futures_util::{StreamExt, TryStreamExt};
     use sea_core::{
-        BlobId, BlobTreeNode, ClassifiedError, ErrorKind, SeaArchive,
-        storage::{LoadStart, StorageHandle},
+        BlobId, BlobTreeNode, ClassifiedError, ErrorKind, SeaArchive, storage::LoadStart,
     };
     use sea_memory::MemoryStorage;
 
@@ -177,31 +176,20 @@ mod tests {
             .put_node(BlobTreeNode::new(children.to_vec()))
             .await
             .unwrap()
-            .id()
     }
 
     #[tokio::test]
     async fn opening_and_explicit_reads_apply_the_prefix_at_each_node_before_deduplication() {
         use sea_core::{
-            Event, EventSubmission, SeaSnapshotCoordinator, SnapshotParticipation,
-            storage::Snapshot,
+            Event, EventSubmission, SeaSnapshotCoordinator, SessionSnapshot, SnapshotParticipation,
         };
         let session = session().await;
-        let leaf = session
-            .put_blob(Bytes::from_static(b"leaf"))
-            .await
-            .unwrap()
-            .id();
+        let leaf = session.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
         let other = session
             .put_blob(Bytes::from_static(b"other"))
             .await
-            .unwrap()
-            .id();
-        let last = session
-            .put_blob(Bytes::from_static(b"last"))
-            .await
-            .unwrap()
-            .id();
+            .unwrap();
+        let last = session.put_blob(Bytes::from_static(b"last")).await.unwrap();
         let inner = node(&session, &[leaf, other, last]).await;
         let empty = node(&session, &[]).await;
         let root = node(&session, &[inner, leaf, empty]).await;
@@ -223,9 +211,9 @@ mod tests {
             .publish_snapshot(
                 None,
                 None,
-                Snapshot {
-                    root: session.resolve_tree(root).await.unwrap().unwrap(),
-                    at_event: session.resolve_position(position).await.unwrap().unwrap(),
+                SessionSnapshot {
+                    root,
+                    at_event: position,
                 },
             )
             .await
@@ -255,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn skipped_and_repeated_edges_exhaust_the_work_budget() {
         let session = session().await;
-        let leaf = session.put_blob(Bytes::new()).await.unwrap().id();
+        let leaf = session.put_blob(Bytes::new()).await.unwrap();
         let empty = node(&session, &[]).await;
         let mut children = vec![leaf; MAX_BLOB_TREE_WORK];
         children.push(empty);
@@ -278,16 +266,11 @@ mod tests {
     #[tokio::test]
     async fn roots_precede_breadth_first_descendants_and_deduplicate_the_entire_request() {
         let session = session().await;
-        let leaf = session
-            .put_blob(Bytes::from_static(b"leaf"))
-            .await
-            .unwrap()
-            .id();
+        let leaf = session.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
         let other = session
             .put_blob(Bytes::from_static(b"other"))
             .await
-            .unwrap()
-            .id();
+            .unwrap();
         let deep = node(&session, &[leaf]).await;
         let left = node(&session, &[deep, leaf]).await;
         let right = node(&session, &[deep, other]).await;
@@ -342,11 +325,7 @@ mod tests {
     #[tokio::test]
     async fn default_hint_empty_roots_and_load_without_snapshot_do_not_prefetch() {
         let session = session().await;
-        let leaf = session
-            .put_blob(Bytes::from_static(b"leaf"))
-            .await
-            .unwrap()
-            .id();
+        let leaf = session.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
         let root = node(&session, &[leaf]).await;
         let items: Vec<_> = session
             .get_blob_trees(vec![root], BlobTreeHint::default())
@@ -384,13 +363,11 @@ mod tests {
         let large = session
             .put_blob(Bytes::from(vec![7; MAX_BLOB_TREE_BYTES + 1]))
             .await
-            .unwrap()
-            .id();
+            .unwrap();
         let small = session
             .put_blob(Bytes::from_static(b"small"))
             .await
-            .unwrap()
-            .id();
+            .unwrap();
         let items: Vec<_> = session
             .get_blob_trees(vec![large, small], BlobTreeHint::default())
             .try_collect()
@@ -414,8 +391,7 @@ mod tests {
             let id = session
                 .put_blob(Bytes::from(index.to_le_bytes().to_vec()))
                 .await
-                .unwrap()
-                .id();
+                .unwrap();
             roots.push(id);
         }
         let items: Vec<_> = session
@@ -431,8 +407,7 @@ mod tests {
         let root = session
             .put_node(BlobTreeNode::new(roots.clone()))
             .await
-            .unwrap()
-            .id();
+            .unwrap();
         let items: Vec<_> = session
             .get_blob_trees(
                 vec![root],

@@ -19,6 +19,8 @@ pub enum SessionError<E> {
     StorageInvalidated(std::sync::Arc<E>),
     /// Only this live subscription was revoked; author and sibling authority are unchanged.
     SubscriptionRevoked,
+    /// The supplied root or event does not identify an available dependency in this document.
+    InvalidSnapshotReference(&'static str),
     /// Caller input conflicts with current authoritative session state.
     Rejected(&'static str),
     /// A committed private sequencer envelope is malformed or inconsistent.
@@ -38,6 +40,7 @@ impl<E: fmt::Display> fmt::Display for SessionError<E> {
                 write!(formatter, "storage opening invalidated: {error}")
             }
             Self::SubscriptionRevoked => formatter.write_str("live subscription revoked"),
+            Self::InvalidSnapshotReference(message) => formatter.write_str(message),
             Self::Rejected(message) => write!(formatter, "session rejected operation: {message}"),
             Self::Corrupt(message) => write!(formatter, "sequencer log is corrupt: {message}"),
             Self::Closed => formatter.write_str("session is closed"),
@@ -53,6 +56,7 @@ impl<E: Error + 'static> Error for SessionError<E> {
             Self::BlobRead(error) => Some(error),
             Self::StorageInvalidated(error) => Some(error.as_ref()),
             Self::SubscriptionRevoked
+            | Self::InvalidSnapshotReference(_)
             | Self::Rejected(_)
             | Self::Corrupt(_)
             | Self::Closed
@@ -67,6 +71,7 @@ impl<E: ClassifiedError> ClassifiedError for SessionError<E> {
             Self::Storage(error) => error.kind(),
             Self::BlobRead(_) => ErrorKind::Unavailable,
             Self::StorageInvalidated(error) => error.kind(),
+            Self::InvalidSnapshotReference(_) => ErrorKind::InvalidPosition,
             Self::SubscriptionRevoked | Self::Rejected(_) | Self::Closed => ErrorKind::Rejected,
             Self::Corrupt(_) => ErrorKind::Corrupt,
             Self::RecoveryRequired => ErrorKind::Ambiguous,

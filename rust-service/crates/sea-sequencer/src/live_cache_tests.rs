@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::session::tests::data;
-use sea_core::storage::StorageHandle;
 use sea_core::{MonitoredStreamItem, MonitoredStreamStatus, archive::SessionEventKind};
 use std::future::Future;
 
@@ -621,21 +620,21 @@ async fn snapshot_load_handoff_and_subscription_revocation_leave_publisher_and_a
         .put_blob(Bytes::from_static(b"snapshot"))
         .await
         .unwrap();
-    let at_event = author.resolve_position(first).await.unwrap().unwrap();
+    let at_event = first;
     let mut coordination = author
         .coordinate_snapshots(SnapshotParticipation::ClientSelected)
         .await
         .unwrap();
     coordination.next().await.unwrap().unwrap();
     author
-        .publish_snapshot(None, None, Snapshot { root, at_event })
+        .publish_snapshot(None, None, SessionSnapshot { root, at_event })
         .await
         .unwrap();
     let load = author
         .load(LoadStart::LatestSnapshot, sea_core::BlobTreeHint::default())
         .await
         .unwrap();
-    assert_eq!(load.snapshot.unwrap().at_event.id(), first);
+    assert_eq!(load.snapshot.unwrap().at_event, first);
     let mut stream = load.events;
     assert_eq!(runtime.live_cache_stats().unwrap().claims, 0);
     assert_eq!(
@@ -650,9 +649,9 @@ async fn snapshot_load_handoff_and_subscription_revocation_leave_publisher_and_a
     ));
     let third = author.submit(submission(b"author remains")).await.unwrap();
     let root = author.put_blob(Bytes::new()).await.unwrap();
-    let at_event = author.resolve_position(third).await.unwrap().unwrap();
+    let at_event = third;
     author
-        .publish_snapshot(Some(first), None, Snapshot { root, at_event })
+        .publish_snapshot(Some(first), None, SessionSnapshot { root, at_event })
         .await
         .unwrap();
     assert_eq!(
@@ -661,8 +660,7 @@ async fn snapshot_load_handoff_and_subscription_revocation_leave_publisher_and_a
             .await
             .unwrap()
             .unwrap()
-            .at_event
-            .id(),
+            .at_event,
         third
     );
 }

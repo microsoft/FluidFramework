@@ -44,10 +44,7 @@ use super::{
     LocalSequencer, SessionError,
     tests::{create_sequencer, member, submission},
 };
-use sea_core::{
-    archive::SnapshotParticipation,
-    storage::{LoadStart, Snapshot},
-};
+use sea_core::{SessionSnapshot, archive::SnapshotParticipation, storage::LoadStart};
 
 /// One-shot backend behavior selected by a test before submitting work.
 #[derive(Clone, Copy, Default)]
@@ -1502,34 +1499,32 @@ async fn failed_append_and_cancelled_ack_end_announced_prefix_before_later_work(
 
 #[tokio::test]
 async fn revoking_publisher_does_not_cancel_an_admitted_snapshot() {
-    use sea_core::storage::StorageHandle;
     let (storage, runtime) = fixture().await;
     let session = member(&runtime).await;
     let position = session.submit(submission(b"boundary")).await.unwrap();
-    let snapshot = Snapshot {
+    let snapshot = SessionSnapshot {
         root: session.put_blob(Bytes::new()).await.unwrap(),
-        at_event: session.resolve_position(position).await.unwrap().unwrap(),
+        at_event: position,
     };
     let authority = session
         .coordinate_snapshots(SnapshotParticipation::ClientSelected)
         .await
         .unwrap();
     storage.snapshots.arm(Failure::GateBefore);
-    let mut publication = Box::pin(session.publish_snapshot(None, None, snapshot.clone()));
+    let mut publication = Box::pin(session.publish_snapshot(None, None, snapshot));
     assert!(publication.as_mut().now_or_never().is_none());
     assert_eq!(storage.snapshots.calls.load(Ordering::SeqCst), 1);
     drop(authority);
     storage.snapshots.release.notify_one();
-    assert_eq!(settles(publication).await.unwrap().at_event.id(), position);
+    assert_eq!(settles(publication).await.unwrap().at_event, position);
     assert_eq!(
         session
             .get_snapshot(LoadStart::LatestSnapshot)
             .await
             .unwrap()
             .unwrap()
-            .root
-            .id(),
-        snapshot.root.id()
+            .root,
+        snapshot.root
     );
     assert!(
         session
@@ -1552,9 +1547,9 @@ async fn snapshot_cancellation_and_ambiguity_preserve_publication_order() {
         let session = member(&runtime).await;
         let position = session.submit(submission(b"boundary")).await.unwrap();
         let root = session.put_blob(Bytes::new()).await.unwrap();
-        let snapshot = Snapshot {
+        let snapshot = SessionSnapshot {
             root,
-            at_event: session.resolve_position(position).await.unwrap().unwrap(),
+            at_event: position,
         };
         let _authority = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
@@ -1564,7 +1559,7 @@ async fn snapshot_cancellation_and_ambiguity_preserve_publication_order() {
         if matches!(failure, Failure::GateBefore | Failure::GateAfter) {
             assert!(
                 session
-                    .publish_snapshot(None, None, snapshot.clone())
+                    .publish_snapshot(None, None, snapshot)
                     .now_or_never()
                     .is_none()
             );

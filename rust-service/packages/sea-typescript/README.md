@@ -10,6 +10,8 @@ The current entrypoint supports independent memory services and real browser Web
 Both use the same Rust session bindings and can explicitly enable the existing compression decorator.
 Sessions expose opaque event submission with optional content references, monitored history, immutable content, and snapshot coordination/publication/loading.
 `getSnapshot()` selects the latest snapshot; an event bound selects the newest snapshot at or before that bound, or returns `undefined` when none exists.
+`publishSnapshot` sends the root identity and event position directly to the service.
+You need not download the root or replay history to publish. Both dependencies must exist in the receiving document.
 Automatic reconnect, implicit retries, authentication, and arbitrary runtime decorator composition are not provided.
 
 `putNode(children)` publishes an ordered sequence of available blob and node identities.

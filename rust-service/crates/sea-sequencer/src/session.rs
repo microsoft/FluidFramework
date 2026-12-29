@@ -51,7 +51,7 @@ use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, CommittedEvent,
-    ErrorKind, Event, EventPosition, MonitoredStreamItem,
+    ErrorKind, Event, EventPosition, MonitoredStreamItem, SessionSnapshot,
     archive::{
         EventSubmission, SessionCommittedEvent, SessionEventKind, SessionId, SessionStream,
         SnapshotParticipation,
@@ -91,13 +91,6 @@ type MutationFuture<Error> =
 /// Browser-owned reconciliation streams need not be `Send`.
 type MutationFuture<Error> =
     futures_util::future::LocalBoxFuture<'static, Result<EventPosition, SessionError<Error>>>;
-
-/// Tree capability used by this factory.
-type BlobHandle<Storage> = <<Storage as SeaStorage>::Blobs as ReferenceableStore>::Handle;
-/// Event capability used by this factory.
-type EventHandle<Storage> = <<Storage as SeaStorage>::Events as ReferenceableStore>::Handle;
-/// Snapshot with capabilities from one document opening.
-type ViewSnapshot<Storage> = Snapshot<BlobHandle<Storage>, EventHandle<Storage>>;
 
 /// Runtime-owned publisher registration; stream cancellation revokes it synchronously.
 struct Publisher {
@@ -1006,9 +999,6 @@ impl<Storage: SeaStorage + 'static> SeaAuthorSession for LocalSession<Storage> {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
-    type BlobHandle = BlobHandle<Storage>;
-    type EventHandle = EventHandle<Storage>;
-
     /// Storage reads initialize lazily; experimental unbounded reads register for revocation immediately.
     fn read(
         &self,
@@ -1027,7 +1017,7 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error> {
+    ) -> Result<SessionLoad<Self::Error>, Self::Error> {
         let loaded = self.load_bodies(start, hint).await?;
         Ok(SessionLoad {
             snapshot: loaded.snapshot,
@@ -1040,17 +1030,10 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<
-        sea_core::SessionBodyLoad<Self::BlobHandle, Self::EventHandle, Self::Error>,
-        Self::Error,
-    > {
+    ) -> Result<sea_core::SessionBodyLoad<Self::Error>, Self::Error> {
         let snapshot = self.get_snapshot(start).await?;
-        let after = snapshot.as_ref().map(|snapshot| snapshot.at_event.id());
-        let roots = snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.root.id())
-            .into_iter()
-            .collect();
+        let after = snapshot.map(|snapshot| snapshot.at_event);
+        let roots = snapshot.map(|snapshot| snapshot.root).into_iter().collect();
         Ok(sea_core::SessionBodyLoad {
             snapshot,
             content: self.open_blob_trees(roots, hint),
@@ -1058,22 +1041,26 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
         })
     }
 
-    async fn get_snapshot(
-        &self,
-        start: LoadStart,
-    ) -> Result<Option<ViewSnapshot<Storage>>, Self::Error> {
+    async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {
         self.view()
             .await?
             .get_snapshot(start)
             .await
+            .map(|stored| {
+                stored.map(|snapshot| SessionSnapshot {
+                    root: snapshot.root.id(),
+                    at_event: snapshot.at_event.id(),
+                })
+            })
             .map_err(SessionError::Storage)
     }
-    async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error> {
         self.view()
             .await?
             .blobs()
             .put_blob(payload)
             .await
+            .map(|handle| handle.id())
             .map_err(SessionError::Storage)
     }
     fn get_blob_trees(
@@ -1090,30 +1077,13 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
     ) -> sea_core::BlobTreeBodyStream<Self::Error> {
         blob_tree::open(self.clone(), roots, hint)
     }
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
         self.view()
             .await?
             .blobs()
             .put_node(node)
             .await
-            .map_err(SessionError::Storage)
-    }
-    async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error> {
-        self.view()
-            .await?
-            .blobs()
-            .resolve(id)
-            .await
-            .map_err(SessionError::Storage)
-    }
-    async fn resolve_position(
-        &self,
-        position: EventPosition,
-    ) -> Result<Option<Self::EventHandle>, Self::Error> {
-        self.view()
-            .await?
-            .resolve_position(position)
-            .await
+            .map(|handle| handle.id())
             .map_err(SessionError::Storage)
     }
 }
@@ -1169,8 +1139,8 @@ impl<Storage: SeaStorage + 'static> SeaSnapshotCoordinator for LocalSession<Stor
         &self,
         expected_parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: ViewSnapshot<Storage>,
-    ) -> Result<ViewSnapshot<Storage>, Self::Error> {
+        snapshot: SessionSnapshot,
+    ) -> Result<SessionSnapshot, Self::Error> {
         let _barrier = self.sequencer.barrier().await;
         let mut runtime = self.sequencer.runtime.lock().await;
         runtime.settle().await?;
@@ -1199,24 +1169,31 @@ impl<Storage: SeaStorage + 'static> SeaSnapshotCoordinator for LocalSession<Stor
             }
         }
         let view = runtime.view()?;
-        let position = snapshot.at_event.id();
-        if !runtime.known_reference(Some(position)).await? {
-            return Err(SessionError::Rejected(
-                "snapshot boundary is not a committed session event",
-            ));
-        }
-        view.blobs()
-            .ensure_available(&snapshot.root)
+        let position = snapshot.at_event;
+        let root = view
+            .blobs()
+            .resolve(snapshot.root)
             .await
-            .map_err(SessionError::Storage)?;
+            .map_err(SessionError::Storage)?
+            .ok_or(SessionError::InvalidSnapshotReference(
+                "snapshot tree is unavailable",
+            ))?;
+        let at_event = view
+            .resolve_position(position)
+            .await
+            .map_err(SessionError::Storage)?
+            .filter(|_| Some(position) <= runtime.applied_through)
+            .ok_or(SessionError::InvalidSnapshotReference(
+                "snapshot event is unavailable",
+            ))?;
         if let Some(existing) = view
             .get_snapshot(LoadStart::ReplayAtLeastAllAfter(position))
             .await
             .map_err(SessionError::Storage)?
             && existing.at_event.id() == position
         {
-            return if existing.root.id() == snapshot.root.id() {
-                Ok(existing)
+            return if existing.root.id() == snapshot.root {
+                Ok(snapshot)
             } else {
                 Err(SessionError::Rejected(
                     "snapshot position already has a different root",
@@ -1229,7 +1206,7 @@ impl<Storage: SeaStorage + 'static> SeaSnapshotCoordinator for LocalSession<Stor
                 "snapshot parent conflicts or position regresses",
             ));
         }
-        let input = snapshot.clone();
+        let input = Snapshot { root, at_event };
         runtime.pending = Some(Pending {
             event: None,
             future: runtime.retain_control(Box::pin(async move {
@@ -1463,9 +1440,9 @@ mod tests {
             .publish_snapshot(
                 None,
                 None,
-                Snapshot {
+                SessionSnapshot {
                     root,
-                    at_event: writer.resolve_position(advanced).await.unwrap().unwrap(),
+                    at_event: advanced,
                 },
             )
             .await
@@ -1481,7 +1458,7 @@ mod tests {
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        let boundary = loaded.snapshot.unwrap().at_event.id();
+        let boundary = loaded.snapshot.unwrap().at_event;
         assert_eq!(boundary, advanced);
         let mut event = reader.read(Some(initial), Some(boundary));
         assert_eq!(
@@ -1994,7 +1971,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn membership_positions_resolve_and_publish_snapshot_boundaries() {
+    async fn membership_positions_are_valid_snapshot_boundaries() {
         let storage = MemoryStorage::new();
         let (_, runtime) = create_sequencer(&storage).await;
         let publisher = member(&runtime).await;
@@ -2014,31 +1991,19 @@ mod tests {
             if kind == SessionEventKind::Joined {
                 assert_eq!(event.committed.position, joined);
             }
-            let at_event = publisher
-                .resolve_position(event.committed.position)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(at_event.id(), event.committed.position);
+            let at_event = event.committed.position;
             let receipt = publisher
-                .publish_snapshot(
-                    parent,
-                    None,
-                    Snapshot {
-                        root: root.clone(),
-                        at_event,
-                    },
-                )
+                .publish_snapshot(parent, None, SessionSnapshot { root, at_event })
                 .await
                 .unwrap();
-            assert_eq!(receipt.at_event.id(), event.committed.position);
+            assert_eq!(receipt.at_event, event.committed.position);
             let stored = publisher
                 .get_snapshot(LoadStart::LatestSnapshot)
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(stored.at_event.id(), event.committed.position);
-            assert_eq!(stored.root.id(), root.id());
+            assert_eq!(stored.at_event, event.committed.position);
+            assert_eq!(stored.root, root);
             parent = Some(event.committed.position);
         }
     }
@@ -2051,16 +2016,11 @@ mod tests {
         let second = member(&runtime).await;
         let root = first.put_blob(Bytes::new()).await.unwrap();
         let initial = first.submit(submission(b"initial")).await.unwrap();
-        let snapshot = Snapshot {
-            root: root.clone(),
-            at_event: first.resolve_position(initial).await.unwrap().unwrap(),
+        let snapshot = SessionSnapshot {
+            root,
+            at_event: initial,
         };
-        assert!(
-            first
-                .publish_snapshot(None, None, snapshot.clone())
-                .await
-                .is_err()
-        );
+        assert!(first.publish_snapshot(None, None, snapshot).await.is_err());
         let mut nomination = first
             .coordinate_snapshots(SnapshotParticipation::SeaSelected)
             .await
@@ -2072,7 +2032,7 @@ mod tests {
             .unwrap();
         assert!(
             first
-                .publish_snapshot(None, Some(fence), snapshot.clone())
+                .publish_snapshot(None, Some(fence), snapshot)
                 .await
                 .is_err()
         );
@@ -2081,26 +2041,22 @@ mod tests {
         assert_ne!(fence, new_fence);
         assert!(
             first
-                .publish_snapshot(None, Some(fence), snapshot.clone())
+                .publish_snapshot(None, Some(fence), snapshot)
                 .await
                 .is_err()
         );
         first
-            .publish_snapshot(None, Some(new_fence), snapshot.clone())
+            .publish_snapshot(None, Some(new_fence), snapshot)
             .await
             .unwrap();
         let next_position = second.submit(submission(b"next")).await.unwrap();
-        let next = Snapshot {
-            root: root.clone(),
-            at_event: second
-                .resolve_position(next_position)
-                .await
-                .unwrap()
-                .unwrap(),
+        let next = SessionSnapshot {
+            root,
+            at_event: next_position,
         };
         assert!(
             first
-                .publish_snapshot(None, Some(new_fence), next.clone())
+                .publish_snapshot(None, Some(new_fence), next)
                 .await
                 .is_err()
         );
@@ -2109,7 +2065,7 @@ mod tests {
             .await
             .unwrap();
         first
-            .publish_snapshot(None, Some(new_fence), snapshot.clone())
+            .publish_snapshot(None, Some(new_fence), snapshot)
             .await
             .unwrap();
         let different = first
@@ -2121,7 +2077,7 @@ mod tests {
                 .publish_snapshot(
                     None,
                     Some(new_fence),
-                    Snapshot {
+                    SessionSnapshot {
                         root: different,
                         at_event: snapshot.at_event
                     }
@@ -2139,7 +2095,7 @@ mod tests {
             SnapshotCoordination,
             SessionError<sea_memory::MemoryStorageError>,
         >,
-        root: sea_memory::MemoryBlobHandle,
+        root: BlobTreeId,
         initial: EventPosition,
         new_fence: u64,
     ) {
@@ -2155,9 +2111,9 @@ mod tests {
                 .publish_snapshot(
                     None,
                     Some(new_fence),
-                    Snapshot {
+                    SessionSnapshot {
                         root,
-                        at_event: first.resolve_position(initial).await.unwrap().unwrap()
+                        at_event: initial
                     }
                 )
                 .await
@@ -2233,9 +2189,9 @@ mod tests {
             .publish_snapshot(
                 None,
                 None,
-                Snapshot {
+                SessionSnapshot {
                     root,
-                    at_event: second.resolve_position(position).await.unwrap().unwrap(),
+                    at_event: position,
                 },
             )
             .await
@@ -2245,7 +2201,7 @@ mod tests {
             LoadStart::ReplayAtLeastAllAfter(position),
         ] {
             let loaded = first.load(policy, BlobTreeHint::default()).await.unwrap();
-            assert_eq!(loaded.snapshot.unwrap().at_event.id(), position);
+            assert_eq!(loaded.snapshot.unwrap().at_event, position);
             assert_eq!(loaded.events.progress().previous, Some(position));
         }
         let mut beginning = first
@@ -2312,9 +2268,9 @@ mod tests {
             .publish_snapshot(
                 None,
                 None,
-                Snapshot {
+                SessionSnapshot {
                     root,
-                    at_event: first.resolve_position(position).await.unwrap().unwrap(),
+                    at_event: position,
                 },
             )
             .await
@@ -2335,8 +2291,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap()
-                .at_event
-                .id(),
+                .at_event,
             position
         );
         let foreign = member(&recovered).await;
@@ -2347,34 +2302,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn content_facade_resolves_stored_identities_and_requires_live_membership() {
+    async fn content_facade_returns_stored_identities_and_requires_live_membership() {
         let storage = MemoryStorage::new();
         let (_, runtime) = create_sequencer(&storage).await;
         let session = member(&runtime).await;
         let peer = member(&runtime).await;
         let payload = Bytes::from_static(b"content");
         let blob = session.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(id) = blob.id() else {
+        let BlobTreeId::Blob(id) = blob else {
             panic!("expected blob")
         };
         assert_eq!(id, BlobId::for_bytes(&payload));
         assert_eq!(session.get_blob(id).await.unwrap(), payload);
-        assert_eq!(
-            session.resolve_tree(blob.id()).await.unwrap().unwrap().id(),
-            blob.id()
-        );
-        let node = BlobTreeNode::new(vec![blob.id()]);
+        let node = BlobTreeNode::new(vec![blob]);
         let root = session.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(node_id) = root.id() else {
+        let BlobTreeId::Node(node_id) = root else {
             panic!("expected node")
         };
         assert_eq!(session.get_node(node_id).await.unwrap(), node);
-        assert_eq!(
-            session.resolve_tree(root.id()).await.unwrap().unwrap().id(),
-            root.id()
-        );
-        let missing = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
-        assert!(session.resolve_tree(missing).await.unwrap().is_none());
         session.close().await.unwrap();
         assert!(matches!(
             session.get_blob(id).await,
@@ -2382,10 +2327,6 @@ mod tests {
         ));
         assert!(matches!(
             session.put_node(node).await,
-            Err(SessionError::Closed)
-        ));
-        assert!(matches!(
-            session.resolve_tree(root.id()).await,
             Err(SessionError::Closed)
         ));
         assert_eq!(peer.get_blob(id).await.unwrap(), payload);

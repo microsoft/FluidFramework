@@ -11,12 +11,13 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeStream, EventPosition,
+    SessionSnapshot,
     archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
     map_monitored_stream,
     session::{
         SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator, SessionLoad, SnapshotCoordination,
     },
-    storage::{ArchiveStream, LoadStart, Snapshot},
+    storage::{ArchiveStream, LoadStart},
 };
 
 impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSource>
@@ -93,8 +94,6 @@ impl<Session: SeaAuthorSession, Keys: KeyProvider + Clone + 'static, Nonces: Non
 impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSource> SeaArchive
     for EncryptionSession<Session, Keys, Nonces>
 {
-    type BlobHandle = Session::BlobHandle;
-    type EventHandle = Session::EventHandle;
     fn read(
         &self,
         after: Option<EventPosition>,
@@ -106,7 +105,7 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error> {
+    ) -> Result<SessionLoad<Self::Error>, Self::Error> {
         let loaded = self
             .inner
             .load(start, hint)
@@ -118,16 +117,13 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
             events: self.decrypt_events(loaded.events),
         })
     }
-    async fn get_snapshot(
-        &self,
-        start: LoadStart,
-    ) -> Result<Option<Snapshot<Self::BlobHandle, Self::EventHandle>>, Self::Error> {
+    async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {
         self.inner
             .get_snapshot(start)
             .await
             .map_err(EncryptionError::Store)
     }
-    async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error> {
         self.inner
             .put_blob(encrypt_payload(
                 &self.keys,
@@ -145,24 +141,9 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
     ) -> BlobTreeStream<Self::Error> {
         self.decrypt_content(self.inner.get_blob_trees(roots, hint))
     }
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
         self.inner
             .put_node(node)
-            .await
-            .map_err(EncryptionError::Store)
-    }
-    async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error> {
-        self.inner
-            .resolve_tree(id)
-            .await
-            .map_err(EncryptionError::Store)
-    }
-    async fn resolve_position(
-        &self,
-        position: EventPosition,
-    ) -> Result<Option<Self::EventHandle>, Self::Error> {
-        self.inner
-            .resolve_position(position)
             .await
             .map_err(EncryptionError::Store)
     }
@@ -237,8 +218,8 @@ impl<Session: SeaSnapshotCoordinator, Keys: KeyProvider + Clone + 'static, Nonce
         &self,
         parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: Snapshot<Self::BlobHandle, Self::EventHandle>,
-    ) -> Result<Snapshot<Self::BlobHandle, Self::EventHandle>, Self::Error> {
+        snapshot: SessionSnapshot,
+    ) -> Result<SessionSnapshot, Self::Error> {
         self.inner
             .publish_snapshot(parent, fence, snapshot)
             .await
@@ -259,9 +240,8 @@ mod tests {
     use futures_util::FutureExt;
     use sea_core::{BlobId, SeaArchiveExt};
     use sea_core::{
-        ClassifiedError, ErrorKind, Event, MonitoredStreamItem,
-        archive::SessionEventKind,
-        storage::{SeaStorage, StorageHandle},
+        ClassifiedError, ErrorKind, Event, MonitoredStreamItem, archive::SessionEventKind,
+        storage::SeaStorage,
     };
     use sea_memory::MemoryStorage;
     use sea_sequencer::session::LocalSequencer;
@@ -428,7 +408,7 @@ mod tests {
         );
         let payload = Bytes::from_static(b"application payload");
         let blob = wrapped.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(id) = blob.id() else {
+        let BlobTreeId::Blob(id) = blob else {
             panic!("expected blob")
         };
         let stored = raw.get_blob(id).await.unwrap();
@@ -443,19 +423,15 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(
-            wrapped.resolve_tree(blob.id()).await.unwrap().unwrap().id(),
-            blob.id()
-        );
-        let node = BlobTreeNode::new(vec![blob.id()]);
+        let node = BlobTreeNode::new(vec![blob]);
         let root = wrapped.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(node_id) = root.id() else {
+        let BlobTreeId::Node(node_id) = root else {
             panic!("expected node")
         };
         assert_eq!(raw.get_node(node_id).await.unwrap(), node);
         assert_eq!(wrapped.get_node(node_id).await.unwrap(), node);
         let mut content = wrapped.get_blob_trees(
-            vec![root.id()],
+            vec![root],
             BlobTreeHint {
                 blob_child_prefix: u32::MAX,
                 max_extra_items: 1,
@@ -483,7 +459,7 @@ mod tests {
                 reference: Some(joined),
                 event: Event {
                     payload: payload.clone(),
-                    blob_tree: Some(root.id()),
+                    blob_tree: Some(root),
                 },
             })
             .await
@@ -516,7 +492,7 @@ mod tests {
     /// Exercises both publisher-selection modes through the wrapper while checking authority
     /// against the raw session, including revocation by stream drop.
     #[tokio::test]
-    async fn load_and_coordination_forward_handles_fences_and_registration_lifetime() {
+    async fn load_and_coordination_forward_identities_fences_and_registration_lifetime() {
         let runtime = new_runtime().await;
         let raw = runtime.open_session(None).await.unwrap();
         let wrapped = EncryptionSession::new(raw.clone(), TestKeys::new());
@@ -525,13 +501,13 @@ mod tests {
             reference: None,
             event: Event {
                 payload: Bytes::from_static(b"event"),
-                blob_tree: Some(root.id()),
+                blob_tree: Some(root),
             },
         };
         let first = wrapped.submit(submission.clone()).await.unwrap();
-        let snapshot = Snapshot {
-            root: root.clone(),
-            at_event: wrapped.resolve_position(first).await.unwrap().unwrap(),
+        let snapshot = SessionSnapshot {
+            root,
+            at_event: first,
         };
         let mut authority = wrapped
             .coordinate_snapshots(SnapshotParticipation::SeaSelected)
@@ -540,32 +516,31 @@ mod tests {
         let fence = authority.next().await.unwrap().unwrap().fence;
         assert!(fence.is_some());
         assert!(matches!(
-            wrapped.publish_snapshot(None, None, snapshot.clone()).await,
+            wrapped.publish_snapshot(None, None, snapshot).await,
             Err(EncryptionError::Store(_))
         ));
         let published = wrapped
-            .publish_snapshot(None, fence, snapshot.clone())
+            .publish_snapshot(None, fence, snapshot)
             .await
             .unwrap();
-        assert_eq!(published.root.id(), root.id());
-        assert_eq!(published.at_event.id(), first);
+        assert_eq!(published.root, root);
+        assert_eq!(published.at_event, first);
         assert_eq!(
             wrapped
                 .get_snapshot(LoadStart::LatestSnapshot)
                 .await
                 .unwrap()
                 .unwrap()
-                .root
-                .id(),
-            root.id()
+                .root,
+            root
         );
         let mut loaded = wrapped
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        assert_eq!(loaded.snapshot.unwrap().at_event.id(), first);
+        assert_eq!(loaded.snapshot.unwrap().at_event, first);
         let content = loaded.content.next().await.unwrap().unwrap();
-        assert_eq!(content.id(), root.id());
+        assert_eq!(content.id(), root);
         assert!(matches!(content, BlobTreeItem::Blob { bytes, .. } if bytes.is_empty()));
         assert!(loaded.content.next().await.is_none());
         let second = wrapped.submit(submission.clone()).await.unwrap();
@@ -574,11 +549,7 @@ mod tests {
         assert_eq!(suffix.committed.event, submission.event);
         assert_eq!(loaded.events.progress().previous, Some(second));
         drop(authority);
-        assert!(
-            raw.publish_snapshot(None, fence, snapshot.clone())
-                .await
-                .is_err()
-        );
+        assert!(raw.publish_snapshot(None, fence, snapshot).await.is_err());
         let authority = wrapped
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
@@ -603,7 +574,7 @@ mod tests {
         let payload = Bytes::from_static(b"body payload");
         let blob = wrapped.put_blob(payload.clone()).await.unwrap();
         let item = wrapped
-            .open_blob_trees(vec![blob.id()], BlobTreeHint::default())
+            .open_blob_trees(vec![blob], BlobTreeHint::default())
             .next()
             .await
             .unwrap()
@@ -635,12 +606,12 @@ mod tests {
             .await
             .unwrap();
         let wrapped = EncryptionSession::new(raw, TestKeys::new());
-        let BlobTreeId::Blob(id) = malformed_blob.id() else {
+        let BlobTreeId::Blob(id) = malformed_blob else {
             panic!("expected blob")
         };
         assert_eq!(
             wrapped
-                .open_blob_trees(vec![malformed_blob.id()], BlobTreeHint::default())
+                .open_blob_trees(vec![malformed_blob], BlobTreeHint::default())
                 .next()
                 .await
                 .unwrap()

@@ -327,6 +327,25 @@ describe("Neutral sessions", () => {
 		);
 	});
 
+	it("rejects a foreign root or missing event without advancing the snapshot", async () => {
+		const { open, ownStream } = await sessionFixture();
+		const session = await open(undefined, "publisher");
+		const other = await open(undefined, "other-document");
+		await ownStream(await session.coordinateSnapshots("clientSelected")).next();
+		const position = await session.submit(undefined, encode("initial"));
+		const root = await other.putBlob(encode("state"));
+		await assert.rejects(session.publishSnapshot(undefined, undefined, position, root), {
+			kind: "Rejected",
+		});
+		assert.deepEqual(await session.putBlob(encode("state")), root);
+		await assert.rejects(session.publishSnapshot(undefined, undefined, position + 1n, root), {
+			kind: "Rejected",
+		});
+		assert.equal(await session.getSnapshot(), undefined);
+		const snapshot = await session.publishSnapshot(undefined, undefined, position, root);
+		assert.deepEqual(snapshot.root, root);
+	});
+
 	it("neutral snapshot participation enforces read-only authority and explicit fences", async () => {
 		const { open, ownStream } = await sessionFixture();
 		const reader = await open(undefined, "reader-session");

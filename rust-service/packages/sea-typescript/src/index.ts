@@ -256,7 +256,7 @@ export interface SeaSession {
 	coordinateSnapshots(
 		participation: "readOnly" | "seaSelected" | "clientSelected",
 	): Promise<SeaStream<SeaSnapshotCoordination>>;
-	/** Resolves dependencies and conditionally publishes a snapshot. */
+	/** Conditionally publishes by identity. The receiving service checks both dependencies. */
 	publishSnapshot(
 		parent: bigint | undefined,
 		fence: bigint | undefined,

@@ -54,7 +54,7 @@ Creation supplies no document ID; the open response returns the ID to retain for
 Submissions return committed event positions; durability is a backend property.
 
 Snapshots contain a root and committed event position, which is also their document-scoped version.
-Any committed session-event position is eligible, including membership `Joined` and `Left` events; remote resolution does not restrict handles to application-kind events.
+Any committed session-event position is eligible, including membership `Joined` and `Left` events.
 Publication carries the expected parent position and optional nomination fence; the receiver resolves tree and event availability before publishing.
 An exact retry at the same position and root succeeds, but a different root at that position fails.
 Snapshot lookup selects the newest snapshot at or before its inclusive bound; latest lookup needs no publisher subscription.
@@ -138,15 +138,15 @@ Opening also starts snapshot/replay/live delivery.
 Consume it with the first matching `load`: `LatestSnapshot` when opening without a reference, or `ReplayAtLeastAllAfter(reference)` when opening with one.
 Read that load's returned events to drain the opening stream.
 Other loads and direct `read` calls use separate content streams; they do not drain the opening stream.
-Private-provenance handles confirm availability within the resolving client; they are never wire authority.
-Event-position resolution currently scans retained history, and tree resolution fetches the corresponding immutable content.
+`publish_snapshot` sends the supplied identities in one `PublishSnapshot` request on the registered snapshot stream.
+It does not fetch the root or scan event history first.
 
 `WebTransportSessionFactory` implements `sea_core::factory::SessionFactory` for one existing `DocumentId`.
 Each `open_session(reference)` makes a fresh connection and returns `OpenedSession { id, session }` with the server-assigned identity and the existing concrete client.
 It always requests `ArchiveIntent::Open`; create a document separately and retain its returned identity before constructing this factory.
 Native construction takes the URL, certificate digest, `TransportConfig`, and document identity.
 Browser construction takes the URL, 32-byte certificate pin, protocol limits, and document identity, and uses a non-`Send` open future.
-Both paths preserve the existing client errors, handle types, and pending-open cancellation behavior without retrying or retaining an open task.
+Both paths preserve the existing client errors and pending-open cancellation behavior without retrying or retaining an open task.
 Cloning the factory copies settings, not a connection; dropping it does not close returned sessions.
 Use `sea_core::factory::PassThroughFactory::new(source)` to decorate this boundary without changing session behavior.
 
@@ -270,6 +270,8 @@ const session = await openRemote(
 | `PreferAvailable` | WebTransport, native `WebSocketStream`, ordinary WebSocket | Not guaranteed |
 
 Each attempt gets its own timeout and is closed before fallback, so total selection can take two or three timeout intervals.
+Teardown uses `WebSocketStream.close()` once, including when publication completes while a pooled content socket is still connecting.
+Aborting and then closing the same unfinished handshake can crash the Chromium renderer.
 Fallback permits any initial establishment error; it completes before Sea operations and never switches mid-session or replays requests.
 Low-level `connect` is streaming-only; `connectOrdinary` opts into compatibility behavior, reported by `supportsReceiveBackpressure`.
 Applications must accept the weakest guarantees their policy permits.
@@ -307,4 +309,4 @@ RUSTDOCFLAGS='-D warnings -D missing_docs' cargo doc -p sea-webtransport --no-de
 
 The end-to-end browser setup is documented in the [browser harness](../../tests/webtransport-browser/README.md).
 Tests cover framing, queue policy, native reliable/datagram signals, generated bindings, oversized fallback, mixed transports, and physical release.
-The network factory regression uses a real listener and built-in host to check fixed document identity, independent sessions, reference and error forwarding, all session facets, and client-scoped handles through pass-through decoration.
+The network factory regression uses a real listener and built-in host to check fixed document identity, independent sessions, reference and error forwarding, all session facets, and reuse of snapshot identities across clients through pass-through decoration.

@@ -21,10 +21,10 @@ use crate::{
     BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, ErrorKind,
     EventPosition, EventSubmission, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus, SeaArchive, SeaAuthorSession, SeaService, SeaSession,
-    SeaSnapshotCoordinator, SessionBounds, SessionCommittedEvent, SessionLoad, SessionStream,
-    SnapshotCoordination, SnapshotParticipation,
+    SeaSnapshotCoordinator, SessionBounds, SessionCommittedEvent, SessionLoad, SessionSnapshot,
+    SessionStream, SnapshotCoordination, SnapshotParticipation,
     factory::{OpenedSession, SessionFactory},
-    storage::{ArchiveStream, LoadStart, Snapshot},
+    storage::{ArchiveStream, LoadStart},
 };
 
 /// Borrowed application input inspected before any policy or ordering suspension.
@@ -193,7 +193,7 @@ impl<S: SessionFactory, P: DocumentPolicy> SessionFactory for PolicyFactory<S, P
     }
 }
 
-/// Policy-enabled session facets with concrete source availability handles.
+/// Policy-enabled session facets that preserve source identities.
 ///
 /// Clones share terminal authority and FIFO submission order, established when each future first
 /// polls its synchronous admission hooks. Callers must poll submissions in their intended order.
@@ -451,7 +451,7 @@ impl<S, P, G> MonitoredStream for PolicyStream<S, P, G> {
     }
 }
 
-/// Wraps an admitted stream without changing its current progress or availability handles.
+/// Wraps an admitted stream without changing its current progress.
 fn map_stream<S: ClassifiedError, P: ClassifiedError, G: SessionBounds + 'static>(
     source: ArchiveStream<SessionCommittedEvent, EventPosition, S>,
     reader_permit: Option<G>,
@@ -467,9 +467,6 @@ fn map_stream<S: ClassifiedError, P: ClassifiedError, G: SessionBounds + 'static
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
-    type BlobHandle = S::BlobHandle;
-    type EventHandle = S::EventHandle;
-
     fn read(
         &self,
         after: Option<EventPosition>,
@@ -501,7 +498,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error> {
+    ) -> Result<SessionLoad<Self::Error>, Self::Error> {
         let reader_permit = self
             .policy
             .admit_live_reader()
@@ -518,10 +515,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
         })
     }
 
-    async fn get_snapshot(
-        &self,
-        start: LoadStart,
-    ) -> Result<Option<Snapshot<Self::BlobHandle, Self::EventHandle>>, Self::Error> {
+    async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {
         self.source
             .get_snapshot(start)
             .await
@@ -532,8 +526,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<crate::SessionBodyLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error>
-    {
+    ) -> Result<crate::SessionBodyLoad<Self::Error>, Self::Error> {
         let reader_permit = self
             .policy
             .admit_live_reader()
@@ -562,7 +555,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
         )
     }
 
-    async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error> {
         let admission = self.admit_write(WriteRequest::Blob(&payload)).await?;
         drop(admission);
         self.source
@@ -583,28 +576,11 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
         )
     }
 
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
         let admission = self.admit_write(WriteRequest::Node(&node)).await?;
         drop(admission);
         self.source
             .put_node(node)
-            .await
-            .map_err(PolicyError::Source)
-    }
-
-    async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error> {
-        self.source
-            .resolve_tree(id)
-            .await
-            .map_err(PolicyError::Source)
-    }
-
-    async fn resolve_position(
-        &self,
-        position: EventPosition,
-    ) -> Result<Option<Self::EventHandle>, Self::Error> {
-        self.source
-            .resolve_position(position)
             .await
             .map_err(PolicyError::Source)
     }
@@ -666,8 +642,8 @@ impl<S: SeaSession, P: DocumentPolicy> SeaSnapshotCoordinator for PolicySession<
         &self,
         parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: Snapshot<Self::BlobHandle, Self::EventHandle>,
-    ) -> Result<Snapshot<Self::BlobHandle, Self::EventHandle>, Self::Error> {
+        snapshot: SessionSnapshot,
+    ) -> Result<SessionSnapshot, Self::Error> {
         self.source
             .publish_snapshot(parent, fence, snapshot)
             .await

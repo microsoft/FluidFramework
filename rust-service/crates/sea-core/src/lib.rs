@@ -32,7 +32,7 @@ pub use monitored_stream::{
 };
 pub use session::{
     SeaArchive, SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionBodyLoad, SessionLoad,
-    SnapshotCoordination,
+    SessionSnapshot, SnapshotCoordination,
 };
 pub use snapshot::SnapshotParticipation;
 

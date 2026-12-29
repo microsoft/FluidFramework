@@ -1,4 +1,4 @@
-//! Policy regression tests reuse the factory's concrete-capability and browser-local fixtures.
+//! Policy regression tests reuse the factory's browser-local fixtures.
 
 use super::*;
 use crate::policy::{DocumentPolicy, PolicyError, PolicyFactory, PolicySession, WriteRequest};
@@ -312,11 +312,10 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
             .unwrap()
             .unwrap()
             .id(),
-        snapshot.root.id()
+        snapshot.root
     );
     assert!(ready(Box::pin(loaded.content.next())).is_none());
-    assert!(Arc::ptr_eq(&snapshot.root.evidence, &source.evidence));
-    assert!(Arc::ptr_eq(&snapshot.at_event.evidence, &source.evidence));
+    assert_eq!(snapshot, TestSession::snapshot());
     assert_eq!(
         loaded.events.progress().status,
         MonitoredStreamStatus::FallenBehind
@@ -655,14 +654,6 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
         &source.error,
     );
     source_error(
-        ready(session.resolve_tree(BlobTreeId::Blob(BlobId::for_bytes(b"payload")))),
-        &source.error,
-    );
-    source_error(
-        ready(session.resolve_position(EventPosition::new(7))),
-        &source.error,
-    );
-    source_error(
         ready(session.announce_membership(Bytes::from_static(b"metadata"))),
         &source.error,
     );
@@ -671,7 +662,11 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
         &source.error,
     );
     source_error(
-        ready(session.publish_snapshot(Some(EventPosition::new(3)), Some(13), source.snapshot())),
+        ready(session.publish_snapshot(
+            Some(EventPosition::new(3)),
+            Some(13),
+            TestSession::snapshot(),
+        )),
         &source.error,
     );
     source_error(ready(session.revoke_snapshot_publisher()), &source.error);

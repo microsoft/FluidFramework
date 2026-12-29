@@ -32,10 +32,10 @@ use sea_compression::CompressionSession;
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeNode, ClassifiedError, ErrorKind, Event, EventPosition,
     EventSubmission, MonitoredStreamItem, MonitoredStreamStatus, SeaArchive, SeaArchiveExt,
-    SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionCommittedEvent,
+    SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionCommittedEvent, SessionSnapshot,
     SnapshotParticipation,
     factory::{OpenedSession, PassThroughFactory, PassThroughSession, SessionFactory},
-    storage::{DocumentId, LoadStart, SeaStorage, Snapshot, StorageHandle},
+    storage::{DocumentId, LoadStart, SeaStorage},
 };
 use sea_encryption::{ActiveKey, EncryptionKey, EncryptionSession, KeyId, KeyProvider};
 use sea_memory::MemoryStorage;
@@ -460,7 +460,7 @@ async fn network_factory_opens_independent_sessions_and_forwards_facets() {
     }
 }
 
-/// Checks shared history and concrete handles without sharing client provenance or close authority.
+/// Checks shared identities and history without sharing publisher or close authority.
 async fn verify_network_factory_facets(
     first: &OpenedSession<PassThroughSession<NativeSeaClient>>,
     second: &OpenedSession<NativeSeaClient>,
@@ -485,7 +485,7 @@ async fn verify_network_factory_facets(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(snapshot.at_event.id(), trace.first);
+    assert_eq!(snapshot.at_event, trace.first);
     assert_eq!(
         second
             .session
@@ -493,19 +493,22 @@ async fn verify_network_factory_facets(
             .await
             .unwrap()
             .unwrap()
-            .root
-            .id(),
+            .root,
         trace.root
     );
-    // The concrete handle types cross the decorator unchanged, but their provenance
-    // must still reject use by the independently opened client.
-    let Err(error) = second.session.publish_snapshot(None, None, snapshot).await else {
-        panic!("independent clients must not share handle provenance");
-    };
-    assert!(matches!((error).reason(),
-        SeaClientErrorReason::Service(protocol::ErrorKind::Rejected, message)
-            if message == "snapshot handles belong to another client"
-    ));
+    let _registration = second
+        .session
+        .coordinate_snapshots(SnapshotParticipation::ClientSelected)
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .session
+            .publish_snapshot(None, None, snapshot)
+            .await
+            .unwrap(),
+        snapshot
+    );
 
     let joined = first
         .session
@@ -524,6 +527,22 @@ async fn verify_network_factory_facets(
     let departure = next_event(&mut events).await;
     assert_eq!(departure.session_id, first.id);
     assert_eq!(departure.kind, sea_core::archive::SessionEventKind::Left);
+    let mut parent = snapshot.at_event;
+    for at_event in [joined, departure.committed.position] {
+        let publication = SessionSnapshot {
+            at_event,
+            ..snapshot
+        };
+        assert_eq!(
+            second
+                .session
+                .publish_snapshot(Some(parent), None, publication)
+                .await
+                .unwrap(),
+            publication
+        );
+        parent = at_event;
+    }
     let position = second
         .session
         .submit(EventSubmission {
@@ -544,7 +563,7 @@ async fn verify_network_factory_facets(
 /// Fluid-shaped metadata remains opaque to the session stack.
 const PROJECTION: &[u8] = br#"{"version":1,"atEvent":"1","positions":[["1","1"]],"members":[]}"#;
 
-/// Stored identities and original plaintext survive stack teardown; availability handles do not.
+/// Stored identities and original plaintext survive stack teardown.
 struct Trace {
     /// Original input retained for history and terminal-rejection checks after rebuilding layers.
     submission: EventSubmission,
@@ -552,7 +571,7 @@ struct Trace {
     first: EventPosition,
     /// Event after the snapshot, used to check replay boundaries.
     second: EventPosition,
-    /// Stored root identity, resolved afresh through each new session.
+    /// Stored root identity shared across sessions.
     root: BlobTreeId,
     /// Stored summary subtree retained by the projection wrapper.
     summary: BlobTreeId,
@@ -672,15 +691,6 @@ async fn check_content<Session: SeaArchive>(session: &Session, trace: &Trace) {
         session.get_blob(leaf).await.unwrap(),
         Bytes::from_static(b"snapshot content")
     );
-    assert_eq!(
-        session
-            .resolve_tree(trace.root)
-            .await
-            .unwrap()
-            .unwrap()
-            .id(),
-        trace.root
-    );
 }
 
 /// Publishes under Sea selection and waits for the corresponding coordination update.
@@ -697,23 +707,22 @@ async fn publish<Session: SeaSession>(
     let selected = coordination.next().await.unwrap().unwrap();
     assert!(selected.fence.is_some());
     assert_eq!(selected.latest, parent);
-    let snapshot = Snapshot {
-        root: session.resolve_tree(root).await.unwrap().unwrap(),
-        at_event: session.resolve_position(position).await.unwrap().unwrap(),
+    let snapshot = SessionSnapshot {
+        root,
+        at_event: position,
     };
     let accepted = session
-        .publish_snapshot(parent, selected.fence, snapshot.clone())
+        .publish_snapshot(parent, selected.fence, snapshot)
         .await
         .unwrap();
-    assert_eq!(accepted.root.id(), root);
-    assert_eq!(accepted.at_event.id(), position);
+    assert_eq!(accepted.root, root);
+    assert_eq!(accepted.at_event, position);
     assert_eq!(
         session
             .publish_snapshot(parent, selected.fence, snapshot)
             .await
             .unwrap()
-            .at_event
-            .id(),
+            .at_event,
         position
     );
     while coordination.next().await.unwrap().unwrap().latest != Some(position) {}
@@ -730,28 +739,23 @@ async fn write_trace<Session: SeaSession>(session: &Session) -> Trace {
     let leaf = session
         .put_blob(Bytes::from_static(b"snapshot content"))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     let names = session
         .put_blob(Bytes::from_static(br#"["state"]"#))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     let summary = session
         .put_node(BlobTreeNode::new(vec![names, leaf]))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     let projection = session
         .put_blob(Bytes::from_static(PROJECTION))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     let root = session
         .put_node(BlobTreeNode::new(vec![projection, summary]))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     let submission = EventSubmission {
         reference: None,
         event: Event {
@@ -770,8 +774,8 @@ async fn write_trace<Session: SeaSession>(session: &Session) -> Trace {
         .await
         .unwrap();
     let snapshot = loaded.snapshot.unwrap();
-    assert_eq!(snapshot.at_event.id(), first);
-    assert_eq!(snapshot.root.id(), root);
+    assert_eq!(snapshot.at_event, first);
+    assert_eq!(snapshot.root, root);
     let second = session
         .submit(EventSubmission {
             reference: Some(first),
@@ -827,7 +831,7 @@ async fn after_reconnect<Session: SeaSession>(session: &Session, trace: &Trace) 
         .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
         .await
         .unwrap();
-    assert_eq!(loaded.snapshot.unwrap().at_event.id(), trace.first);
+    assert_eq!(loaded.snapshot.unwrap().at_event, trace.first);
     assert_eq!(
         next_event(&mut loaded.events).await.committed.position,
         trace.second
@@ -855,8 +859,7 @@ async fn after_reconnect<Session: SeaSession>(session: &Session, trace: &Trace) 
             .await
             .unwrap()
             .unwrap()
-            .at_event
-            .id(),
+            .at_event,
         third
     );
     let mut changed = trace.submission.clone();
@@ -898,18 +901,16 @@ async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> Co
             .map(|index| u8::try_from((index * 31 + seed) % 256).unwrap())
             .collect::<Vec<_>>(),
     );
-    let leaf = session.put_blob(payload.clone()).await.unwrap().id();
-    let empty = session.put_blob(Bytes::new()).await.unwrap().id();
+    let leaf = session.put_blob(payload.clone()).await.unwrap();
+    let empty = session.put_blob(Bytes::new()).await.unwrap();
     let branch = session
         .put_node(BlobTreeNode::new(vec![leaf, empty]))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     let root = session
         .put_node(BlobTreeNode::new(vec![branch, branch]))
         .await
-        .unwrap()
-        .id();
+        .unwrap();
     ContentTree {
         root,
         branch,
@@ -1033,15 +1034,11 @@ async fn collaborative_snapshot<Session: SeaSession>(
         .await
         .unwrap();
     assert!(read_only.next().await.unwrap().unwrap().fence.is_none());
-    let snapshot = Snapshot {
-        root: peer.resolve_tree(tree.root).await.unwrap().unwrap(),
-        at_event: peer.resolve_position(position).await.unwrap().unwrap(),
+    let snapshot = SessionSnapshot {
+        root: tree.root,
+        at_event: position,
     };
-    assert!(
-        peer.publish_snapshot(parent, None, snapshot.clone())
-            .await
-            .is_err()
-    );
+    assert!(peer.publish_snapshot(parent, None, snapshot).await.is_err());
     let mut client_selected = peer
         .coordinate_snapshots(SnapshotParticipation::ClientSelected)
         .await
@@ -1058,13 +1055,9 @@ async fn collaborative_snapshot<Session: SeaSession>(
     // Dropping the superseded stream must not revoke the peer's new client-selected registration.
     drop(read_only);
     while selected.next().await.unwrap().unwrap().fence.is_some() {}
-    let stale_snapshot = Snapshot {
-        root: first.resolve_tree(tree.root).await.unwrap().unwrap(),
-        at_event: first.resolve_position(position).await.unwrap().unwrap(),
-    };
     assert!(
         first
-            .publish_snapshot(parent, old_fence, stale_snapshot)
+            .publish_snapshot(parent, old_fence, snapshot)
             .await
             .is_err()
     );
@@ -1088,7 +1081,7 @@ async fn verify_snapshot_publication<Session: SeaSession>(
     tree: &ContentTree,
     position: EventPosition,
     parent: Option<EventPosition>,
-    snapshot: Snapshot<Session::BlobHandle, Session::EventHandle>,
+    snapshot: SessionSnapshot,
 ) {
     let wrong_parent = if parent.is_some() {
         None
@@ -1096,7 +1089,7 @@ async fn verify_snapshot_publication<Session: SeaSession>(
         Some(position)
     };
     assert!(
-        peer.publish_snapshot(wrong_parent, None, snapshot.clone())
+        peer.publish_snapshot(wrong_parent, None, snapshot)
             .await
             .is_err()
     );
@@ -1104,26 +1097,22 @@ async fn verify_snapshot_publication<Session: SeaSession>(
         peer.get_snapshot(LoadStart::LatestSnapshot)
             .await
             .unwrap()
-            .map(|value| value.at_event.id()),
+            .map(|value| value.at_event),
         parent
     );
-    let accepted = peer
-        .publish_snapshot(parent, None, snapshot.clone())
-        .await
-        .unwrap();
-    assert_eq!(accepted.root.id(), tree.root);
-    assert_eq!(accepted.at_event.id(), position);
+    let accepted = peer.publish_snapshot(parent, None, snapshot).await.unwrap();
+    assert_eq!(accepted.root, tree.root);
+    assert_eq!(accepted.at_event, position);
     assert_eq!(
         peer.publish_snapshot(parent, None, snapshot)
             .await
             .unwrap()
-            .at_event
-            .id(),
+            .at_event,
         position
     );
-    let conflicting = Snapshot {
-        root: peer.resolve_tree(tree.branch).await.unwrap().unwrap(),
-        at_event: peer.resolve_position(position).await.unwrap().unwrap(),
+    let conflicting = SessionSnapshot {
+        root: tree.branch,
+        at_event: position,
     };
     assert!(
         peer.publish_snapshot(Some(position), None, conflicting)
@@ -1135,8 +1124,7 @@ async fn verify_snapshot_publication<Session: SeaSession>(
             .await
             .unwrap()
             .unwrap()
-            .root
-            .id(),
+            .root,
         tree.root
     );
 }
@@ -1186,11 +1174,11 @@ async fn load_peer<Session: SeaArchive>(
         .await
         .unwrap();
     assert_eq!(
-        loaded.snapshot.as_ref().map(|value| value.at_event.id()),
+        loaded.snapshot.as_ref().map(|value| value.at_event),
         snapshot.map(|(position, _)| *position)
     );
     if let Some((position, tree)) = snapshot {
-        assert_eq!(loaded.snapshot.unwrap().root.id(), tree.root);
+        assert_eq!(loaded.snapshot.unwrap().root, tree.root);
         verify_tree(peer, tree).await;
         for event in history.iter().filter(|event| event.position > *position) {
             verify_event(&next_event(&mut loaded.events).await, event);
@@ -1270,8 +1258,8 @@ async fn collaborate<Session, Build>(
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(snapshot.at_event.id(), *position);
-            assert_eq!(snapshot.root.id(), tree.root);
+            assert_eq!(snapshot.at_event, *position);
+            assert_eq!(snapshot.root, tree.root);
             verify_tree(&first, tree).await;
         }
         verify_history(&first, &history).await;
@@ -1375,7 +1363,7 @@ async fn verify_transport_path<Session: SeaSession>(
     submission
 }
 
-/// Builds concrete stacks in application-to-storage order, without erasing handles or errors.
+/// Builds concrete stacks in application-to-storage order without erasing errors.
 ///
 /// For example, `[compression, transport, encryption, transport]` means
 /// caller -> compression -> network -> encryption -> network -> local session.

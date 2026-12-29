@@ -7,14 +7,14 @@ use sea_core::{
     MonitoredStreamItem, SeaArchive, SeaArchiveExt as _, SeaAuthorSession,
     archive::SessionEventKind,
     policy::PolicyError,
-    storage::{DocumentId, SeaStorage, StorageHandle},
+    storage::{DocumentId, SeaStorage},
 };
 use sea_sequencer::session::SessionError;
 use sea_webtransport_server::{
     DocumentHost, HostError, ReaderShedding, SessionSetup, StorageSetup,
 };
 
-/// Exercises the public typed path over any configured backend, preserving capability types.
+/// Exercises the public typed path over any configured backend.
 async fn exercise<S: SeaStorage + 'static>(
     storage: StorageSetup<S>,
 ) -> (DocumentId, EventPosition) {
@@ -63,20 +63,17 @@ async fn exercise<S: SeaStorage + 'static>(
             reference: None,
             event: Event {
                 payload: Bytes::from_static(b"typed event"),
-                blob_tree: Some(root.id()),
+                blob_tree: Some(root),
             },
         })
         .await
         .unwrap();
+    let BlobTreeId::Blob(blob) = root else {
+        panic!("expected blob")
+    };
     assert_eq!(
-        second
-            .session
-            .resolve_tree(root.id())
-            .await
-            .unwrap()
-            .unwrap()
-            .id(),
-        root.id()
+        second.session.get_blob(blob).await.unwrap(),
+        Bytes::from_static(b"typed blob")
     );
     let mut history = second.session.read(None, Some(position));
     let mut observed = Vec::new();
@@ -93,7 +90,7 @@ async fn exercise<S: SeaStorage + 'static>(
             position,
             Event {
                 payload: Bytes::from_static(b"typed event"),
-                blob_tree: Some(root.id()),
+                blob_tree: Some(root),
             }
         )]
     );
@@ -175,11 +172,11 @@ async fn check_trusted_payload<S: SeaStorage + 'static>(
     let host = DocumentHost::new(storage, SessionSetup::default()).unwrap();
     let document = host.create_document().await.unwrap();
     let session = host.open_session(&document, None).await.unwrap().session;
-    let handle = session
+    let tree = session
         .put_blob(Bytes::from_static(b"payload"))
         .await
         .unwrap();
-    let BlobTreeId::Blob(id) = handle.id() else {
+    let BlobTreeId::Blob(id) = tree else {
         panic!("expected blob");
     };
     session.close().await.unwrap();

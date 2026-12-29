@@ -1,10 +1,8 @@
-//! Type-erased session adapter preserving concrete availability capabilities.
+//! Session adapter erasing concrete service errors.
 //!
 //! Operations retain the contracts of [`SeaArchive`](sea_core::SeaArchive), [`SeaAuthorSession`](sea_core::SeaAuthorSession), and
 //! [`SeaSnapshotCoordinator`](sea_core::SeaSnapshotCoordinator).
-//! This module changes only their handle and error representations; it does not add session policy.
-
-use std::{any::Any, sync::Arc};
+//! This module changes only their error representation; it does not add session policy.
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -12,10 +10,10 @@ use futures_util::StreamExt as _;
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, ErrorKind,
     EventPosition, SeaArchive, SeaAuthorSession, SeaService, SeaSession, SeaSnapshotCoordinator,
-    SessionLoad, SnapshotCoordination,
+    SessionLoad, SessionSnapshot, SnapshotCoordination,
     archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
     map_monitored_stream,
-    storage::{ArchiveStream, LoadStart, Snapshot, StorageHandle},
+    storage::{ArchiveStream, LoadStart},
 };
 
 /// Classified failure exposed independently of a stack's concrete Rust error type.
@@ -36,14 +34,6 @@ impl BindingError {
             message: error.to_string(),
         }
     }
-
-    /// Rejects a capability whose concrete implementation does not match this stack.
-    fn incompatible_handle() -> Self {
-        Self {
-            kind: ErrorKind::Rejected,
-            message: "snapshot handle belongs to an incompatible session implementation".to_owned(),
-        }
-    }
 }
 
 impl ClassifiedError for BindingError {
@@ -52,46 +42,8 @@ impl ClassifiedError for BindingError {
     }
 }
 
-/// Concrete availability evidence retained without exposing its implementation type.
-#[derive(Clone)]
-pub struct BindingHandle<Identity: Copy + Send + Sync + 'static> {
-    /// Serializable identity, which alone does not establish availability.
-    id: Identity,
-    /// Original handle retained for publication through its owning implementation.
-    evidence: Arc<dyn Any + Send + Sync>,
-}
-
-impl<Identity: Copy + Send + Sync + 'static> BindingHandle<Identity> {
-    /// Retains the concrete capability instead of manufacturing evidence from an identity.
-    fn new<Handle: StorageHandle<Id = Identity>>(handle: Handle) -> Self {
-        Self {
-            id: handle.id(),
-            evidence: Arc::new(handle),
-        }
-    }
-
-    /// Restores the original capability for the matching session implementation.
-    fn recover<Handle: StorageHandle<Id = Identity>>(&self) -> Result<Handle, BindingError> {
-        self.evidence
-            .downcast_ref::<Handle>()
-            .cloned()
-            .ok_or_else(BindingError::incompatible_handle)
-    }
-}
-
-impl<Identity: Copy + Send + Sync + 'static> StorageHandle for BindingHandle<Identity> {
-    type Id = Identity;
-    fn id(&self) -> Identity {
-        self.id
-    }
-}
-
 /// Object-safe session surface shared by all generated stack configurations.
-pub type BindingSession = dyn SeaSession<
-        BlobHandle = BindingHandle<BlobTreeId>,
-        EventHandle = BindingHandle<EventPosition>,
-        Error = BindingError,
-    >;
+pub type BindingSession = dyn SeaSession<Error = BindingError>;
 
 /// Adapts any existing session stack without duplicating its operations in WASM exports.
 pub struct SessionAdapter<Session> {
@@ -110,25 +62,9 @@ impl<Session: SeaSession> SeaService for SessionAdapter<Session> {
     type Error = BindingError;
 }
 
-/// Retains both availability capabilities in a selected or published snapshot.
-fn erase_snapshot<
-    BlobHandle: StorageHandle<Id = BlobTreeId>,
-    EventHandle: StorageHandle<Id = EventPosition>,
->(
-    snapshot: Snapshot<BlobHandle, EventHandle>,
-) -> Snapshot<BindingHandle<BlobTreeId>, BindingHandle<EventPosition>> {
-    Snapshot {
-        root: BindingHandle::new(snapshot.root),
-        at_event: BindingHandle::new(snapshot.at_event),
-    }
-}
-
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
-    type BlobHandle = BindingHandle<BlobTreeId>;
-    type EventHandle = BindingHandle<EventPosition>;
-
     fn read(
         &self,
         after: Option<EventPosition>,
@@ -143,14 +79,14 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error> {
+    ) -> Result<SessionLoad<Self::Error>, Self::Error> {
         let loaded = self
             .inner
             .load(start, hint)
             .await
             .map_err(|error| BindingError::from_error(&error))?;
         Ok(SessionLoad {
-            snapshot: loaded.snapshot.map(erase_snapshot),
+            snapshot: loaded.snapshot,
             content: Box::pin(
                 loaded
                     .content
@@ -162,14 +98,10 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         })
     }
 
-    async fn get_snapshot(
-        &self,
-        start: LoadStart,
-    ) -> Result<Option<Snapshot<Self::BlobHandle, Self::EventHandle>>, Self::Error> {
+    async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {
         self.inner
             .get_snapshot(start)
             .await
-            .map(|snapshot| snapshot.map(erase_snapshot))
             .map_err(|error| BindingError::from_error(&error))
     }
 
@@ -177,17 +109,14 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<
-        sea_core::SessionBodyLoad<Self::BlobHandle, Self::EventHandle, Self::Error>,
-        Self::Error,
-    > {
+    ) -> Result<sea_core::SessionBodyLoad<Self::Error>, Self::Error> {
         let loaded = self
             .inner
             .load_bodies(start, hint)
             .await
             .map_err(|error| BindingError::from_error(&error))?;
         Ok(sea_core::SessionBodyLoad {
-            snapshot: loaded.snapshot.map(erase_snapshot),
+            snapshot: loaded.snapshot,
             content: Box::pin(
                 loaded
                     .content
@@ -211,11 +140,10 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         )
     }
 
-    async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error> {
         self.inner
             .put_blob(payload)
             .await
-            .map(BindingHandle::new)
             .map_err(|error| BindingError::from_error(&error))
     }
 
@@ -231,30 +159,10 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         )
     }
 
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
         self.inner
             .put_node(node)
             .await
-            .map(BindingHandle::new)
-            .map_err(|error| BindingError::from_error(&error))
-    }
-
-    async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error> {
-        self.inner
-            .resolve_tree(id)
-            .await
-            .map(|handle| handle.map(BindingHandle::new))
-            .map_err(|error| BindingError::from_error(&error))
-    }
-
-    async fn resolve_position(
-        &self,
-        position: EventPosition,
-    ) -> Result<Option<Self::EventHandle>, Self::Error> {
-        self.inner
-            .resolve_position(position)
-            .await
-            .map(|handle| handle.map(BindingHandle::new))
             .map_err(|error| BindingError::from_error(&error))
     }
 }
@@ -304,16 +212,11 @@ impl<Session: SeaSession> SeaSnapshotCoordinator for SessionAdapter<Session> {
         &self,
         expected_parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: Snapshot<Self::BlobHandle, Self::EventHandle>,
-    ) -> Result<Snapshot<Self::BlobHandle, Self::EventHandle>, Self::Error> {
-        let snapshot = Snapshot {
-            root: snapshot.root.recover()?,
-            at_event: snapshot.at_event.recover()?,
-        };
+        snapshot: SessionSnapshot,
+    ) -> Result<SessionSnapshot, Self::Error> {
         self.inner
             .publish_snapshot(expected_parent, fence, snapshot)
             .await
-            .map(erase_snapshot)
             .map_err(|error| BindingError::from_error(&error))
     }
 
@@ -344,7 +247,7 @@ mod tests {
     async fn round_trip(session: &BindingSession) {
         let payload = Bytes::from_static(b"shared binding payload");
         let blob = session.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(blob_id) = blob.id() else {
+        let BlobTreeId::Blob(blob_id) = blob else {
             panic!("expected blob")
         };
         assert_eq!(session.get_blob(blob_id).await.unwrap(), payload);
@@ -352,7 +255,7 @@ mod tests {
             reference: None,
             event: Event {
                 payload: payload.clone(),
-                blob_tree: Some(blob.id()),
+                blob_tree: Some(blob),
             },
         };
         let position = session.submit(submission.clone()).await.unwrap();
@@ -372,24 +275,23 @@ mod tests {
             .await
             .unwrap();
         coordination.next().await.unwrap().unwrap();
-        let event = session.resolve_position(position).await.unwrap().unwrap();
         let published = session
             .publish_snapshot(
                 None,
                 None,
-                Snapshot {
+                SessionSnapshot {
                     root: blob,
-                    at_event: event,
+                    at_event: position,
                 },
             )
             .await
             .unwrap();
-        assert_eq!(published.at_event.id(), position);
+        assert_eq!(published.at_event, position);
         let loaded = session
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        assert_eq!(loaded.snapshot.unwrap().root.id(), published.root.id());
+        assert_eq!(loaded.snapshot.unwrap().root, published.root);
         session.close().await.unwrap();
     }
 
@@ -410,57 +312,49 @@ mod tests {
             session
                 .put_blob(Bytes::new())
                 .await
-                .err()
-                .expect("closed session must reject writes")
+                .expect_err("closed session must reject writes")
                 .kind(),
             ErrorKind::Rejected
         );
     }
 
-    /// Checks that either incompatible dependency rejects publication without changing the selected snapshot.
     #[tokio::test]
-    async fn shared_adapter_rejects_incompatible_snapshot_capabilities() {
+    async fn missing_snapshot_dependencies_do_not_publish() {
         let session = SessionAdapter::new(local_session().await);
         let root = session
             .put_blob(Bytes::from_static(b"snapshot"))
             .await
             .unwrap();
-        let position = session
+        let at_event = session
             .submit(EventSubmission {
                 reference: None,
                 event: Event {
                     payload: Bytes::new(),
-                    blob_tree: Some(root.id()),
+                    blob_tree: Some(root),
                 },
             })
             .await
             .unwrap();
-        let at_event = session.resolve_position(position).await.unwrap().unwrap();
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
             .unwrap();
-        // Nesting either handle preserves its identity but changes its concrete capability type.
+        let missing = BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"absent"));
         for snapshot in [
-            Snapshot {
-                root: BindingHandle::new(root.clone()),
-                at_event: at_event.clone(),
+            SessionSnapshot {
+                root: missing,
+                at_event,
             },
-            Snapshot {
-                root: root.clone(),
-                at_event: BindingHandle::new(at_event.clone()),
+            SessionSnapshot {
+                root,
+                at_event: EventPosition::new(u64::MAX),
             },
         ] {
             let error = session
                 .publish_snapshot(None, None, snapshot)
                 .await
-                .err()
-                .expect("matching identities cannot replace concrete capabilities");
-            assert_eq!(error.kind(), ErrorKind::Rejected);
-            assert_eq!(
-                error.to_string(),
-                "snapshot handle belongs to an incompatible session implementation"
-            );
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidPosition);
             assert!(
                 session
                     .get_snapshot(LoadStart::LatestSnapshot)
@@ -470,10 +364,10 @@ mod tests {
             );
         }
         let published = session
-            .publish_snapshot(None, None, Snapshot { root, at_event })
+            .publish_snapshot(None, None, SessionSnapshot { root, at_event })
             .await
             .unwrap();
-        assert_eq!(published.at_event.id(), position);
+        assert_eq!(published.at_event, at_event);
         session.close().await.unwrap();
     }
 }

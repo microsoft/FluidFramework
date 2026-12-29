@@ -2,10 +2,10 @@ use bytes::Bytes;
 use futures_util::StreamExt as _;
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeItem, Event, EventPosition, MonitoredStreamItem,
-    MonitoredStreamStatus,
+    MonitoredStreamStatus, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
-    storage::{LoadStart, SeaStorage, Snapshot, StorageHandle},
+    storage::{LoadStart, SeaStorage},
 };
 use sea_memory::MemoryStorage;
 use sea_sequencer::session::{LocalSequencer, LocalSession};
@@ -51,13 +51,8 @@ async fn publish_snapshot(session: &CounterSession, value: i64, at_event: EventP
         .coordinate_snapshots(SnapshotParticipation::ClientSelected)
         .await
         .expect("coordinate snapshots");
-    let at_event = session
-        .resolve_position(at_event)
-        .await
-        .expect("resolve position")
-        .expect("committed event");
     session
-        .publish_snapshot(None, None, Snapshot { at_event, root })
+        .publish_snapshot(None, None, SessionSnapshot { at_event, root })
         .await
         .expect("publish snapshot");
 }
@@ -79,7 +74,7 @@ async fn recover(session: &CounterSession) -> Result<i64, &'static str> {
         .expect("load");
     let mut value = 0_i64;
     if let Some(snapshot) = load.snapshot {
-        let BlobTreeId::Blob(root) = snapshot.root.id() else {
+        let BlobTreeId::Blob(root) = snapshot.root else {
             panic!("counter snapshot root must be a blob");
         };
         let BlobTreeItem::Blob { id, bytes } = load
@@ -205,18 +200,18 @@ mod tests {
                 reference: None,
                 event: Event {
                     payload: Bytes::copy_from_slice(&0_i64.to_be_bytes()),
-                    blob_tree: Some(root.id()),
+                    blob_tree: Some(root),
                 },
             })
             .await
             .unwrap();
-        let at_event = session.resolve_position(position).await.unwrap().unwrap();
+        let at_event = position;
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
             .unwrap();
         session
-            .publish_snapshot(None, None, Snapshot { at_event, root })
+            .publish_snapshot(None, None, SessionSnapshot { at_event, root })
             .await
             .unwrap();
 

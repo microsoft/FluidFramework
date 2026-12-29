@@ -104,6 +104,11 @@ The [`sea-core::session`](crates/sea-core/src/session.rs) traits separate three 
 | `SeaSnapshotCoordinator` | Snapshot participation, publisher authority, and conditional publication. Extends `SeaArchive`. |
 | `SeaSession` | Marker trait for types implementing `SeaArchive`, `SeaAuthorSession`, and `SeaSnapshotCoordinator`. Adds no methods; automatically implemented for types satisfying those traits. |
 
+Content puts return `BlobTreeId`. Snapshot publication, selection, and loads use `SessionSnapshot { root, at_event }`.
+These identities name dependencies, not authority or proof of availability.
+The receiving sequencer resolves them against its own document; only storage uses availability handles.
+See [Decision 0032](historical/decisions/0032-session-identities.md).
+
 [`sea-sequencer`](crates/sea-sequencer/README.md) implements these contracts over one exclusive `SeaView`, shared across client memberships.
 It owns author identity, reference validation, event ordering, and snapshot publication authority.
 Persisted numeric session reservations and immutable event positions survive recovery; active memberships and publisher authority do not.
@@ -120,7 +125,7 @@ The typed `DocumentHost` owns document runtime management, including recovery an
 `SeaProtocolHost` adapts that typed host to the network protocol.
 
 The experimental [`sea-core::factory`](crates/sea-core/src/factory.rs) boundary composes a document factory and a complete session decorator before local session allocation.
-Its pass-through implementation preserves concrete availability handles and delegates cancellation and closure to the source without adding a lifecycle owner.
+Its pass-through implementation delegates cancellation and closure to the source without adding a lifecycle owner.
 Embedded hosts select session decorators explicitly; their default setup enables live caching without a resource-policy decorator.
 The server executable enables storage-pressure waiting and reader shedding by default for both listeners, with an explicit opt-out.
 These are soft resource targets, not hard total-memory bounds.
@@ -166,7 +171,7 @@ Sea interprets no child names. Applications can store names in ordinary leaves t
 Some adapters which wrap sessions to implement different APIs are provided.
 
 [`sea-wasm`](crates/sea-wasm/README.md) owns shared JavaScript-facing session bindings and feature-gated concrete stack construction.
-Local memory, browser WebTransport, and compressed sessions use the same binding implementation while preserving their concrete availability handles.
+Local memory, browser WebTransport, and compressed sessions use the same binding implementation and typed identities.
 [`sea-typescript`](packages/sea-typescript/README.md) is the non-Fluid-specific application entrypoint and sole owner of generated artifacts, lazy initialization, and capability-specific factories.
 Its APIs contain no Fluid projection or SharedTree dependencies.
 Fluid projection belongs to `sea-driver`, which consumes injected neutral session factories; direct SharedTree integration remains above that layer.

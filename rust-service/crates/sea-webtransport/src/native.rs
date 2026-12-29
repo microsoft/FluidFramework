@@ -17,7 +17,7 @@ use futures_util::{
 use sea_core::{
     ArchiveEventStream, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
     ErrorKind, Event, EventPosition, MonitoredStreamItem, MonitoredStreamProgress,
-    MonitoredStreamStatus,
+    MonitoredStreamStatus, SessionSnapshot,
     archive::{
         CommittedEvent, EventSubmission, SessionCommittedEvent, SessionId, SessionStream,
         SnapshotParticipation,
@@ -26,7 +26,7 @@ use sea_core::{
     session::{
         SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator, SessionLoad, SnapshotCoordination,
     },
-    storage::{DocumentId, LoadStart, Snapshot, StorageHandle},
+    storage::{DocumentId, LoadStart},
 };
 use tokio::sync::{Mutex, Notify, Semaphore, mpsc, oneshot, watch};
 #[cfg(not(target_arch = "wasm32"))]
@@ -321,8 +321,6 @@ pub struct SessionClient<Transport: ClientTransport> {
     resume_after: Option<EventPosition>,
     /// Backend document identity, distinct from logical session authority.
     document: DocumentId,
-    /// Private provenance shared by handles resolved through this client.
-    scope: Arc<()>,
 }
 
 enum ContentSlot<Stream> {
@@ -396,23 +394,6 @@ impl<Stream> Drop for ContentLease<Stream> {
         };
         drop(state);
         self.pool.changed.notify_waiters();
-    }
-}
-
-/// Remotely confirmed availability scoped to the client that obtained it.
-#[derive(Clone)]
-pub struct RemoteHandle<Identity: Copy + Send + Sync + 'static> {
-    /// Confirmed immutable identity or committed event position.
-    id: Identity,
-    /// Private client provenance; retaining it does not keep a session open.
-    scope: Arc<()>,
-}
-
-impl<Identity: Copy + Send + Sync + 'static> StorageHandle for RemoteHandle<Identity> {
-    type Id = Identity;
-
-    fn id(&self) -> Identity {
-        self.id
     }
 }
 
@@ -593,7 +574,6 @@ where
         Ok(Self {
             session,
             document,
-            scope: Arc::new(()),
             client: Arc::new(client),
             event_stream: Arc::new(Mutex::new(Some(streams))),
             author_stream: Mutex::new(Some(author_stream)),
@@ -634,25 +614,11 @@ where
         &self.document
     }
 
-    /// Mints a handle only after a successful service observation.
-    fn handle<Identity: Copy + Send + Sync + 'static>(
-        &self,
-        id: Identity,
-    ) -> RemoteHandle<Identity> {
-        RemoteHandle {
-            id,
-            scope: self.scope.clone(),
-        }
-    }
-
-    /// Converts a service-confirmed publication to local availability evidence.
-    fn snapshot_from_wire(
-        &self,
-        snapshot: &protocol::Snapshot,
-    ) -> Snapshot<RemoteHandle<BlobTreeId>, RemoteHandle<EventPosition>> {
-        Snapshot {
-            root: self.handle(tree_from_wire(snapshot.root)),
-            at_event: self.handle(EventPosition::new(snapshot.at_event)),
+    /// Converts both wire identities without reading content or history.
+    fn snapshot_from_wire(snapshot: &protocol::Snapshot) -> SessionSnapshot {
+        SessionSnapshot {
+            root: tree_from_wire(snapshot.root),
+            at_event: EventPosition::new(snapshot.at_event),
         }
     }
 
@@ -796,14 +762,11 @@ where
     Transport::Stream: SessionStreamBounds + 'static,
     Transport::Error: Into<SeaClientError> + SessionStreamBounds,
 {
-    type BlobHandle = RemoteHandle<BlobTreeId>;
-    type EventHandle = RemoteHandle<EventPosition>;
-
     async fn load(
         &self,
         start: LoadStart,
         hint: sea_core::session::BlobTreeHint,
-    ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error> {
+    ) -> Result<SessionLoad<Self::Error>, Self::Error> {
         let opened_start = self
             .resume_after
             .map_or(LoadStart::LatestSnapshot, LoadStart::ReplayAtLeastAllAfter);
@@ -815,12 +778,12 @@ where
                 ))?;
                 let (snapshot, pending) = match first {
                     protocol::Response::LoadSnapshot(snapshot) => {
-                        (Some(self.snapshot_from_wire(&snapshot)), None)
+                        (Some(Self::snapshot_from_wire(&snapshot)), None)
                     }
                     response => (None, Some(response)),
                 };
-                let cursor = snapshot.as_ref().map(|value| value.at_event.id());
-                let root = snapshot.as_ref().map(|value| value.root.id());
+                let cursor = snapshot.as_ref().map(|value| value.at_event);
+                let root = snapshot.as_ref().map(|value| value.root);
                 let responses = stream::iter(pending.into_iter().map(Ok)).chain(stream::unfold(
                     events,
                     |mut events| async move {
@@ -860,9 +823,8 @@ where
             }
         }
         let snapshot = self.get_snapshot(start).await?;
-        let events = self.read(snapshot.as_ref().map(|value| value.at_event.id()), None);
-        let content =
-            self.get_blob_trees(snapshot.iter().map(|value| value.root.id()).collect(), hint);
+        let events = self.read(snapshot.as_ref().map(|value| value.at_event), None);
+        let content = self.get_blob_trees(snapshot.iter().map(|value| value.root).collect(), hint);
         Ok(SessionLoad {
             snapshot,
             events,
@@ -971,36 +933,33 @@ where
         )
     }
 
-    async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error> {
         match self
             .one_content_response(protocol::Request::PutBlob {
                 payload: payload.to_vec(),
             })
             .await?
         {
-            protocol::Response::BlobStored { id } => Ok(self.handle(BlobTreeId::Blob(
+            protocol::Response::BlobStored { id } => Ok(BlobTreeId::Blob(
                 BlobId::from_bytes(&id).expect("fixed blob identity"),
-            ))),
+            )),
             response => Err(response_error(response)),
         }
     }
 
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+    async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
         match self
             .one_content_response(protocol::Request::PutNode { node })
             .await?
         {
-            protocol::Response::NodeStored { id } => Ok(self.handle(BlobTreeId::Node(
+            protocol::Response::NodeStored { id } => Ok(BlobTreeId::Node(
                 BlobTreeNodeId::from_bytes(&id).expect("fixed node identity"),
-            ))),
+            )),
             response => Err(response_error(response)),
         }
     }
 
-    async fn get_snapshot(
-        &self,
-        start: LoadStart,
-    ) -> Result<Option<Snapshot<Self::BlobHandle, Self::EventHandle>>, Self::Error> {
+    async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {
         let response = match start {
             LoadStart::Beginning => return Ok(None),
             LoadStart::LatestSnapshot => {
@@ -1014,47 +973,10 @@ where
         };
         match response {
             protocol::Response::Snapshot(snapshot) => {
-                Ok(snapshot.map(|value| self.snapshot_from_wire(&value)))
+                Ok(snapshot.as_ref().map(Self::snapshot_from_wire))
             }
             response => Err(response_error(response)),
         }
-    }
-
-    async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error> {
-        let result = self
-            .get_blob_trees(vec![id], sea_core::session::BlobTreeHint::default())
-            .try_collect::<Vec<_>>()
-            .await
-            .map(|_| ());
-        match result {
-            Ok(()) => Ok(Some(self.handle(id))),
-            Err(error) if error.kind() == ErrorKind::Rejected => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    async fn resolve_position(
-        &self,
-        position: EventPosition,
-    ) -> Result<Option<Self::EventHandle>, Self::Error> {
-        let mut events = self.read(None, None);
-        while let Some(item) = events.next().await {
-            match item? {
-                MonitoredStreamItem::Item(event) if event.committed.position == position => {
-                    return Ok(Some(self.handle(position)));
-                }
-                MonitoredStreamItem::Item(event) if event.committed.position > position => {
-                    return Ok(None);
-                }
-                MonitoredStreamItem::Progress(progress)
-                    if progress.status == MonitoredStreamStatus::AwaitingNewItems =>
-                {
-                    return Ok(None);
-                }
-                _ => {}
-            }
-        }
-        Ok(None)
     }
 }
 
@@ -1141,16 +1063,8 @@ where
         &self,
         expected_parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: Snapshot<Self::BlobHandle, Self::EventHandle>,
-    ) -> Result<Snapshot<Self::BlobHandle, Self::EventHandle>, Self::Error> {
-        if !Arc::ptr_eq(&self.scope, &snapshot.root.scope)
-            || !Arc::ptr_eq(&self.scope, &snapshot.at_event.scope)
-        {
-            return Err(SeaClientError::new(SeaClientErrorReason::Service(
-                protocol::ErrorKind::Rejected,
-                "snapshot handles belong to another client".to_owned(),
-            )));
-        }
+        snapshot: SessionSnapshot,
+    ) -> Result<SessionSnapshot, Self::Error> {
         let pump = self
             .snapshot_stream
             .lock()
@@ -1162,12 +1076,12 @@ where
             .request(protocol::Request::PublishSnapshot {
                 fence,
                 expected_parent: expected_parent.map(EventPosition::get),
-                at_event: snapshot.at_event.id().get(),
-                root: tree_to_wire(snapshot.root.id()),
+                at_event: snapshot.at_event.get(),
+                root: tree_to_wire(snapshot.root),
             })
             .await?
         {
-            protocol::Response::Snapshot(Some(snapshot)) => Ok(self.snapshot_from_wire(&snapshot)),
+            protocol::Response::Snapshot(Some(snapshot)) => Ok(Self::snapshot_from_wire(&snapshot)),
             response => Err(response_error(response)),
         }
     }
@@ -2128,12 +2042,9 @@ mod tests {
                     .await
                     .unwrap();
                 assert!(client.event_stream.lock().await.is_none());
-                assert_eq!(
-                    load.snapshot.as_ref().map(|value| value.at_event.id()),
-                    cursor
-                );
+                assert_eq!(load.snapshot.as_ref().map(|value| value.at_event), cursor);
                 if let Some(loaded) = &load.snapshot {
-                    assert_eq!(tree_to_wire(loaded.root.id()), snapshot.root);
+                    assert_eq!(tree_to_wire(loaded.root), snapshot.root);
                 }
                 assert!(matches!(
                     load.events.next().now_or_never()
@@ -2553,74 +2464,6 @@ mod tests {
                 .map_err(super::SeaClientError::reason),
             Err(SeaClientErrorReason::UnexpectedResponse)
         ));
-    }
-
-    #[tokio::test]
-    async fn remote_resolution_accepts_joined_and_left_positions() {
-        for kind in [
-            protocol::SessionEventKind::Joined,
-            protocol::SessionEventKind::Left,
-        ] {
-            let (content, incoming) = mpsc::unbounded_channel();
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                }],
-            )
-            .await;
-            reply(&content, StreamRole::Content, &Response::Acknowledged);
-            reply(
-                &content,
-                StreamRole::Content,
-                &Response::LoadEvent(Box::new(protocol::StreamEvent {
-                    kind,
-                    position: 7,
-                    session: 1,
-                    reference: None,
-                    minimum_reference: None,
-                    event: protocol::Event {
-                        payload: Vec::new(),
-                        blob_tree: None,
-                    },
-                })),
-            );
-            reply(&content, StreamRole::Content, &Response::ResponseComplete);
-            let resolved = client
-                .resolve_position(EventPosition::new(7))
-                .await
-                .unwrap()
-                .expect("committed membership position must resolve");
-            assert_eq!(resolved.id(), EventPosition::new(7));
-            assert!(Arc::ptr_eq(&resolved.scope, &client.scope));
-        }
-    }
-
-    #[tokio::test]
-    async fn snapshot_handles_from_another_client_are_rejected_before_transport_access() {
-        let (client, _events) = opening_client(None).await;
-        let (other, _other_events) = opening_client(None).await;
-        let root = BlobTreeId::Blob(BlobId::from_bytes(&[1; 32]).unwrap());
-        let position = EventPosition::new(1);
-        for snapshot in [
-            Snapshot {
-                root: other.handle(root),
-                at_event: client.handle(position),
-            },
-            Snapshot {
-                root: client.handle(root),
-                at_event: other.handle(position),
-            },
-        ] {
-            assert!(
-                matches!((client.publish_snapshot(None, None, snapshot).await).as_ref().map_err(super::SeaClientError::reason),
-                    Err(SeaClientErrorReason::Service(protocol::ErrorKind::Rejected, message))
-                        if message == "snapshot handles belong to another client"
-                )
-            );
-        }
     }
 
     #[tokio::test]

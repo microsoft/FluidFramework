@@ -50,7 +50,7 @@ No plaintext body is returned before authentication completes, and raw inner cip
 
 Membership metadata, ordered nodes, event metadata, and snapshot metadata pass through unchanged so the server can validate membership, ordering, and reachability.
 For compression plus encryption, wrap an `EncryptionSession` in `CompressionSession` so compression processes plaintext first.
-Snapshot handles and publisher participation/fences pass through unchanged, and loads decrypt the direct live suffix.
+Snapshot identities and publisher participation/fences pass through unchanged, and loads decrypt the direct live suffix.
 Blob identities and handles identify stored ciphertext; node references remain in that stored identity space.
 Reusing a stored node preserves its identity. Encrypting an application names blob again can change every rebuilt ancestor.
 Dropping a forwarded coordination stream revokes its underlying registration.

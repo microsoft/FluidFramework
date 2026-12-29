@@ -111,19 +111,23 @@ The capability does not change the normal archive error or lifetime contract.
 ### Sessions
 
 The session facets add membership, author ordering/recovery, and conditional snapshot coordination using `SeaService`'s native/browser thread-safety bounds.
+`SeaArchive::put_blob` and `put_node` return `BlobTreeId` for the stored representation.
+Use `SessionSnapshot { root, at_event }` for publication, selection, and loads instead of a storage `Snapshot`.
+The receiving service checks the tree and committed position in its own document.
+Callers can reuse identities across sessions without reading either dependency or retaining a storage opening.
 Initial application state is represented by an application event, not an initial storage snapshot.
 Session publication checks expected parents and current client-selected/Sea-selected authority, with exact position/root reconciliation instead of a separate snapshot operation ID.
 See [sequencer contracts](../sea-sequencer/README.md) for accepted prefixes and recovery; submissions are not deduplicated.
 
 `SeaAuthorSession::announce_membership` opts into durable joined/left records sharing the application event order.
 `SessionCommittedEvent::kind` distinguishes application submissions from service-authored membership transitions.
-Snapshot publication and position resolution accept any committed session-event position, including `Joined` and `Left` membership transitions.
+Snapshot publication accepts any committed session-event position, including `Joined` and `Left` membership transitions.
 Metadata is immutable public control data; payload decorators do not protect it.
 Close, replacement, and recovery settle a departure before later mutation, while unannounced sessions retain submission-only history.
 See [the membership decision](../../historical/decisions/0014-ordered-session-membership.md) for recovery, compatibility, and security boundaries.
 
 The [`factory`](src/factory.rs) module defines document-scoped session factories and their decorators.
-`SessionFactory` returns the source-allocated identity and a session with concrete availability handles.
+`SessionFactory` returns the source-allocated identity and a session.
 `PassThroughFactory` and `PassThroughSession` add no policy or cleanup ownership.
 The decorator returns existing session futures and streams directly, without additional steady-state allocations.
 Opening may allocate a future; pending-open cancellation remains the source's responsibility.
@@ -137,7 +141,7 @@ Construction supplies one `Arc<Policy>` per document; factory and session clones
 Direct session construction does not enable policy; hosts choose whether to compose `PolicyFactory`.
 The [native server executable](../sea-webtransport-server/README.md) enables its resource policy by default, with an explicit opt-out.
 `PolicyError` preserves concrete source errors and distinguishes policy refusals from terminal wrapper authority.
-All facets preserve the source's concrete blob/event handles.
+All facets preserve the source's content and event identities.
 
 The policy admits sessions before source open, and admits live readers before constructing an unbounded `read` or a `load` suffix.
 Reader admission synchronously reserves a policy-defined `ReaderPermit`, retained across source load creation and by the returned live stream.
@@ -167,7 +171,7 @@ Close bypasses policy and wakes all pre-source writes to refuse; it does not can
 The caller or host still owns polling underlying close/reconciliation after rejection or cancellation.
 Dropping any wrapper or close future does not promise durable departure, and no autonomous task is created.
 
-Membership announcement, snapshot coordination/publication/revocation, reads of immutable content, and capability resolution bypass write pressure.
+Membership announcement, snapshot coordination/publication/revocation, and reads of immutable content bypass write pressure.
 This keeps source control and cleanup paths independent of application backpressure.
 Reader refusal alone neither terminates authors nor closes sibling subscriptions.
 The module has no file-backend dependency, resource-observation network protocol, or second reader-retention registry.

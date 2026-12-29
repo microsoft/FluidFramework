@@ -19,9 +19,8 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use sea_core::{
     BlobId, BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
     Event, EventPosition, EventSubmission, MonitoredStreamItem, SeaArchiveExt,
-    SeaSession as SessionContract, SessionId, SessionStream, SnapshotCoordination,
-    SnapshotParticipation,
-    storage::{LoadStart, Snapshot, StorageHandle},
+    SeaSession as SessionContract, SessionId, SessionSnapshot, SessionStream, SnapshotCoordination,
+    SnapshotParticipation, storage::LoadStart,
 };
 use wasm_bindgen::prelude::*;
 
@@ -38,7 +37,7 @@ pub(crate) fn service_error(error: &impl ClassifiedError) -> JsValue {
     result.into()
 }
 
-/// Reports invalid binding input before calling a session.
+/// Reports rejected JavaScript input, including unavailable snapshot references.
 fn invalid(message: &str) -> JsValue {
     let result = js_sys::Error::new(message);
     let _ = Reflect::set(result.as_ref(), &"kind".into(), &"Rejected".into());
@@ -255,8 +254,7 @@ impl SeaSession {
                 .inner
                 .put_blob(Bytes::copy_from_slice(payload))
                 .await
-                .map_err(|error| service_error(&error))?
-                .id(),
+                .map_err(|error| service_error(&error))?,
         })
     }
 
@@ -288,8 +286,7 @@ impl SeaSession {
                 .inner
                 .put_node(node)
                 .await
-                .map_err(|error| service_error(&error))?
-                .id(),
+                .map_err(|error| service_error(&error))?,
         })
     }
 
@@ -389,11 +386,7 @@ impl SeaSession {
             )
             .await
             .map_err(|error| service_error(&error))?;
-        let snapshot = futures_util::stream::iter(
-            loaded
-                .snapshot
-                .map(|snapshot| snapshot_result(snapshot.root.id(), snapshot.at_event.id())),
-        );
+        let snapshot = futures_util::stream::iter(loaded.snapshot.map(snapshot_result));
         let events = loaded.events.map(|item| {
             item.map_err(|error| service_error(&error))
                 .and_then(event_result)
@@ -423,9 +416,7 @@ impl SeaSession {
             }))
             .await
             .map_err(|error| service_error(&error))?;
-        snapshot.map_or(Ok(JsValue::UNDEFINED), |snapshot| {
-            snapshot_result(snapshot.root.id(), snapshot.at_event.id())
-        })
+        snapshot.map_or(Ok(JsValue::UNDEFINED), snapshot_result)
     }
 
     /// Registers snapshot participation as `readOnly`, `seaSelected`, or `clientSelected`.
@@ -451,7 +442,7 @@ impl SeaSession {
         })
     }
 
-    /// Resolves snapshot dependencies in this session and conditionally publishes them.
+    /// Sends both identities directly to the session for validation and conditional publication.
     #[wasm_bindgen(js_name = publishSnapshot)]
     pub async fn publish_snapshot(
         &self,
@@ -460,28 +451,26 @@ impl SeaSession {
         position: u64,
         root: &SeaTreeId,
     ) -> Result<JsValue, JsValue> {
-        let root = self
-            .inner
-            .resolve_tree(root.inner)
-            .await
-            .map_err(|error| service_error(&error))?
-            .ok_or_else(|| invalid("snapshot root is unavailable"))?;
-        let at_event = self
-            .inner
-            .resolve_position(EventPosition::new(position))
-            .await
-            .map_err(|error| service_error(&error))?
-            .ok_or_else(|| invalid("snapshot event is unavailable"))?;
         let snapshot = self
             .inner
             .publish_snapshot(
                 parent.map(EventPosition::new),
                 fence,
-                Snapshot { root, at_event },
+                SessionSnapshot {
+                    root: root.inner,
+                    at_event: EventPosition::new(position),
+                },
             )
             .await
-            .map_err(|error| service_error(&error))?;
-        snapshot_result(snapshot.root.id(), snapshot.at_event.id())
+            .map_err(|error| {
+                // The binding has always reported missing publication dependencies as rejected input.
+                if error.kind() == sea_core::ErrorKind::InvalidPosition {
+                    invalid(&error.to_string())
+                } else {
+                    service_error(&error)
+                }
+            })?;
+        snapshot_result(snapshot)
     }
 
     /// Closes live signal connections, then this membership, without closing other clients.
@@ -556,11 +545,17 @@ fn node_children(node: &BlobTreeNode) -> Array {
 }
 
 /// Encodes one snapshot with neutral content identities.
-fn snapshot_result(root: BlobTreeId, position: EventPosition) -> Result<JsValue, JsValue> {
+fn snapshot_result(snapshot: SessionSnapshot) -> Result<JsValue, JsValue> {
     let result = Object::new();
     set(&result, "kind", "snapshot")?;
-    set(&result, "root", SeaTreeId { inner: root })?;
-    set(&result, "atEvent", position.get())?;
+    set(
+        &result,
+        "root",
+        SeaTreeId {
+            inner: snapshot.root,
+        },
+    )?;
+    set(&result, "atEvent", snapshot.at_event.get())?;
     Ok(result.into())
 }
 

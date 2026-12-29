@@ -177,7 +177,7 @@ where
 /// Encrypts event payloads and blob leaves through an individual Sea session.
 #[derive(Clone, Debug)]
 pub struct EncryptionSession<S, K, N = OsNonceSource> {
-    /// Session that stores ciphertext and owns positions, handles, and membership.
+    /// Session that stores ciphertext and owns positions and membership.
     inner: S,
     /// Provider of active write keys and historical keys for decryption.
     keys: K,

@@ -21,17 +21,26 @@ use bytes::Bytes;
 use futures_util::StreamExt as _;
 
 pub use crate::blob_tree::{BlobTreeHint, BlobTreeItem, BlobTreeStream};
-use crate::storage::{ArchiveStream, LoadStart, Snapshot, StorageHandle};
+use crate::storage::{ArchiveStream, LoadStart};
 use crate::{
     BlobTreeId, BlobTreeNode, EventPosition,
     archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
 };
 
+/// A snapshot described by identities, not proof of availability in a particular document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionSnapshot {
+    /// Root of the complete materialized state tree.
+    pub root: BlobTreeId,
+    /// Last committed event reflected in the state, including membership transitions.
+    pub at_event: EventPosition,
+}
+
 /// Selected state and a live stream of session events, without a captured event head.
-pub struct SessionLoad<BlobHandle, EventHandle, Error> {
+pub struct SessionLoad<Error> {
     /// Selected publication; its event position is its document-scoped version identity.
     /// The position may identify an application event or a committed membership transition.
-    pub snapshot: Option<Snapshot<BlobHandle, EventHandle>>,
+    pub snapshot: Option<SessionSnapshot>,
     /// Content rooted at the selected snapshot, or an empty stream when no snapshot is selected.
     pub content: BlobTreeStream<Error>,
     /// Ordered events after the selected snapshot, or from the beginning.
@@ -39,9 +48,9 @@ pub struct SessionLoad<BlobHandle, EventHandle, Error> {
 }
 
 /// One selected load whose content leaves retain owned, known-length body sources.
-pub struct SessionBodyLoad<BlobHandle, EventHandle, Error> {
+pub struct SessionBodyLoad<Error> {
     /// The same selected snapshot used to root content and start the event suffix.
-    pub snapshot: Option<Snapshot<BlobHandle, EventHandle>>,
+    pub snapshot: Option<SessionSnapshot>,
     /// Finite content traversal, independently consumed from events.
     pub content: crate::BlobTreeBodyStream<Error>,
     /// Ordered events after the selected snapshot, or from the beginning.
@@ -62,11 +71,6 @@ pub struct SnapshotCoordination {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait SeaArchive: crate::SeaService {
-    /// Complete-tree availability evidence, never a wire value.
-    type BlobHandle: StorageHandle<Id = BlobTreeId>;
-    /// Committed-event availability evidence, never a wire value.
-    type EventHandle: StorageHandle<Id = EventPosition>;
-
     /// Reads an exclusive/inclusive bounded range, or live history without an upper bound.
     /// Initialization is lazy. Closing this membership ends its reads without closing other sessions.
     /// Bounds and backend-dependent read lifetimes follow the storage archive contract.
@@ -81,7 +85,7 @@ pub trait SeaArchive: crate::SeaService {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error>;
+    ) -> Result<SessionLoad<Self::Error>, Self::Error>;
     /// Selects one load with owned blob bodies, preserving the snapshot and event suffix.
     ///
     /// The default wraps the materialized load, including any payload transformations.
@@ -90,8 +94,7 @@ pub trait SeaArchive: crate::SeaService {
         &self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> Result<SessionBodyLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error>
-    {
+    ) -> Result<SessionBodyLoad<Self::Error>, Self::Error> {
         let loaded = self.load(start, hint).await?;
         Ok(SessionBodyLoad {
             snapshot: loaded.snapshot,
@@ -100,12 +103,9 @@ pub trait SeaArchive: crate::SeaService {
         })
     }
     /// Selects a publication; exact lookup compares the returned event identity with the bound.
-    async fn get_snapshot(
-        &self,
-        start: LoadStart,
-    ) -> Result<Option<Snapshot<Self::BlobHandle, Self::EventHandle>>, Self::Error>;
-    /// Publishes immutable content and returns its availability evidence.
-    async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error>;
+    async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error>;
+    /// Publishes immutable content and returns the stored representation's blob identity.
+    async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error>;
     /// Fetches explicit roots first, then eligible descendants in breadth-first order.
     ///
     /// Typed identities are deduplicated across the request. The hint excludes explicit roots
@@ -136,18 +136,8 @@ pub trait SeaArchive: crate::SeaService {
                 .map(|item| item.map(BlobTreeItem::into_body)),
         )
     }
-    /// Publishes a complete node tree.
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error>;
-    /// Resolves an available tree identity at the receiving boundary.
-    async fn resolve_tree(&self, id: BlobTreeId) -> Result<Option<Self::BlobHandle>, Self::Error>;
-    /// Resolves any committed session-event position for snapshot publication.
-    ///
-    /// Application events and committed `Joined`/`Left` membership transitions all qualify.
-    /// A missing position returns `None`.
-    async fn resolve_position(
-        &self,
-        position: EventPosition,
-    ) -> Result<Option<Self::EventHandle>, Self::Error>;
+    /// Publishes a complete node tree and returns its node identity. Missing children prevent publication.
+    async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error>;
 }
 
 /// Ordered append authority and logical membership lifecycle.
@@ -204,15 +194,17 @@ pub trait SeaSnapshotCoordinator: SeaArchive {
     ) -> Result<SessionStream<SnapshotCoordination, Self::Error>, Self::Error>;
     /// Publishes under client-selected or current Sea-selected authority.
     /// A new publication must match the expected parent and advance its event position.
-    /// Its event handle may identify any committed session event, including `Joined` or `Left`.
+    /// The receiving service must establish that the complete root tree and the referenced
+    /// event are available in this document before publication. Callers need not read either.
+    /// Any committed session event qualifies, including `Joined` or `Left`.
     /// Exact position/root retries return the existing publication even after the parent advances;
     /// another root at that position conflicts. No independent publication operation ID is assigned.
     async fn publish_snapshot(
         &self,
         expected_parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: Snapshot<Self::BlobHandle, Self::EventHandle>,
-    ) -> Result<Snapshot<Self::BlobHandle, Self::EventHandle>, Self::Error>;
+        snapshot: SessionSnapshot,
+    ) -> Result<SessionSnapshot, Self::Error>;
     /// Revokes this session's publisher registration without closing its author membership.
     async fn revoke_snapshot_publisher(&self) -> Result<(), Self::Error>;
 }

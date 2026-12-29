@@ -15,10 +15,10 @@ The wrapped session continues to own event positions, blob-tree identities, snap
 
 Membership metadata, ordered nodes, and snapshot metadata pass through unchanged so the server can validate membership and reachability.
 For compression plus encryption, wrap an encrypted session in `CompressionSession`; the outer compression layer processes plaintext before the inner encryption layer stores it.
-Loads preserve the selected handle-based snapshot and decode its live suffix; read progress and source error classifications are preserved.
-Content identities and availability handles are those of the encoded stored bytes, not plaintext hashes.
+Loads preserve the selected snapshot identities and decode the live suffix; read progress and source error classifications are preserved.
+Content identities refer to the encoded stored bytes, not plaintext hashes.
 The body APIs deliberately use their materializing compatibility defaults over these decoded reads and loads, never raw inner bodies.
-Node references, handle resolution, snapshot publication, publisher participation/fences, and revocation pass through unchanged.
+Node references, snapshot publication, publisher participation/fences, and revocation pass through unchanged.
 Deterministic encoding does not deduplicate submissions; each submit is a new event.
 Dropping a forwarded coordination stream revokes its underlying registration.
 

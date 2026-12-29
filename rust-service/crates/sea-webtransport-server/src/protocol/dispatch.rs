@@ -7,10 +7,10 @@ use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use sea_core::{
     BlobId, BlobTreeBodyItem, BlobTreeId, BlobTreeNodeId, Event, EventPosition,
-    MonitoredStreamItem, MonitoredStreamStatus,
+    MonitoredStreamItem, MonitoredStreamStatus, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation as ArchiveSnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
-    storage::{LoadStart, Snapshot, StorageHandle},
+    storage::LoadStart,
 };
 
 use sea_webtransport::protocol;
@@ -266,7 +266,7 @@ impl<S> SessionDispatcher<S>
 where
     S: SeaArchive + SeaAuthorSession + SeaSnapshotCoordinator,
 {
-    /// Resolves both dependency identities before invoking conditional publication.
+    /// Forwards both identities for validation by the receiving session.
     async fn publish_snapshot(
         &self,
         fence: Option<u64>,
@@ -274,24 +274,15 @@ where
         at_event: u64,
         root: protocol::TreeId,
     ) -> Result<protocol::Response, protocol::Response> {
-        let root = self
-            .session
-            .resolve_tree(tree_from_wire(root))
-            .await
-            .map_err(error_response)?
-            .ok_or_else(|| invalid("snapshot tree is unavailable"))?;
-        let at_event = self
-            .session
-            .resolve_position(EventPosition::new(at_event))
-            .await
-            .map_err(error_response)?
-            .ok_or_else(|| invalid("snapshot event is unavailable"))?;
         let snapshot = self
             .session
             .publish_snapshot(
                 expected_parent.map(EventPosition::new),
                 fence,
-                Snapshot { root, at_event },
+                SessionSnapshot {
+                    root: tree_from_wire(root),
+                    at_event: EventPosition::new(at_event),
+                },
             )
             .await
             .map_err(error_response)?;
@@ -369,14 +360,14 @@ where
                     .put_blob(Bytes::from(payload))
                     .await
                     .map_err(error_response)?;
-                let BlobTreeId::Blob(id) = id.id() else {
+                let BlobTreeId::Blob(id) = id else {
                     return Err(invalid("blob store returned a node"));
                 };
                 Ok(protocol::Response::BlobStored { id: *id.as_bytes() })
             }
             protocol::Request::PutNode { node } => {
                 let id = self.session.put_node(node).await.map_err(error_response)?;
-                let BlobTreeId::Node(id) = id.id() else {
+                let BlobTreeId::Node(id) = id else {
                     return Err(invalid("node store returned a blob"));
                 };
                 Ok(protocol::Response::NodeStored { id: *id.as_bytes() })
@@ -488,15 +479,10 @@ const fn snapshot_participation_from_wire(
     }
 }
 
-fn snapshot_to_wire<
-    BlobHandle: StorageHandle<Id = BlobTreeId>,
-    EventHandle: StorageHandle<Id = EventPosition>,
->(
-    snapshot: &Snapshot<BlobHandle, EventHandle>,
-) -> protocol::Snapshot {
+fn snapshot_to_wire(snapshot: &SessionSnapshot) -> protocol::Snapshot {
     protocol::Snapshot {
-        at_event: snapshot.at_event.id().get(),
-        root: tree_to_wire(snapshot.root.id()),
+        at_event: snapshot.at_event.get(),
+        root: tree_to_wire(snapshot.root),
     }
 }
 
@@ -551,24 +537,23 @@ mod tests {
         root: &std::path::Path,
         storage: S,
     ) {
-        use sea_core::storage::StorageHandle as _;
         use sea_core::{SeaArchive as _, SeaAuthorSession as _, SeaSnapshotCoordinator as _};
         let (_, view) = storage.create_view().await.unwrap();
         let sequencer = LocalSequencer::<S>::recover(view).await.unwrap();
         let session =
             sea_core::factory::PassThroughSession::new(sequencer.open_session(None).await.unwrap());
         let mut payload = vec![7; 128 * 1024];
-        let handle = session
+        let tree = session
             .put_blob(bytes::Bytes::from(payload.clone()))
             .await
             .unwrap();
-        let id = super::tree_to_wire(handle.id());
+        let id = super::tree_to_wire(tree);
         let position = session
             .submit(sea_core::EventSubmission {
                 reference: None,
                 event: sea_core::Event {
                     payload: bytes::Bytes::new(),
-                    blob_tree: Some(handle.id()),
+                    blob_tree: Some(tree),
                 },
             })
             .await
@@ -581,9 +566,9 @@ mod tests {
             .publish_snapshot(
                 None,
                 None,
-                sea_core::storage::Snapshot {
-                    root: handle,
-                    at_event: session.resolve_position(position).await.unwrap().unwrap(),
+                sea_core::SessionSnapshot {
+                    root: tree,
+                    at_event: position,
                 },
             )
             .await

@@ -10,6 +10,38 @@ import type { SeaSession } from "../index.js";
 import { openRemote } from "../websocket.js";
 
 describe("WebSocket compatibility", () => {
+	it("cancels a pending WebSocketStream handshake exactly once", async () => {
+		const original = Object.getOwnPropertyDescriptor(globalThis, "WebSocketStream");
+		let cancellations = 0;
+		/** Holds the upgrade open until the transport's deadline cancels it. */
+		class PendingStream {
+			readonly opened = new Promise<never>(() => {});
+			readonly closed = new Promise<never>(() => {});
+			constructor(_url: string, options: { signal?: AbortSignal }) {
+				options.signal?.addEventListener("abort", () => {
+					cancellations++;
+				});
+			}
+			close(): void {
+				cancellations++;
+			}
+		}
+		try {
+			Object.defineProperty(globalThis, "WebSocketStream", {
+				value: PendingStream,
+				configurable: true,
+			});
+			await assert.rejects(
+				websocketBindings.SeaWebSocketTransport.connect("ws://localhost/sea/websocket", 20),
+				/timed out/,
+			);
+			assert.equal(cancellations, 1);
+		} finally {
+			if (original === undefined) Reflect.deleteProperty(globalThis, "WebSocketStream");
+			else Object.defineProperty(globalThis, "WebSocketStream", original);
+		}
+	});
+
 	it("ordinary WebSocket compatibility bounds queues and preserves stream lifecycle", async function () {
 		this.timeout(10000);
 		const original = {
@@ -257,6 +289,26 @@ describe("WebSocket compatibility", () => {
 			const empty = await first.putNode([]);
 			const root = await first.putNode([empty, blob, empty]);
 			assert.deepEqual(await second.getNode(root), [empty, blob, empty]);
+			const coordination = await second.coordinateSnapshots("clientSelected");
+			await coordination.next();
+			// Observe the generated WASM client below its stream pool, including reused sockets.
+			// This small publication fits in one record. Root or history reads require extra sends.
+			const send = WebSocket.prototype.send;
+			let sends = 0;
+			try {
+				WebSocket.prototype.send = function (data) {
+					sends++;
+					send.call(this, data);
+				};
+				const snapshot = await second.publishSnapshot(undefined, undefined, position, root);
+				assert.equal(sends, 1, "publishSnapshot must send only the publication request");
+				assert.equal(snapshot.atEvent, position);
+				assert.deepEqual(snapshot.root, root);
+			} finally {
+				WebSocket.prototype.send = send;
+				coordination.cancel();
+			}
+			assert.equal((await first.getSnapshot())?.atEvent, position);
 			for (const blobChildPrefix of [0, 1, 2, 0xffff_ffff]) {
 				const content = second.getBlobTrees([root], { blobChildPrefix, maxExtraItems: 2 });
 				try {

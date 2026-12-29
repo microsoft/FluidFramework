@@ -21,7 +21,7 @@ Sea stores session incarnations, not author identities; applications own attribu
 
 `factory::LocalSessionFactory` exposes this allocation boundary through `sea_core::factory::SessionFactory`.
 Constructing or cloning it does not allocate a membership.
-`PassThroughFactory::new(LocalSessionFactory::new(sequencer.clone()))` opts into the experimental pass-through decorator while preserving concrete availability handles and all session facets.
+`PassThroughFactory::new(LocalSessionFactory::new(sequencer.clone()))` opts into the experimental pass-through decorator while preserving all session facets.
 Direct construction remains available.
 Neither path promises automatic cleanup when a session handle or pending operation is dropped.
 The document-policy direction is recorded in [Decision 0029](../../historical/decisions/0029-document-soft-budget-policy.md); pressure and lifecycle policy are not implemented by pass-through.
@@ -58,7 +58,7 @@ Membership metadata is public control data and is not transformed by payload com
 For storage-backed reads, progress observations after initialization delegate to the monitored backend even between reader polls; draining the last known item does not leave a stale backlog status.
 Closing a membership terminates its initialized storage-backed reads, including finite reads.
 Cached unbounded reads register at creation, so closure also terminates subscriptions that have not been polled.
-Loads use `LoadStart`, returning a selected handle-based snapshot and the live suffix without an atomic captured head.
+Loads use `LoadStart`, returning an optional `SessionSnapshot` and the live suffix without an atomic captured head.
 `load(start, hint)` also returns a lazy content stream rooted at that snapshot.
 `load_bodies` selects that same snapshot and live suffix once and returns owned leaf sources; `open_blob_trees` also exposes them for demand reads.
 Content traversal opens one body at a time, verifies node identities, and visits unique typed IDs breadth-first after all explicit roots.
@@ -208,7 +208,7 @@ An advance cannot exceed its carrying event's reference or lower the floor.
 Idle readers cannot indefinitely pin progressing writers; quiescent documents need no timer or extra append.
 
 Snapshots retain their exact event boundary, whose immutable envelope retains the floor at publication.
-Any committed session-event position can be resolved and used as a snapshot boundary, including `Joined` and `Left` membership records; the boundary need not be an application submission.
+Any committed session-event position can serve as a snapshot boundary, including `Joined` and `Left` membership records; the boundary need not be an application submission.
 The current backend retains that event and all history; snapshot consumers can read the boundary event, and recovery restores the internal checkpoint and suffix before admitting mutations.
 Any future compaction must preserve this floor metadata with the snapshot rather than discard the boundary envelope.
 The Fluid adapter maps the floor into its dense sequence space.
@@ -264,7 +264,8 @@ Internal checkpoint publication is different: cancellation requires reopening ra
 The snapshot's event position is its document-scoped version identity.
 Nonempty initial application state is an explicit initialization event referencing its uploaded tree followed by a normal snapshot, not an initial-snapshot exception.
 Fluid's sequence-number mapping remains its adapter's responsibility.
-The session returns availability handles; transports must resolve received identities at the local boundary.
+After settling prior work and checking publisher authority, the sequencer resolves both identities in the current view.
+An unavailable tree or event fails before publication. For a new snapshot, `SeaView` establishes availability with those storage handles before appending the snapshot.
 
 New publication requires an expected parent equal to the latest version and an advancing event position.
 Exact position/root retries return the stored publication even after later snapshots; another root at that position conflicts.

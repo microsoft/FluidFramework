@@ -542,10 +542,10 @@ mod tests {
     use bytes::Bytes;
     use futures_util::StreamExt as _;
     use sea_core::{
-        BlobTreeId, BlobTreeNode, Event, EventPosition,
+        BlobTreeId, BlobTreeNode, Event, EventPosition, SessionSnapshot,
         archive::{EventSubmission, SnapshotParticipation},
         session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
-        storage::{LoadStart, Snapshot, StorageHandle},
+        storage::LoadStart,
     };
     use sea_webtransport::{
         NativeSeaClient, NativeSessionOpen, TransportConfig as ClientTransportConfig, protocol,
@@ -1622,17 +1622,16 @@ mod tests {
                 .unwrap();
             drop(old_registration);
             let selected = coordination.next().await.unwrap().unwrap();
-            let root_handle = client
+            let root = client
                 .put_blob(Bytes::from_static(b"snapshot-state"))
                 .await
                 .unwrap();
-            let event_handle = client.resolve_position(receipt).await.unwrap().unwrap();
             let publish = client.publish_snapshot(
                 None,
                 selected.fence,
-                Snapshot {
-                    root: root_handle,
-                    at_event: event_handle,
+                SessionSnapshot {
+                    root,
+                    at_event: receipt,
                 },
             );
             let observed = async {
@@ -1643,7 +1642,7 @@ mod tests {
             })
             .await
             .expect("publication must not deadlock behind coordination reads");
-            assert_eq!(published.unwrap().at_event.id(), receipt);
+            assert_eq!(published.unwrap().at_event, receipt);
             drop(coordination);
             client.close().await.unwrap();
             shutdown
@@ -1961,11 +1960,11 @@ mod tests {
             .await
             .unwrap();
         let root = client
-            .put_node(BlobTreeNode::new(vec![blob.id()]))
+            .put_node(BlobTreeNode::new(vec![blob]))
             .await
             .unwrap();
         client.close().await.unwrap();
-        let BlobTreeId::Node(root) = root.id() else {
+        let BlobTreeId::Node(root) = root else {
             panic!("node");
         };
         abandon_raw_snapshot_publication(

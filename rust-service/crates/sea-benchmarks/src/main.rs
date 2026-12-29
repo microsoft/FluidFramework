@@ -19,7 +19,7 @@ use sea_benchmarks::{
 use sea_compression::CompressionSession;
 use sea_core::SeaArchiveExt as _;
 use sea_core::{
-    ArchiveEventStream, BlobTreeId, Event, MonitoredStreamItem,
+    ArchiveEventStream, BlobTreeId, Event, MonitoredStreamItem, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
     storage::{
@@ -460,18 +460,19 @@ where
                         ))
                         .await
                         .map_err(display_error)?;
-                    let at_event = session
-                        .resolve_position(receipt)
-                        .await
-                        .map_err(display_error)?
-                        .ok_or("missing committed event")?;
                     parent = Some(
                         session
-                            .publish_snapshot(parent, None, Snapshot { at_event, root })
+                            .publish_snapshot(
+                                parent,
+                                None,
+                                SessionSnapshot {
+                                    at_event: receipt,
+                                    root,
+                                },
+                            )
                             .await
                             .map_err(display_error)?
-                            .at_event
-                            .id(),
+                            .at_event,
                     );
                     snapshot_elapsed += elapsed_microseconds(started);
                 }
@@ -572,10 +573,10 @@ where
             .await
             .map_err(display_error)?
             .ok_or_else(|| "reopened session did not preserve its snapshot".to_owned())?;
-        if Some(snapshot.at_event.id()) != records.last().map(|record| record.committed.position) {
+        if Some(snapshot.at_event) != records.last().map(|record| record.committed.position) {
             return Err("reopened session did not preserve its latest snapshot".to_owned());
         }
-        let BlobTreeId::Blob(root) = snapshot.root.id() else {
+        let BlobTreeId::Blob(root) = snapshot.root else {
             return Err("reopened session snapshot root is not a blob".to_owned());
         };
         let payload = session.get_blob(root).await.map_err(display_error)?;
@@ -1215,9 +1216,9 @@ mod tests {
             .await
             .unwrap();
         let root = session.put_blob(Bytes::new()).await.unwrap();
-        let at_event = session.resolve_position(first).await.unwrap().unwrap();
+        let at_event = first;
         session
-            .publish_snapshot(None, None, Snapshot { root, at_event })
+            .publish_snapshot(None, None, SessionSnapshot { root, at_event })
             .await
             .unwrap();
         session
@@ -1278,13 +1279,13 @@ mod tests {
             ))
             .await
             .unwrap();
-        let at_event = session.resolve_position(position).await.unwrap().unwrap();
+        let at_event = position;
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
             .unwrap();
         session
-            .publish_snapshot(None, None, Snapshot { root, at_event })
+            .publish_snapshot(None, None, SessionSnapshot { root, at_event })
             .await
             .unwrap();
         let result = verify_reopened_session(&session, &config).await;
@@ -1348,13 +1349,13 @@ mod tests {
             .await
             .unwrap();
         let root = session.put_blob(Bytes::new()).await.unwrap();
-        let at_event = session.resolve_position(position).await.unwrap().unwrap();
+        let at_event = position;
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
             .unwrap();
         session
-            .publish_snapshot(None, None, Snapshot { root, at_event })
+            .publish_snapshot(None, None, SessionSnapshot { root, at_event })
             .await
             .unwrap();
         assert_eq!(

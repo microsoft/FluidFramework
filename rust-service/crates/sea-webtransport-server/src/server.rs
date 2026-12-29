@@ -3216,8 +3216,7 @@ mod tests {
     #[tokio::test]
     async fn server_rejects_nodes_that_fit_only_the_publication_frame() {
         use sea_core::{
-            BlobTreeId, BlobTreeNode, SeaArchive as _,
-            storage::{SeaStorage as _, StorageHandle as _},
+            BlobTreeNode, SeaArchive as _, SeaArchiveExt as _, storage::SeaStorage as _,
         };
         use sea_memory::MemoryStorage;
         use sea_sequencer::session::LocalSequencer;
@@ -3227,7 +3226,7 @@ mod tests {
             .await
             .unwrap();
         let session = Arc::new(sequencer.open_session(None).await.unwrap());
-        let leaf = session.put_blob(bytes::Bytes::new()).await.unwrap().id();
+        let leaf = session.put_blob(bytes::Bytes::new()).await.unwrap();
         let service = Arc::new(crate::SessionDispatcher::new(session.clone()));
         let role = protocol::StreamRole::Content;
         let accepted = BlobTreeNode::new(vec![leaf; 2]);
@@ -3282,8 +3281,7 @@ mod tests {
             ))
         ));
         for (node, expected) in [(accepted, true), (rejected, false)] {
-            let id = BlobTreeId::Node(node.id().unwrap());
-            assert_eq!(session.resolve_tree(id).await.unwrap().is_some(), expected);
+            assert_eq!(session.get_node(node.id().unwrap()).await.is_ok(), expected);
         }
     }
 

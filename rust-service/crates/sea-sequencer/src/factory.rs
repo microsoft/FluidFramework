@@ -64,9 +64,10 @@ mod tests {
     use sea_core::{BlobTreeHint, SeaArchiveExt};
     use sea_core::{
         BlobTreeId, BlobTreeNode, Event, EventSubmission, MonitoredStreamItem, SeaArchive,
-        SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SnapshotParticipation,
+        SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionSnapshot,
+        SnapshotParticipation,
         factory::{PassThroughFactory, PassThroughSession},
-        storage::{LoadStart, Snapshot, StorageHandle},
+        storage::LoadStart,
     };
     use sea_memory::MemoryStorage;
 
@@ -88,15 +89,11 @@ mod tests {
         factory.clone()
     }
 
-    /// Compiles clone ownership and all dynamic facets with concrete backend handles.
+    /// Compiles clone ownership and all dynamic facets.
     fn clone_session<Storage: SeaStorage + 'static>(
         session: &PassThroughSession<LocalSession<Storage>>,
     ) -> PassThroughSession<LocalSession<Storage>> {
-        let _: &dyn SeaSession<
-            Error = SessionError<Storage::Error>,
-            BlobHandle = <LocalSession<Storage> as SeaArchive>::BlobHandle,
-            EventHandle = <LocalSession<Storage> as SeaArchive>::EventHandle,
-        > = session;
+        let _: &dyn SeaSession<Error = SessionError<Storage::Error>> = session;
         session.clone()
     }
 
@@ -138,7 +135,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pass_through_forwards_all_facets_with_local_capabilities_and_shared_close() {
+    async fn pass_through_forwards_all_facets_with_shared_identities_and_close() {
         let sequencer = sequencer().await;
         let factory = PassThroughFactory::new(LocalSessionFactory::new(sequencer.clone()));
         let opened = factory.open_session(None).await.unwrap();
@@ -155,21 +152,17 @@ mod tests {
 
         let payload = Bytes::from_static(b"snapshot state");
         let root = author.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(blob_id) = root.id() else {
+        let BlobTreeId::Blob(blob_id) = root else {
             panic!("blob publication returned a node");
         };
         assert_eq!(author.get_blob(blob_id).await.unwrap(), payload);
-        assert_eq!(
-            author.resolve_tree(root.id()).await.unwrap().unwrap().id(),
-            root.id()
-        );
-        let node = BlobTreeNode::new(vec![root.id()]);
-        let node_handle = author.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(node_id) = node_handle.id() else {
+        let node = BlobTreeNode::new(vec![root]);
+        let node_identity = author.put_node(node.clone()).await.unwrap();
+        let BlobTreeId::Node(node_id) = node_identity else {
             panic!("node publication returned a blob");
         };
         assert_eq!(author.get_node(node_id).await.unwrap(), node);
-        let at_event = author.resolve_position(position).await.unwrap().unwrap();
+        let at_event = position;
         let mut coordination = author
             .coordinate_snapshots(SnapshotParticipation::SeaSelected)
             .await
@@ -178,23 +171,23 @@ mod tests {
         assert_eq!(initial.latest, None);
         assert!(initial.fence.is_some());
         let publication = author
-            .publish_snapshot(None, initial.fence, Snapshot { root, at_event })
+            .publish_snapshot(None, initial.fence, SessionSnapshot { root, at_event })
             .await
             .unwrap();
-        assert_eq!(publication.at_event.id(), position);
+        assert_eq!(publication.at_event, position);
         let selected = author
             .get_snapshot(LoadStart::LatestSnapshot)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(selected.root.id(), publication.root.id());
-        assert_eq!(selected.at_event.id(), position);
+        assert_eq!(selected.root, publication.root);
+        assert_eq!(selected.at_event, position);
 
         let mut loaded = author
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        assert_eq!(loaded.snapshot.as_ref().unwrap().at_event.id(), position);
+        assert_eq!(loaded.snapshot.as_ref().unwrap().at_event, position);
         let next = author.submit(submission(Some(position))).await.unwrap();
         loop {
             if let MonitoredStreamItem::Item(event) = loaded.events.next().await.unwrap().unwrap() {

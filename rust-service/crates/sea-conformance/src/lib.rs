@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use sea_core::{
+    SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
     session::SeaSession,
 };
@@ -19,7 +20,7 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
             reference: None,
             event: Event {
                 payload: Bytes::from_static(b"initialize"),
-                blob_tree: Some(root.id()),
+                blob_tree: Some(root),
             },
         })
         .await
@@ -28,16 +29,12 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
         .coordinate_snapshots(SnapshotParticipation::ClientSelected)
         .await
         .expect("publisher");
-    let initial = Snapshot {
+    let initial = SessionSnapshot {
         root,
-        at_event: first
-            .resolve_position(initialization)
-            .await
-            .expect("resolve")
-            .expect("event"),
+        at_event: initialization,
     };
     first
-        .publish_snapshot(None, None, initial.clone())
+        .publish_snapshot(None, None, initial)
         .await
         .expect("initial application snapshot");
     let mut loaded = second
@@ -45,7 +42,7 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
         .await
         .expect("load");
     assert_eq!(
-        loaded.snapshot.as_ref().expect("snapshot").at_event.id(),
+        loaded.snapshot.as_ref().expect("snapshot").at_event,
         initialization
     );
     assert_eq!(loaded.events.progress().previous, Some(initialization));

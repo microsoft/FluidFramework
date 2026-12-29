@@ -6,12 +6,12 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 
-use crate::storage::{ArchiveStream, LoadStart, Snapshot};
+use crate::storage::{ArchiveStream, LoadStart};
 use crate::{
     BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, EventPosition, EventSubmission,
     SeaArchive, SeaAuthorSession, SeaService, SeaSession, SeaSnapshotCoordinator,
-    SessionCommittedEvent, SessionId, SessionLoad, SessionStream, SnapshotCoordination,
-    SnapshotParticipation,
+    SessionCommittedEvent, SessionId, SessionLoad, SessionSnapshot, SessionStream,
+    SnapshotCoordination, SnapshotParticipation,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,7 +92,7 @@ impl<Source: SessionFactory> SessionFactory for PassThroughFactory<Source> {
     }
 }
 
-/// Forwards all session facets without changing handles, streams, or classified errors.
+/// Forwards all session facets without changing identities, streams, or classified errors.
 ///
 /// Cloning clones only the source; no independent membership or cleanup owner is created.
 /// The desugared `async_trait` signatures return the source future directly, avoiding another
@@ -116,9 +116,6 @@ impl<S: SeaSession> SeaService for PassThroughSession<S> {
 }
 
 impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
-    type BlobHandle = S::BlobHandle;
-    type EventHandle = S::EventHandle;
-
     fn read(
         &self,
         after: Option<EventPosition>,
@@ -131,10 +128,7 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
         &'life0 self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> SessionFuture<
-        'async_trait,
-        Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error>,
-    >
+    ) -> SessionFuture<'async_trait, Result<SessionLoad<Self::Error>, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
@@ -145,10 +139,7 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
     fn get_snapshot<'life0, 'async_trait>(
         &'life0 self,
         start: LoadStart,
-    ) -> SessionFuture<
-        'async_trait,
-        Result<Option<Snapshot<Self::BlobHandle, Self::EventHandle>>, Self::Error>,
-    >
+    ) -> SessionFuture<'async_trait, Result<Option<SessionSnapshot>, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
@@ -160,13 +151,7 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
         &'life0 self,
         start: LoadStart,
         hint: BlobTreeHint,
-    ) -> SessionFuture<
-        'async_trait,
-        Result<
-            crate::SessionBodyLoad<Self::BlobHandle, Self::EventHandle, Self::Error>,
-            Self::Error,
-        >,
-    >
+    ) -> SessionFuture<'async_trait, Result<crate::SessionBodyLoad<Self::Error>, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
@@ -177,7 +162,7 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
     fn put_blob<'life0, 'async_trait>(
         &'life0 self,
         payload: Bytes,
-    ) -> SessionFuture<'async_trait, Result<Self::BlobHandle, Self::Error>>
+    ) -> SessionFuture<'async_trait, Result<BlobTreeId, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
@@ -204,34 +189,12 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
     fn put_node<'life0, 'async_trait>(
         &'life0 self,
         node: BlobTreeNode,
-    ) -> SessionFuture<'async_trait, Result<Self::BlobHandle, Self::Error>>
+    ) -> SessionFuture<'async_trait, Result<BlobTreeId, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
     {
         self.source.put_node(node)
-    }
-
-    fn resolve_tree<'life0, 'async_trait>(
-        &'life0 self,
-        id: BlobTreeId,
-    ) -> SessionFuture<'async_trait, Result<Option<Self::BlobHandle>, Self::Error>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        self.source.resolve_tree(id)
-    }
-
-    fn resolve_position<'life0, 'async_trait>(
-        &'life0 self,
-        position: EventPosition,
-    ) -> SessionFuture<'async_trait, Result<Option<Self::EventHandle>, Self::Error>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        self.source.resolve_position(position)
     }
 }
 
@@ -288,11 +251,8 @@ impl<S: SeaSession> SeaSnapshotCoordinator for PassThroughSession<S> {
         &'life0 self,
         expected_parent: Option<EventPosition>,
         fence: Option<u64>,
-        snapshot: Snapshot<Self::BlobHandle, Self::EventHandle>,
-    ) -> SessionFuture<
-        'async_trait,
-        Result<Snapshot<Self::BlobHandle, Self::EventHandle>, Self::Error>,
-    >
+        snapshot: SessionSnapshot,
+    ) -> SessionFuture<'async_trait, Result<SessionSnapshot, Self::Error>>
     where
         'life0: 'async_trait,
         Self: 'async_trait,
@@ -332,7 +292,7 @@ mod tests {
     use crate::{BlobId, BlobTreeItem, BlobTreeNodeId};
     use crate::{
         ClassifiedError, ErrorKind, Event, MonitoredStream, MonitoredStreamItem,
-        MonitoredStreamProgress, MonitoredStreamStatus, storage::StorageHandle,
+        MonitoredStreamProgress, MonitoredStreamStatus, SessionSnapshot,
     };
 
     /// Sentinel error whose shared payload must survive forwarding.
@@ -352,26 +312,6 @@ mod tests {
             ErrorKind::Ambiguous
         }
     }
-
-    /// Availability evidence with allocation identity distinct from its serializable identity.
-    #[derive(Clone)]
-    struct TestHandle<Id> {
-        /// Value visible on the wire.
-        id: Id,
-        /// Evidence retained by the concrete handle.
-        evidence: Arc<()>,
-    }
-
-    impl<Id: Copy + Send + Sync + 'static> StorageHandle for TestHandle<Id> {
-        type Id = Id;
-
-        fn id(&self) -> Id {
-            self.id
-        }
-    }
-
-    /// Snapshot retaining both concrete capability types.
-    type TestSnapshot = Snapshot<TestHandle<BlobTreeId>, TestHandle<EventPosition>>;
 
     /// Instrumentation owned only by the test source, never by the decorator.
     #[derive(Default)]
@@ -442,15 +382,13 @@ mod tests {
         }
     }
 
-    /// Cloneable source with concrete handles and browser-local ownership.
+    /// Cloneable source with browser-local ownership.
     #[derive(Clone)]
     struct TestSession {
         /// Pending close observations shared by source clones.
         observation: Arc<Observation>,
         /// Exact source subscription moved out by read or load.
         stream: Arc<Mutex<Option<ArchiveStream<SessionCommittedEvent, EventPosition, TestError>>>>,
-        /// Capability evidence returned by snapshot selection.
-        evidence: Arc<()>,
         /// Unchanged classified failure from the other facets.
         error: TestError,
         /// Records source entry for policy admission tests.
@@ -476,7 +414,6 @@ mod tests {
             Self {
                 observation: Arc::default(),
                 stream: Arc::default(),
-                evidence: Arc::default(),
                 error: TestError(Arc::default()),
                 calls: Arc::default(),
                 pending_submit: Arc::default(),
@@ -489,17 +426,11 @@ mod tests {
             }
         }
 
-        /// Mints fixture capabilities without erasing their evidence.
-        fn snapshot(&self) -> TestSnapshot {
-            Snapshot {
-                root: TestHandle {
-                    id: BlobTreeId::Blob(BlobId::for_bytes(b"state")),
-                    evidence: self.evidence.clone(),
-                },
-                at_event: TestHandle {
-                    id: EventPosition::new(7),
-                    evidence: self.evidence.clone(),
-                },
+        /// Returns the snapshot shared by the fixture's read and publication paths.
+        fn snapshot() -> SessionSnapshot {
+            SessionSnapshot {
+                root: BlobTreeId::Blob(BlobId::for_bytes(b"state")),
+                at_event: EventPosition::new(7),
             }
         }
 
@@ -525,17 +456,11 @@ mod tests {
     #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
     #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
     impl SeaArchive for TestSession {
-        type BlobHandle = TestHandle<BlobTreeId>;
-        type EventHandle = TestHandle<EventPosition>;
-
         async fn load_bodies(
             &self,
             start: LoadStart,
             hint: BlobTreeHint,
-        ) -> Result<
-            crate::SessionBodyLoad<Self::BlobHandle, Self::EventHandle, Self::Error>,
-            Self::Error,
-        > {
+        ) -> Result<crate::SessionBodyLoad<Self::Error>, Self::Error> {
             self.calls.lock().unwrap().push("load_bodies");
             let loaded = self.load(start, hint).await?;
             Ok(crate::SessionBodyLoad {
@@ -572,8 +497,7 @@ mod tests {
             &self,
             start: LoadStart,
             hint: BlobTreeHint,
-        ) -> Result<SessionLoad<Self::BlobHandle, Self::EventHandle, Self::Error>, Self::Error>
-        {
+        ) -> Result<SessionLoad<Self::Error>, Self::Error> {
             self.calls.lock().unwrap().push("load");
             *self.load_hint.lock().unwrap() = hint;
             assert!(matches!(start, LoadStart::LatestSnapshot));
@@ -584,7 +508,7 @@ mod tests {
                 return Err(self.error.clone());
             }
             Ok(SessionLoad {
-                snapshot: Some(self.snapshot()),
+                snapshot: Some(Self::snapshot()),
                 content: Box::pin(futures_util::stream::iter([Ok(BlobTreeItem::Blob {
                     id: BlobId::for_bytes(b"state"),
                     bytes: Bytes::from_static(b"state"),
@@ -596,12 +520,12 @@ mod tests {
         async fn get_snapshot(
             &self,
             start: LoadStart,
-        ) -> Result<Option<TestSnapshot>, Self::Error> {
+        ) -> Result<Option<SessionSnapshot>, Self::Error> {
             assert!(matches!(start, LoadStart::Beginning));
             Err(self.error.clone())
         }
 
-        async fn put_blob(&self, payload: Bytes) -> Result<Self::BlobHandle, Self::Error> {
+        async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error> {
             self.calls.lock().unwrap().push("put_blob");
             assert_eq!(payload, Bytes::from_static(b"payload"));
             Err(self.error.clone())
@@ -618,25 +542,9 @@ mod tests {
             Box::pin(futures_util::stream::once(async { Err(error) }))
         }
 
-        async fn put_node(&self, node: BlobTreeNode) -> Result<Self::BlobHandle, Self::Error> {
+        async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
             self.calls.lock().unwrap().push("put_node");
             assert_eq!(node, BlobTreeNode::default());
-            Err(self.error.clone())
-        }
-
-        async fn resolve_tree(
-            &self,
-            id: BlobTreeId,
-        ) -> Result<Option<Self::BlobHandle>, Self::Error> {
-            assert_eq!(id, BlobTreeId::Blob(BlobId::for_bytes(b"payload")));
-            Err(self.error.clone())
-        }
-
-        async fn resolve_position(
-            &self,
-            position: EventPosition,
-        ) -> Result<Option<Self::EventHandle>, Self::Error> {
-            assert_eq!(position, EventPosition::new(7));
             Err(self.error.clone())
         }
     }
@@ -690,12 +598,11 @@ mod tests {
             &self,
             expected_parent: Option<EventPosition>,
             fence: Option<u64>,
-            snapshot: TestSnapshot,
-        ) -> Result<TestSnapshot, Self::Error> {
+            snapshot: SessionSnapshot,
+        ) -> Result<SessionSnapshot, Self::Error> {
             assert_eq!(expected_parent, Some(EventPosition::new(3)));
             assert_eq!(fence, Some(13));
-            assert!(Arc::ptr_eq(&snapshot.root.evidence, &self.evidence));
-            assert!(Arc::ptr_eq(&snapshot.at_event.evidence, &self.evidence));
+            assert_eq!(snapshot, Self::snapshot());
             Err(self.error.clone())
         }
 
@@ -746,18 +653,15 @@ mod tests {
         }
     }
 
-    /// Checks object safety without erasing either associated availability handle.
+    /// Checks object safety for the session factory.
     fn factory_object<F: SessionFactory>(
         factory: &F,
     ) -> &dyn SessionFactory<Error = F::Error, Session = F::Session> {
         factory
     }
 
-    /// Checks clone ownership and session-object availability for any concrete handle types.
-    fn session_object<S: SeaSession + Clone>(
-        session: &S,
-    ) -> &dyn SeaSession<Error = S::Error, BlobHandle = S::BlobHandle, EventHandle = S::EventHandle>
-    {
+    /// Checks clone ownership and session-object availability.
+    fn session_object<S: SeaSession + Clone>(session: &S) -> &dyn SeaSession<Error = S::Error> {
         session
     }
 
@@ -774,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn factory_and_dynamic_facets_preserve_identity_capabilities_and_errors() {
+    fn factory_and_dynamic_facets_preserve_identities_and_errors() {
         let source = TestSession::new();
         let factory = PassThroughFactory::new(TestFactory(source.clone()));
         let object = factory_object(&factory);
@@ -821,14 +725,6 @@ mod tests {
             &source.error,
         );
         assert_error(
-            ready(session.resolve_tree(BlobTreeId::Blob(BlobId::for_bytes(b"payload")))),
-            &source.error,
-        );
-        assert_error(
-            ready(session.resolve_position(EventPosition::new(7))),
-            &source.error,
-        );
-        assert_error(
             ready(session.announce_membership(Bytes::from_static(b"metadata"))),
             &source.error,
         );
@@ -850,7 +746,7 @@ mod tests {
             ready(session.publish_snapshot(
                 Some(EventPosition::new(3)),
                 Some(13),
-                source.snapshot(),
+                TestSession::snapshot(),
             )),
             &source.error,
         );
@@ -900,7 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_and_loads_return_the_same_subscription_and_capability_allocations() {
+    fn reads_and_loads_return_the_same_subscription_and_snapshot_identities() {
         let source = TestSession::new();
         let session = PassThroughSession::new(source.clone());
         for load in [false, true] {
@@ -919,10 +815,9 @@ mod tests {
                 assert_eq!(*source.load_hint.lock().unwrap(), hint);
                 let snapshot = loaded.snapshot.unwrap();
                 let content = ready(Box::pin(loaded.content.next())).unwrap().unwrap();
-                assert_eq!(content.id(), snapshot.root.id());
+                assert_eq!(content.id(), snapshot.root);
                 assert!(ready(Box::pin(loaded.content.next())).is_none());
-                assert!(Arc::ptr_eq(&snapshot.root.evidence, &source.evidence));
-                assert!(Arc::ptr_eq(&snapshot.at_event.evidence, &source.evidence));
+                assert_eq!(snapshot, TestSession::snapshot());
                 loaded.events
             } else {
                 session.read(Some(EventPosition::new(7)), None)
@@ -958,7 +853,7 @@ mod tests {
         );
         assert_eq!(std::ptr::from_ref(&*loaded.events).cast::<()>(), address);
         let item = ready(Box::pin(loaded.content.next())).unwrap().unwrap();
-        assert_eq!(item.id(), loaded.snapshot.unwrap().root.id());
+        assert_eq!(item.id(), loaded.snapshot.unwrap().root);
         let crate::BlobTreeBodyItem::Blob { body, .. } = item else {
             panic!("expected blob");
         };

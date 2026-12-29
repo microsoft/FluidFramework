@@ -11,7 +11,7 @@ path = "../../tests/webtransport-browser/transport-lifecycle.rs"
 crate-type = ["cdylib"]
 
 [features]
-websocket-stream = ["dep:gloo-timers", "web-sys/Url", "web-sys/AbortController", "web-sys/AbortSignal", "web-sys/WebSocket", "web-sys/BinaryType", "web-sys/MessageEvent", "web-sys/Event"]
+websocket-stream = ["dep:gloo-timers", "web-sys/Url", "web-sys/WebSocket", "web-sys/BinaryType", "web-sys/MessageEvent", "web-sys/Event"]
 
 [dependencies]
 async-trait.workspace = true
