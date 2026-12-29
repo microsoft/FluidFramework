@@ -301,6 +301,12 @@ See the [transport contract](../../crates/sea-webtransport/README.md#optional-we
 
 Initialization is cached per artifact and JavaScript target; it does not allocate shared document storage.
 The TypeScript wrapper copies content identities into plain values and keeps generated objects inside their originating WASM module.
+
+When designing a TypeScript API, prefer to copy mutable inputs that you need to retain after the call returns.
+If measurements show that copying has a meaningful performance cost, you can instead require callers to leave those inputs unchanged.
+In that case, document which inputs the restriction covers and when callers can modify them again.
+For example, if an operation borrows a `Uint8Array` until its promise settles, callers must not change those bytes through any view of the buffer until the promise resolves or rejects.
+
 Call `cancel()` on streams and `close()` on sessions and memory services when finished.
 Closing a session leaves other sessions intact; releasing a memory service prevents new opens through that service object but does not forcibly close existing sessions.
 Close is idempotent and prevents new operations immediately.
