@@ -7,13 +7,18 @@ import { ApiLink } from "@site/src/components/shortLinks";
 
 A reusable schema library sometimes needs to accept child schemas chosen by its consumers.
 A schema factory lets the application make that choice once, then share the resulting schema classes throughout the model.
-This guide shows how to preserve the selected types and give each configuration a stable persisted identity.
+This guide shows how to:
+
+1. [Preserve the selected child types](#preserve-the-selected-child-types) in the library's public contract.
+2. [Implement a factory](#implement-the-factory) that accepts those schemas.
+3. [Configure the model once](#configure-once-at-the-application-boundary), with stable identities for configurations that coexist.
+4. [Construct and use content](#construct-and-use-the-configured-model) through the configured schemas.
 
 <span id="fixed-schemas-as-the-default" />
 
-Start with a fixed schema when all consumers can use the same model.
-Ordinary content belongs in construction or editing: a text model does not need a different schema for each string.
 Configuration is useful when callers need different _types of content_, not merely different values.
+When all consumers can use the same model, start with a fixed schema.
+Ordinary content belongs in construction or editing: a text model does not need a different schema for each string.
 
 Independently authored components referring to the application's final selected type set are a separate problem.
 This walkthrough does not require component utilities or recursion.
@@ -33,10 +38,9 @@ Import the erasure APIs from `@fluidframework/tree/alpha`, `createIndependentTre
 
 When a caller reads a stored note, it gets a note node. When it creates a box, it can also supply the plain object from which to construct that note.
 So the library uses two types derived from the same caller selection: <ApiLink package="fluid-framework" api="TreeNodeFromImplicitAllowedTypes" /> for the readable `value`, and <ApiLink package="fluid-framework" api="InsertableTreeNodeFromImplicitAllowedTypes" /> for the argument to `create`.
-This preserves the distinction without widening either type to `any` or assuming every child accepts plain objects.
 
 This example deliberately hides the box's stored field:
-`ErasedNode` exposes the public value while retaining node identity, and `ErasedSchema` retains the runtime schema needed for embedding.
+The <ApiLink package="fluid-framework" api="ErasedNode" /> type exposes the public value while retaining node identity, and <ApiLink package="fluid-framework" api="ErasedSchema" /> retains the runtime schema needed for embedding.
 The explicit `BoxSchema` adds the public construction method.
 Erasure changes the TypeScript surface, not the runtime schema or stored data.
 Use that boundary when consumers should not depend on stored fields; otherwise expose concrete schema classes.
