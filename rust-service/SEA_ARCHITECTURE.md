@@ -33,6 +33,31 @@ Applications use the session contracts locally or through WebTransport.
 The sequencer turns an exclusively opened document into a shared service for multiple clients.
 Optional session decorators add compression, encryption, or remote access without changing the application's session interface.
 
+## Minimum Progress and Optional Optimization
+
+Design content transfers so that a caller can make progress even when neither side uses optional optimizations.
+Separate three parts of the contract:
+
+- **Requirements** define what success guarantees and what a partial result must tell the caller to do next.
+- **Hints** suggest how to save bandwidth or round trips. A sender can omit them, and a receiver can ignore them.
+  Version hints independently so that an unsupported version can fall back to the behavior without a hint.
+- **Limits** bound resource use. Enforce mandatory limits independently of hints.
+  If an operation cannot meet its minimum guarantee within those limits, report an explicit failure rather than an empty success.
+
+For example, a successful [blob-tree read](crates/sea-core/src/session.rs) with a nonempty request returns at least the first requested root.
+The service can return more roots and prefetch eligible descendants within its budgets.
+The caller tracks which identities arrived and explicitly requests any it still needs.
+Even if a cache prediction is wrong, it cannot suppress the first requested root or substitute for evidence that content is available.
+
+The same principle can guide a future batch upload API.
+If missing dependencies block publication, report at least one missing dependency that the caller did not already supply in the batch.
+Reporting more can save round trips, but the caller must not assume the list is exhaustive.
+This lets a caller that has the missing content supply it and retry without requiring the service to discover every missing item at once.
+Speculation changes what gets sent first, never whether a published reference must resolve.
+
+Test callers with hints ignored, caches disabled, and only the minimum progress guaranteed by each response.
+Test services with inaccurate cache predictions as well as accurate ones.
+
 ## Document Storage
 
 The [`sea-core::storage`](crates/sea-core/src/storage/mod.rs) module defines independently useful components and their composition into a document:
