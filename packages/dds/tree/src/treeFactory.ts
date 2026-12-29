@@ -86,6 +86,7 @@ function treeKernelFactory(
 			args.initialSequenceNumber,
 			args.idCompressor,
 			adjustedOptions,
+			args.isRuntimeDisposed,
 		);
 	}
 

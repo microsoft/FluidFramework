@@ -164,6 +164,28 @@ export interface ITreeViewConfigurationAlpha<
 	TSchema extends ImplicitFieldSchema = ImplicitFieldSchema,
 > extends ITreeViewConfiguration<TSchema> {
 	/**
+	 * Automatically upgrades the stored schema after a schema change makes the view incompatible, if a permitted upgrade can restore compatibility.
+	 * @remarks
+	 * After a view is opened or initialized, another client can change the stored schema and make that view incompatible.
+	 * Set this option to `true` to restore compatibility without an application call to {@link TreeView.upgradeSchema}.
+	 * This option only handles later schema changes; use {@link (TreeViewAlpha:namespace).openExisting} or {@link (TreeViewAlpha:namespace).initializeNew} to open or initialize the view.
+	 *
+	 * To avoid editing during event callbacks and to let pending runtime disposal finish, the upgrade runs in a later task after the schema change.
+	 * Until that task runs, event listeners can observe an incompatible view and must check {@link TreeView.compatibility} before reading the root.
+	 * If the upgrade restores compatibility, it raises another {@link TreeViewEvents.schemaChanged} event followed by {@link TreeViewEvents.rootChanged}, so listeners can read the root again.
+	 *
+	 * Before applying an upgrade, the view rechecks compatibility and uses the configured staged upgrade policy.
+	 * It leaves already-viewable schemas and schemas that cannot be upgraded unchanged; in the latter case, the application must handle the incompatibility.
+	 * An applied upgrade changes the shared document and can affect other clients.
+	 *
+	 * The option applies for the lifetime of the view: disposing the view or its owning runtime cancels any pending upgrade.
+	 * Forked views inherit the setting and handle schema changes on their own branches.
+	 * If an automatic upgrade fails, the failure is reported through telemetry and the view remains in a failed state rather than throwing from the queued task.
+	 * @defaultValue `false`
+	 */
+	readonly autoUpgradeSchema?: boolean;
+
+	/**
 	 * Policy selecting staged schema upgrades to enable when initializing or upgrading a document.
 	 *
 	 * @remarks
@@ -301,6 +323,11 @@ export class TreeViewConfigurationAlpha<
 	public readonly stagedUpgradePolicy: StagedSchemaUpgradePolicy;
 
 	/**
+	 * {@inheritDoc ITreeViewConfigurationAlpha.autoUpgradeSchema}
+	 */
+	public readonly autoUpgradeSchema: boolean;
+
+	/**
 	 * {@inheritDoc ITreeViewConfigurationAlpha.schemaIdentity}
 	 */
 	public readonly schemaIdentity: ITreeViewConfigurationAlpha["schemaIdentity"];
@@ -326,6 +353,7 @@ export class TreeViewConfigurationAlpha<
 
 		this.stagedUpgradePolicy =
 			props.stagedUpgradePolicy ?? StagedSchemaUpgradePolicy.restrictive;
+		this.autoUpgradeSchema = props.autoUpgradeSchema ?? false;
 		if (props.schemaIdentity !== undefined) {
 			this.schemaIdentity = SchemaIdentityInternal.extract(props.schemaIdentity);
 		}

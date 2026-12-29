@@ -216,6 +216,7 @@ export class SchematizingSimpleTreeView<
 	 * Stored-schema generation policy from the view configuration, frozen at construction time.
 	 */
 	readonly #stagedUpgradePolicy: StagedSchemaUpgradePolicy;
+	readonly #autoUpgradeSchema: boolean;
 
 	/**
 	 * Events to unregister upon flex-tree view disposal.
@@ -235,6 +236,8 @@ export class SchematizingSimpleTreeView<
 	 * which are implementation details and should not be exposed to the user.
 	 */
 	#midUpgrade = false;
+
+	#pendingSchemaUpgrade = false;
 
 	/**
 	 * Hydration work deferred until Context has been created.
@@ -277,6 +280,7 @@ export class SchematizingSimpleTreeView<
 		const configAlpha = config as TreeViewConfigurationAlpha<ReadSchema<TRootSchema>>;
 
 		this.#stagedUpgradePolicy = configAlpha.stagedUpgradePolicy;
+		this.#autoUpgradeSchema = configAlpha.autoUpgradeSchema;
 		const identity =
 			configAlpha.schemaIdentity === undefined
 				? undefined
@@ -569,6 +573,7 @@ export class SchematizingSimpleTreeView<
 	 * If implicit initialization (or some other edit) is desired, it should be done outside of this method.
 	 */
 	private update(): void {
+		const hadCompatibility = this.#currentCompatibility !== undefined;
 		this.#disposeFlexView();
 
 		this.#currentUnknownFieldSchemas = undefined;
@@ -635,6 +640,9 @@ export class SchematizingSimpleTreeView<
 		);
 
 		if (!this.#midUpgrade) {
+			if (hadCompatibility) {
+				this.scheduleSchemaUpgrade();
+			}
 			assert(
 				this.#pendingHydration === undefined,
 				0xc76 /* no nodes should be pending hydration when triggering events that could access nodes */,
@@ -642,6 +650,41 @@ export class SchematizingSimpleTreeView<
 			this.events.emit("schemaChanged");
 			this.events.emit("rootChanged");
 		}
+	}
+
+	private scheduleSchemaUpgrade(): void {
+		if (
+			!this.#autoUpgradeSchema ||
+			this.#pendingSchemaUpgrade ||
+			this.compatibility.canInitialize ||
+			this.compatibility.canView ||
+			!this.compatibility.canUpgrade
+		) {
+			return;
+		}
+		this.#pendingSchemaUpgrade = true;
+		// Runtime disposal can queue data-store cleanup in microtasks. Wait for that cleanup as well as the edit lock.
+		setTimeout(() => {
+			this.#pendingSchemaUpgrade = false;
+			try {
+				if (
+					!this.disposed &&
+					!this.checkout.disposed &&
+					!this.checkout.isRuntimeDisposed() &&
+					!this.breaker.isBroken &&
+					!this.compatibility.canInitialize &&
+					!this.compatibility.canView &&
+					this.compatibility.canUpgrade
+				) {
+					this.upgradeSchema();
+				}
+			} catch (error) {
+				this.breaker.logger?.sendErrorEvent(
+					{ eventName: "AutomaticSchemaUpgradeFailed" },
+					error,
+				);
+			}
+		}, 0);
 	}
 
 	/**

@@ -212,6 +212,7 @@ export class SharedTreeKernel
 		initialSequenceNumber: number,
 		idCompressor: IIdCompressor,
 		optionsParam: SharedTreeOptionsInternal,
+		isRuntimeDisposed?: () => boolean,
 	) {
 		const retainHistory = optionsParam.retainHistory;
 		if (
@@ -344,6 +345,7 @@ export class SharedTreeKernel
 			chunkCompressionStrategy: options.treeEncodeType,
 			codecOptions: options,
 			getFinalizedCommit: () => this.getTrunkHead(),
+			isRuntimeDisposed,
 		});
 
 		this.registerSharedBranchForEditing("main", this.checkout);

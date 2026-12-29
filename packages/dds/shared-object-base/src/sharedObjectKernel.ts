@@ -149,6 +149,7 @@ class SharedObjectFromKernel<
 
 		this.#kernelArgs = {
 			sharedObject: this,
+			isRuntimeDisposed: () => this.runtime.disposed,
 			serializer: this.serializer,
 			submitLocalMessage: (op, localOpMetadata) =>
 				this.submitLocalMessage(op, localOpMetadata),
@@ -273,6 +274,13 @@ export interface SharedKernelFactory<T extends object> {
  * @internal
  */
 export interface KernelArgs {
+	/**
+	 * Checks whether the owning runtime has been disposed, so deferred kernel work can be cancelled.
+	 * @remarks
+	 * When omitted by a standalone kernel host, the kernel manages its own lifetime.
+	 */
+	readonly isRuntimeDisposed?: () => boolean;
+
 	/**
 	 * The shared object whose behavior is being implemented.
 	 */

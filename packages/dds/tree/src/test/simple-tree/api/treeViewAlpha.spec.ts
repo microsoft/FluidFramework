@@ -70,6 +70,276 @@ const unionConfig = new TreeViewConfiguration({
 	schema: [SchemaFactory.number, SchemaFactory.string],
 });
 
+async function flushSchemaUpgrades(): Promise<void> {
+	await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+describe("automatic schema upgrades", () => {
+	const factory = new SchemaFactoryAlpha("automaticSchemaUpgrades");
+	const disabled = factory.types([factory.staged(factory.string)]);
+	class Before extends factory.objectAlpha("Pending", {
+		required: factory.required(disabled),
+	}) {}
+	class After extends factory.objectAlpha("Pending", {
+		required: factory.required(disabled),
+		extra: factory.optional(factory.number),
+	}) {}
+	const beforeConfig = new TreeViewConfigurationAlpha({
+		schema: factory.optional(Before),
+	});
+	const afterConfig = new TreeViewConfigurationAlpha({
+		schema: factory.optional(After),
+		autoUpgradeSchema: true,
+	});
+
+	function replaceSchema<T extends ImplicitFieldSchema>(
+		view: TreeViewAlpha<T>,
+		schema: ImplicitFieldSchema,
+	): void {
+		assert(view instanceof SchematizingSimpleTreeView);
+		view.checkout.updateSchema(toUpgradeSchema(schema), true);
+	}
+
+	for (const creation of ["initializeNew", "openExisting", "viewWith", "fork"] as const) {
+		it(`upgrades after a schema change on ${creation}`, async () => {
+			const tree = new TestTreeProviderLite().trees[0];
+			let view = TreeViewAlpha.initializeNew(tree, afterConfig, undefined);
+			if (creation === "openExisting" || creation === "viewWith") {
+				view.dispose();
+				if (creation === "openExisting") {
+					const result = TreeViewAlpha.openExisting(tree, afterConfig);
+					assert(result.canView);
+					view = result.view;
+				} else {
+					view = asAlpha(tree.viewWith(afterConfig));
+				}
+			} else if (creation === "fork") {
+				view = view.fork();
+			}
+			const events: string[] = [];
+			view.events.on("schemaChanged", () => {
+				events.push(`schema:${view.compatibility.canView}`);
+			});
+			view.events.on("rootChanged", () => {
+				events.push(`root:${view.compatibility.canView}`);
+			});
+			replaceSchema(view, factory.optional(Before));
+			assert.equal(view.compatibility.canView, false);
+			assert.equal(view.compatibility.canUpgrade, true);
+			await flushSchemaUpgrades();
+			assert.equal(view.compatibility.canView, true);
+			assert.equal(view.root, undefined);
+			assert.deepEqual(events, ["schema:false", "root:false", "schema:true", "root:true"]);
+			view.dispose();
+		});
+	}
+
+	for (const autoUpgradeSchema of [undefined, false]) {
+		it(`leaves later upgrades manual with autoUpgradeSchema ${autoUpgradeSchema}`, async () => {
+			const tree = new TestTreeProviderLite().trees[0];
+			const config = new TreeViewConfigurationAlpha({
+				schema: factory.optional(After),
+				autoUpgradeSchema,
+			});
+			const view = TreeViewAlpha.initializeNew(tree, config, undefined);
+			replaceSchema(view, factory.optional(Before));
+			await flushSchemaUpgrades();
+			assert.equal(view.compatibility.canView, false);
+			assert.equal(view.compatibility.canUpgrade, true);
+			view.upgradeSchema();
+			assert.equal(view.compatibility.canView, true);
+			view.dispose();
+		});
+	}
+
+	it("does not upgrade on viewWith creation", async () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		TreeViewAlpha.initializeNew(tree, beforeConfig, undefined).dispose();
+		const view = asAlpha(tree.viewWith(afterConfig));
+		await flushSchemaUpgrades();
+		assert.equal(view.compatibility.canView, false);
+		view.dispose();
+	});
+
+	it("cancels a pending upgrade when disposed", async () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		const view = TreeViewAlpha.initializeNew(tree, afterConfig, undefined);
+		replaceSchema(view, factory.optional(Before));
+		const schema = tree.exportSimpleSchema();
+		view.dispose();
+		await flushSchemaUpgrades();
+		assert.deepEqual(tree.exportSimpleSchema(), schema);
+		tree.viewWith(beforeConfig).dispose();
+	});
+
+	it("coalesces changes and rechecks compatibility before upgrading", async () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		const view = TreeViewAlpha.initializeNew(tree, afterConfig, undefined);
+		let upgrades = 0;
+		const restore = spyOnMethod(SchematizingSimpleTreeView, "upgradeSchema", () => upgrades++);
+		try {
+			replaceSchema(view, factory.optional(Before));
+			replaceSchema(view, factory.optional(Before));
+			await flushSchemaUpgrades();
+			assert.equal(upgrades, 1);
+			replaceSchema(view, factory.optional(Before));
+			replaceSchema(view, factory.optional(After));
+			await flushSchemaUpgrades();
+			assert.equal(upgrades, 1);
+			view.dispose();
+		} finally {
+			restore();
+		}
+	});
+
+	it("does not upgrade an already-viewable or non-upgradable schema", async () => {
+		const provider = new TestTreeProviderLite();
+		const view = TreeViewAlpha.initializeNew(
+			provider.trees[0],
+			new TreeViewConfigurationAlpha({ schema: factory.number, autoUpgradeSchema: true }),
+			5,
+		);
+		let upgrades = 0;
+		const restore = spyOnMethod(SchematizingSimpleTreeView, "upgradeSchema", () => upgrades++);
+		try {
+			replaceSchema(view, factory.number);
+			await flushSchemaUpgrades();
+			assert.equal(upgrades, 0);
+			replaceSchema(view, [factory.number, factory.string]);
+			assert.equal(view.compatibility.canView, false);
+			assert.equal(view.compatibility.canUpgrade, false);
+			await flushSchemaUpgrades();
+			assert.equal(upgrades, 0);
+			view.dispose();
+		} finally {
+			restore();
+		}
+	});
+
+	it("restores compatibility after receiving a remote schema op and replicates the upgrade", async () => {
+		const provider = new TestTreeProviderLite(2);
+		const [local, remote] = provider.trees;
+		const view = TreeViewAlpha.initializeNew(local, afterConfig, undefined);
+		assert(view instanceof SchematizingSimpleTreeView);
+		provider.synchronizeMessages();
+		const peer = asAlpha(remote.viewWith(beforeConfig));
+		replaceSchema(peer, factory.optional(Before));
+		provider.synchronizeMessages();
+		assert.equal(view.compatibility.canView, false);
+		await flushSchemaUpgrades();
+		assert.equal(view.compatibility.canView, true);
+		provider.synchronizeMessages();
+		assert.deepEqual(local.exportSimpleSchema(), remote.exportSimpleSchema());
+		assert.equal(view.root, undefined);
+		view.dispose();
+		peer.dispose();
+	});
+
+	it("makes an added optional field editable after a remote schema change", async () => {
+		class Original extends factory.object("Item", { value: factory.number }) {}
+		class Extended extends factory.object("Item", {
+			value: factory.number,
+			extra: factory.optional(factory.string),
+		}) {}
+		const provider = new TestTreeProviderLite(2);
+		const [local, remote] = provider.trees;
+		const config = new TreeViewConfigurationAlpha({
+			schema: Extended,
+			autoUpgradeSchema: true,
+		});
+		const view = TreeViewAlpha.initializeNew(local, config, { value: 5 });
+		provider.synchronizeMessages();
+		const peer = asAlpha(remote.viewWith(new TreeViewConfiguration({ schema: Original })));
+		replaceSchema(peer, Original);
+		provider.synchronizeMessages();
+		assert.equal(view.compatibility.canView, false);
+		assert.equal(view.compatibility.canUpgrade, true);
+		await flushSchemaUpgrades();
+		assert.equal(view.root.value, 5);
+		view.root.extra = "added";
+		provider.synchronizeMessages();
+		peer.dispose();
+		const result = TreeViewAlpha.openExisting(remote, config);
+		assert(result.canView);
+		assert.equal(result.view.root.extra, "added");
+		view.dispose();
+		result.view.dispose();
+	});
+
+	it("rechecks a pending upgrade when a later change is non-upgradable", async () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		const view = TreeViewAlpha.initializeNew(tree, afterConfig, undefined);
+		replaceSchema(view, factory.optional(Before));
+		replaceSchema(view, factory.optional([Before, factory.number]));
+		assert.equal(view.compatibility.canView, false);
+		assert.equal(view.compatibility.canUpgrade, false);
+		const schema = tree.exportSimpleSchema();
+		await flushSchemaUpgrades();
+		assert.deepEqual(tree.exportSimpleSchema(), schema);
+		view.dispose();
+	});
+
+	it("does not enable unnecessary staged upgrades", async () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		const staged = factory.staged(factory.string);
+		const token = staged.metadata.stagedSchemaUpgrade;
+		assert(token !== undefined);
+		const config = new TreeViewConfigurationAlpha({
+			schema: factory.types([factory.number, staged]),
+			stagedUpgradePolicy: StagedSchemaUpgradePolicy.enabledStagedUpgrades(token),
+			autoUpgradeSchema: true,
+		});
+		const view = TreeViewAlpha.initializeNew(tree, config, 5);
+		replaceSchema(view, factory.number);
+		assert.equal(view.compatibility.canView, true);
+		const schema = tree.exportSimpleSchema();
+		await flushSchemaUpgrades();
+		assert.deepEqual(tree.exportSimpleSchema(), schema);
+		assert.equal(view.isStagedUpgradeEnabled(token), "disabled");
+		view.dispose();
+	});
+
+	for (const event of ["schemaChanged", "rootChanged", "changed"] as const) {
+		it(`reports an automatic upgrade's ${event} listener failure without an uncaught exception`, async () => {
+			const provider = new TestTreeProviderLite(2);
+			const [local, remote] = provider.trees;
+			const view = TreeViewAlpha.initializeNew(local, afterConfig, undefined);
+			assert(view instanceof SchematizingSimpleTreeView);
+			provider.synchronizeMessages();
+			const peer = asAlpha(remote.viewWith(beforeConfig));
+			const failure = new Error("automatic upgrade listener failed");
+			if (event === "changed") {
+				view.events.on(event, (data) => {
+					if (data.isLocal) {
+						throw failure;
+					}
+				});
+			} else {
+				view.events.on(event, () => {
+					if (view.compatibility.canView) {
+						throw failure;
+					}
+				});
+			}
+			replaceSchema(peer, factory.optional(Before));
+			provider.synchronizeMessages();
+			await flushSchemaUpgrades();
+			assert.equal(view.breaker.isBroken, true);
+			assert.throws(
+				() => view.breaker.use(),
+				(error: Error & { cause?: unknown }) => error.cause === failure,
+			);
+			const errors = provider.logger
+				.events()
+				.filter((entry) => entry.eventName.endsWith("AutomaticSchemaUpgradeFailed"));
+			assert.equal(errors.length, 1);
+			assert.equal(errors[0]?.category, "error");
+			view.dispose();
+			peer.dispose();
+		});
+	}
+});
+
 describe("treeViewAlpha", () => {
 	const factory = new SchemaFactory("treeViewAlpha");
 	class Note extends factory.object("Note", { title: factory.string }) {}
@@ -1010,6 +1280,57 @@ describe("view creation collaboration", () => {
 		view.dispose();
 		await provider.ensureSynchronized();
 		return tree;
+	}
+
+	for (const branch of ["main", "fork"] as const) {
+		it(`cancels a pending upgrade on ${branch} when the owning container is disposed`, async () => {
+			const factory = new SchemaFactory("runtimeDisposal");
+			class Original extends factory.object("Item", { value: factory.number }) {}
+			class Extended extends factory.object("Item", {
+				value: factory.number,
+				extra: factory.optional(factory.string),
+			}) {}
+			const container = await provider.makeTestContainer();
+			const tree = await getTree(container);
+			const parent = TreeViewAlpha.initializeNew(
+				tree,
+				new TreeViewConfigurationAlpha({ schema: Extended, autoUpgradeSchema: true }),
+				{ value: 5 },
+			);
+			await provider.ensureSynchronized();
+			const view = branch === "main" ? parent : parent.fork();
+			assert(view instanceof SchematizingSimpleTreeView);
+			let schemaHead: ReturnType<typeof view.checkout.getLocationHead> | undefined;
+			const disposed = new Promise<void>((resolve) => {
+				view.events.on("schemaChanged", () => {
+					if (!view.compatibility.canView) {
+						schemaHead = view.checkout.getLocationHead();
+						container.dispose();
+						resolve();
+					}
+				});
+			});
+			if (branch === "main") {
+				const peer = await getTree(await provider.loadTestContainer());
+				const peerView = peer.viewWith(new TreeViewConfiguration({ schema: Original }));
+				assert(peerView instanceof SchematizingSimpleTreeView);
+				peerView.checkout.updateSchema(toUpgradeSchema(Original), true);
+				await disposed;
+				peerView.dispose();
+			} else {
+				view.checkout.updateSchema(toUpgradeSchema(Original), true);
+				await disposed;
+			}
+			await flushSchemaUpgrades();
+			assert.equal(view.checkout.isRuntimeDisposed(), true);
+			assert.equal(view.breaker.isBroken, false);
+			assert.equal(view.compatibility.canView, false);
+			assert.equal(view.checkout.getLocationHead(), schemaHead);
+			view.dispose();
+			if (branch === "fork") {
+				parent.dispose();
+			}
+		});
 	}
 
 	// Only the creator initializes the tree. A client loading it after attachment must not send a second edit.

@@ -219,7 +219,9 @@ export namespace TreeViewAlpha {
 	 * Applying a schema upgrade results in an update to the underlying shared document, which can affect other clients.
 	 *
 	 * A successful result means the view is usable when this function returns.
-	 * Another client can later change the stored schema; this function does not automatically upgrade the tree again.
+	 * Another client can later change the stored schema.
+	 * To automatically apply permitted upgrades after later schema changes, opt in with {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
+	 * With the default configuration, this function does not automatically upgrade the tree again, so handle later changes as follows.
 	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView}.
 	 * If it is true, read {@link TreeView.root | view.root} again; no upgrade is needed.
 	 * If it is false but {@link SchemaCompatibilityStatus.canUpgrade | view.compatibility.canUpgrade} is true,
@@ -232,14 +234,6 @@ export namespace TreeViewAlpha {
 	 * @returns A result with `canView: true` and a view you own, or `canView: false` and diagnostics you can log.
 	 * @throws An error with `errorType: "usageError"` if the tree is uninitialized or already has an active view.
 	 * @see {@link (TreeViewAlpha:namespace).initializeNew} to initialize a new tree.
-	 *
-	 * @privateRemarks
-	 * TODO: Automatic handling of schema upgrades in response to later schema changes.
-	 * This function currently returns a standard {@link (TreeViewAlpha:interface)}.
-	 * This means that while this function will perform any necessary schema upgrades on load, the user is required
-	 * to handle any subsequent schema changes that may affect the view's compatibility.
-	 * We should consider providing a view implementation that automatically handles schema upgrades in response to
-	 * later schema changes, reducing this burden on the user.
 	 *
 	 * @alpha
 	 */
@@ -293,6 +287,8 @@ export namespace TreeViewAlpha {
 	 * If the initial content does not match the schema, no view is retained and you can retry with valid content.
 	 *
 	 * The returned view is ready to use, but another client can later change the stored schema.
+	 * To automatically apply permitted upgrades after later schema changes, opt in with {@link ITreeViewConfigurationAlpha.autoUpgradeSchema}.
+	 * With the default configuration, handle later changes as follows.
 	 * When {@link TreeViewEvents.schemaChanged} fires, discard any cached root and check {@link SchemaCompatibilityStatus.canView | view.compatibility.canView}.
 	 * If it is true, read {@link TreeView.root | view.root} again; no upgrade is needed.
 	 * If it is false but {@link SchemaCompatibilityStatus.canUpgrade | view.compatibility.canUpgrade} is true,
@@ -307,13 +303,6 @@ export namespace TreeViewAlpha {
 	 * @throws An error with `errorType: "usageError"` if the tree is already initialized, has an active view,
 	 * or the supplied content does not conform to the schema.
 	 * @see {@link (TreeViewAlpha:namespace).openExisting} for an existing tree.
-	 * @privateRemarks
-	 * TODO: Automatic handling of schema upgrades in response to later schema changes.
-	 * This function currently returns a standard {@link (TreeViewAlpha:interface)}.
-	 * This means that while this function guarantees that the returned tree view is initially compatible with the
-	 * stored schema, the user is required to handle any subsequent schema changes that may affect the view's compatibility.
-	 * We should consider providing a view implementation that automatically handles schema upgrades in response to
-	 * later schema changes, reducing this burden on the user.
 	 * @alpha
 	 */
 	export function initializeNew<TRoot extends ImplicitFieldSchema>(
