@@ -49,7 +49,7 @@ The service can return more roots and prefetch eligible descendants within its b
 The caller tracks which identities arrived and explicitly requests any it still needs.
 Even if a cache prediction is wrong, it cannot suppress the first requested root or substitute for evidence that content is available.
 
-The same principle can guide a future batch upload API.
+The same principle guides the proposed [batch node publication API](BATCH_NODE_PUBLICATION_PLAN.md).
 If missing dependencies block publication, report at least one missing dependency that the caller did not already supply in the batch.
 Reporting more can save round trips, but the caller must not assume the list is exhaustive.
 This lets a caller that has the missing content supply it and retry without requiring the service to discover every missing item at once.

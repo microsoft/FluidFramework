@@ -35,6 +35,7 @@ Those are dated project records; the guides below describe the current code.
 
 - [Sea architecture](SEA_ARCHITECTURE.md) explains the system layers, core traits, and ownership boundaries.
 - [Ordered blob trees](BLOB_TREE_SIMPLIFICATION_PLAN.md) records the design and measurements for ordered child references and driver-owned names.
+- [Batch node publication](BATCH_NODE_PUBLICATION_PLAN.md) proposes bounded uploads and recovery from missing children.
 - [Ordered append and recovery](crates/sea-sequencer/README.md#ordered-append-and-recovery) defines accepted prefixes, terminal leave records, and client-owned resubmission; the same guide explains the required minimum-reference floor and current implementation gaps.
 - [Workspace architecture](WORKSPACE_ARCHITECTURE.md) maps packages, dependencies, and runtime composition.
 - [Crate guides](crates/README.md) link to implementation-specific guarantees, limitations, and validation commands.
