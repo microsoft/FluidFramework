@@ -21,7 +21,12 @@ import type {
 	ISequencedDocumentMessage,
 } from "@fluidframework/driver-definitions/internal";
 
-import { SeaDeltaConnection, SeaDeltaStorage } from "./delta.js";
+import {
+	DocumentLifecycle,
+	MembershipOwner,
+	SeaDeltaConnection,
+	SeaDeltaStorage,
+} from "./delta.js";
 import {
 	documentId,
 	bytesToHex,
@@ -109,16 +114,11 @@ export class SeaDocumentService extends Events implements IDocumentService {
 	>;
 	/** Requests protocol-tree summarization from Fluid's runtime. */
 	public readonly policies = { summarizeProtocolTree: true };
-	/** Resolved generated client after successful creation. */
-	private client: SeaDriverClient | undefined;
+	private readonly owner = new MembershipOwner();
 	/** In-flight or completed generated client creation. */
 	private clientPromise: Promise<SeaDriverClient> | undefined;
 	/** Lifecycle state shared by read and write delta connections. */
 	private deltaLifecycle: DeltaConnectionLifecycle | undefined;
-	/** Whether the shared generated client has archive-bound session authority. */
-	private sessionOpened = false;
-	/** Ordered session replacements; logical-stream operations remain independently concurrent. */
-	private sessionTransition: Promise<void> = Promise.resolve();
 	/** Fresh session identity for pre-delta storage access. */
 	private readonly storageSession = encoder.encode(`storage-session-${crypto.randomUUID()}`);
 
@@ -173,23 +173,20 @@ export class SeaDocumentService extends Events implements IDocumentService {
 			this.options.subscriptionBatchMaxOperations,
 			this.options.subscriptionBatchMaxPayloadBytes,
 		);
-		await this.transitionSession(async () => {
-			await wasm.openSession(documentId(this.resolvedUrl), session, lifecycle.cursor);
-			await connection.open(true);
-		});
+		await connection.open();
 		this.options.onDeltaConnection?.(connection);
 		return connection;
 	}
 
 	/** Disconnects the shared generated client. */
 	public dispose(): void {
-		this.client?.disconnect();
+		this.owner.dispose();
 	}
 
 	/** Creates this service's document before initial summary upload. */
 	public async createDocument(): Promise<void> {
 		const client = await this.getClient("create");
-		const document = await client.create();
+		const document = await this.owner.run(() => client.create());
 		const id = bytesToHex(document);
 		const url = new URL(this.resolvedUrl.url);
 		const segments = url.pathname.split("/");
@@ -200,46 +197,46 @@ export class SeaDocumentService extends Events implements IDocumentService {
 	}
 
 	/** Lazily creates the one generated client shared by this service. */
-	private getClient(clientId: string): Promise<SeaDriverClient> {
-		this.clientPromise ??= this.clientFactory(this.resolvedUrl, clientId).then((client) => {
-			this.client = client;
-			return client;
-		});
+	private async getClient(clientId: string): Promise<SeaDriverClient> {
+		this.owner.checkActive();
+		this.clientPromise ??= this.clientFactory(this.resolvedUrl, clientId).then(
+			(client) => {
+				try {
+					this.owner.checkActive();
+				} catch (error) {
+					client.disconnect();
+					throw error;
+				}
+				this.owner.client = client;
+				return client;
+			},
+			(error: unknown) => {
+				this.clientPromise = undefined;
+				throw error;
+			},
+		);
 		return this.clientPromise;
 	}
 
 	/** Establishes temporary session authority for storage before delta connection creation. */
 	private async ensureStorageSession(client: SeaDriverClient): Promise<void> {
-		await this.transitionSession(async () => {
-			if (!this.sessionOpened) {
+		await this.owner.run(async () => {
+			if (!this.owner.archiveOpened) {
 				await client.openSession(documentId(this.resolvedUrl), this.storageSession);
+				this.owner.archiveOpened = true;
 			}
 		});
-	}
-
-	/** Runs one session replacement after earlier storage or delta transitions settle. */
-	private async transitionSession(operation: () => Promise<void>): Promise<void> {
-		const result = this.sessionTransition.then(operation, operation);
-		this.sessionTransition = result.then(
-			() => {},
-			() => {},
-		);
-		await result;
-		this.sessionOpened = true;
 	}
 
 	/** Retains Fluid client metadata and delivery state across delta connections. */
 	private getDeltaLifecycle(mode: ConnectionMode): DeltaConnectionLifecycle {
 		if (this.deltaLifecycle === undefined) {
 			const clientId = mode === "read" ? remoteClientId : `client-${crypto.randomUUID()}`;
-			this.deltaLifecycle = {
+			this.deltaLifecycle = new DocumentLifecycle(
+				this.owner,
 				clientId,
-				remoteClientId: clientId === remoteClientId ? externalClientId : remoteClientId,
-				cursor: undefined,
-				lastPosition: undefined,
-				remoteClientSequenceNumber: 0,
-				remoteSequenceNumbers: new Map(),
-			};
+				clientId === remoteClientId ? externalClientId : remoteClientId,
+			);
 		}
 		return this.deltaLifecycle;
 	}

@@ -47,6 +47,116 @@ import type {
 	SubmissionResolution,
 } from "./wasmClient.js";
 
+/** Serializes changes of membership, not ordinary reads and writes. */
+export class MembershipOwner {
+	public archiveOpened = false;
+	public client: SeaDriverClient | undefined;
+	private tail = Promise.resolve();
+	private disposed = false;
+	private connection: SeaDeltaConnection | undefined;
+
+	public checkActive(): void {
+		if (this.disposed) throw new Error("SEA document service disposed");
+	}
+
+	public async run<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.tail.then(async () => {
+			this.checkActive();
+			try {
+				return await operation();
+			} finally {
+				if (this.disposed) this.client?.disconnect();
+			}
+		});
+		this.tail = result.then(
+			() => {},
+			() => {},
+		);
+		const value = await result;
+		this.checkActive();
+		return value;
+	}
+
+	public claim(connection: SeaDeltaConnection): void {
+		if (this.connection !== connection) this.connection?.dispose();
+		this.checkActive();
+		this.connection = connection;
+	}
+
+	public dispose(): void {
+		this.disposed = true;
+		const connection = this.connection;
+		this.connection = undefined;
+		try {
+			connection?.dispose();
+		} finally {
+			this.client?.disconnect();
+		}
+	}
+}
+
+/** Delivery state shared by the document's successive delta connections. */
+export class DocumentLifecycle implements DeltaConnectionLifecycle {
+	public cursor: Uint8Array | undefined;
+	public lastPosition: Uint8Array | undefined;
+	public remoteClientSequenceNumber = 0;
+	public readonly remoteSequenceNumbers = new Map<string, number>();
+
+	public constructor(
+		public readonly owner: MembershipOwner,
+		public readonly clientId: string,
+		public readonly remoteClientId: string,
+	) {}
+}
+
+/** Resources belonging to exactly one opening of a delta connection. */
+class DeltaMembership {
+	public subscription: ProjectedOperationSubscription | undefined;
+	public subscriptionPump: Promise<void> | undefined;
+	public signals: SeaSignals | undefined;
+	public signalPump: Promise<void> | undefined;
+	public stopped: Promise<void> | undefined;
+	public failure: Error | undefined;
+
+	public constructor(public session: Uint8Array) {}
+
+	public checkActive(): void {
+		if (this.failure !== undefined) throw this.failure;
+		if (this.stopped !== undefined)
+			throw new Error("delta connection disposed or disconnected");
+	}
+
+	public async stopProjected(): Promise<void> {
+		const subscription = this.subscription;
+		const pump = this.subscriptionPump;
+		this.subscription = undefined;
+		this.subscriptionPump = undefined;
+		try {
+			await subscription?.cancel();
+		} finally {
+			await pump;
+		}
+	}
+
+	public stop(): Promise<void> {
+		if (this.stopped !== undefined) return this.stopped;
+		const signals = this.signals;
+		this.signals = undefined;
+		this.stopped = Promise.allSettled([
+			this.stopProjected(),
+			Promise.resolve().then(() => signals?.close()),
+			this.signalPump,
+		]).then((results) => {
+			for (const result of results) {
+				if (result.status === "rejected") throw result.reason;
+			}
+		});
+		// Synchronous disposal cannot await cleanup; the next open observes its result.
+		void this.stopped.catch(() => {});
+		return this.stopped;
+	}
+}
+
 /** Finite paged stream used by Fluid delta storage reads. */
 class ProjectedMessageStream implements IStream<ISequencedDocumentMessage[]> {
 	/** Cursor returned by the latest projected read. */
@@ -182,16 +292,12 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 	private nextClientSequenceNumber = 1;
 	/** Ordered acknowledgement chain observed by waitForIdle. */
 	private submitChain: Promise<void> = Promise.resolve();
-	/** Current projected-operation subscription. */
-	private subscription: ProjectedOperationSubscription | undefined;
-	/** Pump consuming the current projected-operation subscription. */
-	private subscriptionPump: Promise<void> | undefined;
-	/** Retains disposal started by disconnect so reconnect waits for the same cleanup. */
-	private subscriptionStop: Promise<void> | undefined;
-	/** Live relay registration, separate from ordered writer membership. */
-	private signals: SeaSignals | undefined;
-	/** Completion of the current signal receive loop. */
-	private signalPump: Promise<void> | undefined;
+	private readonly owner: MembershipOwner;
+	private membership: DeltaMembership;
+
+	private get session(): Uint8Array {
+		return this.membership.session;
+	}
 	/** Keeps setup-time signals in the loader's initial batch until its first listener. */
 	private signalListenerAttached = false;
 	/** Enables read-only round-trip measurements after a pong listener attaches. */
@@ -213,7 +319,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 	public constructor(
 		public clientId: string,
 		private readonly lifecycle: DeltaConnectionLifecycle,
-		private session: Uint8Array,
+		session: Uint8Array,
 		private readonly document: Uint8Array,
 		private readonly client: SeaDriverClient,
 		private readonly fluidClient: IClient,
@@ -228,6 +334,9 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		private readonly subscriptionBatchMaxPayloadBytes = defaultSubscriptionBatchMaxPayloadBytes,
 	) {
 		super();
+		this.owner =
+			lifecycle instanceof DocumentLifecycle ? lifecycle.owner : new MembershipOwner();
+		this.membership = new DeltaMembership(session);
 		const remoteFluidClient = { ...fluidClient, mode: "write" } satisfies IClient;
 		this.initialMessages =
 			this.client.announceMembership === undefined
@@ -277,38 +386,62 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 
 	/** Opens delivery after the consumed cursor, independently of the last submitted event. */
 	public async open(sessionOpened = false): Promise<void> {
-		if (!sessionOpened) {
-			await this.client.openSession(this.document, this.session, this.lifecycle.cursor);
-		}
-		if (this.client.announceMembership !== undefined) {
+		return this.owner.run(() => {
+			if (this.opened && !this.disposed)
+				throw new Error("use reconnect to replace an open delta connection");
+			return this.establish(sessionOpened);
+		});
+	}
+
+	private async establish(sessionOpened: boolean): Promise<void> {
+		if (this.disposed) throw new Error("delta connection disposed");
+		this.owner.claim(this);
+		const membership = this.membership;
+		membership.checkActive();
+		try {
+			if (!sessionOpened) {
+				await this.client.openSession(this.document, this.session, this.lifecycle.cursor);
+			}
 			const allocated = this.client.sessionId;
-			if (allocated !== undefined) {
-				this.session = allocated;
-				this.clientId = sessionClientId(allocated);
-				this.claims.user.id = this.clientId;
+			membership.session = allocated ?? membership.session;
+			this.owner.checkActive();
+			membership.checkActive();
+			if (this.client.announceMembership !== undefined) {
+				if (allocated !== undefined) {
+					this.clientId = sessionClientId(allocated);
+					this.claims.user.id = this.clientId;
+				}
+				await this.client.announceMembership(encoder.encode(JSON.stringify(this.fluidClient)));
+				membership.checkActive();
+				const page = await this.client.readProjected(
+					this.opened ? this.lifecycle.cursor : undefined,
+				);
+				membership.checkActive();
+				const messages = page.operations.map((operation) =>
+					projectOperation(this.lifecycle, operation),
+				);
+				if (this.opened) {
+					if (messages.length > 0) this.emit("op", decoder.decode(this.document), messages);
+					this.onSynchronized?.(this.clientId, messages);
+				} else {
+					this.initialMessages.splice(0, this.initialMessages.length, ...messages);
+				}
+				this.projectAudience(page.operations, !this.opened);
+				this.lifecycle.cursor = page.cursor;
+				this.checkpointSequenceNumber =
+					messages.at(-1)?.sequenceNumber ?? this.checkpointSequenceNumber;
 			}
-			await this.client.announceMembership(encoder.encode(JSON.stringify(this.fluidClient)));
-			const page = await this.client.readProjected(
-				this.opened ? this.lifecycle.cursor : undefined,
-			);
-			const messages = page.operations.map((operation) =>
-				projectOperation(this.lifecycle, operation),
-			);
-			if (this.opened) {
-				if (messages.length > 0) this.emit("op", decoder.decode(this.document), messages);
-				this.onSynchronized?.(this.clientId, messages);
-			} else {
-				this.initialMessages.splice(0, this.initialMessages.length, ...messages);
-			}
-			this.projectAudience(page.operations, !this.opened);
-			this.lifecycle.cursor = page.cursor;
-			this.checkpointSequenceNumber =
-				messages.at(-1)?.sequenceNumber ?? this.checkpointSequenceNumber;
+			await this.openSignals(membership);
+			await this.openSubscription(membership);
+			membership.checkActive();
+			this.opened = true;
+			this.owner.archiveOpened = true;
+			this.startLatencyTracking();
+		} catch (error) {
+			this.client.disconnect(membership.session);
+			await membership.stop();
+			throw error;
 		}
-		await this.openSignals();
-		this.opened = true;
-		await this.openSubscription();
-		this.startLatencyTracking();
 	}
 
 	/** Starts one measurement loop for the current live delta stream. */
@@ -316,7 +449,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		if (
 			!this.pongListenerAttached ||
 			this.disposed ||
-			this.subscription === undefined ||
+			this.membership.subscription === undefined ||
 			this.latencyTracking !== undefined
 		)
 			return;
@@ -343,17 +476,28 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 	private renewSession(): void {
 		this.recoveredPending = undefined;
 		if (this.client.announceMembership === undefined) {
-			this.session = encoder.encode(`${this.clientId}-session-${Date.now()}-${Math.random()}`);
+			this.membership = new DeltaMembership(
+				encoder.encode(`${this.clientId}-session-${Date.now()}-${Math.random()}`),
+			);
 		} else {
 			this.clientId = `client-${crypto.randomUUID()}`;
-			this.session = encoder.encode(this.clientId);
+			this.membership = new DeltaMembership(encoder.encode(this.clientId));
 		}
 	}
 
 	/** Opens projected delivery from the last consumed cursor. */
-	private async openSubscription(): Promise<void> {
-		this.subscription = await this.client.subscribeProjected(this.lifecycle.cursor);
-		this.subscriptionPump = this.consumeSubscription(this.subscription);
+	private async openSubscription(membership: DeltaMembership): Promise<void> {
+		membership.checkActive();
+		const reader = await this.client.subscribeProjected(this.lifecycle.cursor);
+		if (membership.stopped !== undefined) {
+			await reader.cancel();
+			membership.checkActive();
+		}
+		membership.subscription = reader;
+		if (membership.signals !== undefined && membership.signalPump === undefined) {
+			membership.signalPump = this.consumeSignals(membership.signals);
+		}
+		membership.subscriptionPump = this.consumeSubscription(reader);
 	}
 
 	/** Queues Fluid messages for contiguous ordered submission. */
@@ -396,7 +540,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 
 	/** Uses reliable live delivery for Fluid, including self echo and optional targeting. */
 	public submitSignal(content: string, targetClientId?: string): void {
-		const signals = this.signals;
+		const signals = this.membership.signals;
 		if (this.disposed || signals === undefined)
 			throw new Error("signal connection is not open");
 		void signals
@@ -405,20 +549,26 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 				targetClientId === undefined ? undefined : { target: encoder.encode(targetClientId) },
 			)
 			.catch((error: unknown) => {
-				if (!this.disposed && this.signals === signals)
+				if (!this.disposed && this.membership.signals === signals)
 					this.dispose(error instanceof Error ? error : new Error(String(error)));
 			});
 	}
 
 	/** Loads a current membership snapshot before exposing subsequent live notifications. */
-	private async openSignals(): Promise<void> {
+	private async openSignals(membership: DeltaMembership): Promise<void> {
+		membership.checkActive();
 		if (this.client.openSignals === undefined) return;
 		const signals = await this.client.openSignals({
 			id: encoder.encode(this.clientId),
 			metadata: encoder.encode(JSON.stringify(this.fluidClient)),
 		});
-		this.signals = signals;
+		if (membership.stopped !== undefined) {
+			await signals.close();
+			membership.checkActive();
+		}
+		membership.signals = signals;
 		const snapshot = await signals.next();
+		membership.checkActive();
 		if (snapshot?.kind !== "members")
 			throw new Error("signal registration did not provide a membership snapshot");
 		const members = snapshot.members.map((member) => this.signalMember(member));
@@ -428,7 +578,6 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		} else {
 			this.initialClients.splice(0, this.initialClients.length, ...members);
 		}
-		this.signalPump = this.consumeSignals(signals);
 	}
 
 	/** Decodes Fluid metadata only at the driver boundary. */
@@ -457,10 +606,11 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 	/** Pumps independent relay traffic and rejects stale observations after replacement. */
 	private async consumeSignals(signals: SeaSignals): Promise<void> {
 		try {
-			while (!this.disposed && this.signals === signals) {
+			while (!this.disposed && this.membership.signals === signals) {
 				const event: SeaSignalEvent | undefined = await signals.next();
-				if (this.disposed || this.signals !== signals) return;
-				if (event === undefined) throw new Error("signal connection ended");
+				if (this.disposed || this.membership.signals !== signals) return;
+				if (event === undefined)
+					throw Object.assign(new Error("signal connection ended"), { canRetry: true });
 				switch (event.kind) {
 					case "joined":
 						this.emitMembership(MessageType.ClientJoin, this.signalMember(event.member));
@@ -482,7 +632,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 				}
 			}
 		} catch (error) {
-			if (!this.disposed && this.signals === signals)
+			if (!this.disposed && this.membership.signals === signals)
 				this.dispose(error instanceof Error ? error : new Error(String(error)));
 		}
 	}
@@ -494,15 +644,21 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 
 	/** Reopens delivery from the consumed cursor without changing membership or signals. */
 	public async restartSubscription(): Promise<boolean> {
+		if (this.disposed) throw new Error("delta connection disposed");
 		const resumedFromCursor = this.lifecycle.cursor !== undefined;
-		await this.stopProjectedSubscription();
-		await this.openSubscription();
+		const membership = this.membership;
+		await membership.stopProjected();
+		await this.openSubscription(membership);
+		membership.checkActive();
 		return resumedFromCursor;
 	}
 
 	/** Reads and emits projected operations that are not yet consumed by the subscription. */
 	public async synchronize(): Promise<ISequencedDocumentMessage[]> {
+		const membership = this.membership;
+		membership.checkActive();
 		const page = await this.client.readProjected(this.lifecycle.cursor);
+		membership.checkActive();
 		this.lifecycle.cursor = page.cursor;
 		const messages = page.operations.map((operation) =>
 			projectOperation(this.lifecycle, operation),
@@ -650,16 +806,28 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 
 	/** Reconnects the generated client and replaces its streams and subscription. */
 	public async reconnect(...args: readonly unknown[]): Promise<void> {
-		await this.stopSubscription();
-		await this.client.reconnect(...args);
-		this.renewSession();
-		await this.open();
+		return this.owner.run(async () => {
+			if (this.disposed) throw new Error("delta connection disposed");
+			try {
+				await this.stopSubscription();
+			} finally {
+				// Report failed cleanup once without making a retired membership active again.
+				this.membership.stopped = Promise.resolve();
+			}
+			if (this.disposed) throw new Error("delta connection disposed");
+			await this.client.reconnect(...args);
+			this.owner.checkActive();
+			if (this.disposed) throw new Error("delta connection disposed");
+			this.renewSession();
+			await this.establish(false);
+		});
 	}
 
 	/** Synchronously marks the Fluid connection disposed and starts resource cleanup. */
 	public dispose(error?: Error): void {
 		if (!this.disposed) {
 			this.disposed = true;
+			this.membership.failure = error;
 			void this.stopSubscription();
 			this.client.disconnect(this.session);
 			this.emit(
@@ -674,7 +842,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		subscription: ProjectedOperationSubscription,
 	): Promise<void> {
 		try {
-			while (!this.disposed && this.subscription === subscription) {
+			while (!this.disposed && this.membership.subscription === subscription) {
 				const operations =
 					subscription.nextBatch === undefined
 						? [await subscription.next()]
@@ -682,7 +850,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 								this.subscriptionBatchMaxOperations,
 								this.subscriptionBatchMaxPayloadBytes,
 							);
-				if (this.disposed || this.subscription !== subscription) {
+				if (this.disposed || this.membership.subscription !== subscription) {
 					return;
 				}
 				if (operations.length === 0) {
@@ -706,7 +874,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 				this.onSynchronized?.(this.clientId, messages);
 			}
 		} catch (error) {
-			if (!this.disposed && this.subscription === subscription) {
+			if (!this.disposed && this.membership.subscription === subscription) {
 				this.onSynchronizationError?.(error);
 				this.emit("disconnect", error);
 			}
@@ -715,43 +883,9 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 
 	/** Stops latency tracking and drains the signal registration and projected subscription. */
 	private stopSubscription(): Promise<void> {
-		if (this.subscriptionStop !== undefined) return this.subscriptionStop;
 		this.latencyTracking = undefined;
 		clearTimeout(this.latencyTimer);
 		this.latencyTimer = undefined;
-		const signals = this.signals;
-		const signalPump = this.signalPump;
-		this.signals = undefined;
-		this.signalPump = undefined;
-		// Invalidate both pumps before closing either transport can wake the other.
-		const projected = this.stopProjectedSubscription();
-		const stopped = Promise.allSettled([
-			projected,
-			Promise.resolve().then(() => signals?.close()),
-			signalPump,
-		]).then((results) => {
-			for (const result of results) {
-				if (result.status === "rejected") throw result.reason;
-			}
-		});
-		this.subscriptionStop = stopped;
-		const settled = (): void => {
-			if (this.subscriptionStop === stopped) this.subscriptionStop = undefined;
-		};
-		void stopped.then(settled, settled);
-		return stopped;
-	}
-
-	/** Cancels and drains only the event reader, preserving session and relay ownership. */
-	private async stopProjectedSubscription(): Promise<void> {
-		const subscription = this.subscription;
-		const pump = this.subscriptionPump;
-		this.subscription = undefined;
-		this.subscriptionPump = undefined;
-		try {
-			await subscription?.cancel();
-		} finally {
-			await pump;
-		}
+		return this.membership.stop();
 	}
 }

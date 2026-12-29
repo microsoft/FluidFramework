@@ -95,6 +95,8 @@ They are not converted into cache misses or hidden by a fallback request.
 Disconnect and membership replacement cancel owned event and content streams and clear both cached data and recorded content failures.
 Cancelling an old subscription cannot cancel a replacement session's content stream.
 Delta disconnection invalidates both delivery pumps before closing either stream.
+The document service serializes storage session establishment, delta replacement and explicit reconnect.
+Replacement retires the previous delta connection. Document disposal is terminal, including for queued and in-flight opens.
 Reconnect waits for the same outstanding signal and event cleanup, so expected cancellation is not reported as a live synchronization failure.
 
 ## Summary layout

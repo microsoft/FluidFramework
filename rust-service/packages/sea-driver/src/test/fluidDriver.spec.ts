@@ -1204,6 +1204,285 @@ describe("SeaDriver", () => {
 		}
 	});
 
+	for (const failure of ["close", "retire", "listener", "relay EOF", "stale read"]) {
+		it(`keeps membership cleanup isolated during ${failure}`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			const adapter = new SeaSessionDriverClient(service.open, "clientSelected");
+			const id = bytesKey(await adapter.create());
+			const owner = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => adapter,
+				{},
+			);
+			const connect = () =>
+				owner.connectToDeltaStream({
+					details: { capabilities: { interactive: true } },
+					permission: [],
+					scopes: [],
+					user: { id: "writer" },
+					mode: "write",
+				});
+			const open = adapter.openSignals.bind(adapter);
+			let duringClose = (): void => {};
+			adapter.openSignals = async (member) => {
+				const signals = await open(member);
+				return {
+					...signals,
+					close: async () => {
+						await signals.close();
+						duringClose();
+					},
+				};
+			};
+			try {
+				const connection = await connect();
+				if (failure === "relay EOF") {
+					adapter.openSignals = async (member) => {
+						const signals = await open(member);
+						let initial = true;
+						return {
+							...signals,
+							next: async () => {
+								if (!initial) return undefined;
+								initial = false;
+								return signals.next();
+							},
+						};
+					};
+					await assert.rejects(connection.reconnect(), {
+						message: "signal connection ended",
+						canRetry: true,
+					});
+					assert.equal(adapter.sessionId, undefined);
+				} else if (failure === "stale read") {
+					const read = adapter.readProjected.bind(adapter);
+					let release!: () => void;
+					const gate = new Promise<void>((resolve) => {
+						release = resolve;
+					});
+					adapter.readProjected = async () => {
+						await gate;
+						return { operations: [], cursor: new Uint8Array([42]) };
+					};
+					const pending = connection.synchronize();
+					adapter.readProjected = read;
+					const replacement = await connect();
+					release();
+					await assert.rejects(pending, /disposed/u);
+					await assert.rejects(connection.synchronize(), /disposed/u);
+					await replacement.synchronize();
+				} else if (failure === "listener") {
+					connection.on("disconnect", () => {
+						throw new Error("listener failed");
+					});
+					assert.throws(() => owner.dispose(), /listener failed/u);
+					await assert.rejects(adapter.latestSnapshot(), /not open/u);
+				} else if (failure === "retire") {
+					duringClose = () => connection.dispose();
+					await assert.rejects(connection.reconnect(), /disposed/u);
+					duringClose = () => {};
+					const replacement = await connect();
+					await assert.rejects(connection.restartSubscription(), /disposed/u);
+					assert.equal(replacement.disposed, false);
+				} else {
+					duringClose = () => {
+						throw new Error("close failed");
+					};
+					await assert.rejects(connection.reconnect(), /close failed/u);
+					duringClose = () => {};
+					await connection.reconnect();
+					assert.ok(adapter.sessionId);
+				}
+			} finally {
+				owner.dispose();
+				await adapter.reconnect();
+				service.close();
+			}
+		});
+	}
+
+	it("shares a failed client creation but retries the factory on the next loader attempt", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const adapter = new SeaSessionDriverClient(service.open, "clientSelected");
+		const id = bytesKey(await adapter.create());
+		let attempts = 0;
+		const owner = new SeaDocumentService(
+			{ type: "fluid", id, url: `fluid://localhost/minimal/${id}`, tokens: {}, endpoints: {} },
+			async () => {
+				if (++attempts === 1)
+					throw Object.assign(new Error("offline"), { kind: "Unavailable" });
+				return adapter;
+			},
+			{},
+		);
+		const connect = () =>
+			owner.connectToDeltaStream({
+				details: { capabilities: { interactive: true } },
+				permission: [],
+				scopes: [],
+				user: { id: "writer" },
+				mode: "write",
+			});
+		try {
+			await Promise.all(
+				[connect(), connect()].map(async (opening) =>
+					assert.rejects(opening, { kind: "Unavailable" }),
+				),
+			);
+			const connection = await connect();
+			assert.equal(attempts, 2);
+			connection.dispose();
+		} finally {
+			owner.dispose();
+			await adapter.reconnect();
+			service.close();
+		}
+	});
+
+	for (const pause of ["factory", "reader"]) {
+		it(`disposal stops in-flight and future explicit delta reconnects during ${pause}`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let entered!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				entered = resolve;
+			});
+			let paused = false;
+			const adapter = new SeaSessionDriverClient(async (...args) => {
+				if (paused) {
+					entered();
+					await gate;
+				}
+				return service.open(...args);
+			}, "clientSelected");
+			const id = bytesKey(await adapter.create());
+			const owner = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => adapter,
+				{},
+			);
+			const connection = await owner.connectToDeltaStream({
+				details: { capabilities: { interactive: true } },
+				permission: [],
+				scopes: [],
+				user: { id: "writer" },
+				mode: "write",
+			});
+			try {
+				connection.disconnect();
+				paused = pause === "factory";
+				let cancelled = false;
+				if (pause === "reader") {
+					const subscribe = adapter.subscribeProjected.bind(adapter);
+					adapter.subscribeProjected = async (...args) => {
+						const reader = await subscribe(...args);
+						entered();
+						await gate;
+						return {
+							...reader,
+							cancel: async () => {
+								await reader.cancel();
+								cancelled = true;
+							},
+						};
+					};
+				}
+				const reconnect = connection.reconnect();
+				await pending;
+				if (paused) owner.dispose();
+				else connection.dispose();
+				release();
+				const expected = paused ? /document service disposed/u : /delta connection disposed/u;
+				await assert.rejects(reconnect, expected);
+				await assert.rejects(connection.reconnect(), expected);
+				assert.equal(adapter.sessionId, undefined);
+				if (paused) await assert.rejects(adapter.latestSnapshot(), /not open/u);
+				else assert.equal(cancelled, true);
+			} finally {
+				release();
+				connection.dispose();
+				owner.dispose();
+				await adapter.reconnect();
+				service.close();
+			}
+		});
+	}
+
+	for (const pause of ["factory", "open"]) {
+		it(`disposal rejects queued and pending storage connections during ${pause}`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			const seed = await service.open(undefined, {});
+			const id = bytesKey(seed.document);
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let entered!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				entered = resolve;
+			});
+			let opens = 0;
+			const adapter = new SeaSessionDriverClient(async (...args) => {
+				opens++;
+				entered();
+				await gate;
+				return service.open(...args);
+			}, "readOnly");
+			const document = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => {
+					if (pause === "factory") {
+						entered();
+						await gate;
+					}
+					return adapter;
+				},
+				{},
+			);
+			try {
+				const first = document.connectToStorage();
+				const second = document.connectToDeltaStorage();
+				await pending;
+				document.dispose();
+				release();
+				await Promise.all(
+					[first, second, document.connectToStorage()].map(async (attempt) =>
+						assert.rejects(attempt, /document service disposed/u),
+					),
+				);
+				await adapter.reconnect();
+				assert.equal(adapter.sessionId, undefined);
+				assert.equal(opens, pause === "factory" ? 0 : 1);
+			} finally {
+				release();
+				document.dispose();
+				await seed.close();
+				service.close();
+			}
+		});
+	}
+
 	it("overlapping delta opens finish initialization before replacing the shared session", async () => {
 		const service = await createMemoryService({ environment: "node" });
 		const seed = await service.open(undefined, {});
@@ -1264,6 +1543,13 @@ describe("SeaDriver", () => {
 			);
 			assert.equal(opens, 2);
 			assert.equal(signalOpens, 2);
+			const retired = await first;
+			const active = await second;
+			assert.equal(retired.disposed, true);
+			await assert.rejects(retired.reconnect(), /disposed/u);
+			assert.equal(active.disposed, false);
+			assert.ok(adapter.sessionId);
+			assert.equal(opens, 2);
 		} finally {
 			releaseSignals();
 			for (const result of await Promise.allSettled(pending)) {
