@@ -10,7 +10,7 @@ const decoder = new TextDecoder();
 const parameters = new URLSearchParams(location.search);
 const transportUrl = parameters.get("transport");
 const certificateHex = parameters.get("hash");
-const loadingHint = { includeDescendantBlobs: true, maxExtraItems: 16 };
+const loadingHint = { blobChildPrefix: 1, maxExtraItems: 16 };
 const snapshotParticipation =
 	parameters.get("snapshotPolicy") === "sea" ? "seaSelected" : "clientSelected";
 
@@ -645,15 +645,17 @@ async function run() {
 	const blobPayload = encoder.encode("browser-content-addressed-payload");
 	const blob = await first.putBlob(blobPayload);
 	assert(equalBytes(await first.getBlob(blob), blobPayload), "blob round trip failed");
-	const directory = await first.putDirectory([{ name: "leaf", child: blob }]);
-	const entries = await first.getDirectory(directory);
-	assert(entries.length === 1, "directory entry count mismatch");
-	assert(entries[0].name === "leaf", "directory entry name mismatch");
-	assert(equalBytes(entries[0].child.bytes, blob.bytes), "directory child mismatch");
-	const trees = first.getBlobTrees([directory, directory], loadingHint);
-	const directoryItem = await trees.next();
+	const node = await first.putNode([blob, blob]);
+	const children = await first.getNode(node);
+	assert(children.length === 2, "node child count mismatch");
+	assert(
+		children.every((child) => child.kind === "blob" && equalBytes(child.bytes, blob.bytes)),
+		"node child mismatch",
+	);
+	const trees = first.getBlobTrees([node, node], loadingHint);
+	const nodeItem = await trees.next();
 	const blobItem = await trees.next();
-	assert(directoryItem?.kind === "directory", "recursive fetch omitted its directory root");
+	assert(nodeItem?.kind === "node", "recursive fetch omitted its node root");
 	assert(blobItem?.kind === "blob", "recursive fetch omitted the hinted leaf");
 	assert(equalBytes(blobItem.bytes, blobPayload), "recursive fetch changed leaf bytes");
 	assert((await trees.next()) === undefined, "recursive fetch did not deduplicate roots");
@@ -663,7 +665,7 @@ async function run() {
 		undefined,
 		publisher.fence,
 		secondReceipt,
-		directory,
+		node,
 	);
 	let observed = await notification;
 	while (observed.latest !== snapshot.atEvent) {
@@ -674,7 +676,7 @@ async function run() {
 	assert(latest.atEvent === snapshot.atEvent, "latest snapshot identity mismatch");
 	const fetched = await first.getSnapshot(snapshot.atEvent);
 	assert(fetched !== undefined, "snapshot lookup failed");
-	assert(equalBytes(fetched.root.bytes, directory.bytes), "snapshot root mismatch");
+	assert(equalBytes(fetched.root.bytes, node.bytes), "snapshot root mismatch");
 
 	const cancelledNotification = snapshotCoordination.next().then(
 		() => {
@@ -693,7 +695,7 @@ async function run() {
 		loadingHint,
 	);
 	assert(
-		(await resumedContent.next())?.kind === "directory",
+		(await resumedContent.next())?.kind === "node",
 		"opening prefetch omitted snapshot root",
 	);
 	const prefetchedBlob = await resumedContent.next();
@@ -790,7 +792,7 @@ async function run() {
 				: parameters.get("websocket") === "1"
 					? "WebSocketStream"
 					: "WebTransport",
-		directoryEntries: entries.length,
+		nodeChildren: children.length,
 		serviceErrorKind: missingArchiveError.kind,
 		snapshotParticipation,
 		snapshotPosition: snapshot.atEvent.toString(),

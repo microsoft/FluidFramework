@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import type { SeaDirectoryEntry } from "@fluidframework/sea-typescript/internal";
+import type { SeaBlobTreeItem, SeaTreeId } from "@fluidframework/sea-typescript/internal";
 
 /**
  * A service operation projected into the Fluid driver's sequenced-message model.
@@ -113,15 +113,43 @@ export interface SummaryPublication {
 	readonly deduplicated: boolean;
 }
 
+/** Snapshot selection, without fetching the published content.
+ * @internal
+ */
+export interface DriverSnapshot {
+	/** Canonical snapshot handle. */
+	readonly id: Uint8Array;
+	/** Wrapper in projected mode, summary itself in direct mode. */
+	readonly publishedRoot: Uint8Array;
+	/** Whether the published root is a projection wrapper. */
+	readonly projected: boolean;
+	/** Event incorporated by the snapshot, if exposed by the backend. */
+	readonly atEvent?: Uint8Array;
+}
+
 /**
  * Minimal generated-client surface consumed by the Fluid driver adapter.
  * @internal
  */
 export interface SeaDriverClient {
-	/** Publishes a directory of existing typed identities without traversing its descendants. */
-	uploadDirectory(entries: readonly SeaDirectoryEntry[]): Promise<Uint8Array>;
-	/** Reads one directory without flattening its descendants. */
-	fetchDirectory(digest: Uint8Array): Promise<readonly SeaDirectoryEntry[]>;
+	/** Publishes raw ordered references without adding Fluid metadata. */
+	uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array>;
+	/** Reads an ordered node and optionally requests its metadata (0) or wrapped summary (1). */
+	fetchNode(
+		digest: Uint8Array,
+		target?: 0 | 1,
+	): Promise<{
+		readonly children: readonly SeaTreeId[];
+		readonly prefetched?: SeaBlobTreeItem;
+	}>;
+	/** Resolves an explicitly projected root, retaining its summary node only for an immediate read. */
+	resolveSnapshot(
+		publishedRoot: Uint8Array,
+		readSummary: boolean,
+	): Promise<{
+		readonly summaryRoot: Uint8Array;
+		readonly prefetchedRoot?: SeaBlobTreeItem;
+	}>;
 	/** Whether current snapshot coordination permits publication; absent for legacy clients. */
 	readonly canPublishSnapshot?: boolean;
 	/** Allocated identity when supplied by the neutral session implementation. */
@@ -154,38 +182,26 @@ export interface SeaDriverClient {
 		prefetchBlobs?: boolean,
 	): Promise<void>;
 	/** Returns the opening snapshot and retains its gap-free suffix for reads and live delivery. */
-	loadDirectSnapshot?(): ReturnType<SeaDriverClient["latestSnapshot"]>;
-	/** Submits one opaque event, optionally retaining a directory root in direct mode, and returns its canonical position. */
+	loadDirectSnapshot?(): Promise<
+		(DriverSnapshot & { readonly entries: readonly SummaryEntry[] }) | undefined
+	>;
+	/** Submits one opaque event, optionally retaining an attachment node in direct mode, and returns its canonical position. */
 	submitEvent(
 		payload: Uint8Array,
 		referencePosition?: Uint8Array,
 		blobTree?: Uint8Array,
 	): Promise<Uint8Array>;
 	/** Returns the latest snapshot publication and root. */
-	latestSnapshot(): Promise<
-		| {
-				readonly id: Uint8Array;
-				readonly root: Uint8Array;
-				readonly atEvent?: Uint8Array;
-		  }
-		| undefined
-	>;
+	latestSnapshot(): Promise<DriverSnapshot | undefined>;
 	/** Returns one retained snapshot publication and root. */
-	snapshot(id: Uint8Array): Promise<
-		| {
-				readonly id: Uint8Array;
-				readonly root: Uint8Array;
-				readonly atEvent?: Uint8Array;
-		  }
-		| undefined
-	>;
+	snapshot(id: Uint8Array): Promise<DriverSnapshot | undefined>;
 	/** Stages an uploaded summary until its Fluid proposal is submitted. */
 	stageSnapshotRoot?(
 		expectedParent: Uint8Array | undefined,
 		atEvent: Uint8Array | undefined,
 		root: Uint8Array,
 	): Promise<Uint8Array>;
-	/** Conditionally publishes one directory root as a snapshot. */
+	/** Conditionally publishes a summary, wrapping it with a checkpoint in projected mode. */
 	publishSnapshotRoot(
 		expectedParent: Uint8Array | undefined,
 		atEvent: Uint8Array | undefined,
@@ -211,8 +227,11 @@ export interface SeaDriverClient {
 	fetchBlobs?(digests: readonly Uint8Array[]): Promise<readonly Uint8Array[]>;
 	/** Publishes a flattened summary manifest. */
 	publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication>;
-	/** Fetches a flattened summary manifest by digest. */
-	fetchSummary(digest: Uint8Array): Promise<readonly SummaryEntry[]>;
+	/** Fetches a summary by its own digest, optionally consuming the matching root from a wrapper read. */
+	fetchSummary(
+		digest: Uint8Array,
+		prefetchedRoot?: SeaBlobTreeItem,
+	): Promise<readonly SummaryEntry[]>;
 	/** Disconnects transport without implicit recovery; an optional owner cannot close a replacement. */
 	disconnect(session?: Uint8Array): void;
 	/** Re-establishes transport access using adapter-specific arguments. */

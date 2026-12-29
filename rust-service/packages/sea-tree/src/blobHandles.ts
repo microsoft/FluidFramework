@@ -254,12 +254,7 @@ export class BlobHandles extends FluidSerializer {
 		if (references === null || typeof references !== "object" || Array.isArray(references))
 			throw new Error("Invalid direct blob reference table");
 		for (const [id, digest] of Object.entries(references)) {
-			if (typeof digest !== "string" || !/^[0-9a-f]{64}$/u.test(digest))
-				throw new Error("Invalid direct blob digest");
-			this.register(
-				id,
-				Uint8Array.from(digest.match(/../gu) ?? [], (byte) => Number.parseInt(byte, 16)),
-			);
+			this.register(id, blobDigest(digest));
 		}
 	}
 
@@ -276,6 +271,13 @@ export class BlobHandles extends FluidSerializer {
 			),
 		);
 	}
+}
+
+/** Converts a payload-table digest back to the stored identity used for reachability. */
+export function blobDigest(digest: unknown): Uint8Array {
+	if (typeof digest !== "string" || !/^[0-9a-f]{64}$/u.test(digest))
+		throw new Error("Invalid direct blob digest");
+	return Uint8Array.from(digest.match(/../gu) ?? [], (byte) => Number.parseInt(byte, 16));
 }
 
 export function validateBlobId(id: string): void {

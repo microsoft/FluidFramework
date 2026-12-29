@@ -4,7 +4,7 @@
  */
 
 import type { ISummaryTree } from "@fluidframework/driver-definitions";
-import type { SeaDirectoryEntry, SeaTreeId } from "@fluidframework/sea-typescript/internal";
+import type { SeaTreeId } from "@fluidframework/sea-typescript/internal";
 import type {
 	ICreateBlobResponse,
 	IDocumentStorageService,
@@ -18,12 +18,20 @@ import {
 	applicationSequenceOffset,
 	bytesToHex,
 	compareBytes,
-	decoder,
 	encoder,
 	hexToBytes,
 	summaryType,
 } from "./lifecycleHelpers.js";
 import type { SeaDriverClient, SummaryEntry } from "./wasmClient.js";
+import {
+	checkSegment,
+	decodePath,
+	handleSegments,
+	readDirectory,
+	SummaryDirectory,
+	SummaryWriter,
+	uploadAll,
+} from "./summaryCodec.js";
 
 /** A published summary and the entries used to construct it. */
 interface UploadedSummary {
@@ -40,9 +48,6 @@ interface PendingBlob {
 	/** Caller-owned content kept until its upload completes. */
 	readonly content: string | Uint8Array;
 }
-
-/** Maximum outstanding blob requests per summary, independent of its nesting depth. */
-const summaryUploadConcurrency = 8;
 
 /**
  * Content-addressed storage adapter for full Fluid summary trees and blobs.
@@ -64,13 +69,21 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 			versionId === null
 				? await this.client.latestSnapshot()
 				: await this.client.snapshot(hexToBytes(versionId));
-		if (snapshot !== undefined) {
-			return [{ id: bytesToHex(snapshot.id), treeId: bytesToHex(snapshot.root) }];
-		}
-		const digest = versionId === null ? (await this.client.latestSnapshot())?.root : undefined;
-		return digest === undefined
-			? []
-			: [{ id: bytesToHex(digest), treeId: bytesToHex(digest) }];
+		if (snapshot === undefined) return [];
+		const digest = bytesToHex(snapshot.publishedRoot);
+		return [
+			{ id: bytesToHex(snapshot.id), treeId: snapshot.projected ? `w:${digest}` : digest },
+		];
+	}
+
+	/** Unwraps only an explicitly projected root and forwards its optional prefetched child. */
+	private async readSummary(
+		root: Uint8Array,
+		projected: boolean,
+	): Promise<readonly SummaryEntry[]> {
+		if (!projected) return this.client.fetchSummary(root);
+		const { summaryRoot, prefetchedRoot } = await this.client.resolveSnapshot(root, true);
+		return this.client.fetchSummary(summaryRoot, prefetchedRoot);
 	}
 
 	/** Reconstructs a Fluid snapshot tree from a flattened summary manifest. */
@@ -80,7 +93,11 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		if (selected === undefined) {
 			return null;
 		}
-		const entries = await this.client.fetchSummary(hexToBytes(selected.treeId ?? selected.id));
+		const treeId = selected.treeId ?? selected.id;
+		const projected = treeId.startsWith("w:");
+		const digest = projected ? treeId.slice(2) : treeId;
+		if (!/^[0-9a-f]{64}$/u.test(digest)) throw new Error("invalid snapshot digest");
+		const entries = await this.readSummary(hexToBytes(digest), projected);
 		return SeaDocumentStorage.snapshotTree(selected.id, entries);
 	}
 
@@ -108,7 +125,7 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		const parentEntries =
 			parentSnapshot === undefined
 				? undefined
-				: await this.client.fetchSummary(parentSnapshot.root);
+				: await this.readSummary(parentSnapshot.publishedRoot, parentSnapshot.projected);
 		const uploaded = await this.uploadSummary(summary, parentEntries);
 		const eventSequenceNumber =
 			context.referenceSequenceNumber -
@@ -137,15 +154,17 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		if (handle.handleType !== summaryType.tree) {
 			throw new Error("only full summary-tree handles are supported");
 		}
-		const snapshot = await this.client.snapshot(hexToBytes(handle.handle));
-		const entries = await this.client.fetchSummary(
-			snapshot?.root ?? hexToBytes(handle.handle),
+		const digest = hexToBytes(handle.handle);
+		const snapshot = await this.client.snapshot(digest);
+		const entries = await this.readSummary(
+			snapshot?.publishedRoot ?? digest,
+			snapshot?.projected ?? false,
 		);
-		const tree: ISummaryTree = { type: summaryType.tree, tree: {} };
+		const tree: ISummaryTree = { type: summaryType.tree, tree: Object.create(null) };
 		for (const entry of entries) {
 			this.insertSummaryBlob(
 				tree,
-				decoder.decode(entry.path),
+				decodePath(entry.path),
 				await this.client.fetchBlob(entry.blob),
 			);
 		}
@@ -169,15 +188,12 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		summary: ISummaryTree,
 		baseRoot?: Uint8Array,
 	): Promise<Uint8Array> {
-		const handles = new Map<ISummaryHandle, SeaTreeId>();
-		const directories = new Map<string, Promise<readonly SeaDirectoryEntry[]>>();
-		const blobs: PendingBlob[] = [];
-		const uploaded: SummaryEntry[] = [];
-		const readDirectory = (id: Uint8Array): Promise<readonly SeaDirectoryEntry[]> => {
+		const directories = new Map<string, Promise<Map<string, SeaTreeId>>>();
+		const lookup = (id: Uint8Array): Promise<Map<string, SeaTreeId>> => {
 			const key = bytesToHex(id);
 			let read = directories.get(key);
 			if (read === undefined) {
-				read = this.client.fetchDirectory(id);
+				read = readDirectory(this.client, id);
 				directories.set(key, read);
 			}
 			return read;
@@ -185,19 +201,18 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		const resolve = async (handle: ISummaryHandle): Promise<SeaTreeId> => {
 			if (baseRoot === undefined)
 				throw new Error("summary handle requires an acknowledged base snapshot");
-			const path = handle.handle.replace(/^\//u, "");
-			let id: SeaTreeId = { kind: "directory", bytes: baseRoot };
-			for (const segment of path === "" ? [] : path.split("/")) {
-				if (segment === "" || segment === "." || segment === ".." || id.kind !== "directory")
+			let id: SeaTreeId = { kind: "node", bytes: baseRoot };
+			for (const segment of handleSegments(handle.handle)) {
+				if (id.kind !== "node")
 					throw new Error(`invalid summary handle path: ${handle.handle}`);
-				const entry = (await readDirectory(id.bytes)).find((child) => child.name === segment);
+				const entry = (await lookup(id.bytes)).get(segment);
 				if (entry === undefined)
 					throw new Error(`summary handle does not resolve: ${handle.handle}`);
-				id = entry.child;
+				id = entry;
 			}
 			const expected =
 				handle.handleType === summaryType.tree
-					? "directory"
+					? "node"
 					: handle.handleType === summaryType.blob || handle.handleType === 4
 						? "blob"
 						: undefined;
@@ -206,58 +221,30 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 			return id;
 		};
 		// Resolve every reference before admitting uploads, without visiting reused subtrees.
-		const prepare = async (tree: ISummaryTree, prefix: string): Promise<void> => {
+		const prepare = async (tree: ISummaryTree): Promise<SummaryDirectory> => {
+			const directory = new SummaryDirectory();
 			for (const [name, object] of Object.entries(tree.tree)) {
-				if (name === "" || name === "." || name === ".." || name.includes("/"))
-					throw new Error(`invalid summary entry name: ${name}`);
-				const path = prefix === "" ? name : `${prefix}/${name}`;
+				checkSegment(name);
 				switch (object.type) {
 					case summaryType.tree:
-						await prepare(object, path);
+						directory.children.set(name, await prepare(object));
 						break;
 					case summaryType.blob:
-						blobs.push({ path: encoder.encode(path), content: object.content });
+						directory.children.set(name, { content: object.content });
 						break;
 					case 3:
-						handles.set(object, await resolve(object));
+						directory.children.set(name, await resolve(object));
 						break;
 					case 4:
-						hexToBytes(object.id);
+						directory.children.set(name, { kind: "blob", bytes: hexToBytes(object.id) });
 						break;
 					default:
 						throw new Error("unsupported summary object");
 				}
 			}
+			return directory;
 		};
-		await prepare(summary, "");
-		await this.uploadBlobs(blobs, uploaded);
-		const blobIds = new Map(uploaded.map((entry) => [decoder.decode(entry.path), entry.blob]));
-		const publish = async (tree: ISummaryTree, prefix: string): Promise<Uint8Array> => {
-			const entries: SeaDirectoryEntry[] = [];
-			for (const [name, object] of Object.entries(tree.tree)) {
-				const path = prefix === "" ? name : `${prefix}/${name}`;
-				let child: SeaTreeId;
-				if (object.type === summaryType.tree) {
-					child = { kind: "directory", bytes: await publish(object, path) };
-				} else if (object.type === summaryType.blob) {
-					const bytes = blobIds.get(path);
-					if (bytes === undefined) throw new Error(`summary blob was not uploaded: ${path}`);
-					child = { kind: "blob", bytes };
-				} else if (object.type === 3) {
-					const resolved = handles.get(object);
-					if (resolved === undefined)
-						throw new Error(`summary handle was not resolved: ${path}`);
-					child = resolved;
-				} else if (object.type === 4) {
-					child = { kind: "blob", bytes: hexToBytes(object.id) };
-				} else {
-					throw new Error("unsupported summary object");
-				}
-				entries.push({ name, child });
-			}
-			return this.client.uploadDirectory(entries);
-		};
-		return publish(summary, "");
+		return new SummaryWriter(this.client).write(await prepare(summary));
 	}
 
 	/** Flattens, uploads, and publishes a full summary in canonical path order. */
@@ -275,7 +262,12 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		} else {
 			this.flattenSummary(summary, "", entries, blobs, parentEntries);
 		}
-		await this.uploadBlobs(blobs, entries);
+		await uploadAll(blobs, async (blob) => {
+			const payload =
+				typeof blob.content === "string" ? encoder.encode(blob.content) : blob.content;
+			const upload = await this.client.uploadBlob(payload);
+			entries.push({ path: blob.path, blob: upload.digest });
+		});
 		entries.sort((left, right) => compareBytes(left.path, right.path));
 		const publication = await this.client.publishSummary(entries);
 		return { digest: publication.digest, entries };
@@ -290,6 +282,7 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		parentEntries?: readonly SummaryEntry[],
 	): void {
 		for (const [name, object] of Object.entries(summary.tree)) {
+			checkSegment(name);
 			const path = prefix.length === 0 ? name : `${prefix}/${name}`;
 			if (object.type === summaryType.tree) {
 				this.flattenSummary(object, path, entries, blobs, parentEntries);
@@ -301,11 +294,9 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 				if (parentEntries === undefined) {
 					throw new Error("summary handle requires an acknowledged parent snapshot");
 				}
-				const target = object.handle.replace(/^\//u, "");
+				const target = handleSegments(object.handle).join("/");
 				if (object.handleType === summaryType.blob || object.handleType === 4) {
-					const referenced = parentEntries.find(
-						(entry) => decoder.decode(entry.path) === target,
-					);
+					const referenced = parentEntries.find((entry) => decodePath(entry.path) === target);
 					if (referenced === undefined) {
 						throw new Error(`summary handle does not resolve: ${object.handle}`);
 					}
@@ -313,13 +304,13 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 				} else if (object.handleType === summaryType.tree) {
 					const targetPrefix = target.length === 0 ? "" : `${target}/`;
 					const referenced = parentEntries.filter((entry) =>
-						decoder.decode(entry.path).startsWith(targetPrefix),
+						decodePath(entry.path).startsWith(targetPrefix),
 					);
 					if (referenced.length === 0) {
 						throw new Error(`summary tree handle does not resolve: ${object.handle}`);
 					}
 					for (const entry of referenced) {
-						const suffix = decoder.decode(entry.path).slice(targetPrefix.length);
+						const suffix = decodePath(entry.path).slice(targetPrefix.length);
 						entries.push({
 							path: encoder.encode(suffix.length === 0 ? path : `${path}/${suffix}`),
 							blob: entry.blob,
@@ -332,48 +323,21 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		}
 	}
 
-	/** Refills bounded upload slots and drains admitted work before propagating the first failure.
-	 * No summary is published until every blob succeeds; failed uploads are not retried.
-	 */
-	private async uploadBlobs(
-		blobs: readonly PendingBlob[],
-		entries: SummaryEntry[],
-	): Promise<void> {
-		let next = 0;
-		let failed = false;
-		let failure: unknown;
-		await Promise.all(
-			Array.from({ length: Math.min(summaryUploadConcurrency, blobs.length) }, async () => {
-				while (!failed) {
-					const blob = blobs[next++];
-					if (blob === undefined) return;
-					try {
-						const payload =
-							typeof blob.content === "string" ? encoder.encode(blob.content) : blob.content;
-						const upload = await this.client.uploadBlob(payload);
-						entries.push({ path: blob.path, blob: upload.digest });
-					} catch (error) {
-						if (!failed) failure = error;
-						failed = true;
-					}
-				}
-			}),
-		);
-		if (failed) throw failure;
-	}
-
 	/** Reconstructs Fluid's snapshot-tree shape from a flat summary manifest. */
 	public static snapshotTree(id: string, entries: readonly SummaryEntry[]): ISnapshotTree {
-		const root: ISnapshotTree = { id, blobs: {}, trees: {} };
+		const root: ISnapshotTree = { id, blobs: Object.create(null), trees: Object.create(null) };
 		for (const entry of entries) {
-			const parts = decoder.decode(entry.path).split("/");
+			const parts = decodePath(entry.path).split("/");
 			const name = parts.pop();
 			if (name === undefined || name.length === 0) {
 				throw new Error("invalid empty summary path");
 			}
 			let parent = root;
 			for (const part of parts) {
-				parent = parent.trees[part] ??= { blobs: {}, trees: {} };
+				parent = parent.trees[part] ??= {
+					blobs: Object.create(null),
+					trees: Object.create(null),
+				};
 			}
 			parent.blobs[name] = bytesToHex(entry.blob);
 		}
@@ -391,7 +355,7 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		for (const part of parts) {
 			const existing = parent.tree[part];
 			if (existing === undefined) {
-				const child: ISummaryTree = { type: summaryType.tree, tree: {} };
+				const child: ISummaryTree = { type: summaryType.tree, tree: Object.create(null) };
 				parent.tree[part] = child;
 				parent = child;
 			} else if (existing.type === summaryType.tree) {

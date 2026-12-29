@@ -33,6 +33,7 @@ export {
 export { Events, type DeltaConnectionLifecycle, type Listener } from "./lifecycleHelpers.js";
 export type {
 	BlobUpload,
+	DriverSnapshot,
 	ProjectedOperation,
 	ProjectedOperationSubscription,
 	ProjectedReadPage,

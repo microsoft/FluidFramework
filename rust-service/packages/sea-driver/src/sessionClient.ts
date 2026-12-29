@@ -4,7 +4,6 @@
  */
 
 import type {
-	SeaDirectoryEntry,
 	SeaEvent,
 	SeaLoadResult,
 	SeaSession,
@@ -22,8 +21,11 @@ import { MessageType } from "@fluidframework/driver-definitions/internal";
 import { Deferred } from "@fluidframework/core-utils/internal";
 
 import { hexToBytes } from "./lifecycleHelpers.js";
+import { SummaryDirectory, SummaryWriter } from "./summaryCodec.js";
+import { SummaryReader } from "./summaryReader.js";
 import type {
 	BlobUpload,
+	DriverSnapshot,
 	ProjectedOperation,
 	ProjectedOperationSubscription,
 	ProjectedReadPage,
@@ -49,18 +51,12 @@ export type SeaSnapshotParticipation = "readOnly" | "seaSelected" | "clientSelec
  * @internal
  */
 export interface SeaSessionDriverOptions {
-	/** Sent identically to opening and direct load; the host can override descendant-blob prefetch. Defaults to lazy loading. */
+	/** Sent identically to opening and direct load. Without a host policy or hint, only roots are requested. */
 	readonly loadingHint?: SeaBlobTreeHint;
-	/** Maximum retained decoded bytes, including directory names and identities. Defaults to 16 MiB. */
+	/** Maximum retained decoded bytes, including names blobs and typed identities. Defaults to 16 MiB. */
 	readonly contentCacheBytes?: number;
 	/** Maximum retained content objects. Defaults to 1024. */
 	readonly contentCacheObjects?: number;
-}
-
-/** One directory being assembled from a flattened Fluid summary. */
-interface DirectoryNode {
-	/** Named nested directories and immutable blob identities. */
-	readonly children: Map<string, DirectoryNode | SeaTreeId>;
 }
 
 interface PendingContentRead {
@@ -82,7 +78,8 @@ interface ProjectionCheckpoint {
 	readonly members: readonly (readonly [string, string, "read" | "write"])[];
 }
 
-const projectionBlobName = ".sea-fluid-projection";
+/** Metadata-only and explicit leaf requests never speculate. */
+const noExtras = { blobChildPrefix: 0, maxExtraItems: 0 };
 const directoryReadBatchSize = 4096;
 const contentReadBatchSize = 16;
 const encoder = new TextEncoder();
@@ -142,11 +139,18 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private openingReference: bigint | undefined;
 	private openingLoad: ReturnType<SeaDriverClient["latestSnapshot"]> | undefined;
 	private contentStream: SeaStream<SeaBlobTreeItem> | undefined;
+	/** Opening recovery belongs to live membership, unlike admitted finite archive operations. */
+	private readonly openingReads = new Set<SeaStream<SeaBlobTreeItem>>();
 	private contentTask: Promise<void> | undefined;
 	private contentFailure: { readonly error: unknown } | undefined;
 	private readonly contentObservers = new Set<(error: unknown) => void>();
 	private readonly contentCache = new Map<string, { item: SeaBlobTreeItem; size: number }>();
 	private readonly contentReadQueues = new Map<SeaSession, ContentReadQueue>();
+	/** Isolates one-extra-item requests per distinct root and effective hint. */
+	private readonly nodeReads = new Map<
+		SeaSession,
+		Map<string, ReturnType<SeaDriverClient["fetchNode"]>>
+	>();
 	private contentBytes = 0;
 	private contentGeneration = 0;
 	private readonly cacheBytes: number;
@@ -252,6 +256,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.disconnect();
 		await this.closing;
 		this.session = await this.factory(undefined, {});
+		this.direct = false;
 		return this.session.document;
 	}
 
@@ -274,9 +279,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		return this.replace(() => {
 			if (prefetchBlobs !== undefined) {
 				this.loadingHint = {
-					maxExtraItems: 4096,
-					...this.loadingHint,
-					includeDescendantBlobs: prefetchBlobs,
+					maxExtraItems: this.loadingHint.maxExtraItems ?? 4096,
+					blobChildPrefix: prefetchBlobs ? 0xffff_ffff : 1,
 				};
 			}
 			return this.replaceSession(document, session, resumeAfter, true);
@@ -316,12 +320,16 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				if (this.projectionBase === undefined) {
 					const snapshot = await this.current().getSnapshot(reference);
 					if (snapshot !== undefined) {
-						const entries = await this.current().getDirectory(snapshot.root);
-						const metadata = entries.find((entry) => entry.name === projectionBlobName);
-						if (metadata?.child.kind !== "blob")
-							throw new Error("SEA snapshot is missing Fluid projection metadata");
+						if (snapshot.root.kind !== "node") throw new Error("invalid Fluid snapshot root");
+						const { metadata, prefetched } = await this.resolveWrapper(
+							this.current(),
+							snapshot.root.bytes,
+							0,
+						);
 						this.projectionBase = parseCheckpoint(
-							await this.current().getBlob(metadata.child),
+							prefetched?.kind === "blob"
+								? prefetched.bytes
+								: await this.current().getBlob(metadata),
 							snapshot.atEvent,
 						);
 					}
@@ -382,13 +390,25 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.announcedPosition = await this.current().announceMembership(metadata);
 	}
 
-	/** Uses the snapshot and event stream already selected by the opening handshake. */
-	public loadDirectSnapshot(): ReturnType<SeaDriverClient["latestSnapshot"]> {
-		return this.withArchiveSession((session) => this.prepareOpeningLoad(session));
+	/** Keeps reconstruction local to this handoff. The memoized opening retains only metadata. */
+	public async loadDirectSnapshot(): Promise<
+		(DriverSnapshot & { entries: readonly SummaryEntry[] }) | undefined
+	> {
+		const session = this.current();
+		const reader = new SummaryReader();
+		const snapshot = await this.prepareOpeningLoad(session, reader);
+		if (snapshot === undefined) return undefined;
+		await this.contentTask;
+		if (this.session !== session) throw new Error("SEA opening load was cancelled");
+		const entries = await this.reconstruct(session, snapshot.publishedRoot, reader, true);
+		if (this.session !== session) throw new Error("SEA opening load was cancelled");
+		return { ...snapshot, entries };
 	}
 
+	/** Starts the independent event and content streams only once, including for event-only callers. */
 	private prepareOpeningLoad(
 		session: SeaSession,
+		reader?: SummaryReader,
 	): ReturnType<SeaDriverClient["latestSnapshot"]> {
 		if (!this.direct || session !== this.session)
 			throw new Error("opening snapshot requires a live direct session");
@@ -400,33 +420,44 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				throw new Error("SEA opening load was cancelled");
 			}
 			const stream = loaded.events;
-			this.startContent(loaded.content);
+			this.startContent(loaded.content, reader);
 			this.eventStream = stream;
 			const first = await this.observeContent(stream.next());
+			if (session !== this.session) throw new Error("SEA opening load was cancelled");
 			if (first === undefined)
 				throw new Error("SEA opening load ended before its initial state");
 			const snapshot = first.kind === "snapshot" ? first : undefined;
+			if (snapshot !== undefined && snapshot.root.kind !== "node")
+				throw new Error("invalid direct snapshot root");
 			this.pendingEventItem = snapshot === undefined ? first : undefined;
 			this.eventResumeAfter = this.openingReference ?? snapshot?.atEvent;
 			return snapshot === undefined
 				? undefined
 				: {
 						id: encodePosition(snapshot.atEvent),
-						root: snapshot.root.bytes,
+						publishedRoot: snapshot.root.bytes,
+						projected: false,
 						atEvent: encodePosition(snapshot.atEvent),
 					};
-		})();
+		})().catch((error: unknown) => {
+			if (session === this.session) {
+				this.contentStream?.cancel();
+				this.eventStream?.cancel();
+			}
+			throw error;
+		});
 		return this.openingLoad;
 	}
 
 	/** Drains prefetch independently of event delivery; errors remain observable after startup. */
-	private startContent(stream: SeaStream<SeaBlobTreeItem>): void {
+	private startContent(stream: SeaStream<SeaBlobTreeItem>, reader?: SummaryReader): void {
 		this.contentStream = stream;
 		this.contentTask = (async () => {
 			try {
 				for (;;) {
 					const item = await stream.next();
 					if (this.contentStream !== stream || item === undefined) return;
+					reader?.accept(item);
 					this.cacheContent(item);
 				}
 			} catch (error) {
@@ -480,13 +511,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		}
 		const size =
 			item.id.bytes.length +
-			(item.kind === "blob"
-				? item.bytes.length
-				: item.entries.reduce(
-						(total, entry) =>
-							total + encoder.encode(entry.name).length + entry.child.bytes.length,
-						0,
-					));
+			(item.kind === "blob" ? item.bytes.length : item.children.length * 33);
 		if (size > this.cacheBytes || this.cacheObjects === 0) return;
 		while (
 			this.contentBytes + size > this.cacheBytes ||
@@ -539,7 +564,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				const items = await this.readContents(
 					session,
 					batch.map((read) => read.id),
-					queue.generation,
+					{ generation: queue.generation },
 				);
 				for (const [index, read] of batch.entries()) {
 					const item = items[index];
@@ -560,8 +585,44 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private async readContents(
 		session: SeaSession,
 		ids: readonly SeaTreeId[],
-		generation = this.contentGeneration,
+		options: {
+			generation?: number;
+			hint?: SeaBlobTreeHint;
+			accept?: (item: SeaBlobTreeItem) => void;
+		} = {},
 	): Promise<SeaBlobTreeItem[]> {
+		const found = new Map<string, SeaBlobTreeItem>();
+		await this.consumeContents(session, ids, {
+			...options,
+			accept: (item, requested) => {
+				options.accept?.(item);
+				if (requested) found.set(contentKey(item.id), copyContent(item));
+			},
+		});
+		return ids.map((id) => {
+			const item = found.get(contentKey(id));
+			if (item === undefined)
+				throw new Error("SEA content response omitted its requested root");
+			return item;
+		});
+	}
+
+	/** Delivers borrowed items as they arrive and tracks only outstanding identities across batches. */
+	private async consumeContents(
+		session: SeaSession,
+		ids: readonly SeaTreeId[],
+		{
+			generation = this.contentGeneration,
+			hint = noExtras,
+			accept,
+			opening = false,
+		}: {
+			generation?: number;
+			hint?: SeaBlobTreeHint;
+			accept: (item: SeaBlobTreeItem, requested: boolean) => void;
+			opening?: boolean;
+		},
+	): Promise<void> {
 		this.checkContentFailure();
 		if (
 			ids.some((id) => !this.contentCache.has(contentKey(id))) &&
@@ -570,24 +631,34 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			await this.contentTask;
 		}
 		this.checkContentFailure();
-		const requested = new Map(ids.map((id) => [contentKey(id), id]));
-		const found = new Map<string, SeaBlobTreeItem>();
-		for (const key of requested.keys()) {
+		const missing = new Map(ids.map((id) => [contentKey(id), id]));
+		for (const key of missing.keys()) {
 			const cached = this.contentCache.get(key);
-			if (cached !== undefined) found.set(key, copyContent(cached.item));
+			if (cached !== undefined) {
+				missing.delete(key);
+				accept(cached.item, true);
+			}
 		}
-		let missing = [...requested].filter(([key]) => !found.has(key));
-		while (missing.length > 0) {
-			const roots = missing.slice(0, directoryReadBatchSize).map(([, id]) => id);
+		while (missing.size > 0) {
+			if (opening && session !== this.session)
+				throw new Error("SEA opening load was cancelled");
+			const roots: SeaTreeId[] = [];
+			for (const id of missing.values()) {
+				roots.push(id);
+				if (roots.length === directoryReadBatchSize) break;
+			}
 			const pendingRoots = new Set(roots.map(contentKey));
 			const onlyBlobs = roots.every((root) => root.kind === "blob");
 			const firstRoot = roots[0];
 			if (firstRoot === undefined) throw new Error("SEA content request has no roots");
-			const stream = session.getBlobTrees(roots, this.loadingHint);
+			const stream = session.getBlobTrees(roots, hint);
+			if (opening) this.openingReads.add(stream);
 			try {
 				let first = true;
 				for (;;) {
 					const item = await this.observeContent(stream.next());
+					if (opening && session !== this.session)
+						throw new Error("SEA opening load was cancelled");
 					if (first && (item === undefined || contentKey(item.id) !== contentKey(firstRoot))) {
 						throw new Error("SEA content response omitted its requested root");
 					}
@@ -595,7 +666,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					if (item.kind !== item.id.kind) throw new Error("SEA content has an incorrect kind");
 					first = false;
 					const key = contentKey(item.id);
-					if (requested.has(key)) found.set(key, copyContent(item));
+					accept(item, missing.delete(key));
 					if (generation === this.contentGeneration) this.cacheContent(item);
 					pendingRoots.delete(key);
 					if (onlyBlobs && pendingRoots.size === 0) {
@@ -603,16 +674,10 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					}
 				}
 			} finally {
+				if (opening) this.openingReads.delete(stream);
 				stream.cancel();
 			}
-			missing = missing.filter(([key]) => !found.has(key));
 		}
-		return ids.map((id) => {
-			const item = found.get(contentKey(id));
-			if (item === undefined)
-				throw new Error("SEA content response omitted its requested root");
-			return item;
-		});
 	}
 
 	/** Opens the neutral relay without adding signal traffic to event history. */
@@ -636,7 +701,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					await session.submit(
 						decodePosition(referencePosition),
 						payload,
-						blobTree === undefined ? undefined : { kind: "directory", bytes: blobTree },
+						blobTree === undefined ? undefined : { kind: "node", bytes: blobTree },
 					),
 				);
 			if (blobTree !== undefined)
@@ -711,27 +776,29 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Returns the latest SEA snapshot in the driver's byte-position representation. */
 	public async latestSnapshot(): ReturnType<SeaDriverClient["latestSnapshot"]> {
-		const snapshot = await this.withArchiveSession((session) => session.getSnapshot());
-		return snapshot === undefined
-			? undefined
-			: {
-					id: encodePosition(snapshot.atEvent),
-					root: snapshot.root.bytes,
-					atEvent: encodePosition(snapshot.atEvent),
-				};
+		return this.lookupSnapshot();
 	}
 
 	/** Looks up an exact snapshot rather than accepting an earlier bounded selection. */
 	public async snapshot(id: Uint8Array): ReturnType<SeaDriverClient["snapshot"]> {
-		const position = decodePosition(id);
-		const snapshot = await this.withArchiveSession((session) => session.getSnapshot(position));
-		return snapshot === undefined || snapshot.atEvent !== position
-			? undefined
-			: {
-					id: encodePosition(snapshot.atEvent),
-					root: snapshot.root.bytes,
-					atEvent: encodePosition(snapshot.atEvent),
-				};
+		if (id.length === 32) return undefined;
+		return this.lookupSnapshot(decodePosition(id));
+	}
+
+	/** Snapshot probes and version listing do not read wrapper or summary content. */
+	private lookupSnapshot(position?: bigint): Promise<DriverSnapshot | undefined> {
+		return this.withArchiveSession(async (session) => {
+			const snapshot = await session.getSnapshot(position);
+			if (snapshot === undefined || (position !== undefined && snapshot.atEvent !== position))
+				return undefined;
+			if (snapshot.root.kind !== "node") throw new Error("invalid SEA snapshot root");
+			return {
+				id: encodePosition(snapshot.atEvent),
+				publishedRoot: snapshot.root.bytes,
+				projected: !this.direct,
+				atEvent: encodePosition(snapshot.atEvent),
+			};
+		});
 	}
 
 	/** Retains an upload without advancing the latest snapshot before a matching proposal. */
@@ -768,7 +835,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				decodePosition(expectedParent),
 				this.snapshotFence,
 				position,
-				{ kind: "directory", bytes: root },
+				{ kind: "node", bytes: root },
 			);
 			return encodePosition(snapshot.atEvent);
 		}
@@ -780,7 +847,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			position = await this.current().submit(
 				undefined,
 				encoder.encode(JSON.stringify({ seaFluid: "initialize", version: 1 })),
-				{ kind: "directory", bytes: root },
+				{ kind: "node", bytes: root },
 			);
 			this.positionSequences.set(position, 0n);
 			this.sequencePositions.set(0n, position);
@@ -807,15 +874,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				]),
 		};
 		const session = this.current();
-		const entries = await session.getDirectory({ kind: "directory", bytes: root });
-		if (entries.some((entry) => entry.name === projectionBlobName))
-			throw new Error("summary uses the reserved Fluid projection path");
 		const metadata = await session.putBlob(encoder.encode(JSON.stringify(checkpoint)));
-		const snapshotRoot = await session.putDirectory(
-			[...entries, { name: projectionBlobName, child: metadata }].sort((a, b) =>
-				a.name.localeCompare(b.name),
-			),
-		);
+		const snapshotRoot = await session.putNode([metadata, { kind: "node", bytes: root }]);
 		const snapshot = await this.current().publishSnapshot(
 			decodePosition(expectedParent),
 			this.snapshotFence,
@@ -957,40 +1017,148 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		});
 	}
 
-	/** Converts a flattened Fluid summary into immutable SEA directories. */
+	/** Converts a flattened Fluid summary into ordered nodes with ordinary names blobs. */
 	public async publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication> {
-		const root: DirectoryNode = { children: new Map() };
-		for (const entry of entries)
-			insert(root, decoder.decode(entry.path).split("/"), { kind: "blob", bytes: entry.blob });
-		const tree = await this.publishDirectory(root);
+		const root = new SummaryDirectory();
+		for (const entry of entries) root.insert(entry);
+		const digest = await new SummaryWriter(this).write(root);
 		return {
-			digest: tree.bytes,
+			digest,
 			entryCount: entries.length,
 			persistedBytes: 0n,
 			deduplicated: false,
 		};
 	}
 
-	/** Publishes only this directory; existing subtree identities remain shared. */
-	public async uploadDirectory(entries: readonly SeaDirectoryEntry[]): Promise<Uint8Array> {
-		return (await this.current().putDirectory(entries)).bytes;
+	/** Publishes only these references, including raw attachment edges. */
+	public async uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array> {
+		return (await this.current().putNode(children)).bytes;
 	}
 
-	/** Reads one directory using prefetched content when available. */
-	public fetchDirectory(digest: Uint8Array): Promise<readonly SeaDirectoryEntry[]> {
+	/** Requests only the specified child, never a speculative subtree for a path lookup. */
+	public fetchNode(
+		digest: Uint8Array,
+		target?: 0 | 1,
+	): ReturnType<SeaDriverClient["fetchNode"]> {
+		return this.withArchiveSession((session) => this.readNode(session, digest, target));
+	}
+
+	/** Isolates targeted budgets by root, sharing identical in-flight calls within one session. */
+	private async readNode(
+		session: SeaSession,
+		digest: Uint8Array,
+		target?: 0 | 1,
+	): ReturnType<SeaDriverClient["fetchNode"]> {
+		const hint = {
+			blobChildPrefix: target === 0 ? 1 : 0,
+			maxExtraItems:
+				target === undefined ? 0 : Math.min(1, this.loadingHint.maxExtraItems ?? 0),
+		};
+		const key = `${bytesKey(digest)}:${hint.blobChildPrefix}:${hint.maxExtraItems}`;
+		const reads =
+			this.nodeReads.get(session) ??
+			new Map<string, ReturnType<SeaDriverClient["fetchNode"]>>();
+		this.nodeReads.set(session, reads);
+		let result = reads.get(key);
+		if (result === undefined) {
+			result = (async () => {
+				let expected: SeaTreeId | undefined;
+				let prefetched: SeaBlobTreeItem | undefined;
+				const [node] = await this.readContents(session, [{ kind: "node", bytes: digest }], {
+					hint,
+					accept: (item) => {
+						if (target === undefined) return;
+						if (item.kind === "node" && bytesKey(item.id.bytes) === bytesKey(digest)) {
+							expected = item.children[target];
+						} else if (
+							expected !== undefined &&
+							contentKey(item.id) === contentKey(expected)
+						) {
+							prefetched = item;
+						}
+					},
+				});
+				if (node?.kind !== "node") throw new Error("SEA content is not a node");
+				return {
+					children: node.children,
+					...(prefetched === undefined ? {} : { prefetched }),
+				};
+			})();
+			reads.set(key, result);
+		}
+		try {
+			const { children, prefetched } = await result;
+			return {
+				children: children.map(copyId),
+				...(prefetched === undefined ? {} : { prefetched: copyContent(prefetched) }),
+			};
+		} finally {
+			reads.delete(key);
+			if (reads.size === 0) this.nodeReads.delete(session);
+		}
+	}
+
+	/** Validates the projected layout before either child is used, including during restore. */
+	private async resolveWrapper(session: SeaSession, digest: Uint8Array, target?: 0 | 1) {
+		const { children, prefetched } = await this.readNode(session, digest, target);
+		const [metadata, summary] = children;
+		if (children.length !== 2 || metadata?.kind !== "blob" || summary?.kind !== "node")
+			throw new Error("invalid Fluid projection wrapper");
+		return { metadata, summaryRoot: summary.bytes, prefetched };
+	}
+
+	/** Resolves a tagged root without loading the projection checkpoint. */
+	public resolveSnapshot(
+		publishedRoot: Uint8Array,
+		readSummary: boolean,
+	): ReturnType<SeaDriverClient["resolveSnapshot"]> {
 		return this.withArchiveSession(async (session) => {
-			const item = await this.readContent(session, { kind: "directory", bytes: digest });
-			if (item.kind !== "directory") throw new Error("SEA content is not a directory");
-			return item.entries;
+			const { summaryRoot, prefetched } = await this.resolveWrapper(
+				session,
+				publishedRoot,
+				readSummary ? 1 : undefined,
+			);
+			return {
+				summaryRoot,
+				...(prefetched === undefined ? {} : { prefetchedRoot: prefetched }),
+			};
 		});
 	}
 
-	/** Converts immutable SEA directories back to the driver's flattened summary representation. */
-	public async fetchSummary(digest: Uint8Array): Promise<readonly SummaryEntry[]> {
-		return this.withArchiveSession(async (session) => {
-			const entries: SummaryEntry[] = [];
-			await this.flattenDirectory(session, { kind: "directory", bytes: digest }, "", entries);
-			return entries.filter((entry) => decoder.decode(entry.path) !== projectionBlobName);
+	/** Reads only a summary root. Wrapper interpretation belongs to explicit snapshot resolution. */
+	public fetchSummary(
+		digest: Uint8Array,
+		prefetchedRoot?: SeaBlobTreeItem,
+	): Promise<readonly SummaryEntry[]> {
+		return this.withArchiveSession((session) => {
+			const reader = new SummaryReader();
+			if (prefetchedRoot !== undefined) {
+				if (
+					prefetchedRoot.kind !== "node" ||
+					bytesKey(prefetchedRoot.id.bytes) !== bytesKey(digest)
+				)
+					throw new Error("incorrect prefetched summary root");
+				reader.accept(prefetchedRoot);
+			}
+			return this.reconstruct(session, digest, reader);
+		});
+	}
+
+	/** Completes an opening or demand graph with full policy for nodes and no extras for names. */
+	private reconstruct(
+		session: SeaSession,
+		digest: Uint8Array,
+		reader: SummaryReader,
+		opening = false,
+	): Promise<SummaryEntry[]> {
+		const generation = this.contentGeneration;
+		return reader.finish(digest, async (roots, metadata) => {
+			await this.consumeContents(session, roots, {
+				generation,
+				opening,
+				hint: metadata ? noExtras : this.loadingHint,
+				accept: (item) => reader.accept(item),
+			});
 		});
 	}
 
@@ -1010,6 +1178,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.sessionIdentity = undefined;
 		this.contentStream?.cancel();
 		this.contentStream = undefined;
+		for (const stream of this.openingReads) stream.cancel();
+		this.openingReads.clear();
 		this.contentTask = undefined;
 		this.contentFailure = undefined;
 		this.contentObservers.clear();
@@ -1094,7 +1264,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			const previous = this.sequencePositions.get(0n);
 			if (
 				message.version !== 1 ||
-				item.blobTree?.kind !== "directory" ||
+				item.blobTree?.kind !== "node" ||
 				(previous !== undefined ? previous !== item.position : this.nextSequence !== 1n)
 			)
 				throw new Error("invalid Fluid initialization event");
@@ -1147,50 +1317,6 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.positionSequences.set(position, sequence);
 		this.sequencePositions.set(sequence, position);
 		return sequence;
-	}
-
-	/** Publishes child directories before their parent. */
-	private async publishDirectory(node: DirectoryNode): Promise<SeaTreeId> {
-		const entries: SeaDirectoryEntry[] = [];
-		for (const [name, child] of [...node.children].sort(([left], [right]) =>
-			left.localeCompare(right),
-		)) {
-			entries.push({
-				name,
-				child: "children" in child ? await this.publishDirectory(child) : child,
-			});
-		}
-		return this.current().putDirectory(entries);
-	}
-
-	/** Walks summary directories without interpreting blob contents. */
-	private async flattenDirectory(
-		session: SeaSession,
-		directory: SeaTreeId,
-		prefix: string,
-		entries: SummaryEntry[],
-	): Promise<void> {
-		const pending = [{ directory, prefix }];
-		while (pending.length > 0) {
-			const batch = pending.splice(0, directoryReadBatchSize);
-			const contents = await this.readContents(
-				session,
-				batch.map((item) => item.directory),
-			);
-			for (const [index, item] of batch.entries()) {
-				const content = contents[index];
-				if (content?.kind !== "directory") throw new Error("SEA content is not a directory");
-				for (const entry of content.entries) {
-					const path = item.prefix.length === 0 ? entry.name : `${item.prefix}/${entry.name}`;
-					if (entry.child.kind === "directory")
-						pending.push({ directory: entry.child, prefix: path });
-					else entries.push({ path: encoder.encode(path), blob: entry.child.bytes });
-				}
-			}
-		}
-		entries.sort((left, right) =>
-			decoder.decode(left.path).localeCompare(decoder.decode(right.path)),
-		);
 	}
 }
 
@@ -1265,23 +1391,6 @@ function isUnsignedInteger(value: unknown): value is string {
 	return typeof value === "string" && /^(?:0|[1-9][0-9]*)$/u.test(value);
 }
 
-/** Inserts a summary path while rejecting ambiguous directory/blob collisions. */
-function insert(directory: DirectoryNode, parts: readonly string[], leaf: SeaTreeId): void {
-	const [name, ...rest] = parts;
-	if (name === undefined || name.length === 0)
-		throw new Error("summary path contains an empty segment");
-	if (rest.length === 0) {
-		directory.children.set(name, leaf);
-		return;
-	}
-	const existing = directory.children.get(name);
-	if (existing !== undefined && !("children" in existing))
-		throw new Error("summary path collides with a blob");
-	const child = existing ?? { children: new Map<string, DirectoryNode | SeaTreeId>() };
-	directory.children.set(name, child);
-	insert(child as DirectoryNode, rest, leaf);
-}
-
 /** Encodes a canonical SEA position without precision loss. */
 function encodePosition(position: bigint): Uint8Array {
 	const bytes = new Uint8Array(8);
@@ -1303,16 +1412,19 @@ function contentKey(id: SeaTreeId): string {
 	return `${id.kind}:${bytesKey(id.bytes)}`;
 }
 
+/** Keeps mutable typed array storage private to each reader. */
+function copyId(id: SeaTreeId): SeaTreeId {
+	return { kind: id.kind, bytes: id.bytes.slice() };
+}
+
+/** Returns independent payloads and references to callers sharing a read. */
 function copyContent(item: SeaBlobTreeItem): SeaBlobTreeItem {
-	const id = { kind: item.id.kind, bytes: item.id.bytes.slice() };
+	const id = copyId(item.id);
 	return item.kind === "blob"
 		? { kind: "blob", id, bytes: item.bytes.slice() }
 		: {
-				kind: "directory",
+				kind: "node",
 				id,
-				entries: item.entries.map((entry) => ({
-					name: entry.name,
-					child: { kind: entry.child.kind, bytes: entry.child.bytes.slice() },
-				})),
+				children: item.children.map(copyId),
 			};
 }

@@ -8,14 +8,74 @@ import { setImmediate } from "node:timers/promises";
 
 import { ContainerRuntime } from "@fluidframework/container-runtime/internal";
 import type { FluidContainer } from "@fluidframework/driver-definitions/internal";
-import { createMemoryService } from "@fluidframework/sea-typescript/internal";
+import {
+	createMemoryService,
+	type SeaBlobTreeHint,
+} from "@fluidframework/sea-typescript/internal";
 import { makeStubDataStoreKind } from "@fluidframework/shared-object-base/internal";
-import { spy, useFakeTimers } from "sinon";
+import { spy, stub, useFakeTimers } from "sinon";
 
-import { createSeaServiceClient } from "../index.js";
+import { createSeaServiceClient, SeaSessionDriverClient } from "../index.js";
 import { SeaDocumentStorage } from "../storage.js";
 
 describe("SEA ServiceClient", () => {
+	it("prefetches the projected summary lazily by default and respects a zero budget", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const containers: FluidContainer[] = [];
+		const original = SeaSessionDriverClient.prototype.publishSummary;
+		const upload = stub(SeaSessionDriverClient.prototype, "publishSummary").callsFake(
+			async function (this: SeaSessionDriverClient, entries) {
+				const leaf = entries[0];
+				assert.ok(leaf);
+				const path = new TextEncoder().encode(`${"nested/".repeat(20)}blob`);
+				return original.call(this, [...entries, { path, blob: leaf.blob }]);
+			},
+		);
+		try {
+			const root = makeStubDataStoreKind("deep-service-root");
+			const writer = createSeaServiceClient({
+				oldestSupportedClient: "2.20.0",
+				openSession: service.open,
+			});
+			for (const enabled of [true, false]) {
+				const source = await writer.createAttachedContainer(root);
+				containers.push(source);
+				assert.ok(upload.called);
+				const hints: (SeaBlobTreeHint | undefined)[] = [];
+				const reader = createSeaServiceClient({
+					oldestSupportedClient: "2.20.0",
+					...(enabled ? {} : { maxExtraItems: 0 }),
+					openSession: async (id, options) => {
+						const session = await service.open(id, options);
+						return {
+							...session,
+							getBlobTrees: (roots, hint) => {
+								if (roots.some((item) => item.kind === "node")) hints.push(hint);
+								return session.getBlobTrees(roots, hint);
+							},
+						};
+					},
+				});
+				const loaded = await reader.loadContainer(source.id, async () => root);
+				containers.push(loaded);
+				if (enabled) {
+					assert.ok(
+						hints.some((hint) => hint?.blobChildPrefix === 1 && hint.maxExtraItems === 4096),
+					);
+					assert.ok(hints.length < 6);
+				} else {
+					assert.ok(hints.length >= 20, JSON.stringify(hints));
+					assert.ok(hints.every((hint) => hint?.maxExtraItems === 0));
+				}
+			}
+		} finally {
+			upload.restore();
+			for (const container of containers) container.close();
+			await setImmediate();
+			service.close();
+		}
+	});
+
 	it("automatically summarizes attached changes and reloads the acknowledged snapshot", async () => {
 		const service = await createMemoryService({ environment: "node" });
 		const clock = useFakeTimers({

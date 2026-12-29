@@ -33,11 +33,12 @@ import {
 } from "@fluidframework/tree/alpha";
 import type { ILocalFluidHandle } from "@fluidframework/core-interfaces/internal";
 
-import { BlobHandles, byteKey, type BlobReferences } from "./blobHandles.js";
+import { BlobHandles, blobDigest, byteKey, type BlobReferences } from "./blobHandles.js";
 import { decodeSnapshotBlobs, encodeSnapshotBlobs, isHandlePayload } from "./snapshotBlobs.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const metadataPath = ".sea-direct";
 
 /** Scheduling policy for the runtime-free host. @internal */
@@ -262,8 +263,10 @@ export class DirectSharedTreeClient {
 				"Direct SharedTree requires snapshot-plus-live loading",
 			);
 			const snapshot = await client.loadDirectSnapshot();
-			let entries = snapshot === undefined ? [] : await client.fetchSummary(snapshot.root);
-			let blobs = new Map(entries.map((entry) => [decoder.decode(entry.path), entry.blob]));
+			let entries = snapshot?.entries ?? [];
+			let blobs = new Map(
+				entries.map((entry) => [pathDecoder.decode(entry.path), entry.blob]),
+			);
 			const fetchedBlobs = new Map<string, Promise<Uint8Array>>();
 			if (snapshot !== undefined && client.fetchBlobs !== undefined) {
 				const selected =
@@ -330,7 +333,9 @@ export class DirectSharedTreeClient {
 				}
 				if (metadata?.version === 4) {
 					entries = await decodeSnapshotBlobs(entries, host.blobs, fetchedBlobs, byteKey);
-					blobs = new Map(entries.map((entry) => [decoder.decode(entry.path), entry.blob]));
+					blobs = new Map(
+						entries.map((entry) => [pathDecoder.decode(entry.path), entry.blob]),
+					);
 				}
 				const snapshotTree = SeaDocumentStorage.snapshotTree(byteKey(snapshot.id), entries);
 				await host.tree.kernel.loadCore({
@@ -350,7 +355,7 @@ export class DirectSharedTreeClient {
 				});
 				if (metadata?.version === 4) {
 					host.summaryBaseline = {
-						root: snapshot.root.slice(),
+						root: snapshot.publishedRoot.slice(),
 						sequenceNumber: metadata.sequenceNumber,
 					};
 				}
@@ -483,16 +488,16 @@ export class DirectSharedTreeClient {
 				const pending = this.pending.find((message) => message.session === undefined);
 				if (pending === undefined) return;
 				const blobReferences = await this.blobs.uploadReferences(pending.handles);
-				const attachments = Object.entries(blobReferences);
+				const attachments = Object.values(blobReferences);
 				const blobTree =
 					attachments.length === 0
 						? undefined
-						: await new SeaDocumentStorage(this.client).uploadSummaryTree({
-								type: 1,
-								tree: Object.fromEntries(
-									attachments.map(([id, digest]) => [id, { type: 4, id: digest }]),
-								),
-							});
+						: await this.client.uploadNode(
+								attachments.map((digest) => ({
+									kind: "blob",
+									bytes: blobDigest(digest),
+								})),
+							);
 				if (generation !== this.generation || this.connectionState !== "connected") return;
 				pending.session = this.session.slice();
 				await this.client.submitEvent(

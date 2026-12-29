@@ -215,7 +215,7 @@ The snapshot workload seeds populated SharedTrees before measuring fresh-client 
 It compares direct Sea with the editor's prefetch hint (`direct`), direct Sea without that hint (`direct-demand`), Fluid over Sea (`sea-fluid`), and Fluid over Tinylicious (`tinylicious`).
 The `direct-demand` case disables opening prefetch, but both direct cases bulk-fetch snapshot blobs before kernel loading.
 It is a current-code configuration control, not a historical revision.
-The default `prefetchItems` is 4096, selecting directories only, and the explicit Sea `maxConnections` is 16.
+The default `prefetchItems` is 4096, selecting nodes and their first child blobs (directory names), and the explicit Sea `maxConnections` is 16.
 Earlier collections used a 256-item directory-and-blob hint and demand-driven kernel reads; retain that distinction when comparing results.
 Override these separately for diagnostic runs, retaining the changed configuration in the report.
 Set `prefetchBlobs: true` to select the host's eager blob policy, including blobs in the direct opening hint as well as directories.
@@ -226,6 +226,8 @@ This option defaults to zero and currently requires direct-only `cases`.
 The load records ready latency separately from the later handle read, verifies every payload byte, and checks that the first handle read makes one driver read in lazy mode and none in eager mode.
 Handle-read timing and read counts are retained in each sample.
 The benchmark also records content identities and decoded payload bytes at the remote-session boundary, below the driver's cache.
+Each ordered node contributes four count bytes plus 33 bytes per typed child; names count separately as ordinary blobs.
+Direct opening now includes summary reconstruction in its `snapshot` span rather than requiring a second `manifest` call.
 It distinguishes opening-prefetch receipts from explicit demand requests.
 For the distinct application payload it checks that lazy opening receives no payload, and that eager opening receives it before the later handle read.
 Handle availability and full-byte verification have separate timestamps and durations; `blobReadMilliseconds` excludes verification.
@@ -301,6 +303,8 @@ Open-loop samples include scheduler lag and latency measured from the intended a
 The measurement window includes at least the full offered-load interval and drains all admitted requests.
 Capacity includes validation and client disposal, unlike individual load latency.
 Storage-only reads pin the worker's selected snapshot, fetch its manifest and all unique blobs with eight readers, and check content fingerprints.
+Direct downloads reuse the opening manifest when its version matches the pin and otherwise resolve the pinned version explicitly.
+They do not replay event history.
 This standardized downloader is not the SharedTree loader's fetch schedule.
 Both workloads use a hot document; neither establishes cold-storage capacity or a production service limit.
 Increase duration, repetitions, and independent generators before making saturation or tail-latency claims.

@@ -6,7 +6,11 @@
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
-import { freePort, withChromium } from "../sea-integration-tests/browser/chromium.mjs";
+import {
+	freePort,
+	navigateToPage,
+	withChromium,
+} from "../sea-integration-tests/browser/chromium.mjs";
 
 const [siteRoot, transportUrl, certificateHash, shutdownMarker, snapshotPolicyArgument] =
 	process.argv.slice(2);
@@ -88,8 +92,9 @@ if (process.env.SEA_BROWSER_WEBTRANSPORT_URL) {
 	browserUrl.searchParams.set("primaryTransport", process.env.SEA_BROWSER_WEBTRANSPORT_URL);
 }
 try {
-	await withChromium(browserUrl.href, async (client) => {
+	await withChromium("about:blank", async (client) => {
 		await client.send("Runtime.enable");
+		await navigateToPage(client, browserUrl.href);
 		const evaluation = await client.send("Runtime.evaluate", {
 			expression: `(async () => {
             const deadline = Date.now() + 30000;

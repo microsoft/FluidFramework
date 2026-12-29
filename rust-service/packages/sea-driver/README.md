@@ -12,7 +12,8 @@ It retains at most 16 MiB and 1024 objects by default; either limit can be set t
 Missing or evicted items use explicit `getBlobTrees` requests.
 Content-stream errors are surfaced through content reads and event delivery, not hidden by fallback requests.
 Disconnect and recovery cancel both streams and clear the cache.
-Prefetch is opt-in; the Fluid projection remains separate and unchanged.
+The direct host and the standard projected Fluid factory select lazy prefetch by default.
+Lower-level callers can choose their own policy or omit it for roots only.
 
 ```typescript
 import {
@@ -22,15 +23,17 @@ import {
 
 function createDirectClient(openSession: SeaSessionFactory): SeaSessionDriverClient {
 	return new SeaSessionDriverClient(openSession, "seaSelected", {
-		loadingHint: { includeDescendantBlobs: false, maxExtraItems: 4096 },
+		loadingHint: { blobChildPrefix: 1, maxExtraItems: 4096 },
 		contentCacheBytes: 16 * 1024 * 1024,
 		contentCacheObjects: 1024,
 	});
 }
 ```
 
-Without `loadingHint`, `includeDescendantBlobs` defaults to `false` and `maxExtraItems` defaults to `0`.
-The direct editor opts into the example hint; this is not a global driver default.
+Without a host policy, omitted `blobChildPrefix` and `maxExtraItems` fields both default to `0`.
+Lazy loading selects the first child blob of each node (the names list); eager loading uses `0xffff_ffff` to include application blobs.
+Both modes traverse child nodes, preserve an explicitly selected budget, and otherwise allow 4096 extra items.
+Set `maxExtraItems: 0` to disable speculation, including for individual metadata reads.
 The factory must preserve opening options, including the hint and event reference.
 See the neutral [`load` and `getBlobTrees` examples](../sea-typescript/README.md#loading-and-fetching-content) for the underlying stream API.
 
@@ -38,9 +41,10 @@ See the neutral [`load` and `getBlobTrees` examples](../sea-typescript/README.md
 
 Both limits apply per driver client and must be nonnegative safe integers.
 The byte default is exactly 16,777,216 bytes.
-An object is one retained typed blob or directory identity, not an individual directory entry.
+An object is one retained typed blob or node identity, not an individual child.
 Blob accounting includes the identity digest and the decoded payload length.
-Directory accounting includes its identity digest, each child identity digest, and the UTF-8 byte length of each child name.
+Node accounting includes its identity digest and 33 bytes per typed reference.
+Names and checkpoints are ordinary blobs and consume the same object and byte budgets.
 These are retained-content budgets, not total JavaScript heap limits: map keys, object overhead, in-flight responses, and copies returned to callers are not included.
 In particular, the byte limit applies after decompression, not to the smaller stored or wire representation.
 Decoded blobs are not rehashed against their stored identities.
@@ -50,7 +54,7 @@ Insertion evicts the oldest inserted items until both budgets fit.
 Cache reads do not refresh insertion order; a repeated content delivery replaces its existing entry and refreshes that entry's insertion order.
 The cache uses typed identities, copies retained and returned data, and does not treat duplicate deliveries as stream completion.
 Summary traversal batches known directory misses into multi-root requests.
-Concurrent content cache misses in the same session are coalesced into batches of at most 16 unique identities.
+Concurrent individual blob misses in the same session are coalesced into batches of at most 16 unique identities.
 Duplicate readers share a request but receive independent copies.
 The queue admits one content-recovery stream at a time and remains pinned to its original session while admitted reads drain.
 For known bulk demand, `fetchBlobs(digests)` bypasses this small coalescing queue and requests up to 4,096 missing identities per service request.
@@ -63,14 +67,19 @@ The larger request limit requires an updated Sea service; older services can rej
 ### Startup coordination and measurement
 
 `loadDirectSnapshot` calls `load` with the opening event reference and hint, starts the content drain, then reads the first event-stream item.
-It returns when the selected snapshot or initial event/progress item is available, not when content prefetch is complete.
+When a snapshot is selected, it returns the snapshot metadata and its reconstructed entries together.
+The opening keeps only selection metadata for subsequent event coordination.
+Event-only callers can consume the initial event/progress item without reconstructing the tree.
 It does not issue another snapshot-selection request.
 The same event stream continues through catch-up and live delivery while content drains independently.
 
 A cache hit returns immediately after checking for a recorded content failure.
 A cache miss waits for the initial content stream to finish, then checks the cache again.
 It does not wake early when that particular item arrives.
-If the item is still missing, including after normal prefetch truncation or eviction, it issues a `getBlobTrees` request with the configured loading hint.
+If an item is still missing, the driver issues a `getBlobTrees` request with a hint specific to the read.
+During reconstruction, the driver discovers nodes from typed references before interpreting their names.
+It keeps the graph and parsed names only for this load, so eviction from the shared cache cannot force a repeat traversal.
+Missing names and explicit application blobs are fetched in batches with no extras.
 Directory traversal batches up to 4,096 identities into one request and consumes its bounded descendant prefetch before continuing.
 Only one directory-recovery stream is active per traversal.
 Directory traversal and content-recovery queues can run independently.
@@ -88,6 +97,24 @@ Cancelling an old subscription cannot cancel a replacement session's content str
 Delta disconnection invalidates both delivery pumps before closing either stream.
 Reconnect waits for the same outstanding signal and event cleanup, so expected cancellation is not reported as a live synchronization failure.
 
+## Summary layout
+
+Each named Fluid directory is an ordered Sea node.
+Its first child is a blob containing a UTF-8 JSON array of names; the remaining children correspond to those names in JavaScript UTF-16 code unit order.
+Names are not normalized. Empty segments, `.` and `..`, slashes, NUL and unpaired surrogates are invalid.
+The direct writer preserves empty directories as nodes referencing `[]`; flattened summaries omit empty directories.
+Both writers share names uploads within one summary only and use the returned stored identities.
+
+Direct snapshots publish the summary node itself.
+Projected snapshots publish `[checkpoint blob, summary node]`, without reserving any application name.
+`getVersions` returns the position as `id` and the published digest as `treeId`, prefixed with `w:` only for projected snapshots.
+Listing versions or probing a snapshot does not read content.
+`getSnapshotTree` resolves tagged wrappers; untagged digests always identify summary nodes.
+`downloadSummary` accepts snapshot handles or raw summary digests.
+Opening projection state or resolving a handle ancestor requests its first blob as the sole extra item.
+Reading the wrapped summary requests the child node instead, skipping the checkpoint.
+Each distinct target gets its own request budget, and only identical in-flight reads in one session share a result.
+
 ## Direct incremental summary storage
 
 `SeaDocumentStorage.uploadSummaryTree(summary, baseRoot)` uploads a direct-host summary without publishing it.
@@ -95,10 +122,10 @@ Tree and blob handles resolve against the immutable `baseRoot`; this need not be
 Handles and paths are validated before uploads start.
 The adapter reads only handle ancestors and shares those reads within an upload.
 A tree handle reuses its directory ID without traversing or rebuilding its descendants.
-New blobs retain the bounded upload worker pool, and explicitly represented directories are composed bottom-up.
-`SeaDriverClient.fetchDirectory` and `uploadDirectory` preserve typed child IDs, including empty directories.
-The flattened Fluid summary upload path is unchanged.
-Direct `submitEvent` calls can supply a directory root as the third argument to retain application blob references with the event.
+Names and new application blobs share an eight-worker pool, and explicitly represented directories are composed bottom-up.
+The flattened Fluid summary path uploads application blobs before collecting names.
+`SeaDriverClient.fetchNode` and `uploadNode` operate on raw, ordered, typed references.
+Direct `submitEvent` calls can supply an attachment node as the third argument to retain application blobs with the event.
 The non-direct Fluid path rejects that argument.
 `openDirectSession` can override descendant-blob prefetch with its fourth argument while preserving an explicitly configured item budget.
 The direct SharedTree host uses this override to keep its lazy or eager blob policy consistent across opening, loading, and reconnect.

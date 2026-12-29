@@ -287,7 +287,7 @@ describe("DirectSharedTreeClient recovery", () => {
 			await writer.host.summarize();
 			const snapshot = await writer.driver.latestSnapshot();
 			assert.ok(snapshot);
-			const entries = await writer.driver.fetchSummary(snapshot.root);
+			const entries = await writer.driver.fetchSummary(snapshot.publishedRoot);
 			assert.ok(
 				!entries.some(
 					(entry) => new TextDecoder().decode(entry.path) === ".sea-fluid-projection",
@@ -369,7 +369,7 @@ describe("DirectSharedTreeClient recovery", () => {
 		await writer.host.summarize();
 		const snapshot = await writer.driver.latestSnapshot();
 		assert.ok(snapshot);
-		const entries = await writer.driver.fetchSummary(snapshot.root);
+		const entries = await writer.driver.fetchSummary(snapshot.publishedRoot);
 		const entry = entries.find(
 			(item) => new TextDecoder().decode(item.path) === ".sea-direct",
 		);

@@ -16,7 +16,8 @@ import {
 
 import { SeaSessionDriverClient, type SeaSessionDriverOptions } from "../index.js";
 
-const hint: SeaBlobTreeHint = { includeDescendantBlobs: true, maxExtraItems: 256 };
+const hint: SeaBlobTreeHint = { blobChildPrefix: 0xffff_ffff, maxExtraItems: 256 };
+const noExtras = { blobChildPrefix: 0, maxExtraItems: 0 };
 const encode = (value: string): Uint8Array => new TextEncoder().encode(value);
 
 describe("SEA opening content", () => {
@@ -27,6 +28,7 @@ describe("SEA opening content", () => {
 		extra: {
 			width?: number;
 			depth?: number;
+			distinctNames?: boolean;
 			demand?: (stream: SeaStream<SeaBlobTreeItem>) => SeaStream<SeaBlobTreeItem>;
 			prefetchBlobs?: boolean;
 		} = {},
@@ -38,18 +40,26 @@ describe("SEA opening content", () => {
 		});
 		const writer = await service.open(undefined, { compression });
 		const blob = await writer.putBlob(compressedPayload ?? encode("prefetched value"));
-		const nested = await writer.putDirectory([{ name: "value", child: blob }]);
+		const valueNames = await writer.putBlob(encode('["value"]'));
+		const nested = await writer.putNode([valueNames, blob]);
 		const children = [{ name: "nested", child: nested }];
 		for (let index = 1; index < (extra.width ?? 1); index++) {
 			const child = await writer.putBlob(encode(`value ${index}`));
 			children.push({
 				name: `nested${index}`,
-				child: await writer.putDirectory([{ name: "value", child }]),
+				child: await writer.putNode([
+					extra.distinctNames ? await writer.putBlob(encode(`["value${index}"]`)) : valueNames,
+					child,
+				]),
 			});
 		}
-		let root = await writer.putDirectory(children);
+		children.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		let root = await writer.putNode([
+			await writer.putBlob(encode(JSON.stringify(children.map(({ name }) => name)))),
+			...children.map(({ child }) => child),
+		]);
 		for (let depth = 0; depth < (extra.depth ?? 0); depth++) {
-			root = await writer.putDirectory([{ name: "child", child: root }]);
+			root = await writer.putNode([await writer.putBlob(encode('["child"]')), root]);
 		}
 		const position = await writer.submit(undefined, encode("initial"));
 		const coordination = await writer.coordinateSnapshots("clientSelected");
@@ -94,6 +104,7 @@ describe("SEA opening content", () => {
 		return {
 			client,
 			blob,
+			nested,
 			root,
 			requests: () => requests,
 			loads: () => loads,
@@ -111,10 +122,71 @@ describe("SEA opening content", () => {
 		};
 	}
 
+	it("shares only identical target requests, never one extra item across distinct roots", async () => {
+		const test = await fixture({ loadingHint: hint, contentCacheObjects: 0 });
+		try {
+			const [left, right, nested, summary, rootOnly] = await Promise.all([
+				test.client.fetchNode(test.root.bytes, 0),
+				test.client.fetchNode(test.root.bytes, 0),
+				test.client.fetchNode(test.nested.bytes, 0),
+				test.client.fetchNode(test.root.bytes, 1),
+				test.client.fetchNode(test.root.bytes),
+			]);
+			assert.deepEqual(test.requestedRoots, [
+				[test.root],
+				[test.nested],
+				[test.root],
+				[test.root],
+			]);
+			const names = { blobChildPrefix: 1, maxExtraItems: 1 };
+			assert.deepEqual(test.requestedHints, [
+				names,
+				names,
+				{ blobChildPrefix: 0, maxExtraItems: 1 },
+				noExtras,
+			]);
+			assert.equal(left.prefetched?.kind, "blob");
+			assert.equal(nested.prefetched?.kind, "blob");
+			assert.deepEqual(summary.prefetched?.id, test.nested);
+			assert.equal(rootOnly.prefetched, undefined);
+			assert.deepEqual(left, right);
+			assert.notEqual(left.children[0]?.bytes, right.children[0]?.bytes);
+		} finally {
+			await test.close();
+		}
+	});
+
+	for (const [width, depth, contentCacheObjects] of [
+		[600, 0, 1024],
+		[1, 64, 0],
+	] as const) {
+		it(`uses prefetched nodes and names once with width ${width} and depth ${depth}`, async () => {
+			const test = await fixture(
+				{ loadingHint: { maxExtraItems: 4096 }, contentCacheObjects },
+				undefined,
+				undefined,
+				{
+					width,
+					depth,
+					distinctNames: true,
+					prefetchBlobs: false,
+				},
+			);
+			try {
+				assert.equal((await test.client.loadDirectSnapshot())?.entries.length, width);
+				assert.equal(test.requests(), 0);
+				assert.equal((await test.client.fetchSummary(test.root.bytes)).length, width);
+				assert.deepEqual(test.requestedRoots, [[test.root]]);
+			} finally {
+				await test.close();
+			}
+		});
+	}
+
 	for (const eager of [false, true]) {
 		it(`applies the direct host's ${eager ? "eager" : "lazy"} policy to opening and load`, async () => {
 			const test = await fixture(
-				{ loadingHint: { includeDescendantBlobs: !eager, maxExtraItems: 99 } },
+				{ loadingHint: { blobChildPrefix: 2, maxExtraItems: 99 } },
 				undefined,
 				undefined,
 				{ prefetchBlobs: eager },
@@ -122,7 +194,7 @@ describe("SEA opening content", () => {
 			try {
 				await test.client.loadDirectSnapshot();
 				assert.deepEqual(test.openingHint(), {
-					includeDescendantBlobs: eager,
+					blobChildPrefix: eager ? 0xffff_ffff : 1,
 					maxExtraItems: 99,
 				});
 				await test.client.fetchSummary(test.root.bytes);
@@ -132,7 +204,7 @@ describe("SEA opening content", () => {
 				await test.reopen();
 				await test.client.loadDirectSnapshot();
 				assert.deepEqual(test.openingHint(), {
-					includeDescendantBlobs: eager,
+					blobChildPrefix: eager ? 0xffff_ffff : 1,
 					maxExtraItems: 99,
 				});
 			} finally {
@@ -144,7 +216,10 @@ describe("SEA opening content", () => {
 	it("uses prefetched directories and decoded blobs without another request", async () => {
 		const test = await fixture();
 		try {
-			assert.deepEqual((await test.client.loadDirectSnapshot())?.root, test.root.bytes);
+			assert.deepEqual(
+				(await test.client.loadDirectSnapshot())?.publishedRoot,
+				test.root.bytes,
+			);
 			const entries = await test.client.fetchSummary(test.root.bytes);
 			assert.equal(new TextDecoder().decode(entries[0]?.path), "nested/value");
 			const value = await test.client.fetchBlob(test.blob.bytes);
@@ -302,15 +377,35 @@ describe("SEA opening content", () => {
 		});
 	}
 
-	it("splits explicit blob batches only at the service root limit", async () => {
+	it("consumes names without copying raw bytes across batches and retains explicit blobs", async () => {
+		let metadataReads = 0;
 		const test = await fixture(
 			{ loadingHint: {}, contentCacheObjects: 0 },
 			undefined,
 			undefined,
-			{ width: 4100 },
+			{
+				width: 4100,
+				distinctNames: true,
+				demand: (stream) => ({
+					cancel: () => stream.cancel(),
+					next: async () => {
+						const item = await stream.next();
+						if (item?.kind === "blob" && metadataReads < 4101) {
+							metadataReads++;
+							item.bytes.slice = () => assert.fail("unexpected copy of raw names");
+						}
+						return item;
+					},
+				}),
+			},
 		);
 		try {
 			const entries = await test.client.fetchSummary(test.root.bytes);
+			assert.equal(metadataReads, 4101);
+			assert.deepEqual(
+				test.requestedRoots.slice(-2).map((roots) => roots.length),
+				[4096, 5],
+			);
 			const before = test.requests();
 			assert.equal(
 				(await test.client.fetchBlobs(entries.map((entry) => entry.blob))).length,
@@ -382,34 +477,37 @@ describe("SEA opening content", () => {
 	});
 
 	it("recovers a wide summary in bounded multi-root requests", async () => {
-		const test = await fixture({ loadingHint: {} }, undefined, undefined, { width: 600 });
+		const test = await fixture({ loadingHint: {} }, undefined, undefined, {
+			width: 600,
+			distinctNames: true,
+		});
 		try {
-			await test.client.loadDirectSnapshot();
-			assert.equal((await test.client.fetchSummary(test.root.bytes)).length, 600);
+			assert.equal((await test.client.loadDirectSnapshot())?.entries.length, 600);
 			assert.deepEqual(
 				test.requestedRoots.map((roots) => roots.length),
-				[600],
+				[600, 601],
 			);
+			assert.deepEqual(test.requestedHints, [{}, noExtras]);
 		} finally {
 			await test.close();
 		}
 	});
 
 	it("prefetches descendant blobs when recovering missing directories", async () => {
-		const loadingHint = { includeDescendantBlobs: true, maxExtraItems: 2 };
+		const loadingHint = { blobChildPrefix: 0xffff_ffff, maxExtraItems: 2 };
 		const test = await fixture({ loadingHint }, undefined, undefined, { width: 4 });
 		try {
-			await test.client.loadDirectSnapshot();
-			const entries = await test.client.fetchSummary(test.root.bytes);
+			const entries = (await test.client.loadDirectSnapshot())?.entries;
+			assert.ok(entries);
 			assert.equal(entries.length, 4);
 			assert.deepEqual(
 				test.requestedRoots.map((roots) => roots.length),
-				[2],
+				[3],
 			);
 			assert.deepEqual(test.requestedHints, [loadingHint]);
 			const before = test.requests();
 			for (const entry of entries) {
-				if (new TextDecoder().decode(entry.path).match(/^nested[23]\//u)) {
+				if (new TextDecoder().decode(entry.path).match(/^nested1\//u)) {
 					await test.client.fetchBlob(entry.blob);
 				}
 			}
@@ -427,8 +525,8 @@ describe("SEA opening content", () => {
 			{ depth: 40 },
 		);
 		try {
-			await test.client.loadDirectSnapshot();
-			const entries = await test.client.fetchSummary(test.root.bytes);
+			const entries = (await test.client.loadDirectSnapshot())?.entries;
+			assert.ok(entries);
 			assert.equal(entries.length, 1);
 			assert.equal(
 				new TextDecoder().decode(entries[0]?.path),
@@ -449,11 +547,10 @@ describe("SEA opening content", () => {
 				{ width: 10 },
 			);
 			try {
-				await test.client.loadDirectSnapshot();
-				assert.equal((await test.client.fetchSummary(test.root.bytes)).length, 10);
+				assert.equal((await test.client.loadDirectSnapshot())?.entries.length, 10);
 				assert.deepEqual(
 					test.requestedRoots.map((roots) => roots.length),
-					contentCacheObjects === 0 ? [1, 10] : [10],
+					[10, 2],
 				);
 			} finally {
 				await test.close();
@@ -489,19 +586,18 @@ describe("SEA opening content", () => {
 			},
 		);
 		try {
-			await test.client.loadDirectSnapshot();
-			assert.equal((await test.client.fetchSummary(test.root.bytes)).length, 5);
+			const entries = (await test.client.loadDirectSnapshot())?.entries;
+			assert.equal(entries?.length, 5);
 			assert.deepEqual(
 				test.requestedRoots.map((roots) => roots.length),
-				[1, 5, 4, 3, 2, 1],
+				[5, 4, 3, 2, 1, 2, 1],
 			);
-			assert.equal(cancelled, 6);
+			assert.equal(cancelled, 7);
 			const before = test.requests();
-			const entries = await test.client.fetchSummary(test.root.bytes);
 			const blobs = await test.client.fetchBlobs(entries.map((entry) => entry.blob));
 			assert.equal(blobs.length, 5);
 			assert.deepEqual(
-				test.requestedRoots.slice(before + 6).map((roots) => roots.length),
+				test.requestedRoots.slice(before).map((roots) => roots.length),
 				[5, 4, 3, 2, 1],
 			);
 		} finally {
@@ -521,11 +617,7 @@ describe("SEA opening content", () => {
 			}),
 		});
 		try {
-			await test.client.loadDirectSnapshot();
-			await assert.rejects(
-				test.client.fetchSummary(test.root.bytes),
-				/omitted its requested root/,
-			);
+			await assert.rejects(test.client.loadDirectSnapshot(), /omitted its requested root/);
 			assert.equal(test.requests(), 1);
 			assert.equal(cancelled, 1);
 		} finally {
@@ -556,11 +648,7 @@ describe("SEA opening content", () => {
 			},
 		});
 		try {
-			await test.client.loadDirectSnapshot();
-			await assert.rejects(
-				test.client.fetchSummary(test.root.bytes),
-				(error) => error === failure,
-			);
+			await assert.rejects(test.client.loadDirectSnapshot(), (error) => error === failure);
 			assert.equal(requests, 2);
 			assert.equal(cancelled, 2);
 		} finally {
@@ -587,8 +675,7 @@ describe("SEA opening content", () => {
 	it("falls back for missing descendants and items above the byte budget", async () => {
 		const test = await fixture({ loadingHint: {}, contentCacheBytes: 1 });
 		try {
-			await test.client.loadDirectSnapshot();
-			assert.equal((await test.client.fetchSummary(test.root.bytes)).length, 1);
+			assert.equal((await test.client.loadDirectSnapshot())?.entries.length, 1);
 			await test.client.fetchBlob(test.blob.bytes);
 			assert.equal(test.requests(), 3);
 		} finally {
@@ -644,7 +731,6 @@ describe("SEA opening content", () => {
 			cancel: () => stream.cancel(),
 		}));
 		try {
-			await test.client.loadDirectSnapshot();
 			await test.client.readProjected();
 			const subscription = await test.client.subscribeProjected();
 			const reading = subscription.next();
@@ -699,14 +785,47 @@ describe("SEA opening content", () => {
 			};
 		});
 		try {
-			await test.client.loadDirectSnapshot();
 			await test.client.readProjected();
 			const old = await test.client.subscribeProjected();
 			await test.reopen();
-			await test.client.loadDirectSnapshot();
+			await test.client.readProjected();
 			old.cancel();
 			assert.deepEqual(cancelled, [true, false]);
 		} finally {
+			await test.close();
+		}
+	});
+
+	it("releases a pending names request when opening membership is replaced", async () => {
+		const started = new Deferred<void>();
+		const cancelled = new Deferred<void>();
+		const test = await fixture(
+			{ loadingHint: {}, contentCacheObjects: 0 },
+			undefined,
+			undefined,
+			{
+				demand: (stream) => ({
+					next: async () => {
+						if (test.requests() !== 2) return stream.next();
+						started.resolve();
+						await cancelled.promise;
+						return undefined;
+					},
+					cancel: () => {
+						if (test.requests() === 2) cancelled.resolve();
+						stream.cancel();
+					},
+				}),
+			},
+		);
+		try {
+			const opening = assert.rejects(test.client.loadDirectSnapshot(), /cancelled/u);
+			await started.promise;
+			await test.reopen();
+			await opening;
+			assert.equal((await test.client.loadDirectSnapshot())?.entries.length, 1);
+		} finally {
+			cancelled.resolve();
 			await test.close();
 		}
 	});
@@ -726,10 +845,11 @@ describe("SEA opening content", () => {
 			},
 		}));
 		try {
-			await test.client.loadDirectSnapshot();
+			const opening = test.client.loadDirectSnapshot();
 			await test.client.readProjected();
 			const subscription = await test.client.subscribeProjected();
 			test.client.disconnect();
+			await assert.rejects(opening, /cancelled/u);
 			assert.equal(cancelled, true);
 			await assert.rejects(subscription.next(), /subscription ended/u);
 		} finally {

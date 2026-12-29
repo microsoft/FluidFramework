@@ -22,7 +22,7 @@ describe("Generated Rust binding ownership", () => {
 	/** Opens raw generated sessions so TypeScript wrapper guards cannot satisfy these assertions. */
 	async function fixture() {
 		const service = new bindings.SeaMemoryService();
-		const options = new bindings.SeaSessionOptions(undefined, false, false, 0);
+		const options = new bindings.SeaSessionOptions(undefined, false, 0, 0);
 		const sessions: Generated.SeaSession[] = [];
 		cleanups.push(async () => {
 			for (const session of sessions) {
@@ -89,17 +89,18 @@ describe("Generated Rust binding ownership", () => {
 		}
 	});
 
-	it("rejects malformed raw directory inputs before publishing content", async () => {
+	it("rejects malformed raw node inputs before publishing content", async () => {
 		const { open } = await fixture();
 		const session = await open();
 		const blob = await session.putBlob(new Uint8Array([7]));
 		try {
-			const child = (): Generated.SeaTreeId => bindings.SeaTreeId.blob(blob.bytes);
-			await assert.rejects(session.putDirectory(["a"], []), { kind: "Rejected" });
-			await assert.rejects(session.putDirectory(["a", "a"], [child(), child()]), {
-				kind: "Rejected",
-			});
-			await assert.rejects(session.getDirectory(blob), { kind: "Rejected" });
+			const missing = bindings.SeaTreeId.node(new Uint8Array(32));
+			try {
+				await assert.rejects(session.putNode([blob, missing]), { kind: "Rejected" });
+			} finally {
+				missing.free();
+			}
+			await assert.rejects(session.getNode(blob), { kind: "Rejected" });
 			assert.throws(() => bindings.SeaTreeId.blob(new Uint8Array()), { kind: "Rejected" });
 			assert.deepEqual(await session.getBlob(blob), new Uint8Array([7]));
 		} finally {

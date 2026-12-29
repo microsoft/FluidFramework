@@ -98,13 +98,23 @@ describe("DirectSharedTreeClient blob handles", () => {
 	it("returns pending handles immediately, gates submission, and exposes successful upload", async () => {
 		const writer = await open();
 		const upload = writer.driver.uploadBlob.bind(writer.driver);
+		const uploads: Uint8Array[] = [];
+		let nodes = 0;
+		const uploadNode = writer.driver.uploadNode.bind(writer.driver);
+		writer.driver.uploadNode = async (children) => {
+			nodes++;
+			assert.deepEqual(children, [{ kind: "blob", bytes: uploads[0] }]);
+			return uploadNode(children);
+		};
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
 		});
 		writer.driver.uploadBlob = async (payload) => {
 			await gate;
-			return upload(payload);
+			const result = await upload(payload);
+			uploads.push(result.digest);
+			return result;
 		};
 		const source = bytes.slice();
 		const handle = writer.host.createBlob(source);
@@ -119,9 +129,7 @@ describe("DirectSharedTreeClient blob handles", () => {
 		const submit = writer.driver.submitEvent.bind(writer.driver);
 		writer.driver.submitEvent = async (...args) => {
 			submitted = true;
-			assert.ok(args[2], "application event must retain a native blob tree");
-			const references = await writer.driver.fetchSummary(args[2]);
-			assert.equal(references.length, 1);
+			assert.equal(args[2] !== undefined, writer.view.root.text === "initial");
 			return submit(...args);
 		};
 		writer.view.root.handles.insertAtEnd(handle);
@@ -132,6 +140,10 @@ describe("DirectSharedTreeClient blob handles", () => {
 		assert.equal(handle.payloadState, "shared");
 		assert.equal(shared, 1);
 		assert.equal(submitted, true);
+		writer.view.root.text = "without handles";
+		await writer.host.waitForIdle();
+		assert.equal(nodes, 1);
+		assert.equal(uploads.length, 1, "no redundant names blob");
 	});
 
 	it("resolves handles delivered by live operations without reading their payloads", async () => {
@@ -158,7 +170,7 @@ describe("DirectSharedTreeClient blob handles", () => {
 				await writer.host.summarize();
 				const snapshot = await writer.driver.latestSnapshot();
 				assert.ok(snapshot);
-				const entries = await writer.driver.fetchSummary(snapshot.root);
+				const entries = await writer.driver.fetchSummary(snapshot.publishedRoot);
 				const references = entries.filter((entry) =>
 					new TextDecoder().decode(entry.path).includes("/.handles/"),
 				);
@@ -249,7 +261,7 @@ describe("DirectSharedTreeClient blob handles", () => {
 		await writer.host.summarize();
 		const snapshot = await writer.driver.latestSnapshot();
 		assert.ok(snapshot);
-		const entries = await writer.driver.fetchSummary(snapshot.root);
+		const entries = await writer.driver.fetchSummary(snapshot.publishedRoot);
 		assert.ok(
 			entries.some((entry) => new TextDecoder().decode(entry.path).includes("/.handles/")),
 		);

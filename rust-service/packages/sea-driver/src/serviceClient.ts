@@ -37,6 +37,8 @@ import { SeaSessionDriverClient, type SeaSessionFactory } from "./sessionClient.
 export interface SeaServiceOptions extends ServiceOptions {
 	/** Opens fresh memberships in the same caller-owned service, with matching compression settings. */
 	readonly openSession: SeaSessionFactory;
+	/** Maximum speculative snapshot objects per request. Set to zero to disable prefetch. */
+	readonly maxExtraItems?: number;
 }
 
 /** Creates a Fluid service client over an injected local or remote SEA session factory.
@@ -107,7 +109,10 @@ function loaderOptions(options: SeaServiceOptions) {
 	return {
 		urlResolver,
 		documentServiceFactory: new SeaDriver(
-			async () => new SeaSessionDriverClient(options.openSession, "clientSelected"),
+			async () =>
+				new SeaSessionDriverClient(options.openSession, "clientSelected", {
+					loadingHint: { blobChildPrefix: 1, maxExtraItems: options.maxExtraItems ?? 4096 },
+				}),
 		),
 		clientDetailsOverride: { capabilities: { interactive: true } },
 		configProvider: wrapConfigProviderWithDefaults(undefined, {

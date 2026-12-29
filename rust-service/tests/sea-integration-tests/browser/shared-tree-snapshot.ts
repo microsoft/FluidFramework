@@ -70,7 +70,7 @@ interface ContentTraffic {
 	/** Complete remote items, not repeated cache reads or transport overhead. */
 	receipts: {
 		id: string;
-		kind: "blob" | "directory";
+		kind: "blob" | "node";
 		path: "opening" | "demand";
 		at: number;
 		payloadBytes: number;
@@ -97,13 +97,7 @@ function observeContent(
 					path,
 					at: performance.now(),
 					payloadBytes:
-						item.kind === "blob"
-							? item.bytes.byteLength
-							: 4 +
-								item.entries.reduce(
-									(sum, entry) => sum + 37 + new TextEncoder().encode(entry.name).byteLength,
-									0,
-								),
+						item.kind === "blob" ? item.bytes.byteLength : 4 + 33 * item.children.length,
 				});
 			}
 			return item;
@@ -181,7 +175,7 @@ async function timed<T>(name: string, action: () => Promise<T>): Promise<T> {
 	return result;
 }
 
-function seaClient(direct: boolean): SeaSessionDriverClient {
+function seaClient(direct: boolean, storageOnly = false): SeaSessionDriverClient {
 	const hash = Uint8Array.from(parameters.get("hash")?.match(/../gu) ?? [], (part) =>
 		Number.parseInt(part, 16),
 	);
@@ -205,6 +199,13 @@ function seaClient(direct: boolean): SeaSessionDriverClient {
 						);
 			return {
 				...session,
+				...(direct && storageOnly
+					? {
+							read: () => {
+								throw new Error("Direct storage downloads must not read event history");
+							},
+						}
+					: {}),
 				putBlob: async (payload) => {
 					const id = await session.putBlob(payload);
 					if (
@@ -234,9 +235,9 @@ function seaClient(direct: boolean): SeaSessionDriverClient {
 		direct ? "seaSelected" : "clientSelected",
 		{
 			loadingHint:
-				backend === "direct"
+				backend !== "direct-demand"
 					? {
-							includeDescendantBlobs: boolean("prefetchBlobs"),
+							blobChildPrefix: direct && boolean("prefetchBlobs") ? 0xffff_ffff : 1,
 							maxExtraItems: integer("prefetchItems", 4096),
 						}
 					: { maxExtraItems: 0 },
@@ -248,7 +249,8 @@ function seaClient(direct: boolean): SeaSessionDriverClient {
 	const fetchBlobs = client.fetchBlobs.bind(client);
 	client.fetchBlobs = async (ids) => timed("blobs", async () => fetchBlobs(ids));
 	const fetchSummary = client.fetchSummary.bind(client);
-	client.fetchSummary = async (id) => timed("manifest", async () => fetchSummary(id));
+	client.fetchSummary = async (...args) =>
+		timed("manifest", async () => fetchSummary(...args));
 	const load = client.loadDirectSnapshot.bind(client);
 	client.loadDirectSnapshot = async () => timed("snapshot", load);
 	const openDirectSession = client.openDirectSession.bind(client);
@@ -489,6 +491,7 @@ let downloadBaseline: { version: string; fingerprint: string } | undefined;
 async function download(id: string, scheduledAt = performance.now()) {
 	const started = performance.now();
 	let storage: IDocumentStorageService;
+	let opening: { id: string; treeId: string; tree: ISnapshotTree } | undefined;
 	let close: () => Promise<void>;
 	if (backend === "tinylicious") {
 		const resolver = new InsecureTinyliciousUrlResolver({
@@ -508,7 +511,7 @@ async function download(id: string, scheduledAt = performance.now()) {
 			throw error;
 		}
 	} else {
-		const client = seaClient(backend !== "sea-fluid");
+		const client = seaClient(backend !== "sea-fluid", true);
 		close = async () => {
 			client.disconnect();
 			await client.reconnect();
@@ -519,7 +522,17 @@ async function download(id: string, scheduledAt = performance.now()) {
 				await client.openSession(documentBytes(id), session);
 			} else {
 				await client.openDirectSession(documentBytes(id), session);
-				await client.loadDirectSnapshot();
+				const snapshot = await client.loadDirectSnapshot();
+				if (snapshot !== undefined) {
+					const version = documentHex(snapshot.id);
+					if (downloadBaseline === undefined || version === downloadBaseline.version) {
+						opening = {
+							id: version,
+							treeId: documentHex(snapshot.publishedRoot),
+							tree: SeaDocumentStorage.snapshotTree(version, snapshot.entries),
+						};
+					}
+				}
 			}
 			storage = new SeaDocumentStorage(client);
 		} catch (error) {
@@ -528,9 +541,10 @@ async function download(id: string, scheduledAt = performance.now()) {
 		}
 	}
 	try {
-		const version = (await storage.getVersions(downloadBaseline?.version ?? null, 1))[0];
+		const version =
+			opening ?? (await storage.getVersions(downloadBaseline?.version ?? null, 1))[0];
 		if (version === undefined) throw new Error("Missing download snapshot");
-		const tree = await storage.getSnapshotTree(version);
+		const tree = opening?.tree ?? (await storage.getSnapshotTree(version));
 		if (tree === null) throw new Error("Missing snapshot manifest");
 		const ids = new Set<string>();
 		const visit = (node: ISnapshotTree): void => {

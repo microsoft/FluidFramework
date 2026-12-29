@@ -4,7 +4,7 @@
  */
 
 import { createServer } from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { freePort, navigateToPage, withChromium } from "./chromium.mjs";
 
@@ -53,7 +53,10 @@ const server = createServer(async (request, response) => {
 				if (digest.length > 64) throw new Error("invalid fault fixture identity");
 			}
 			if (!/^[0-9a-f]{64}$/u.test(digest)) throw new Error("invalid fault fixture identity");
-			await writeFile(process.env.SEA_TEST_BLOB_FAULT_MARKER, digest);
+			// The recovery fixture polls for existence and consumes all 64 digits immediately.
+			const marker = process.env.SEA_TEST_BLOB_FAULT_MARKER;
+			await writeFile(`${marker}.pending`, digest, { flag: "wx" });
+			await rename(`${marker}.pending`, marker);
 			response.writeHead(200).end();
 			return;
 		}

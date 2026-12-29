@@ -25,6 +25,14 @@ export interface DeltaConnectionLifecycle {
 }
 
 // @internal
+export interface DriverSnapshot {
+    readonly atEvent?: Uint8Array;
+    readonly id: Uint8Array;
+    readonly projected: boolean;
+    readonly publishedRoot: Uint8Array;
+}
+
+// @internal
 export class Events {
     protected addListener(event: string, listener: Listener): this;
     protected emit(event: string, ...args: readonly unknown[]): void;
@@ -173,14 +181,15 @@ export interface SeaDriverClient {
     disconnect(session?: Uint8Array): void;
     fetchBlob(digest: Uint8Array): Promise<Uint8Array>;
     fetchBlobs?(digests: readonly Uint8Array[]): Promise<readonly Uint8Array[]>;
-    fetchDirectory(digest: Uint8Array): Promise<readonly SeaDirectoryEntry[]>;
-    fetchSummary(digest: Uint8Array): Promise<readonly SummaryEntry[]>;
-    latestSnapshot(): Promise<{
-        readonly id: Uint8Array;
-        readonly root: Uint8Array;
-        readonly atEvent?: Uint8Array;
-    } | undefined>;
-    loadDirectSnapshot?(): ReturnType<SeaDriverClient["latestSnapshot"]>;
+    fetchNode(digest: Uint8Array, target?: 0 | 1): Promise<{
+        readonly children: readonly SeaTreeId[];
+        readonly prefetched?: SeaBlobTreeItem;
+    }>;
+    fetchSummary(digest: Uint8Array, prefetchedRoot?: SeaBlobTreeItem): Promise<readonly SummaryEntry[]>;
+    latestSnapshot(): Promise<DriverSnapshot | undefined>;
+    loadDirectSnapshot?(): Promise<(DriverSnapshot & {
+        readonly entries: readonly SummaryEntry[];
+    }) | undefined>;
     openDirectSession?(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, prefetchBlobs?: boolean): Promise<void>;
     openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array): Promise<void>;
     openSignals?(member: SeaSignalMember): Promise<SeaSignals>;
@@ -189,17 +198,17 @@ export interface SeaDriverClient {
     publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication>;
     readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
     reconnect(...args: readonly unknown[]): void | Promise<void>;
+    resolveSnapshot(publishedRoot: Uint8Array, readSummary: boolean): Promise<{
+        readonly summaryRoot: Uint8Array;
+        readonly prefetchedRoot?: SeaBlobTreeItem;
+    }>;
     readonly sessionId?: Uint8Array | undefined;
-    snapshot(id: Uint8Array): Promise<{
-        readonly id: Uint8Array;
-        readonly root: Uint8Array;
-        readonly atEvent?: Uint8Array;
-    } | undefined>;
+    snapshot(id: Uint8Array): Promise<DriverSnapshot | undefined>;
     stageSnapshotRoot?(expectedParent: Uint8Array | undefined, atEvent: Uint8Array | undefined, root: Uint8Array): Promise<Uint8Array>;
     submitEvent(payload: Uint8Array, referencePosition?: Uint8Array, blobTree?: Uint8Array): Promise<Uint8Array>;
     subscribeProjected(after?: Uint8Array): ProjectedOperationSubscription | Promise<ProjectedOperationSubscription>;
     uploadBlob(payload: Uint8Array): Promise<BlobUpload>;
-    uploadDirectory(entries: readonly SeaDirectoryEntry[]): Promise<Uint8Array>;
+    uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array>;
 }
 
 // @internal
@@ -210,6 +219,7 @@ export const seaDriverCompatRequirementsForLoader: ILayerCompatSupportRequiremen
 
 // @internal
 export interface SeaServiceOptions extends ServiceOptions {
+    readonly maxExtraItems?: number;
     readonly openSession: SeaSessionFactory;
 }
 
@@ -223,10 +233,12 @@ export class SeaSessionDriverClient implements SeaDriverClient {
     disconnect(owner?: Uint8Array): void;
     fetchBlob(digest: Uint8Array): Promise<Uint8Array>;
     fetchBlobs(digests: readonly Uint8Array[]): Promise<readonly Uint8Array[]>;
-    fetchDirectory(digest: Uint8Array): Promise<readonly SeaDirectoryEntry[]>;
-    fetchSummary(digest: Uint8Array): Promise<readonly SummaryEntry[]>;
+    fetchNode(digest: Uint8Array, target?: 0 | 1): ReturnType<SeaDriverClient["fetchNode"]>;
+    fetchSummary(digest: Uint8Array, prefetchedRoot?: SeaBlobTreeItem): Promise<readonly SummaryEntry[]>;
     latestSnapshot(): ReturnType<SeaDriverClient["latestSnapshot"]>;
-    loadDirectSnapshot(): ReturnType<SeaDriverClient["latestSnapshot"]>;
+    loadDirectSnapshot(): Promise<(DriverSnapshot & {
+        entries: readonly SummaryEntry[];
+    }) | undefined>;
     openDirectSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, prefetchBlobs?: boolean): Promise<void>;
     openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array): Promise<void>;
     openSignals(member: SeaSignalMember): Promise<SeaSignals>;
@@ -235,13 +247,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
     publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication>;
     readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
     reconnect(..._args: readonly unknown[]): Promise<void>;
+    resolveSnapshot(publishedRoot: Uint8Array, readSummary: boolean): ReturnType<SeaDriverClient["resolveSnapshot"]>;
     get sessionId(): Uint8Array | undefined;
     snapshot(id: Uint8Array): ReturnType<SeaDriverClient["snapshot"]>;
     stageSnapshotRoot(expectedParent: Uint8Array | undefined, atEvent: Uint8Array | undefined, root: Uint8Array): Promise<Uint8Array>;
     submitEvent(payload: Uint8Array, referencePosition?: Uint8Array, blobTree?: Uint8Array): Promise<Uint8Array>;
     subscribeProjected(after?: Uint8Array): Promise<ProjectedOperationSubscription>;
     uploadBlob(payload: Uint8Array): Promise<BlobUpload>;
-    uploadDirectory(entries: readonly SeaDirectoryEntry[]): Promise<Uint8Array>;
+    uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array>;
 }
 
 // @internal

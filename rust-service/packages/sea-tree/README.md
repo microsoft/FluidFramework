@@ -65,7 +65,8 @@ Failed or ambiguous publication does not advance this baseline, and observing an
 The publication parent and nomination fence remain independent of the handle-resolution baseline.
 Loading reads only the snapshot's suffix; reconnect reads only after the last applied position.
 Both reuse the opening snapshot/replay/live stream instead of making separate snapshot and history requests.
-After discovering the snapshot directories, the host uses `fetchBlobs`, when available, to load all unique summary blobs before invoking SharedTree's loader.
+The opening returns reconstructed entries directly, without a second summary request.
+The host uses `fetchBlobs`, when available, to load all unique summary blobs before invoking SharedTree's loader.
 The load retains these results independently of the driver's bounded cache, so cache eviction cannot cause another read during kernel loading.
 Application blob payloads remain lazy unless `blobLoading: "eager"` is selected.
 Clients without bulk-read support retain on-demand loading with deduplicated reads.
@@ -73,9 +74,11 @@ SharedTree's bounded chunk-reading schedule then consumes local results rather t
 The host sets the driver's opening hint to match `blobLoading`, with up to 4,096 extra objects by default.
 An explicit driver `maxExtraItems` overrides that budget; zero disables speculative descendants.
 The editor opts into eager loading; recursive prefetch is not required for correctness.
-The host's storage adapter batches missing directories and uses the configured descendant-prefetch hint during recovery.
+Lazy opening selects the first child blob (directory names) while eager opening selects all child blobs.
+The host's storage adapter batches missing nodes and names separately during recovery.
 Direct snapshot metadata uses version 4.
-Version 2 and 3 snapshots remain readable; their next summary establishes a new full baseline in the new storage layout.
+Version 2 and 3 SharedTree summaries in the current Sea format remain readable; their next summary establishes a new full baseline in the new storage layout.
+Old Sea archives using named service directories are incompatible.
 Version 4 loads restore chunk tracking and can reuse chunks immediately.
 Version 1 snapshots containing dense Fluid sequence numbers are rejected, not migrated; create a fresh document when using that older format.
 Old direct hosts cannot load version 4 snapshots or resolve application blob handles; update all clients before collaborating with the new host.
@@ -101,7 +104,9 @@ The default `blobLoading: "lazy"` first discovers directories, then bulk-loads s
 `blobLoading: "eager"` also prefetches and retains application blob payloads before opening completes.
 Both policies work independently of the driver's bounded content cache.
 
-Each summary blob is stored in a directory with `.content` and, when needed, a `.handles` directory of native Sea blob references.
+Events keep the handle-to-digest mapping in the payload and retain the referenced blobs in one raw Sea node.
+Events with no attachments need no node, and neither case requires a names blob.
+Each summary blob is stored in a logical directory with `.content` and, when needed, a `.handles` directory of native Sea blob references.
 Fluid's serializer detects the references while producing the summary.
 Incremental reuse retains the whole directory, including edges required by unchanged chunks or retained edit history.
 Uploaded but unreferenced blobs do not become snapshot edges.

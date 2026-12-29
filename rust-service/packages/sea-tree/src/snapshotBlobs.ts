@@ -9,7 +9,7 @@ import type { SummaryEntry } from "@fluidframework/sea-driver/internal";
 import { type BlobHandles, validateBlobId } from "./blobHandles.js";
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const contentName = ".content";
 const referencesName = ".handles";
 
@@ -22,7 +22,7 @@ export async function encodeSnapshotBlobs(
 	blobs: BlobHandles,
 	references: ReturnType<BlobHandles["captureSummary"]>["references"],
 ): Promise<ISummaryTree> {
-	const result: ISummaryTree = { type: 1, tree: {} };
+	const result: ISummaryTree = { type: 1, tree: Object.create(null) };
 	for (const [name, object] of Object.entries(tree.tree)) {
 		switch (object.type) {
 			case 1:
@@ -31,7 +31,7 @@ export async function encodeSnapshotBlobs(
 			case 2: {
 				const handles =
 					typeof object.content === "string" ? references.get(object.content) : undefined;
-				const attached: ISummaryTree = { type: 1, tree: {} };
+				const attached: ISummaryTree = { type: 1, tree: Object.create(null) };
 				if (handles !== undefined) {
 					for (const [id, digest] of Object.entries(await blobs.uploadReferences(handles))) {
 						attached.tree[id] = { type: 4, id: digest };

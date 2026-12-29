@@ -50,12 +50,28 @@ function handles(summary: Summary): { path: string; tree: boolean }[] {
 	);
 }
 
+/** Inspects the stored names and ordered references independently of driver flattening. */
+async function directory(client: SeaSessionDriverClient, root: Uint8Array) {
+	const { children } = await client.fetchNode(root);
+	const metadata = children[0];
+	assert.equal(metadata?.kind, "blob");
+	const names = JSON.parse(
+		new TextDecoder().decode(await client.fetchBlob(metadata.bytes)),
+	) as string[];
+	assert.equal(names.length, children.length - 1);
+	return children.slice(1).map((child, index) => {
+		const name = names[index];
+		assert.ok(name);
+		return { name, child };
+	});
+}
+
 /** Expands the same persisted snapshot for a full-upload control with identical contents. */
 async function expand(client: SeaSessionDriverClient, root: Uint8Array): Promise<Summary> {
-	const summary: Summary = { type: 1, tree: {} };
-	for (const { name, child } of await client.fetchDirectory(root)) {
+	const summary: Summary = { type: 1, tree: Object.create(null) };
+	for (const { name, child } of await directory(client, root)) {
 		summary.tree[name] =
-			child.kind === "directory"
+			child.kind === "node"
 				? await expand(client, child.bytes)
 				: { type: 2, content: await client.fetchBlob(child.bytes) };
 	}
@@ -133,20 +149,112 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 			blobs.push({ id: result.digest, bytes: payload.byteLength });
 			return result;
 		};
-		const uploadDirectory = driver.uploadDirectory.bind(driver);
-		driver.uploadDirectory = async (entries) => {
-			const id = await uploadDirectory(entries);
+		const uploadNode = driver.uploadNode.bind(driver);
+		driver.uploadNode = async (entries) => {
+			const id = await uploadNode(entries);
 			directories.push(id);
 			return id;
 		};
 		return { driver, host, view, summaries, blobs, directories };
 	}
 
+	for (const wide of [true, false]) {
+		it(`hands a completed ${wide ? "wide" : "deep"} opening to SharedTree without reading nodes or names twice`, async () => {
+			const writer = await open();
+			const kernel = writer.host.tree.kernel;
+			const getSummary = kernel.getSummary.bind(kernel);
+			kernel.getSummary = (...args) => {
+				const result = getSummary(...args);
+				let branch: Summary = { type: 1, tree: {} };
+				if (wide) {
+					for (let i = 0; i < 550; i++) {
+						branch.tree[`d${i}`] = {
+							type: 1,
+							tree: { [`v${i}`]: { type: 2, content: "same" } },
+						};
+					}
+				} else {
+					branch.tree.leaf = { type: 2, content: "same" };
+					for (let i = 0; i < 50; i++) branch = { type: 1, tree: { nested: branch } };
+				}
+				result.tree.extra = branch;
+				return result;
+			};
+			await writer.host.summarize();
+			const seen = new Set<string>();
+			let complete = false;
+			const driver = new SeaSessionDriverClient(
+				async (document, options) => {
+					const session = await service.open(document, options);
+					return {
+						...session,
+						load: async (...args) => {
+							const { content, events } = await session.load(...args);
+							let done!: () => void;
+							const drained = new Promise<void>((resolve) => {
+								done = resolve;
+							});
+							return {
+								content: {
+									next: async () => {
+										const item = await content.next();
+										if (item === undefined) {
+											complete = true;
+											done();
+										} else seen.add(Buffer.from(item.id.bytes).toString("hex"));
+										return item;
+									},
+									cancel: () => {
+										done();
+										content.cancel();
+									},
+								},
+								events: {
+									next: async () => {
+										await drained;
+										return events.next();
+									},
+									cancel: () => events.cancel(),
+								},
+							};
+						},
+						getBlobTrees: (roots, hint) => {
+							assert.ok(complete);
+							for (const root of roots) {
+								assert.equal(root.kind, "blob");
+								assert.ok(!seen.has(Buffer.from(root.bytes).toString("hex")));
+							}
+							return session.getBlobTrees(roots, hint);
+						},
+					};
+				},
+				"readOnly",
+				wide ? {} : { contentCacheObjects: 0 },
+			);
+			driver.fetchSummary = async () => assert.fail("must use opening entries");
+			const host = await DirectSharedTreeClient.create(
+				driver,
+				writer.host.documentId,
+				4,
+				1024 * 1024,
+				false,
+			);
+			clients.push(host);
+			assert.ok(host.loadedFromSummary);
+			assert.ok(seen.size > (wide ? 1024 : 50));
+			const view = host.tree.viewWith(configuration);
+			views.push(view);
+			writer.view.root.left.insertAtEnd("live");
+			await writer.host.waitForIdle();
+			await until(() => view.root.left.at(-1) === "live");
+		});
+	}
+
 	it("loads all snapshot blobs in one deduplicated bulk read without relying on the cache", async () => {
 		const writer = await open();
 		await writer.host.summarize();
 		const driver = new SeaSessionDriverClient(service.open, "readOnly", {
-			loadingHint: { includeDescendantBlobs: false, maxExtraItems: 4096 },
+			loadingHint: { blobChildPrefix: 1, maxExtraItems: 4096 },
 			contentCacheObjects: 0,
 		});
 		let batches = 0;
@@ -227,12 +335,12 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 		const reused = handles(second.summary).filter((handle) => handle.tree);
 		assert.ok(reused.length > 0, "unchanged forest chunks must be handles");
 		for (const handle of reused) {
-			let id = baseline.root;
+			let id = baseline.publishedRoot;
 			for (const segment of handle.path.split("/").filter((part) => part !== "")) {
-				const entry = (await writer.driver.fetchDirectory(id)).find(
+				const entry = (await directory(writer.driver, id)).find(
 					(child) => child.name === segment,
 				);
-				assert.equal(entry?.child.kind, "directory");
+				assert.equal(entry?.child.kind, "node");
 				assert.ok(entry);
 				id = entry.child.bytes;
 			}
@@ -245,12 +353,12 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 		const incrementalDirectories = writer.directories.length;
 		const snapshot = await writer.driver.latestSnapshot();
 		assert.ok(snapshot);
-		const full = await expand(writer.driver, snapshot.root);
+		const full = await expand(writer.driver, snapshot.publishedRoot);
 		writer.blobs.length = 0;
 		writer.directories.length = 0;
 		assert.deepEqual(
 			await new SeaDocumentStorage(writer.driver).uploadSummaryTree(full),
-			snapshot.root,
+			snapshot.publishedRoot,
 			"the full-upload control must represent exactly the same state",
 		);
 		const fullBytes = writer.blobs.reduce((sum, blob) => sum + blob.bytes, 0);
@@ -343,7 +451,7 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 		await peer.host.summarize();
 		const peerSnapshot = await peer.driver.latestSnapshot();
 		assert.ok(peerSnapshot);
-		assert.notDeepEqual(peerSnapshot.root, failedRoot);
+		assert.notDeepEqual(peerSnapshot.publishedRoot, failedRoot);
 		assert.equal(
 			peer.summaries[0]?.context?.summarySequenceNumber,
 			writer.summaries[1]?.context?.summarySequenceNumber,
@@ -455,15 +563,15 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 		const confirmed = writer.summaries[0]?.context?.summarySequenceNumber;
 		writer.view.root.left.insertAtEnd("before cancellation");
 		await writer.host.waitForIdle();
-		const upload = writer.driver.uploadDirectory.bind(writer.driver);
-		writer.driver.uploadDirectory = async (entries) => {
+		const upload = writer.driver.uploadNode.bind(writer.driver);
+		writer.driver.uploadNode = async (entries) => {
 			const id = await upload(entries);
 			writer.host.disconnect();
 			return id;
 		};
 		await assert.rejects(writer.host.summarize(), /SEA session is not open/u);
 		assert.equal(writer.host.summaryCount, 1);
-		writer.driver.uploadDirectory = upload;
+		writer.driver.uploadNode = upload;
 		await writer.host.reconnect();
 		writer.view.root.left.insertAtEnd("after reconnect");
 		await writer.host.waitForIdle();

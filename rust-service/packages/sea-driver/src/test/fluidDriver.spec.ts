@@ -521,8 +521,8 @@ describe("SeaDriver", () => {
 			const reader = new SeaSessionDriverClient(service.open, "readOnly");
 			try {
 				const metadata = await raw.putBlob(encoder.encode(JSON.stringify({ version })));
-				const root = await raw.putDirectory(
-					version === undefined ? [] : [{ name: ".sea-fluid-projection", child: metadata }],
+				const root = await raw.putNode(
+					version === undefined ? [] : [metadata, await raw.putNode([])],
 				);
 				const position = await raw.submit(undefined, encoder.encode("{}"));
 				const coordination = await raw.coordinateSnapshots("clientSelected");
@@ -530,7 +530,7 @@ describe("SeaDriver", () => {
 				await raw.publishSnapshot(undefined, undefined, position, root);
 				await assert.rejects(
 					reader.openSession(raw.document, encoder.encode("reader")),
-					/missing Fluid projection metadata|Unsupported or invalid Fluid projection checkpoint/u,
+					/invalid Fluid projection wrapper|Unsupported or invalid Fluid projection checkpoint/u,
 				);
 				coordination.cancel();
 			} finally {
@@ -1439,16 +1439,21 @@ describe("SeaDriver", () => {
 
 	interface FixtureSnapshot {
 		readonly id: Uint8Array;
-		readonly root: Uint8Array;
+		readonly publishedRoot: Uint8Array;
+		readonly projected: boolean;
 		readonly atEvent?: Uint8Array;
 	}
 
 	class SummaryFixtureClient implements SeaDriverClient {
-		public async uploadDirectory(): Promise<Uint8Array> {
+		public async resolveSnapshot(): Promise<never> {
+			throw new Error("fixture snapshots are unwrapped");
+		}
+
+		public async uploadNode(): Promise<Uint8Array> {
 			throw new Error("directory operations are covered by the neutral-session fixture");
 		}
 
-		public async fetchDirectory(): Promise<never> {
+		public async fetchNode(): Promise<never> {
 			throw new Error("directory operations are covered by the neutral-session fixture");
 		}
 
@@ -1499,7 +1504,8 @@ describe("SeaDriver", () => {
 			}
 			const snapshot = {
 				id,
-				root: root.slice(),
+				publishedRoot: root.slice(),
+				projected: false,
 				...(atEvent === undefined ? {} : { atEvent: atEvent.slice() }),
 			};
 			this.snapshots.set(bytesKey(id), snapshot);
