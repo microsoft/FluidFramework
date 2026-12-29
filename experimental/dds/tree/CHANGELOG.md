@@ -1,5 +1,24 @@
 # @fluid-experimental/tree
 
+## 3.17.0
+
+### Minor Changes
+
+#### Add an interface for the experimental tree ([#28556](https://github.com/microsoft/FluidFramework/pull/28556)) [d409364e412](https://github.com/microsoft/FluidFramework/commit/d409364e412ad5a107c7d508116ba54a0691702b)
+
+You can now create an experimental tree with `createSharedTree`, which returns the new `ISharedTree` interface.
+The function uses the factory registered with the data store runtime, so the resulting tree keeps the configured write format and options.
+
+```typescript
+import { createSharedTree } from "@fluid-experimental/tree";
+
+const tree = createSharedTree(runtime);
+```
+
+Once you have the tree, `ISharedTree` describes its instance API, including its handle, connection state, and lifecycle methods.
+This addition leaves existing APIs and persisted data formats unchanged.
+See [issue #28630](https://github.com/microsoft/FluidFramework/issues/28630).
+
 ## 3.16.0
 
 Dependency updates only.

@@ -6,6 +6,7 @@
 import { DataObject, DataObjectFactory } from "@fluidframework/aqueduct/internal";
 import {
 	AttachState,
+	type IContainer,
 	type IRuntimeFactory,
 } from "@fluidframework/container-definitions/internal";
 import {
@@ -28,7 +29,10 @@ import type {
 	IFluidDataStoreFactory,
 } from "@fluidframework/runtime-definitions/internal";
 import { isFluidHandle } from "@fluidframework/runtime-utils/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 
 import { defaultTestOldestSupportedClient } from "@fluidframework/test-utils/internal";
 
@@ -193,15 +197,29 @@ const runtimeFactory: IRuntimeFactory = {
 };
 
 describe("Scenario Test", () => {
-	it("Synchronously create child data store", async () => {
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	let deltaConnectionServer: ILocalDeltaConnectionServer;
+	const containers = new Set<IContainer>();
 
+	beforeEach(() => {
+		deltaConnectionServer = LocalDeltaConnectionServer.create();
+	});
+
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		await deltaConnectionServer.close();
+	});
+
+	it("Synchronously create child data store", async () => {
 		const { loaderProps, codeDetails, urlResolver } = createLoader({
 			deltaConnectionServer,
 			runtimeFactory,
 		});
 
 		const container = await createDetachedContainer({ ...loaderProps, codeDetails });
+		containers.add(container);
 
 		{
 			const entrypoint: FluidObject<ParentDataObject> = await container.getEntryPoint();
@@ -239,6 +257,7 @@ describe("Scenario Test", () => {
 
 		{
 			const container2 = await loadExistingContainer({ ...loaderProps, request: { url } });
+			containers.add(container2);
 			await waitContainerToCatchUp(container2);
 			const entrypoint: FluidObject<ParentDataObject> = await container2.getEntryPoint();
 

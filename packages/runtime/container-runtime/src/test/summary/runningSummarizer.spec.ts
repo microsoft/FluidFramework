@@ -19,6 +19,7 @@ import type {
 import { Deferred } from "@fluidframework/core-utils/internal";
 import { SummaryType } from "@fluidframework/driver-definitions";
 import {
+	DriverErrorTypes,
 	type IDocumentMessage,
 	type ISummaryAck,
 	type ISummaryNack,
@@ -1856,6 +1857,101 @@ describe("Runtime", () => {
 			});
 
 			describe("Summarize events", () => {
+				describe("Failure telemetry categories", () => {
+					for (const retryOnFailure of [false, true]) {
+						for (const failure of ["disconnect", "offline", "error", "lateCancellation"]) {
+							it(`preserves ${failure} classification (retryOnFailure: ${retryOnFailure})`, async () => {
+								const cancellation = new Deferred<"summarizerClientDisconnected">();
+								const token = {
+									cancelled: false,
+									waitCancelled: cancellation.promise,
+								};
+								const cancel = (): void => {
+									token.cancelled = true;
+									cancellation.resolve("summarizerClientDisconnected");
+								};
+								await startRunningSummarizer(
+									true,
+									failure === "offline"
+										? async () => ({
+												stage: "base",
+												referenceSequenceNumber: lastRefSeq,
+												minimumSequenceNumber: 0,
+												error: Object.assign(new RetriableSummaryError("offline"), {
+													errorType: DriverErrorTypes.offlineError,
+												}),
+											})
+										: successfulSubmitSummary,
+									token,
+								);
+								// The generator has already classified the attempt before this event.
+								summarizer.on("summarize", () => {
+									if (failure === "lateCancellation") {
+										cancel();
+									}
+								});
+								const results = summarizer.summarizeOnDemand({
+									reason: "telemetry",
+									retryOnFailure,
+								});
+								if (failure === "disconnect") {
+									await flushPromises();
+									assertRunCounts(1, 0);
+									cancel();
+								} else if (failure !== "offline") {
+									await emitNack();
+								}
+								const result = await results.receivedSummaryAckOrNack;
+								assert.equal(result.success, false);
+								await flushPromises();
+								const category =
+									failure === "disconnect" || failure === "offline" ? "generic" : "error";
+								mockLogger.assertMatch([
+									{ eventName: "Running:Summarize_cancel", category },
+									{ eventName: "Running:SummarizeFailed", category },
+								]);
+								assert.equal(stopCall, retryOnFailure ? 1 : 0);
+								summarizer.dispose();
+							});
+						}
+					}
+
+					it("uses the final retry's classification instead of an earlier failure", async () => {
+						await startRunningSummarizer(true, async () => ({
+							stage: "base",
+							referenceSequenceNumber: lastRefSeq,
+							minimumSequenceNumber: 0,
+							error: Object.assign(new RetriableSummaryError("submit failed", 0), {
+								errorType:
+									runCount === defaultMaxAttemptsForSubmitFailures
+										? DriverErrorTypes.offlineError
+										: "testError",
+							}),
+						}));
+						const results = summarizer.summarizeOnDemand({
+							reason: "final retry telemetry",
+							retryOnFailure: true,
+						});
+						const result = await results.receivedSummaryAckOrNack;
+						assert.equal(result.success, false);
+						await flushPromises();
+						assertRunCounts(defaultMaxAttemptsForSubmitFailures, 0, undefined, 1);
+						mockLogger.assertMatch(
+							[
+								{ eventName: "Running:Summarize_cancel", category: "error" },
+								{ eventName: "Running:SummarizeFailed", category: "generic" },
+							],
+							undefined /* message */,
+							false /* inlineDetailsProp */,
+							false /* clearEventsAfterCheck */,
+						);
+						mockLogger.assertMatchNone([
+							{ eventName: "Running:SummarizeFailed", category: "error" },
+						]);
+						summarizer.dispose();
+					});
+				});
+
 				/**
 				 * Helper function that creates a promise that would resolve when "summarize" event is emitted.
 				 */

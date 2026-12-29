@@ -114,6 +114,62 @@ async function runFixtureSuite(reporter: typeof FluidXunitReporter): Promise<{
  * or loaded via the CommonJS wrapper `mocha-multi-reporters` actually uses at runtime).
  */
 function describeFixtureSuiteBehavior(reporter: typeof FluidXunitReporter): void {
+	it("removes XML-invalid characters from failure diagnostics without changing the error", async () => {
+		const fixtureDir = mkdtempSync(path.join(tmpdir(), "fluid-xunit-reporter-test-"));
+		const outputFile = path.join(fixtureDir, "junit-report.xml");
+		const invalidCodePoints = [
+			0x00, 0x01, 0x08, 0x0b, 0x0c, 0x0e, 0x1b, 0x1f, 0xd800, 0xdfff, 0xfffe, 0xffff,
+		];
+		const invalidCharacters = invalidCodePoints
+			.map((codePoint) => String.fromCodePoint(codePoint))
+			.join(" ");
+		const diagnostic =
+			"details: <&\"'> &#x1B; &#0; \t\n\u03BB\u{1F600}\uD7FF\uE000\uFFFD\u{10000}\u{10FFFF}";
+		const message = `\u001B[31mboom\u001B[0m ${invalidCharacters}\n${diagnostic}`;
+		const stack = `Error: ${message}\r\n\tat \u001B[4mfixture\u001B[24m`;
+		const error = new Error(message);
+		error.stack = stack;
+
+		try {
+			const mocha = new Mocha({
+				reporter: reporter as unknown as string,
+				reporterOptions: { output: outputFile, suiteName: "fixture-suite" },
+			});
+			const suite = Mocha.Suite.create(mocha.suite, "failure diagnostics");
+			suite.addTest(
+				new Mocha.Test("retains the failure", () => {
+					throw error;
+				}),
+			);
+			await new Promise<void>((resolve) => {
+				mocha.run(() => resolve());
+			});
+
+			const reportXml = readFileSync(outputFile, "utf8");
+			const testSuite = await parseJUnitReport(reportXml);
+			assert.equal(testSuite.testcase?.length, 1);
+			const failure = testSuite.testcase?.[0]?.failure?.[0];
+			assert.ok(typeof failure === "string");
+			const failureCharacters = new Set(failure);
+			for (const codePoint of invalidCodePoints) {
+				assert.equal(
+					failureCharacters.has(String.fromCodePoint(codePoint)),
+					false,
+					`Failure diagnostics contain XML-invalid code point '${codePoint}'`,
+				);
+			}
+			assert.ok(failure.includes("boom"));
+			assert.ok(failure.includes(diagnostic));
+			assert.ok(failure.includes("\tat"));
+			assert.ok(failure.includes("fixture"));
+			assert.ok(reportXml.includes("\r"));
+			assert.equal(error.message, message);
+			assert.equal(error.stack, stack);
+		} finally {
+			rmSync(fixtureDir, { recursive: true, force: true });
+		}
+	});
+
 	describe("with tests loaded from files", () => {
 		let reportXml: string;
 		let fixtureDir: string;

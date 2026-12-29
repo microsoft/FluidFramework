@@ -7,9 +7,11 @@ import { strict as assert } from "node:assert";
 
 import { FlushMode } from "@fluidframework/runtime-definitions/internal";
 
+import { currentVersion } from "../../codec/index.js";
 import { rootFieldKey } from "../../core/index.js";
 import { TreeStatus } from "../../feature-libraries/index.js";
-import { TreeViewConfiguration } from "../../simple-tree/index.js";
+import { SchemaFactory, TreeViewConfiguration } from "../../simple-tree/index.js";
+import { configuredSharedTree } from "../../treeFactory.js";
 import { TestAnchor } from "../testAnchor.js";
 import { StringArray, TestTreeProviderLite, createTestUndoRedoStacks } from "../utils.js";
 
@@ -348,6 +350,52 @@ describe("Repair Data", () => {
 
 			unsubscribe();
 		});
+	});
+
+	/**
+	 * This test exercises a refresher case that demonstrates the need for range-aware handling of composed refreshers.
+	 * See `composeRefreshers` for more information.
+	 */
+	it("restores concurrently edited lists exactly once on a peer that trimmed them", () => {
+		const provider = new TestTreeProviderLite(
+			2,
+			configuredSharedTree({ minVersionForCollab: currentVersion }).getFactory(),
+			undefined,
+			FlushMode.TurnBased,
+		);
+		const config = new TreeViewConfiguration({
+			schema: new SchemaFactory("repair data").array(StringArray),
+			enableSchemaValidation,
+		});
+		const [sender, peer] = provider.trees.map((tree) => tree.kernel.viewWith(config));
+		sender.initialize([["A"], ["B"], ["C"]]);
+		provider.synchronizeMessages();
+
+		const fork = sender.fork();
+		fork.runTransaction(() => {
+			fork.root[0].insertAtEnd("x");
+			fork.root[1].insertAtEnd("y");
+		});
+		const { undoStack, unsubscribe } = createTestUndoRedoStacks(sender.checkout.events);
+		sender.root.removeRange(0, 3);
+		const undoDeletion = undoStack.pop() ?? assert.fail("Expected deletion revertible");
+		provider.synchronizeMessages();
+		advanceCollabWindow(provider, provider.sequenceNumber);
+		assert.equal(peer.checkout.getRemovedRoots().length, 0);
+
+		// Deliver the edits to the detached lists and the undo in one batch so the peer composes their refreshers.
+		sender.merge(fork);
+		undoDeletion.revert();
+		provider.synchronizeMessages();
+
+		const expected = [["A", "x"], ["B", "y"], ["C"]];
+		for (const view of [sender, peer]) {
+			assert.deepEqual(
+				Array.from(view.root, (list) => [...list]),
+				expected,
+			);
+		}
+		unsubscribe();
 	});
 
 	it("is only destroyed in the forest for trimmed commits that have it", () => {

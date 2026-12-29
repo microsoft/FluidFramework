@@ -1,5 +1,30 @@
 # @fluidframework/container-loader
 
+## 3.17.0
+
+### Minor Changes
+
+#### Disconnected containers are released without waiting for the noop timer ([#28933](https://github.com/microsoft/FluidFramework/pull/28933)) [8c89eda75d2](https://github.com/microsoft/FluidFramework/commit/8c89eda75d2d638a592c57bff5cb35289fb4acee)
+
+After a container processed an op, it kept an internal noop timer that ran for up to two seconds, even if the container disconnected, closed, or was disposed in the meantime.
+That timer kept the container and its runtime in memory until it expired.
+The timer is now cleared when the container disconnects, so a closed or disposed container can be released immediately.
+Noop behavior is unchanged because no noop is sent for ops processed before a disconnect.
+
+#### Reference-mode capture now includes structural contents for offline loading ([#28681](https://github.com/microsoft/FluidFramework/pull/28681)) [b3cd0b4bbf1](https://github.com/microsoft/FluidFramework/commit/b3cd0b4bbf14e2d30b5215f6d783f77a33c820ed)
+
+`captureFullContainerState` with `blobCaptureMode: "reference"` now includes structural blob contents, fixing offline structural loads that previously failed because those contents were omitted.
+Reference captures are larger; attachment payloads remain omitted and require live storage to read.
+
+Both capture modes now preserve non-UTF-8 structural blob contents instead of corrupting them during serialization.
+Captures containing these binary blobs, and state reserialized from them, require updated loaders; older loaders cannot read them, including during application rollback.
+
+#### Close containers when a new connection reveals incompatible history ([#28177](https://github.com/microsoft/FluidFramework/pull/28177)) [f54ab2d1a9a](https://github.com/microsoft/FluidFramework/commit/f54ab2d1a9a9370820a6defa8719bbfb2238f3c5)
+
+The loader now closes a container when it detects that a new connection's join op contradicts history the container knew before connecting.
+The container's existing `closed` event reports a non-retryable `fileOverwrittenInStorage` error.
+This avoids leaving affected containers waiting for a connection that cannot complete safely.
+
 ## 3.16.0
 
 ### Minor Changes

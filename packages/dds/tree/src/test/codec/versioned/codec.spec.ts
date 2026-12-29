@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 
 import { nonProductionConditionalsIncluded } from "@fluidframework/core-utils/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 import {
 	validateAssertionError,
 	validateUsageError,
@@ -53,7 +53,7 @@ describe("versioned Codecs", () => {
 
 		const builder = VersionDispatchingCodecBuilder.build("Test", [
 			{
-				minVersionForCollab: lowestMinVersionForCollab,
+				minVersionForCollab: oldestSupportedClientVersionFloor,
 				formatVersion: 1,
 				codec: codecV1,
 			},
@@ -160,7 +160,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 			};
 			const contextualBuilder = VersionDispatchingCodecBuilder.build("Contextual", [
 				{
-					minVersionForCollab: lowestMinVersionForCollab,
+					minVersionForCollab: oldestSupportedClientVersionFloor,
 					formatVersion: 1,
 					codec: contextualCodec,
 				},
@@ -178,7 +178,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 		it("good builds", () => {
 			VersionDispatchingCodecBuilder.build("Test", [
 				{
-					minVersionForCollab: lowestMinVersionForCollab,
+					minVersionForCollab: oldestSupportedClientVersionFloor,
 					formatVersion: 1,
 					codec: codecV1,
 				},
@@ -212,7 +212,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 					() =>
 						VersionDispatchingCodecBuilder.build("Test", [
 							{
-								minVersionForCollab: lowestMinVersionForCollab,
+								minVersionForCollab: oldestSupportedClientVersionFloor,
 								formatVersion: "1",
 								codec: codecV1,
 							},
@@ -232,7 +232,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 							},
 						]),
 					validateAssertionError(
-						"Debug assert failed: Codec Test is missing entry for lowestMinVersionForCollab",
+						"Debug assert failed: Codec Test is missing entry for oldestSupportedClientVersionFloor",
 					),
 				);
 
@@ -240,18 +240,18 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 					() =>
 						VersionDispatchingCodecBuilder.build("Test", [
 							{
-								minVersionForCollab: lowestMinVersionForCollab,
+								minVersionForCollab: oldestSupportedClientVersionFloor,
 								formatVersion: 1,
 								codec: codecV1,
 							},
 							{
-								minVersionForCollab: lowestMinVersionForCollab,
+								minVersionForCollab: oldestSupportedClientVersionFloor,
 								formatVersion: 2,
 								codec: codecV1,
 							},
 						]),
 					validateAssertionError(
-						`Debug assert failed: Codec Test has multiple entries for version "${lowestMinVersionForCollab}"`,
+						`Debug assert failed: Codec Test has multiple entries for version "${oldestSupportedClientVersionFloor}"`,
 					),
 				);
 
@@ -259,7 +259,7 @@ The client which encoded this data likely specified an "minVersionForCollab" val
 					() =>
 						VersionDispatchingCodecBuilder.build("Test", [
 							{
-								minVersionForCollab: lowestMinVersionForCollab,
+								minVersionForCollab: oldestSupportedClientVersionFloor,
 								formatVersion: 1,
 								codec: codecV1,
 							},
