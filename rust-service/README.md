@@ -34,7 +34,7 @@ Those are dated project records; the guides below describe the current code.
 ## Understand the System
 
 - [Sea architecture](SEA_ARCHITECTURE.md) explains the system layers, core traits, and ownership boundaries.
-- [Ordered blob tree plan](BLOB_TREE_SIMPLIFICATION_PLAN.md) describes the planned replacement of named directories with ordered child references and driver-owned names.
+- [Ordered blob trees](BLOB_TREE_SIMPLIFICATION_PLAN.md) records the design and measurements for ordered child references and driver-owned names.
 - [Ordered append and recovery](crates/sea-sequencer/README.md#ordered-append-and-recovery) defines accepted prefixes, terminal leave records, and client-owned resubmission; the same guide explains the required minimum-reference floor and current implementation gaps.
 - [Workspace architecture](WORKSPACE_ARCHITECTURE.md) maps packages, dependencies, and runtime composition.
 - [Crate guides](crates/README.md) link to implementation-specific guarantees, limitations, and validation commands.

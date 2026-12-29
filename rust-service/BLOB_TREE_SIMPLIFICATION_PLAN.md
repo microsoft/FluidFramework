@@ -1,8 +1,8 @@
 # Ordered blob trees in Sea
 
-**Status:** Design agreed; implementation pending.
-This plan describes a breaking change to the Snapshotted Event Archive (Sea).
-It does not describe the current format.
+**Status:** Implemented through `a5ad73e4be9`. This document records the implementation plan and [acceptance results](#acceptance-results).
+This is a breaking change to the Snapshotted Event Archive (Sea).
+Deploy matching clients and servers with fresh storage. No archive migration is included.
 
 ## Goal
 
@@ -273,3 +273,68 @@ Report node bytes **and** total stored and transferred bytes including names, ob
 Compare production code size and allocation costs separately for Sea and the driver.
 Distinguish measured savings from the fixed-width size calculation.
 Record unavailable backend checks and unresolved regressions explicitly.
+
+## Acceptance results
+
+Compared `528ee8bb491` with `a5ad73e4be9` using the durable file backend and direct SharedTree in Chromium.
+The matrix covered WebTransport and WebSocket, lazy and eager loading, 1 and 10 MiB summaries, a separate 128 KiB attachment, and zero and 100 ms added round-trip time.
+Each configuration had five matched runs per revision.
+The final campaign used preserved baseline measurements with warm operating system caches.
+Runs were not interleaved across revisions, so changes in host conditions can affect the comparison.
+Publication timing covered upload through acknowledgment, excluding summary construction.
+The additional 1 MiB stress case rebuilt 128 extra directories with 64 distinct intermediate names lists.
+
+| Measurement | Matched pairs | Change in configuration medians |
+| --- | ---: | ---: |
+| Tree-ready latency | 80 | -13.42% to +5.46% |
+| Full and incremental publication latency, including stress | 240 | -65.65% to +8.10% |
+| Load traffic, both directions including protocol overhead | 80 | +0.11% to +0.37% |
+
+All measured loads and publication checks passed. No latency median crossed the 15% investigation threshold.
+The largest slowdown was full publication in the zero-delay WebTransport eager stress case (760 to 822 ms).
+Full publication without stress at 100 ms improved by 47% to 63%.
+The slowest relative load was eager 10 MiB WebTransport at 100 ms (median 1,835 to 1,935 ms).
+One 6,014 ms sample showed slower stream delivery for an unknown reason and was retained.
+The 10 MiB lazy WebSocket load at 100 ms remained slow (about 24 seconds on both revisions).
+These samples do not establish tail latency or throughput.
+
+The neutral codec became simpler, but the Fluid layout did not save space in this workload.
+For 4,096 references with eight-byte names in the baseline, an isolated Rust allocator probe measured 184,324 versus 135,172 encoded bytes and 4,777 versus one allocation during decoding.
+This comparison excludes driver metadata.
+Many actual summary nodes are small enough that an extra 33-byte reference costs more than the inline names it replaces.
+
+| Durable load fixture | Directory to node bytes | Separate names bytes | Content object count | Total stored content bytes, including file envelopes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 5,566 to 6,846 | 440 | 117 to 128 | 1,200,963 to 1,203,046 |
+| 10 MiB | 45,242 to 56,670 | 2,100 | 981 to 992 | 10,794,403 to 10,808,294 |
+
+All names arrived during opening. Both revisions issued two explicit tree requests in lazy loads (one batch and one attachment read) and none in eager loads.
+Normal full publication kept 81 or 657 node uploads and added ten names uploads to 42 or 330 application blob uploads.
+Normal incremental publication retained all 32 or 320 referenced subtree identities.
+It kept 17 node uploads, increased blob uploads from 10 to 20, and used four targeted tree requests instead of one broad request.
+These are driver calls, not counts of network frames or internal WebAssembly reads.
+
+The initial driver implementation at `7ce79e4413c` allocated more JavaScript heap memory during reconstruction than the baseline.
+We compared hex, Base64, BigInt, and binary string keys on the same graphs.
+The driver now maps each byte of a 32-byte digest to one code unit for internal lookups, without changing serialized identifiers.
+Explicit arguments to `String.fromCharCode` avoided the temporary allocations measured with argument spread.
+
+| Lazy reconstruction | Baseline | Before key optimization | Final |
+| --- | ---: | ---: | ---: |
+| Estimated JavaScript allocation, 1 MiB fixture | 1.32 MB | 1.89 MB | 0.32 MB |
+| Estimated JavaScript allocation, 10 MiB fixture | 10.41 MB | 14.81 MB | 2.21 MB |
+| Chromium reconstruction time, 10 MiB fixture | 10.90 ms | 14.53 ms | 3.63 ms |
+
+These are medians of six trials replaying decoded opening content from the measured archives, with every reconstructed path and digest verified.
+Node.js V8 heap sampling included collected objects. It measures allocation volume, not peak memory or external buffer storage.
+Timing ran separately without profiling. The replay excludes transport, WebAssembly, payload downloads, and application deserialization.
+
+Approximate implementation source counts fell by 127 lines across Sea and grew by 388 across the Fluid driver and direct SharedTree packages.
+These physical line counts include comments but exclude generated sources, dedicated tests, benchmarks, conformance, and trailing Rust test modules.
+The benefit is a smaller neutral contract and fewer codec allocations, not less code overall.
+
+The extended integration suite passed, including browser transports. Live Azure and PostgreSQL checks were not run.
+During publication measurements, nine shutdowns per revision cancelled a connection after the grace period.
+All 240 durable restarts and reloads verified the latest state.
+Both revisions still read event history to resolve positions during WebAssembly publication.
+The optional [subtree reuse work](SUBTREE_REUSE_PLAN.md) remains separate.
