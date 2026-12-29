@@ -15,12 +15,28 @@ import {
 } from "@fluidframework/sea-typescript/internal";
 
 import { SeaSessionDriverClient, type SeaSessionDriverOptions } from "../index.js";
+import { digestKey } from "../lifecycleHelpers.js";
 
 const hint: SeaBlobTreeHint = { blobChildPrefix: 0xffff_ffff, maxExtraItems: 256 };
 const noExtras = { blobChildPrefix: 0, maxExtraItems: 0 };
 const encode = (value: string): Uint8Array => new TextEncoder().encode(value);
 
 describe("SEA opening content", () => {
+	it("keys offset views by all 32 digest bytes without aliasing positions", () => {
+		const bytes = new Uint8Array(36).fill(0xff).subarray(3, 35);
+		const original = digestKey(bytes);
+		const keys = new Set([original]);
+		for (let i = 0; i < bytes.length; i++) {
+			bytes[i] = 0;
+			keys.add(digestKey(bytes));
+			bytes[i] = 0xff;
+		}
+		assert.equal(keys.size, 33);
+		assert.equal(digestKey(bytes.slice()), original);
+		assert.throws(() => digestKey(bytes.subarray(1)), /32 bytes/u);
+		assert.throws(() => digestKey(new Uint8Array(33)), /32 bytes/u);
+	});
+
 	async function fixture(
 		options: SeaSessionDriverOptions = { loadingHint: hint },
 		content?: (stream: SeaStream<SeaBlobTreeItem>) => SeaStream<SeaBlobTreeItem>,

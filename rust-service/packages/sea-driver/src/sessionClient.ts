@@ -20,7 +20,7 @@ import type {
 import { MessageType } from "@fluidframework/driver-definitions/internal";
 import { Deferred } from "@fluidframework/core-utils/internal";
 
-import { hexToBytes } from "./lifecycleHelpers.js";
+import { digestKey, hexToBytes } from "./lifecycleHelpers.js";
 import { SummaryDirectory, SummaryWriter } from "./summaryCodec.js";
 import { SummaryReader } from "./summaryReader.js";
 import type {
@@ -1409,7 +1409,7 @@ function decodePosition(position?: Uint8Array): bigint | undefined {
 }
 
 function contentKey(id: SeaTreeId): string {
-	return `${id.kind}:${bytesKey(id.bytes)}`;
+	return `${id.kind}:${digestKey(id.bytes)}`;
 }
 
 /** Keeps mutable typed array storage private to each reader. */

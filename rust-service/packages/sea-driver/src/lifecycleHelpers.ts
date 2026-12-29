@@ -98,6 +98,28 @@ export function bytesToHex(bytes: Uint8Array): string {
 	return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
+// biome-ignore format: Keep eight consecutive bytes per row so the unrolled conversion is easy to audit.
+/**
+ * Maps a digest to one code unit per byte for internal map lookups only, never for serialization.
+ * Explicit arguments avoid the temporary arrays and strings measured with spread and hex conversion.
+ */
+export function digestKey(bytes: Uint8Array): string {
+	if (bytes.length !== 32) throw new Error("SEA digest must contain exactly 32 bytes");
+	const b = bytes as Uint8Array & Record<
+		| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
+		| 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15
+		| 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23
+		| 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31,
+		number
+	>;
+	return String.fromCharCode(
+		b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+		b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15],
+		b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23],
+		b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31],
+	);
+}
+
 /**
  * Maps an allocated document-scoped session identity to Fluid's string client identity.
  * @internal

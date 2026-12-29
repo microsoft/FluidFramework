@@ -4,7 +4,7 @@
  */
 
 import type { SeaBlobTreeItem, SeaTreeId } from "@fluidframework/sea-typescript/internal";
-import { bytesToHex, compareBytes, encoder } from "./lifecycleHelpers.js";
+import { compareBytes, digestKey, encoder } from "./lifecycleHelpers.js";
 import { decodeNames, namedChildren, namesBlob } from "./summaryCodec.js";
 import type { SummaryEntry } from "./wasmClient.js";
 
@@ -21,19 +21,19 @@ export class SummaryReader {
 
 	/** Consumes breadth-first content as it arrives, including an opening root before snapshot selection completes. */
 	public accept(item: SeaBlobTreeItem): void {
-		const key = bytesToHex(item.id.bytes);
+		const key = digestKey(item.id.bytes);
 		if (item.kind === "blob") {
 			if (this.pendingNames.delete(key)) this.names.set(key, decodeNames(item.bytes));
 			return;
 		}
 		if (!this.pendingNodes.delete(key) && this.nodes.size !== 0) return;
 		const metadata = namesBlob(item.children);
-		const digest = bytesToHex(metadata.bytes);
+		const digest = digestKey(metadata.bytes);
 		if (!this.names.has(digest)) this.pendingNames.set(digest, metadata);
 		this.nodes.set(key, item.children);
 		for (const child of item.children) {
 			if (child.kind !== "node") continue;
-			const id = bytesToHex(child.bytes);
+			const id = digestKey(child.bytes);
 			if (!this.nodes.has(id)) this.pendingNodes.set(id, child);
 		}
 	}
@@ -43,7 +43,7 @@ export class SummaryReader {
 		root: Uint8Array,
 		read: (roots: readonly SeaTreeId[], metadata: boolean) => Promise<void>,
 	): Promise<SummaryEntry[]> {
-		const key = bytesToHex(root);
+		const key = digestKey(root);
 		if (!this.nodes.has(key)) this.pendingNodes.set(key, { kind: "node", bytes: root });
 		while (this.pendingNodes.size > 0) {
 			await read([...this.pendingNodes.values()], false);
@@ -56,12 +56,12 @@ export class SummaryReader {
 			if (current === undefined) break;
 			const children = this.nodes.get(current.key);
 			if (children === undefined) throw new Error("missing summary node");
-			const names = this.names.get(bytesToHex(namesBlob(children).bytes));
+			const names = this.names.get(digestKey(namesBlob(children).bytes));
 			if (names === undefined) throw new Error("missing summary names");
 			for (const [name, child] of namedChildren(children, names)) {
 				const path = current.prefix + name;
 				if (child.kind === "node") {
-					pending.push({ key: bytesToHex(child.bytes), prefix: `${path}/` });
+					pending.push({ key: digestKey(child.bytes), prefix: `${path}/` });
 				} else {
 					entries.push({ path: encoder.encode(path), blob: child.bytes.slice() });
 				}
