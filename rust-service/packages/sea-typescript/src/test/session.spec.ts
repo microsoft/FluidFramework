@@ -207,6 +207,53 @@ describe("Neutral sessions", () => {
 		assert.equal(await pending, undefined);
 	});
 
+	it("computes ordered identities locally and snapshots batch inputs before awaiting", async () => {
+		const { open } = await sessionFixture();
+		const session = await open(undefined, "writer");
+		const leaf = await session.putBlob(encode("leaf"));
+		const empty = session.nodeId([]);
+		const contents = [leaf, empty, leaf];
+		const root = session.nodeId(contents);
+		assert.deepEqual(await session.putNodes([]), { kind: "complete" });
+		assert.deepEqual(await session.putNodes([contents]), {
+			kind: "missing",
+			missing: [empty],
+		});
+		await assert.rejects(session.putNodes([contents, []]), /forward reference/u);
+		const pending = session.putNodes([[], contents, []]);
+		contents.pop();
+		assert.deepEqual(await pending, { kind: "complete" });
+		assert.deepEqual(await session.getNode(root), [leaf, empty, leaf]);
+		for (const children of [[], [leaf, empty, leaf], [empty, leaf, leaf]]) {
+			assert.deepEqual(session.nodeId(children), await session.putNode(children));
+		}
+		assert.notDeepEqual(root, session.nodeId([empty, leaf, leaf]));
+		assert.deepEqual(session.sizeNodeBatch([1, 2, 3], 1), { count: 2, bytes: 180 });
+		assert.equal(session.sizeNodeBatch(Array(257).fill(0)).count, 256);
+		await assert.rejects(session.putNodes(Array(257).fill([])), /too many nodes/u);
+		for (const count of [-1, 0.5, Number.NaN, 0x1_0000_0000])
+			assert.throws(() => session.sizeNodeBatch([count]));
+	});
+
+	it("reports the last missing child of the largest retrievable singleton", async () => {
+		const { open } = await sessionFixture();
+		const session = await open(undefined, "writer");
+		const leaf = await session.putBlob(encode("present"));
+		const other = await open(undefined, "foreign");
+		const missing = await other.putBlob(encode("absent"));
+		const count = Math.floor((4 * 1024 * 1024 - 5 - 33 - 4 - 4) / 33);
+		const children: SeaTreeId[] = Array(count - 1).fill(leaf);
+		children.push(missing);
+		assert.equal(session.sizeNodeBatch([count]).count, 1);
+		assert.throws(() => session.sizeNodeBatch([count + 1]));
+		assert.deepEqual(await session.putNodes([children]), {
+			kind: "missing",
+			missing: [missing],
+		});
+		await session.putBlob(encode("absent"));
+		assert.deepEqual(await session.putNodes([children]), { kind: "complete" });
+	});
+
 	it("generated putNode borrows repeated JavaScript identities without consuming them", async () => {
 		const service = new generatedMemory.SeaMemoryService();
 		const options = new generatedMemory.SeaSessionOptions(undefined, false, 0, 0);
@@ -534,7 +581,8 @@ describe("Neutral sessions", () => {
 							await rawReader.close();
 						}
 					}
-					const root = await writer.putNode([blob, blob]);
+					const root = writer.nodeId([blob, blob]);
+					assert.deepEqual(await writer.putNodes([[blob, blob]]), { kind: "complete" });
 					assert.deepEqual(await reader.getNode(root), [blob, blob]);
 					assert.equal(await reader.getSnapshot(), undefined);
 					const position = await writer.submit(undefined, payload, root);

@@ -4,8 +4,8 @@
  */
 
 import type { SeaTreeId } from "@fluidframework/sea-typescript/internal";
-import { encoder } from "./lifecycleHelpers.js";
-import type { SeaDriverClient, SummaryEntry } from "./wasmClient.js";
+import { bytesToHex, digestKey, encoder } from "./lifecycleHelpers.js";
+import type { NodeSession, SeaDriverClient, SummaryEntry } from "./wasmClient.js";
 
 /** Preserve a leading BOM as data and reject ill-formed UTF-8 instead of aliasing paths. */
 const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -99,7 +99,8 @@ export class SummaryDirectory {
 			parent = child;
 		}
 		if (parent.children.has(leaf)) throw new Error("duplicate or colliding summary path");
-		parent.children.set(leaf, { kind: "blob", bytes: entry.blob });
+		// The bytes hashed locally must survive unchanged through every publication attempt.
+		parent.children.set(leaf, { kind: "blob", bytes: Uint8Array.from(entry.blob) });
 	}
 }
 
@@ -138,26 +139,140 @@ export class SummaryWriter {
 	private readonly names = new Map<string, Upload>();
 	/** Metadata and direct application blobs consume the same slots. */
 	private readonly uploads: Upload[] = [];
-	/** Child nodes are published before parents, with bounded sibling concurrency. */
-	private readonly levels: (() => Promise<void>)[][] = [];
+	/** Postorder permits local identity construction before resolving aliases between branches. */
+	private readonly build: ((session: NodeSession) => void)[] = [];
+	/** Retain only the first definition of each node for ordering and repair. */
+	private readonly nodes = new Map<string, SeaTreeId[]>();
+	/** Only leaves uploaded by this writer can be reconstructed without reading a handle. */
+	private readonly leaves = new Map<string, Upload>();
+	/** Repairs in progress and their dependencies share the original operation budget. */
+	private readonly outstanding = new Map<string, SeaTreeId>();
+	/** Repeated requests for an already repaired identity cannot establish progress. */
+	private readonly repaired = new Set<string>();
+	/** Publication may span archive replacement, but never document replacement. */
+	private document: string | undefined;
 
-	/** Targets one driver session for the lifetime of this summary. */
-	public constructor(private readonly client: SeaDriverClient) {}
+	/** Bound the entire operation, including successful splits, nested repairs and resubmissions. */
+	public constructor(
+		private readonly client: SeaDriverClient,
+		private attempts = 4096,
+		private bytes = 256 * 1024 * 1024,
+	) {}
 
 	/** Collects distinct metadata before admitting any work. */
 	public async write(root: SummaryDirectory): Promise<Uint8Array> {
-		const result = this.prepare(root, 0);
-		await uploadAll(this.uploads, async (upload) => {
-			const bytes =
-				typeof upload.content === "string" ? encoder.encode(upload.content) : upload.content;
-			upload.id = { kind: "blob", bytes: (await this.client.uploadBlob(bytes)).digest };
+		const result = this.prepare(root);
+		await this.client.withNodeSession(async (session) => {
+			this.document = bytesToHex(session.document);
+			await uploadAll(this.uploads, async (upload) => {
+				const bytes =
+					typeof upload.content === "string" ? encoder.encode(upload.content) : upload.content;
+				upload.id = await session.putBlob(bytes);
+				this.leaves.set(digestKey(upload.id.bytes), upload);
+			});
+			for (const build of this.build) build(session);
 		});
-		for (const level of this.levels.reverse()) await uploadAll(level, (publish) => publish());
+		await this.publish(this.orderedNodes());
 		return result().bytes;
 	}
 
+	/** Sort by identity, not path: an early handle can alias a later reconstructed directory. */
+	private orderedNodes(): SeaTreeId[][] {
+		const ordered: SeaTreeId[][] = [];
+		const visiting = new Set<string>();
+		const complete = new Set<string>();
+		const visit = (key: string): void => {
+			const children = this.nodes.get(key);
+			if (children === undefined || complete.has(key)) return;
+			if (visiting.has(key)) throw new Error("cyclic summary dependency");
+			visiting.add(key);
+			for (const child of children) if (child.kind === "node") visit(digestKey(child.bytes));
+			visiting.delete(key);
+			ordered.push(children);
+			complete.add(key);
+		};
+		for (const key of this.nodes.keys()) visit(key);
+		return ordered;
+	}
+
+	/** Preserve outstanding identities for callers that own content outside this writer. */
+	private unavailable(message: string): never {
+		throw Object.assign(new Error(message), { missing: [...this.outstanding.values()] });
+	}
+
+	/** Charge before each request, not just once per unique item. */
+	private charge(session: NodeSession, bytes: number): void {
+		if (bytesToHex(session.document) !== this.document)
+			throw new Error("summary document changed");
+		this.bytes -= bytes;
+		if (--this.attempts < 0 || this.bytes < 0)
+			this.unavailable("summary publication budget exhausted");
+	}
+
+	/** Size each outstanding suffix again after a repair or a same-document reconnect. */
+	private async publish(nodes: readonly SeaTreeId[][]): Promise<void> {
+		const counts = nodes.map((node) => node.length);
+		let failed: { session: NodeSession; error: unknown } | undefined;
+		for (let start = 0; start < nodes.length; ) {
+			const attempt = await this.client.withNodeSession(async (session) => {
+				if (failed?.session === session) throw failed.error;
+				const { count, bytes } = session.sizeNodeBatch(counts, start);
+				if (count <= 0 || count > nodes.length - start)
+					throw new Error("invalid node batch size");
+				this.charge(session, bytes);
+				try {
+					return { count, result: await session.putNodes(nodes.slice(start, start + count)) };
+				} catch (error) {
+					const kind = (error as { kind?: string } | null)?.kind;
+					if (kind !== "Unavailable" && kind !== "Closed") throw error;
+					failed = { session, error };
+					return undefined;
+				}
+			});
+			if (attempt === undefined) continue;
+			if (attempt.result.kind === "complete") {
+				start += attempt.count;
+			} else {
+				await this.repair(attempt.result.missing);
+			}
+		}
+	}
+
+	/** Repair only explicitly requested content, without assuming plaintext reproduces ciphertext. */
+	private async repair(missing: readonly SeaTreeId[]): Promise<void> {
+		if (missing.length === 0) throw new Error("empty missing identities");
+		const entries = missing.map((id) => ({ id, key: id.kind + digestKey(id.bytes) }));
+		for (const { id, key } of entries) {
+			this.outstanding.set(key, id);
+		}
+		if (entries.some(({ key }) => this.repaired.has(key)))
+			this.unavailable("repeated missing dependency");
+		for (const { id, key } of entries) {
+			// Repairing a previous sibling can also repair this dependency.
+			if (this.repaired.has(key)) continue;
+			const digest = digestKey(id.bytes);
+			if (id.kind === "node") {
+				const children = this.nodes.get(digest);
+				if (children === undefined) this.unavailable("summary node unavailable");
+				await this.publish([children]);
+			} else {
+				const content = this.leaves.get(digest)?.content;
+				if (content === undefined) this.unavailable("summary blob unavailable");
+				const bytes = typeof content === "string" ? encoder.encode(content) : content;
+				await this.client.withNodeSession(async (session) => {
+					this.charge(session, bytes.byteLength + 16);
+					const stored = await session.putBlob(bytes);
+					if (stored.kind !== "blob" || digestKey(stored.bytes) !== digest)
+						this.unavailable("stored blob identity changed");
+				});
+			}
+			this.repaired.add(key);
+			this.outstanding.delete(key);
+		}
+	}
+
 	/** Records a single future reference, resolved only after its upload phase succeeds. */
-	private prepare(directory: SummaryDirectory, depth: number): () => SeaTreeId {
+	private prepare(directory: SummaryDirectory): () => SeaTreeId {
 		const names = [...directory.children.keys()].sort();
 		const content = JSON.stringify(names);
 		let metadata = this.names.get(content);
@@ -169,17 +284,18 @@ export class SummaryWriter {
 		const references = names.map((name) => {
 			const child = directory.children.get(name);
 			if (child === undefined) throw new Error("missing summary child");
-			if (child instanceof SummaryDirectory) return this.prepare(child, depth + 1);
+			if (child instanceof SummaryDirectory) return this.prepare(child);
 			if ("kind" in child) return () => child;
 			const upload: Upload = { content: child.content };
 			this.uploads.push(upload);
 			return () => upload.id as SeaTreeId;
 		});
 		let id: SeaTreeId;
-		this.levels[depth] ??= [];
-		this.levels[depth].push(async () => {
+		this.build.push((session) => {
 			const children = [metadata.id as SeaTreeId, ...references.map((read) => read())];
-			id = { kind: "node", bytes: await this.client.uploadNode(children) };
+			id = session.nodeId(children);
+			const key = digestKey(id.bytes);
+			if (!this.nodes.has(key)) this.nodes.set(key, children);
 		});
 		return () => id;
 	}

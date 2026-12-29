@@ -173,6 +173,17 @@ impl<E: ClassifiedError> DocumentPolicy for AdmissionPolicy<E> {
             WriteRequest::Submit(submission) => submission.event.payload.len().checked_add(128),
             WriteRequest::Blob(payload) => payload.len().checked_add(128),
             WriteRequest::Node(node) => size_of_val(node.children()).checked_add(128),
+            WriteRequest::Nodes(nodes) => {
+                // The source retains a first-occurrence mask, but not its temporary hash index.
+                size_of_val(nodes)
+                    .checked_add(128)
+                    .and_then(|bytes| bytes.checked_add(nodes.len()))
+                    .and_then(|base| {
+                        nodes.iter().try_fold(base, |bytes, node| {
+                            bytes.checked_add(size_of_val(node.children()))
+                        })
+                    })
+            }
         }
         .filter(|bytes| *bytes <= WRITE_BYTES)
         .ok_or(AdmissionError::Rejected(
@@ -509,6 +520,95 @@ mod tests {
     }
 
     #[test]
+    fn batches_hold_capacity_through_policy_wait_and_first_storage_write() {
+        use sea_core::{
+            BlobId, BlobTreeId, BlobTreeNode,
+            policy::{PolicyError, PolicySession},
+            storage::BlobStore,
+        };
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        executor.block_on(async {
+            let root = std::path::PathBuf::from("target")
+                .join(format!("sea-batch-budget-{}", std::process::id()));
+            let storage = sea_file::DurableStorage::open(&root).unwrap();
+            let (_, view) = storage.create_view().await.unwrap();
+            let blobs = view.blobs().clone();
+            let pressure = blobs.write_pressure().unwrap();
+            let runtime = LocalSequencer::<sea_file::DurableStorage>::recover_with_live_cache(view)
+                .await
+                .unwrap();
+            let source = runtime.open_session(None).await.unwrap();
+            let policy = Arc::new(AdmissionPolicy::new(
+                Some(pressure.clone()),
+                runtime.live_cache_pressure().unwrap(),
+            ));
+            let session = PolicySession::new(source, policy.clone());
+            let (release, blocked) = std::sync::mpsc::channel();
+            let (entered, started) = tokio::sync::oneshot::channel();
+            let worker = tokio::task::spawn_blocking(move || {
+                entered.send(()).unwrap();
+                blocked.recv().unwrap();
+            });
+            started.await.unwrap();
+            let batch = || {
+                vec![
+                    BlobTreeNode::default(),
+                    BlobTreeNode::new(vec![
+                        BlobTreeId::Blob(BlobId::for_bytes(b"absent"));
+                        110_000
+                    ]),
+                ]
+            };
+            let reserve = policy
+                .bytes
+                .clone()
+                .try_acquire_many_owned(10 * 1024 * 1024)
+                .unwrap();
+            let available = policy.bytes.available_permits();
+            let mut write = blobs.put_blob(Bytes::from(vec![7; 3 * 1024 * 1024]));
+            for policy_wait in [false, true] {
+                if policy_wait {
+                    assert!(futures_util::poll!(&mut write).is_pending());
+                    assert!(pressure.current().unwrap().preparation.bytes > WRITE_BYTES / 2);
+                }
+                let mut pending = session.put_nodes(batch());
+                assert!(futures_util::poll!(&mut pending).is_pending());
+                assert!(policy.bytes.available_permits() < available - 3_000_000);
+                assert_eq!(policy.requests.available_permits(), 127);
+                assert!(matches!(
+                    session.put_nodes(batch()).await,
+                    Err(PolicyError::Policy(_))
+                ));
+                drop(pending);
+                assert_eq!(policy.bytes.available_permits(), available);
+                assert_eq!(policy.requests.available_permits(), 128);
+            }
+            drop(reserve);
+            release.send(()).unwrap();
+            worker.await.unwrap();
+            write.await.unwrap();
+            session
+                .submit(EventSubmission {
+                    reference: None,
+                    event: Event {
+                        payload: Bytes::new(),
+                        blob_tree: None,
+                    },
+                })
+                .await
+                .unwrap();
+            runtime.shutdown().await.unwrap();
+            storage.shutdown().await.unwrap();
+            drop((session, policy, runtime, blobs, storage));
+            std::fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
     fn durable_pressure_wait_resumes_on_drain_or_fails_on_shutdown() {
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -607,16 +707,22 @@ mod tests {
             BlobTreeId::Blob(BlobId::for_bytes(b"first")),
             BlobTreeId::Blob(BlobId::for_bytes(b"second")),
         ]);
+        let nodes = [node.clone(), node.clone()];
         for (request, charge) in [
             (WriteRequest::Blob(&payload), 128 + payload.len()),
             (WriteRequest::Submit(&submission), 128 + payload.len()),
             (WriteRequest::Node(&node), 128 + 2 * size_of::<BlobTreeId>()),
+            (
+                WriteRequest::Nodes(&nodes),
+                130 + size_of_val(&nodes) + 4 * size_of::<BlobTreeId>(),
+            ),
         ] {
             let permit = policy
                 .acquire_write(match &request {
                     WriteRequest::Blob(payload) => WriteRequest::Blob(payload),
                     WriteRequest::Submit(submission) => WriteRequest::Submit(submission),
                     WriteRequest::Node(node) => WriteRequest::Node(node),
+                    WriteRequest::Nodes(nodes) => WriteRequest::Nodes(nodes),
                 })
                 .unwrap();
             assert_eq!(policy.requests.available_permits(), 127);

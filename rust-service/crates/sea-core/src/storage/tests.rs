@@ -118,7 +118,10 @@ impl BlobStore for Blobs {
         unreachable!("view publication must not fetch content")
     }
 
-    async fn put_node(&self, _node: BlobTreeNode) -> Result<Self::Handle, TestError> {
+    async fn publish_node(
+        &self,
+        _node: BlobTreeNode,
+    ) -> Result<NodePublication<Self::Handle, TestError>, TestError> {
         unreachable!("this fixture supplies handles directly")
     }
 

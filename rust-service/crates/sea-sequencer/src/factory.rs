@@ -18,13 +18,25 @@ use crate::session::{LocalSequencer, LocalSession, SessionError};
 pub struct LocalSessionFactory<Storage: SeaStorage> {
     /// Shared runtime remains the sole allocator of document-scoped memberships.
     sequencer: Arc<LocalSequencer<Storage>>,
+    /// Maximum frame a session can accept before accounting for the caller's own ceiling.
+    node_frame_limit: usize,
 }
 
 impl<Storage: SeaStorage> LocalSessionFactory<Storage> {
     /// Retains the existing runtime without opening a membership.
     #[must_use]
     pub const fn new(sequencer: Arc<LocalSequencer<Storage>>) -> Self {
-        Self { sequencer }
+        Self {
+            sequencer,
+            node_frame_limit: sea_core::node_batch::DEFAULT_FRAME_BYTES,
+        }
+    }
+
+    /// Configures structural node sizing when a host enforces its own transport limits.
+    #[must_use]
+    pub const fn with_node_frame_limit(mut self, limit: u32) -> Self {
+        self.node_frame_limit = limit as usize;
+        self
     }
 }
 
@@ -32,6 +44,7 @@ impl<Storage: SeaStorage> Clone for LocalSessionFactory<Storage> {
     fn clone(&self) -> Self {
         Self {
             sequencer: self.sequencer.clone(),
+            node_frame_limit: self.node_frame_limit,
         }
     }
 }
@@ -49,7 +62,8 @@ impl<Storage: SeaStorage + 'static> SessionFactory for LocalSessionFactory<Stora
         &self,
         reference: Option<EventPosition>,
     ) -> Result<OpenedSession<Self::Session>, Self::Error> {
-        let session = self.sequencer.open_session(reference).await?;
+        let mut session = self.sequencer.open_session(reference).await?;
+        session.node_frame_limit = self.node_frame_limit;
         Ok(OpenedSession {
             id: session.session_id().clone(),
             session,

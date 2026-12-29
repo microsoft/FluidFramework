@@ -34,6 +34,7 @@ export { Events, type DeltaConnectionLifecycle, type Listener } from "./lifecycl
 export type {
 	BlobUpload,
 	DriverSnapshot,
+	NodeSession,
 	ProjectedOperation,
 	ProjectedOperationSubscription,
 	ProjectedReadPage,

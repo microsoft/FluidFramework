@@ -104,6 +104,18 @@ Its first child is a blob containing a UTF-8 JSON array of names; the remaining 
 Names are not normalized. Empty segments, `.` and `..`, slashes, NUL and unpaired surrogates are invalid.
 The direct writer preserves empty directories as nodes referencing `[]`; flattened summaries omit empty directories.
 Both writers share names uploads within one summary only and use the returned stored identities.
+They compute node identities locally, deduplicate definitions and order them by dependency, including handles that alias another branch.
+Each request uses one archive session for both sizing and publication.
+A replacement session for the same document can continue with its own limits.
+If a reconnect has already detached the old session and the destination is not yet known, new summary attempts fail rather than following the next session.
+From summary admission through completion, the driver rejects attempts to create or open a different document on that client.
+This keeps handle resolution, application blobs, names and node batches on the same document without blocking a reconnect to it.
+Snapshot publication waits for all batches, including any repairs, to complete.
+
+The writer can repair only nodes and leaves constructed in this summary.
+It never reads an otherwise reused subtree to guess missing content or assumes a replacement upload has the same stored identity.
+Node publication allows at most 4,096 requests and 256 MiB of framed node requests and charged repair bytes across splits, repairs and retries.
+Repeated misses, unavailable handles and exhausted recovery budgets fail with outstanding identities in the error's `missing` property.
 
 Direct snapshots publish the summary node itself.
 Projected snapshots publish `[checkpoint blob, summary node]`, without reserving any application name.

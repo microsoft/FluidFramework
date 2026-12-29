@@ -138,6 +138,19 @@ pub trait SeaArchive: crate::SeaService {
     }
     /// Publishes a complete node tree and returns its node identity. Missing children prevent publication.
     async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error>;
+
+    /// Complete frame budget for sizing a publication on this session.
+    fn node_frame_limit(&self) -> usize {
+        crate::node_batch::DEFAULT_FRAME_BYTES
+    }
+
+    /// Publishes immutable nodes in child-first order without appending events or snapshots.
+    /// Empty input succeeds. A miss, cancellation or lost response may leave a published prefix.
+    /// Retry only after repairing external dependencies; ordinary failures are not misses.
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<crate::node_batch::UploadOutcome, Self::Error>;
 }
 
 /// Ordered append authority and logical membership lifecycle.

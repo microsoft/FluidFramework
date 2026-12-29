@@ -20,7 +20,9 @@ use sea_core::{
     BlobId, BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
     Event, EventPosition, EventSubmission, MonitoredStreamItem, SeaArchiveExt,
     SeaSession as SessionContract, SessionId, SessionSnapshot, SessionStream, SnapshotCoordination,
-    SnapshotParticipation, storage::LoadStart,
+    SnapshotParticipation,
+    node_batch::{self, UploadOutcome},
+    storage::LoadStart,
 };
 use wasm_bindgen::prelude::*;
 
@@ -70,6 +72,7 @@ fn tree_reference(value: &SeaTreeReference) -> Result<BlobTreeId, JsValue> {
     let bytes = Reflect::get(value.as_ref(), &"bytes".into())?;
     let bytes = bytes
         .dyn_ref::<Uint8Array>()
+        .filter(|bytes| bytes.length() == 32)
         .ok_or_else(|| invalid("content identity requires Uint8Array bytes"))?
         .to_vec();
     match Reflect::get(value.as_ref(), &"kind".into())?
@@ -80,6 +83,22 @@ fn tree_reference(value: &SeaTreeReference) -> Result<BlobTreeId, JsValue> {
         Some("node") => Ok(SeaTreeId::node(&bytes)?.inner),
         _ => Err(invalid("unknown content identity kind")),
     }
+}
+
+/// Validates a borrowed JavaScript array without materializing its elements.
+fn array(value: &JsValue) -> Result<&Array, JsValue> {
+    value
+        .dyn_ref::<Array>()
+        .ok_or_else(|| invalid("expected an array"))
+}
+
+/// Copies exactly the validated number of references, even if a getter mutates the input.
+fn copy_node(children: &Array, count: u32) -> Result<BlobTreeNode, JsValue> {
+    Ok(BlobTreeNode::new(
+        (0..count)
+            .map(|i| tree_reference(children.get(i).unchecked_ref()))
+            .collect::<Result<_, _>>()?,
+    ))
 }
 
 #[wasm_bindgen]
@@ -288,6 +307,83 @@ impl SeaSession {
                 .await
                 .map_err(|error| service_error(&error))?,
         })
+    }
+
+    /// Computes a canonical identity locally without requiring proof of availability.
+    #[wasm_bindgen(js_name = nodeId)]
+    pub fn node_id(&self, children: &JsValue) -> Result<SeaTreeId, JsValue> {
+        let children = array(children)?;
+        let node = copy_node(children, children.length())?;
+        Ok(SeaTreeId {
+            inner: BlobTreeId::Node(node.id().map_err(|error| invalid(&error.to_string()))?),
+        })
+    }
+
+    /// Inspects at most one batch of counts and returns its prefix length and framed bytes.
+    #[wasm_bindgen(js_name = sizeNodeBatch)]
+    pub fn size_node_batch(&self, counts: &JsValue, start: u32) -> Result<Vec<u32>, JsValue> {
+        let counts = array(counts)?;
+        if start > counts.length() {
+            return Err(invalid("invalid batch start"));
+        }
+        let mut lengths = Vec::new();
+        for i in (start..counts.length()).take(node_batch::MAX_NODES) {
+            let value = counts
+                .get(i)
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
+                .ok_or_else(|| invalid("invalid child count"))?;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            lengths.push(value as usize);
+        }
+        let (count, bytes) =
+            node_batch::fitting_prefix(lengths, self.inner.node_frame_limit()).map_err(invalid)?;
+        Ok(vec![
+            u32::try_from(count).unwrap(),
+            u32::try_from(bytes).unwrap(),
+        ])
+    }
+
+    /// Snapshots bounded input synchronously; a repair response returns owned typed identities.
+    #[wasm_bindgen(js_name = putNodes)]
+    pub fn put_nodes(&self, input: &JsValue) -> Result<js_sys::Promise, JsValue> {
+        let input = array(input)?;
+        if input.length() as usize > node_batch::MAX_NODES {
+            return Err(invalid("too many nodes"));
+        }
+        let arrays = (0..input.length())
+            .map(|i| {
+                let value = input.get(i);
+                let length = array(&value)?.length();
+                Ok((value, length))
+            })
+            .collect::<Result<Vec<_>, JsValue>>()?;
+        let (count, _) = node_batch::fitting_prefix(
+            arrays.iter().map(|(_, len)| *len as usize),
+            self.inner.node_frame_limit(),
+        )
+        .map_err(invalid)?;
+        if count != arrays.len() {
+            return Err(invalid("node batch exceeds frame limit"));
+        }
+        let nodes = arrays
+            .into_iter()
+            .map(|(value, len)| copy_node(array(&value)?, len))
+            .collect::<Result<_, _>>()?;
+        let session = self.inner.clone();
+        Ok(wasm_bindgen_futures::future_to_promise(async move {
+            let result = session
+                .put_nodes(nodes)
+                .await
+                .map_err(|error| service_error(&error))?;
+            let missing = Array::new();
+            if let UploadOutcome::Missing(first, rest) = result {
+                for inner in std::iter::once(first).chain(rest) {
+                    missing.push(&SeaTreeId { inner }.into());
+                }
+            }
+            Ok(missing.into())
+        }))
     }
 
     /// Reads every typed child in position order.

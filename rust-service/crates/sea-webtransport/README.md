@@ -16,9 +16,12 @@ One document-bound connection supports five bidirectional logical stream roles:
 | Content | Ordered history/content/snapshot lookup; finite calls share a pool of at most four concurrent reusable streams, each monitored read owns its stream. |
 | Signal | Independent live membership and messages for an existing document, without archive mutations. |
 
-In protocol version 15, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
+In protocol version 16, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
 `PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
 Both peers check that the corresponding demand response, including its typed identity and length, fits the configured frame limit before publication.
+`PutNodes` carries a big-endian two-byte count followed by canonical nodes.
+`NodesUploaded` is empty for completion or carries a canonical node listing missing external children.
+The opening response advertises the server ceiling; clients size publication using the smaller peer ceiling.
 Other payloads use postcard.
 The payload must contain exactly one value of that kind, with no trailing bytes.
 No-blob submissions and deliveries have distinct kinds and omit the blob option tag; both decode into the same event model as blob-bearing messages.
@@ -40,7 +43,9 @@ An opening failure releases its slot and is reported by the next acquisition, ev
 Closing or dropping the pool cancels pending openings and discards idle streams.
 The request is sent only on the selected stream.
 Failure or cancellation drops that stream and releases its admission slot; a subsequent explicit request may open a replacement.
-Requests are not automatically retried, and author submissions remain ordered independently of the content pool.
+Only native multi-node uploads retry on a request deadline, bisecting in dependency order up to three times per path.
+This bounds one call to 15 attempts and four passes over the original bytes plus framing.
+Singleton timeouts and service failures propagate without retry. Author submissions remain ordered independently of the content pool.
 Monitored progress responses are out-of-band observations and may cut ahead of buffered event responses without reordering those events.
 
 Session identities are the sequencer-allocated nonzero `u64` values introduced in protocol version 11.
@@ -89,7 +94,8 @@ These budgets bound queued delivery, not all transport, decoder, or application 
 Dropping one channel stops its production without cancelling the other; dropping both releases the physical stream.
 Content completion and errors are separate from event catch-up.
 Traversal also applies independent object, byte, and work limits; truncation leaves ordinary explicit fetches available.
-Rebuild both client and server for protocol version 15; version 14 used incompatible named directories.
+Rebuild both client and server for protocol version 16; version 15 lacks batch publication and the opening ceiling.
+Version 14 used incompatible named directories.
 
 ## Signal Delivery
 

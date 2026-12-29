@@ -110,7 +110,11 @@ where
             storage,
             output: sequencer.live_cache_pressure(),
         };
-        let factory = decorator.decorate(LocalSessionFactory::new(sequencer.clone()), &context);
+        // Listeners sharing this host validate against their individual frame limits.
+        let factory = decorator.decorate(
+            LocalSessionFactory::new(sequencer.clone()).with_node_frame_limit(u32::MAX),
+            &context,
+        );
         Arc::new(Self { sequencer, factory })
     }
 }

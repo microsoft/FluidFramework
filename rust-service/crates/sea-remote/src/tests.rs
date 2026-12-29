@@ -134,6 +134,43 @@ impl Journal for Connection {
 }
 
 #[tokio::test]
+async fn missing_children_are_not_journal_mutations_or_terminal_failures() {
+    use sea_core::{
+        BlobId, BlobTreeId, BlobTreeNode,
+        storage::{BlobStore, NodePublication, ReferenceableStore},
+    };
+    let service = Arc::new(Mutex::new(Service::default()));
+    let storage = Storage::new(Provider(service.clone()));
+    let (_, view) = storage.create_view().await.unwrap();
+    let blobs = view.blobs();
+    let leaf = BlobTreeId::Blob(BlobId::for_bytes(b"leaf"));
+    let child = BlobTreeNode::new(vec![leaf, leaf]);
+    let id = BlobTreeId::Node(child.id().unwrap());
+    let parent = BlobTreeNode::new(vec![id, id]);
+    for (node, expected) in [(&parent, id), (&child, leaf)] {
+        assert!(matches!(blobs.publish_node(node.clone()).await.unwrap(),
+            NodePublication::Missing(missing, _) if missing == expected));
+        assert!(
+            blobs
+                .resolve(BlobTreeId::Node(node.id().unwrap()))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(service.lock().unwrap().records.is_empty());
+    blobs.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
+    for node in [child, parent.clone(), parent] {
+        assert!(matches!(
+            blobs.publish_node(node).await.unwrap(),
+            NodePublication::Stored(_)
+        ));
+    }
+    assert_eq!(service.lock().unwrap().records.len(), 3);
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn event_groups_obey_count_and_exact_byte_limits() {
     for (values, expected) in [
         (vec![(Bytes::new(), None); 129], vec![128, 1]),

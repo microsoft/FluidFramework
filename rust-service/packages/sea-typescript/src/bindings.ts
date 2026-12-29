@@ -374,6 +374,25 @@ export function wrapSession(
 					for (const reference of references) reference.free();
 				}
 			}),
+		nodeId(children) {
+			requireOpen();
+			return copyIdentity(session.nodeId(children));
+		},
+		sizeNodeBatch(counts, start = 0) {
+			requireOpen();
+			if (!Number.isInteger(start) || start < 0 || start > counts.length)
+				throw new Error("invalid node batch start");
+			const [count, bytes] = session.sizeNodeBatch(counts, start);
+			if (count === undefined || bytes === undefined) throw new Error("invalid batch size");
+			return { count, bytes };
+		},
+		putNodes: (nodes) =>
+			invoke(async () => {
+				const missing: Generated.SeaTreeId[] = await session.putNodes(nodes);
+				return missing.length === 0
+					? { kind: "complete" as const }
+					: { kind: "missing" as const, missing: missing.map(copyIdentity) };
+			}),
 		getNode: (id) =>
 			invoke(async () => {
 				const tree = generatedIdentity(bindings, id);

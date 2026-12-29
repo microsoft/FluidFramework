@@ -1,10 +1,14 @@
 //! Bounded versioned wire values for Sea sessions.
 
+use sea_core::{
+    BlobTreeNode,
+    node_batch::{self, UploadOutcome},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 /// Current Sea logical-stream opening version.
-pub const PROTOCOL_VERSION: u16 = 15;
+pub const PROTOCOL_VERSION: u16 = 16;
 
 /// Charged bytes allowed in unconsumed event delivery.
 pub const LOAD_EVENT_WINDOW_BYTES: u32 = 8 * 1024 * 1024;
@@ -63,6 +67,8 @@ pub enum MessageKind {
     CancelLoadContent = 28,
     /// Cancels load event production without cancelling content delivery.
     CancelLoadEvents = 29,
+    /// Ordered batch publication.
+    PutNodes = 30,
     /// Request acknowledgement response.
     Acknowledged = 128,
     /// Event-commit response.
@@ -95,6 +101,8 @@ pub enum MessageKind {
     LoadContentComplete = 145,
     /// Optional load content failed independently of event delivery.
     LoadContentError = 146,
+    /// Batch completion or missing dependencies.
+    NodesUploaded = 147,
     /// Classified service-error response.
     Error = 255,
 }
@@ -124,6 +132,7 @@ impl TryFrom<u8> for MessageKind {
             27 => Ok(Self::LoadCredit),
             28 => Ok(Self::CancelLoadContent),
             29 => Ok(Self::CancelLoadEvents),
+            30 => Ok(Self::PutNodes),
             128 => Ok(Self::Acknowledged),
             129 => Ok(Self::EventCommitted),
             131 => Ok(Self::BlobStored),
@@ -140,6 +149,7 @@ impl TryFrom<u8> for MessageKind {
             144 => Ok(Self::BlobTree),
             145 => Ok(Self::LoadContentComplete),
             146 => Ok(Self::LoadContentError),
+            147 => Ok(Self::NodesUploaded),
             255 => Ok(Self::Error),
             _ => Err(ProtocolError::UnknownMessageKind(value)),
         }
@@ -169,7 +179,7 @@ pub enum StreamRole {
 
 impl MessageKind {
     /// Every assigned message kind in numeric order.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::Submit,
         Self::Read,
         Self::PutBlob,
@@ -190,6 +200,7 @@ impl MessageKind {
         Self::LoadCredit,
         Self::CancelLoadContent,
         Self::CancelLoadEvents,
+        Self::PutNodes,
         Self::Acknowledged,
         Self::EventCommitted,
         Self::BlobStored,
@@ -206,6 +217,7 @@ impl MessageKind {
         Self::BlobTree,
         Self::LoadContentComplete,
         Self::LoadContentError,
+        Self::NodesUploaded,
         Self::Error,
     ];
 
@@ -268,6 +280,8 @@ impl MessageKind {
                     | Kind::OpenContentStream
                     | Kind::PutBlob
                     | Kind::PutNode
+                    | Kind::PutNodes
+                    | Kind::NodesUploaded
                     | Kind::GetBlobTrees
                     | Kind::BlobTree
                     | Kind::GetSnapshot
@@ -303,6 +317,7 @@ impl MessageKind {
             | Self::OpenContentStream
             | Self::PutBlob
             | Self::PutNode
+            | Self::PutNodes
             | Self::GetBlobTrees
             | Self::GetSnapshot => Some(StreamRole::Content),
             Self::LatestSnapshot | Self::OpenSnapshotStream | Self::PublishSnapshot => {
@@ -341,7 +356,7 @@ pub struct Limits {
 pub struct NetworkFrame {
     /// Explicit message kind encoded as one assigned byte.
     pub kind: MessageKind,
-    /// Canonical node bytes for `PutNode`; otherwise a kind-specific postcard payload.
+    /// Canonical bytes for node publication; otherwise a kind-specific postcard payload.
     pub payload: Vec<u8>,
 }
 
@@ -565,7 +580,7 @@ impl NetworkFrameDecoder {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_frame_bytes: 4 * 1024 * 1024,
+            max_frame_bytes: node_batch::DEFAULT_FRAME_BYTES,
         }
     }
 }
@@ -826,6 +841,8 @@ pub mod payload {
     /// Opaque authority returned when an event stream opens.
     #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
     pub struct EventStreamOpened {
+        /// Server ceiling for complete frames.
+        pub max_frame_bytes: u32,
         /// Document-scoped identity allocated for this logical session.
         pub session: u64,
         /// Backend-assigned document identity retained for subsequent opens.
@@ -1037,6 +1054,8 @@ pub enum Request {
         /// Complete ordered sequence, using the storage codec on the wire.
         node: sea_core::BlobTreeNode,
     },
+    /// A two-byte count followed by canonical nodes in child-first order.
+    PutNodes(Vec<BlobTreeNode>),
     /// Fetches authorized roots and optionally their descendants.
     GetBlobTrees {
         /// Explicitly requested content roots.
@@ -1109,7 +1128,7 @@ pub enum Request {
 }
 
 /// One response or streamed result from a Sea session.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Response {
     /// Unsolicited signal or membership observation.
     SignalEvent(signals::Event),
@@ -1130,6 +1149,8 @@ pub enum Response {
         /// Domain-separated identity.
         id: [u8; 32],
     },
+    /// Empty payload means complete. Otherwise a canonical nonempty sequence names misses.
+    NodesUploaded(UploadOutcome),
     /// One fetched or prefetched immutable content item.
     BlobTree {
         /// Typed immutable content identity.
@@ -1170,6 +1191,8 @@ pub enum Response {
     },
     /// The event stream opened with this opaque logical-session authority.
     EventStreamOpened {
+        /// Complete frame ceiling, capped by the serving transport.
+        max_frame_bytes: u32,
         /// Document-scoped identity allocated for this logical session.
         session: u64,
         /// Backend-assigned document identity retained for subsequent opens.
@@ -1208,6 +1231,7 @@ impl Request {
             Self::Read { .. } => MessageKind::Read,
             Self::PutBlob { .. } => MessageKind::PutBlob,
             Self::PutNode { .. } => MessageKind::PutNode,
+            Self::PutNodes(_) => MessageKind::PutNodes,
             Self::GetBlobTrees { .. } => MessageKind::GetBlobTrees,
             Self::LoadCredit { .. } => MessageKind::LoadCredit,
             Self::CancelLoadContent => MessageKind::CancelLoadContent,
@@ -1235,6 +1259,7 @@ impl Request {
             | Self::OpenContentStream { .. }
             | Self::PutBlob { .. }
             | Self::PutNode { .. }
+            | Self::PutNodes(_)
             | Self::GetBlobTrees { .. }
             | Self::GetSnapshot { .. } => StreamRole::Content,
             Self::LatestSnapshot
@@ -1257,6 +1282,7 @@ impl Response {
             Self::EventCommitted { .. } => MessageKind::EventCommitted,
             Self::BlobStored { .. } => MessageKind::BlobStored,
             Self::NodeStored { .. } => MessageKind::NodeStored,
+            Self::NodesUploaded(_) => MessageKind::NodesUploaded,
             Self::BlobTree { .. } => MessageKind::BlobTree,
             Self::LoadContentComplete => MessageKind::LoadContentComplete,
             Self::LoadContentError { .. } => MessageKind::LoadContentError,
@@ -1485,6 +1511,20 @@ pub fn encode_request_frame(
             let payload = node.encode()?.into();
             encode_network_frame(&NetworkFrame { kind, payload }, limits)
         }
+        Request::PutNodes(nodes) => {
+            let kind = request.kind();
+            kind.validate_on(role)?;
+            node_batch::validate(nodes, limits.max_frame_bytes)
+                .map_err(ProtocolError::InvalidBatch)?;
+            let mut payload = u16::try_from(nodes.len())
+                .map_err(|_| ProtocolError::FrameTooLarge)?
+                .to_be_bytes()
+                .to_vec();
+            for node in nodes {
+                payload.extend_from_slice(&node.encode()?);
+            }
+            encode_network_frame(&NetworkFrame { kind, payload }, limits)
+        }
         Request::GetSnapshot { id } => {
             encode_typed_payload(role, request.kind(), &wire::SnapshotId { id: *id }, limits)
         }
@@ -1616,6 +1656,24 @@ pub fn decode_request_frame(
         MessageKind::PutNode => Request::PutNode {
             node: sea_core::BlobTreeNode::decode(&frame.payload)?,
         },
+        MessageKind::PutNodes => {
+            let (count, mut input) = frame
+                .payload
+                .split_first_chunk()
+                .ok_or(ProtocolError::IncompleteFrame)?;
+            let count = usize::from(u16::from_be_bytes(*count));
+            if count > node_batch::MAX_NODES || count > input.len() / 4 {
+                return Err(ProtocolError::InvalidBatch("invalid node count"));
+            }
+            let mut nodes = Vec::with_capacity(count);
+            for _ in 0..count {
+                nodes.push(node_batch::decode_next(&mut input)?);
+            }
+            if !input.is_empty() {
+                return Err(ProtocolError::InvalidBatch("trailing node bytes"));
+            }
+            Request::PutNodes(nodes)
+        }
         MessageKind::GetSnapshot => {
             let value: wire::SnapshotId = decode_typed_payload(frame)?;
             Request::GetSnapshot { id: value.id }
@@ -1650,6 +1708,7 @@ pub fn encode_response_frame(
             encode_typed_payload(role, response.kind(), &wire::Empty, limits)
         }
         Response::EventStreamOpened {
+            max_frame_bytes,
             session,
             document,
             authority,
@@ -1657,6 +1716,8 @@ pub fn encode_response_frame(
             role,
             response.kind(),
             &wire::EventStreamOpened {
+                max_frame_bytes: (*max_frame_bytes)
+                    .min(u32::try_from(limits.max_frame_bytes).unwrap_or(u32::MAX)),
                 session: *session,
                 document: document.clone(),
                 authority: authority.clone(),
@@ -1692,6 +1753,29 @@ pub fn encode_response_frame(
             },
             limits,
         ),
+        Response::NodesUploaded(result) => {
+            let kind = response.kind();
+            kind.validate_on(role)?;
+            let payload = match result {
+                UploadOutcome::Complete => Vec::new(),
+                UploadOutcome::Missing(first, rest) => {
+                    let mut ids = vec![*first];
+                    for &id in rest.iter().take(node_batch::MAX_MISSING - 1) {
+                        if ids.contains(&id) {
+                            return Err(ProtocolError::InvalidBatch("duplicate miss"));
+                        }
+                        ids.push(id);
+                    }
+                    while ids.len() > 1
+                        && MIN_FRAME_BYTES + 4 + 33 * ids.len() > limits.max_frame_bytes
+                    {
+                        ids.pop();
+                    }
+                    BlobTreeNode::new(ids).encode()?.to_vec()
+                }
+            };
+            encode_network_frame(&NetworkFrame { kind, payload }, limits)
+        }
         Response::NodeStored { id } => {
             encode_typed_payload(role, response.kind(), &wire::NodeId { id: *id }, limits)
         }
@@ -1797,6 +1881,7 @@ pub fn decode_response_network_frame(
         MessageKind::EventStreamOpened => {
             let value: wire::EventStreamOpened = decode_typed_payload(frame)?;
             Response::EventStreamOpened {
+                max_frame_bytes: value.max_frame_bytes,
                 session: value.session,
                 document: value.document,
                 authority: value.authority,
@@ -1824,6 +1909,24 @@ pub fn decode_response_network_frame(
             Response::BlobTree {
                 id: value.id,
                 payload: value.payload,
+            }
+        }
+        MessageKind::NodesUploaded => {
+            if frame.payload.is_empty() {
+                Response::NodesUploaded(UploadOutcome::Complete)
+            } else {
+                if frame.payload.len() > 4 + 33 * node_batch::MAX_MISSING {
+                    return Err(ProtocolError::InvalidBatch("too many misses"));
+                }
+                let node = BlobTreeNode::decode(&frame.payload)?;
+                let ids = node.children();
+                let (&first, rest) = ids
+                    .split_first()
+                    .ok_or(ProtocolError::InvalidBatch("empty misses"))?;
+                if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+                    return Err(ProtocolError::InvalidBatch("duplicate miss"));
+                }
+                Response::NodesUploaded(UploadOutcome::Missing(first, rest.to_vec()))
             }
         }
         MessageKind::NodeStored => {
@@ -1929,6 +2032,9 @@ pub enum ProtocolError {
     /// The canonical ordered node payload is invalid.
     #[error("invalid Sea node: {0}")]
     InvalidNode(#[from] sea_core::BlobTreeError),
+    /// Batch order, extent or reported dependencies violated the publication contract.
+    #[error("invalid node batch: {0}")]
+    InvalidBatch(&'static str),
 }
 
 #[cfg(test)]
@@ -1997,6 +2103,98 @@ mod tests {
             super::encode_blob_tree_prefix(StreamRole::Author, TreeId::Blob([0; 32]), 0, limits),
             Err(ProtocolError::WrongStream { .. })
         ));
+    }
+
+    #[test]
+    fn batch_frames_reject_bad_extents_and_bound_typed_misses() {
+        use sea_core::{BlobId, BlobTreeId, BlobTreeNode, node_batch::UploadOutcome};
+        let role = StreamRole::Content;
+        let id = BlobTreeId::Blob(BlobId::for_bytes(b"absent"));
+        let node = BlobTreeNode::new(vec![id]);
+        let request = Request::PutNodes(vec![node.clone(), node]);
+        let exact = Limits {
+            max_frame_bytes: 81,
+        };
+        let encoded = encode_request_frame(role, &request, exact).unwrap();
+        assert_eq!(encoded.len(), 81);
+        assert!(
+            encode_request_frame(
+                role,
+                &request,
+                Limits {
+                    max_frame_bytes: 80
+                }
+            )
+            .is_err()
+        );
+        let frame = decode_one_network_frame(&encoded);
+        assert_eq!(decode_request_frame(role, &frame).unwrap(), request);
+        for end in 0..frame.payload.len() {
+            let partial = NetworkFrame {
+                kind: frame.kind,
+                payload: frame.payload[..end].to_vec(),
+            };
+            assert!(decode_request_frame(role, &partial).is_err());
+        }
+        for payload in [vec![1, 1], vec![0, 0, 0], vec![0, 1, 255, 255, 255, 255]] {
+            assert!(
+                decode_request_frame(
+                    role,
+                    &NetworkFrame {
+                        kind: frame.kind,
+                        payload
+                    }
+                )
+                .is_err()
+            );
+        }
+        let more = (0..7)
+            .map(|n| BlobTreeId::Blob(BlobId::for_bytes(&[n])))
+            .collect();
+        let result = Response::NodesUploaded(UploadOutcome::Missing(id, more));
+        let frame = encode_response_frame(
+            role,
+            &result,
+            Limits {
+                max_frame_bytes: 42,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            decode_response_network_frame(role, &decode_one_network_frame(&frame)).unwrap(),
+            Response::NodesUploaded(UploadOutcome::Missing(id, vec![]))
+        );
+        assert!(
+            encode_response_frame(
+                role,
+                &result,
+                Limits {
+                    max_frame_bytes: 41
+                }
+            )
+            .is_err()
+        );
+        let frame = encode_response_frame(role, &result, Limits::default()).unwrap();
+        assert_eq!(
+            decode_response_network_frame(role, &decode_one_network_frame(&frame)).unwrap(),
+            result
+        );
+        for count in [0, 2, 9] {
+            let payload = BlobTreeNode::new(vec![id; count])
+                .encode()
+                .unwrap()
+                .to_vec();
+            assert!(
+                decode_response_network_frame(
+                    role,
+                    &NetworkFrame {
+                        kind: MessageKind::NodesUploaded,
+                        payload
+                    }
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]
@@ -2474,6 +2672,7 @@ mod tests {
             (
                 StreamRole::Event,
                 Response::EventStreamOpened {
+                    max_frame_bytes: 4 * 1024 * 1024,
                     session: 1,
                     document: vec![8; 8],
                     authority: vec![7; 32],
@@ -2888,7 +3087,7 @@ mod tests {
 
     #[test]
     fn event_open_requires_the_loading_hint_field() {
-        assert_eq!(PROTOCOL_VERSION, 15);
+        assert_eq!(PROTOCOL_VERSION, 16);
         let frame = NetworkFrame {
             kind: MessageKind::OpenEventStream,
             payload: postcard::to_allocvec(&(12_u16, vec![1_u8], ArchiveIntent::Open, None::<u64>))

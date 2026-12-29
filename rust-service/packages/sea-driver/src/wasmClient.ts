@@ -3,7 +3,20 @@
  * Licensed under the MIT License.
  */
 
-import type { SeaBlobTreeItem, SeaTreeId } from "@fluidframework/sea-typescript/internal";
+import type {
+	SeaBlobTreeItem,
+	SeaSession,
+	SeaTreeId,
+} from "@fluidframework/sea-typescript/internal";
+
+/**
+ * Archive operations available during one summary publication attempt.
+ * @internal
+ */
+export type NodeSession = Pick<
+	SeaSession,
+	"document" | "nodeId" | "putBlob" | "sizeNodeBatch" | "putNodes"
+>;
 
 /**
  * A service operation projected into the Fluid driver's sequenced-message model.
@@ -132,6 +145,12 @@ export interface DriverSnapshot {
  * @internal
  */
 export interface SeaDriverClient {
+	/** Keeps a summary on one document while permitting replacement sessions for that document. */
+	withSummaryDocument<Result>(operation: () => Promise<Result>): Promise<Result>;
+	/** Keeps sizing and submission on the same archive session until the operation settles. */
+	withNodeSession<Result>(
+		operation: (session: NodeSession) => Promise<Result>,
+	): Promise<Result>;
 	/** Publishes raw ordered references without adding Fluid metadata. */
 	uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array>;
 	/** Reads an ordered node and optionally requests its metadata (0) or wrapped summary (1). */

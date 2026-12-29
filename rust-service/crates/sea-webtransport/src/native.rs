@@ -164,6 +164,21 @@ impl From<wasm_bindgen::JsValue> for SeaClientError {
 }
 
 impl SeaClientError {
+    /// Only a native deadline can trigger bounded subdivision, never a service failure.
+    fn request_timed_out(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            matches!(
+                self.reason,
+                SeaClientErrorReason::Transport(WebTransportError::Timeout)
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
     /// Creates a failure without supplementary diagnostics.
     #[must_use]
     pub fn new(reason: SeaClientErrorReason) -> Self {
@@ -555,7 +570,7 @@ where
         limits: protocol::Limits,
         open: SessionOpen,
     ) -> Result<Self, SeaClientError> {
-        let client = Client::new(transport, limits);
+        let mut client = Client::new(transport, limits);
         let event_stream = client
             .open_event_stream(protocol::Request::OpenEventStream {
                 version: protocol::PROTOCOL_VERSION,
@@ -566,6 +581,7 @@ where
                 hint: protocol::LoadingHint::encode(open.hint)?,
             })
             .await?;
+        client.limits.max_frame_bytes = event_stream.max_frame_bytes;
         let session = SessionId::new(event_stream.session)
             .map_err(|_| SeaClientError::new(SeaClientErrorReason::UnexpectedResponse))?;
         let document = DocumentId::from_bytes(Bytes::copy_from_slice(event_stream.document()));
@@ -713,6 +729,14 @@ where
         &self,
         request: protocol::Request,
     ) -> Result<Vec<protocol::Response>, SeaClientError> {
+        self.exchange(&request).await
+    }
+
+    /// Retains the caller's immutable request across a finite exchange.
+    async fn exchange(
+        &self,
+        request: &protocol::Request,
+    ) -> Result<Vec<protocol::Response>, SeaClientError> {
         let _permit = self
             .content_permits
             .acquire()
@@ -725,7 +749,7 @@ where
             .stream
             .as_mut()
             .expect("borrowed content stream")
-            .request(request)
+            .exchange(request)
             .await;
         lease.reusable = result.is_ok();
         result.map_err(Into::into)
@@ -957,6 +981,74 @@ where
             )),
             response => Err(response_error(response)),
         }
+    }
+    fn node_frame_limit(&self) -> usize {
+        self.client.limits.max_frame_bytes
+    }
+
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+        use sea_core::node_batch::UploadOutcome;
+        if nodes.is_empty() {
+            return Ok(UploadOutcome::Complete);
+        }
+        // Three bisections bound total work to 15 attempts and four copies of the input
+        // plus framing. Browser transports do not impose this native request deadline.
+        let mut pending = vec![(nodes, 0)];
+        let mut supplied = std::collections::HashSet::new();
+        while let Some((nodes, depth)) = pending.pop() {
+            let request = protocol::Request::PutNodes(nodes);
+            let mut responses =
+                match self.exchange(&request).await {
+                    Ok(responses) => responses,
+                    Err(error) => {
+                        if depth < 3
+                            && error.request_timed_out()
+                            && let protocol::Request::PutNodes(mut batch) = request
+                            && batch.len() > 1
+                        {
+                            let Ok(first) =
+                                sea_core::node_batch::validate(&batch, self.node_frame_limit())
+                            else {
+                                return Err(error);
+                            };
+                            let mut keep = first.into_iter();
+                            batch.retain(|_| keep.next().unwrap_or(false));
+                            if batch.len() < 2 {
+                                return Err(error);
+                            }
+                            if depth == 0 {
+                                // A child supplied in a completed prefix is not an external miss.
+                                supplied.extend(batch.iter().map(|node| {
+                                    BlobTreeId::Node(node.id().expect("validated node"))
+                                }));
+                            }
+                            let suffix = batch.split_off(batch.len() / 2);
+                            pending.push((suffix, depth + 1));
+                            pending.push((batch, depth + 1));
+                            continue;
+                        }
+                        return Err(error);
+                    }
+                };
+            match responses.pop() {
+                Some(protocol::Response::NodesUploaded(UploadOutcome::Complete)) => {}
+                Some(protocol::Response::NodesUploaded(UploadOutcome::Missing(first, rest))) => {
+                    if std::iter::once(&first)
+                        .chain(&rest)
+                        .any(|id| supplied.contains(id))
+                    {
+                        return Err(SeaClientErrorReason::UnexpectedResponse.into());
+                    }
+                    return Ok(UploadOutcome::Missing(first, rest));
+                }
+                Some(response) => return Err(response_error(response)),
+                None => return Err(SeaClientErrorReason::UnexpectedResponse.into()),
+            }
+        }
+        Ok(UploadOutcome::Complete)
     }
 
     async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {
@@ -1415,6 +1507,10 @@ mod tests {
         type Stream = OpeningStream;
         type Error = SeaClientError;
 
+        fn operation_timeout(&self) -> Option<std::time::Duration> {
+            Some(std::time::Duration::from_secs(5))
+        }
+
         async fn open_bidirectional(&self) -> Result<Self::Stream, Self::Error> {
             Ok(self
                 .streams
@@ -1519,6 +1615,7 @@ mod tests {
             &events,
             StreamRole::Event,
             &Response::EventStreamOpened {
+                max_frame_bytes: 4 * 1024 * 1024,
                 session: 1,
                 document: b"document".to_vec(),
                 authority: vec![9; 32],
@@ -1927,6 +2024,130 @@ mod tests {
                 "opening tasks must not keep the pool alive"
             );
             assert!(sender.is_closed());
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_refuses_invalid_dependencies_and_incomplete_responses() {
+        use sea_core::node_batch::UploadOutcome;
+        let empty = BlobTreeNode::default();
+        let supplied = BlobTreeId::Node(empty.id().unwrap());
+        let external = BlobTreeId::Blob(BlobId::for_bytes(b"external"));
+        let batch = vec![empty, BlobTreeNode::new(vec![supplied, external])];
+        for (result, complete) in [
+            (UploadOutcome::Missing(supplied, vec![]), true),
+            (
+                UploadOutcome::Missing(BlobTreeId::Blob(BlobId::for_bytes(b"foreign")), vec![]),
+                true,
+            ),
+            (UploadOutcome::Complete, false),
+        ] {
+            let (sender, incoming) = mpsc::unbounded_channel();
+            reply(&sender, StreamRole::Content, &Response::Acknowledged);
+            reply(
+                &sender,
+                StreamRole::Content,
+                &Response::NodesUploaded(result),
+            );
+            if complete {
+                reply(&sender, StreamRole::Content, &Response::ResponseComplete);
+            }
+            drop(sender);
+            let (client, _events) = opening_client_with_streams(
+                None,
+                vec![OpeningStream {
+                    incoming,
+                    cancelled: None,
+                    received: None,
+                }],
+            )
+            .await;
+            assert!(client.put_nodes(batch.clone()).await.is_err());
+            assert_eq!(content_counts(&client), (0, 0, 0));
+            assert_eq!(
+                client.content_permits.available_permits(),
+                CONTENT_CONCURRENCY
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn batch_failure_survives_a_stalled_completion_without_retry() {
+        let (sender, incoming) = mpsc::unbounded_channel();
+        reply(&sender, StreamRole::Content, &Response::Acknowledged);
+        reply(
+            &sender,
+            StreamRole::Content,
+            &Response::Error {
+                kind: protocol::ErrorKind::Ambiguous,
+                message: "reopen required".into(),
+            },
+        );
+        let (client, _events) = opening_client_with_streams(
+            None,
+            vec![OpeningStream {
+                incoming,
+                cancelled: None,
+                received: None,
+            }],
+        )
+        .await;
+        let first = BlobTreeNode::default();
+        let parent = BlobTreeNode::new(vec![BlobTreeId::Node(first.id().unwrap())]);
+        let error = client.put_nodes(vec![first, parent]).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Ambiguous);
+        assert!(sender.is_closed());
+        assert_eq!(content_counts(&client), (0, 0, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn batch_deadline_splits_only_immutable_multi_node_uploads() {
+        use sea_core::node_batch::UploadOutcome;
+        let supplied = BlobTreeId::Node(BlobTreeNode::default().id().unwrap());
+        for suffix in [
+            None,
+            Some(UploadOutcome::Complete),
+            Some(UploadOutcome::Missing(supplied, vec![])),
+        ] {
+            let (stalled, incoming) = mpsc::unbounded_channel();
+            reply(&stalled, StreamRole::Content, &Response::Acknowledged);
+            let mut streams = vec![OpeningStream {
+                incoming,
+                cancelled: None,
+                received: None,
+            }];
+            let mut batch = vec![BlobTreeNode::default()];
+            if let Some(outcome) = suffix.clone() {
+                let (sender, incoming) = mpsc::unbounded_channel();
+                reply(&sender, StreamRole::Content, &Response::Acknowledged);
+                for response in [UploadOutcome::Complete, outcome] {
+                    reply(
+                        &sender,
+                        StreamRole::Content,
+                        &Response::NodesUploaded(response),
+                    );
+                    reply(&sender, StreamRole::Content, &Response::ResponseComplete);
+                }
+                streams.push(OpeningStream {
+                    incoming,
+                    cancelled: None,
+                    received: None,
+                });
+                batch.push(BlobTreeNode::new(vec![supplied]));
+            }
+            let (client, _events) = opening_client_with_streams(None, streams).await;
+            let result = client.put_nodes(batch).await;
+            assert!(stalled.is_closed());
+            match suffix {
+                None => assert!(result.unwrap_err().request_timed_out()),
+                Some(UploadOutcome::Complete) => {
+                    assert_eq!(result.unwrap(), UploadOutcome::Complete);
+                }
+                Some(UploadOutcome::Missing(..)) => assert!(matches!(
+                    result.unwrap_err().reason(),
+                    SeaClientErrorReason::UnexpectedResponse
+                )),
+            }
         }
     }
 
@@ -2493,6 +2714,7 @@ mod tests {
                 &events,
                 StreamRole::Event,
                 &Response::EventStreamOpened {
+                    max_frame_bytes: 4 * 1024 * 1024,
                     session: 1,
                     document: b"document".to_vec(),
                     authority: vec![9; 32],

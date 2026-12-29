@@ -147,6 +147,18 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
             .await
             .map_err(EncryptionError::Store)
     }
+    fn node_frame_limit(&self) -> usize {
+        self.inner.node_frame_limit()
+    }
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+        self.inner
+            .put_nodes(nodes)
+            .await
+            .map_err(EncryptionError::Store)
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -673,6 +685,35 @@ mod tests {
             SessionEventKind::Joined
         );
         assert_eq!(next_event(&mut history).await.kind, SessionEventKind::Left);
+    }
+
+    #[tokio::test]
+    async fn batch_uses_stored_leaf_identities_even_after_reuploading_the_plaintext() {
+        use sea_core::node_batch::UploadOutcome;
+
+        let runtime = new_runtime().await;
+        let remote = new_runtime().await;
+        let open = |session| {
+            sea_compression::CompressionSession::new(EncryptionSession::new(
+                session,
+                TestKeys::new(),
+            ))
+        };
+        let first = open(runtime.open_session(None).await.unwrap());
+        let second = open(remote.open_session(None).await.unwrap());
+        let payload = Bytes::from_static(b"same plaintext");
+        let original = first.put_blob(payload.clone()).await.unwrap();
+        let replacement = second.put_blob(payload).await.unwrap();
+        assert_ne!(original, replacement);
+        let node = BlobTreeNode::new(vec![original]);
+        assert_eq!(
+            first.put_nodes(vec![node.clone()]).await.unwrap(),
+            UploadOutcome::Complete
+        );
+        assert_eq!(
+            second.put_nodes(vec![node]).await.unwrap(),
+            UploadOutcome::Missing(original, Vec::new())
+        );
     }
 
     /// Applies the shared session contract to encryption alone and to compression before encryption.

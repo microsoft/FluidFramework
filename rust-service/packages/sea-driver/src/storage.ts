@@ -117,6 +117,14 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		summary: ISummaryTree,
 		context: ISummaryContext,
 	): Promise<string> {
+		return this.client.withSummaryDocument(() => this.stageSummary(summary, context));
+	}
+
+	/** Resolve the parent and stage the proposal within the same document. */
+	private async stageSummary(
+		summary: ISummaryTree,
+		context: ISummaryContext,
+	): Promise<string> {
 		const parentHandle = context.ackHandle ?? context.proposalHandle;
 		const parentSnapshot =
 			parentHandle === undefined
@@ -176,8 +184,10 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 
 	/** Uploads and publishes the detached container's initial full summary. */
 	public async uploadInitialSummary(summary: ISummaryTree): Promise<void> {
-		const uploaded = await this.uploadSummary(summary);
-		await this.client.publishSnapshotRoot(undefined, undefined, uploaded.digest);
+		await this.client.withSummaryDocument(async () => {
+			const uploaded = await this.uploadSummary(summary);
+			await this.client.publishSnapshotRoot(undefined, undefined, uploaded.digest);
+		});
 	}
 
 	/**
@@ -188,6 +198,12 @@ export class SeaDocumentStorage implements IDocumentStorageService {
 		summary: ISummaryTree,
 		baseRoot?: Uint8Array,
 	): Promise<Uint8Array> {
+		const base = baseRoot === undefined ? undefined : Uint8Array.from(baseRoot);
+		return this.client.withSummaryDocument(() => this.writeTree(summary, base));
+	}
+
+	/** Resolve handles before admitting any leaf writes. */
+	private async writeTree(summary: ISummaryTree, baseRoot?: Uint8Array): Promise<Uint8Array> {
 		const directories = new Map<string, Promise<Map<string, SeaTreeId>>>();
 		const lookup = (id: Uint8Array): Promise<Map<string, SeaTreeId>> => {
 			const key = bytesToHex(id);

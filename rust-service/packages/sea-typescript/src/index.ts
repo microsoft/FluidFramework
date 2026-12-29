@@ -233,6 +233,20 @@ export interface SeaSession {
 	getBlob(id: SeaTreeId): Promise<Uint8Array>;
 	/** Publishes an immutable sequence of available children. Empty sequences and repeated references are valid. */
 	putNode(children: readonly SeaTreeId[]): Promise<SeaTreeId>;
+	/** Computes an ordered node identity locally. This does not establish availability. */
+	nodeId(children: readonly SeaTreeId[]): SeaTreeId;
+	/** Sizes a fitting prefix from start, including request framing and each node's retrieval constraint. */
+	sizeNodeBatch(
+		counts: readonly number[],
+		start?: number,
+	): { readonly count: number; readonly bytes: number };
+	/** Publishes one child-first batch. Missing lists are nonempty and need not be exhaustive. */
+	putNodes(
+		nodes: readonly (readonly SeaTreeId[])[],
+	): Promise<
+		| { readonly kind: "complete" }
+		| { readonly kind: "missing"; readonly missing: readonly SeaTreeId[] }
+	>;
 	/** Reads all child identities in stored order, including repeated references. */
 	getNode(id: SeaTreeId): Promise<readonly SeaTreeId[]>;
 	/** Reads roots and bounded advisory descendants; repeated items are permitted. */

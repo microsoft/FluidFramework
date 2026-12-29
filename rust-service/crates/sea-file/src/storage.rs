@@ -34,8 +34,9 @@ use sea_core::{
     EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus,
     storage::{
-        Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, ReferenceableStore,
-        SeaStorage, Snapshot, SnapshotArchive, StorageComponents, StorageHandle, StorageSurface,
+        Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, NodePublication,
+        ReferenceableStore, SeaStorage, Snapshot, SnapshotArchive, StorageComponents,
+        StorageHandle, StorageSurface,
     },
 };
 use std::{
@@ -1338,7 +1339,10 @@ impl BlobStore for FileBlobs {
         let component = self.clone();
         self.0.query(move || component.open_blob_blocking(id)).await
     }
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
+    async fn publish_node(
+        &self,
+        node: BlobTreeNode,
+    ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
         self.0.admission()?;
         // The boxed children, canonical encoding and tagged file record can coexist.
         let charge = node
@@ -1357,33 +1361,43 @@ impl BlobStore for FileBlobs {
                 .0
                 .all_pending(node.children().iter().copied().map(Key::Content))?;
         if self.0.all_pending([Key::Content(BlobTreeId::Node(id))])? {
-            return Ok(self.0.handle(BlobTreeId::Node(id)));
+            return Ok(NodePublication::Stored(self.0.handle(BlobTreeId::Node(id))));
         }
         if !children_pending && let Some(handle) = self.resolve(BlobTreeId::Node(id)).await? {
-            return Ok(handle);
+            return Ok(NodePublication::Stored(handle));
         }
         if self.0.buffered.is_some() {
             let id = BlobTreeId::Node(id);
             if !children_pending {
                 let component = self.clone();
                 let retained_preparation = preparation.clone();
-                self.0
+                if let Some(missing) = self
+                    .0
                     .query(move || {
                         let _preparation = retained_preparation;
                         let state = component.0.published()?;
                         for child in node.children() {
                             if !state.contains(*child)? {
-                                return Err(FileStorageError::Rejected("missing node child"));
+                                return Ok(Some(*child));
                             }
                         }
-                        Ok(())
+                        Ok(None)
                     })
-                    .await?;
+                    .await?
+                {
+                    return Ok(NodePublication::Missing(
+                        missing,
+                        FileStorageError::Rejected("missing node child"),
+                    ));
+                }
             }
             let mut record = Vec::with_capacity(1 + encoded.len());
             record.push(2);
             record.extend_from_slice(&encoded);
-            return self.admit_content(id, Bytes::from(record)).await;
+            return self
+                .admit_content(id, Bytes::from(record))
+                .await
+                .map(NodePublication::Stored);
         }
         let component = self.clone();
         self.0
@@ -1896,12 +1910,15 @@ impl FileBlobs {
         node: &BlobTreeNode,
         encoded: &[u8],
         id: BlobTreeNodeId,
-    ) -> Result<FileHandle<BlobTreeId>, FileStorageError> {
+    ) -> Result<NodePublication<FileHandle<BlobTreeId>, FileStorageError>, FileStorageError> {
         let state = self.0.published()?;
         if !state.contains(BlobTreeId::Node(id))? {
             for child in node.children() {
                 if !state.contains(*child)? {
-                    return Err(FileStorageError::Rejected("missing node child"));
+                    return Ok(NodePublication::Missing(
+                        *child,
+                        FileStorageError::Rejected("missing node child"),
+                    ));
                 }
             }
             let mut record = Vec::with_capacity(1 + encoded.len());
@@ -1910,7 +1927,7 @@ impl FileBlobs {
             self.0
                 .publish_content(&state, BlobTreeId::Node(id), &record)?;
         }
-        Ok(self.0.handle(BlobTreeId::Node(id)))
+        Ok(NodePublication::Stored(self.0.handle(BlobTreeId::Node(id))))
     }
     /// Decodes a pending node or reads one with persisted checksum and typed-identity validation.
     fn get_node_blocking(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, FileStorageError> {

@@ -640,6 +640,7 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
         Ok(LocalSession {
             sequencer: self.clone(),
             session,
+            node_frame_limit: sea_core::node_batch::DEFAULT_FRAME_BYTES,
             admission: Arc::new(Mutex::new(())),
         })
     }
@@ -825,6 +826,8 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
 pub struct LocalSession<Storage: SeaStorage> {
     /// Shared sequencing owner, not independent storage authority.
     sequencer: Arc<LocalSequencer<Storage>>,
+    /// Structural budget; the transport may impose a lower limit per connection.
+    pub(crate) node_frame_limit: usize,
 
     /// Unique connection identity for this membership.
     session: SessionId,
@@ -838,6 +841,7 @@ impl<Storage: SeaStorage> Clone for LocalSession<Storage> {
             sequencer: self.sequencer.clone(),
 
             session: self.session.clone(),
+            node_frame_limit: self.node_frame_limit,
             admission: self.admission.clone(),
         }
     }
@@ -1085,6 +1089,38 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
             .await
             .map(|handle| handle.id())
             .map_err(SessionError::Storage)
+    }
+
+    fn node_frame_limit(&self) -> usize {
+        self.node_frame_limit
+    }
+
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+        use sea_core::{
+            node_batch::{self, UploadOutcome},
+            storage::NodePublication,
+        };
+        if nodes.is_empty() {
+            return Ok(UploadOutcome::Complete);
+        }
+        let first = node_batch::validate(&nodes, self.node_frame_limit())
+            .map_err(SessionError::Rejected)?;
+        let view = self.view().await?;
+        for (node, publish) in nodes.into_iter().zip(first) {
+            if publish
+                && let NodePublication::Missing(id, _) = view
+                    .blobs()
+                    .publish_node(node)
+                    .await
+                    .map_err(SessionError::Storage)?
+            {
+                return Ok(UploadOutcome::Missing(id, Vec::new()));
+            }
+        }
+        Ok(UploadOutcome::Complete)
     }
 }
 
@@ -2299,6 +2335,59 @@ mod tests {
         let mut absent = submission(b"invalid");
         absent.reference = Some(EventPosition::new(999));
         assert!(foreign.submit(absent).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn batch_prevalidates_order_and_only_reports_external_children() {
+        use sea_core::node_batch::UploadOutcome;
+        let storage = MemoryStorage::new();
+        let (_, runtime) = create_sequencer(&storage).await;
+        let session = member(&runtime).await;
+        let (_, other) = create_sequencer(&storage).await;
+        let foreign = member(&other).await;
+        let missing = foreign
+            .put_blob(Bytes::from_static(b"external"))
+            .await
+            .unwrap();
+        let empty = BlobTreeNode::default();
+        let child = BlobTreeNode::new(vec![missing]);
+        let parent = BlobTreeNode::new(vec![BlobTreeId::Node(child.id().unwrap()); 2]);
+        assert!(
+            session
+                .put_nodes(vec![empty.clone(), parent.clone(), child.clone()])
+                .await
+                .is_err()
+        );
+        assert!(session.get_node(empty.id().unwrap()).await.is_err());
+        let batch = vec![empty.clone(), child.clone(), parent.clone(), child];
+        assert_eq!(
+            session.put_nodes(batch.clone()).await.unwrap(),
+            UploadOutcome::Missing(missing, vec![])
+        );
+        assert_eq!(session.get_node(empty.id().unwrap()).await.unwrap(), empty);
+        assert!(session.get_node(parent.id().unwrap()).await.is_err());
+        session
+            .put_blob(Bytes::from_static(b"external"))
+            .await
+            .unwrap();
+        for nodes in [batch.clone(), batch, vec![]] {
+            assert_eq!(
+                session.put_nodes(nodes).await.unwrap(),
+                UploadOutcome::Complete
+            );
+        }
+        assert_eq!(
+            session.get_node(parent.id().unwrap()).await.unwrap(),
+            parent
+        );
+        assert!(
+            session
+                .get_snapshot(LoadStart::LatestSnapshot)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(foreign.get_node(parent.id().unwrap()).await.is_err());
     }
 
     #[tokio::test]

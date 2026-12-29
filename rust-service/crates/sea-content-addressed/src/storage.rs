@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use sea_core::{
     BlobBody, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, ErrorKind,
-    storage::{BlobStore, ReferenceableStore, StorageHandle, StorageSurface},
+    storage::{BlobStore, NodePublication, ReferenceableStore, StorageHandle, StorageSurface},
 };
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
@@ -53,22 +53,60 @@ impl StorageSurface for ContentStore {
 }
 
 impl ContentStore {
+    /// A concurrent publisher can complete both the child and parent after the miss.
+    async fn after_child_miss(
+        &self,
+        parent: &BlobTreeNode,
+        child: BlobTreeId,
+        synchronize: impl FnOnce(&std::path::Path) -> Result<(), StoreError>,
+    ) -> Result<NodePublication<ContentHandle, StoreError>, StoreError> {
+        let (encoded, id) = parent.encode_with_id().expect("node extent checked above");
+        Ok(match self.resolve(BlobTreeId::Node(id)).await? {
+            Some(handle) => {
+                // A concurrent publisher's link may be visible before its directory sync.
+                crate::publish_with_sync(
+                    &self.nodes,
+                    &crate::hex(id.as_bytes()),
+                    &encoded,
+                    synchronize,
+                )?;
+                NodePublication::Stored(handle)
+            }
+            None => NodePublication::Missing(child, StoreError::Missing),
+        })
+    }
+
     /// Verifies all reachable objects, visiting shared subtrees only once.
-    fn verify_tree(&self, root: BlobTreeId) -> Result<(), StoreError> {
+    fn verify_tree(
+        &self,
+        root: BlobTreeId,
+        visited: &mut BTreeSet<BlobTreeId>,
+    ) -> Result<(), StoreError> {
         let mut pending = vec![root];
-        let mut visited = BTreeSet::new();
         while let Some(id) = pending.pop() {
             if !visited.insert(id) {
                 continue;
             }
+            let classify = |error| match error {
+                StoreError::Missing if id != root => {
+                    StoreError::Corrupt("missing transitive dependency")
+                }
+                other => other,
+            };
             match id {
                 BlobTreeId::Blob(id) => {
-                    if BlobId::for_bytes(&self.get_blob(id)?) != id {
+                    if BlobId::for_bytes(&self.get_blob(id).map_err(classify)?) != id {
                         return Err(StoreError::Corrupt("blob identity mismatch"));
                     }
                 }
                 BlobTreeId::Node(id) => {
-                    pending.extend(self.get_node(id)?.children().iter().copied());
+                    pending.extend(
+                        self.get_node(id)
+                            .map_err(classify)?
+                            .children()
+                            .iter()
+                            .copied(),
+                    );
                 }
             }
         }
@@ -101,10 +139,11 @@ impl ReferenceableStore for ContentStore {
             Err(StoreError::Missing) => return Ok(None),
             other => other?,
         }
-        self.verify_tree(id).map_err(|error| match error {
-            StoreError::Missing => StoreError::Corrupt("missing transitive dependency"),
-            other => other,
-        })?;
+        self.verify_tree(id, &mut BTreeSet::new())
+            .map_err(|error| match error {
+                StoreError::Missing => StoreError::Corrupt("missing transitive dependency"),
+                other => other,
+            })?;
         Ok(Some(self.handle(id)))
     }
     async fn ensure_available(&self, handle: &ContentHandle) -> Result<(), StoreError> {
@@ -141,12 +180,24 @@ impl BlobStore for ContentStore {
             reader: Box::pin(reader),
         })
     }
-    async fn put_node(&self, node: BlobTreeNode) -> Result<ContentHandle, StoreError> {
+    async fn publish_node(
+        &self,
+        node: BlobTreeNode,
+    ) -> Result<NodePublication<ContentHandle, StoreError>, StoreError> {
+        self.check_node_size(&node)?;
+        let mut visited = BTreeSet::new();
         for child in node.children() {
-            self.verify_tree(*child)?;
+            match self.verify_tree(*child, &mut visited) {
+                Err(StoreError::Missing) => {
+                    return self
+                        .after_child_miss(&node, *child, crate::sync_directory)
+                        .await;
+                }
+                other => other?,
+            }
         }
         self.put_node(&node)
-            .map(|id| self.handle(BlobTreeId::Node(id)))
+            .map(|id| NodePublication::Stored(self.handle(BlobTreeId::Node(id))))
     }
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, StoreError> {
         self.get_node(id)
@@ -206,7 +257,51 @@ mod tests {
         let node = BlobTreeNode::new(vec![blob.id()]);
         let tree = BlobStore::put_node(&store, node.clone()).await.unwrap();
         let missing = BlobTreeNode::new(vec![BlobTreeId::Blob(BlobId::for_bytes(b"absent"))]);
+        let publisher = ContentStore::open(root.join("first"), StoreConfig::default()).unwrap();
+        let concurrent =
+            BlobTreeNode::new(vec![BlobTreeId::Blob(BlobId::for_bytes(b"concurrent"))]);
+        let child = concurrent.children()[0];
+        assert!(store.resolve(child).await.unwrap().is_none());
+        publisher
+            .put_blob(&Bytes::from_static(b"concurrent"))
+            .unwrap();
+        let expected = BlobStore::put_node(&publisher, concurrent.clone())
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .after_child_miss(&concurrent, child, |directory| {
+                    assert_eq!(directory, store.nodes);
+                    Err(StoreError::Io(std::io::Error::other(
+                        "directory sync failed",
+                    )))
+                })
+                .await,
+            Err(StoreError::Io(_))
+        ));
+        assert!(matches!(
+            store.after_child_miss(&concurrent, child, crate::sync_directory).await.unwrap(),
+            NodePublication::Stored(handle) if handle.id() == expected.id()
+        ));
+        let small = ContentStore::open(
+            root.join("small"),
+            StoreConfig {
+                max_node_bytes: 4,
+                ..StoreConfig::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            small.publish_node(missing.clone()).await,
+            Err(StoreError::NodeTooLarge { .. })
+        ));
         assert!(BlobStore::put_node(&store, missing.clone()).await.is_err());
+        let absent = BlobTreeId::Node(missing.id().unwrap());
+        let parent = BlobTreeNode::new(vec![absent, absent]);
+        for (node, expected) in [(&missing, missing.children()[0]), (&parent, absent)] {
+            assert!(matches!(store.publish_node(node.clone()).await.unwrap(),
+                NodePublication::Missing(id, _) if id == expected));
+        }
         assert!(
             store
                 .resolve(BlobTreeId::Node(missing.id().unwrap()))
@@ -214,6 +309,13 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        store.put_blob(&Bytes::from_static(b"absent")).unwrap();
+        for node in [missing, parent.clone(), parent] {
+            assert!(matches!(
+                store.publish_node(node).await.unwrap(),
+                NodePublication::Stored(_)
+            ));
+        }
         drop(store);
         let reopened = ContentStore::open(root.join("first"), StoreConfig::default()).unwrap();
         reopened.ensure_available(&tree).await.unwrap();
@@ -236,7 +338,7 @@ mod tests {
             .await
             .unwrap();
         let child = BlobTreeNode::new(vec![leaf.id()]);
-        let child_handle = BlobStore::put_node(&store, child).await.unwrap();
+        let child_handle = BlobStore::put_node(&store, child.clone()).await.unwrap();
         let parent = BlobTreeNode::new(vec![child_handle.id(), child_handle.id()]);
         let parent_id = BlobTreeId::Node(parent.id().unwrap());
         let alias = ContentStore::open(root.join("."), StoreConfig::default()).unwrap();
@@ -257,7 +359,11 @@ mod tests {
         fs::remove_file(&leaf_path).unwrap();
         assert!(matches!(
             BlobStore::put_node(&store, parent.clone()).await,
-            Err(StoreError::Missing)
+            Err(StoreError::Corrupt(_))
+        ));
+        assert!(matches!(
+            store.publish_node(child).await,
+            Err(StoreError::Corrupt(_))
         ));
         assert!(store.resolve(parent_id).await.unwrap().is_none());
         assert!(matches!(

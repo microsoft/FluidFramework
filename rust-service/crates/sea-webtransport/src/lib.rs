@@ -49,7 +49,7 @@ pub struct TransportConfig {
 impl Default for TransportConfig {
     fn default() -> Self {
         Self {
-            max_frame_bytes: 4 * 1024 * 1024,
+            max_frame_bytes: sea_core::node_batch::DEFAULT_FRAME_BYTES,
             max_connections: 16,
             max_streams_per_connection: 16,
             operation_timeout: Duration::from_secs(5),

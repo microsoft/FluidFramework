@@ -11,8 +11,9 @@ use std::{
 use async_trait::async_trait;
 use bytes::Bytes;
 use sea_core::storage::{
-    Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, ReferenceableStore, SeaStorage,
-    Snapshot, SnapshotArchive, StorageComponents, StorageHandle, StorageSurface,
+    Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, NodePublication,
+    ReferenceableStore, SeaStorage, Snapshot, SnapshotArchive, StorageComponents, StorageHandle,
+    StorageSurface,
 };
 use sea_core::{
     BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, CommittedEvent, Durability,
@@ -113,15 +114,15 @@ impl BlobStorageData {
 
     /// Publishes a node only after all direct children exist, preserving transitive closure.
     /// Failure leaves both maps unchanged.
-    fn put_node(&mut self, node: BlobTreeNode) -> Result<BlobTreeNodeId, MemoryStorageError> {
-        if !node
+    fn put_node(&mut self, node: BlobTreeNode) -> Result<BlobTreeNodeId, BlobTreeId> {
+        if let Some(&missing) = node
             .children()
             .iter()
-            .all(|child| self.contains_tree(*child))
+            .find(|child| !self.contains_tree(**child))
         {
-            return Err(MemoryStorageError::MissingContent);
+            return Err(missing);
         }
-        let id = node.id().map_err(|_| MemoryStorageError::MissingContent)?;
+        let id = node.id().expect("node encoding checked before publication");
         self.nodes.entry(id).or_insert(node);
         Ok(id)
     }
@@ -721,18 +722,28 @@ impl BlobStore for MemoryBlobStore {
             .ok_or(MemoryStorageError::MissingContent)
     }
 
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
-        let id = self
-            .opening
-            .document
-            .blob_data
-            .lock()
-            .expect("content lock")
-            .put_node(node)?;
-        Ok(MemoryBlobHandle {
-            document: self.opening.document.clone(),
-            id: BlobTreeId::Node(id),
-        })
+    async fn publish_node(
+        &self,
+        node: BlobTreeNode,
+    ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
+        node.encoded_len()
+            .map_err(|_| MemoryStorageError::MissingContent)?;
+        Ok(
+            match self
+                .opening
+                .document
+                .blob_data
+                .lock()
+                .expect("content lock")
+                .put_node(node)
+            {
+                Err(id) => NodePublication::Missing(id, MemoryStorageError::MissingContent),
+                Ok(id) => NodePublication::Stored(MemoryBlobHandle {
+                    document: self.opening.document.clone(),
+                    id: BlobTreeId::Node(id),
+                }),
+            },
+        )
     }
 
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
@@ -1751,10 +1762,7 @@ mod tests {
         for missing in [missing_leaf, missing_node_id] {
             assert!(!content.contains_tree(missing));
             let node = BlobTreeNode::new(vec![leaf, missing]);
-            assert!(matches!(
-                content.put_node(node),
-                Err(MemoryStorageError::MissingContent)
-            ));
+            assert_eq!(content.put_node(node), Err(missing));
             assert_eq!(content.blobs, original_blobs);
             assert_eq!(content.nodes, original_nodes);
             content.validate().unwrap();

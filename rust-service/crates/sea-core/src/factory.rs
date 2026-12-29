@@ -196,6 +196,21 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
     {
         self.source.put_node(node)
     }
+
+    fn node_frame_limit(&self) -> usize {
+        self.source.node_frame_limit()
+    }
+
+    fn put_nodes<'life0, 'async_trait>(
+        &'life0 self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> SessionFuture<'async_trait, Result<crate::node_batch::UploadOutcome, Self::Error>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.source.put_nodes(nodes)
+    }
 }
 
 impl<S: SeaSession> SeaAuthorSession for PassThroughSession<S> {
@@ -545,6 +560,14 @@ mod tests {
         async fn put_node(&self, node: BlobTreeNode) -> Result<BlobTreeId, Self::Error> {
             self.calls.lock().unwrap().push("put_node");
             assert_eq!(node, BlobTreeNode::default());
+            Err(self.error.clone())
+        }
+
+        async fn put_nodes(
+            &self,
+            _: Vec<BlobTreeNode>,
+        ) -> Result<crate::node_batch::UploadOutcome, Self::Error> {
+            self.calls.lock().unwrap().push("put_nodes");
             Err(self.error.clone())
         }
     }

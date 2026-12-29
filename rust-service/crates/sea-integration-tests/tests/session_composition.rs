@@ -304,6 +304,7 @@ impl SeaConnectionService for TestHost {
         assert_eq!(archive, self.document);
         assert_eq!(version, protocol::PROTOCOL_VERSION);
         let opened = protocol::Response::EventStreamOpened {
+            max_frame_bytes: 4 * 1024 * 1024,
             session: 1,
             document: self.document.to_vec(),
             authority: b"composition-test".to_vec(),
@@ -903,14 +904,14 @@ async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> Co
     );
     let leaf = session.put_blob(payload.clone()).await.unwrap();
     let empty = session.put_blob(Bytes::new()).await.unwrap();
-    let branch = session
-        .put_node(BlobTreeNode::new(vec![leaf, empty]))
-        .await
-        .unwrap();
-    let root = session
-        .put_node(BlobTreeNode::new(vec![branch, branch]))
-        .await
-        .unwrap();
+    let child = BlobTreeNode::new(vec![leaf, empty]);
+    let branch = BlobTreeId::Node(child.id().unwrap());
+    let parent = BlobTreeNode::new(vec![branch, branch]);
+    let root = BlobTreeId::Node(parent.id().unwrap());
+    assert_eq!(
+        session.put_nodes(vec![child, parent]).await.unwrap(),
+        sea_core::node_batch::UploadOutcome::Complete
+    );
     ContentTree {
         root,
         branch,

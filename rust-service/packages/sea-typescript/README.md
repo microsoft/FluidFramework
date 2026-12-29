@@ -47,11 +47,31 @@ Unannounced sessions retain application-only history.
 `minimumReference` is the durable document-wide admission floor, not an active-member minimum.
 It never decreases, including after new membership or recovery; an absent submission reference is below every concrete floor.
 Advances commit atomically with their carrying event and arrive in the same live/replay order.
-Remote consumers must rebuild client and server together for protocol version 15 and use fresh storage.
+Remote consumers must rebuild client and server together for protocol version 16.
+Existing ordered-node storage remains compatible.
 Version 2 hints replace the boolean leaf option. Older hint versions disable prefetch.
 The sequencer allocates each session identity; opening options no longer accept one.
 `session.sessionId` and delivered event `session` values encode the document-scoped nonzero `u64` as eight big-endian bytes, preserving its full precision.
 Applications own author attribution.
+
+## Publishing ordered nodes
+
+`session.nodeId(children)` computes the identity locally without proving availability.
+Use the stored identities returned by `putBlob`, including when compression changes the stored bytes.
+Use `session.sizeNodeBatch(childCounts, start)` to select a fitting prefix on the same session.
+The result includes `count` and the complete request size in `bytes`.
+An oversized first node throws instead of returning zero progress.
+
+```typescript
+const leaf = await session.putBlob(bytes);
+const child = session.nodeId([leaf]);
+const result = await session.putNodes([[leaf], [child, child]]);
+```
+
+Only `result.kind === "complete"` establishes availability of both nodes.
+For `"missing"`, repair the external identities in `result.missing` before retrying.
+The list need not be exhaustive. Surface unknown identities and bound retries across repairs and splits.
+A failed request can leave immutable nodes available, but does not publish a snapshot.
 
 ## Loading and fetching content
 

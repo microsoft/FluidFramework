@@ -26,6 +26,7 @@ import { SummaryReader } from "./summaryReader.js";
 import type {
 	BlobUpload,
 	DriverSnapshot,
+	NodeSession,
 	ProjectedOperation,
 	ProjectedOperationSubscription,
 	ProjectedReadPage,
@@ -122,8 +123,10 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private session: SeaSession | undefined;
 	/** Session identity used to ignore cleanup from superseded delta connections. */
 	private sessionIdentity: Uint8Array | undefined;
-	/** Document retained for lazy storage access after delta membership ends. */
+	/** Owned document identity, retained for lazy storage access after delta membership ends. */
 	private archiveDocument: Uint8Array | undefined;
+	/** Restrict node operations to their session without exposing mutable membership state. */
+	private readonly nodeSessions = new WeakMap<SeaSession, NodeSession>();
 	/** Unannounced archive session, never used to resume delta author authority. */
 	private archiveSession: Promise<SeaSession> | undefined;
 	/** Pending close retained so reopening never races prior membership disposal. */
@@ -132,6 +135,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private transition: Promise<unknown> | undefined;
 	/** Admitted finite reads and blob uploads must settle before membership replacement or close. */
 	private readonly archiveOperations = new Set<Promise<unknown>>();
+	/** Summary preparation spans multiple archive operations and may survive a reconnect. */
+	private readonly summaryDocuments = new Set<Uint8Array>();
 	/** Event subscription retained until transferred to the driver. */
 	private eventStream: SeaStream<SeaLoadResult> | undefined;
 	/** Resume position captured when the event stream is opened. */
@@ -248,7 +253,42 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Creates backend-assigned document storage after admitted archive reads finish. */
 	public create(): Promise<Uint8Array> {
+		if (this.summaryDocuments.size !== 0)
+			return Promise.reject(new Error("cannot change document during summary publication"));
 		return this.replace(() => this.createSession());
+	}
+
+	/** Reject cross-document replacement without holding an archive session across nested reads. */
+	public async withSummaryDocument<Result>(operation: () => Promise<Result>): Promise<Result> {
+		const original = this.archiveDocument;
+		if (original === undefined) throw new Error("summary document changed");
+		const pin = original.slice();
+		this.summaryDocuments.add(pin);
+		try {
+			while (this.transition !== undefined) await this.transition;
+			if (
+				this.archiveDocument === undefined ||
+				bytesKey(pin) !== bytesKey(this.archiveDocument)
+			)
+				throw new Error("summary document changed");
+			return await operation();
+		} finally {
+			this.summaryDocuments.delete(pin);
+		}
+	}
+
+	/** A reconnect may change the transport and its limits, but not a pending summary's destination. */
+	private replaceDocument(
+		document: Uint8Array,
+		operation: (id: Uint8Array) => Promise<void>,
+	): Promise<void> {
+		// Buffer.slice() aliases caller-owned bytes across the queued replacement.
+		const id = Uint8Array.from(document);
+		for (const pinned of this.summaryDocuments) {
+			if (bytesKey(id) !== bytesKey(pinned))
+				return Promise.reject(new Error("cannot change document during summary publication"));
+		}
+		return this.replace(() => operation(id));
 	}
 
 	/** Allocates document storage within the exclusive membership transition. */
@@ -256,8 +296,9 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.disconnect();
 		await this.closing;
 		this.session = await this.factory(undefined, {});
+		this.archiveDocument = Uint8Array.from(this.session.document);
 		this.direct = false;
-		return this.session.document;
+		return this.archiveDocument.slice();
 	}
 
 	/** Opens fresh membership and restores the projection before reading the snapshot suffix. */
@@ -266,7 +307,9 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		session: Uint8Array,
 		resumeAfter?: Uint8Array,
 	): Promise<void> {
-		return this.replace(() => this.replaceSession(document, session, resumeAfter));
+		return this.replaceDocument(document, (id) =>
+			this.replaceSession(id, session, resumeAfter),
+		);
 	}
 
 	/** Opens native-position delivery without reading or projecting the archive. */
@@ -276,14 +319,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		resumeAfter?: Uint8Array,
 		prefetchBlobs?: boolean,
 	): Promise<void> {
-		return this.replace(() => {
+		return this.replaceDocument(document, (id) => {
 			if (prefetchBlobs !== undefined) {
 				this.loadingHint = {
 					maxExtraItems: this.loadingHint.maxExtraItems ?? 4096,
 					blobChildPrefix: prefetchBlobs ? 0xffff_ffff : 1,
 				};
 			}
-			return this.replaceSession(document, session, resumeAfter, true);
+			return this.replaceSession(id, session, resumeAfter, true);
 		});
 	}
 
@@ -301,6 +344,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			...(reference === undefined ? {} : { reference }),
 			...(direct ? { loadingHint: this.loadingHint } : {}),
 		});
+		this.archiveDocument = Uint8Array.from(this.session.document);
 		this.sessionIdentity = this.session.sessionId.slice();
 		try {
 			if (this.projectionDocument !== bytesKey(document) || this.direct !== direct) {
@@ -1019,15 +1063,39 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Converts a flattened Fluid summary into ordered nodes with ordinary names blobs. */
 	public async publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication> {
+		const entryCount = entries.length;
 		const root = new SummaryDirectory();
 		for (const entry of entries) root.insert(entry);
-		const digest = await new SummaryWriter(this).write(root);
+		const digest = await this.withSummaryDocument(() => new SummaryWriter(this).write(root));
 		return {
 			digest,
-			entryCount: entries.length,
+			entryCount,
 			persistedBytes: 0n,
 			deduplicated: false,
 		};
+	}
+
+	/** Pins node sizing and one publication attempt together across membership transitions. */
+	public withNodeSession<Result>(
+		operation: (session: NodeSession) => Promise<Result>,
+	): Promise<Result> {
+		return this.withArchiveSession(async (session) => {
+			let nodes = this.nodeSessions.get(session);
+			if (nodes === undefined) {
+				const document = Uint8Array.from(session.document);
+				nodes = {
+					get document() {
+						return document.slice();
+					},
+					nodeId: session.nodeId.bind(session),
+					putBlob: session.putBlob.bind(session),
+					sizeNodeBatch: session.sizeNodeBatch.bind(session),
+					putNodes: session.putNodes.bind(session),
+				};
+				this.nodeSessions.set(session, nodes);
+			}
+			return operation(nodes);
+		});
 	}
 
 	/** Publishes only these references, including raw attachment edges. */
@@ -1171,7 +1239,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		) {
 			return;
 		}
-		this.archiveDocument = owner === undefined ? undefined : this.session?.document.slice();
+		if (owner === undefined) this.archiveDocument = undefined;
 		this.stagedSnapshots.clear();
 		const archiveSession = this.archiveSession;
 		this.archiveSession = undefined;

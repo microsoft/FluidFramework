@@ -166,6 +166,16 @@ impl ContentStore {
     ///
     /// Returns an error when canonical encoding, bounds, or durable publication fails.
     pub fn put_node(&self, node: &BlobTreeNode) -> Result<BlobTreeNodeId, StoreError> {
+        self.check_node_size(node)?;
+        let (encoded, id) = node
+            .encode_with_id()
+            .map_err(|_| StoreError::Corrupt("node cannot be encoded"))?;
+        publish(&self.nodes, &hex(id.as_bytes()), &encoded)?;
+        Ok(id)
+    }
+
+    /// Reject oversized input before walking any dependency or reporting a repairable miss.
+    fn check_node_size(&self, node: &BlobTreeNode) -> Result<(), StoreError> {
         let length = node.encoded_len().map_err(|_| StoreError::NodeTooLarge {
             actual: u64::MAX,
             maximum: self.config.max_node_bytes,
@@ -176,11 +186,7 @@ impl ContentStore {
                 maximum: self.config.max_node_bytes,
             });
         }
-        let (encoded, id) = node
-            .encode_with_id()
-            .map_err(|_| StoreError::Corrupt("node cannot be encoded"))?;
-        publish(&self.nodes, &hex(id.as_bytes()), &encoded)?;
-        Ok(id)
+        Ok(())
     }
 
     /// Fetches and verifies one immutable node.

@@ -291,6 +291,8 @@ describe("WebSocket compatibility", () => {
 			assert.deepEqual(await second.getNode(root), [empty, blob, empty]);
 			const coordination = await second.coordinateSnapshots("clientSelected");
 			await coordination.next();
+			// Warm a reusable content stream. Demand reads above may cancel theirs after one item.
+			assert.deepEqual(await second.putNode([]), empty);
 			// Observe the generated WASM client below its stream pool, including reused sockets.
 			// This small publication fits in one record. Root or history reads require extra sends.
 			const send = WebSocket.prototype.send;
@@ -300,6 +302,14 @@ describe("WebSocket compatibility", () => {
 					sends++;
 					send.call(this, data);
 				};
+				const child = second.nodeId([blob]);
+				const parent = second.nodeId([child, child]);
+				assert.deepEqual(await second.putNodes([[blob], [child, child]]), {
+					kind: "complete",
+				});
+				assert.equal(sends, 1, "a fitting batch must not read or wait per node");
+				assert.deepEqual(await first.getNode(parent), [child, child]);
+				sends = 0;
 				const snapshot = await second.publishSnapshot(undefined, undefined, position, root);
 				assert.equal(sends, 1, "publishSnapshot must send only the publication request");
 				assert.equal(snapshot.atEvent, position);

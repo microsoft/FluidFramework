@@ -1,6 +1,6 @@
 # Batch publication of blob-tree nodes
 
-**Status:** Proposed, not implemented.
+**Status:** Implemented in protocol version 16. See [validation results](#validation-results).
 Baseline: `fff61a7e2dc`, after [session identities](historical/decisions/0032-session-identities.md).
 
 ## Goal
@@ -14,7 +14,7 @@ The [node encoding](crates/sea-core/src/blob.rs) already determines a node's ide
 Once the writer knows the stored leaf identities, it can compute every parent identity locally.
 It need not wait for the service to acknowledge each child before constructing its parent.
 
-## Proposed contract
+## Publication contract
 
 Add one operation to the [session archive](crates/sea-core/src/session.rs).
 The following names illustrate the contract, not final Rust declarations.
@@ -217,3 +217,60 @@ Before accepting the implementation:
 
 Defer mixed blob and node uploads, backend-specific batch writes, cache inventories and a general bidirectional synchronization protocol.
 Revisit them only if measurements identify remaining costs that justify the added contracts.
+
+## Validation results
+
+Compared `fff61a7e2dc` with the implementation based on `e6a7557e8ce` using matched release servers, Node.js WebSocket clients, generated WebAssembly and durable file storage.
+Each revision ran five trials per workload at 0, 40 and 100 ms added round-trip time on isolated loopback, with fresh documents.
+The 180 pairs produced identical summary or node identities and identical stored content sizes.
+No end-to-end median increased by more than 15% in this comparison.
+These are separate runs, not interleaved samples or tail latency measurements.
+
+The driver fixture used 16 directories with one nested 64 KiB leaf each, then changed one leaf and referenced the other 15 directories by handle.
+Times include upload through acknowledgment, including proposal submission for projected incremental summaries, but not application summary generation.
+Both versions of each summary were read after a server restart.
+Metadata reconstruction transferred less than one payload's size before explicit reads verified all leaves.
+
+| Driver path | Median at 0 ms, before to after | Median at 40 ms | Median at 100 ms | Node phase at 100 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Direct full | 156 to 161 ms | 850 to 559 ms | 2,025 to 1,222 ms | 948 to 170 ms |
+| Direct incremental | 20 to 20 ms | 265 to 184 ms | 629 to 424 ms | 311 to 108 ms |
+| Projected full | 174 to 166 ms | 974 to 689 ms | 2,320 to 1,530 ms | 943 to 171 ms |
+| Projected incremental | 38 to 38 ms | 967 to 647 ms | 2,352 to 1,552 ms | 914 to 109 ms |
+
+An earlier run at zero added delay showed a regression in the full-summary node phase alone:
+61.88 to 80.69 ms direct (+30.4%) and 64.28 to 82.43 ms projected (+28.2%).
+The final separate runs showed smaller increases: 61.88 to 68.06 ms direct (+10.0%) and 64.28 to 65.83 ms projected (+2.4%).
+To check sensitivity to run timing, we repeated both revisions in six paired blocks of three trials per path, reversing execution order each block.
+All 72 additional pairs matched identities and stored sizes and passed restart verification.
+With the final driver, paired full-summary node medians were 73.71 to 68.60 ms direct (-6.9%) and 75.52 to 68.10 ms projected (-9.8%).
+Incremental node medians fell by 9.2% and 11.0% respectively.
+End-to-end medians decreased by 4.2% to 5.8% across these four zero-delay cases.
+
+The unchanged baseline itself took 17.5% to 19.1% longer in the paired runs than in the original full-summary node measurements.
+We cannot reliably attribute the differences on loopback to batching.
+The receiver still awaits each durable node write in order, whereas the old client could overlap sibling requests.
+This may cost time on loopback; the measurements do not isolate that cost.
+We accept this tradeoff rather than complicate the receiver: the regression did not persist in paired runs, and at 40 and 100 ms all four end-to-end medians fell by at least 29%.
+
+The node phase spans the first summary node request through the last response, excluding projection wrapping and local preparation before the first request.
+Separate 100 ms traces counted the longest chain of nonoverlapping node requests through response completion.
+Full and projected incremental uploads fell from 33 requests in nine rounds to one request in one round.
+Direct incremental uploads fell from three requests in three rounds to one.
+The 16-level chain took 1,663 to 136 ms (16 rounds to one), the wide tree 1,770 to 243 ms (17 rounds to one), and 258 nodes 7,776 to 762 ms (66 rounds to two).
+A single near-4 MiB node still required one round; batching does not eliminate payload transfer costs.
+At 100 ms, median sampled peak client and server resident memory for the driver workloads stayed below 99 MB and 15 MB respectively on both revisions.
+These process samples are not allocation counts.
+
+With four missing children among 64, the minimum receiver required five requests, including four repairs.
+At 100 ms, clustered misses took 528 ms versus 2,058 ms for individual writes that resent all siblings.
+Repeating ancestors increased sent WebSocket payload bytes from 7,280 to 12,700 while received bytes fell from 2,992 to 208.
+Separate experiments with the initial version 16 build showed why recovery policy remains optional:
+an experimental receiver checking additional external children needed two requests for either distribution (226 to 229 ms).
+Resending only the affected sibling group took two requests for clustered misses but five for scattered misses, sending 23,200 bytes in the latter case.
+Sending all siblings in one batch took about 126 ms when the sender already held them.
+
+In isolated instrumented tests, one and 4,096 references to a 64-object subtree each required 64 object verifications in the content-addressed store.
+With a 2.8 s delay per memory-store node write, the native client's five-second deadline split a two-node request into two successful singleton attempts.
+The parent was readable after 10.6 s total.
+The extended suite covered browser transports; live Azure and PostgreSQL providers were not tested.

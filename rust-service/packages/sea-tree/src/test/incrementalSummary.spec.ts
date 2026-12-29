@@ -104,8 +104,19 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 
 	/** Opens an instrumented client and registers its resources for cleanup. */
 	async function open(document?: Uint8Array, clientSelected = false, bulkReads = true) {
+		const directories: Uint8Array[] = [];
 		const driver = new SeaSessionDriverClient(
-			service.open,
+			async (id, options) => {
+				const session = await service.open(id, options);
+				return {
+					...session,
+					putNodes: async (nodes) => {
+						const result = await session.putNodes(nodes);
+						for (const children of nodes) directories.push(session.nodeId(children).bytes);
+						return result;
+					},
+				};
+			},
 			clientSelected ? "clientSelected" : "seaSelected",
 		);
 		if (!bulkReads) Object.defineProperty(driver, "fetchBlobs", { value: undefined });
@@ -142,18 +153,12 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 			return summary;
 		};
 		const blobs: { id: Uint8Array; bytes: number }[] = [];
-		const directories: Uint8Array[] = [];
-		const uploadBlob = driver.uploadBlob.bind(driver);
-		driver.uploadBlob = async (payload) => {
+		const session = await driver.withNodeSession(async (current) => current);
+		const uploadBlob = session.putBlob;
+		session.putBlob = async (payload) => {
 			const result = await uploadBlob(payload);
-			blobs.push({ id: result.digest, bytes: payload.byteLength });
+			blobs.push({ id: result.bytes, bytes: payload.byteLength });
 			return result;
-		};
-		const uploadNode = driver.uploadNode.bind(driver);
-		driver.uploadNode = async (entries) => {
-			const id = await uploadNode(entries);
-			directories.push(id);
-			return id;
 		};
 		return { driver, host, view, summaries, blobs, directories };
 	}
@@ -391,10 +396,11 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 			const confirmed = writer.summaries[0]?.context?.summarySequenceNumber;
 			writer.view.root.left.insertAtEnd("first change");
 			await writer.host.waitForIdle();
-			const upload = writer.driver.uploadBlob.bind(writer.driver);
+			const session = await writer.driver.withNodeSession(async (current) => current);
+			const upload = session.putBlob;
 			const publish = writer.driver.publishSnapshotRoot.bind(writer.driver);
 			if (failure === "upload") {
-				writer.driver.uploadBlob = async () => {
+				session.putBlob = async () => {
 					throw new Error("injected summary failure");
 				};
 			} else {
@@ -405,7 +411,7 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 			}
 			await assert.rejects(writer.host.summarize(), /injected summary failure/u);
 			assert.equal(writer.host.summaryCount, 1);
-			writer.driver.uploadBlob = upload;
+			session.putBlob = upload;
 			writer.driver.publishSnapshotRoot = publish;
 			await writer.host.summarize();
 			if (failure === "after publication") {
@@ -563,15 +569,18 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 		const confirmed = writer.summaries[0]?.context?.summarySequenceNumber;
 		writer.view.root.left.insertAtEnd("before cancellation");
 		await writer.host.waitForIdle();
-		const upload = writer.driver.uploadNode.bind(writer.driver);
-		writer.driver.uploadNode = async (entries) => {
+		const session = await writer.driver.withNodeSession(async (current) => current);
+		const size = session.sizeNodeBatch;
+		session.sizeNodeBatch = (counts, start = 0) => size(counts.slice(start, start + 1));
+		const upload = session.putNodes;
+		session.putNodes = async (entries) => {
 			const id = await upload(entries);
 			writer.host.disconnect();
 			return id;
 		};
 		await assert.rejects(writer.host.summarize(), /SEA session is not open/u);
 		assert.equal(writer.host.summaryCount, 1);
-		writer.driver.uploadNode = upload;
+		session.putNodes = upload;
 		await writer.host.reconnect();
 		writer.view.root.left.insertAtEnd("after reconnect");
 		await writer.host.waitForIdle();

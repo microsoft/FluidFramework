@@ -27,8 +27,8 @@ use sea_core::{
     map_monitored_stream,
     session::{SeaArchive, SeaSnapshotCoordinator},
     storage::{
-        Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, ReferenceableStore,
-        SeaStorage, SnapshotArchive, StorageComponents, StorageSurface,
+        Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, NodePublication,
+        ReferenceableStore, SeaStorage, SnapshotArchive, StorageComponents, StorageSurface,
     },
 };
 use sea_memory::{
@@ -213,8 +213,23 @@ impl BlobStore for FaultStore<MemoryBlobStore> {
     async fn get_blob(&self, id: BlobId) -> Result<Bytes, Self::Error> {
         self.inner.get_blob(id).await.map_err(FaultError::Backend)
     }
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
-        self.inner.put_node(node).await.map_err(FaultError::Backend)
+    async fn publish_node(
+        &self,
+        node: BlobTreeNode,
+    ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
+        Ok(
+            match self
+                .inner
+                .publish_node(node)
+                .await
+                .map_err(FaultError::Backend)?
+            {
+                NodePublication::Stored(handle) => NodePublication::Stored(handle),
+                NodePublication::Missing(id, err) => {
+                    NodePublication::Missing(id, FaultError::Backend(err))
+                }
+            },
+        )
     }
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
         self.inner.get_node(id).await.map_err(FaultError::Backend)

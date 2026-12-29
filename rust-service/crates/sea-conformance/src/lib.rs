@@ -110,8 +110,8 @@ use futures_util::StreamExt;
 use sea_core::{
     BlobTreeNode, Event, EventPosition, MonitoredStreamItem,
     storage::{
-        Archive, ArchiveStream, BlobStore, LoadStart, ReferenceableStore, SeaStorage, SeaView,
-        Snapshot, SnapshotArchive, StorageHandle,
+        Archive, ArchiveStream, BlobStore, LoadStart, NodePublication, ReferenceableStore,
+        SeaStorage, SeaView, Snapshot, SnapshotArchive, StorageHandle,
     },
 };
 
@@ -291,7 +291,21 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
     let missing = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"missing"));
     let incomplete = BlobTreeNode::new(vec![empty.id(), leaf.id(), missing]);
     let absent = sea_core::BlobTreeId::Node(incomplete.id().unwrap());
-    assert!(view.blobs().put_node(incomplete).await.is_err());
+    assert!(view.blobs().put_node(incomplete.clone()).await.is_err());
+    let parent = BlobTreeNode::new(vec![absent, absent]);
+    for (node, expected) in [(&incomplete, missing), (&parent, absent)] {
+        assert!(
+            matches!(view.blobs().publish_node(node.clone()).await.unwrap(),
+            NodePublication::Missing(id, _) if id == expected)
+        );
+        assert!(
+            view.blobs()
+                .resolve(sea_core::BlobTreeId::Node(node.id().unwrap()))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     assert!(
         view.blobs()
             .resolve(absent)
@@ -299,6 +313,16 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
             .expect("resolve missing tree")
             .is_none()
     );
+    view.blobs()
+        .put_blob(Bytes::from_static(b"missing"))
+        .await
+        .unwrap();
+    for node in [incomplete, parent.clone(), parent] {
+        assert!(
+            matches!(view.blobs().publish_node(node.clone()).await.unwrap(),
+            NodePublication::Stored(handle) if handle.id() == sea_core::BlobTreeId::Node(node.id().unwrap()))
+        );
+    }
     let node = BlobTreeNode::new(vec![leaf.id(), empty.id(), leaf.id()]);
     let expected = node.id().unwrap();
     let root = view.blobs().put_node(node).await.expect("complete tree");

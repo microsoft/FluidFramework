@@ -324,6 +324,8 @@ impl SeaConnectionService for HostedConnection {
             });
             let opened = stream::once(async move {
                 protocol::Response::EventStreamOpened {
+                    // The response encoder narrows this to the listener's configured limit.
+                    max_frame_bytes: u32::MAX,
                     session: session.get(),
                     document: document.as_bytes().to_vec(),
                     authority,
@@ -865,6 +867,7 @@ mod tests {
             session: _,
             authority: first_authority,
             document,
+            ..
         } = first_stream.next().await.expect("opening authority")
         else {
             panic!("event stream must return its authority first");
@@ -1095,6 +1098,7 @@ mod tests {
             session: _,
             authority,
             document,
+            ..
         } = events.next().await.expect("event authority")
         else {
             panic!("event stream must return authority");
@@ -1168,6 +1172,37 @@ mod tests {
         for mode in ["memory", "buffered-file", "durable-file"] {
             native_client_round_trip(mode).await;
         }
+    }
+
+    /// The last child of an exactly retrievable node is absent on the first attempt.
+    async fn check_maximal_batch(client: &NativeSeaClient) {
+        use sea_core::{BlobId, SeaArchiveExt, node_batch::UploadOutcome};
+
+        assert_eq!(client.node_frame_limit(), 4070);
+        let leaf = client.put_blob(Bytes::from_static(b"first")).await.unwrap();
+        let last = BlobTreeId::Blob(BlobId::for_bytes(b"last"));
+        let mut children = vec![leaf; 121];
+        children.push(last);
+        let node = BlobTreeNode::new(children);
+        assert_eq!(
+            client.put_nodes(vec![node.clone()]).await.unwrap(),
+            UploadOutcome::Missing(last, Vec::new())
+        );
+        assert_eq!(
+            client.put_blob(Bytes::from_static(b"last")).await.unwrap(),
+            last
+        );
+        assert_eq!(
+            client.put_nodes(vec![node.clone()]).await.unwrap(),
+            UploadOutcome::Complete
+        );
+        assert_eq!(client.get_node(node.id().unwrap()).await.unwrap(), node);
+        assert!(
+            client
+                .put_nodes(vec![BlobTreeNode::new(vec![leaf; 123])])
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -1525,7 +1560,10 @@ mod tests {
             "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
             identity,
             Arc::new(host),
-            TransportConfig::default(),
+            TransportConfig {
+                max_frame_bytes: 4070,
+                ..TransportConfig::default()
+            },
         )
         .unwrap();
         let address = server.local_addr().unwrap();
@@ -1558,6 +1596,7 @@ mod tests {
                 )
             });
             trace.record("client: connected");
+            check_maximal_batch(&client).await;
             let stages = trace.snapshot();
             for stage in [
                 "backend: worker queued",
@@ -2100,6 +2139,7 @@ mod tests {
             session,
             authority,
             document,
+            ..
         } = read_raw_response(&mut receive, &mut decoder, protocol::StreamRole::Event).await
         else {
             panic!("raw event stream should return authority");

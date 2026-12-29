@@ -232,6 +232,7 @@ mod tests {
                     &mut event_send,
                     StreamRole::Event,
                     &Response::EventStreamOpened {
+                        max_frame_bytes: 4 * 1024 * 1024,
                         session: 1,
                         document: vec![1],
                         authority: vec![1; 32],

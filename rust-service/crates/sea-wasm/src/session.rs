@@ -165,6 +165,18 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
             .await
             .map_err(|error| BindingError::from_error(&error))
     }
+    fn node_frame_limit(&self) -> usize {
+        self.inner.node_frame_limit()
+    }
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+        self.inner
+            .put_nodes(nodes)
+            .await
+            .map_err(|error| BindingError::from_error(&error))
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]

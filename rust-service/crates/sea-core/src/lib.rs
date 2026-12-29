@@ -8,6 +8,7 @@ pub mod blob_body;
 pub mod blob_tree;
 pub mod factory;
 pub mod monitored_stream;
+pub mod node_batch;
 pub mod policy;
 /// Session contracts above document storage.
 pub mod session;

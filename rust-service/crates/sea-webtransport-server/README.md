@@ -53,7 +53,9 @@ Embedded hosts continue to select this policy explicitly with `SessionSetup::def
 Resource-policy and pass-through modes are mutually exclusive in the executable.
 The process reports `EXPERIMENTAL_RESOURCE_POLICY` for activation provenance.
 One policy per document permits at most 128 pending writes with 16 MiB of logical input charges and 128 live-reader reservations.
-Write permits cover policy/FIFO waiting, then release before source invocation; source admission remains authoritative.
+Write permits cover policy/FIFO waiting, then release before source invocation except for node batches.
+A batch retains one permit through source completion or cancellation, charging all node and reference positions and the duplicate mask.
+Storage admission remains authoritative for individual writes, including writes that outlive the caller.
 Live-reader permits cover pending loads and returned unbounded streams and release on observed termination or drop.
 Finite reads and snapshot/control operations remain outside these limits.
 Larger shared payload backing allocations, never-polled caller futures, and transport buffers are excluded.
@@ -80,7 +82,7 @@ Session setup without a decorator remains direct.
 
 ### Independent recovery delivery
 
-Protocol version 15 carries recovery events and advisory snapshot content on the opening stream.
+Protocol version 16 carries the frame ceiling, recovery events and advisory snapshot content on the opening stream.
 The host selects one load and uses that selection for both channels.
 Event delivery starts with an 8 MiB byte window and content delivery with 2 MiB; only consumption replenishes each independent window.
 Each message costs its opaque payload length plus a conservative 512-byte allowance for framing, fixed fields, allocations, and queue bookkeeping.

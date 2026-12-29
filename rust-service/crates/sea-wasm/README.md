@@ -22,6 +22,10 @@ Session options carry the initial loading hint through remote opening.
 Repeat that hint in `load` to consume the opening selection without a second request.
 `putNode` copies an ordered array of typed identities without taking ownership of the JavaScript objects.
 Callers can repeat the same object in multiple positions and reuse it after publication.
+`nodeId` computes the canonical identity locally, without claiming availability.
+Use `sizeNodeBatch` on the same session as `putNodes`, which validates input extents and copies identities before returning a promise.
+The generated binding returns an empty array on success or owned missing identities on a repairable miss.
+The [neutral wrapper](../../packages/sea-typescript/README.md) copies and frees those identities and exposes a discriminated result.
 `getNode` returns the same sequence, including repeated references.
 Streamed nodes expose `kind: "node"` and `children`. `SeaTreeId.node` constructs a node identity.
 `getBlobTrees`, `load`, and the session options accept a numeric child prefix and extra-item budget.

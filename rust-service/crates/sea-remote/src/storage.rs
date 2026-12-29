@@ -15,8 +15,8 @@ use sea_core::{
     EventPosition,
     storage::{
         Archive, ArchiveStream, BlobStore, CheckpointStore, CreatedDocument, DocumentId,
-        ReferenceableStore, SeaStorage, Snapshot, SnapshotArchive, StorageComponents,
-        StorageHandle, StorageSurface,
+        NodePublication, ReferenceableStore, SeaStorage, Snapshot, SnapshotArchive,
+        StorageComponents, StorageHandle, StorageSurface,
     },
 };
 use tokio::sync::{Mutex, watch};
@@ -45,11 +45,19 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    /// Finds an absent child before admission; replay treats the same condition as invalid history.
+    fn missing_child(&self, node: &BlobTreeNode) -> Option<BlobTreeId> {
+        node.children()
+            .iter()
+            .copied()
+            .find(|id| !self.blobs.contains_key(id))
+    }
+
     /// Validates dependency closure before accepting a new publication.
     fn validate(&self, record: &Record) -> Result<()> {
         let valid = match record {
             Record::Blob(_) => true,
-            Record::Node(node) => node.children().iter().all(|id| self.blobs.contains_key(id)),
+            Record::Node(node) => self.missing_child(node).is_none(),
             Record::Event(event) => {
                 event
                     .blob_tree
@@ -170,6 +178,11 @@ impl<J: Journal> State<J> {
     async fn publish(&mut self, record: Record) -> Result<Option<EventPosition>> {
         self.check_local()?;
         self.index.validate(&record)?;
+        self.publish_validated(record).await
+    }
+
+    /// Appends under the same exclusive lock used for admission.
+    async fn publish_validated(&mut self, record: Record) -> Result<Option<EventPosition>> {
         let encoded = record.encode()?;
         let bytes = encoded.len();
         let mut mutation = Mutation {
@@ -726,19 +739,28 @@ impl<J: Journal> BlobStore for Blobs<J> {
             _ => Err(Error::corrupt("expected blob record")),
         }
     }
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle> {
+    async fn publish_node(
+        &self,
+        node: BlobTreeNode,
+    ) -> Result<NodePublication<Self::Handle, Error>> {
         let id = BlobTreeId::Node(node.id().map_err(|e| Error::rejected(e.to_string()))?);
         let mut state = self.0.state.lock().await;
         state.check().await?;
         if state.index.blobs.contains_key(&id) {
             state.content(id).await?;
         } else {
-            state.publish(Record::Node(node)).await?;
+            if let Some(id) = state.index.missing_child(&node) {
+                return Ok(NodePublication::Missing(
+                    id,
+                    Error::rejected("publication order or dependency closure"),
+                ));
+            }
+            state.publish_validated(Record::Node(node)).await?;
         }
-        Ok(Handle {
+        Ok(NodePublication::Stored(Handle {
             opening: self.0.clone(),
             id,
-        })
+        }))
     }
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode> {
         let mut state = self.0.state.lock().await;

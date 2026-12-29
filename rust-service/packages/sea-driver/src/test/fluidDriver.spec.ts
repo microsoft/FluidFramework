@@ -1445,6 +1445,16 @@ describe("SeaDriver", () => {
 	}
 
 	class SummaryFixtureClient implements SeaDriverClient {
+		public async withSummaryDocument<Result>(
+			operation: () => Promise<Result>,
+		): Promise<Result> {
+			return operation();
+		}
+
+		public async withNodeSession(): Promise<never> {
+			throw new Error("directory operations are covered by the neutral-session fixture");
+		}
+
 		public async resolveSnapshot(): Promise<never> {
 			throw new Error("fixture snapshots are unwrapped");
 		}

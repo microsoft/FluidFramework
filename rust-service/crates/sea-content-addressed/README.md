@@ -15,6 +15,9 @@ Initialization propagates creation, metadata, canonicalization, and synchronizat
 `ContentStore` implements `sea_core::storage::BlobStore` and `ReferenceableStore` directly over the immutable object engine.
 Use the trait methods to obtain `storage::ContentHandle` availability evidence; the existing synchronous methods remain lower-level identity-based object primitives.
 Trait-based node publication verifies every transitive child before publication.
+Each verification visits a shared subtree once across all child positions.
+The number of stored objects read depends on the reachable tree, not the request size.
+An absent direct dependency of a new node is repairable; missing descendants of published nodes indicate corruption.
 Low-level synchronous node publication validates encoding but not closure.
 Resolution and availability checks use the same policy, visiting shared subtrees once; a stored root with a missing descendant is corrupt rather than absent.
 Private handles record canonical namespace provenance, do not retain writer ownership, and can be revalidated by a reopened compatible store.

@@ -12,6 +12,15 @@ use crate::{BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId};
 
 use super::ReferenceableStore;
 
+/// Publication evidence or a repairable direct dependency and its ordinary rejection.
+#[derive(Debug)]
+pub enum NodePublication<H, E> {
+    /// The complete tree is available.
+    Stored(H),
+    /// The parent was not published. Damage to already published trees is an error instead.
+    Missing(BlobTreeId, E),
+}
+
 /// An independently useful store of immutable blobs and node trees.
 ///
 /// Blob and node publication is idempotent by content identity. Successfully publishing a
@@ -39,7 +48,18 @@ pub trait BlobStore: ReferenceableStore<Id = BlobTreeId> {
     }
 
     /// Publishes or deduplicates a node after verifying all transitive children.
-    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error>;
+    async fn put_node(&self, node: BlobTreeNode) -> Result<Self::Handle, Self::Error> {
+        match self.publish_node(node).await? {
+            NodePublication::Stored(handle) => Ok(handle),
+            NodePublication::Missing(_, rejection) => Err(rejection),
+        }
+    }
+
+    /// Preserves an absent direct child from validation without an extra lookup.
+    async fn publish_node(
+        &self,
+        node: BlobTreeNode,
+    ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error>;
 
     /// Fetches and verifies one immutable node.
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error>;

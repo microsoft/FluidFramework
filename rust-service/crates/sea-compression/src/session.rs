@@ -101,6 +101,18 @@ impl<Session: SeaArchive> SeaArchive for CompressionSession<Session> {
             .await
             .map_err(CompressionError::Store)
     }
+    fn node_frame_limit(&self) -> usize {
+        self.inner.node_frame_limit()
+    }
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+        self.inner
+            .put_nodes(nodes)
+            .await
+            .map_err(CompressionError::Store)
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]

@@ -645,7 +645,21 @@ async function run() {
 	const blobPayload = encoder.encode("browser-content-addressed-payload");
 	const blob = await first.putBlob(blobPayload);
 	assert(equalBytes(await first.getBlob(blob), blobPayload), "blob round trip failed");
-	const node = await first.putNode([blob, blob]);
+	const node = first.nodeId([blob, blob]);
+	const parent = first.nodeId([node]);
+	const missing = await first.putNodes([[node]]);
+	assert(
+		missing.kind === "missing" && equalBytes(missing.missing[0].bytes, node.bytes),
+		"missing node identity",
+	);
+	assert(
+		(await first.putNodes([[blob, blob], [node]])).kind === "complete",
+		"node batch failed",
+	);
+	assert(
+		equalBytes((await first.getNode(parent))[0].bytes, node.bytes),
+		"batch parent mismatch",
+	);
 	const children = await first.getNode(node);
 	assert(children.length === 2, "node child count mismatch");
 	assert(

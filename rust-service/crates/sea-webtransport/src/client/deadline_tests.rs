@@ -277,6 +277,7 @@ async fn event_opening_keeps_the_control_direction_open() {
     peer.send(frame(
         StreamRole::Event,
         &Response::EventStreamOpened {
+            max_frame_bytes: 4 * 1024 * 1024,
             session: 1,
             document: vec![2],
             authority: vec![3; 32],
@@ -807,6 +808,7 @@ async fn event_and_content_read_subscriptions_remain_idle_after_admission() {
             role,
             &if event {
                 Response::EventStreamOpened {
+                    max_frame_bytes: 4 * 1024 * 1024,
                     session: 1,
                     document: vec![1],
                     authority: vec![1; 32],

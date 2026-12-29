@@ -167,7 +167,7 @@ impl<TransportError> From<ProtocolError> for ClientError<TransportError> {
 pub struct Client<Transport> {
     transport: Transport,
     state: Arc<ClientState>,
-    limits: protocol::Limits,
+    pub(crate) limits: protocol::Limits,
 }
 
 impl<Transport> Client<Transport>
@@ -306,6 +306,7 @@ where
             .await?
             .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
         let Response::EventStreamOpened {
+            max_frame_bytes,
             session,
             document,
             authority,
@@ -318,6 +319,7 @@ where
         self.state.set_authority(authority.clone())?;
         responses.stream.end_request();
         Ok(EventStream {
+            max_frame_bytes: self.limits.max_frame_bytes.min(max_frame_bytes as usize),
             session,
             document,
             authority,
@@ -456,6 +458,8 @@ where
 /// Open event stream after its authority handshake has completed.
 #[derive(Debug)]
 pub struct EventStream<Stream> {
+    /// Smaller of the two complete-frame ceilings.
+    pub(crate) max_frame_bytes: usize,
     /// Sequencer-allocated session identity from the opening handshake.
     pub(crate) session: u64,
     /// Backend identity returned by the opening handshake.
@@ -622,6 +626,23 @@ where
         }
     }
 
+    /// Only external direct children can be requested for repair.
+    fn valid_upload_response(nodes: &[sea_core::BlobTreeNode], response: &Response) -> bool {
+        use sea_core::{BlobTreeId, node_batch::UploadOutcome};
+        match response {
+            Response::NodesUploaded(UploadOutcome::Complete) | Response::Error { .. } => true,
+            Response::NodesUploaded(UploadOutcome::Missing(first, rest)) => {
+                let supplied: std::collections::HashSet<_> =
+                    nodes.iter().filter_map(|node| node.id().ok()).collect();
+                std::iter::once(first).chain(rest).all(|id| {
+                    !matches!(id, BlobTreeId::Node(node) if supplied.contains(node))
+                        && nodes.iter().any(|node| node.children().contains(id))
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Sends one content operation and returns its owned response stream.
     /// Native monitored reads bound their first response, then permit idle waits.
     /// Other requests retain their budget through `ResponseComplete`, including consumer pauses.
@@ -654,6 +675,14 @@ where
         &mut self,
         request: Request,
     ) -> Result<Vec<Response>, ClientError<Stream::Error>> {
+        self.exchange(&request).await
+    }
+
+    /// Borrows the input so immutable batch retries need not clone their payload.
+    pub(crate) async fn exchange(
+        &mut self,
+        request: &Request,
+    ) -> Result<Vec<Response>, ClientError<Stream::Error>> {
         if std::mem::replace(&mut self.terminal, true) {
             return self
                 .stream
@@ -662,17 +691,42 @@ where
         }
         self.state.check_connected()?;
 
-        let outgoing = protocol::encode_request_frame(StreamRole::Content, &request, self.limits)?;
+        let outgoing = protocol::encode_request_frame(StreamRole::Content, request, self.limits)?;
         self.stream.begin_request();
         self.stream.send(&outgoing).await?;
         let mut responses = Vec::new();
         loop {
-            let frame = self
-                .stream
-                .receive()
-                .await?
-                .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
+            let frame = match self.stream.receive().await {
+                Ok(Some(frame)) => frame,
+                result => {
+                    let error = result
+                        .err()
+                        .unwrap_or_else(|| ClientError::new(ClientErrorReason::ResponseEnded));
+                    // A stalled completion must not turn a definitive rejection into a retry.
+                    if matches!(request, Request::PutNodes(_))
+                        && let Some(response @ Response::Error { .. }) = responses.pop()
+                    {
+                        return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
+                            response,
+                        ))
+                        .with_additional_error(error));
+                    }
+                    return Err(error);
+                }
+            };
             let response = protocol::decode_response_network_frame(StreamRole::Content, &frame)?;
+            if let Request::PutNodes(nodes) = request {
+                let valid = if response == Response::ResponseComplete {
+                    responses.len() == 1
+                } else {
+                    responses.is_empty() && Self::valid_upload_response(nodes, &response)
+                };
+                if !valid {
+                    return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
+                        response,
+                    )));
+                }
+            }
             if response == Response::ResponseComplete {
                 self.stream.end_request();
                 self.terminal = false;
@@ -1434,11 +1488,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_limit_uses_the_smaller_opening_ceiling() {
+        for (client, server) in [(512, 1024), (1024, 512)] {
+            let opened = protocol::encode_response_frame(
+                StreamRole::Event,
+                &Response::EventStreamOpened {
+                    max_frame_bytes: u32::MAX,
+                    session: 1,
+                    document: vec![8; 8],
+                    authority: vec![9; 32],
+                },
+                protocol::Limits {
+                    max_frame_bytes: server,
+                },
+            )
+            .unwrap();
+            let client = Client::new(
+                ScriptedTransport {
+                    chunks: vec![opened],
+                    cancelled: None,
+                },
+                protocol::Limits {
+                    max_frame_bytes: client,
+                },
+            );
+            let stream = client
+                .open_event_stream(Request::OpenEventStream {
+                    version: protocol::PROTOCOL_VERSION,
+                    archive: b"archive".to_vec(),
+                    intent: protocol::ArchiveIntent::Open,
+                    resume_after: None,
+                    hint: protocol::LoadingHint::default(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(stream.max_frame_bytes, 512);
+        }
+    }
+
+    #[tokio::test]
     async fn shared_client_decodes_fragmented_and_coalesced_event_responses() {
         let limits = protocol::Limits::default();
         let opened = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
+                max_frame_bytes: 1024,
                 session: 1,
                 document: vec![8; 8],
                 authority: vec![9; 32],
@@ -1495,6 +1589,7 @@ mod tests {
         let opened = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
+                max_frame_bytes: 1024,
                 session: 1,
                 document: vec![8; 8],
                 authority: vec![9; 32],
@@ -1856,6 +1951,7 @@ mod tests {
         let event_opened = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
+                max_frame_bytes: 1024,
                 session: 1,
                 document: vec![8; 8],
                 authority: vec![9; 32],

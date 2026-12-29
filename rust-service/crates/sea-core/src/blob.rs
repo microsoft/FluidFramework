@@ -12,7 +12,7 @@ const CONTENT_ID_BYTES: usize = 32;
 const BLOB_DOMAIN: &[u8] = b"sea:blob:v2\0";
 const NODE_DOMAIN: &[u8] = b"sea:node:v1\0";
 /// One kind tag followed by the stored identity.
-const CHILD_BYTES: usize = 1 + CONTENT_ID_BYTES;
+pub(crate) const CHILD_BYTES: usize = 1 + CONTENT_ID_BYTES;
 
 /// A malformed content identity or blob-node value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -214,7 +214,7 @@ impl BlobTreeNode {
 }
 
 /// Checks fixed-width arithmetic on both native and WebAssembly targets.
-fn encoded_size(count: u32) -> Result<usize, BlobTreeError> {
+pub(crate) fn encoded_size(count: u32) -> Result<usize, BlobTreeError> {
     (count as usize)
         .checked_mul(CHILD_BYTES)
         .and_then(|n| n.checked_add(4))

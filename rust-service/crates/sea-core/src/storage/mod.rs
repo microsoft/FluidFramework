@@ -54,7 +54,7 @@ use bytes::Bytes;
 
 use crate::{ClassifiedError, Durability, Event, EventPosition};
 
-pub use blob_store::BlobStore;
+pub use blob_store::{BlobStore, NodePublication};
 pub use checkpoint::CheckpointStore;
 pub use event_archive::{EventArchive, EventArchiveStream};
 pub use ordered_archive::{Archive, ArchiveStream};

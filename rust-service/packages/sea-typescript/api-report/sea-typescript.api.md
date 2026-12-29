@@ -113,12 +113,23 @@ export interface SeaSession {
     getNode(id: SeaTreeId): Promise<readonly SeaTreeId[]>;
     getSnapshot(required?: bigint): Promise<SeaSnapshot | undefined>;
     load(required?: bigint, hint?: SeaBlobTreeHint): Promise<SeaSessionLoad>;
+    nodeId(children: readonly SeaTreeId[]): SeaTreeId;
     openSignals(member: SeaSignalMember): Promise<SeaSignals>;
     publishSnapshot(parent: bigint | undefined, fence: bigint | undefined, position: bigint, root: SeaTreeId): Promise<SeaSnapshot>;
     putBlob(payload: Uint8Array): Promise<SeaTreeId>;
     putNode(children: readonly SeaTreeId[]): Promise<SeaTreeId>;
+    putNodes(nodes: readonly (readonly SeaTreeId[])[]): Promise<{
+        readonly kind: "complete";
+    } | {
+        readonly kind: "missing";
+        readonly missing: readonly SeaTreeId[];
+    }>;
     read(after?: bigint, stopAfter?: bigint): SeaStream<SeaLoadResult>;
     readonly sessionId: Uint8Array;
+    sizeNodeBatch(counts: readonly number[], start?: number): {
+        readonly count: number;
+        readonly bytes: number;
+    };
     submit(reference: bigint | undefined, payload: Uint8Array, blobTree?: SeaTreeId): Promise<bigint>;
 }
 

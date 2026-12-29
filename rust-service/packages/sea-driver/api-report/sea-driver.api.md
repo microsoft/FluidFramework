@@ -53,6 +53,9 @@ export interface MinimalWasmDriverOptions {
 }
 
 // @internal
+export type NodeSession = Pick<SeaSession, "document" | "nodeId" | "putBlob" | "sizeNodeBatch" | "putNodes">;
+
+// @internal
 export interface PendingSubmission {
     readonly message: IDocumentMessage;
     readonly session: Uint8Array;
@@ -209,6 +212,8 @@ export interface SeaDriverClient {
     subscribeProjected(after?: Uint8Array): ProjectedOperationSubscription | Promise<ProjectedOperationSubscription>;
     uploadBlob(payload: Uint8Array): Promise<BlobUpload>;
     uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array>;
+    withNodeSession<Result>(operation: (session: NodeSession) => Promise<Result>): Promise<Result>;
+    withSummaryDocument<Result>(operation: () => Promise<Result>): Promise<Result>;
 }
 
 // @internal
@@ -255,6 +260,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
     subscribeProjected(after?: Uint8Array): Promise<ProjectedOperationSubscription>;
     uploadBlob(payload: Uint8Array): Promise<BlobUpload>;
     uploadNode(children: readonly SeaTreeId[]): Promise<Uint8Array>;
+    withNodeSession<Result>(operation: (session: NodeSession) => Promise<Result>): Promise<Result>;
+    withSummaryDocument<Result>(operation: () => Promise<Result>): Promise<Result>;
 }
 
 // @internal

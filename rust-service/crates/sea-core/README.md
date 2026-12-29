@@ -112,6 +112,13 @@ The capability does not change the normal archive error or lifetime contract.
 
 The session facets add membership, author ordering/recovery, and conditional snapshot coordination using `SeaService`'s native/browser thread-safety bounds.
 `SeaArchive::put_blob` and `put_node` return `BlobTreeId` for the stored representation.
+`put_nodes` accepts up to 256 nodes, children before parents, including empty nodes and repeated references.
+Use `node_batch::fitting_prefix` with the session's `node_frame_limit()` to bound both publication and later retrieval.
+The receiver checks the whole order before writing and uses only the first occurrence of each supplied identity.
+`Complete` guarantees availability in this document, not event or snapshot publication.
+`Missing` names one to eight distinct absent external children, not necessarily all of them.
+Repair known content and retry within a finite budget, or surface unavailable identities to the caller.
+Partial publication is possible after a miss or interruption; immutable retries are safe, but a failed opening may require recovery.
 Use `SessionSnapshot { root, at_event }` for publication, selection, and loads instead of a storage `Snapshot`.
 The receiving service checks the tree and committed position in its own document.
 Callers can reuse identities across sessions without reading either dependency or retaining a storage opening.
@@ -153,11 +160,13 @@ Streams preserve progress and release the source on an observed error or end; an
 Identity-scoped revocation and retention remain the source/cache's responsibility.
 A source-revoked but unpolled stream can retain its admission permit until dropped, even when source/cache retention has already been released independently.
 
-`acquire_write` synchronously reserves a policy-owned RAII permit before any ordering or pressure wait for `submit`, `put_blob`, or `put_node`.
+`acquire_write` synchronously reserves a policy-owned RAII permit before any ordering or pressure wait for `submit`, `put_blob`, `put_node`, or `put_nodes`.
 Policies must independently bound waiting requests and charged bytes and reject when either reservation is unavailable.
 The borrowed `WriteRequest` exposes the input without requiring encoding or copying.
 The policy defines its byte unit; visible `Bytes` lengths do not bound larger shared backing allocations, upstream buffers, or never-polled caller futures.
-Permits cover both ordering and pressure waits and release on cancellation, refusal, or source entry.
+Permits cover both ordering and pressure waits and release on cancellation, refusal, or source entry, except for batches.
+Check all node restrictions at once and charge the entire input including duplicates for a batch.
+Its permit remains held until completion or cancellation because unprocessed nodes are not yet owned by storage.
 They are not storage reservations or an accounting ledger for accepted writes.
 `wait_write` can use host-supplied pressure observations; storage remains authoritative under racing writers.
 

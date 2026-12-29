@@ -246,7 +246,7 @@ pub struct TransportConfig {
 impl Default for TransportConfig {
     fn default() -> Self {
         Self {
-            max_frame_bytes: 4 * 1024 * 1024,
+            max_frame_bytes: sea_core::node_batch::DEFAULT_FRAME_BYTES,
             max_connections: 16,
             max_streams_per_connection: 16,
             max_pending_author_requests: 256,
@@ -1247,6 +1247,34 @@ async fn serve_snapshot_stream(
     result
 }
 
+/// Enforces demand sizing and drops any unprocessed batch suffix when the peer stops.
+async fn dispatch_content(
+    send: &mut impl SendStream,
+    service: &dyn SeaConnectionService,
+    request: protocol::Request,
+    limits: protocol::Limits,
+) -> Result<Option<crate::SeaContentStream>, WebTransportError> {
+    let result = if let protocol::Request::PutNodes(nodes) = &request {
+        let (count, _) = sea_core::node_batch::fitting_prefix(
+            nodes.iter().map(|node| node.children().len()),
+            limits.max_frame_bytes,
+        )
+        .map_err(protocol::ProtocolError::InvalidBatch)?;
+        if count != nodes.len() {
+            return Err(protocol::ProtocolError::FrameTooLarge.into());
+        }
+        tokio::select! {
+            () = send.stopped() => return Ok(None),
+            result = service.content_request(request) => result,
+        }
+    } else {
+        service.content_request(request).await
+    };
+    Ok(Some(result.unwrap_or_else(|response| {
+        Box::pin(stream::once(async move { response.into() }))
+    })))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn serve_content_stream(
     mut send: impl SendStream,
@@ -1281,9 +1309,11 @@ async fn serve_content_stream(
     {
         let request = protocol::decode_request_frame(role, &frame)?;
         metrics.add_wire_bytes(frame.encoded_len()?);
-        let responses = match service.content_request(request).await {
-            Ok(responses) => responses,
-            Err(response) => Box::pin(stream::once(async move { response.into() })),
+        drop(frame);
+        let Some(responses) =
+            dispatch_content(&mut send, service.as_ref(), request, limits).await?
+        else {
+            return Ok(());
         };
         let mut responses =
             prepare_demand_responses(responses, limits, config.operation_timeout).peekable();
@@ -1747,6 +1777,7 @@ mod tests {
                 finished: Arc::new(AtomicBool::new(false)),
             };
             let opening = protocol::Response::EventStreamOpened {
+                max_frame_bytes: 4 * 1024 * 1024,
                 session: 1,
                 document: Vec::new(),
                 authority: Vec::new(),

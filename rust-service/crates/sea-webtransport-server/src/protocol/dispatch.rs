@@ -372,6 +372,12 @@ where
                 };
                 Ok(protocol::Response::NodeStored { id: *id.as_bytes() })
             }
+            protocol::Request::PutNodes(nodes) => self
+                .session
+                .put_nodes(nodes)
+                .await
+                .map(protocol::Response::NodesUploaded)
+                .map_err(error_response),
         }
     }
 }

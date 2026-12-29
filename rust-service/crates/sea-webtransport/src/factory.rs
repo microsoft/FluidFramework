@@ -187,17 +187,10 @@ mod tests {
             let peer = async {
                 let mut tasks = tokio::task::JoinSet::new();
                 for (id, reference) in [(17, None), (29, Some(0x1234))] {
-                    let connection = endpoint
-                        .accept()
-                        .await
-                        .await
-                        .unwrap()
-                        .accept()
-                        .await
-                        .unwrap();
+                    let incoming = endpoint.accept().await.await.unwrap();
+                    let connection = incoming.accept().await.unwrap();
                     tasks.spawn(async move {
                         let (mut events, mut opening) = connection.accept_bi().await.unwrap();
-                        let hint = protocol::LoadingHint::encode(BlobTreeHint::default()).unwrap();
                         assert_eq!(
                             request(&mut opening, protocol::StreamRole::Event).await,
                             protocol::Request::OpenEventStream {
@@ -205,13 +198,15 @@ mod tests {
                                 archive: b"factory-document".to_vec(),
                                 intent: protocol::ArchiveIntent::Open,
                                 resume_after: reference,
-                                hint,
+                                hint: protocol::LoadingHint::encode(BlobTreeHint::default())
+                                    .unwrap(),
                             }
                         );
                         respond(
                             &mut events,
                             protocol::StreamRole::Event,
                             &protocol::Response::EventStreamOpened {
+                                max_frame_bytes: 4 * 1024 * 1024,
                                 session: id,
                                 document: b"factory-document".to_vec(),
                                 authority: vec![7; 32],

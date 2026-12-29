@@ -38,6 +38,8 @@ pub enum WriteRequest<'a> {
     Blob(&'a Bytes),
     /// An immutable node publication.
     Node(&'a BlobTreeNode),
+    /// One bounded reservation covering every node, including repeated inputs.
+    Nodes(&'a [BlobTreeNode]),
 }
 
 /// Document-wide admission decisions, independent of storage and transport implementations.
@@ -54,7 +56,8 @@ pub trait DocumentPolicy: SessionBounds {
     ///
     /// Acquisition must reject synchronously if the document's independent request or byte limit
     /// is exhausted. Drop releases the charge on cancellation, refusal, or entry into the source.
-    /// The charge covers both ordering and policy waits, not source-accepted work.
+    /// For batches only, retain the charge through source completion or cancellation because
+    /// storage admission for one node does not account for the remaining suffix.
     type Permit: SessionBounds;
     /// Bounded ownership of one live reader, including a pending source load.
     ///
@@ -358,7 +361,7 @@ impl<S: SeaSession, P: DocumentPolicy> PolicySession<S, P> {
     async fn admit_write(
         &self,
         request: WriteRequest<'_>,
-    ) -> Result<Admission, PolicyError<S::Error, P::Error>> {
+    ) -> Result<(Admission, P::Permit), PolicyError<S::Error, P::Error>> {
         let ordered = matches!(request, WriteRequest::Submit(_));
         if self.state.lock().expect("policy admission lock").terminal {
             return Err(PolicyError::Terminal);
@@ -387,7 +390,8 @@ impl<S: SeaSession, P: DocumentPolicy> PolicySession<S, P> {
         if self.state.lock().expect("policy admission lock").terminal {
             return Err(PolicyError::Terminal);
         }
-        Ok(admission)
+        drop(waiting);
+        Ok((admission, permit))
     }
 }
 
@@ -584,6 +588,26 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
             .await
             .map_err(PolicyError::Source)
     }
+
+    fn node_frame_limit(&self) -> usize {
+        self.source.node_frame_limit()
+    }
+
+    async fn put_nodes(
+        &self,
+        nodes: Vec<BlobTreeNode>,
+    ) -> Result<crate::node_batch::UploadOutcome, Self::Error> {
+        if nodes.is_empty() {
+            return Ok(crate::node_batch::UploadOutcome::Complete);
+        }
+        let nodes = nodes.into_boxed_slice();
+        let (admission, _permit) = self.admit_write(WriteRequest::Nodes(&nodes)).await?;
+        drop(admission);
+        self.source
+            .put_nodes(nodes.into_vec())
+            .await
+            .map_err(PolicyError::Source)
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -597,7 +621,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaAuthorSession for PolicySession<S, P> 
     }
 
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error> {
-        let mut admission = self.admit_write(WriteRequest::Submit(&submission)).await?;
+        let (mut admission, _) = self.admit_write(WriteRequest::Submit(&submission)).await?;
         admission.entered = true;
         let mut source = self.source.submit(submission);
         let result = poll_fn(|context| {
