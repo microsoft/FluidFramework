@@ -38,7 +38,7 @@ describe("odspUrlHelper", () => {
 			assert.equal(hasOdcOrigin(new URL("https://onedrive-tst.com.example.com")), false);
 		});
 
-		it("rejects ODC domain names without a label boundary", () => {
+		it("rejects lookalike domains such as notonedrive.com", () => {
 			for (const domain of [
 				"onedrive.com",
 				"storage.live.com",
