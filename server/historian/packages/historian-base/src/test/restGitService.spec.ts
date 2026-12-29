@@ -33,6 +33,50 @@ const storage: ITenantStorage = {
 	},
 };
 
+describe("RestGitService ref and tag URLs", () => {
+	const sandbox = sinon.createSandbox();
+	let service: RestGitService;
+
+	beforeEach(() => {
+		service = new RestGitService(storage, false, tenantId, documentId);
+	});
+
+	afterEach(() => sandbox.restore());
+
+	for (const { name, encodedName } of [
+		{ name: "heads/main", encodedName: "heads%2Fmain" },
+		{ name: "release?draft=1#notes", encodedName: "release%3Fdraft%3D1%23notes" },
+		{ name: "literal%2Fname", encodedName: "literal%252Fname" },
+		{ name: "%2e%2e/topic", encodedName: "%252e%252e%2Ftopic" },
+	]) {
+		it(`encodes ${JSON.stringify(name)} in ref and tag requests`, async () => {
+			const patch = sandbox.stub(BasicRestWrapper.prototype, "patch").resolves();
+			const deleteRequest = sandbox.stub(BasicRestWrapper.prototype, "delete").resolves();
+			const get = sandbox.stub(BasicRestWrapper.prototype, "get").resolves();
+
+			await service.updateRef(name, { sha: canonicalSha, force: true });
+			await service.deleteRef(name);
+			await service.getTag(name);
+
+			sinon.assert.calledOnce(patch);
+			sinon.assert.calledOnce(deleteRequest);
+			sinon.assert.calledOnce(get);
+			assert.strictEqual(
+				patch.firstCall.args[0],
+				`/repos/owner/repository/git/refs/${encodedName}`,
+			);
+			assert.strictEqual(
+				deleteRequest.firstCall.args[0],
+				`/repos/owner/repository/git/refs/${encodedName}`,
+			);
+			assert.strictEqual(
+				get.firstCall.args[0],
+				`/repos/owner/repository/git/tags/${encodedName}`,
+			);
+		});
+	}
+});
+
 describe("RestGitService Git object SHA validation", () => {
 	const sandbox = sinon.createSandbox();
 	let cache: TestCache;
@@ -96,7 +140,7 @@ describe("RestGitService Git object SHA validation", () => {
 				const expectedPath =
 					testCase.method === "post"
 						? "/repos/owner/repository/git/refs"
-						: "/repos/owner/repository/git/refs/heads/main";
+						: "/repos/owner/repository/git/refs/heads%2Fmain";
 				sinon.assert.calledOnce(downstream);
 				assert.strictEqual(downstream.firstCall.args[0], expectedPath);
 				assert.deepStrictEqual(
