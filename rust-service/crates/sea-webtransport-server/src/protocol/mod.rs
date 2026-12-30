@@ -29,6 +29,14 @@ mod host;
 pub use dispatch::SessionDispatcher;
 pub use host::SeaProtocolHost;
 
+/// Rejects a malformed request without classifying it as a storage failure.
+fn invalid(message: &str) -> protocol::Response {
+    protocol::Response::Error {
+        kind: protocol::ErrorKind::Invalid,
+        message: message.to_owned(),
+    }
+}
+
 pub(crate) fn error_response(error: impl ClassifiedError) -> protocol::Response {
     let kind = error.kind();
     let message = error.to_string();

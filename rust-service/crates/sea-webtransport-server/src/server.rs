@@ -820,15 +820,7 @@ async fn serve_load_streams(
     } else {
         return send.finish().await;
     }
-    let mut incoming = Box::pin(stream::try_unfold(
-        (receive, protocol::NetworkFrameDecoder::new(limits)),
-        |(mut receive, mut decoder)| async move {
-            let frame =
-                read_next_network_frame(&mut receive, &mut decoder, config.operation_timeout)
-                    .await?;
-            Ok::<_, WebTransportError>(frame.map(|frame| (frame, (receive, decoder))))
-        },
-    ));
+    let mut incoming = incoming_frames(receive, limits, config.operation_timeout);
     let mut content = Some(responses.content);
     let mut delivered_content_root = false;
     let mut events_done = false;
@@ -1006,15 +998,7 @@ async fn serve_author_stream(
         if matches!(response, protocol::Response::Error { .. }) {
             return send.finish().await.map_err(transport_error);
         }
-        let mut incoming = Box::pin(stream::try_unfold(
-            (receive, protocol::NetworkFrameDecoder::new(limits)),
-            |(mut receive, mut decoder)| async move {
-                let frame = read_next_network_frame(
-                    &mut receive, &mut decoder, config.operation_timeout,
-                ).await?;
-                Ok::<_, WebTransportError>(frame.map(|frame| (frame, (receive, decoder))))
-            },
-        ));
+        let mut incoming = incoming_frames(receive, limits, config.operation_timeout);
         let mut pending = FuturesOrdered::new();
         let mut pending_bytes = 0;
         let mut lookahead = None;
@@ -1509,6 +1493,22 @@ fn prepare_demand_responses(
             Ok((response, None))
         })
         .buffered(2)
+}
+
+/// Keep the pending read and its deadline alive when another select branch wins.
+fn incoming_frames(
+    receive: impl ReceiveStream,
+    limits: protocol::Limits,
+    operation_timeout: Duration,
+) -> impl futures_util::Stream<Item = Result<protocol::NetworkFrame, WebTransportError>> + Unpin {
+    Box::pin(stream::try_unfold(
+        (receive, protocol::NetworkFrameDecoder::new(limits)),
+        move |(mut receive, mut decoder)| async move {
+            let frame =
+                read_next_network_frame(&mut receive, &mut decoder, operation_timeout).await?;
+            Ok(frame.map(|frame| (frame, (receive, decoder))))
+        },
+    ))
 }
 
 async fn read_next_network_frame(

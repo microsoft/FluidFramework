@@ -15,7 +15,7 @@ use sea_sequencer::factory::LocalSessionFactory;
 use sea_webtransport::protocol;
 use tokio::{sync::Mutex, time::sleep};
 
-use super::error_response;
+use super::{error_response, invalid};
 use crate::{
     DocumentHost, LivenessPolicy, SeaConnectionService, SeaLoadStreams, SeaResponseStream,
     SeaServiceHost, SessionDecorator, SessionDispatcher,
@@ -524,13 +524,6 @@ fn new_authority() -> Vec<u8> {
     let mut authority = vec![0_u8; 32];
     OsRng.fill_bytes(&mut authority);
     authority
-}
-
-fn invalid(message: &str) -> protocol::Response {
-    protocol::Response::Error {
-        kind: protocol::ErrorKind::Invalid,
-        message: message.to_owned(),
-    }
 }
 
 fn rejected(message: &str) -> protocol::Response {

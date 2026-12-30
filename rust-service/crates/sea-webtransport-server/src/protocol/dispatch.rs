@@ -17,7 +17,7 @@ use sea_webtransport::protocol;
 
 use super::{
     SeaConnectionService, SeaContentResponse, SeaContentStream, SeaLoadStreams, SeaResponseStream,
-    error_response,
+    error_response, invalid,
 };
 
 /// Dispatches requests to one already-open session, never a connection's replacement session.
@@ -86,17 +86,7 @@ where
                 |(items, delivered_root)| async move {
                     let mut items = items?;
                     let response = match items.next().await? {
-                        Ok(item)
-                            if delivered_root
-                                && blob_tree_encoded_len(&item).is_none_or(|length| {
-                                    length > protocol::LOAD_CONTENT_MAX_ITEM_BYTES
-                                }) =>
-                        {
-                            protocol::Response::LoadContentComplete.into()
-                        }
-                        Ok(item) => {
-                            blob_tree_to_wire(item, Some(protocol::LOAD_CONTENT_MAX_ITEM_BYTES))
-                        }
+                        Ok(item) => opening_content(item, delivered_root),
                         Err(error) => error_response(error).into(),
                     };
                     let remaining = response.is_tree_item().then_some(items);
@@ -204,23 +194,17 @@ where
                     if done {
                         return None;
                     }
-                    match items.next().await {
+                    let error = match items.next().await {
                         Some(Ok(item)) if first.is_none_or(|id| id == item.id()) => {
-                            Some((blob_tree_to_wire(item, None), (items, None, false)))
+                            let response = blob_tree_to_wire(item, usize::MAX)
+                                .unwrap_or_else(oversized_content);
+                            return Some((response, (items, None, false)));
                         }
-                        Some(Ok(_)) => Some((
-                            invalid("content traversal omitted its first root").into(),
-                            (items, None, true),
-                        )),
-                        Some(Err(error)) => {
-                            Some((error_response(error).into(), (items, None, true)))
-                        }
-                        None if first.is_some() => Some((
-                            invalid("content traversal omitted its first root").into(),
-                            (items, None, true),
-                        )),
-                        None => None,
-                    }
+                        Some(Err(error)) => error_response(error),
+                        None if first.is_none() => return None,
+                        _ => invalid("content traversal omitted its first root"),
+                    };
+                    Some((error.into(), (items, None, true)))
                 },
             )));
         }
@@ -395,42 +379,49 @@ where
     }
 }
 
-fn blob_tree_encoded_len(item: &BlobTreeBodyItem) -> Option<usize> {
-    let length = match item {
-        BlobTreeBodyItem::Blob { body, .. } => usize::try_from(body.len()).ok(),
-        BlobTreeBodyItem::Node { node, .. } => node.encoded_len().ok(),
+/// Only an oversized speculative descendant can be omitted without an error.
+fn opening_content(item: BlobTreeBodyItem, delivered_root: bool) -> SeaContentResponse {
+    match blob_tree_to_wire(item, protocol::LOAD_CONTENT_MAX_ITEM_BYTES) {
+        Some(response) => response,
+        None if delivered_root => protocol::Response::LoadContentComplete.into(),
+        None => oversized_content(),
+    }
+}
+
+/// A required item must either fit or fail explicitly.
+fn oversized_content() -> SeaContentResponse {
+    invalid("load content item exceeds the bounded frame ceiling").into()
+}
+
+/// Returns `None` if the item cannot fit, before encoding nodes or consuming readers.
+/// Demand limits belong to the listener; opening delivery has an additional fixed ceiling.
+fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: usize) -> Option<SeaContentResponse> {
+    let id = protocol::TreeId::from(item.id());
+    let length = match &item {
+        BlobTreeBodyItem::Blob { body, .. } => body.len(),
+        BlobTreeBodyItem::Node { node, .. } => node.encoded_len().ok()? as u64,
     };
     protocol::encode_blob_tree_prefix(
         protocol::StreamRole::Content,
-        item.id().into(),
-        length? as u64,
-        protocol::Limits::uniform(usize::MAX),
+        id,
+        length,
+        protocol::Limits::uniform(ceiling),
     )
-    .ok()
-    .map(|prefix| prefix.encoded_len())
-}
-
-fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: Option<usize>) -> SeaContentResponse {
-    let id = protocol::TreeId::from(item.id());
-    let encoded_length = blob_tree_encoded_len(&item);
-    if encoded_length.is_none()
-        || ceiling.is_some_and(|limit| encoded_length.unwrap_or(usize::MAX) > limit)
-    {
-        return invalid("load content item exceeds the bounded frame ceiling").into();
-    }
-    let payload = match item {
-        BlobTreeBodyItem::Blob { id, body } => {
-            return SeaContentResponse::Blob {
-                id: *id.as_bytes(),
-                body,
-            };
-        }
-        BlobTreeBodyItem::Node { node, .. } => match node.encode() {
-            Ok(bytes) => bytes.into(),
-            Err(error) => return invalid(&error.to_string()).into(),
+    .ok()?;
+    Some(match item {
+        BlobTreeBodyItem::Blob { id, body } => SeaContentResponse::Blob {
+            id: *id.as_bytes(),
+            body,
         },
-    };
-    protocol::Response::BlobTree { id, payload }.into()
+        BlobTreeBodyItem::Node { node, .. } => match node.encode() {
+            Ok(bytes) => protocol::Response::BlobTree {
+                id,
+                payload: bytes.into(),
+            }
+            .into(),
+            Err(error) => invalid(&error.to_string()).into(),
+        },
+    })
 }
 
 fn session_event_to_wire(event: &sea_core::archive::SessionCommittedEvent) -> protocol::Response {
@@ -468,13 +459,6 @@ fn snapshot_to_wire(snapshot: &SessionSnapshot) -> protocol::Snapshot {
     protocol::Snapshot {
         at_event: snapshot.at_event.get(),
         root: snapshot.root.into(),
-    }
-}
-
-fn invalid(message: &str) -> protocol::Response {
-    protocol::Response::Error {
-        kind: protocol::ErrorKind::Invalid,
-        message: message.to_owned(),
     }
 }
 
@@ -1168,9 +1152,7 @@ mod tests {
             id: sea_core::BlobId::for_bytes(&payload),
             body: bytes::Bytes::from(payload).into(),
         };
-        let response = super::blob_tree_to_wire(item, Some(limit))
-            .into_buffered()
-            .await;
+        let response = super::opening_content(item, false).into_buffered().await;
         assert_eq!(
             protocol::encode_response_frame(
                 protocol::StreamRole::Event,
@@ -1187,7 +1169,7 @@ mod tests {
             body: bytes::Bytes::from(payload).into(),
         };
         assert!(matches!(
-            super::blob_tree_to_wire(item, Some(limit)),
+            super::opening_content(item, false),
             SeaContentResponse::Message(protocol::Response::Error { .. })
         ));
     }
