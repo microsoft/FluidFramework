@@ -28,8 +28,10 @@ use thiserror::Error;
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 pub struct TransportConfig {
-    /// Maximum bytes accepted in one Sea frame.
+    /// Maximum bytes accepted in one ordinary Sea frame.
     pub max_frame_bytes: usize,
+    /// Optional larger complete frame ceiling for demand blobs only.
+    pub max_blob_frame_bytes: Option<usize>,
     /// Maximum sessions owned concurrently.
     pub max_connections: usize,
     /// Maximum bidirectional streams per connection.
@@ -50,6 +52,7 @@ impl Default for TransportConfig {
     fn default() -> Self {
         Self {
             max_frame_bytes: sea_core::node_batch::DEFAULT_FRAME_BYTES,
+            max_blob_frame_bytes: None,
             max_connections: 16,
             max_streams_per_connection: 16,
             operation_timeout: Duration::from_secs(5),
@@ -59,8 +62,15 @@ impl Default for TransportConfig {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl TransportConfig {
+    fn limits(&self) -> protocol::Limits {
+        protocol::Limits {
+            max_frame_bytes: self.max_frame_bytes,
+            max_blob_frame_bytes: self.max_blob_frame_bytes.unwrap_or(self.max_frame_bytes),
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<(), WebTransportError> {
-        if self.max_frame_bytes < protocol::MIN_FRAME_BYTES
+        if self.limits().validate().is_err()
             || self.max_connections == 0
             || self.max_streams_per_connection == 0
         {

@@ -47,12 +47,25 @@ Unannounced sessions retain application-only history.
 `minimumReference` is the durable document-wide admission floor, not an active-member minimum.
 It never decreases, including after new membership or recovery; an absent submission reference is below every concrete floor.
 Advances commit atomically with their carrying event and arrive in the same live/replay order.
-Remote consumers must rebuild client and server together for protocol version 16.
+Remote consumers must rebuild client and server together for protocol version 17.
 Existing ordered-node storage remains compatible.
 Version 2 hints replace the boolean leaf option. Older hint versions disable prefetch.
 The sequencer allocates each session identity; opening options no longer accept one.
 `session.sessionId` and delivered event `session` values encode the document-scoped nonzero `u64` as eight big-endian bytes, preserving its full precision.
 Applications own author attribution.
+
+### Remote blob size
+
+Remote sessions default to 4 MiB per complete frame.
+Set `maxBlobFrameBytes` in session options to allow a larger frame for individual blob uploads and demand downloads.
+For example, `{ maxBlobFrameBytes: 16 * 1024 * 1024 }` permits frames up to 16 MiB if the server also allows them.
+The limit includes the header, typed identity and length on download, so the usable payload is slightly smaller.
+Receivers buffer complete blobs; choose a limit that fits your memory budget with concurrent transfers.
+This option does not increase limits for nodes, events or opening prefetch.
+
+Clients with smaller limits can still open the document and read smaller items.
+An oversized speculative item can end prefetch early.
+Requesting that blob as the first root fails explicitly rather than returning partial bytes.
 
 ## Publishing ordered nodes
 

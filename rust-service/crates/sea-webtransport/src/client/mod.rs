@@ -203,7 +203,7 @@ where
             &Request::OpenSignalStream(opening),
             self.limits,
         )?;
-        let mut stream = FramedStream::open(&self.transport, self.limits).await?;
+        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
         stream.send(&outgoing).await?;
         let frame = stream
             .receive()
@@ -262,7 +262,7 @@ where
             .receive_datagram()
             .await
             .map_err(|error| ClientError::new(ClientErrorReason::Transport(error)))?;
-        let mut decoder = NetworkFrameDecoder::new(self.limits);
+        let mut decoder = NetworkFrameDecoder::new(self.limits.ordinary());
         decoder.push(&bytes);
         let frame = decoder
             .next_frame()?
@@ -292,8 +292,9 @@ where
     ) -> Result<EventStream<Transport::Stream>, ClientError<Transport::Error>> {
         self.state.check_connected()?;
 
+        self.limits.validate()?;
         let outgoing = protocol::encode_request_frame(StreamRole::Event, &request, self.limits)?;
-        let mut stream = FramedStream::open(&self.transport, self.limits).await?;
+        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
         stream.send(&outgoing).await?;
         let mut responses = ResponseStream {
             ended: false,
@@ -306,7 +307,7 @@ where
             .await?
             .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
         let Response::EventStreamOpened {
-            max_frame_bytes,
+            limits,
             session,
             document,
             authority,
@@ -319,12 +320,11 @@ where
         self.state.set_authority(authority.clone())?;
         responses.stream.end_request();
         Ok(EventStream {
-            max_frame_bytes: self.limits.max_frame_bytes.min(max_frame_bytes as usize),
+            limits: self.limits.intersect(limits),
             session,
             document,
             authority,
             responses,
-            limits: self.limits,
         })
     }
 
@@ -337,7 +337,7 @@ where
 
         let request = Request::OpenAuthorStream { authority };
         let outgoing = protocol::encode_request_frame(StreamRole::Author, &request, self.limits)?;
-        let mut stream = FramedStream::open(&self.transport, self.limits).await?;
+        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
         stream.send(&outgoing).await?;
         let frame = stream
             .receive()
@@ -372,7 +372,7 @@ where
             participation,
         };
         let outgoing = protocol::encode_request_frame(StreamRole::Snapshot, &request, self.limits)?;
-        let mut stream = FramedStream::open(&self.transport, self.limits).await?;
+        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
         stream.send(&outgoing).await?;
         let frame = stream
             .receive()
@@ -405,7 +405,10 @@ where
         let authority = self.state.authority()?;
         self.state.check_connected()?;
 
-        let request = Request::OpenContentStream { authority };
+        let request = Request::OpenContentStream {
+            authority,
+            limits: self.limits,
+        };
         let outgoing = protocol::encode_request_frame(StreamRole::Content, &request, self.limits)?;
         let mut stream = FramedStream::open(&self.transport, self.limits).await?;
         stream.send(&outgoing).await?;
@@ -458,16 +461,14 @@ where
 /// Open event stream after its authority handshake has completed.
 #[derive(Debug)]
 pub struct EventStream<Stream> {
-    /// Smaller of the two complete-frame ceilings.
-    pub(crate) max_frame_bytes: usize,
+    /// Complete-frame ceilings supported by both peers.
+    pub(crate) limits: protocol::Limits,
     /// Sequencer-allocated session identity from the opening handshake.
     pub(crate) session: u64,
     /// Backend identity returned by the opening handshake.
     document: Vec<u8>,
     authority: Vec<u8>,
     responses: ResponseStream<Stream>,
-    /// Bounds control frames sent on the opening stream.
-    limits: protocol::Limits,
 }
 
 /// Ordered author requests and receipts on one persistent transport stream.
@@ -1473,14 +1474,12 @@ mod tests {
             let opened = protocol::encode_response_frame(
                 StreamRole::Event,
                 &Response::EventStreamOpened {
-                    max_frame_bytes: u32::MAX,
+                    limits: protocol::Limits::uniform(u32::MAX as usize),
                     session: 1,
                     document: vec![8; 8],
                     authority: vec![9; 32],
                 },
-                protocol::Limits {
-                    max_frame_bytes: server,
-                },
+                protocol::Limits::uniform(server),
             )
             .unwrap();
             let client = Client::new(
@@ -1488,9 +1487,7 @@ mod tests {
                     chunks: vec![opened],
                     cancelled: None,
                 },
-                protocol::Limits {
-                    max_frame_bytes: client,
-                },
+                protocol::Limits::uniform(client),
             );
             let stream = client
                 .open_event_stream(Request::OpenEventStream {
@@ -1502,7 +1499,7 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert_eq!(stream.max_frame_bytes, 512);
+            assert_eq!(stream.limits, protocol::Limits::uniform(512));
         }
     }
 
@@ -1512,7 +1509,7 @@ mod tests {
         let opened = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
-                max_frame_bytes: 1024,
+                limits: protocol::Limits::uniform(1024),
                 session: 1,
                 document: vec![8; 8],
                 authority: vec![9; 32],
@@ -1569,7 +1566,7 @@ mod tests {
         let opened = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
-                max_frame_bytes: 1024,
+                limits: protocol::Limits::uniform(1024),
                 session: 1,
                 document: vec![8; 8],
                 authority: vec![9; 32],
@@ -1931,7 +1928,7 @@ mod tests {
         let event_opened = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
-                max_frame_bytes: 1024,
+                limits: protocol::Limits::uniform(1024),
                 session: 1,
                 document: vec![8; 8],
                 authority: vec![9; 32],

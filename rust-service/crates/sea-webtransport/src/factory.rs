@@ -206,7 +206,7 @@ mod tests {
                             &mut events,
                             protocol::StreamRole::Event,
                             &protocol::Response::EventStreamOpened {
-                                max_frame_bytes: 4 * 1024 * 1024,
+                                limits: protocol::Limits::default(),
                                 session: id,
                                 document: b"factory-document".to_vec(),
                                 authority: vec![7; 32],

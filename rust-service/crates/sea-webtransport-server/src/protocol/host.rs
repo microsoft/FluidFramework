@@ -325,7 +325,7 @@ impl SeaConnectionService for HostedConnection {
             let opened = stream::once(async move {
                 protocol::Response::EventStreamOpened {
                     // The response encoder narrows this to the listener's configured limit.
-                    max_frame_bytes: u32::MAX,
+                    limits: protocol::Limits::uniform(u32::MAX as usize),
                     session: session.get(),
                     document: document.as_bytes().to_vec(),
                     authority,
@@ -404,7 +404,7 @@ impl SeaConnectionService for HostedConnection {
     }
 
     async fn open_content_stream(&self, request: protocol::Request) -> protocol::Response {
-        let protocol::Request::OpenContentStream { ref authority } = request else {
+        let protocol::Request::OpenContentStream { ref authority, .. } = request else {
             return invalid("content stream requires OpenContentStream");
         };
         let session = self.session.lock().await.clone();
@@ -1165,6 +1165,92 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn smaller_peer_can_read_a_document_with_large_blobs() {
+        use sea_core::{BlobTreeHint, ClassifiedError, ErrorKind, SeaArchiveExt};
+
+        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
+        let hash = identity.certificate_chain().as_slice()[0].hash();
+        let server = WebTransportServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            identity,
+            Arc::new(memory_host()),
+            TransportConfig {
+                max_frame_bytes: 1024,
+                max_blob_frame_bytes: Some(8192),
+                ..TransportConfig::default()
+            },
+        )
+        .unwrap();
+        let address = server.local_addr().unwrap();
+        let shutdown = server.shutdown_handle();
+        let connect = |archive: Bytes, max_blob_frame_bytes| {
+            NativeSeaClient::connect(
+                format!("https://{address}/sea"),
+                hash.clone(),
+                ClientTransportConfig {
+                    max_frame_bytes: 1024,
+                    max_blob_frame_bytes,
+                    ..ClientTransportConfig::default()
+                },
+                NativeSessionOpen {
+                    intent: if archive.is_empty() {
+                        protocol::ArchiveIntent::Create
+                    } else {
+                        protocol::ArchiveIntent::Open
+                    },
+                    archive,
+                    reference: None,
+                    hint: BlobTreeHint::default(),
+                },
+            )
+        };
+        let exercise = async {
+            let writer = connect(Bytes::new(), Some(16384)).await.unwrap();
+            assert!(writer.put_blob(Bytes::from(vec![1; 8192])).await.is_err());
+            let payload = Bytes::from(vec![2; 4096]);
+            let leaf = writer.put_blob(payload.clone()).await.unwrap();
+            let BlobTreeId::Blob(id) = leaf else {
+                panic!("expected blob")
+            };
+            assert_eq!(writer.get_blob(id).await.unwrap(), payload);
+            let root = writer
+                .put_node(BlobTreeNode::new(vec![leaf]))
+                .await
+                .unwrap();
+            let reader = connect(writer.document().as_bytes().clone(), None)
+                .await
+                .unwrap();
+            let mut items = reader.get_blob_trees(
+                vec![root],
+                BlobTreeHint {
+                    blob_child_prefix: 1,
+                    max_extra_items: 1,
+                },
+            );
+            assert_eq!(items.next().await.unwrap().unwrap().id(), root);
+            assert!(items.next().await.is_none());
+            let error = reader
+                .get_blob_trees(vec![leaf], BlobTreeHint::default())
+                .next()
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Rejected);
+            assert!(reader.put_blob(payload).await.is_err());
+            assert!(reader.put_blob(Bytes::new()).await.is_ok());
+            reader.close().await.unwrap();
+            writer.close().await.unwrap();
+            shutdown
+                .shutdown(ShutdownMode::Drain {
+                    timeout: Duration::from_secs(2),
+                })
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(server.serve_until_shutdown(), exercise);
+        result.unwrap();
     }
 
     #[tokio::test]

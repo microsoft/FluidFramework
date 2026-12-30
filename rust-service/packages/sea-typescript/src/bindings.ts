@@ -49,11 +49,19 @@ export function makeOptions(
 	options: SeaSessionOptions,
 ): Generated.SeaSessionOptions {
 	const hint = normalizedHint(options.loadingHint);
+	const limit = options.maxBlobFrameBytes;
+	if (
+		limit !== undefined &&
+		(!Number.isInteger(limit) || limit < 4 * 1024 * 1024 || limit > 0xffff_ffff)
+	) {
+		throw new Error("maxBlobFrameBytes must be an unsigned 32-bit integer of at least 4 MiB");
+	}
 	return new bindings.SeaSessionOptions(
 		options.reference,
 		options.compression ?? false,
 		hint.blobChildPrefix,
 		hint.maxExtraItems,
+		limit,
 	);
 }
 

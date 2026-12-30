@@ -48,6 +48,8 @@ export interface SeaTreeId {
  * @internal
  */
 export interface SeaSessionOptions {
+	/** Maximum complete remote blob frame in bytes, including framing. Defaults to 4 MiB. Does not affect memory sessions. */
+	readonly maxBlobFrameBytes?: number;
 	/** Advisory content selection for the initial load; repeat it when calling load. */
 	readonly loadingHint?: SeaBlobTreeHint;
 	/** Latest incorporated event. */

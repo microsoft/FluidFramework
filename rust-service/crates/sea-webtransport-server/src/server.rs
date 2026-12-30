@@ -227,8 +227,10 @@ impl Default for LivenessPolicy {
 /// Bounded frame and lifecycle configuration.
 #[derive(Clone, Debug)]
 pub struct TransportConfig {
-    /// Maximum bytes accepted in one Sea frame.
+    /// Maximum bytes accepted in one ordinary Sea frame.
     pub max_frame_bytes: usize,
+    /// Optional larger complete frame ceiling for demand blobs only.
+    pub max_blob_frame_bytes: Option<usize>,
     /// Maximum sessions owned concurrently.
     pub max_connections: usize,
     /// Maximum bidirectional streams per connection.
@@ -247,6 +249,7 @@ impl Default for TransportConfig {
     fn default() -> Self {
         Self {
             max_frame_bytes: sea_core::node_batch::DEFAULT_FRAME_BYTES,
+            max_blob_frame_bytes: None,
             max_connections: 16,
             max_streams_per_connection: 16,
             max_pending_author_requests: 256,
@@ -257,8 +260,15 @@ impl Default for TransportConfig {
 }
 
 impl TransportConfig {
+    fn limits(&self) -> protocol::Limits {
+        protocol::Limits {
+            max_frame_bytes: self.max_frame_bytes,
+            max_blob_frame_bytes: self.max_blob_frame_bytes.unwrap_or(self.max_frame_bytes),
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<(), WebTransportError> {
-        if self.max_frame_bytes < protocol::MIN_FRAME_BYTES
+        if self.limits().validate().is_err()
             || self.max_connections == 0
             || self.max_streams_per_connection == 0
             || self.max_pending_author_requests == 0
@@ -611,7 +621,7 @@ async fn serve_connection_streams(
             }
             datagram = connection.receive_datagram() => {
                 let Ok(datagram) = datagram else { return Ok(()); };
-                let mut decoder = protocol::NetworkFrameDecoder::new(protocol::Limits { max_frame_bytes: config.max_frame_bytes });
+                let mut decoder = protocol::NetworkFrameDecoder::new(config.limits().ordinary());
                 decoder.push(&datagram.payload());
                 if let Ok(Some(frame)) = decoder.next_frame()
                     && decoder.finish().is_ok()
@@ -675,9 +685,7 @@ async fn serve_network_stream(
     metrics: &Metrics,
     datagrams: Option<Connection>,
 ) -> Result<(), WebTransportError> {
-    let limits = protocol::Limits {
-        max_frame_bytes: config.max_frame_bytes,
-    };
+    let limits = protocol::Limits::uniform(config.max_frame_bytes);
     let frame = timeout(
         config.operation_timeout,
         read_one_network_frame(&mut receive, prefix, limits),
@@ -701,7 +709,7 @@ async fn serve_network_stream(
     let service = match &request {
         protocol::Request::OpenAuthorStream { authority }
         | protocol::Request::OpenSnapshotStream { authority, .. }
-        | protocol::Request::OpenContentStream { authority } => {
+        | protocol::Request::OpenContentStream { authority, .. } => {
             match service.bind_session(authority).await {
                 Ok(session) => session,
                 Err(response) => {
@@ -784,9 +792,7 @@ async fn serve_load_streams(
     config: &TransportConfig,
     metrics: &Metrics,
 ) -> Result<(), WebTransportError> {
-    let limits = protocol::Limits {
-        max_frame_bytes: config.max_frame_bytes,
-    };
+    let limits = config.limits().ordinary();
     let role = protocol::StreamRole::Event;
     let mut event_credits = protocol::LOAD_EVENT_WINDOW_BYTES;
     let mut content_credits = protocol::LOAD_CONTENT_WINDOW_BYTES;
@@ -805,7 +811,7 @@ async fn serve_load_streams(
             &mut send,
             role,
             &response,
-            limits,
+            config.limits(),
             config.operation_timeout,
             metrics,
             false,
@@ -924,9 +930,7 @@ async fn serve_load_streams(
             LoadDelivery::Content(response) => {
                 pending_content = Some(match response {
                     Some(response @ (crate::SeaContentResponse::Blob { .. } | crate::SeaContentResponse::Message(protocol::Response::BlobTree { .. }))) => {
-                        let bounded = protocol::Limits {
-                            max_frame_bytes: limits.max_frame_bytes.min(protocol::LOAD_CONTENT_MAX_ITEM_BYTES),
-                        };
+                        let bounded = protocol::Limits::uniform(limits.max_frame_bytes.min(protocol::LOAD_CONTENT_MAX_ITEM_BYTES));
                         if response.validate_frame(role, bounded).is_err() {
                             content = None;
                             if delivered_content_root {
@@ -987,9 +991,7 @@ async fn serve_author_stream(
     opening: protocol::Request,
 ) -> Result<(), WebTransportError> {
     let result = async {
-        let limits = protocol::Limits {
-            max_frame_bytes: config.max_frame_bytes,
-        };
+        let limits = protocol::Limits::uniform(config.max_frame_bytes);
         let response = service.author_request(opening).await;
         write_network_response(
             &mut send,
@@ -1096,9 +1098,7 @@ async fn serve_signal_stream(
 ) -> Result<(), WebTransportError> {
     use sea_core::signals::SeaSignals as _;
     let role = protocol::StreamRole::Signal;
-    let limits = protocol::Limits {
-        max_frame_bytes: config.max_frame_bytes,
-    };
+    let limits = protocol::Limits::uniform(config.max_frame_bytes);
     let datagrams = datagrams.filter(|_| opening.datagrams);
     let connection = match service.open_signals(opening).await {
         Ok(connection) => connection,
@@ -1175,9 +1175,7 @@ async fn serve_snapshot_stream(
 
     opening: protocol::Request,
 ) -> Result<(), WebTransportError> {
-    let limits = protocol::Limits {
-        max_frame_bytes: config.max_frame_bytes,
-    };
+    let limits = protocol::Limits::uniform(config.max_frame_bytes);
     let mut notifications = match service.snapshot_stream(opening).await {
         Ok(notifications) => notifications,
         Err(response) => {
@@ -1286,9 +1284,13 @@ async fn serve_content_stream(
 
     opening: protocol::Request,
 ) -> Result<(), WebTransportError> {
-    let limits = protocol::Limits {
-        max_frame_bytes: config.max_frame_bytes,
+    let protocol::Request::OpenContentStream {
+        limits: offered, ..
+    } = &opening
+    else {
+        return Err(transport_error("expected content stream opening"));
     };
+    let limits = config.limits().intersect(*offered);
     let response = service.open_content_stream(opening).await;
     write_network_response(
         &mut send,
@@ -1317,6 +1319,7 @@ async fn serve_content_stream(
         };
         let mut responses =
             prepare_demand_responses(responses, limits, config.operation_timeout).peekable();
+        let mut sent_root = false;
         loop {
             let response = tokio::select! {
                 biased;
@@ -1326,27 +1329,25 @@ async fn serve_content_stream(
             let Some(response) = response else {
                 break;
             };
-            let (response, deadline) = response.inspect_err(|_| send.abort())?;
+            let (mut response, deadline) = response.inspect_err(|_| send.abort())?;
+            let content = response.is_tree_item();
+            if response.validate_frame(role, limits).is_err() {
+                // Only the first root is mandatory. Later roots can be requested again
+                // as the first root, and oversized prefetch must not fail the read.
+                if sent_root && content {
+                    break;
+                }
+                response = protocol::Response::Error {
+                    kind: protocol::ErrorKind::Rejected,
+                    message: "content item exceeds the configured frame limit".to_owned(),
+                }
+                .into();
+            }
+            sent_root = content;
             let terminal = matches!(
                 response,
                 crate::SeaContentResponse::Message(protocol::Response::Error { .. })
             );
-            if response.validate_frame(role, limits).is_err() {
-                write_network_response(
-                    &mut send,
-                    role,
-                    &protocol::Response::Error {
-                        kind: protocol::ErrorKind::Invalid,
-                        message: "content item exceeds the configured frame limit".to_owned(),
-                    },
-                    limits,
-                    config.operation_timeout,
-                    metrics,
-                    false,
-                )
-                .await?;
-                break;
-            }
             let writing = write_content_response(
                 &mut send,
                 role,
@@ -1777,7 +1778,7 @@ mod tests {
                 finished: Arc::new(AtomicBool::new(false)),
             };
             let opening = protocol::Response::EventStreamOpened {
-                max_frame_bytes: 4 * 1024 * 1024,
+                limits: protocol::Limits::default(),
                 session: 1,
                 document: Vec::new(),
                 authority: Vec::new(),
@@ -1792,6 +1793,7 @@ mod tests {
                     },
                     &TransportConfig {
                         operation_timeout,
+                        max_blob_frame_bytes: Some(8 * 1024 * 1024),
                         ..TransportConfig::default()
                     },
                     &Metrics::default(),
@@ -2121,6 +2123,7 @@ mod tests {
                     &Metrics::default(),
                     role,
                     protocol::Request::OpenContentStream {
+                        limits: protocol::Limits::default(),
                         authority: Vec::new(),
                     },
                 )
@@ -2416,6 +2419,24 @@ mod tests {
             protocol::Response::LoadContentComplete
         );
         harness.serving.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn load_controls_reject_large_blob_headers_without_waiting_for_bodies() {
+        let harness =
+            LoadHarness::start(Box::pin(stream::pending()), Box::pin(stream::pending())).await;
+        let mut header = (5_u32 * 1024 * 1024).to_be_bytes().to_vec();
+        header.push(protocol::MessageKind::PutBlob.into());
+        harness.requests.send(header).unwrap();
+        assert!(matches!(
+            timeout(Duration::from_secs(1), harness.serving)
+                .await
+                .unwrap()
+                .unwrap(),
+            Err(WebTransportError::SeaProtocol(
+                protocol::ProtocolError::FrameTooLarge
+            ))
+        ));
     }
 
     #[tokio::test]
@@ -3113,7 +3134,10 @@ mod tests {
                         },
                     ),
                     protocol::StreamRole::Content => (
-                        protocol::Request::OpenContentStream { authority },
+                        protocol::Request::OpenContentStream {
+                            authority,
+                            limits: protocol::Limits::default(),
+                        },
                         protocol::Request::PutBlob {
                             payload: b"payload".to_vec(),
                         },
@@ -3182,6 +3206,8 @@ mod tests {
                     assert!(!finished.load(Ordering::Relaxed));
                     continue;
                 }
+                // Fragmented openings can exhaust the cooperative budget across cases.
+                tokio::task::yield_now().await;
                 assert!(futures_util::poll!(&mut serving).is_pending());
                 assert!(
                     writes.load(Ordering::Relaxed) > 0,
@@ -3301,6 +3327,7 @@ mod tests {
             &Metrics::default(),
             role,
             protocol::Request::OpenContentStream {
+                limits: protocol::Limits::default(),
                 authority: Vec::new(),
             },
         )
@@ -3360,6 +3387,7 @@ mod tests {
             &metrics,
             protocol::StreamRole::Content,
             protocol::Request::OpenContentStream {
+                limits: protocol::Limits::default(),
                 authority: Vec::new(),
             },
         );

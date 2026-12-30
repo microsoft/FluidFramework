@@ -64,6 +64,14 @@ pub enum SeaContentResponse {
 }
 
 impl SeaContentResponse {
+    /// Both owned readers and buffered items make progress on a content traversal.
+    pub(crate) fn is_tree_item(&self) -> bool {
+        matches!(
+            self,
+            Self::Blob { .. } | Self::Message(protocol::Response::BlobTree { .. })
+        )
+    }
+
     /// Full opening-window charge, computed without reading an owned body.
     pub(crate) fn load_bytes(&self) -> u32 {
         match self {

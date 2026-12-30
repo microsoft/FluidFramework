@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 /// Current Sea logical-stream opening version.
-pub const PROTOCOL_VERSION: u16 = 16;
+pub const PROTOCOL_VERSION: u16 = 17;
 
 /// Charged bytes allowed in unconsumed event delivery.
 pub const LOAD_EVENT_WINDOW_BYTES: u32 = 8 * 1024 * 1024;
@@ -347,10 +347,52 @@ pub const MIN_FRAME_BYTES: usize = NETWORK_LENGTH_BYTES + NETWORK_HEADER_BYTES;
 const TREE_ID_BYTES: usize = 1 + 32;
 
 /// Maximum accepted encoded frame size.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Limits {
-    /// Maximum header and payload bytes in one frame.
+    /// Maximum header and payload bytes in one ordinary frame.
     pub max_frame_bytes: usize,
+    /// Complete frame ceiling for blob uploads and explicit blob downloads only.
+    pub max_blob_frame_bytes: usize,
+}
+
+impl Limits {
+    /// Uses the ordinary ceiling for all content.
+    #[must_use]
+    pub const fn uniform(max_frame_bytes: usize) -> Self {
+        Self {
+            max_frame_bytes,
+            max_blob_frame_bytes: max_frame_bytes,
+        }
+    }
+
+    /// Computes the ceilings supported by both peers.
+    #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
+        Self {
+            max_frame_bytes: self.max_frame_bytes.min(other.max_frame_bytes),
+            max_blob_frame_bytes: self.max_blob_frame_bytes.min(other.max_blob_frame_bytes),
+        }
+    }
+
+    /// Disables the blob exception on streams other than demand content.
+    #[must_use]
+    pub const fn ordinary(self) -> Self {
+        Self::uniform(self.max_frame_bytes)
+    }
+
+    /// Checks the ceilings advertised by a peer or configured locally.
+    ///
+    /// # Errors
+    /// Rejects inconsistent ceilings and values not representable on 32-bit clients.
+    pub fn validate(self) -> Result<(), ProtocolError> {
+        if self.max_frame_bytes < MIN_FRAME_BYTES
+            || self.max_frame_bytes > self.max_blob_frame_bytes
+            || u32::try_from(self.max_blob_frame_bytes).is_err()
+        {
+            return Err(ProtocolError::InvalidLimits);
+        }
+        Ok(())
+    }
 }
 
 /// One explicitly identified network frame on an ordered stream.
@@ -430,7 +472,12 @@ pub fn encode_blob_tree_prefix(
             .checked_add(payload_length)
             .ok_or(ProtocolError::FrameTooLarge)?,
     )?;
-    if encoded_length > limits.max_frame_bytes {
+    let ceiling = if role == StreamRole::Content && matches!(id, TreeId::Blob(_)) {
+        limits.max_blob_frame_bytes
+    } else {
+        limits.max_frame_bytes
+    };
+    if encoded_length > ceiling {
         return Err(ProtocolError::FrameTooLarge);
     }
     let declared = u32::try_from(encoded_length - NETWORK_LENGTH_BYTES)
@@ -456,7 +503,7 @@ fn check_retrieval(
             let response = payload
                 .checked_add(TREE_ID_BYTES)
                 .ok_or(ProtocolError::FrameTooLarge)?;
-            if network_frame_length(response)? > limits.max_frame_bytes {
+            if network_frame_length(response)? > limits.max_blob_frame_bytes {
                 return Err(ProtocolError::FrameTooLarge);
             }
         }
@@ -483,7 +530,10 @@ pub fn encode_network_frame(
     limits: Limits,
 ) -> Result<Vec<u8>, ProtocolError> {
     let complete_length = frame.encoded_len()?;
-    if complete_length > limits.max_frame_bytes {
+    if complete_length > limits.max_frame_bytes
+        && (complete_length > limits.max_blob_frame_bytes
+            || !is_blob_frame(frame.kind, &frame.payload))
+    {
         return Err(ProtocolError::FrameTooLarge);
     }
     let declared_length = u32::try_from(complete_length - NETWORK_LENGTH_BYTES)
@@ -493,6 +543,11 @@ pub fn encode_network_frame(
     encoded.push(frame.kind.into());
     encoded.extend_from_slice(&frame.payload);
     Ok(encoded)
+}
+
+// Postcard encodes TreeId::Blob as variant zero before the digest.
+fn is_blob_frame(kind: MessageKind, payload: &[u8]) -> bool {
+    kind == MessageKind::PutBlob || (kind == MessageKind::BlobTree && payload.first() == Some(&0))
 }
 
 /// Incrementally decodes bounded network envelopes while retaining coalesced trailing bytes.
@@ -540,13 +595,22 @@ impl NetworkFrameDecoder {
         let complete_length = NETWORK_LENGTH_BYTES
             .checked_add(declared_length)
             .ok_or(ProtocolError::FrameTooLarge)?;
-        if complete_length > self.limits.max_frame_bytes {
+        if complete_length > self.limits.max_blob_frame_bytes {
             return Err(ProtocolError::FrameTooLarge);
         }
         let Some(&kind) = self.buffered.get(NETWORK_LENGTH_BYTES) else {
             return Ok(None);
         };
         let kind = MessageKind::try_from(kind)?;
+        if complete_length > self.limits.max_frame_bytes {
+            let payload = &self.buffered[MIN_FRAME_BYTES..];
+            if kind == MessageKind::BlobTree && payload.is_empty() {
+                return Ok(None);
+            }
+            if !is_blob_frame(kind, payload) {
+                return Err(ProtocolError::FrameTooLarge);
+            }
+        }
         check_retrieval(kind, complete_length, self.limits)?;
         Ok(Some((kind, complete_length)))
     }
@@ -558,7 +622,7 @@ impl NetworkFrameDecoder {
     /// Rejects unknown kinds and invalid or excessive declared lengths as soon as available.
     pub fn next_read_size(&self) -> Result<usize, ProtocolError> {
         Ok(self.header()?.map_or_else(
-            || MIN_FRAME_BYTES - self.buffered.len(),
+            || MIN_FRAME_BYTES.saturating_sub(self.buffered.len()).max(1),
             |(_, length)| length.saturating_sub(self.buffered.len()),
         ))
     }
@@ -596,9 +660,7 @@ impl NetworkFrameDecoder {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self {
-            max_frame_bytes: node_batch::DEFAULT_FRAME_BYTES,
-        }
+        Self::uniform(node_batch::DEFAULT_FRAME_BYTES)
     }
 }
 
@@ -858,8 +920,8 @@ pub mod payload {
     /// Opaque authority returned when an event stream opens.
     #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
     pub struct EventStreamOpened {
-        /// Server ceiling for complete frames.
-        pub max_frame_bytes: u32,
+        /// Server ceilings for complete frames.
+        pub limits: super::Limits,
         /// Document-scoped identity allocated for this logical session.
         pub session: u64,
         /// Backend-assigned document identity retained for subsequent opens.
@@ -1123,6 +1185,8 @@ pub enum Request {
     OpenContentStream {
         /// Authority returned by the event stream.
         authority: Vec<u8>,
+        /// Client receive ceilings, narrowed by the server before dispatch.
+        limits: Limits,
     },
     /// Opens latest-value snapshot coordination for an established session.
     OpenSnapshotStream {
@@ -1208,8 +1272,8 @@ pub enum Response {
     },
     /// The event stream opened with this opaque logical-session authority.
     EventStreamOpened {
-        /// Complete frame ceiling, capped by the serving transport.
-        max_frame_bytes: u32,
+        /// Complete frame ceilings, capped by the serving transport.
+        limits: Limits,
         /// Document-scoped identity allocated for this logical session.
         session: u64,
         /// Backend-assigned document identity retained for subsequent opens.
@@ -1451,16 +1515,21 @@ pub fn encode_request_frame(
             },
             limits,
         ),
-        Request::OpenAuthorStream { authority } | Request::OpenContentStream { authority } => {
-            encode_typed_payload(
-                role,
-                request.kind(),
-                &wire::SessionAuthority {
-                    authority: authority.clone(),
-                },
-                limits,
-            )
+        Request::OpenContentStream {
+            authority,
+            limits: offered,
+        } => {
+            offered.validate()?;
+            encode_typed_payload(role, request.kind(), &(authority, offered), limits)
         }
+        Request::OpenAuthorStream { authority } => encode_typed_payload(
+            role,
+            request.kind(),
+            &wire::SessionAuthority {
+                authority: authority.clone(),
+            },
+            limits,
+        ),
         Request::OpenSnapshotStream {
             authority,
             participation,
@@ -1618,10 +1687,9 @@ pub fn decode_request_frame(
             }
         }
         MessageKind::OpenContentStream => {
-            let value: wire::SessionAuthority = decode_typed_payload(frame)?;
-            Request::OpenContentStream {
-                authority: value.authority,
-            }
+            let (authority, limits): (_, Limits) = decode_typed_payload(frame)?;
+            limits.validate()?;
+            Request::OpenContentStream { authority, limits }
         }
         MessageKind::OpenSnapshotStream => {
             let value: wire::OpenSnapshotStream = decode_typed_payload(frame)?;
@@ -1754,7 +1822,7 @@ pub fn encode_response_frame(
             encode_typed_payload(role, response.kind(), &wire::Empty, limits)
         }
         Response::EventStreamOpened {
-            max_frame_bytes,
+            limits: offered,
             session,
             document,
             authority,
@@ -1762,8 +1830,7 @@ pub fn encode_response_frame(
             role,
             response.kind(),
             &wire::EventStreamOpened {
-                max_frame_bytes: (*max_frame_bytes)
-                    .min(u32::try_from(limits.max_frame_bytes).unwrap_or(u32::MAX)),
+                limits: offered.intersect(limits),
                 session: *session,
                 document: document.clone(),
                 authority: authority.clone(),
@@ -1797,7 +1864,11 @@ pub fn encode_response_frame(
                 id: *id,
                 payload: payload.clone(),
             },
-            limits,
+            if role == StreamRole::Content {
+                limits
+            } else {
+                limits.ordinary()
+            },
         ),
         Response::NodesUploaded(result) => {
             let kind = response.kind();
@@ -1926,8 +1997,9 @@ pub fn decode_response_network_frame(
         }
         MessageKind::EventStreamOpened => {
             let value: wire::EventStreamOpened = decode_typed_payload(frame)?;
+            value.limits.validate()?;
             Response::EventStreamOpened {
-                max_frame_bytes: value.max_frame_bytes,
+                limits: value.limits,
                 session: value.session,
                 document: value.document,
                 authority: value.authority,
@@ -2046,6 +2118,9 @@ pub enum ErrorKind {
 /// Failure to encode or decode one bounded Sea protocol frame.
 #[derive(Debug, Error)]
 pub enum ProtocolError {
+    /// Invalid ordinary or demand blob frame ceiling.
+    #[error("invalid Sea frame limits")]
+    InvalidLimits,
     /// A network message kind byte has no assigned meaning.
     #[error("unknown Sea message kind {0}")]
     UnknownMessageKind(u8),
@@ -2095,6 +2170,51 @@ mod tests {
     };
 
     #[test]
+    fn only_demand_blob_frames_can_exceed_the_ordinary_ceiling() {
+        let limits = Limits {
+            max_frame_bytes: 64,
+            max_blob_frame_bytes: 256,
+        };
+        let role = StreamRole::Content;
+        let response = |id| Response::BlobTree {
+            id,
+            payload: vec![1; 128],
+        };
+        let blob = response(TreeId::Blob([0; 32]));
+        let node = response(TreeId::Node([0; 32]));
+        assert!(encode_response_frame(StreamRole::Event, &blob, limits).is_err());
+        assert!(encode_response_frame(role, &node, limits).is_err());
+        let frame = encode_response_frame(role, &blob, limits).unwrap();
+        let mut decoder = NetworkFrameDecoder::new(limits);
+        decoder.push(&frame[..super::MIN_FRAME_BYTES]);
+        assert_eq!(decoder.next_read_size().unwrap(), 1);
+        decoder.push(&frame[super::MIN_FRAME_BYTES..]);
+        let item = decoder.next_frame().unwrap().unwrap();
+        assert_eq!(decode_response_network_frame(role, &item).unwrap(), blob);
+        let oversized_node = encode_response_frame(role, &node, Limits::default()).unwrap();
+        decoder.push(&oversized_node[..=super::MIN_FRAME_BYTES]);
+        assert!(matches!(
+            decoder.next_frame(),
+            Err(ProtocolError::FrameTooLarge)
+        ));
+        let upload = Request::PutBlob {
+            payload: vec![2; 128],
+        };
+        assert!(encode_request_frame(role, &upload, limits).is_ok());
+        assert!(encode_request_frame(role, &upload, limits.ordinary()).is_err());
+        assert!(
+            encode_request_frame(
+                role,
+                &Request::PutBlob {
+                    payload: vec![0; 230]
+                },
+                limits
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn demand_prefix_fits_exactly_across_count_boundaries() {
         let role = StreamRole::Content;
         let roots: Vec<_> = (0..130).map(|i| TreeId::Blob([i; 32])).collect();
@@ -2111,7 +2231,7 @@ mod tests {
                 .unwrap()
                 .len();
             let fit = |max_frame_bytes| {
-                Request::demand_request(roots.clone(), hint, Limits { max_frame_bytes })
+                Request::demand_request(roots.clone(), hint, Limits::uniform(max_frame_bytes))
             };
             assert_eq!(fit(exact).unwrap(), expected);
             if count == 1 {
@@ -2144,10 +2264,9 @@ mod tests {
                 .unwrap()
                 .len();
             let request = Request::PutBlob { payload };
-            let frame = encode_request_frame(role, &request, Limits { max_frame_bytes }).unwrap();
-            let smaller = Limits {
-                max_frame_bytes: max_frame_bytes - 1,
-            };
+            let frame =
+                encode_request_frame(role, &request, Limits::uniform(max_frame_bytes)).unwrap();
+            let smaller = Limits::uniform(max_frame_bytes - 1);
             assert!(frame.len() <= smaller.max_frame_bytes);
             assert!(matches!(
                 encode_request_frame(role, &request, smaller),
@@ -2189,18 +2308,14 @@ mod tests {
                         super::load_payload_bytes(length as u64),
                         super::load_response_bytes(&Response::BlobTree { id, payload })
                     );
-                    let exact = Limits {
-                        max_frame_bytes: actual.len(),
-                    };
+                    let exact = Limits::uniform(actual.len());
                     assert!(super::encode_blob_tree_prefix(role, id, length as u64, exact).is_ok());
                     assert!(matches!(
                         super::encode_blob_tree_prefix(
                             role,
                             id,
                             length as u64,
-                            Limits {
-                                max_frame_bytes: exact.max_frame_bytes - 1
-                            }
+                            Limits::uniform(exact.max_frame_bytes - 1)
                         ),
                         Err(ProtocolError::FrameTooLarge)
                     ));
@@ -2226,21 +2341,10 @@ mod tests {
         let id = BlobTreeId::Blob(BlobId::for_bytes(b"absent"));
         let node = BlobTreeNode::new(vec![id]);
         let request = Request::PutNodes(vec![node.clone(), node]);
-        let exact = Limits {
-            max_frame_bytes: 81,
-        };
+        let exact = Limits::uniform(81);
         let encoded = encode_request_frame(role, &request, exact).unwrap();
         assert_eq!(encoded.len(), 81);
-        assert!(
-            encode_request_frame(
-                role,
-                &request,
-                Limits {
-                    max_frame_bytes: 80
-                }
-            )
-            .is_err()
-        );
+        assert!(encode_request_frame(role, &request, Limits::uniform(80)).is_err());
         let frame = decode_one_network_frame(&encoded);
         assert_eq!(decode_request_frame(role, &frame).unwrap(), request);
         for end in 0..frame.payload.len() {
@@ -2266,28 +2370,12 @@ mod tests {
             .map(|n| BlobTreeId::Blob(BlobId::for_bytes(&[n])))
             .collect();
         let result = Response::NodesUploaded(UploadOutcome::Missing(id, more));
-        let frame = encode_response_frame(
-            role,
-            &result,
-            Limits {
-                max_frame_bytes: 42,
-            },
-        )
-        .unwrap();
+        let frame = encode_response_frame(role, &result, Limits::uniform(42)).unwrap();
         assert_eq!(
             decode_response_network_frame(role, &decode_one_network_frame(&frame)).unwrap(),
             Response::NodesUploaded(UploadOutcome::Missing(id, vec![]))
         );
-        assert!(
-            encode_response_frame(
-                role,
-                &result,
-                Limits {
-                    max_frame_bytes: 41
-                }
-            )
-            .is_err()
-        );
+        assert!(encode_response_frame(role, &result, Limits::uniform(41)).is_err());
         let frame = encode_response_frame(role, &result, Limits::default()).unwrap();
         assert_eq!(
             decode_response_network_frame(role, &decode_one_network_frame(&frame)).unwrap(),
@@ -2355,9 +2443,7 @@ mod tests {
     #[test]
     fn decoder_read_sizes_stop_at_one_frame_and_validate_before_allocation() {
         use super::MIN_FRAME_BYTES;
-        let limits = Limits {
-            max_frame_bytes: 64,
-        };
+        let limits = Limits::uniform(64);
         for payload in [Vec::new(), b"payload".to_vec()] {
             let frame = NetworkFrame {
                 kind: MessageKind::BlobTree,
@@ -2399,9 +2485,7 @@ mod tests {
 
     #[test]
     fn network_frames_handle_fragmentation_and_coalescing() {
-        let limits = Limits {
-            max_frame_bytes: 64,
-        };
+        let limits = Limits::uniform(64);
         let first = NetworkFrame {
             kind: MessageKind::Submit,
 
@@ -2433,12 +2517,7 @@ mod tests {
             payload: vec![0; 16],
         };
         assert!(matches!(
-            encode_network_frame(
-                &oversized,
-                Limits {
-                    max_frame_bytes: 16,
-                }
-            ),
+            encode_network_frame(&oversized, Limits::uniform(16)),
             Err(ProtocolError::FrameTooLarge)
         ));
         assert!(matches!(
@@ -2450,9 +2529,7 @@ mod tests {
 
     #[test]
     fn network_decoder_rejects_declared_limit_before_payload_arrives() {
-        let mut decoder = NetworkFrameDecoder::new(Limits {
-            max_frame_bytes: 32,
-        });
+        let mut decoder = NetworkFrameDecoder::new(Limits::uniform(32));
         decoder.push(&u32::MAX.to_be_bytes());
         assert!(matches!(
             decoder.next_frame(),
@@ -2547,6 +2624,7 @@ mod tests {
                 StreamRole::Content,
                 Request::OpenContentStream {
                     authority: vec![7; 32],
+                    limits: Limits::default(),
                 },
             ),
             (
@@ -2786,7 +2864,7 @@ mod tests {
             (
                 StreamRole::Event,
                 Response::EventStreamOpened {
-                    max_frame_bytes: 4 * 1024 * 1024,
+                    limits: Limits::default(),
                     session: 1,
                     document: vec![8; 8],
                     authority: vec![7; 32],
@@ -2967,13 +3045,7 @@ mod tests {
         let mut frame = decode_one_network_frame(&encoded);
         assert_eq!(frame.payload, bytes);
         assert!(matches!(
-            encode_request_frame(
-                role,
-                &request,
-                Limits {
-                    max_frame_bytes: encoded.len() - 1
-                }
-            ),
+            encode_request_frame(role, &request, Limits::uniform(encoded.len() - 1)),
             Err(ProtocolError::FrameTooLarge)
         ));
         for malformed in [vec![0xff; 4], vec![0; 5], {
@@ -3201,7 +3273,7 @@ mod tests {
 
     #[test]
     fn event_open_requires_the_loading_hint_field() {
-        assert_eq!(PROTOCOL_VERSION, 16);
+        assert_eq!(PROTOCOL_VERSION, 17);
         let frame = NetworkFrame {
             kind: MessageKind::OpenEventStream,
             payload: postcard::to_allocvec(&(12_u16, vec![1_u8], ArchiveIntent::Open, None::<u64>))

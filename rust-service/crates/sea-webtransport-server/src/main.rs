@@ -46,8 +46,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
-    let transport_config =
+    let mut transport_config =
         configured_transport(maximum_connections.as_deref(), author_window.as_deref())?;
+    transport_config.max_blob_frame_bytes = match env::var("SEA_MAX_BLOB_FRAME_BYTES") {
+        Ok(value) => Some(
+            value
+                .parse::<usize>()
+                .map_err(|_| "invalid SEA_MAX_BLOB_FRAME_BYTES")?,
+        ),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let live_cache = match env::var("SEA_EXPERIMENTAL_LIVE_CACHE") {
         Ok(value) => configured_live_cache(Some(&value))?,
         Err(env::VarError::NotPresent) => configured_live_cache(None)?,

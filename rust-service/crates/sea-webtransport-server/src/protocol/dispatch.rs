@@ -107,12 +107,7 @@ where
                         }
                         Err(error) => error_response(error).into(),
                     };
-                    let remaining = matches!(
-                        response,
-                        SeaContentResponse::Blob { .. }
-                            | SeaContentResponse::Message(protocol::Response::BlobTree { .. })
-                    )
-                    .then_some(items);
+                    let remaining = response.is_tree_item().then_some(items);
                     Some((response, (remaining, true)))
                 },
             )),
@@ -391,9 +386,7 @@ fn blob_tree_encoded_len(item: &BlobTreeBodyItem) -> Option<usize> {
         protocol::StreamRole::Content,
         tree_to_wire(item.id()),
         length? as u64,
-        protocol::Limits {
-            max_frame_bytes: usize::MAX,
-        },
+        protocol::Limits::uniform(usize::MAX),
     )
     .ok()
     .map(|prefix| prefix.encoded_len())

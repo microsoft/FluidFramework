@@ -143,6 +143,7 @@ export interface SeaSessionLoad {
 export interface SeaSessionOptions {
     readonly compression?: boolean;
     readonly loadingHint?: SeaBlobTreeHint;
+    readonly maxBlobFrameBytes?: number;
     readonly reference?: bigint;
 }
 

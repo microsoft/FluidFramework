@@ -545,9 +545,7 @@ impl SessionClient<NativeTransport> {
             connect_once(&url, certificate_hash, config.operation_timeout).await?;
         Self::open(
             NativeTransport::new(endpoint, connection, config.operation_timeout),
-            protocol::Limits {
-                max_frame_bytes: config.max_frame_bytes,
-            },
+            config.limits(),
             open,
         )
         .await
@@ -581,7 +579,7 @@ where
                 hint: protocol::LoadingHint::encode(open.hint)?,
             })
             .await?;
-        client.limits.max_frame_bytes = event_stream.max_frame_bytes;
+        client.limits = event_stream.limits;
         let session = SessionId::new(event_stream.session)
             .map_err(|_| SeaClientError::new(SeaClientErrorReason::UnexpectedResponse))?;
         let document = DocumentId::from_bytes(Bytes::copy_from_slice(event_stream.document()));
@@ -1625,7 +1623,7 @@ mod tests {
             &events,
             StreamRole::Event,
             &Response::EventStreamOpened {
-                max_frame_bytes: 4 * 1024 * 1024,
+                limits: protocol::Limits::default(),
                 session: 1,
                 document: b"document".to_vec(),
                 authority: vec![9; 32],
@@ -2727,7 +2725,7 @@ mod tests {
                 &events,
                 StreamRole::Event,
                 &Response::EventStreamOpened {
-                    max_frame_bytes: 4 * 1024 * 1024,
+                    limits: protocol::Limits::default(),
                     session: 1,
                     document: b"document".to_vec(),
                     authority: vec![9; 32],

@@ -283,6 +283,20 @@ describe("Neutral sessions", () => {
 		}
 	});
 
+	it("rejects invalid blob frame limits before WASM conversion", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		try {
+			for (const maxBlobFrameBytes of [4194303, 4194304.5, Number.NaN, 0x1_0000_0000]) {
+				await assert.rejects(
+					service.open(undefined, { maxBlobFrameBytes }),
+					/maxBlobFrameBytes/u,
+				);
+			}
+		} finally {
+			service.close();
+		}
+	});
+
 	it("validates unsigned hint fields before WASM conversion on open, load, and demand", async () => {
 		const service = await createMemoryService({ environment: "node" });
 		const session = await service.open(undefined, {});

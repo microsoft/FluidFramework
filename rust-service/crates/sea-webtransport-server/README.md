@@ -82,7 +82,7 @@ Session setup without a decorator remains direct.
 
 ### Independent recovery delivery
 
-Protocol version 16 carries the frame ceiling, recovery events and advisory snapshot content on the opening stream.
+Protocol version 17 carries the ordinary and demand blob frame ceilings, recovery events and advisory snapshot content on the opening stream.
 The host selects one load and uses that selection for both channels.
 Event delivery starts with an 8 MiB byte window and content delivery with 2 MiB; only consumption replenishes each independent window.
 Each message costs its opaque payload length plus a conservative 512-byte allowance for framing, fixed fields, allocations, and queue bookkeeping.
@@ -99,7 +99,14 @@ Unsolicited content frames are limited to 256 KiB.
 An oversized required snapshot root fails content delivery explicitly without ending events.
 After the root is delivered, an oversized speculative descendant instead ends prefetch successfully; demand fetching remains available.
 Explicit `GetBlobTrees` requests use ordinary content streams and may return a bounded, incomplete descendant traversal.
-The transport's configured complete-frame limit applies to demand bodies; dispatch does not impose a separate default transport limit.
+Set `SEA_MAX_BLOB_FRAME_BYTES` on the server executable or `TransportConfig::max_blob_frame_bytes` on a listener to opt in to larger blob transfers.
+The value includes framing and must be at least the ordinary ceiling (4 MiB by default) and at most `u32::MAX`.
+Each content stream uses the smaller peer ceiling for blob uploads and explicit blob downloads.
+Opening a document does not require support for its largest blob.
+An oversized first root fails the request; after delivering that root, the server can end traversal before an oversized item.
+Clients request outstanding roots again to distinguish a required item that does not fit from omitted prefetch.
+Storage, admission and transport timeouts still apply independently.
+Allow for buffered uploads on concurrent streams when choosing a limit.
 Demand delivery prepares at most two queued items while sending the current frame.
 Only reader bodies at most 4 KiB are collected during preparation, bounding newly collected queued payloads to 8 KiB plus their bounded reader buffers.
 This bound excludes already-resident bodies and materialized nodes, whose backing allocations can be larger.

@@ -304,7 +304,7 @@ impl SeaConnectionService for TestHost {
         assert_eq!(archive, self.document);
         assert_eq!(version, protocol::PROTOCOL_VERSION);
         let opened = protocol::Response::EventStreamOpened {
-            max_frame_bytes: 4 * 1024 * 1024,
+            limits: protocol::Limits::default(),
             session: 1,
             document: self.document.to_vec(),
             authority: b"composition-test".to_vec(),

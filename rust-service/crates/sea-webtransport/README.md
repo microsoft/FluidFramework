@@ -16,12 +16,19 @@ One document-bound connection supports five bidirectional logical stream roles:
 | Content | Ordered history/content/snapshot lookup; finite calls share a pool of at most four concurrent reusable streams, each monitored read owns its stream. |
 | Signal | Independent live membership and messages for an existing document, without archive mutations. |
 
-In protocol version 16, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
+In protocol version 17, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
 `PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
 For both `PutNode` and `PutBlob`, each peer checks that the corresponding demand response, including its typed identity and length, fits its frame limit before publication.
 `PutNodes` carries a big-endian two-byte count followed by canonical nodes.
 `NodesUploaded` is empty for completion or carries a canonical node listing missing external children.
-The opening response advertises the server ceiling; clients size publication and demand requests using the smaller peer ceiling.
+The opening response advertises separate ceilings for ordinary frames and demand blob frames.
+Clients take the smaller peer value for each ceiling and send both values when opening content streams.
+The server also caps both values at its configured limits.
+By default both limits are 4 MiB.
+Set `TransportConfig::max_blob_frame_bytes` to opt in to larger `PutBlob` and demand `BlobTree` leaf frames, including their framing overhead.
+Nodes, batches, events and unsolicited content retain their existing limits.
+The limit controls wire bytes, not peak memory: receivers still buffer complete frames.
+
 If a valid root list and its hint do not fit, the session client drops the hint and requests the largest prefix that fits.
 It fails if even one root cannot fit or if the first returned item is not the first requested root.
 Callers track outstanding identities and request any missing content.
@@ -97,7 +104,7 @@ These budgets bound queued delivery, not all transport, decoder, or application 
 Dropping one channel stops its production without cancelling the other; dropping both releases the physical stream.
 Content completion and errors are separate from event catch-up.
 Traversal also applies independent object, byte, and work limits; truncation leaves ordinary explicit fetches available.
-Rebuild both client and server for protocol version 16; version 15 lacks batch publication and the opening ceiling.
+Rebuild both client and server for protocol version 17; version 16 lacks separate blob frame ceilings.
 Version 14 used incompatible named directories.
 
 ## Signal Delivery

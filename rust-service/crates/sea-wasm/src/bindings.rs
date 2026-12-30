@@ -151,6 +151,8 @@ pub struct SeaSessionOptions {
     /// Advisory content selection reused by the opening load.
     #[cfg_attr(not(feature = "webtransport"), allow(dead_code))]
     loading_hint: BlobTreeHint,
+    /// Opt-in complete frame ceiling for remote demand blobs.
+    max_blob_frame_bytes: Option<u32>,
 }
 
 #[wasm_bindgen]
@@ -162,8 +164,10 @@ impl SeaSessionOptions {
         compression: bool,
         blob_child_prefix: u32,
         max_extra_items: u32,
+        max_blob_frame_bytes: Option<u32>,
     ) -> SeaSessionOptions {
         Self {
+            max_blob_frame_bytes,
             reference: reference.map(EventPosition::new),
             compression,
             loading_hint: BlobTreeHint {
@@ -228,10 +232,26 @@ impl SeaSession {
 
 /// Checks capabilities before allocating a document or opening transport resources.
 fn check_options(options: &SeaSessionOptions) -> Result<(), JsValue> {
+    if options
+        .max_blob_frame_bytes
+        .is_some_and(|size| (size as usize) < sea_core::node_batch::DEFAULT_FRAME_BYTES)
+    {
+        return Err(invalid("maxBlobFrameBytes must be at least 4 MiB"));
+    }
     if options.compression && !cfg!(feature = "compression") {
         return Err(invalid("this WASM bundle does not support compression"));
     }
+
     Ok(())
+}
+
+#[cfg(feature = "webtransport")]
+fn remote_limits(options: &SeaSessionOptions) -> sea_webtransport::protocol::Limits {
+    let mut limits = sea_webtransport::protocol::Limits::default();
+    if let Some(size) = options.max_blob_frame_bytes {
+        limits.max_blob_frame_bytes = size as usize;
+    }
+    limits
 }
 
 #[wasm_bindgen]
@@ -920,8 +940,7 @@ pub async fn open_remote(
     options: &SeaSessionOptions,
 ) -> Result<SeaSession, JsValue> {
     use sea_webtransport::{
-        SessionClient, SessionOpen,
-        protocol::{ArchiveIntent, Limits},
+        SessionClient, SessionOpen, protocol::ArchiveIntent,
         transport::browser_socket::connect_browser_transport,
     };
     check_options(options)?;
@@ -930,7 +949,7 @@ pub async fn open_remote(
         url,
         certificate_hash,
         websocket_url,
-        4 * 1024 * 1024,
+        sea_core::node_batch::DEFAULT_FRAME_BYTES,
         timeout_milliseconds,
     )
     .await
@@ -942,9 +961,7 @@ pub async fn open_remote(
     };
     let session = SessionClient::open(
         transport,
-        Limits {
-            max_frame_bytes: 4 * 1024 * 1024,
-        },
+        remote_limits(options),
         SessionOpen {
             archive: Bytes::from(document.unwrap_or_default()),
             intent,
@@ -970,9 +987,7 @@ pub async fn open_webtransport(
     options: &SeaSessionOptions,
 ) -> Result<SeaSession, JsValue> {
     use sea_webtransport::{
-        SessionClient, SessionOpen,
-        protocol::{ArchiveIntent, Limits},
-        transport::browser::BrowserTransport,
+        SessionClient, SessionOpen, protocol::ArchiveIntent, transport::browser::BrowserTransport,
     };
     check_options(options)?;
     let transport = BrowserTransport::connect(url, certificate_hash)
@@ -985,9 +1000,7 @@ pub async fn open_webtransport(
     };
     let session = SessionClient::open(
         transport,
-        Limits {
-            max_frame_bytes: 4 * 1024 * 1024,
-        },
+        remote_limits(options),
         SessionOpen {
             archive: Bytes::from(document.unwrap_or_default()),
             intent,
