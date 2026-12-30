@@ -593,7 +593,7 @@ where
     /// Starts a finite exchange; only consuming its completion permits reuse.
     pub(crate) async fn begin_response(
         &mut self,
-        request: Request,
+        request: &Request,
     ) -> Result<(), ClientError<Stream::Error>> {
         if std::mem::replace(&mut self.terminal, true) {
             return self
@@ -602,7 +602,7 @@ where
                 .await;
         }
         self.state.check_connected()?;
-        let outgoing = protocol::encode_request_frame(StreamRole::Content, &request, self.limits)?;
+        let outgoing = protocol::encode_request_frame(StreamRole::Content, request, self.limits)?;
         self.stream.begin_request();
         self.stream.send(&outgoing).await
     }
@@ -650,17 +650,7 @@ where
         mut self,
         request: Request,
     ) -> Result<ResponseStream<Stream>, ClientError<Stream::Error>> {
-        if self.terminal {
-            return self
-                .stream
-                .cancel_on_error(Err(ClientStateError::Closed.into()))
-                .await;
-        }
-        self.state.check_connected()?;
-
-        let outgoing = protocol::encode_request_frame(StreamRole::Content, &request, self.limits)?;
-        self.stream.begin_request();
-        self.stream.send(&outgoing).await?;
+        self.begin_response(&request).await?;
         self.stream.finish().await?;
         Ok(ResponseStream {
             ended: false,
@@ -683,17 +673,7 @@ where
         &mut self,
         request: &Request,
     ) -> Result<Vec<Response>, ClientError<Stream::Error>> {
-        if std::mem::replace(&mut self.terminal, true) {
-            return self
-                .stream
-                .cancel_on_error(Err(ClientStateError::Closed.into()))
-                .await;
-        }
-        self.state.check_connected()?;
-
-        let outgoing = protocol::encode_request_frame(StreamRole::Content, request, self.limits)?;
-        self.stream.begin_request();
-        self.stream.send(&outgoing).await?;
+        self.begin_response(request).await?;
         let mut responses = Vec::new();
         loop {
             let frame = match self.stream.receive().await {

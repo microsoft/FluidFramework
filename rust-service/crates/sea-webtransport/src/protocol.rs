@@ -343,6 +343,8 @@ const NETWORK_LENGTH_BYTES: usize = 4;
 const NETWORK_HEADER_BYTES: usize = 1;
 /// Smallest complete length-delimited network frame.
 pub const MIN_FRAME_BYTES: usize = NETWORK_LENGTH_BYTES + NETWORK_HEADER_BYTES;
+// Both postcard TreeId variants have a one-byte tag and a fixed-width digest.
+const TREE_ID_BYTES: usize = 1 + 32;
 
 /// Maximum accepted encoded frame size.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -442,15 +444,32 @@ pub fn encode_blob_tree_prefix(
     })
 }
 
-/// A canonical `PutNode` must also fit in a demand response, which adds a typed ID
-/// and sequence length. The digest has fixed width, so sizing needs no content hash.
-fn check_node_retrieval(length: usize, limits: Limits) -> Result<(), ProtocolError> {
-    encode_blob_tree_prefix(
-        StreamRole::Content,
-        TreeId::Node([0; 32]),
-        length as u64,
-        limits,
-    )?;
+/// A demand response adds a typed identity. Only `PutBlob` already carries the sequence length.
+fn check_retrieval(
+    kind: MessageKind,
+    frame_bytes: usize,
+    limits: Limits,
+) -> Result<(), ProtocolError> {
+    match kind {
+        MessageKind::PutBlob => {
+            let payload = frame_bytes - MIN_FRAME_BYTES;
+            let response = payload
+                .checked_add(TREE_ID_BYTES)
+                .ok_or(ProtocolError::FrameTooLarge)?;
+            if network_frame_length(response)? > limits.max_frame_bytes {
+                return Err(ProtocolError::FrameTooLarge);
+            }
+        }
+        MessageKind::PutNode => {
+            encode_blob_tree_prefix(
+                StreamRole::Content,
+                TreeId::Node([0; 32]),
+                (frame_bytes - MIN_FRAME_BYTES) as u64,
+                limits,
+            )?;
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -528,9 +547,7 @@ impl NetworkFrameDecoder {
             return Ok(None);
         };
         let kind = MessageKind::try_from(kind)?;
-        if kind == MessageKind::PutNode {
-            check_node_retrieval(complete_length - MIN_FRAME_BYTES, self.limits)?;
-        }
+        check_retrieval(kind, complete_length, self.limits)?;
         Ok(Some((kind, complete_length)))
     }
 
@@ -1212,6 +1229,37 @@ pub enum Response {
 }
 
 impl Request {
+    /// Drop prefetch before truncating the roots so descendants never displace explicit roots.
+    pub(crate) fn demand_request(
+        mut roots: Vec<TreeId>,
+        hint: sea_core::BlobTreeHint,
+        limits: Limits,
+    ) -> Result<Self, ProtocolError> {
+        let mut hint = LoadingHint::encode(hint)?;
+        let fits = |count: usize, hint: &LoadingHint| -> Result<bool, ProtocolError> {
+            // Size the vector count and hint with the wire codec, including varint boundaries.
+            let mut scratch = [0; 32];
+            let overhead = MIN_FRAME_BYTES
+                + postcard::to_slice(&(count, hint), &mut scratch)
+                    .map_err(ProtocolError::InvalidPayload)?
+                    .len();
+            Ok(count <= limits.max_frame_bytes.saturating_sub(overhead) / TREE_ID_BYTES)
+        };
+        if !fits(roots.len(), &hint)? {
+            hint = LoadingHint::default();
+            // Ignoring the header overestimates by at most one identity.
+            let mut count = roots.len().min(limits.max_frame_bytes / TREE_ID_BYTES);
+            while count > 0 && !fits(count, &hint)? {
+                count -= 1;
+            }
+            if count == 0 {
+                return Err(ProtocolError::FrameTooLarge);
+            }
+            roots.truncate(count);
+        }
+        Ok(Self::GetBlobTrees { roots, hint })
+    }
+
     /// Returns the explicit network kind for this request.
     #[must_use]
     pub const fn kind(&self) -> MessageKind {
@@ -1478,14 +1526,12 @@ pub fn encode_request_frame(
             },
             limits,
         ),
-        Request::PutBlob { payload } => encode_typed_payload(
-            role,
-            request.kind(),
-            &wire::PutBlob {
-                payload: payload.clone(),
-            },
-            limits,
-        ),
+        Request::PutBlob { payload } => {
+            // PutBlob is a single postcard byte vector.
+            let frame = encode_typed_payload(role, request.kind(), payload, limits)?;
+            check_retrieval(request.kind(), frame.len(), limits)?;
+            Ok(frame)
+        }
         Request::GetBlobTrees { roots, hint } => encode_typed_payload(
             role,
             request.kind(),
@@ -1507,7 +1553,7 @@ pub fn encode_request_frame(
         Request::PutNode { node } => {
             let kind = request.kind();
             kind.validate_on(role)?;
-            check_node_retrieval(node.encoded_len()?, limits)?;
+            check_retrieval(kind, network_frame_length(node.encoded_len()?)?, limits)?;
             let payload = node.encode()?.into();
             encode_network_frame(&NetworkFrame { kind, payload }, limits)
         }
@@ -2047,6 +2093,74 @@ mod tests {
         decode_request_frame, decode_response_network_frame, encode_network_frame,
         encode_request_frame, encode_response_frame,
     };
+
+    #[test]
+    fn demand_prefix_fits_exactly_across_count_boundaries() {
+        let role = StreamRole::Content;
+        let roots: Vec<_> = (0..130).map(|i| TreeId::Blob([i; 32])).collect();
+        let hint = sea_core::BlobTreeHint {
+            blob_child_prefix: 1,
+            max_extra_items: u32::MAX,
+        };
+        for count in [1, 127, 128, 129, 130] {
+            let expected = Request::GetBlobTrees {
+                roots: roots[..count].to_vec(),
+                hint: LoadingHint::default(),
+            };
+            let exact = encode_request_frame(role, &expected, Limits::default())
+                .unwrap()
+                .len();
+            let fit = |max_frame_bytes| {
+                Request::demand_request(roots.clone(), hint, Limits { max_frame_bytes })
+            };
+            assert_eq!(fit(exact).unwrap(), expected);
+            if count == 1 {
+                assert!(matches!(fit(exact - 1), Err(ProtocolError::FrameTooLarge)));
+            } else {
+                assert!(
+                    matches!(fit(exact - 1).unwrap(), Request::GetBlobTrees { roots, .. } if roots.len() == count - 1)
+                );
+            }
+        }
+        assert_eq!(
+            Request::demand_request(roots.clone(), hint, Limits::default()).unwrap(),
+            Request::GetBlobTrees {
+                roots,
+                hint: LoadingHint::encode(hint).unwrap()
+            }
+        );
+    }
+
+    #[test]
+    fn blob_upload_must_fit_a_demand_response_on_both_peers() {
+        let role = StreamRole::Content;
+        for len in [0, 127, 128, 16383, 16384] {
+            let payload = vec![3; len];
+            let response = Response::BlobTree {
+                id: TreeId::Blob([0; 32]),
+                payload: payload.clone(),
+            };
+            let max_frame_bytes = encode_response_frame(role, &response, Limits::default())
+                .unwrap()
+                .len();
+            let request = Request::PutBlob { payload };
+            let frame = encode_request_frame(role, &request, Limits { max_frame_bytes }).unwrap();
+            let smaller = Limits {
+                max_frame_bytes: max_frame_bytes - 1,
+            };
+            assert!(frame.len() <= smaller.max_frame_bytes);
+            assert!(matches!(
+                encode_request_frame(role, &request, smaller),
+                Err(ProtocolError::FrameTooLarge)
+            ));
+            let mut decoder = NetworkFrameDecoder::new(smaller);
+            decoder.push(&frame[..super::MIN_FRAME_BYTES]);
+            assert!(matches!(
+                decoder.next_frame(),
+                Err(ProtocolError::FrameTooLarge)
+            ));
+        }
+    }
 
     #[test]
     fn streamed_prefix_matches_buffered_frames_and_complete_limits() {

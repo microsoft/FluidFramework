@@ -868,6 +868,18 @@ where
         let pool = Arc::clone(&self.content_pool);
         let permits = Arc::clone(&self.content_permits);
         let initialized = stream::once(async move {
+            if roots.len() > sea_core::MAX_BLOB_TREE_ROOTS {
+                return Err(SeaClientError::new(SeaClientErrorReason::Service(
+                    protocol::ErrorKind::Rejected,
+                    "too many blob-tree roots".to_owned(),
+                )));
+            }
+            let first = roots.first().copied();
+            let request = protocol::Request::demand_request(
+                roots.into_iter().map(tree_to_wire).collect(),
+                hint,
+                client.limits,
+            )?;
             let permit = permits
                 .acquire_owned()
                 .await
@@ -877,40 +889,38 @@ where
                 .stream
                 .as_mut()
                 .expect("borrowed content stream")
-                .begin_response(protocol::Request::GetBlobTrees {
-                    roots: roots.iter().copied().map(tree_to_wire).collect(),
-                    hint: protocol::LoadingHint::encode(hint)?,
-                })
+                .begin_response(&request)
                 .await?;
-            Ok::<_, SeaClientError>((lease, permit, roots, false))
+            Ok::<_, SeaClientError>((lease, permit, first))
         });
         Box::pin(
             initialized
                 .map_ok(|state| {
-                    stream::try_unfold(
-                        state,
-                        |(mut lease, permit, roots, mut progressed)| async move {
-                            let response = lease
-                                .stream
-                                .as_mut()
-                                .expect("borrowed content stream")
-                                .next_response()
-                                .await?;
-                            if let Some(response) = response {
-                                let item = blob_tree_from_response(response)?;
-                                progressed |= roots.contains(&item.id());
-                                Ok(Some((item, (lease, permit, roots, progressed))))
-                            } else if progressed {
-                                lease.reusable = true;
-                                drop(lease);
-                                Ok(None)
-                            } else {
-                                Err(SeaClientError::new(
+                    stream::try_unfold(state, |(mut lease, permit, first)| async move {
+                        let response = lease
+                            .stream
+                            .as_mut()
+                            .expect("borrowed content stream")
+                            .next_response()
+                            .await?;
+                        if let Some(response) = response {
+                            let item = blob_tree_from_response(response)?;
+                            if first.is_some_and(|id| id != item.id()) {
+                                return Err(SeaClientError::new(
                                     SeaClientErrorReason::UnexpectedResponse,
-                                ))
+                                ));
                             }
-                        },
-                    )
+                            Ok(Some((item, (lease, permit, None))))
+                        } else if first.is_none() {
+                            lease.reusable = true;
+                            drop(lease);
+                            Ok(None)
+                        } else {
+                            Err(SeaClientError::new(
+                                SeaClientErrorReason::UnexpectedResponse,
+                            ))
+                        }
+                    })
                 })
                 .try_flatten(),
         )
@@ -2633,7 +2643,7 @@ mod tests {
     #[tokio::test]
     async fn finite_blob_tree_reads_reuse_only_completed_streams_and_require_progress() {
         use futures_util::FutureExt as _;
-        for successful in [false, true] {
+        for response in [None, Some(3), Some(4)] {
             let (sender, incoming) = mpsc::unbounded_channel();
             reply(&sender, StreamRole::Content, &Response::Acknowledged);
             let (client, _events) = opening_client_with_streams(
@@ -2647,23 +2657,26 @@ mod tests {
             .await;
             let id = BlobId::for_bytes(&[3]);
             let mut items = client.get_blob_trees(
-                vec![BlobTreeId::Blob(id)],
+                vec![
+                    BlobTreeId::Blob(id),
+                    BlobTreeId::Blob(BlobId::for_bytes(&[4])),
+                ],
                 sea_core::BlobTreeHint::default(),
             );
             assert!(items.next().now_or_never().is_none());
             tokio::task::yield_now().await;
-            if successful {
+            if let Some(byte) = response {
                 reply(
                     &sender,
                     StreamRole::Content,
                     &Response::BlobTree {
-                        id: protocol::TreeId::Blob(*id.as_bytes()),
-                        payload: vec![3],
+                        id: protocol::TreeId::Blob(*BlobId::for_bytes(&[byte]).as_bytes()),
+                        payload: vec![byte],
                     },
                 );
             }
             reply(&sender, StreamRole::Content, &Response::ResponseComplete);
-            if successful {
+            if response == Some(3) {
                 assert_eq!(
                     items.next().await.unwrap().unwrap().id(),
                     BlobTreeId::Blob(id)

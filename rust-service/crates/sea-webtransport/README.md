@@ -18,10 +18,13 @@ One document-bound connection supports five bidirectional logical stream roles:
 
 In protocol version 16, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
 `PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
-Both peers check that the corresponding demand response, including its typed identity and length, fits the configured frame limit before publication.
+For both `PutNode` and `PutBlob`, each peer checks that the corresponding demand response, including its typed identity and length, fits its frame limit before publication.
 `PutNodes` carries a big-endian two-byte count followed by canonical nodes.
 `NodesUploaded` is empty for completion or carries a canonical node listing missing external children.
-The opening response advertises the server ceiling; clients size publication using the smaller peer ceiling.
+The opening response advertises the server ceiling; clients size publication and demand requests using the smaller peer ceiling.
+If a valid root list and its hint do not fit, the session client drops the hint and requests the largest prefix that fits.
+It fails if even one root cannot fit or if the first returned item is not the first requested root.
+Callers track outstanding identities and request any missing content.
 Other payloads use postcard.
 The payload must contain exactly one value of that kind, with no trailing bytes.
 No-blob submissions and deliveries have distinct kinds and omit the blob option tag; both decode into the same event model as blob-bearing messages.
