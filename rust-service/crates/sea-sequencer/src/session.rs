@@ -1348,6 +1348,7 @@ async fn append_once<Storage: SeaStorage>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_core::BlobTreeIdKind;
     use sea_core::{BlobId, SeaArchiveExt};
     use sea_core::{MonitoredStreamStatus, storage::DocumentId};
     use sea_memory::MemoryStorage;
@@ -2365,21 +2366,21 @@ mod tests {
             .unwrap();
         let empty = BlobTreeNode::default();
         let child = BlobTreeNode::new(vec![missing]);
-        let parent = BlobTreeNode::new(vec![BlobTreeId::Node(child.id().unwrap()); 2]);
+        let parent = BlobTreeNode::new(vec![BlobTreeId::from(child.id()); 2]);
         assert!(
             session
                 .put_nodes(vec![empty.clone(), parent.clone(), child.clone()])
                 .await
                 .is_err()
         );
-        assert!(session.get_node(empty.id().unwrap()).await.is_err());
+        assert!(session.get_node(empty.id()).await.is_err());
         let batch = vec![empty.clone(), child.clone(), parent.clone(), child];
         assert_eq!(
             session.put_nodes(batch.clone()).await.unwrap(),
             UploadOutcome::Missing(missing, vec![])
         );
-        assert_eq!(session.get_node(empty.id().unwrap()).await.unwrap(), empty);
-        assert!(session.get_node(parent.id().unwrap()).await.is_err());
+        assert_eq!(session.get_node(empty.id()).await.unwrap(), empty);
+        assert!(session.get_node(parent.id()).await.is_err());
         session
             .put_blob(Bytes::from_static(b"external"))
             .await
@@ -2390,10 +2391,7 @@ mod tests {
                 UploadOutcome::Complete
             );
         }
-        assert_eq!(
-            session.get_node(parent.id().unwrap()).await.unwrap(),
-            parent
-        );
+        assert_eq!(session.get_node(parent.id()).await.unwrap(), parent);
         assert!(
             session
                 .get_snapshot(LoadStart::LatestSnapshot)
@@ -2401,7 +2399,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(foreign.get_node(parent.id().unwrap()).await.is_err());
+        assert!(foreign.get_node(parent.id()).await.is_err());
     }
 
     #[tokio::test]
@@ -2412,14 +2410,14 @@ mod tests {
         let peer = member(&runtime).await;
         let payload = Bytes::from_static(b"content");
         let blob = session.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(id) = blob else {
+        let BlobTreeIdKind::Blob(id) = blob.kind() else {
             panic!("expected blob")
         };
         assert_eq!(id, BlobId::for_bytes(&payload));
         assert_eq!(session.get_blob(id).await.unwrap(), payload);
         let node = BlobTreeNode::new(vec![blob]);
         let root = session.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(node_id) = root else {
+        let BlobTreeIdKind::Node(node_id) = root.kind() else {
             panic!("expected node")
         };
         assert_eq!(session.get_node(node_id).await.unwrap(), node);

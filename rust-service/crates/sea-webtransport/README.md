@@ -16,7 +16,7 @@ One document-bound connection supports five bidirectional logical stream roles:
 | Content | Ordered history/content/snapshot lookup; finite calls share a pool of at most four concurrent reusable streams, each monitored read owns its stream. |
 | Signal | Independent live membership and messages for an existing document, without archive mutations. |
 
-In protocol version 17, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
+In protocol version 18, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
 `PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
 For both `PutNode` and `PutBlob`, each peer checks that the corresponding demand response, including its typed identity and length, fits its frame limit before publication.
 `PutNodes` carries a big-endian two-byte count followed by canonical nodes.
@@ -105,7 +105,7 @@ These budgets bound queued delivery, not all transport, decoder, or application 
 Dropping one channel stops its production without cancelling the other; dropping both releases the physical stream.
 Content completion and errors are separate from event catch-up.
 Traversal also applies independent object, byte, and work limits; truncation leaves ordinary explicit fetches available.
-Rebuild both client and server for protocol version 17; version 16 lacks separate blob frame ceilings.
+Rebuild both client and server for protocol version 18; version 17 stores the kind of an identity in a separate byte.
 Version 14 used incompatible named directories.
 
 ## Signal Delivery

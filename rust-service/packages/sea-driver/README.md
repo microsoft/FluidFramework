@@ -43,7 +43,7 @@ Both limits apply per driver client and must be nonnegative safe integers.
 The byte default is exactly 16,777,216 bytes.
 An object is one retained typed blob or node identity, not an individual child.
 Blob accounting includes the identity digest and the decoded payload length.
-Node accounting includes its identity digest and 33 bytes per typed reference.
+Node accounting includes its identity digest and 32 bytes per typed reference.
 Names and checkpoints are ordinary blobs and consume the same object and byte budgets.
 These are retained-content budgets, not total JavaScript heap limits: map keys, object overhead, in-flight responses, and copies returned to callers are not included.
 In particular, the byte limit applies after decompression, not to the smaller stored or wire representation.

@@ -95,11 +95,11 @@ impl Index {
         match record {
             Record::Blob(payload) => {
                 self.blobs
-                    .insert(BlobTreeId::Blob(BlobId::for_bytes(&payload)), location);
+                    .insert(BlobTreeId::from(BlobId::for_bytes(&payload)), location);
             }
             Record::Node(node) => {
-                let id = node.id().map_err(|e| Error::corrupt(e.to_string()))?;
-                self.blobs.insert(BlobTreeId::Node(id), location);
+                let id = node.id();
+                self.blobs.insert(BlobTreeId::from(id), location);
             }
             Record::Event(_) => {
                 let ordinal = self
@@ -372,10 +372,8 @@ impl<J: Journal> State<J> {
             .ok_or_else(|| Error::rejected("content is unavailable"))?;
         let record = Record::decode(&self.journal.read(location).await?)?;
         let actual = match &record {
-            Record::Blob(bytes) => BlobTreeId::Blob(BlobId::for_bytes(bytes)),
-            Record::Node(node) => {
-                BlobTreeId::Node(node.id().map_err(|e| Error::corrupt(e.to_string()))?)
-            }
+            Record::Blob(bytes) => BlobTreeId::from(BlobId::for_bytes(bytes)),
+            Record::Node(node) => BlobTreeId::from(node.id()),
             _ => {
                 return Err(Error::corrupt(
                     "content index points to another record kind",
@@ -718,7 +716,7 @@ impl<J: Journal> ReferenceableStore for Blobs<J> {
 #[async_trait]
 impl<J: Journal> BlobStore for Blobs<J> {
     async fn put_blob(&self, payload: Bytes) -> Result<Self::Handle> {
-        let id = BlobTreeId::Blob(BlobId::for_bytes(&payload));
+        let id = BlobTreeId::from(BlobId::for_bytes(&payload));
         let mut state = self.0.state.lock().await;
         state.check().await?;
         if state.index.blobs.contains_key(&id) {
@@ -734,7 +732,7 @@ impl<J: Journal> BlobStore for Blobs<J> {
     async fn get_blob(&self, id: BlobId) -> Result<Bytes> {
         let mut state = self.0.state.lock().await;
         state.check().await?;
-        match state.content(BlobTreeId::Blob(id)).await? {
+        match state.content(BlobTreeId::from(id)).await? {
             Record::Blob(bytes) => Ok(bytes),
             _ => Err(Error::corrupt("expected blob record")),
         }
@@ -743,7 +741,7 @@ impl<J: Journal> BlobStore for Blobs<J> {
         &self,
         node: BlobTreeNode,
     ) -> Result<NodePublication<Self::Handle, Error>> {
-        let id = BlobTreeId::Node(node.id().map_err(|e| Error::rejected(e.to_string()))?);
+        let id = BlobTreeId::from(node.id());
         let mut state = self.0.state.lock().await;
         state.check().await?;
         if state.index.blobs.contains_key(&id) {
@@ -765,7 +763,7 @@ impl<J: Journal> BlobStore for Blobs<J> {
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode> {
         let mut state = self.0.state.lock().await;
         state.check().await?;
-        match state.content(BlobTreeId::Node(id)).await? {
+        match state.content(BlobTreeId::from(id)).await? {
             Record::Node(node) => Ok(node),
             _ => Err(Error::corrupt("expected node record")),
         }

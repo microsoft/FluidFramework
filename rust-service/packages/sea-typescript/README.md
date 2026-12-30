@@ -47,7 +47,7 @@ Unannounced sessions retain application-only history.
 `minimumReference` is the durable document-wide admission floor, not an active-member minimum.
 It never decreases, including after new membership or recovery; an absent submission reference is below every concrete floor.
 Advances commit atomically with their carrying event and arrive in the same live/replay order.
-Remote consumers must rebuild client and server together for protocol version 17.
+Remote consumers must rebuild client and server together for protocol version 18.
 Existing ordered-node storage remains compatible.
 Version 2 hints replace the boolean leaf option. Older hint versions disable prefetch.
 The sequencer allocates each session identity; opening options no longer accept one.

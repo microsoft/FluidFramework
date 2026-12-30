@@ -228,7 +228,7 @@ describe("Neutral sessions", () => {
 			assert.deepEqual(session.nodeId(children), await session.putNode(children));
 		}
 		assert.notDeepEqual(root, session.nodeId([empty, leaf, leaf]));
-		assert.deepEqual(session.sizeNodeBatch([1, 2, 3], 1), { count: 2, bytes: 180 });
+		assert.deepEqual(session.sizeNodeBatch([1, 2, 3], 1), { count: 2, bytes: 175 });
 		assert.equal(session.sizeNodeBatch(Array(257).fill(0)).count, 256);
 		await assert.rejects(session.putNodes(Array(257).fill([])), /too many nodes/u);
 		for (const count of [-1, 0.5, Number.NaN, 0x1_0000_0000])
@@ -241,7 +241,7 @@ describe("Neutral sessions", () => {
 		const leaf = await session.putBlob(encode("present"));
 		const other = await open(undefined, "foreign");
 		const missing = await other.putBlob(encode("absent"));
-		const count = Math.floor((4 * 1024 * 1024 - 5 - 33 - 4 - 4) / 33);
+		const count = Math.floor((4 * 1024 * 1024 - 5 - 32 - 4) / 32);
 		const children: SeaTreeId[] = Array(count - 1).fill(leaf);
 		children.push(missing);
 		assert.equal(session.sizeNodeBatch([count]).count, 1);

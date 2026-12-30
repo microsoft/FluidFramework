@@ -561,7 +561,7 @@ mod tests {
                 vec![
                     BlobTreeNode::default(),
                     BlobTreeNode::new(vec![
-                        BlobTreeId::Blob(BlobId::for_bytes(b"absent"));
+                        BlobTreeId::from(BlobId::for_bytes(b"absent"));
                         110_000
                     ]),
                 ]
@@ -734,8 +734,8 @@ mod tests {
             },
         };
         let node = BlobTreeNode::new(vec![
-            BlobTreeId::Blob(BlobId::for_bytes(b"first")),
-            BlobTreeId::Blob(BlobId::for_bytes(b"second")),
+            BlobTreeId::from(BlobId::for_bytes(b"first")),
+            BlobTreeId::from(BlobId::for_bytes(b"second")),
         ]);
         let nodes = [node.clone(), node.clone()];
         for (request, charge) in [

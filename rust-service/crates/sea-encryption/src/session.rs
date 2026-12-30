@@ -250,6 +250,7 @@ mod tests {
     use super::*;
     use crate::{NONCE_LENGTH, NonceUnavailable, tests::TestKeys};
     use futures_util::FutureExt;
+    use sea_core::BlobTreeIdKind;
     use sea_core::{BlobId, SeaArchiveExt};
     use sea_core::{
         ClassifiedError, ErrorKind, Event, MonitoredStreamItem, archive::SessionEventKind,
@@ -420,7 +421,7 @@ mod tests {
         );
         let payload = Bytes::from_static(b"application payload");
         let blob = wrapped.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(id) = blob else {
+        let BlobTreeIdKind::Blob(id) = blob.kind() else {
             panic!("expected blob")
         };
         let stored = raw.get_blob(id).await.unwrap();
@@ -437,7 +438,7 @@ mod tests {
         );
         let node = BlobTreeNode::new(vec![blob]);
         let root = wrapped.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(node_id) = root else {
+        let BlobTreeIdKind::Node(node_id) = root.kind() else {
             panic!("expected node")
         };
         assert_eq!(raw.get_node(node_id).await.unwrap(), node);
@@ -618,7 +619,7 @@ mod tests {
             .await
             .unwrap();
         let wrapped = EncryptionSession::new(raw, TestKeys::new());
-        let BlobTreeId::Blob(id) = malformed_blob else {
+        let BlobTreeIdKind::Blob(id) = malformed_blob.kind() else {
             panic!("expected blob")
         };
         assert_eq!(

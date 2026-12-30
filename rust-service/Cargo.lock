@@ -1727,6 +1727,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "serde",
  "tokio",
 ]
 

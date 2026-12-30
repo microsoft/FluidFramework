@@ -97,7 +97,7 @@ function observeContent(
 					path,
 					at: performance.now(),
 					payloadBytes:
-						item.kind === "blob" ? item.bytes.byteLength : 4 + 33 * item.children.length,
+						item.kind === "blob" ? item.bytes.byteLength : 32 * item.children.length,
 				});
 			}
 			return item;

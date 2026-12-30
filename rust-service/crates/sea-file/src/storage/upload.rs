@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{Seek, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -92,23 +92,16 @@ impl Stage {
         fs::create_dir_all(&directory)?;
         let path = directory.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
         let file = fs::File::create_new(&path)?;
-        let mut stage = Self {
+        Ok(Self {
             file,
             path: Some(path),
             owner,
             charge,
             runtime: tokio::runtime::Handle::current(),
-        };
-        stage.file.write_all(&[0; 32])?;
-        stage.file.write_all(&[1])?;
-        Ok(stage)
+        })
     }
 
-    fn publish(
-        mut self,
-        id: BlobTreeId,
-        checksum: sea_core::BlobId,
-    ) -> Result<FileHandle<BlobTreeId>, FileStorageError> {
+    fn publish(mut self, id: BlobTreeId) -> Result<FileHandle<BlobTreeId>, FileStorageError> {
         let state = self.owner.published()?;
         let path = self.path.as_ref().expect("unpublished stage");
         if state.contains(id)? {
@@ -119,10 +112,8 @@ impl Stage {
             let fault = self.owner.value_fault.lock().unwrap().take();
             #[cfg(test)]
             if matches!(fault, Some(crate::journal::JournalFault::BeforeWrite)) {
-                return Err(FileStorageError::Rejected("injected before checksum write"));
+                return Err(FileStorageError::Rejected("injected before upload sync"));
             }
-            self.file.rewind()?;
-            self.file.write_all(checksum.as_bytes())?;
             self.file.sync_all()?;
             let target = state.content_path(id);
             // Only the ordered mutation worker uses this sibling name. Settle it
@@ -186,14 +177,11 @@ impl FileBlobs {
             .await
             .map_err(Source)?;
         let mut identity = BlobHasher::default();
-        let mut checksum = BlobHasher::default();
-        checksum.update(&[1]);
         let mut bytes = vec![0; CHUNK];
         while remaining != 0 {
             let count = usize::try_from(remaining.min(CHUNK as u64)).expect("bounded chunk");
             reader.read_exact(&mut bytes[..count]).await?;
             identity.update(&bytes[..count]);
-            checksum.update(&bytes[..count]);
             (stage, bytes) = self
                 .0
                 .query(move || {
@@ -204,10 +192,9 @@ impl FileBlobs {
                 .map_err(Source)?;
             remaining -= count as u64;
         }
-        let id = BlobTreeId::Blob(identity.finish());
-        let checksum = checksum.finish();
+        let id = BlobTreeId::from(identity.finish());
         self.0
-            .execute(128, move || stage.publish(id, checksum))
+            .execute(128, move || stage.publish(id))
             .await
             .map_err(Source)
     }

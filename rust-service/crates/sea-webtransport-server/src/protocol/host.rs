@@ -544,7 +544,7 @@ mod tests {
     use bytes::Bytes;
     use futures_util::StreamExt as _;
     use sea_core::{
-        BlobTreeId, BlobTreeNode, Event, EventPosition, SessionSnapshot,
+        BlobTreeId, BlobTreeIdKind, BlobTreeNode, Event, EventPosition, SessionSnapshot,
         archive::{EventSubmission, SnapshotParticipation},
         session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
         storage::LoadStart,
@@ -975,7 +975,7 @@ mod tests {
                 reference: None,
                 event: protocol::Event {
                     payload: b"initialization".to_vec(),
-                    blob_tree: Some(protocol::TreeId::Blob(snapshot_root)),
+                    blob_tree: Some(sea_core::BlobTreeId::from(snapshot_root)),
                 },
             })
             .await
@@ -988,7 +988,7 @@ mod tests {
                     fence: Some(first_fence),
                     expected_parent: None,
                     at_event: position,
-                    root: protocol::TreeId::Blob(snapshot_root),
+                    root: sea_core::BlobTreeId::from(snapshot_root),
                 })
                 .await,
             protocol::Response::Error {
@@ -1039,7 +1039,7 @@ mod tests {
                     fence: Some(first_fence),
                     expected_parent: None,
                     at_event: position,
-                    root: protocol::TreeId::Blob(snapshot_root),
+                    root: sea_core::BlobTreeId::from(snapshot_root),
                 })
                 .await,
             protocol::Response::Error {
@@ -1212,7 +1212,7 @@ mod tests {
             assert!(writer.put_blob(Bytes::from(vec![1; 8192])).await.is_err());
             let payload = Bytes::from(vec![2; 4096]);
             let leaf = writer.put_blob(payload.clone()).await.unwrap();
-            let BlobTreeId::Blob(id) = leaf else {
+            let BlobTreeIdKind::Blob(id) = leaf.kind() else {
                 panic!("expected blob")
             };
             assert_eq!(writer.get_blob(id).await.unwrap(), payload);
@@ -1264,10 +1264,10 @@ mod tests {
     async fn check_maximal_batch(client: &NativeSeaClient) {
         use sea_core::{BlobId, SeaArchiveExt, node_batch::UploadOutcome};
 
-        assert_eq!(client.node_frame_limit(), 4070);
+        assert_eq!(client.node_frame_limit(), 4071);
         let leaf = client.put_blob(Bytes::from_static(b"first")).await.unwrap();
-        let last = BlobTreeId::Blob(BlobId::for_bytes(b"last"));
-        let mut children = vec![leaf; 121];
+        let last = BlobTreeId::from(BlobId::for_bytes(b"last"));
+        let mut children = vec![leaf; 125];
         children.push(last);
         let node = BlobTreeNode::new(children);
         assert_eq!(
@@ -1282,10 +1282,10 @@ mod tests {
             client.put_nodes(vec![node.clone()]).await.unwrap(),
             UploadOutcome::Complete
         );
-        assert_eq!(client.get_node(node.id().unwrap()).await.unwrap(), node);
+        assert_eq!(client.get_node(node.id()).await.unwrap(), node);
         assert!(
             client
-                .put_nodes(vec![BlobTreeNode::new(vec![leaf; 123])])
+                .put_nodes(vec![BlobTreeNode::new(vec![leaf; 127])])
                 .await
                 .is_err()
         );
@@ -1406,7 +1406,7 @@ mod tests {
                 fence: None,
                 expected_parent: None,
                 at_event: position,
-                root: protocol::TreeId::Blob(root),
+                root: sea_core::BlobTreeId::from(root),
             };
             assert!(matches!(
                 old_snapshot.snapshot_request(publication.clone()).await,
@@ -1647,7 +1647,7 @@ mod tests {
             identity,
             Arc::new(host),
             TransportConfig {
-                max_frame_bytes: 4070,
+                max_frame_bytes: 4071,
                 max_blob_frame_bytes: Some(8 * 1024 * 1024),
                 ..TransportConfig::default()
             },
@@ -1699,7 +1699,7 @@ mod tests {
                 let id = BlobId::for_bytes(&bytes);
                 assert_eq!(
                     client.put_blob(bytes.clone()).await.unwrap(),
-                    BlobTreeId::Blob(id)
+                    BlobTreeId::from(id)
                 );
                 assert_eq!(client.get_blob(id).await.unwrap(), bytes);
             }
@@ -2109,7 +2109,7 @@ mod tests {
             .await
             .unwrap();
         client.close().await.unwrap();
-        let BlobTreeId::Node(root) = root else {
+        let BlobTreeIdKind::Node(root) = root.kind() else {
             panic!("node");
         };
         abandon_raw_snapshot_publication(
@@ -2186,7 +2186,7 @@ mod tests {
                 fence: Some(fence),
                 expected_parent: None,
                 at_event: receipt.get(),
-                root: protocol::TreeId::Node(root),
+                root: sea_core::BlobTreeId::from(root),
             },
         )
         .await;

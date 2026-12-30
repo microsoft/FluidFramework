@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use sea_core::{
-    BlobTreeBodyItem, BlobTreeId, EventPosition, MonitoredStreamItem, MonitoredStreamStatus,
+    BlobTreeBodyItem, BlobTreeIdKind, EventPosition, MonitoredStreamItem, MonitoredStreamStatus,
     SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation as ArchiveSnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
@@ -184,10 +184,8 @@ where
     ) -> Result<SeaContentStream, protocol::Response> {
         if let protocol::Request::GetBlobTrees { roots, hint } = request {
             let hint = hint.decode().map_err(|error| invalid(&error.to_string()))?;
-            let first = roots.first().copied().map(BlobTreeId::from);
-            let items = self
-                .session
-                .open_blob_trees(roots.into_iter().map(Into::into).collect(), hint);
+            let first = roots.first().copied();
+            let items = self.session.open_blob_trees(roots, hint);
             return Ok(Box::pin(stream::unfold(
                 (items, first, false),
                 |(mut items, first, done)| async move {
@@ -265,7 +263,7 @@ where
                 .await
                 .map_err(error_response)?,
         };
-        let BlobTreeId::Blob(id) = id else {
+        let BlobTreeIdKind::Blob(id) = id.kind() else {
             return Err(invalid("blob store returned a node"));
         };
         Ok(protocol::Response::BlobStored { id: *id.as_bytes() })
@@ -277,7 +275,7 @@ where
         fence: Option<u64>,
         expected_parent: Option<u64>,
         at_event: u64,
-        root: protocol::TreeId,
+        root: sea_core::BlobTreeId,
     ) -> Result<protocol::Response, protocol::Response> {
         let snapshot = self
             .session
@@ -285,7 +283,7 @@ where
                 expected_parent.map(EventPosition::new),
                 fence,
                 SessionSnapshot {
-                    root: root.into(),
+                    root,
                     at_event: EventPosition::new(at_event),
                 },
             )
@@ -364,7 +362,7 @@ where
             }
             protocol::Request::PutNode { node } => {
                 let id = self.session.put_node(node).await.map_err(error_response)?;
-                let BlobTreeId::Node(id) = id else {
+                let BlobTreeIdKind::Node(id) = id.kind() else {
                     return Err(invalid("node store returned a blob"));
                 };
                 Ok(protocol::Response::NodeStored { id: *id.as_bytes() })
@@ -396,10 +394,10 @@ fn oversized_content() -> SeaContentResponse {
 /// Returns `None` if the item cannot fit, before encoding nodes or consuming readers.
 /// Demand limits belong to the listener; opening delivery has an additional fixed ceiling.
 fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: usize) -> Option<SeaContentResponse> {
-    let id = protocol::TreeId::from(item.id());
+    let id = item.id();
     let length = match &item {
         BlobTreeBodyItem::Blob { body, .. } => body.len(),
-        BlobTreeBodyItem::Node { node, .. } => node.encoded_len().ok()? as u64,
+        BlobTreeBodyItem::Node { node, .. } => node.encoded_len() as u64,
     };
     protocol::encode_blob_tree_prefix(
         protocol::StreamRole::Content,
@@ -413,14 +411,11 @@ fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: usize) -> Option<SeaConten
             id: *id.as_bytes(),
             body,
         },
-        BlobTreeBodyItem::Node { node, .. } => match node.encode() {
-            Ok(bytes) => protocol::Response::BlobTree {
-                id,
-                payload: bytes.into(),
-            }
-            .into(),
-            Err(error) => invalid(&error.to_string()).into(),
-        },
+        BlobTreeBodyItem::Node { node, .. } => protocol::Response::BlobTree {
+            id,
+            payload: node.encode().into(),
+        }
+        .into(),
     })
 }
 
@@ -458,7 +453,7 @@ const fn snapshot_participation_from_wire(
 fn snapshot_to_wire(snapshot: &SessionSnapshot) -> protocol::Snapshot {
     protocol::Snapshot {
         at_event: snapshot.at_event.get(),
-        root: snapshot.root.into(),
+        root: snapshot.root,
     }
 }
 
@@ -511,18 +506,17 @@ mod tests {
         let sequencer = LocalSequencer::<S>::recover(view).await.unwrap();
         let session =
             sea_core::factory::PassThroughSession::new(sequencer.open_session(None).await.unwrap());
-        let mut payload = vec![7; 128 * 1024];
-        let tree = session
+        let payload = vec![7; 128 * 1024];
+        let id = session
             .put_blob(bytes::Bytes::from(payload.clone()))
             .await
             .unwrap();
-        let id = protocol::TreeId::from(tree);
         let position = session
             .submit(sea_core::EventSubmission {
                 reference: None,
                 event: sea_core::Event {
                     payload: bytes::Bytes::new(),
-                    blob_tree: Some(tree),
+                    blob_tree: Some(id),
                 },
             })
             .await
@@ -536,7 +530,7 @@ mod tests {
                 None,
                 None,
                 sea_core::SessionSnapshot {
-                    root: tree,
+                    root: id,
                     at_event: position,
                 },
             )
@@ -557,10 +551,6 @@ mod tests {
             .unwrap()
             .unwrap()
             .path();
-        let mut stored = std::fs::read(&file).unwrap();
-        stored[33] = 4;
-        payload[0] = 4;
-        std::fs::write(&file, stored).unwrap();
         let dispatcher = SessionDispatcher::new(Arc::new(session));
         let request = protocol::Request::GetBlobTrees {
             roots: vec![id],
@@ -594,7 +584,7 @@ mod tests {
             .write(true)
             .open(&file)
             .unwrap()
-            .set_len(33)
+            .set_len(0)
             .unwrap();
         assert_eq!(
             body.collect().await.unwrap_err().kind(),
@@ -605,7 +595,7 @@ mod tests {
             .write(true)
             .open(file)
             .unwrap()
-            .set_len(33 + large_length)
+            .set_len(large_length)
             .unwrap();
         let mut large_demand = dispatcher
             .content_request(protocol::Request::GetBlobTrees {
@@ -621,8 +611,8 @@ mod tests {
         drop((body, large_demand));
         let mut oversized = dispatcher.session.open_blob_trees(
             vec![
-                id.into(),
-                sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"absent")),
+                id,
+                sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"absent")),
             ],
             sea_core::BlobTreeHint::default(),
         );
@@ -724,7 +714,7 @@ mod tests {
                 reference: None,
                 event: protocol::Event {
                     payload: Vec::new(),
-                    blob_tree: Some(protocol::TreeId::Blob(id)),
+                    blob_tree: Some(sea_core::BlobTreeId::from(id)),
                 },
             })
             .await
@@ -737,7 +727,7 @@ mod tests {
                     fence,
                     expected_parent: None,
                     at_event: position,
-                    root: protocol::TreeId::Blob(id),
+                    root: sea_core::BlobTreeId::from(id),
                 })
                 .await,
             protocol::Response::Snapshot(Some(_))
@@ -776,7 +766,7 @@ mod tests {
         ));
         let mut fetched = dispatcher
             .content_request(protocol::Request::GetBlobTrees {
-                roots: vec![protocol::TreeId::Blob(id)],
+                roots: vec![sea_core::BlobTreeId::from(id)],
                 hint: protocol::LoadingHint::default(),
             })
             .await
@@ -793,7 +783,7 @@ mod tests {
         else {
             panic!("blob fetch should return bytes");
         };
-        assert_eq!(fetched_id, protocol::TreeId::Blob(id));
+        assert_eq!(fetched_id, sea_core::BlobTreeId::from(id));
         assert_eq!(payload, b"content-2");
         assert!(fetched.next().await.is_none());
 
@@ -901,7 +891,7 @@ mod tests {
         else {
             panic!("blob missing");
         };
-        let root = protocol::TreeId::Blob(id);
+        let root = sea_core::BlobTreeId::from(id);
         let mut expected_parent = None;
         for (_, position) in positions {
             assert_eq!(
@@ -952,10 +942,13 @@ mod tests {
         };
         for (root, message) in [
             (
-                protocol::TreeId::Blob([0; 32]),
+                sea_core::BlobTreeId::from([0; 32]),
                 "snapshot tree is unavailable",
             ),
-            (protocol::TreeId::Blob(id), "snapshot event is unavailable"),
+            (
+                sea_core::BlobTreeId::from(id),
+                "snapshot event is unavailable",
+            ),
         ] {
             assert_eq!(
                 dispatcher
@@ -996,10 +989,10 @@ mod tests {
         else {
             panic!("missing leaf")
         };
-        let leaf = protocol::TreeId::Blob(id);
+        let leaf = sea_core::BlobTreeId::from(id);
         let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
             .content_request(protocol::Request::PutNode {
-                node: sea_core::BlobTreeNode::new(vec![leaf.into(); 2]),
+                node: sea_core::BlobTreeNode::new(vec![leaf; 2]),
             })
             .await
             .unwrap()
@@ -1008,7 +1001,7 @@ mod tests {
         else {
             panic!("missing node")
         };
-        let root = protocol::TreeId::Node(id);
+        let root = sea_core::BlobTreeId::from(id);
         for (max_extra_items, expected) in [(0, 1), (1, 2)] {
             let responses: Vec<_> = dispatcher
                 .content_request(protocol::Request::GetBlobTrees {
@@ -1030,7 +1023,7 @@ mod tests {
             };
             assert_eq!(*id, root);
             let node = sea_core::BlobTreeNode::decode(payload).unwrap();
-            assert_eq!(node.children(), &[sea_core::BlobTreeId::from(leaf); 2]);
+            assert_eq!(node.children(), &[leaf; 2]);
             if expected == 2 {
                 assert_eq!(
                     responses[1],
@@ -1043,7 +1036,7 @@ mod tests {
         }
         let mut missing = dispatcher
             .content_request(protocol::Request::GetBlobTrees {
-                roots: vec![protocol::TreeId::Blob([0; 32])],
+                roots: vec![sea_core::BlobTreeId::from([0; 32])],
                 hint: protocol::LoadingHint::default(),
             })
             .await
@@ -1089,7 +1082,7 @@ mod tests {
             else {
                 panic!("missing root")
             };
-            let root = protocol::TreeId::Blob(id);
+            let root = sea_core::BlobTreeId::from(id);
             let protocol::Response::EventCommitted { position } = dispatcher
                 .author_request(protocol::Request::Submit {
                     reference: None,
@@ -1147,7 +1140,7 @@ mod tests {
     #[tokio::test]
     async fn oversized_prefetch_is_rejected_before_encoding_and_boundary_is_exact() {
         let limit = protocol::LOAD_CONTENT_MAX_ITEM_BYTES;
-        let payload = vec![0; limit - 41];
+        let payload = vec![0; limit - 40];
         let item = sea_core::BlobTreeBodyItem::Blob {
             id: sea_core::BlobId::for_bytes(&payload),
             body: bytes::Bytes::from(payload).into(),
@@ -1163,7 +1156,7 @@ mod tests {
             .len(),
             limit
         );
-        let payload = vec![0; limit - 40];
+        let payload = vec![0; limit - 39];
         let item = sea_core::BlobTreeBodyItem::Blob {
             id: sea_core::BlobId::for_bytes(&payload),
             body: bytes::Bytes::from(payload).into(),
@@ -1191,10 +1184,10 @@ mod tests {
         else {
             panic!("missing leaf")
         };
-        let leaf = protocol::TreeId::Blob(id);
+        let leaf = sea_core::BlobTreeId::from(id);
         let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
             .content_request(protocol::Request::PutNode {
-                node: sea_core::BlobTreeNode::new(vec![leaf.into()]),
+                node: sea_core::BlobTreeNode::new(vec![leaf]),
             })
             .await
             .unwrap()
@@ -1203,7 +1196,7 @@ mod tests {
         else {
             panic!("missing node")
         };
-        let root = protocol::TreeId::Node(id);
+        let root = sea_core::BlobTreeId::from(id);
         let mut coordination = dispatcher
             .snapshot_stream(protocol::Request::OpenSnapshotStream {
                 authority: Vec::new(),
@@ -1272,7 +1265,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            matches!(demand.next().await, Some(SeaContentResponse::Blob { id, body }) if protocol::TreeId::Blob(id) == leaf && body.len() == protocol::LOAD_CONTENT_MAX_ITEM_BYTES as u64)
+            matches!(demand.next().await, Some(SeaContentResponse::Blob { id, body }) if sea_core::BlobTreeId::from(id) == leaf && body.len() == protocol::LOAD_CONTENT_MAX_ITEM_BYTES as u64)
         );
         assert!(demand.next().await.is_none());
     }

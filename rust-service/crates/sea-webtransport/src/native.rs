@@ -15,9 +15,9 @@ use futures_util::{
     stream,
 };
 use sea_core::{
-    ArchiveEventStream, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
-    ErrorKind, EventPosition, MonitoredStreamItem, MonitoredStreamProgress, MonitoredStreamStatus,
-    SessionSnapshot,
+    ArchiveEventStream, BlobId, BlobTreeId, BlobTreeIdKind, BlobTreeNode, BlobTreeNodeId,
+    ClassifiedError, ErrorKind, EventPosition, MonitoredStreamItem, MonitoredStreamProgress,
+    MonitoredStreamStatus, SessionSnapshot,
     archive::{
         CommittedEvent, EventSubmission, SessionCommittedEvent, SessionId, SessionStream,
         SnapshotParticipation,
@@ -631,7 +631,7 @@ where
     /// Converts both wire identities without reading content or history.
     fn snapshot_from_wire(snapshot: &protocol::Snapshot) -> SessionSnapshot {
         SessionSnapshot {
-            root: snapshot.root.into(),
+            root: snapshot.root,
             at_event: EventPosition::new(snapshot.at_event),
         }
     }
@@ -873,11 +873,7 @@ where
                 )));
             }
             let first = roots.first().copied();
-            let request = protocol::Request::demand_request(
-                roots.into_iter().map(Into::into).collect(),
-                hint,
-                client.limits,
-            )?;
+            let request = protocol::Request::demand_request(roots, hint, client.limits)?;
             let permit = permits
                 .acquire_owned()
                 .await
@@ -972,9 +968,7 @@ where
             })
             .await?
         {
-            protocol::Response::BlobStored { id } => Ok(BlobTreeId::Blob(
-                BlobId::from_bytes(&id).expect("fixed blob identity"),
-            )),
+            protocol::Response::BlobStored { id } => stored_id(BlobId::from_bytes(&id)),
             response => Err(response_error(response)),
         }
     }
@@ -984,9 +978,7 @@ where
             .one_content_response(protocol::Request::PutNode { node })
             .await?
         {
-            protocol::Response::NodeStored { id } => Ok(BlobTreeId::Node(
-                BlobTreeNodeId::from_bytes(&id).expect("fixed node identity"),
-            )),
+            protocol::Response::NodeStored { id } => stored_id(BlobTreeNodeId::from_bytes(&id)),
             response => Err(response_error(response)),
         }
     }
@@ -1008,39 +1000,36 @@ where
         let mut supplied = std::collections::HashSet::new();
         while let Some((nodes, depth)) = pending.pop() {
             let request = protocol::Request::PutNodes(nodes);
-            let mut responses =
-                match self.exchange(&request).await {
-                    Ok(responses) => responses,
-                    Err(error) => {
-                        if depth < 3
-                            && error.request_timed_out()
-                            && let protocol::Request::PutNodes(mut batch) = request
-                            && batch.len() > 1
-                        {
-                            let Ok(first) =
-                                sea_core::node_batch::validate(&batch, self.node_frame_limit())
-                            else {
-                                return Err(error);
-                            };
-                            let mut keep = first.into_iter();
-                            batch.retain(|_| keep.next().unwrap_or(false));
-                            if batch.len() < 2 {
-                                return Err(error);
-                            }
-                            if depth == 0 {
-                                // A child supplied in a completed prefix is not an external miss.
-                                supplied.extend(batch.iter().map(|node| {
-                                    BlobTreeId::Node(node.id().expect("validated node"))
-                                }));
-                            }
-                            let suffix = batch.split_off(batch.len() / 2);
-                            pending.push((suffix, depth + 1));
-                            pending.push((batch, depth + 1));
-                            continue;
+            let mut responses = match self.exchange(&request).await {
+                Ok(responses) => responses,
+                Err(error) => {
+                    if depth < 3
+                        && error.request_timed_out()
+                        && let protocol::Request::PutNodes(mut batch) = request
+                        && batch.len() > 1
+                    {
+                        let Ok(first) =
+                            sea_core::node_batch::validate(&batch, self.node_frame_limit())
+                        else {
+                            return Err(error);
+                        };
+                        let mut keep = first.into_iter();
+                        batch.retain(|_| keep.next().unwrap_or(false));
+                        if batch.len() < 2 {
+                            return Err(error);
                         }
-                        return Err(error);
+                        if depth == 0 {
+                            // A child supplied in a completed prefix is not an external miss.
+                            supplied.extend(batch.iter().map(|node| BlobTreeId::from(node.id())));
+                        }
+                        let suffix = batch.split_off(batch.len() / 2);
+                        pending.push((suffix, depth + 1));
+                        pending.push((batch, depth + 1));
+                        continue;
                     }
-                };
+                    return Err(error);
+                }
+            };
             match responses.pop() {
                 Some(protocol::Response::NodesUploaded(UploadOutcome::Complete)) => {}
                 Some(protocol::Response::NodesUploaded(UploadOutcome::Missing(first, rest))) => {
@@ -1177,7 +1166,7 @@ where
                 fence,
                 expected_parent: expected_parent.map(EventPosition::get),
                 at_event: snapshot.at_event.get(),
-                root: snapshot.root.into(),
+                root: snapshot.root,
             })
             .await?
         {
@@ -1309,12 +1298,12 @@ fn blob_tree_from_response(
 ) -> Result<sea_core::session::BlobTreeItem, SeaClientError> {
     use sea_core::session::BlobTreeItem;
     match response {
-        protocol::Response::BlobTree { id, payload } => match BlobTreeId::from(id) {
-            BlobTreeId::Blob(id) => Ok(BlobTreeItem::Blob {
+        protocol::Response::BlobTree { id, payload } => match id.kind() {
+            BlobTreeIdKind::Blob(id) => Ok(BlobTreeItem::Blob {
                 id,
                 bytes: Bytes::from(payload),
             }),
-            BlobTreeId::Node(id) if BlobTreeNodeId::for_encoded_bytes(&payload) == id => {
+            BlobTreeIdKind::Node(id) if BlobTreeNodeId::for_encoded_bytes(&payload) == id => {
                 let node = BlobTreeNode::decode(&payload).map_err(|error| {
                     SeaClientError::new(SeaClientErrorReason::Service(
                         protocol::ErrorKind::Corrupt,
@@ -1323,7 +1312,7 @@ fn blob_tree_from_response(
                 })?;
                 Ok(BlobTreeItem::Node { id, node })
             }
-            BlobTreeId::Node(_) => Err(SeaClientError::new(SeaClientErrorReason::Service(
+            BlobTreeIdKind::Node(_) => Err(SeaClientError::new(SeaClientErrorReason::Service(
                 protocol::ErrorKind::Corrupt,
                 "blob-tree digest mismatch".to_owned(),
             ))),
@@ -1333,6 +1322,18 @@ fn blob_tree_from_response(
         )),
         response => Err(response_error(response)),
     }
+}
+
+/// Rejects an acknowledgment that identifies the other kind of content.
+fn stored_id(
+    id: Result<impl Into<BlobTreeId>, sea_core::BlobTreeError>,
+) -> Result<BlobTreeId, SeaClientError> {
+    id.map(Into::into).map_err(|error| {
+        SeaClientError::new(SeaClientErrorReason::Service(
+            protocol::ErrorKind::Corrupt,
+            error.to_string(),
+        ))
+    })
 }
 
 fn response_error(response: protocol::Response) -> SeaClientError {
@@ -1352,7 +1353,7 @@ mod tests {
 
     fn blob_response(value: u8) -> Response {
         Response::BlobTree {
-            id: protocol::TreeId::Blob(*BlobId::for_bytes(&[value]).as_bytes()),
+            id: sea_core::BlobTreeId::from(*BlobId::for_bytes(&[value]).as_bytes()),
             payload: vec![value],
         }
     }
@@ -2007,13 +2008,13 @@ mod tests {
     async fn batch_refuses_invalid_dependencies_and_incomplete_responses() {
         use sea_core::node_batch::UploadOutcome;
         let empty = BlobTreeNode::default();
-        let supplied = BlobTreeId::Node(empty.id().unwrap());
-        let external = BlobTreeId::Blob(BlobId::for_bytes(b"external"));
+        let supplied = BlobTreeId::from(empty.id());
+        let external = BlobTreeId::from(BlobId::for_bytes(b"external"));
         let batch = vec![empty, BlobTreeNode::new(vec![supplied, external])];
         for (result, complete) in [
             (UploadOutcome::Missing(supplied, vec![]), true),
             (
-                UploadOutcome::Missing(BlobTreeId::Blob(BlobId::for_bytes(b"foreign")), vec![]),
+                UploadOutcome::Missing(BlobTreeId::from(BlobId::for_bytes(b"foreign")), vec![]),
                 true,
             ),
             (UploadOutcome::Complete, false),
@@ -2047,6 +2048,40 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn acknowledgment_identifying_the_other_kind_is_corrupt() {
+        let blob = *BlobId::for_bytes(b"stored").as_bytes();
+        let node = *BlobTreeNode::default().id().as_bytes();
+        for response in [
+            Response::BlobStored { id: node },
+            Response::NodeStored { id: blob },
+        ] {
+            let (sender, incoming) = mpsc::unbounded_channel();
+            for response in [
+                &Response::Acknowledged,
+                &response,
+                &Response::ResponseComplete,
+            ] {
+                reply(&sender, StreamRole::Content, response);
+            }
+            let (client, _events) = opening_client_with_streams(
+                None,
+                vec![OpeningStream {
+                    incoming,
+                    cancelled: None,
+                    received: None,
+                }],
+            )
+            .await;
+            let result = if matches!(response, Response::BlobStored { .. }) {
+                client.put_blob(Bytes::from_static(b"stored")).await
+            } else {
+                client.put_node(BlobTreeNode::default()).await
+            };
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::Corrupt);
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn batch_failure_survives_a_stalled_completion_without_retry() {
         let (sender, incoming) = mpsc::unbounded_channel();
@@ -2069,7 +2104,7 @@ mod tests {
         )
         .await;
         let first = BlobTreeNode::default();
-        let parent = BlobTreeNode::new(vec![BlobTreeId::Node(first.id().unwrap())]);
+        let parent = BlobTreeNode::new(vec![BlobTreeId::from(first.id())]);
         let error = client.put_nodes(vec![first, parent]).await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Ambiguous);
         assert!(sender.is_closed());
@@ -2079,7 +2114,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn batch_deadline_splits_only_immutable_multi_node_uploads() {
         use sea_core::node_batch::UploadOutcome;
-        let supplied = BlobTreeId::Node(BlobTreeNode::default().id().unwrap());
+        let supplied = BlobTreeId::from(BlobTreeNode::default().id());
         for suffix in [
             None,
             Some(UploadOutcome::Complete),
@@ -2212,7 +2247,7 @@ mod tests {
             for with_snapshot in [false, true] {
                 let (client, events) = opening_client(reference).await;
                 let snapshot = protocol::Snapshot {
-                    root: protocol::TreeId::Blob([3; 32]),
+                    root: sea_core::BlobTreeId::from([3; 32]),
                     at_event: 5,
                 };
                 if with_snapshot {
@@ -2241,7 +2276,7 @@ mod tests {
                 assert!(client.event_stream.lock().await.is_none());
                 assert_eq!(load.snapshot.as_ref().map(|value| value.at_event), cursor);
                 if let Some(loaded) = &load.snapshot {
-                    assert_eq!(protocol::TreeId::from(loaded.root), snapshot.root);
+                    assert_eq!(loaded.root, snapshot.root);
                 }
                 assert!(matches!(
                     load.events.next().now_or_never()
@@ -2299,30 +2334,30 @@ mod tests {
         let id = BlobId::for_bytes(&payload);
         assert!(
             blob_tree_from_response(Response::BlobTree {
-                id: protocol::TreeId::Blob(*id.as_bytes()),
+                id: sea_core::BlobTreeId::from(*id.as_bytes()),
                 payload: payload.clone(),
             })
             .is_ok()
         );
         assert!(
             blob_tree_from_response(Response::BlobTree {
-                id: protocol::TreeId::Blob(*id.as_bytes()),
+                id: sea_core::BlobTreeId::from(*id.as_bytes()),
                 payload: vec![4],
             })
             .is_ok()
         );
         let node = BlobTreeNode::default();
-        let (encoded, id) = node.encode_with_id().unwrap();
+        let (encoded, id) = node.encode_with_id();
         assert!(
             blob_tree_from_response(Response::BlobTree {
-                id: protocol::TreeId::Node(*id.as_bytes()),
+                id: sea_core::BlobTreeId::from(*id.as_bytes()),
                 payload: encoded.to_vec(),
             })
             .is_ok()
         );
         assert!(
             blob_tree_from_response(Response::BlobTree {
-                id: protocol::TreeId::Node(*id.as_bytes()),
+                id: sea_core::BlobTreeId::from(*id.as_bytes()),
                 payload,
             })
             .is_err()
@@ -2354,7 +2389,7 @@ mod tests {
         let frame = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::BlobTree {
-                id: protocol::TreeId::Blob([0; 32]),
+                id: sea_core::BlobTreeId::from([0; 32]),
                 payload: vec![42; 16 * 1024],
             },
             protocol::Limits::default(),
@@ -2450,14 +2485,14 @@ mod tests {
                     &sender,
                     StreamRole::Event,
                     &Response::BlobTree {
-                        id: protocol::TreeId::Blob(*id.as_bytes()),
+                        id: sea_core::BlobTreeId::from(*id.as_bytes()),
                         payload: bytes,
                     },
                 );
                 reply(&sender, StreamRole::Event, &Response::LoadContentComplete);
                 assert_eq!(
                     loaded.content.next().await.unwrap().unwrap().id(),
-                    BlobTreeId::Blob(id)
+                    BlobTreeId::from(id)
                 );
                 assert!(loaded.content.next().await.is_none());
                 assert!(loaded.events.next().await.unwrap().is_ok());
@@ -2492,7 +2527,7 @@ mod tests {
                 &sender,
                 StreamRole::Event,
                 &Response::BlobTree {
-                    id: protocol::TreeId::Blob(*BlobId::for_bytes(&payload).as_bytes()),
+                    id: sea_core::BlobTreeId::from(*BlobId::for_bytes(&payload).as_bytes()),
                     payload,
                 },
             );
@@ -2522,7 +2557,7 @@ mod tests {
             .await
             .unwrap();
         let response = Response::BlobTree {
-            id: protocol::TreeId::Blob([0; 32]),
+            id: sea_core::BlobTreeId::from([0; 32]),
             payload: vec![0; protocol::LOAD_CONTENT_MAX_ITEM_BYTES - 1024],
         };
         let count = protocol::LOAD_CONTENT_WINDOW_BYTES / protocol::load_response_bytes(&response);
@@ -2549,7 +2584,7 @@ mod tests {
             &sender,
             StreamRole::Event,
             &Response::LoadSnapshot(protocol::Snapshot {
-                root: protocol::TreeId::Blob([3; 32]),
+                root: sea_core::BlobTreeId::from([3; 32]),
                 at_event: 5,
             }),
         );
@@ -2624,8 +2659,8 @@ mod tests {
             let id = BlobId::for_bytes(&[3]);
             let mut items = client.get_blob_trees(
                 vec![
-                    BlobTreeId::Blob(id),
-                    BlobTreeId::Blob(BlobId::for_bytes(&[4])),
+                    BlobTreeId::from(id),
+                    BlobTreeId::from(BlobId::for_bytes(&[4])),
                 ],
                 sea_core::BlobTreeHint::default(),
             );
@@ -2636,7 +2671,7 @@ mod tests {
                     &sender,
                     StreamRole::Content,
                     &Response::BlobTree {
-                        id: protocol::TreeId::Blob(*BlobId::for_bytes(&[byte]).as_bytes()),
+                        id: sea_core::BlobTreeId::from(*BlobId::for_bytes(&[byte]).as_bytes()),
                         payload: vec![byte],
                     },
                 );
@@ -2645,7 +2680,7 @@ mod tests {
             if response == Some(3) {
                 assert_eq!(
                     items.next().await.unwrap().unwrap().id(),
-                    BlobTreeId::Blob(id)
+                    BlobTreeId::from(id)
                 );
                 assert!(items.next().await.is_none());
                 assert_eq!(content_counts(&client), (1, 0, 0));

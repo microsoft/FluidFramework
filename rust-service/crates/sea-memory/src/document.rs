@@ -16,8 +16,8 @@ use sea_core::storage::{
     StorageSurface,
 };
 use sea_core::{
-    BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, CommittedEvent, Durability,
-    ErrorKind, Event, EventPosition, map_monitored_stream,
+    BlobId, BlobTreeId, BlobTreeIdKind, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
+    CommittedEvent, Durability, ErrorKind, Event, EventPosition, map_monitored_stream,
 };
 use thiserror::Error;
 
@@ -99,9 +99,9 @@ struct BlobStorageData {
 impl BlobStorageData {
     /// Tests whole-tree availability using the [`Self`] closure invariant.
     fn contains_tree(&self, id: BlobTreeId) -> bool {
-        match id {
-            BlobTreeId::Blob(id) => self.blobs.contains_key(&id),
-            BlobTreeId::Node(id) => self.nodes.contains_key(&id),
+        match id.kind() {
+            BlobTreeIdKind::Blob(id) => self.blobs.contains_key(&id),
+            BlobTreeIdKind::Node(id) => self.nodes.contains_key(&id),
         }
     }
 
@@ -122,7 +122,7 @@ impl BlobStorageData {
         {
             return Err(missing);
         }
-        let id = node.id().expect("node encoding checked before publication");
+        let id = node.id();
         self.nodes.entry(id).or_insert(node);
         Ok(id)
     }
@@ -706,7 +706,7 @@ impl BlobStore for MemoryBlobStore {
             .put_blob(blob);
         Ok(MemoryBlobHandle {
             document: self.opening.document.clone(),
-            id: BlobTreeId::Blob(id),
+            id: BlobTreeId::from(id),
         })
     }
 
@@ -726,8 +726,6 @@ impl BlobStore for MemoryBlobStore {
         &self,
         node: BlobTreeNode,
     ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
-        node.encoded_len()
-            .map_err(|_| MemoryStorageError::MissingContent)?;
         Ok(
             match self
                 .opening
@@ -740,7 +738,7 @@ impl BlobStore for MemoryBlobStore {
                 Err(id) => NodePublication::Missing(id, MemoryStorageError::MissingContent),
                 Ok(id) => NodePublication::Stored(MemoryBlobHandle {
                     document: self.opening.document.clone(),
-                    id: BlobTreeId::Node(id),
+                    id: BlobTreeId::from(id),
                 }),
             },
         )
@@ -1446,7 +1444,7 @@ mod tests {
     async fn raw_event_archive_keeps_blob_ids_opaque_but_reopen_checks_dependencies() {
         let storage = MemoryStorage::new();
         let created = storage.create_document().await.unwrap();
-        let missing = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
+        let missing = BlobTreeId::from(BlobId::for_bytes(b"missing"));
         let handle = created
             .components
             .events
@@ -1714,18 +1712,18 @@ mod tests {
     fn content_publication_preserves_closure_and_deduplicates() {
         let mut content = BlobStorageData::default();
         let payload = Bytes::from_static(b"leaf");
-        let leaf = BlobTreeId::Blob(content.put_blob(PrehashedBlob::new(payload.clone())));
+        let leaf = BlobTreeId::from(content.put_blob(PrehashedBlob::new(payload.clone())));
         let child = BlobTreeNode::new(vec![leaf]);
         let child_id = content.put_node(child.clone()).unwrap();
         let parent =
-            BlobTreeNode::new(vec![BlobTreeId::Node(child_id), BlobTreeId::Node(child_id)]);
+            BlobTreeNode::new(vec![BlobTreeId::from(child_id), BlobTreeId::from(child_id)]);
         let parent_id = content.put_node(parent.clone()).unwrap();
         let empty = BlobTreeNode::default();
         let empty_id = content.put_node(empty.clone()).unwrap();
 
         assert_eq!(
             leaf,
-            BlobTreeId::Blob(content.put_blob(PrehashedBlob::new(payload.clone())))
+            BlobTreeId::from(content.put_blob(PrehashedBlob::new(payload.clone())))
         );
         assert_eq!(content.put_node(child.clone()).unwrap(), child_id);
         assert_eq!(content.put_node(parent.clone()).unwrap(), parent_id);
@@ -1740,9 +1738,9 @@ mod tests {
         );
         for id in [
             leaf,
-            BlobTreeId::Node(child_id),
-            BlobTreeId::Node(parent_id),
-            BlobTreeId::Node(empty_id),
+            BlobTreeId::from(child_id),
+            BlobTreeId::from(parent_id),
+            BlobTreeId::from(empty_id),
         ] {
             assert!(content.contains_tree(id));
         }
@@ -1752,10 +1750,10 @@ mod tests {
     #[test]
     fn content_publication_rejects_missing_children_without_mutation() {
         let mut content = BlobStorageData::default();
-        let leaf = BlobTreeId::Blob(content.put_blob(PrehashedBlob::new(Bytes::new())));
-        let missing_leaf = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
+        let leaf = BlobTreeId::from(content.put_blob(PrehashedBlob::new(Bytes::new())));
+        let missing_leaf = BlobTreeId::from(BlobId::for_bytes(b"missing"));
         let missing_node = BlobTreeNode::new(vec![missing_leaf]);
-        let missing_node_id = BlobTreeId::Node(missing_node.id().unwrap());
+        let missing_node_id = BlobTreeId::from(missing_node.id());
         let original_blobs = content.blobs.clone();
         let original_nodes = content.nodes.clone();
 
@@ -1852,14 +1850,14 @@ mod tests {
             Err(MemoryStorageError::MissingContent)
         ));
         let tree = store.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(id) = tree.id() else {
+        let BlobTreeIdKind::Node(id) = tree.id().kind() else {
             panic!("node handle");
         };
         assert_eq!(store.get_node(id).await.unwrap(), node);
         let nested = BlobTreeNode::new(vec![tree.id()]);
         let nested_handle = store.put_node(nested).await.unwrap();
         store.ensure_available(&nested_handle).await.unwrap();
-        let BlobTreeId::Blob(blob_id) = handle.id() else {
+        let BlobTreeIdKind::Blob(blob_id) = handle.id().kind() else {
             panic!("blob handle");
         };
         assert_eq!(

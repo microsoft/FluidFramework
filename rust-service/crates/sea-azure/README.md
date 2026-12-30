@@ -14,7 +14,7 @@ The implementation uses a small signed REST client rather than an SDK retry pipe
 
 Each document has a checksummed block-blob manifest and a chain of append-blob journal segments.
 Blobs, nodes, events, snapshots, and checkpoints are typed records in that journal.
-Opening checks for the `SEAAZR02` manifest marker before acquiring a lease, then rereads and validates the manifest under that lease.
+Opening checks for the `SEAAZR03` manifest marker before acquiring a lease, then rereads and validates the manifest under that lease.
 Older manifests are incompatible. Use fresh storage.
 This keeps document-wide publication ordering under one writer instead of coordinating leases over independently writable component stores.
 The shared [remote adapter](../sea-remote/README.md) implements component semantics and validates record checksums and dependency closure.

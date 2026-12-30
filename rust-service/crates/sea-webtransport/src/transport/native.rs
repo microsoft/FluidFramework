@@ -272,7 +272,9 @@ mod tests {
                     &mut send,
                     StreamRole::Content,
                     &Response::BlobTree {
-                        id: protocol::TreeId::Blob(*sea_core::BlobId::for_bytes(&[1]).as_bytes()),
+                        id: sea_core::BlobTreeId::from(
+                            *sea_core::BlobId::for_bytes(&[1]).as_bytes(),
+                        ),
                         payload: vec![1],
                     },
                 )

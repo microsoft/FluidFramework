@@ -19,7 +19,7 @@ use sea_benchmarks::{
 use sea_compression::CompressionSession;
 use sea_core::SeaArchiveExt as _;
 use sea_core::{
-    ArchiveEventStream, BlobTreeId, Event, MonitoredStreamItem, SessionSnapshot,
+    ArchiveEventStream, BlobTreeIdKind, Event, MonitoredStreamItem, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
     storage::{
@@ -576,7 +576,7 @@ where
         if Some(snapshot.at_event) != records.last().map(|record| record.committed.position) {
             return Err("reopened session did not preserve its latest snapshot".to_owned());
         }
-        let BlobTreeId::Blob(root) = snapshot.root else {
+        let BlobTreeIdKind::Blob(root) = snapshot.root.kind() else {
             return Err("reopened session snapshot root is not a blob".to_owned());
         };
         let payload = session.get_blob(root).await.map_err(display_error)?;
@@ -758,7 +758,7 @@ where
         if Some(snapshot.at_event.id()) != records.last().map(|record| record.position) {
             return Err("reopened file stream did not preserve its latest snapshot".to_owned());
         }
-        let BlobTreeId::Blob(root) = snapshot.root.id() else {
+        let BlobTreeIdKind::Blob(root) = snapshot.root.id().kind() else {
             return Err("reopened file snapshot root is not a blob".to_owned());
         };
         let payload = storage

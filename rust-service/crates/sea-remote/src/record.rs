@@ -8,11 +8,11 @@ use crate::{Error, Result};
 /// Largest encoded record accepted by either provider, including framing owned by this adapter.
 pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024 - 4;
 /// Version marker prevents interpreting unrelated persisted formats as this journal.
-const MAGIC: &[u8] = b"SEAREM02";
+const MAGIC: &[u8] = b"SEAREM03";
 
 #[test]
 fn old_empty_node_record_is_rejected_even_with_a_valid_checksum() {
-    let mut old = b"SEAREM01\x01\0\0\0\0".to_vec();
+    let mut old = b"SEAREM02\x01\0\0\0\0".to_vec();
     old.extend_from_slice(BlobId::for_bytes(&old).as_bytes());
     assert!(Record::decode(&Bytes::from(old)).is_err());
 }
@@ -42,14 +42,11 @@ impl Record {
                 body.extend_from_slice(bytes);
             }
             Self::Node(node) => {
-                if !node
-                    .encoded_len()
-                    .is_ok_and(|n| n <= MAX_RECORD_BYTES - MAGIC.len() - 1 - 32)
-                {
+                if node.encoded_len() > MAX_RECORD_BYTES - MAGIC.len() - 1 - 32 {
                     return Err(Error::rejected("encoded record exceeds 4 MiB"));
                 }
                 body.put_u8(1);
-                body.extend_from_slice(&node.encode().map_err(|e| Error::rejected(e.to_string()))?);
+                body.extend_from_slice(&node.encode());
             }
             Self::Event(event) => {
                 body.put_u8(2);
@@ -57,14 +54,14 @@ impl Record {
                     None => body.put_u8(0),
                     Some(id) => {
                         body.put_u8(1);
-                        put_tree(&mut body, id);
+                        body.extend_from_slice(id.as_bytes());
                     }
                 }
                 body.extend_from_slice(&event.payload);
             }
             Self::Snapshot(root, position) => {
                 body.put_u8(3);
-                put_tree(&mut body, *root);
+                body.extend_from_slice(root.as_bytes());
                 body.put_u64(position.get());
             }
             Self::Checkpoint(bytes) => {
@@ -122,20 +119,6 @@ impl Record {
     }
 }
 
-/// Encodes the type tag and fixed-size content identity.
-fn put_tree(bytes: &mut BytesMut, id: BlobTreeId) {
-    match id {
-        BlobTreeId::Blob(id) => {
-            bytes.put_u8(0);
-            bytes.extend_from_slice(id.as_bytes());
-        }
-        BlobTreeId::Node(id) => {
-            bytes.put_u8(1);
-            bytes.extend_from_slice(id.as_bytes());
-        }
-    }
-}
-
 /// Takes a checked prefix without panicking on malformed remote data.
 fn take(bytes: &mut Bytes, count: usize) -> Result<Bytes> {
     if bytes.len() < count {
@@ -144,17 +127,7 @@ fn take(bytes: &mut Bytes, count: usize) -> Result<Bytes> {
     Ok(bytes.split_to(count))
 }
 
-/// Parses one typed content identity.
+/// Parses one content identity.
 fn get_tree(bytes: &mut Bytes) -> Result<BlobTreeId> {
-    let tag = take(bytes, 1)?[0];
-    let id = take(bytes, 32)?;
-    match tag {
-        0 => Ok(BlobTreeId::Blob(
-            BlobId::from_bytes(&id).map_err(|e| Error::corrupt(e.to_string()))?,
-        )),
-        1 => Ok(BlobTreeId::Node(
-            sea_core::BlobTreeNodeId::from_bytes(&id).map_err(|e| Error::corrupt(e.to_string()))?,
-        )),
-        _ => Err(Error::corrupt("content identity tag")),
-    }
+    BlobTreeId::from_bytes(&take(bytes, 32)?).map_err(|e| Error::corrupt(e.to_string()))
 }

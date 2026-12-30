@@ -70,7 +70,7 @@ impl ClassifiedError for FileStorageError {
 }
 
 /// Ordered references require a new marker even when a journal contains no content.
-const MAGIC: &[u8; 8] = b"SEANEXT3";
+const MAGIC: &[u8; 8] = b"SEANEXT4";
 /// Physical offset of the first frame in either journal.
 pub(crate) const RECORD_START: u64 = MAGIC.len() as u64;
 /// Length, complemented length, and content hash protect frame boundaries.
@@ -210,7 +210,7 @@ impl Journal {
         let cursor = if create {
             None
         } else {
-            atomic_file::read(&path.with_extension("cursor"))?
+            atomic_file::read_checked(&path.with_extension("cursor"))?
         };
         let (start, last_record_offset) = Self::decode_cursor(cursor.as_deref())?;
         let length = file.metadata()?.len();
@@ -311,7 +311,7 @@ impl Journal {
         {
             let mut cursor = boundary.to_be_bytes().to_vec();
             cursor.extend_from_slice(&last_record_offset.to_be_bytes());
-            atomic_file::write(&self.path.with_extension("cursor"), &cursor, self.durable)
+            atomic_file::write_checked(&self.path.with_extension("cursor"), &cursor, self.durable)
         }?;
         self.last_record_offset = last_record_offset;
         self.cursor = Some((boundary, last_record_offset));

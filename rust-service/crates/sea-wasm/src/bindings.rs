@@ -17,8 +17,8 @@ use futures_util::{
 };
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use sea_core::{
-    BlobId, BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
-    Event, EventPosition, EventSubmission, MonitoredStreamItem, SeaArchiveExt,
+    BlobId, BlobTreeHint, BlobTreeId, BlobTreeIdKind, BlobTreeItem, BlobTreeNode, BlobTreeNodeId,
+    ClassifiedError, Event, EventPosition, EventSubmission, MonitoredStreamItem, SeaArchiveExt,
     SeaSession as SessionContract, SessionId, SessionSnapshot, SessionStream, SnapshotCoordination,
     SnapshotParticipation,
     node_batch::{self, UploadOutcome},
@@ -110,7 +110,7 @@ impl SeaTreeId {
     /// Constructs a blob identity from its fixed-size digest.
     pub fn blob(bytes: &[u8]) -> Result<SeaTreeId, JsValue> {
         Ok(Self {
-            inner: BlobTreeId::Blob(
+            inner: BlobTreeId::from(
                 BlobId::from_bytes(bytes).map_err(|error| invalid(&error.to_string()))?,
             ),
         })
@@ -119,7 +119,7 @@ impl SeaTreeId {
     /// Constructs a node identity from its fixed-size digest.
     pub fn node(bytes: &[u8]) -> Result<SeaTreeId, JsValue> {
         Ok(Self {
-            inner: BlobTreeId::Node(
+            inner: BlobTreeId::from(
                 BlobTreeNodeId::from_bytes(bytes).map_err(|error| invalid(&error.to_string()))?,
             ),
         })
@@ -128,18 +128,15 @@ impl SeaTreeId {
     /// Returns the identity digest without consuming this object.
     #[wasm_bindgen(getter)]
     pub fn bytes(&self) -> Vec<u8> {
-        match self.inner {
-            BlobTreeId::Blob(id) => id.as_bytes().to_vec(),
-            BlobTreeId::Node(id) => id.as_bytes().to_vec(),
-        }
+        self.inner.as_bytes().to_vec()
     }
 
     /// Returns `blob` or `node`.
     #[wasm_bindgen(getter)]
     pub fn kind(&self) -> String {
-        match self.inner {
-            BlobTreeId::Blob(_) => "blob",
-            BlobTreeId::Node(_) => "node",
+        match self.inner.kind() {
+            BlobTreeIdKind::Blob(_) => "blob",
+            BlobTreeIdKind::Node(_) => "node",
         }
         .to_owned()
     }
@@ -304,7 +301,7 @@ impl SeaSession {
     /// Reads and decodes a blob through the configured decorator stack.
     #[wasm_bindgen(js_name = getBlob)]
     pub async fn get_blob(&self, id: &SeaTreeId) -> Result<Vec<u8>, JsValue> {
-        let BlobTreeId::Blob(id) = id.inner else {
+        let BlobTreeIdKind::Blob(id) = id.inner.kind() else {
             return Err(invalid("getBlob requires a blob identity"));
         };
         Ok(self
@@ -335,7 +332,7 @@ impl SeaSession {
         let children = array(children)?;
         let node = copy_node(children, children.length())?;
         Ok(SeaTreeId {
-            inner: BlobTreeId::Node(node.id().map_err(|error| invalid(&error.to_string()))?),
+            inner: BlobTreeId::from(node.id()),
         })
     }
 
@@ -406,7 +403,7 @@ impl SeaSession {
     /// Reads every typed child in position order.
     #[wasm_bindgen(js_name = getNode)]
     pub async fn get_node(&self, id: &SeaTreeId) -> Result<Array, JsValue> {
-        let BlobTreeId::Node(id) = id.inner else {
+        let BlobTreeIdKind::Node(id) = id.inner.kind() else {
             return Err(invalid("getNode requires a node identity"));
         };
         let node = self.inner.get_node(id).await.map_err(service_error)?;

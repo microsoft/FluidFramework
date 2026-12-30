@@ -83,7 +83,7 @@ Session setup without a decorator remains direct.
 
 ### Independent recovery delivery
 
-Protocol version 17 carries the ordinary and demand blob frame ceilings, recovery events and advisory snapshot content on the opening stream.
+Protocol version 18 carries the ordinary and demand blob frame ceilings, recovery events and advisory snapshot content on the opening stream.
 The host selects one load and uses that selection for both channels.
 Event delivery starts with an 8 MiB byte window and content delivery with 2 MiB; only consumption replenishes each independent window.
 Each message costs its opaque payload length plus a conservative 512-byte allowance for framing, fixed fields, allocations, and queue bookkeeping.

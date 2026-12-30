@@ -94,7 +94,7 @@ describe("Generated Rust binding ownership", () => {
 		const session = await open();
 		const blob = await session.putBlob(new Uint8Array([7]));
 		try {
-			const missing = bindings.SeaTreeId.node(new Uint8Array(32));
+			const missing = bindings.SeaTreeId.node(new Uint8Array(32).fill(0xff));
 			try {
 				await assert.rejects(session.putNode([blob, missing]), { kind: "Rejected" });
 			} finally {
@@ -102,6 +102,7 @@ describe("Generated Rust binding ownership", () => {
 			}
 			await assert.rejects(session.getNode(blob), { kind: "Rejected" });
 			assert.throws(() => bindings.SeaTreeId.blob(new Uint8Array()), { kind: "Rejected" });
+			assert.throws(() => bindings.SeaTreeId.node(blob.bytes), { kind: "Rejected" });
 			assert.deepEqual(await session.getBlob(blob), new Uint8Array([7]));
 		} finally {
 			blob.free();

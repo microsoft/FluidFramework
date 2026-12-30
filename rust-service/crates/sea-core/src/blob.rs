@@ -6,13 +6,14 @@
 use std::{error::Error, fmt};
 
 use blake3::Hasher;
-use bytes::{Buf as _, Bytes};
+use bytes::Bytes;
 
-const CONTENT_ID_BYTES: usize = 32;
-const BLOB_DOMAIN: &[u8] = b"sea:blob:v2\0";
-const NODE_DOMAIN: &[u8] = b"sea:node:v1\0";
-/// One kind tag followed by the stored identity.
-pub(crate) const CHILD_BYTES: usize = 1 + CONTENT_ID_BYTES;
+/// Encoded size of one identity, including its kind.
+pub(crate) const CONTENT_ID_BYTES: usize = 32;
+const BLOB_DOMAIN: bool = false;
+const NODE_DOMAIN: bool = true;
+/// Bit of the first identity byte that holds the domain.
+const DOMAIN_BIT: u8 = 0x80;
 
 /// A malformed content identity or blob-node value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -22,14 +23,13 @@ pub enum BlobTreeError {
         /// Number of bytes supplied by the caller.
         actual: usize,
     },
-    /// The count or encoded size exceeds the representable range.
-    TooManyChildren,
-    /// A canonical node encoding ended before all declared fields were available.
-    TruncatedNode,
-    /// A node child used an unknown type tag.
-    InvalidChildTag(u8),
-    /// Bytes remained after the declared node entries.
-    TrailingNodeBytes,
+    /// The domain bit of an identity names the other kind of content.
+    WrongKind,
+    /// A node encoding was not a whole number of identities.
+    InvalidNodeLength {
+        /// Number of bytes supplied by the caller.
+        actual: usize,
+    },
 }
 
 impl fmt::Display for BlobTreeError {
@@ -41,30 +41,26 @@ impl fmt::Display for BlobTreeError {
                     "content identity has {actual} bytes; expected 32"
                 )
             }
-            Self::TooManyChildren => formatter.write_str("node has too many children"),
-            Self::TruncatedNode => formatter.write_str("blob-node encoding is truncated"),
-            Self::InvalidChildTag(tag) => write!(formatter, "invalid blob-tree child tag {tag}"),
-            Self::TrailingNodeBytes => formatter.write_str("blob-node encoding has trailing bytes"),
+            Self::WrongKind => formatter.write_str("content identity has the wrong kind"),
+            Self::InvalidNodeLength { actual } => {
+                write!(
+                    formatter,
+                    "node has {actual} bytes; expected a multiple of 32"
+                )
+            }
         }
     }
 }
 
 impl Error for BlobTreeError {}
 
-/// The domain-separated BLAKE3 identity of an immutable binary leaf.
+/// The BLAKE3 identity of an immutable binary leaf, with a clear domain bit.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BlobId([u8; CONTENT_ID_BYTES]);
 
 /// Incremental equivalent of [`BlobId::for_bytes`] for exact-length uploads.
+#[derive(Default)]
 pub struct BlobHasher(Hasher);
-
-impl Default for BlobHasher {
-    fn default() -> Self {
-        let mut hash = Hasher::new();
-        hash.update(BLOB_DOMAIN);
-        Self(hash)
-    }
-}
 
 impl BlobHasher {
     /// Adds the next contiguous bytes in storage order.
@@ -75,7 +71,7 @@ impl BlobHasher {
     /// Returns the identity of all supplied bytes.
     #[must_use]
     pub fn finish(self) -> BlobId {
-        BlobId(*self.0.finalize().as_bytes())
+        BlobId(with_domain(BLOB_DOMAIN, self.0.finalize()))
     }
 }
 
@@ -90,9 +86,12 @@ impl BlobId {
     ///
     /// # Errors
     ///
-    /// Returns an error when `bytes` is not exactly 32 bytes.
+    /// Returns an error when `bytes` is not exactly 32 bytes or identifies the other kind.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BlobTreeError> {
-        Ok(Self(content_id_bytes(bytes)?))
+        match BlobTreeId::from_bytes(bytes)?.kind() {
+            BlobTreeIdKind::Blob(id) => Ok(id),
+            BlobTreeIdKind::Node(_) => Err(BlobTreeError::WrongKind),
+        }
     }
 
     /// Returns the canonical identity bytes.
@@ -102,7 +101,7 @@ impl BlobId {
     }
 }
 
-/// The domain-separated BLAKE3 identity of an immutable node.
+/// The BLAKE3 identity of an immutable node, with a set domain bit.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BlobTreeNodeId([u8; CONTENT_ID_BYTES]);
 
@@ -119,9 +118,12 @@ impl BlobTreeNodeId {
     ///
     /// # Errors
     ///
-    /// Returns an error when `bytes` is not exactly 32 bytes.
+    /// Returns an error when `bytes` is not exactly 32 bytes or identifies the other kind.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, BlobTreeError> {
-        Ok(Self(content_id_bytes(bytes)?))
+        match BlobTreeId::from_bytes(bytes)?.kind() {
+            BlobTreeIdKind::Node(id) => Ok(id),
+            BlobTreeIdKind::Blob(_) => Err(BlobTreeError::WrongKind),
+        }
     }
 
     /// Returns the canonical identity bytes.
@@ -131,13 +133,85 @@ impl BlobTreeNodeId {
     }
 }
 
-/// The typed identity of a blob-tree leaf or node.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum BlobTreeId {
+/// The identity of a blob-tree leaf or node.
+///
+/// Every 32-byte value is a valid identity, whose [`kind`](Self::kind) is its domain bit.
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+pub struct BlobTreeId([u8; CONTENT_ID_BYTES]);
+
+/// A [`BlobTreeId`] resolved to the kind of content it identifies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlobTreeIdKind {
     /// An immutable binary leaf.
     Blob(BlobId),
     /// An immutable sequence of child identities.
     Node(BlobTreeNodeId),
+}
+
+impl BlobTreeId {
+    /// Parses one raw identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `bytes` is not exactly 32 bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, BlobTreeError> {
+        bytes
+            .try_into()
+            .map(Self)
+            .map_err(|_| BlobTreeError::InvalidIdLength {
+                actual: bytes.len(),
+            })
+    }
+
+    /// Returns the canonical identity bytes, which include the kind.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; CONTENT_ID_BYTES] {
+        &self.0
+    }
+
+    /// Returns whether an identity with this first byte is a node.
+    ///
+    /// This finds the kind before the rest of an encoded identity is available.
+    /// Prefer [`Self::kind`] for a complete identity.
+    #[must_use]
+    pub const fn is_node_prefix(first_byte: u8) -> bool {
+        first_byte & DOMAIN_BIT != 0
+    }
+
+    /// Returns the typed identity without reading the content.
+    #[must_use]
+    pub const fn kind(self) -> BlobTreeIdKind {
+        if Self::is_node_prefix(self.0[0]) {
+            BlobTreeIdKind::Node(BlobTreeNodeId(self.0))
+        } else {
+            BlobTreeIdKind::Blob(BlobId(self.0))
+        }
+    }
+}
+
+impl fmt::Debug for BlobTreeId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.kind().fmt(formatter)
+    }
+}
+
+impl From<[u8; CONTENT_ID_BYTES]> for BlobTreeId {
+    fn from(bytes: [u8; CONTENT_ID_BYTES]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<BlobId> for BlobTreeId {
+    fn from(id: BlobId) -> Self {
+        Self(id.0)
+    }
+}
+
+impl From<BlobTreeNodeId> for BlobTreeId {
+    fn from(id: BlobTreeNodeId) -> Self {
+        Self(id.0)
+    }
 }
 
 /// Ordered typed references. Empty nodes and repeated references are valid.
@@ -162,138 +236,115 @@ impl BlobTreeNode {
         &self.children
     }
 
-    /// Returns the canonical size before allocating a buffer.
-    ///
-    /// # Errors
-    /// Rejects counts outside `u32` or sizes not representable by a byte slice.
-    pub fn encoded_len(&self) -> Result<usize, BlobTreeError> {
-        let count =
-            u32::try_from(self.children.len()).map_err(|_| BlobTreeError::TooManyChildren)?;
-        encoded_size(count)
+    /// Returns the canonical size without encoding.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        self.children.len() * CONTENT_ID_BYTES
     }
 
-    /// Encodes the big-endian child count followed by each kind and digest.
-    ///
-    /// # Errors
-    /// Returns an error if the count or encoded size is not representable.
-    pub fn encode(&self) -> Result<Bytes, BlobTreeError> {
+    /// Encodes the concatenated child identities.
+    #[must_use]
+    pub fn encode(&self) -> Bytes {
         let mut encoded = Vec::new();
-        self.encode_into(&mut encoded)?;
-        Ok(encoded.into())
+        self.encode_into(&mut encoded);
+        encoded.into()
     }
 
     /// Appends one canonical node, returning just the appended bytes for identity computation.
-    ///
-    /// # Errors
-    /// Rejects unrepresentable child counts or combined lengths before writing.
-    pub fn encode_into<'a>(&self, encoded: &'a mut Vec<u8>) -> Result<&'a [u8], BlobTreeError> {
+    pub fn encode_into<'a>(&self, encoded: &'a mut Vec<u8>) -> &'a [u8] {
         let start = encoded.len();
-        let count =
-            u32::try_from(self.children.len()).map_err(|_| BlobTreeError::TooManyChildren)?;
-        let size = encoded_size(count)?;
-        if size > (isize::MAX as usize) - start {
-            return Err(BlobTreeError::TooManyChildren);
-        }
-        encoded.reserve_exact(size);
-        encoded.extend_from_slice(&count.to_be_bytes());
+        encoded.reserve_exact(self.encoded_len());
         for child in &self.children {
-            let (tag, bytes) = match child {
-                BlobTreeId::Blob(id) => (0, id.as_bytes()),
-                BlobTreeId::Node(id) => (1, id.as_bytes()),
-            };
-            encoded.push(tag);
-            encoded.extend_from_slice(bytes);
+            encoded.extend_from_slice(child.as_bytes());
         }
-        Ok(&encoded[start..])
+        &encoded[start..]
     }
 
     /// Encodes once for both persistence and identity.
-    ///
-    /// # Errors
-    /// Returns the same errors as [`Self::encode`].
-    pub fn encode_with_id(&self) -> Result<(Bytes, BlobTreeNodeId), BlobTreeError> {
-        let encoded = self.encode()?;
+    #[must_use]
+    pub fn encode_with_id(&self) -> (Bytes, BlobTreeNodeId) {
+        let encoded = self.encode();
         let id = BlobTreeNodeId::for_encoded_bytes(&encoded);
-        Ok((encoded, id))
+        (encoded, id)
     }
 
     /// Computes the identity of the complete ordered sequence.
+    #[must_use]
+    pub fn id(&self) -> BlobTreeNodeId {
+        self.encode_with_id().1
+    }
+
+    /// Decodes concatenated child identities.
     ///
     /// # Errors
-    /// Returns the same errors as [`Self::encode`].
-    pub fn id(&self) -> Result<BlobTreeNodeId, BlobTreeError> {
-        Ok(BlobTreeNodeId::for_encoded_bytes(
-            self.encode_into(&mut Vec::new())?,
+    /// Rejects a length that is not a multiple of the identity size.
+    pub fn decode(encoded: &[u8]) -> Result<Self, BlobTreeError> {
+        let (children, []) = encoded.as_chunks() else {
+            return Err(BlobTreeError::InvalidNodeLength {
+                actual: encoded.len(),
+            });
+        };
+        Ok(Self::new(
+            children.iter().copied().map(BlobTreeId).collect(),
         ))
     }
-
-    /// Validates the full extent before allocating from the declared count.
-    ///
-    /// # Errors
-    /// Rejects invalid counts, unknown tags, truncated records and trailing bytes.
-    pub fn decode(mut encoded: &[u8]) -> Result<Self, BlobTreeError> {
-        let length = encoded.len();
-        if length < 4 {
-            return Err(BlobTreeError::TruncatedNode);
-        }
-        let count = encoded.get_u32();
-        match length.cmp(&encoded_size(count)?) {
-            std::cmp::Ordering::Less => return Err(BlobTreeError::TruncatedNode),
-            std::cmp::Ordering::Greater => return Err(BlobTreeError::TrailingNodeBytes),
-            std::cmp::Ordering::Equal => {}
-        }
-        let mut children = Vec::with_capacity(count as usize);
-        for record in encoded.as_chunks::<CHILD_BYTES>().0 {
-            children.push(match record[0] {
-                0 => BlobTreeId::Blob(BlobId::from_bytes(&record[1..])?),
-                1 => BlobTreeId::Node(BlobTreeNodeId::from_bytes(&record[1..])?),
-                tag => return Err(BlobTreeError::InvalidChildTag(tag)),
-            });
-        }
-        Ok(Self::new(children))
-    }
 }
 
-/// Checks fixed-width arithmetic on both native and WebAssembly targets.
-pub(crate) fn encoded_size(count: u32) -> Result<usize, BlobTreeError> {
-    (count as usize)
-        .checked_mul(CHILD_BYTES)
-        .and_then(|n| n.checked_add(4))
-        .filter(|&n| isize::try_from(n).is_ok())
-        .ok_or(BlobTreeError::TooManyChildren)
+/// Hashes stored bytes, keeping leaf and node identities distinct by their domain bit.
+///
+/// The domain replaces the most significant bit of the first hash byte.
+/// See [`BlobTreeId::is_node_prefix`] for the inverse.
+///
+/// This gives identities 255 bits of the BLAKE3 output,
+/// in exchange for finding the kind of an identity without storing it separately.
+fn domain_hash(domain: bool, bytes: &[u8]) -> [u8; CONTENT_ID_BYTES] {
+    with_domain(domain, blake3::hash(bytes))
 }
 
-/// Requires the fixed width shared by leaf and node identities.
-fn content_id_bytes(bytes: &[u8]) -> Result<[u8; CONTENT_ID_BYTES], BlobTreeError> {
+/// Replaces the domain bit of a completed hash.
+fn with_domain(domain: bool, hash: blake3::Hash) -> [u8; CONTENT_ID_BYTES] {
+    let mut bytes = *hash.as_bytes();
+    bytes[0] = (bytes[0] & !DOMAIN_BIT) | if domain { DOMAIN_BIT } else { 0 };
     bytes
-        .try_into()
-        .map_err(|_| BlobTreeError::InvalidIdLength {
-            actual: bytes.len(),
-        })
-}
-
-/// Prefixes stored bytes with their domain so leaf and node identities remain distinct.
-fn domain_hash(domain: &[u8], bytes: &[u8]) -> [u8; CONTENT_ID_BYTES] {
-    let mut hash = Hasher::new();
-    hash.update(domain);
-    hash.update(bytes);
-    *hash.finalize().as_bytes()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BlobId, BlobTreeError, BlobTreeId, BlobTreeNode, BlobTreeNodeId};
+    use super::{
+        BlobHasher, BlobId, BlobTreeError, BlobTreeId, BlobTreeIdKind, BlobTreeNode, BlobTreeNodeId,
+    };
 
     #[test]
-    fn content_identities_use_versioned_blake3_domains() {
-        assert_eq!(
-            BlobId::for_bytes(&[]).as_bytes(),
-            &[
-                0x6f, 0x84, 0x57, 0x6a, 0x0a, 0xd4, 0x37, 0x09, 0x09, 0x71, 0x86, 0xd3, 0x29, 0xd5,
-                0xea, 0x68, 0x52, 0x53, 0x5a, 0xc8, 0x66, 0x8a, 0x08, 0xa6, 0x71, 0x4a, 0x35, 0x88,
-                0xd0, 0x2b, 0x3b, 0x4d,
-            ]
-        );
+    fn identities_are_blake3_with_the_kind_in_the_top_bit() {
+        // These inputs have natural hashes with the top bit set and clear respectively.
+        for (input, top_bit) in [(&b""[..], 0x80), (b"0", 0)] {
+            let hash = *blake3::hash(input).as_bytes();
+            assert_eq!(hash[0] & 0x80, top_bit);
+            let blob = BlobId::for_bytes(input);
+            let node = BlobTreeNodeId::for_encoded_bytes(input);
+            let mut hasher = BlobHasher::default();
+            hasher.update(input);
+            assert_eq!(hasher.finish(), blob);
+            assert_eq!(blob.as_bytes()[0], hash[0] & 0x7f);
+            assert_eq!(node.as_bytes()[0], hash[0] | 0x80);
+            assert_eq!(blob.as_bytes()[1..], hash[1..]);
+            assert_eq!(node.as_bytes()[1..], hash[1..]);
+            for (id, kind) in [
+                (BlobTreeId::from(blob), BlobTreeIdKind::Blob(blob)),
+                (BlobTreeId::from(node), BlobTreeIdKind::Node(node)),
+            ] {
+                assert_eq!(BlobTreeId::from_bytes(id.as_bytes()), Ok(id));
+                assert_eq!(id.kind(), kind);
+            }
+            assert_eq!(
+                BlobId::from_bytes(node.as_bytes()),
+                Err(BlobTreeError::WrongKind)
+            );
+            assert_eq!(
+                BlobTreeNodeId::from_bytes(blob.as_bytes()),
+                Err(BlobTreeError::WrongKind)
+            );
+        }
     }
 
     #[test]
@@ -310,10 +361,10 @@ mod tests {
 
     #[test]
     fn node_identity_hashes_encoded_bytes_without_validation() {
-        let encoded = [0, 0, 0, 0, 1];
+        let encoded = [0; 33];
         assert_eq!(
             BlobTreeNode::decode(&encoded),
-            Err(BlobTreeError::TrailingNodeBytes)
+            Err(BlobTreeError::InvalidNodeLength { actual: 33 })
         );
         assert_eq!(
             BlobTreeNodeId::for_encoded_bytes(&encoded),
@@ -323,61 +374,48 @@ mod tests {
 
     #[test]
     fn node_bytes_and_identities_preserve_order_and_multiplicity() {
-        let blob = BlobTreeId::Blob(BlobId::from_bytes(&[1; 32]).unwrap());
-        let node = BlobTreeId::Node(BlobTreeNodeId::from_bytes(&[2; 32]).unwrap());
-        for (children, tags, digest) in [
+        let blob = BlobTreeId::from([1; 32]);
+        let node = BlobTreeId::from([0x82; 32]);
+        for (children, ids, digest) in [
             (
                 vec![],
                 vec![],
-                "62230645812c6ef34b873c476a5181a496606fdcce7e45b29d4e2881339e3c1c",
+                "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
             ),
             (
                 vec![blob, node],
-                vec![0, 1],
-                "49aad70b650060a909f562f9c2ce1e00b511f3228692ea97ac2fa3734308fcff",
+                vec![1, 0x82],
+                "bbc016470015b05b7f6b6ef20c3133098bdb2bd368395370caa47a9648bcbfbf",
             ),
             (
                 vec![node, blob],
-                vec![1, 0],
-                "4ecf063f02fef6836b41d29322b29ac1591166cc408ab4a400d791d1d183ead4",
+                vec![0x82, 1],
+                "d3638434534f6d032ed4d60b03691b19a58159712086b4907596936155b9654f",
             ),
             (
                 vec![blob, blob],
-                vec![0, 0],
-                "2d61c1a60855054c40b89d6a29796a56c8cdc203a8145427a27ddb7ed8229864",
+                vec![1, 1],
+                "a9c04cc4ce7b05d941850b358b7dfd7e6285cc54e63e2e239804c1781c3d2497",
             ),
         ] {
-            let mut expected = vec![0, 0, 0, u8::try_from(tags.len()).unwrap()];
-            for tag in tags {
-                expected.push(tag);
-                expected.extend([1 + tag; 32]);
+            let mut expected = Vec::new();
+            for id in ids {
+                expected.extend([id; 32]);
             }
             let value = BlobTreeNode::new(children);
-            let (encoded, id) = value.encode_with_id().unwrap();
+            let (encoded, id) = value.encode_with_id();
             assert_eq!(encoded.as_ref(), expected);
             assert_eq!(
                 id.as_bytes(),
                 blake3::Hash::from_hex(digest).unwrap().as_bytes()
             );
             assert_eq!(BlobTreeNode::decode(&expected).unwrap(), value);
-            for length in 0..expected.len() {
+            for length in (0..expected.len()).filter(|length| length % 32 != 0) {
                 assert_eq!(
                     BlobTreeNode::decode(&expected[..length]),
-                    Err(BlobTreeError::TruncatedNode)
+                    Err(BlobTreeError::InvalidNodeLength { actual: length })
                 );
             }
         }
-    }
-
-    #[test]
-    fn invalid_count_or_kind_cannot_create_a_node() {
-        assert!(BlobTreeNode::decode(&u32::MAX.to_be_bytes()).is_err());
-        let mut bytes = [0; 37];
-        bytes[3] = 1;
-        bytes[4] = 2;
-        assert_eq!(
-            BlobTreeNode::decode(&bytes),
-            Err(BlobTreeError::InvalidChildTag(2))
-        );
     }
 }

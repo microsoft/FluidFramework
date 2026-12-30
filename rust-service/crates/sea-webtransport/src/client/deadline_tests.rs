@@ -454,7 +454,7 @@ async fn snapshot_cleanup_failure_preserves_primary_timeout_classification() {
                 fence: None,
                 expected_parent: None,
                 at_event: 1,
-                root: protocol::TreeId::Node([0; 32]),
+                root: sea_core::BlobTreeId::from([0x80; 32]),
             }
         } else {
             Request::LatestSnapshot
@@ -490,7 +490,7 @@ async fn content_cleanup_failure_preserves_nonmutating_timeout() {
     calls.fail_cancel.store(true, Ordering::Relaxed);
     let error = content
         .request(Request::GetBlobTrees {
-            roots: vec![protocol::TreeId::Blob([0; 32])],
+            roots: vec![sea_core::BlobTreeId::from([0; 32])],
             hint: protocol::LoadingHint::default(),
         })
         .await
@@ -632,13 +632,13 @@ async fn content_requires_completion_within_one_budget() {
     peer.send(frame(
         StreamRole::Content,
         &Response::BlobTree {
-            id: protocol::TreeId::Blob([0; 32]),
+            id: sea_core::BlobTreeId::from([0; 32]),
             payload: vec![7],
         },
     ))
     .unwrap();
     let request = Request::GetBlobTrees {
-        roots: vec![protocol::TreeId::Blob([0; 32])],
+        roots: vec![sea_core::BlobTreeId::from([0; 32])],
         hint: protocol::LoadingHint::default(),
     };
     let start = Instant::now();
@@ -665,11 +665,11 @@ async fn finite_requests_reset_between_exchanges_but_not_between_write_and_read(
         .unwrap();
     let mut content = client.open_content_stream().await.unwrap();
     let request = Request::GetBlobTrees {
-        roots: vec![protocol::TreeId::Blob([0; 32])],
+        roots: vec![sea_core::BlobTreeId::from([0; 32])],
         hint: protocol::LoadingHint::default(),
     };
     let response = Response::BlobTree {
-        id: protocol::TreeId::Blob([0; 32]),
+        id: sea_core::BlobTreeId::from([0; 32]),
         payload: vec![7],
     };
     for _ in 0..2 {
@@ -739,7 +739,7 @@ async fn interleaved_snapshot_notifications_cannot_extend_publication_budget() {
         fence: None,
         expected_parent: None,
         at_event: 1,
-        root: protocol::TreeId::Node([0; 32]),
+        root: sea_core::BlobTreeId::from([0x80; 32]),
     };
     let mut pending = Box::pin(snapshot.request(request));
     assert!(pending.as_mut().now_or_never().is_none());

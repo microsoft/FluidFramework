@@ -45,10 +45,10 @@ pub enum BlobTreeItem {
 impl BlobTreeItem {
     /// Returns the typed stored identity.
     #[must_use]
-    pub const fn id(&self) -> BlobTreeId {
+    pub fn id(&self) -> BlobTreeId {
         match self {
-            Self::Blob { id, .. } => BlobTreeId::Blob(*id),
-            Self::Node { id, .. } => BlobTreeId::Node(*id),
+            Self::Blob { id, .. } => BlobTreeId::from(*id),
+            Self::Node { id, .. } => BlobTreeId::from(*id),
         }
     }
 }
@@ -77,10 +77,10 @@ pub enum BlobTreeBodyItem {
 impl BlobTreeBodyItem {
     /// Returns the typed stored identity.
     #[must_use]
-    pub const fn id(&self) -> BlobTreeId {
+    pub fn id(&self) -> BlobTreeId {
         match self {
-            Self::Blob { id, .. } => BlobTreeId::Blob(*id),
-            Self::Node { id, .. } => BlobTreeId::Node(*id),
+            Self::Blob { id, .. } => BlobTreeId::from(*id),
+            Self::Node { id, .. } => BlobTreeId::from(*id),
         }
     }
 }
@@ -109,8 +109,8 @@ mod tests {
     #[test]
     fn materialized_node_construction_needs_no_payload_type_annotation() {
         let node = BlobTreeNode::default();
-        let id = node.id().unwrap();
-        assert_eq!(BlobTreeItem::Node { id, node }.id(), BlobTreeId::Node(id));
+        let id = node.id();
+        assert_eq!(BlobTreeItem::Node { id, node }.id(), BlobTreeId::from(id));
     }
 }
 
@@ -165,7 +165,7 @@ pub trait SeaArchiveExt: SeaArchive {
     /// Returns source failures or a malformed first-root response.
     async fn get_blob(&self, id: BlobId) -> Result<Bytes, BlobTreeReadError<Self::Error>> {
         match self
-            .get_blob_trees(vec![BlobTreeId::Blob(id)], BlobTreeHint::default())
+            .get_blob_trees(vec![BlobTreeId::from(id)], BlobTreeHint::default())
             .next()
             .await
             .ok_or(BlobTreeReadError::MissingRoot)?
@@ -185,7 +185,7 @@ pub trait SeaArchiveExt: SeaArchive {
         id: BlobTreeNodeId,
     ) -> Result<BlobTreeNode, BlobTreeReadError<Self::Error>> {
         match self
-            .get_blob_trees(vec![BlobTreeId::Node(id)], BlobTreeHint::default())
+            .get_blob_trees(vec![BlobTreeId::from(id)], BlobTreeHint::default())
             .next()
             .await
             .ok_or(BlobTreeReadError::MissingRoot)?

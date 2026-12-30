@@ -151,10 +151,8 @@ impl DocumentPolicy for TestPolicy {
             WriteRequest::Submit(submission) => submission.event.payload.len(),
             WriteRequest::Blob(payload) => payload.len(),
             WriteRequest::BlobBody(length) => usize::try_from(length).map_err(|_| Refused)?,
-            WriteRequest::Node(node) => node.encode().unwrap().len(),
-            WriteRequest::Nodes(nodes) => {
-                nodes.iter().map(|node| node.encode().unwrap().len()).sum()
-            }
+            WriteRequest::Node(node) => node.encode().len(),
+            WriteRequest::Nodes(nodes) => nodes.iter().map(|node| node.encode().len()).sum(),
         };
         let mut capacity = self.capacity.lock().unwrap();
         if capacity.requests >= self.max_requests
@@ -430,7 +428,7 @@ fn body_operations_forward_without_bypassing_live_reader_admission() {
     assert_eq!(policy.readers.load(Ordering::SeqCst), 0);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     let mut content = session.open_blob_trees(
-        vec![BlobTreeId::Blob(BlobId::for_bytes(b"payload"))],
+        vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
         BlobTreeHint::default(),
     );
     assert!(ready(Box::pin(content.next())).unwrap().is_err());
@@ -637,7 +635,7 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
         ready(Box::pin(
             session
                 .get_blob_trees(
-                    vec![BlobTreeId::Blob(BlobId::for_bytes(b"payload"))],
+                    vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
                     BlobTreeHint::default(),
                 )
                 .next(),
@@ -649,7 +647,7 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
         ready(Box::pin(
             session
                 .get_blob_trees(
-                    vec![BlobTreeId::Node(BlobTreeNodeId::for_encoded_bytes(b"node"))],
+                    vec![BlobTreeId::from(BlobTreeNodeId::for_encoded_bytes(b"node"))],
                     BlobTreeHint::default(),
                 )
                 .next(),

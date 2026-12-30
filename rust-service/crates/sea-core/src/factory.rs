@@ -455,7 +455,7 @@ mod tests {
         /// Returns the snapshot shared by the fixture's read and publication paths.
         fn snapshot() -> SessionSnapshot {
             SessionSnapshot {
-                root: BlobTreeId::Blob(BlobId::for_bytes(b"state")),
+                root: BlobTreeId::from(BlobId::for_bytes(b"state")),
                 at_event: EventPosition::new(7),
             }
         }
@@ -734,7 +734,7 @@ mod tests {
             ready(Box::pin(
                 session
                     .get_blob_trees(
-                        vec![BlobTreeId::Blob(BlobId::for_bytes(b"payload"))],
+                        vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
                         BlobTreeHint::default(),
                     )
                     .next(),
@@ -750,7 +750,7 @@ mod tests {
             ready(Box::pin(
                 session
                     .get_blob_trees(
-                        vec![BlobTreeId::Node(BlobTreeNodeId::for_encoded_bytes(b"node"))],
+                        vec![BlobTreeId::from(BlobTreeNodeId::for_encoded_bytes(b"node"))],
                         BlobTreeHint::default(),
                     )
                     .next(),
@@ -898,7 +898,7 @@ mod tests {
             ready(Box::pin(
                 session
                     .open_blob_trees(
-                        vec![BlobTreeId::Blob(BlobId::for_bytes(b"payload"))],
+                        vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
                         BlobTreeHint::default(),
                     )
                     .next(),

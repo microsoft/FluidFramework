@@ -606,11 +606,12 @@ where
         match response {
             Response::NodesUploaded(UploadOutcome::Complete) | Response::Error { .. } => true,
             Response::NodesUploaded(UploadOutcome::Missing(first, rest)) => {
-                let supplied: std::collections::HashSet<_> =
-                    nodes.iter().filter_map(|node| node.id().ok()).collect();
+                let supplied: std::collections::HashSet<_> = nodes
+                    .iter()
+                    .map(|node| BlobTreeId::from(node.id()))
+                    .collect();
                 std::iter::once(first).chain(rest).all(|id| {
-                    !matches!(id, BlobTreeId::Node(node) if supplied.contains(node))
-                        && nodes.iter().any(|node| node.children().contains(id))
+                    !supplied.contains(id) && nodes.iter().any(|node| node.children().contains(id))
                 })
             }
             _ => false,
@@ -1684,7 +1685,7 @@ mod tests {
             limits,
         };
         let request = Request::GetBlobTrees {
-            roots: vec![protocol::TreeId::Blob([0; 32])],
+            roots: vec![sea_core::BlobTreeId::from([0; 32])],
             hint: protocol::LoadingHint::default(),
         };
         assert!(content.request(request.clone()).now_or_never().is_none());
@@ -1880,7 +1881,7 @@ mod tests {
                     fence: Some(7),
                     expected_parent: None,
                     at_event: 3,
-                    root: protocol::TreeId::Node([0; 32]),
+                    root: sea_core::BlobTreeId::from([0x80; 32]),
                 })
                 .await
                 .unwrap(),

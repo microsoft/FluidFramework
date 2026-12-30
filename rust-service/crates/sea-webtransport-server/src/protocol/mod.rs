@@ -98,7 +98,7 @@ impl SeaContentResponse {
             Self::Blob { id, body } => {
                 protocol::encode_blob_tree_prefix(
                     role,
-                    protocol::TreeId::Blob(*id),
+                    sea_core::BlobTreeId::from(*id),
                     body.len(),
                     limits,
                 )?;
@@ -119,7 +119,7 @@ impl SeaContentResponse {
             Self::Message(response) => response,
             Self::Blob { id, body } => match body.collect().await {
                 Ok(bytes) => protocol::Response::BlobTree {
-                    id: protocol::TreeId::Blob(id),
+                    id: sea_core::BlobTreeId::from(id),
                     payload: bytes.to_vec(),
                 },
                 Err(error) => protocol::Response::Error {

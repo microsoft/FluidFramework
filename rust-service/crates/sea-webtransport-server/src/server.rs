@@ -1611,7 +1611,7 @@ async fn write_content_response(
     metrics: &Metrics,
 ) -> Result<(), WebTransportError> {
     let (id, body) = match response {
-        crate::SeaContentResponse::Blob { id, body } => (protocol::TreeId::Blob(id), body),
+        crate::SeaContentResponse::Blob { id, body } => (sea_core::BlobTreeId::from(id), body),
         crate::SeaContentResponse::Message(protocol::Response::BlobTree { id, payload }) => {
             (id, sea_core::BlobBody::Bytes(payload.into()))
         }
@@ -1947,7 +1947,7 @@ mod tests {
 
     fn load_blob(bytes: usize) -> protocol::Response {
         protocol::Response::BlobTree {
-            id: protocol::TreeId::Blob([0; 32]),
+            id: sea_core::BlobTreeId::from([0; 32]),
             payload: vec![0; bytes],
         }
     }
@@ -2035,7 +2035,7 @@ mod tests {
             )
             .unwrap(),
             protocol::Response::BlobTree {
-                id: protocol::TreeId::Blob([0; 32]),
+                id: sea_core::BlobTreeId::from([0; 32]),
                 payload: b"abc".to_vec()
             }
         );
@@ -2191,7 +2191,7 @@ mod tests {
                     protocol::encode_request_frame(
                         role,
                         &protocol::Request::GetBlobTrees {
-                            roots: vec![protocol::TreeId::Blob([0; 32])],
+                            roots: vec![sea_core::BlobTreeId::from([0; 32])],
                             hint: protocol::LoadingHint::default(),
                         },
                         protocol::Limits::default(),
@@ -2548,7 +2548,7 @@ mod tests {
             Box::pin(stream::pending()),
             Box::pin(stream::iter((0..326).map(|_| {
                 protocol::Response::BlobTree {
-                    id: protocol::TreeId::Node([0; 32]),
+                    id: sea_core::BlobTreeId::from([0x80; 32]),
                     payload: vec![0; 64],
                 }
             }))),
@@ -3377,8 +3377,8 @@ mod tests {
         let config = TransportConfig {
             max_frame_bytes: protocol::encode_blob_tree_prefix(
                 role,
-                protocol::TreeId::Node([0; 32]),
-                accepted.encoded_len().unwrap() as u64,
+                sea_core::BlobTreeId::from([0x80; 32]),
+                accepted.encoded_len() as u64,
                 protocol::Limits::default(),
             )
             .unwrap()
@@ -3425,7 +3425,7 @@ mod tests {
             ))
         ));
         for (node, expected) in [(accepted, true), (rejected, false)] {
-            assert_eq!(session.get_node(node.id().unwrap()).await.is_ok(), expected);
+            assert_eq!(session.get_node(node.id()).await.is_ok(), expected);
         }
     }
 

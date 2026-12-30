@@ -104,7 +104,7 @@ impl ContentStore {
             return Err(StoreError::Corrupt("incompatible content store format"));
         }
         fs::create_dir_all(root)?;
-        publish(root, ".sea-format", b"sea:ordered-nodes:v1")?;
+        publish(root, ".sea-format", b"sea:ordered-nodes:v2")?;
         fs::create_dir_all(&blobs)?;
         fs::create_dir_all(&nodes)?;
         let root = fs::canonicalize(root)?;
@@ -164,22 +164,17 @@ impl ContentStore {
     ///
     /// # Errors
     ///
-    /// Returns an error when canonical encoding, bounds, or durable publication fails.
+    /// Returns an error for an oversized node or failed durable publication.
     pub fn put_node(&self, node: &BlobTreeNode) -> Result<BlobTreeNodeId, StoreError> {
         self.check_node_size(node)?;
-        let (encoded, id) = node
-            .encode_with_id()
-            .map_err(|_| StoreError::Corrupt("node cannot be encoded"))?;
+        let (encoded, id) = node.encode_with_id();
         publish(&self.nodes, &hex(id.as_bytes()), &encoded)?;
         Ok(id)
     }
 
     /// Reject oversized input before walking any dependency or reporting a repairable miss.
     fn check_node_size(&self, node: &BlobTreeNode) -> Result<(), StoreError> {
-        let length = node.encoded_len().map_err(|_| StoreError::NodeTooLarge {
-            actual: u64::MAX,
-            maximum: self.config.max_node_bytes,
-        })? as u64;
+        let length = node.encoded_len() as u64;
         if length > self.config.max_node_bytes {
             return Err(StoreError::NodeTooLarge {
                 actual: length,
@@ -451,7 +446,7 @@ mod tests {
         let root = test_directory();
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
         let blob = store.put_blob(&Bytes::from_static(b"content")).unwrap();
-        let node = BlobTreeNode::new(vec![BlobTreeId::Blob(blob)]);
+        let node = BlobTreeNode::new(vec![BlobTreeId::from(blob)]);
         let node_id = store.put_node(&node).unwrap();
         drop(store);
 
@@ -502,7 +497,7 @@ mod tests {
     #[test]
     fn rejects_node_bounds_and_corruption() {
         let root = test_directory();
-        let node = BlobTreeNode::default();
+        let node = BlobTreeNode::new(vec![BlobTreeId::from([1; 32])]);
         let bounded_store = ContentStore::open(
             &root,
             StoreConfig {
@@ -514,7 +509,7 @@ mod tests {
         assert!(matches!(
             bounded_store.put_node(&node),
             Err(StoreError::NodeTooLarge {
-                actual: 4,
+                actual: 32,
                 maximum: 0
             })
         ));
@@ -525,7 +520,7 @@ mod tests {
             &root,
             StoreConfig {
                 max_blob_bytes: 1024,
-                max_node_bytes: 4,
+                max_node_bytes: 32,
             },
         )
         .unwrap();
@@ -533,7 +528,7 @@ mod tests {
         assert_eq!(boundary_store.get_node(boundary_id).unwrap(), node);
         fs::write(
             boundary_store.nodes.join(hex(boundary_id.as_bytes())),
-            b"extra",
+            [1; 33],
         )
         .unwrap();
         assert!(matches!(
@@ -561,10 +556,10 @@ mod tests {
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
         let expected = BlobTreeNode::default();
         let expected_id = store.put_node(&expected).unwrap();
-        let different = BlobTreeNode::new(vec![BlobTreeId::Blob(BlobId::for_bytes(b"different"))]);
+        let different = BlobTreeNode::new(vec![BlobTreeId::from(BlobId::for_bytes(b"different"))]);
         fs::write(
             store.nodes.join(hex(expected_id.as_bytes())),
-            different.encode().unwrap(),
+            different.encode(),
         )
         .unwrap();
 
@@ -613,7 +608,7 @@ mod tests {
             &root,
             &root.join(".sea-format"),
             || names.next().unwrap(),
-            b"sea:ordered-nodes:v1",
+            b"sea:ordered-nodes:v2",
             sync_directory,
         )
         .unwrap();

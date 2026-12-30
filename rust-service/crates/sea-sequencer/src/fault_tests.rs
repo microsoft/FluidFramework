@@ -899,7 +899,7 @@ async fn unavailable_tree_rejects_singleton_and_batch_before_storage_append() {
         let leader = member(&runtime).await;
         let writer = member(&runtime).await;
         let mut invalid = submission(b"unavailable tree");
-        invalid.event.blob_tree = Some(sea_core::BlobTreeId::Blob(BlobId::for_bytes(b"absent")));
+        invalid.event.blob_tree = Some(sea_core::BlobTreeId::from(BlobId::for_bytes(b"absent")));
         if batched {
             storage.events.arm(Failure::GateBefore);
             let mut blocked = Box::pin(leader.submit(submission(b"leader")));

@@ -230,7 +230,7 @@ describe("SEA direct incremental summary storage", () => {
 
 	it("surfaces missing handles, changed stored identities and repeated misses without looping", async () => {
 		const session = await client.withNodeSession(async (current) => current);
-		const unknown: SeaTreeId = { kind: "node", bytes: new Uint8Array(32) };
+		const unknown: SeaTreeId = { kind: "node", bytes: new Uint8Array(32).fill(0xff) };
 		const root = new SummaryDirectory();
 		root.children.set("handle", unknown);
 		await assert.rejects(new SummaryWriter(client).write(root), { missing: [unknown] });

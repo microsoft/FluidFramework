@@ -667,7 +667,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		}
 		const size =
 			item.id.bytes.length +
-			(item.kind === "blob" ? item.bytes.length : item.children.length * 33);
+			(item.kind === "blob" ? item.bytes.length : item.children.length * 32);
 		if (size > this.cacheBytes || this.cacheObjects === 0) return;
 		while (
 			this.contentBytes + size > this.cacheBytes ||

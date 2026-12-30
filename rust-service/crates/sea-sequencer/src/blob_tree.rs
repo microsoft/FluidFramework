@@ -4,8 +4,9 @@ use std::collections::{BTreeSet, VecDeque};
 
 use futures_util::{StreamExt as _, stream};
 use sea_core::{
-    BlobTreeBodyItem, BlobTreeBodyStream, BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeStream,
-    MAX_BLOB_TREE_BYTES, MAX_BLOB_TREE_ITEMS, MAX_BLOB_TREE_ROOTS, MAX_BLOB_TREE_WORK,
+    BlobTreeBodyItem, BlobTreeBodyStream, BlobTreeHint, BlobTreeId, BlobTreeIdKind, BlobTreeItem,
+    BlobTreeStream, MAX_BLOB_TREE_BYTES, MAX_BLOB_TREE_ITEMS, MAX_BLOB_TREE_ROOTS,
+    MAX_BLOB_TREE_WORK,
     storage::{BlobStore, SeaStorage},
 };
 
@@ -42,8 +43,8 @@ pub(super) fn open<S: SeaStorage + 'static>(
             return Ok(None);
         };
         let view = state.session.view().await?;
-        let (item, size) = match id {
-            BlobTreeId::Blob(id) => {
+        let (item, size) = match id.kind() {
+            BlobTreeIdKind::Blob(id) => {
                 let body = view
                     .blobs()
                     .open_blob(id)
@@ -52,15 +53,13 @@ pub(super) fn open<S: SeaStorage + 'static>(
                 let size = body.len();
                 (BlobTreeBodyItem::Blob { id, body }, size)
             }
-            BlobTreeId::Node(id) => {
+            BlobTreeIdKind::Node(id) => {
                 let node = view
                     .blobs()
                     .get_node(id)
                     .await
                     .map_err(SessionError::Storage)?;
-                let (encoded, actual) = node
-                    .encode_with_id()
-                    .map_err(|_| SessionError::Corrupt("invalid node encoding"))?;
+                let (encoded, actual) = node.encode_with_id();
                 if actual != id {
                     return Err(SessionError::Corrupt("node identity mismatch"));
                 }
@@ -82,7 +81,7 @@ pub(super) fn open<S: SeaStorage + 'static>(
                 }
                 state.work += 1;
                 if (index < state.hint.blob_child_prefix as usize
-                    || matches!(child, BlobTreeId::Node(_)))
+                    || matches!(child.kind(), BlobTreeIdKind::Node(_)))
                     && state.seen.insert(*child)
                 {
                     state.extras += 1;
@@ -441,7 +440,7 @@ mod tests {
     #[tokio::test]
     async fn missing_content_and_excess_roots_are_explicit_terminal_errors() {
         let session = session().await;
-        let missing = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
+        let missing = BlobTreeId::from(BlobId::for_bytes(b"missing"));
         let mut content = session.get_blob_trees(vec![missing], BlobTreeHint::default());
         assert!(content.next().await.unwrap().is_err());
         assert!(content.next().await.is_none());

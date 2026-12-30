@@ -226,7 +226,7 @@ This option defaults to zero and currently requires direct-only `cases`.
 The load records ready latency separately from the later handle read, verifies every payload byte, and checks that the first handle read makes one driver read in lazy mode and none in eager mode.
 Handle-read timing and read counts are retained in each sample.
 The benchmark also records content identities and decoded payload bytes at the remote-session boundary, below the driver's cache.
-Each ordered node contributes four count bytes plus 33 bytes per typed child; names count separately as ordinary blobs.
+Each ordered node contributes 32 bytes per child; names count separately as ordinary blobs.
 Direct opening now includes summary reconstruction in its `snapshot` span rather than requiring a second `manifest` call.
 It distinguishes opening-prefetch receipts from explicit demand requests.
 For the distinct application payload it checks that lazy opening receives no payload, and that eager opening receives it before the later handle read.

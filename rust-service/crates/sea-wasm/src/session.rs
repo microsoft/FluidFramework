@@ -243,7 +243,7 @@ impl<Session: SeaSession> SeaSnapshotCoordinator for SessionAdapter<Session> {
 mod tests {
     use super::*;
     use futures_util::StreamExt as _;
-    use sea_core::{Event, SeaArchiveExt, storage::SeaStorage};
+    use sea_core::{BlobTreeIdKind, Event, SeaArchiveExt, storage::SeaStorage};
     use sea_memory::MemoryStorage;
     use sea_sequencer::session::{LocalSequencer, LocalSession};
 
@@ -259,7 +259,7 @@ mod tests {
     async fn round_trip(session: &BindingSession) {
         let payload = Bytes::from_static(b"shared binding payload");
         let blob = session.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(blob_id) = blob else {
+        let BlobTreeIdKind::Blob(blob_id) = blob.kind() else {
             panic!("expected blob")
         };
         assert_eq!(session.get_blob(blob_id).await.unwrap(), payload);
@@ -372,7 +372,7 @@ mod tests {
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
             .unwrap();
-        let missing = BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"absent"));
+        let missing = BlobTreeId::from(sea_core::BlobId::for_bytes(b"absent"));
         for snapshot in [
             SessionSnapshot {
                 root: missing,

@@ -143,16 +143,16 @@ async fn missing_children_are_not_journal_mutations_or_terminal_failures() {
     let storage = Storage::new(Provider(service.clone()));
     let (_, view) = storage.create_view().await.unwrap();
     let blobs = view.blobs();
-    let leaf = BlobTreeId::Blob(BlobId::for_bytes(b"leaf"));
+    let leaf = BlobTreeId::from(BlobId::for_bytes(b"leaf"));
     let child = BlobTreeNode::new(vec![leaf, leaf]);
-    let id = BlobTreeId::Node(child.id().unwrap());
+    let id = BlobTreeId::from(child.id());
     let parent = BlobTreeNode::new(vec![id, id]);
     for (node, expected) in [(&parent, id), (&child, leaf)] {
         assert!(matches!(blobs.publish_node(node.clone()).await.unwrap(),
             NodePublication::Missing(missing, _) if missing == expected));
         assert!(
             blobs
-                .resolve(BlobTreeId::Node(node.id().unwrap()))
+                .resolve(BlobTreeId::from(node.id()))
                 .await
                 .unwrap()
                 .is_none()
@@ -396,7 +396,7 @@ async fn recovery_rejects_corruption_and_missing_dependency_without_exposing_a_p
         Bytes::from_static(b"invalid encoded record"),
         Record::Event(sea_core::Event {
             payload: Bytes::new(),
-            blob_tree: Some(sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(
+            blob_tree: Some(sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(
                 b"absent",
             ))),
         })

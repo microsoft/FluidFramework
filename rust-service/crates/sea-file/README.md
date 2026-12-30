@@ -28,7 +28,7 @@ Journal helpers own checked frame-boundary arithmetic and prefix probing; matchi
 Buffered reservation and durable append share one event encoder, and admission overhead is derived from that layout.
 Event positions are literal byte offsets in the event journal; predecessor offsets support backward traversal for arbitrary range bounds.
 Snapshot positions remain event positions; their physical offsets and lookup belong only to storage.
-Factory opening checks the `SEANEXT3` header of each event and snapshot journal before recovery or allocation.
+Factory opening checks the `SEANEXT4` header of each event and snapshot journal before recovery or allocation.
 Use a fresh namespace. Earlier formats are rejected without migration, even if their journals are empty.
 Buffered writes publish pending records and final byte offsets at admission, with `Durability::Buffered`.
 Readers span the written prefix and bounded pending suffix; draining never renumbers an acknowledged position.
@@ -71,9 +71,10 @@ Blob and node content is immutable and deduplicated; node publication checks chi
 Node membership proves transitive availability because publication and recovery establish closure and content is never removed.
 Reusing a stored node checks membership without taking the journal writer lock or checking its children again.
 Membership checks the hash-addressed filename; writer independence does not imply an I/O-free lookup.
-New nodes are encoded directly after the file tag, and the same canonical bytes determine the node identity.
+Each content file holds exactly the blob payload or canonical node encoding.
+Its name is the hexadecimal identity, which provides both the kind and the hash, so the file needs no header or checksum.
 Durable publication rechecks membership within document mutation order.
-Persisted node reads check the record checksum, file tag and addressed identity before decoding the node.
+Persisted node reads check the addressed identity before decoding the node.
 Publication hashing and failure handling, node validation, and journal and checkpoint checks are independent of the [blob read policy](#blob-reads).
 The document opening owns content and checkpoint publication failures independently of the event and snapshot journals.
 Events are never deduplicated or retried, and snapshots must advance their event position.
@@ -115,10 +116,10 @@ Normal commits and uncertain writes wake readers outside the state lock; uncerta
 `put_blob_body` stages reader-backed durable uploads in the document's `.content/.uploads` directory.
 Storage uses one 64 KiB chunk plus an 8 KiB preparation allowance, not a reservation proportional to the entire input.
 Neither a file worker nor the mutation queue is held while waiting for the next chunk.
-The writer computes the blob identity and record checksum incrementally and checks for duplicates in mutation order.
-Even a duplicate can require temporary disk space for the complete record, but it does not replace the published file.
+The writer computes the blob identity incrementally and checks for duplicates in mutation order.
+Even a duplicate can require temporary disk space for the complete payload, but it does not replace the published file.
 
-The ordered mutation worker synchronizes the checksummed file and moves it to a single pending name in the content directory.
+The ordered mutation worker synchronizes the staged file and moves it to a single pending name in the content directory.
 It synchronizes the directory before the same-directory publication rename and again before exposing the identity.
 Dropping an unfinished upload schedules cleanup on the staging runtime.
 The next exclusive opening removes the pending name and abandoned staging files after a crash, without scanning published content.
@@ -128,9 +129,9 @@ Cancellation after mutation admission does not revoke the write.
 ### Blob Reads
 
 `BlobStore::open_blob` returns visible pending-overlay `Bytes` without copying, or opens an independent file cursor.
-For a file, it requires the existing 32-byte checksum and one-byte blob tag, checks the tag, and captures the extent from that same handle before releasing the visibility locks.
-Neither path recomputes the content identity or verifies the payload against the checksum.
-Same-length corruption can go undetected, and truncation before opening can look like a shorter blob without an independent trusted length.
+For a file, it captures the extent from that same handle before releasing the visibility locks.
+Storage trusts the file system, so neither path verifies the payload against its identity in release builds.
+Debug builds check each completely read file and fail the read on a mismatch.
 Once opened, the body ignores appended bytes and transferring the body fails if the source ends before the captured extent.
 Clients or session adapters that require content-address validation must verify the stored bytes before decompression or decryption.
 Authenticated decryption remains required; transport encryption cannot detect corruption already present in storage.

@@ -30,6 +30,8 @@ use crate::{
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{Stream, stream, task::AtomicWaker};
+#[cfg(debug_assertions)]
+use sea_core::blob::BlobHasher;
 use sea_core::{
     BlobBody, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, CommittedEvent, Durability, Event,
     EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
@@ -42,7 +44,6 @@ use sea_core::{
 };
 use std::{
     fs,
-    io::Read as _,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, Weak,
@@ -438,7 +439,12 @@ impl Drop for Opening {
 
 impl Opening {
     /// Publishes a whole value in document order and fails the opening on uncertainty.
-    fn write_value(&self, path: &Path, value: &[u8]) -> Result<(), FileStorageError> {
+    fn write_value(
+        &self,
+        path: &Path,
+        value: &[u8],
+        write: fn(&Path, &[u8], bool) -> Result<(), FileStorageError>,
+    ) -> Result<(), FileStorageError> {
         drop(self.lock()?);
         #[cfg(test)]
         let fault = {
@@ -455,11 +461,11 @@ impl Opening {
                     return Err(FileStorageError::Ambiguous);
                 }
                 if matches!(fault, Some(crate::journal::JournalFault::BeforeSync)) {
-                    atomic_file::stage(path, value).map_err(|_| FileStorageError::Ambiguous)?;
+                    atomic_file::stage(path, &[value]).map_err(|_| FileStorageError::Ambiguous)?;
                     return Err(FileStorageError::Ambiguous);
                 }
             }
-            atomic_file::write(path, value, self.durable)?;
+            write(path, value, self.durable)?;
             #[cfg(test)]
             {
                 if self.durable {
@@ -482,11 +488,11 @@ impl Opening {
         &self,
         state: &State,
         id: BlobTreeId,
-        record: &[u8],
+        content: &[u8],
     ) -> Result<(), FileStorageError> {
         let key = Key::Content(id);
         state.unpublished.lock().unwrap().insert(key);
-        let result = self.write_value(&state.content_path(id), record);
+        let result = self.write_value(&state.content_path(id), content, atomic_file::write);
         if result.is_ok() || matches!(result, Err(FileStorageError::Rejected(_))) {
             state.unpublished.lock().unwrap().remove(&key);
         }
@@ -522,7 +528,11 @@ impl Opening {
                                 let Key::Content(id) = key else {
                                     unreachable!()
                                 };
-                                opening.write_value(&state.content_path(*id), record)?;
+                                opening.write_value(
+                                    &state.content_path(*id),
+                                    record,
+                                    atomic_file::write,
+                                )?;
                             }
                         }
                         Key::Event(_) => {
@@ -771,14 +781,11 @@ impl State {
         Ok(state)
     }
 
-    /// Derives immutable content location directly from its typed hash.
+    /// Derives immutable content location directly from its identity.
     fn content_path(&self, id: BlobTreeId) -> PathBuf {
-        let (tag, hash) = match &id {
-            BlobTreeId::Blob(id) => (1, id.as_bytes()),
-            BlobTreeId::Node(id) => (2, id.as_bytes()),
-        };
-        let name: String = std::iter::once(tag)
-            .chain(hash.iter().copied())
+        let name: String = id
+            .as_bytes()
+            .iter()
             .flat_map(|byte| {
                 let digits = b"0123456789abcdef";
                 [
@@ -792,7 +799,7 @@ impl State {
 
     /// Check the identity against the exact stored bytes, then decode only once.
     fn node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, FileStorageError> {
-        let key = Key::Content(BlobTreeId::Node(id));
+        let key = Key::Content(BlobTreeId::from(id));
         let publication = self.unpublished.lock().unwrap();
         if publication.contains(&key) {
             return Err(FileStorageError::Rejected("missing node"));
@@ -800,19 +807,16 @@ impl State {
         let pending = self.pending.lock().unwrap().get(&key).cloned();
         // The immutable pending overlay was keyed from this encoding at admission.
         let persisted;
-        let record = if let Some(bytes) = &pending {
+        let encoded = if let Some(bytes) = &pending {
             bytes.as_ref()
         } else {
-            persisted = atomic_file::read(&self.content_path(BlobTreeId::Node(id)))?
-                .ok_or(FileStorageError::Rejected("missing node"))?;
+            persisted = fs::read(self.content_path(BlobTreeId::from(id)))
+                .map_err(|error| missing_content(error, "missing node"))?;
             persisted.as_slice()
         };
         drop(publication);
-        let encoded = record
-            .strip_prefix(&[2])
-            .ok_or(FileStorageError::Corrupt("record identity"))?;
         if pending.is_none() && BlobTreeNodeId::for_encoded_bytes(encoded) != id {
-            return Err(FileStorageError::Corrupt("addressed record identity"));
+            return Err(FileStorageError::Corrupt("addressed node identity"));
         }
         BlobTreeNode::decode(encoded).map_err(|_| FileStorageError::Corrupt("node encoding"))
     }
@@ -963,7 +967,7 @@ impl SnapshotRecord {
     fn encode(position: EventPosition, root: BlobTreeId) -> Vec<u8> {
         let mut record = vec![4];
         record.extend_from_slice(&position.get().to_be_bytes());
-        encode_tree(&mut record, root);
+        record.extend_from_slice(root.as_bytes());
         record
     }
 }
@@ -1155,8 +1159,8 @@ const EVENT_TAG: u8 = 3;
 const EVENT_ID_END: usize = 1 + size_of::<u64>();
 /// Event discriminator, identity, predecessor, and optional-tree presence flag.
 const EVENT_HEADER_BYTES: usize = EVENT_ID_END + size_of::<u64>() + 1;
-/// Tree discriminator followed by the content hash in the persisted format.
-const TREE_ID_BYTES: usize = 1 + 32;
+/// Persisted size of a content identity.
+const TREE_ID_BYTES: usize = 32;
 /// Largest framed event overhead, used for conservative admission accounting.
 const MAX_EVENT_OVERHEAD: usize = FRAME_HEADER + EVENT_HEADER_BYTES + TREE_ID_BYTES;
 
@@ -1167,7 +1171,7 @@ fn encode_event(event: &Event, offset: u64, previous: u64) -> Vec<u8> {
     record.extend_from_slice(&previous.to_be_bytes());
     record.push(u8::from(event.blob_tree.is_some()));
     if let Some(root) = event.blob_tree {
-        encode_tree(&mut record, root);
+        record.extend_from_slice(root.as_bytes());
     }
     record.extend_from_slice(&event.payload);
     record
@@ -1216,28 +1220,9 @@ fn event_previous(record: &[u8]) -> Result<u64, FileStorageError> {
     Ok(previous)
 }
 
-/// Encodes a typed tree identity without inventing an availability capability.
-fn encode_tree(output: &mut Vec<u8>, tree: BlobTreeId) {
-    match tree {
-        BlobTreeId::Blob(id) => {
-            output.push(0);
-            output.extend_from_slice(id.as_bytes());
-        }
-        BlobTreeId::Node(id) => {
-            output.push(1);
-            output.extend_from_slice(id.as_bytes());
-        }
-    }
-}
-
 /// Decodes a frame's tree identity; recovery checks actual dependency availability separately.
 fn decode_tree(bytes: &[u8]) -> Result<BlobTreeId, FileStorageError> {
-    match bytes.first() {
-        Some(0) => BlobId::from_bytes(&bytes[1..]).map(BlobTreeId::Blob),
-        Some(1) => BlobTreeNodeId::from_bytes(&bytes[1..]).map(BlobTreeId::Node),
-        _ => return Err(FileStorageError::Corrupt("tree tag")),
-    }
-    .map_err(|_| FileStorageError::Corrupt("tree identity"))
+    BlobTreeId::from_bytes(bytes).map_err(|_| FileStorageError::Corrupt("tree identity"))
 }
 
 /// Independently usable immutable content component.
@@ -1327,14 +1312,11 @@ impl BlobStore for FileBlobs {
             .preparation
             .reserve(payload.len().saturating_mul(3).saturating_add(128))?;
         if self.0.buffered.is_some() {
-            let id = BlobTreeId::Blob(BlobId::for_bytes(&payload));
+            let id = BlobTreeId::from(BlobId::for_bytes(&payload));
             if let Some(handle) = self.resolve(id).await? {
                 return Ok(handle);
             }
-            let mut record = Vec::with_capacity(payload.len() + 1);
-            record.push(1);
-            record.extend_from_slice(&payload);
-            return self.admit_content(id, Bytes::from(record)).await;
+            return self.admit_content(id, payload).await;
         }
         let component = self.clone();
         self.0
@@ -1356,35 +1338,22 @@ impl BlobStore for FileBlobs {
         node: BlobTreeNode,
     ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
         self.0.admission()?;
-        // Keep the established conservative admission charge, even when the tagged
-        // record and canonical encoding share one allocation.
-        let size = node
-            .encoded_len()
-            .map_err(|_| FileStorageError::Rejected("node preparation size overflow"))?;
-        let charge = size
-            .checked_mul(2)
-            .and_then(|bytes| bytes.checked_add(size_of_val(node.children())))
-            .and_then(|bytes| bytes.checked_add(129))
-            .ok_or(FileStorageError::Rejected("node preparation size overflow"))?;
+        // A conservative charge for the node, its encoding and bookkeeping.
+        let charge = node.encoded_len().saturating_mul(3).saturating_add(128);
         let preparation = self.0.preparation.reserve(charge)?;
-        let mut record = Vec::with_capacity(1 + size);
-        record.push(2);
-        let encoded = node
-            .encode_into(&mut record)
-            .map_err(|_| FileStorageError::Rejected("node encoding"))?;
-        let id = BlobTreeNodeId::for_encoded_bytes(encoded);
+        let (encoded, id) = node.encode_with_id();
         let children_pending = self.0.buffered.is_some()
             && self
                 .0
                 .all_pending(node.children().iter().copied().map(Key::Content))?;
-        if self.0.all_pending([Key::Content(BlobTreeId::Node(id))])? {
-            return Ok(NodePublication::Stored(self.0.handle(BlobTreeId::Node(id))));
+        if self.0.all_pending([Key::Content(BlobTreeId::from(id))])? {
+            return Ok(NodePublication::Stored(self.0.handle(BlobTreeId::from(id))));
         }
-        if !children_pending && let Some(handle) = self.resolve(BlobTreeId::Node(id)).await? {
+        if !children_pending && let Some(handle) = self.resolve(BlobTreeId::from(id)).await? {
             return Ok(NodePublication::Stored(handle));
         }
         if self.0.buffered.is_some() {
-            let id = BlobTreeId::Node(id);
+            let id = BlobTreeId::from(id);
             if !children_pending {
                 let component = self.clone();
                 let retained_preparation = preparation.clone();
@@ -1409,14 +1378,14 @@ impl BlobStore for FileBlobs {
                 }
             }
             return self
-                .admit_content(id, Bytes::from(record))
+                .admit_content(id, encoded)
                 .await
                 .map(NodePublication::Stored);
         }
         let component = self.clone();
         self.0
             .execute(charge, move || {
-                component.put_node_blocking(&node, &record, id)
+                component.put_node_blocking(&node, &encoded, id)
             })
             .await
     }
@@ -1811,15 +1780,43 @@ impl SnapshotArchive for FileSnapshots {
 
 /// A body's independent cursor retains the document lease, including during blocking reads.
 struct LeasedBlobFile {
-    /// Positioned immediately after the immutable blob record header.
+    /// Positioned at the next unread payload byte.
     file: fs::File,
     /// Keeps the sidecar lock alive without retaining a worker permit.
     _opening: Arc<Opening>,
+    /// Expected identity, unread length and hash of the bytes read so far.
+    #[cfg(debug_assertions)]
+    unverified: Option<(BlobId, u64, BlobHasher)>,
 }
 
 impl std::io::Read for LeasedBlobFile {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-        self.file.read(bytes)
+        let count = self.file.read(bytes)?;
+        // Storage trusts the file system, so only debug builds check a completely read blob.
+        #[cfg(debug_assertions)]
+        if let Some((id, mut remaining, mut hasher)) = self.unverified.take() {
+            hasher.update(&bytes[..count]);
+            remaining -= count as u64;
+            if remaining == 0 {
+                assert_eq!(
+                    hasher.finish(),
+                    id,
+                    "stored blob does not match its identity"
+                );
+            } else {
+                self.unverified = Some((id, remaining, hasher));
+            }
+        }
+        Ok(count)
+    }
+}
+
+/// Distinguishes content that was never published from other read failures.
+fn missing_content(error: std::io::Error, missing: &'static str) -> FileStorageError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        FileStorageError::Rejected(missing)
+    } else {
+        error.into()
     }
 }
 
@@ -1868,52 +1865,39 @@ impl FileBlobs {
     ) -> Result<FileHandle<BlobTreeId>, FileStorageError> {
         let id = BlobId::for_bytes(payload);
         let state = self.0.published()?;
-        if !state.contains(BlobTreeId::Blob(id))? {
-            let mut record = vec![1];
-            record.extend_from_slice(payload);
+        if !state.contains(BlobTreeId::from(id))? {
             self.0
-                .publish_content(&state, BlobTreeId::Blob(id), &record)?;
+                .publish_content(&state, BlobTreeId::from(id), payload)?;
         }
-        Ok(self.0.handle(BlobTreeId::Blob(id)))
+        Ok(self.0.handle(BlobTreeId::from(id)))
     }
     /// Captures a visible overlay or independent file cursor without hashing published blob bytes.
     fn open_blob_blocking(&self, id: BlobId) -> Result<BlobBody, FileStorageError> {
         let state = self.0.published()?;
-        let key = Key::Content(BlobTreeId::Blob(id));
+        let key = Key::Content(BlobTreeId::from(id));
         let publication = state.unpublished.lock().unwrap();
         if publication.contains(&key) {
             return Err(FileStorageError::Rejected("missing blob"));
         }
-        if let Some(record) = state.pending.lock().unwrap().get(&key) {
-            if record.first() != Some(&1) {
-                return Err(FileStorageError::Corrupt("blob record tag"));
-            }
-            return Ok(BlobBody::Bytes(record.slice(1..)));
+        if let Some(payload) = state.pending.lock().unwrap().get(&key) {
+            return Ok(BlobBody::Bytes(payload.clone()));
         }
-        let mut file =
-            fs::File::open(state.content_path(BlobTreeId::Blob(id))).map_err(|error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    FileStorageError::Rejected("missing blob")
-                } else {
-                    error.into()
-                }
-            })?;
-        let length = file
-            .metadata()?
-            .len()
-            .checked_sub(33)
-            .ok_or(FileStorageError::Corrupt("blob record header"))?;
-        let mut header = [0; 33];
-        file.read_exact(&mut header)?;
-        if header[32] != 1 {
-            return Err(FileStorageError::Corrupt("blob record tag"));
-        }
+        let file = fs::File::open(state.content_path(BlobTreeId::from(id)))
+            .map_err(|error| missing_content(error, "missing blob"))?;
+        let length = file.metadata()?.len();
+        // Reading checks every other length.
+        debug_assert!(
+            length != 0 || id == BlobId::for_bytes(b""),
+            "stored blob does not match its identity"
+        );
         Ok(BlobBody::Reader {
             length,
             reader: Box::pin(crate::blob_reader::BlobFileReader::new(
                 LeasedBlobFile {
                     file,
                     _opening: self.0.clone(),
+                    #[cfg(debug_assertions)]
+                    unverified: Some((id, length, BlobHasher::default())),
                 },
                 self.0.workers.clone(),
                 length,
@@ -1924,11 +1908,11 @@ impl FileBlobs {
     fn put_node_blocking(
         &self,
         node: &BlobTreeNode,
-        record: &[u8],
+        encoded: &[u8],
         id: BlobTreeNodeId,
     ) -> Result<NodePublication<FileHandle<BlobTreeId>, FileStorageError>, FileStorageError> {
         let state = self.0.published()?;
-        if !state.contains(BlobTreeId::Node(id))? {
+        if !state.contains(BlobTreeId::from(id))? {
             for child in node.children() {
                 if !state.contains(*child)? {
                     return Ok(NodePublication::Missing(
@@ -1938,9 +1922,9 @@ impl FileBlobs {
                 }
             }
             self.0
-                .publish_content(&state, BlobTreeId::Node(id), record)?;
+                .publish_content(&state, BlobTreeId::from(id), encoded)?;
         }
-        Ok(NodePublication::Stored(self.0.handle(BlobTreeId::Node(id))))
+        Ok(NodePublication::Stored(self.0.handle(BlobTreeId::from(id))))
     }
 }
 
@@ -2040,13 +2024,16 @@ impl FileCheckpoint {
     /// Reads the published checkpoint with checksum validation, ignoring any staged replacement.
     fn checkpoint_blocking(&self) -> Result<Option<Bytes>, FileStorageError> {
         drop(self.0.lock()?);
-        Ok(atomic_file::read(&self.0.path.with_extension("checkpoint"))?.map(Bytes::from))
+        Ok(atomic_file::read_checked(&self.0.path.with_extension("checkpoint"))?.map(Bytes::from))
     }
     /// Replaces a nonempty checkpoint independently of journal and content files.
     /// The caller rejects empty payloads before dispatching this worker.
     fn publish_checkpoint_blocking(&self, checkpoint: &[u8]) -> Result<(), FileStorageError> {
-        self.0
-            .write_value(&self.0.path.with_extension("checkpoint"), checkpoint)
+        self.0.write_value(
+            &self.0.path.with_extension("checkpoint"),
+            checkpoint,
+            atomic_file::write_checked,
+        )
     }
 }
 
@@ -2377,6 +2364,7 @@ mod tests {
     use super::*;
     use crate::journal::JournalFault;
     use futures_util::{FutureExt, StreamExt};
+    use sea_core::BlobTreeIdKind;
     use sea_core::ClassifiedError;
     use std::sync::atomic::{AtomicU64, Ordering};
     /// Prevents collisions between concurrent tests and namespace factories.
@@ -2488,7 +2476,7 @@ mod tests {
         let opening = &components.events.0;
         let state = opening.published().unwrap();
         let offset = opening.writer().unwrap().boundary().unwrap();
-        let missing = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
+        let missing = BlobTreeId::from(BlobId::for_bytes(b"missing"));
         for (position, previous, tree) in [
             (offset + 1, second.id().get(), None),
             (offset, 0, None),
@@ -2519,7 +2507,7 @@ mod tests {
         ] {
             let mut record = vec![4];
             record.extend_from_slice(&position.get().to_be_bytes());
-            encode_tree(&mut record, tree);
+            record.extend_from_slice(tree.as_bytes());
             assert!(matches!(
                 state.clone().recover_snapshot(&record, state.snapshot_end),
                 Err(FileStorageError::Corrupt(_))
@@ -2527,7 +2515,7 @@ mod tests {
         }
         let mut valid = vec![4];
         valid.extend_from_slice(&second.id().get().to_be_bytes());
-        encode_tree(&mut valid, blob.id());
+        valid.extend_from_slice(blob.id().as_bytes());
         recovered
             .recover_snapshot(&valid, state.snapshot_end)
             .unwrap();
@@ -2883,16 +2871,14 @@ mod tests {
         let (first, second) =
             tokio::join!(blobs.put_blob_body(body()), blobs.put_blob_body(body()));
         for result in [first, second] {
-            assert_eq!(result.unwrap().id(), BlobTreeId::Blob(id));
+            assert_eq!(result.unwrap().id(), BlobTreeId::from(id));
         }
         let path = blobs
             .0
             .published()
             .unwrap()
-            .content_path(BlobTreeId::Blob(id));
-        let record = atomic_file::read(&path).unwrap().unwrap();
-        assert_eq!(record[0], 1);
-        assert_eq!(&record[1..], bytes.as_ref());
+            .content_path(BlobTreeId::from(id));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         let directory = path.parent().unwrap();
         let staging = directory.join(".uploads");
         assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
@@ -2914,7 +2900,7 @@ mod tests {
         let (root, _storage, created) = create_test_document(true).await;
         let blobs = &created.components.blobs;
         let payload = b"retry";
-        let id = BlobTreeId::Blob(BlobId::for_bytes(payload));
+        let id = BlobTreeId::from(BlobId::for_bytes(payload));
         let body = || BlobBody::Reader {
             length: payload.len() as u64,
             reader: Box::pin(&payload[..]),
@@ -2955,7 +2941,7 @@ mod tests {
             if after_rename {
                 assert!(matches!(error, FileStorageError::Ambiguous));
                 assert!(matches!(
-                    blobs.resolve(BlobTreeId::Blob(id)).await,
+                    blobs.resolve(BlobTreeId::from(id)).await,
                     Err(FileStorageError::Ambiguous)
                 ));
             } else {
@@ -2968,7 +2954,7 @@ mod tests {
             assert_eq!(
                 reopened
                     .blobs
-                    .resolve(BlobTreeId::Blob(id))
+                    .resolve(BlobTreeId::from(id))
                     .await
                     .unwrap()
                     .is_some(),
@@ -3027,7 +3013,7 @@ mod tests {
         let (root, _storage, created) = create_test_document(true).await;
         let blobs = &created.components.blobs;
         let pressure = blobs.write_pressure().unwrap();
-        let id = BlobTreeId::Blob(BlobId::for_bytes(b"short"));
+        let id = BlobTreeId::from(BlobId::for_bytes(b"short"));
         for cancel in [true, false] {
             let (mut source, reader) = tokio::io::duplex(1);
             let mut upload = blobs.put_blob_body(BlobBody::Reader {
@@ -3077,7 +3063,7 @@ mod tests {
                 .0
                 .published()
                 .unwrap()
-                .content_path(BlobTreeId::Blob(id));
+                .content_path(BlobTreeId::from(id));
             let first = created.components.blobs.open_blob(id).await.unwrap();
             let second = created.components.blobs.open_blob(id).await.unwrap();
             assert!(matches!(first, BlobBody::Reader { .. }));
@@ -3103,7 +3089,7 @@ mod tests {
                 .write(true)
                 .open(&path)
                 .unwrap()
-                .set_len(34)
+                .set_len(1)
                 .unwrap();
             assert_eq!(
                 shortened.collect().await.unwrap_err().kind(),
@@ -3115,7 +3101,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn blob_open_checks_headers_and_visibility_without_payload_hashing() {
+    async fn blob_open_requires_a_visible_published_file() {
         for durable in [false, true] {
             let (root, storage, created) = create_test_document(durable).await;
             let blobs = &created.components.blobs;
@@ -3124,24 +3110,14 @@ mod tests {
             storage.flush().await.unwrap();
             assert!(blobs.get_blob(id).await.unwrap().is_empty());
             let state = blobs.0.published().unwrap();
-            let key = Key::Content(BlobTreeId::Blob(id));
-            let path = state.content_path(BlobTreeId::Blob(id));
+            let key = Key::Content(BlobTreeId::from(id));
+            let path = state.content_path(BlobTreeId::from(id));
             state.unpublished.lock().unwrap().insert(key);
             assert!(matches!(
                 blobs.open_blob(id).await,
                 Err(FileStorageError::Rejected("missing blob"))
             ));
             state.unpublished.lock().unwrap().remove(&key);
-            fs::write(&path, [0; 32]).unwrap();
-            assert!(matches!(
-                blobs.open_blob(id).await,
-                Err(FileStorageError::Corrupt("blob record header"))
-            ));
-            fs::write(&path, [0; 33]).unwrap();
-            assert!(matches!(
-                blobs.open_blob(id).await,
-                Err(FileStorageError::Corrupt("blob record tag"))
-            ));
             fs::remove_file(&path).unwrap();
             assert!(matches!(
                 blobs.open_blob(id).await,
@@ -3152,7 +3128,7 @@ mod tests {
                     .pending
                     .lock()
                     .unwrap()
-                    .insert(key, Bytes::from_static(b"\x01overlay"));
+                    .insert(key, Bytes::from_static(b"overlay"));
                 let body = blobs.open_blob(id).await.unwrap();
                 assert!(matches!(body, BlobBody::Bytes(_)));
                 assert_eq!(body.collect().await.unwrap(), b"overlay"[..]);
@@ -3210,33 +3186,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn blob_trust_does_not_relax_node_or_checkpoint_checksums() {
+    async fn checkpoint_reads_check_the_checksum() {
         for durable in [false, true] {
             let (root, storage, created) = create_test_document(durable).await;
-            let node = BlobTreeNode::default();
-            let id = node.id().unwrap();
-            created.components.blobs.put_node(node).await.unwrap();
             created
                 .components
                 .checkpoints
                 .publish_checkpoint(Bytes::from_static(b"metadata"))
                 .await
                 .unwrap();
-            storage.flush().await.unwrap();
-            let opening = &created.components.blobs.0;
-            let path = opening
-                .published()
-                .unwrap()
-                .content_path(BlobTreeId::Node(id));
-            for path in [path, opening.path.with_extension("checkpoint")] {
-                let mut bytes = fs::read(&path).unwrap();
-                bytes[0] ^= 1;
-                fs::write(path, bytes).unwrap();
-            }
-            assert!(matches!(
-                created.components.blobs.get_node(id).await,
-                Err(FileStorageError::Corrupt("atomic value checksum"))
-            ));
+            let path = created.components.blobs.0.path.with_extension("checkpoint");
+            let mut bytes = fs::read(&path).unwrap();
+            bytes[0] ^= 1;
+            fs::write(path, bytes).unwrap();
             assert!(matches!(
                 created.components.checkpoints.checkpoint().await,
                 Err(FileStorageError::Corrupt("atomic value checksum"))
@@ -3323,7 +3285,7 @@ mod tests {
     #[test]
     fn event_codec_preserves_wire_layout_with_and_without_tree() {
         let blob = BlobId::for_bytes(b"root");
-        for blob_tree in [None, Some(BlobTreeId::Blob(blob))] {
+        for blob_tree in [None, Some(BlobTreeId::from(blob))] {
             let event = Event {
                 payload: Bytes::from_static(b"payload"),
                 blob_tree,
@@ -3334,7 +3296,6 @@ mod tests {
             expected.extend_from_slice(&8_u64.to_be_bytes());
             expected.push(u8::from(blob_tree.is_some()));
             if blob_tree.is_some() {
-                expected.push(0);
                 expected.extend_from_slice(blob.as_bytes());
             }
             expected.extend_from_slice(b"payload");
@@ -3345,10 +3306,10 @@ mod tests {
             assert_eq!(event_previous(&record).unwrap(), 8);
             assert_eq!(
                 record.len(),
-                event.payload.len() + if blob_tree.is_some() { 51 } else { 18 }
+                event.payload.len() + if blob_tree.is_some() { 50 } else { 18 }
             );
         }
-        assert_eq!(MAX_EVENT_OVERHEAD, 99);
+        assert_eq!(MAX_EVENT_OVERHEAD, 98);
         for length in 0..EVENT_HEADER_BYTES {
             assert!(decode_event(&vec![EVENT_TAG; length]).is_err());
         }
@@ -3364,16 +3325,10 @@ mod tests {
         event_record.push(0);
         let mut snapshot_record = vec![4];
         snapshot_record.extend_from_slice(&8_u64.to_be_bytes());
-        encode_tree(
-            &mut snapshot_record,
-            BlobTreeId::Blob(BlobId::for_bytes(b"root")),
-        );
-        let mut node_record = vec![2];
-        node_record.extend_from_slice(&BlobTreeNode::default().encode().unwrap());
+        snapshot_record.extend_from_slice(BlobId::for_bytes(b"root").as_bytes());
         for snapshot_log in [false, true] {
             for record in [
                 vec![1],
-                node_record.clone(),
                 if snapshot_log {
                     event_record.clone()
                 } else {
@@ -3583,13 +3538,13 @@ mod tests {
     #[test]
     fn fixed_snapshot_layout_matches_encoding_and_checks_ordinal_arithmetic() {
         for root in [
-            BlobTreeId::Blob(BlobId::for_bytes(b"root")),
-            BlobTreeId::Node(BlobTreeNode::default().id().unwrap()),
+            BlobTreeId::from(BlobId::for_bytes(b"root")),
+            BlobTreeId::from(BlobTreeNode::default().id()),
         ] {
             let position = EventPosition::new(137);
             let mut encoded = vec![4];
             encoded.extend_from_slice(&position.get().to_be_bytes());
-            encode_tree(&mut encoded, root);
+            encoded.extend_from_slice(root.as_bytes());
             assert_eq!(encoded.len(), SnapshotRecord::ENCODED_SIZE);
             let decoded = SnapshotRecord::decode(&encoded).unwrap();
             assert_eq!(decoded.position, position);
@@ -3681,94 +3636,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trusted_blob_reads_keep_header_checks_and_node_validation() {
+    async fn node_reads_check_the_identity_and_layout() {
         for durable in [false, true] {
-            let (root, storage, created) = create_test_document(durable).await;
+            let (root, _storage, created) = create_test_document(durable).await;
             let blobs = &created.components.blobs;
-            let blob = blobs
-                .put_blob(Bytes::from_static(b"payload"))
-                .await
-                .unwrap();
-            let BlobTreeId::Blob(id) = blob.id() else {
-                panic!("expected blob");
-            };
-            let node = BlobTreeNode::default();
-            let node_id = node.id().unwrap();
-            blobs.put_node(node).await.unwrap();
-            storage.flush().await.unwrap();
-            let path = blobs.0.lock().unwrap().content_path(blob.id());
-            let node_path = blobs
-                .0
-                .lock()
-                .unwrap()
-                .content_path(BlobTreeId::Node(node_id));
-            let original = fs::read(&path).unwrap();
-            drop(created.components);
-
-            let mut changed = original.clone();
-            changed[0] ^= 1;
-            changed[33] = b'P';
-            fs::write(&path, &changed).unwrap();
-            let components = storage.open_document(&created.id).await.unwrap().unwrap();
-            assert_eq!(components.blobs.get_blob(id).await.unwrap(), b"Payload"[..]);
-            drop(components);
-
-            for (record, expected) in [(&original[..33], &b""[..]), (&original[..34], &b"p"[..])] {
-                fs::write(&path, record).unwrap();
-                let components = storage.open_document(&created.id).await.unwrap().unwrap();
-                assert_eq!(components.blobs.get_blob(id).await.unwrap(), expected);
-                drop(components);
-            }
-            for record in [&[][..], &original[..32], &[2; 33]] {
-                fs::write(&path, record).unwrap();
-                let components = storage.open_document(&created.id).await.unwrap().unwrap();
-                assert!(matches!(
-                    components.blobs.get_blob(id).await,
-                    Err(FileStorageError::Corrupt(_))
-                ));
-                drop(components);
-            }
-            let mut record = fs::read(&node_path).unwrap();
-            record[0] ^= 1;
-            fs::write(&node_path, record).unwrap();
-            let components = storage.open_document(&created.id).await.unwrap().unwrap();
-            assert!(matches!(
-                components.blobs.get_node(node_id).await,
-                Err(FileStorageError::Corrupt(_))
-            ));
-            // Valid checksums cannot substitute for the record tag, address or node layout.
-            for (address, record) in [
-                (node_id, &[1, 0, 0, 0, 0][..]),
-                (
-                    BlobTreeNodeId::from_bytes(&[7; 32]).unwrap(),
-                    &[2, 0, 0, 0, 0][..],
-                ),
-                (
-                    BlobTreeNodeId::for_encoded_bytes(&[0, 0, 0, 1]),
-                    &[2, 0, 0, 0, 1][..],
-                ),
+            for (address, content) in [
+                (BlobTreeNode::default().id(), &[1; 32][..]),
+                (BlobTreeNodeId::for_encoded_bytes(&[1; 31]), &[1; 31][..]),
             ] {
-                let path = components
-                    .blobs
-                    .0
-                    .published()
-                    .unwrap()
-                    .content_path(BlobTreeId::Node(address));
-                atomic_file::write(&path, record, durable).unwrap();
+                let path = blobs.0.published().unwrap().content_path(address.into());
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                atomic_file::write(&path, content, durable).unwrap();
                 assert!(matches!(
-                    components.blobs.get_node(address).await,
+                    blobs.get_node(address).await,
                     Err(FileStorageError::Corrupt(_))
                 ));
             }
-            drop(components);
-            storage.shutdown().await.unwrap();
+            drop(created);
             fs::remove_dir_all(root).unwrap();
         }
     }
 
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn debug_builds_check_completely_read_blobs() {
+        let (root, _storage, created) = create_test_document(true).await;
+        let blobs = &created.components.blobs;
+        let id = BlobId::for_bytes(b"payload");
+        let path = blobs.0.published().unwrap().content_path(id.into());
+        blobs
+            .put_blob(Bytes::from_static(b"payload"))
+            .await
+            .unwrap();
+        assert_eq!(blobs.get_blob(id).await.unwrap(), b"payload"[..]);
+        for content in [&b"Payload"[..], b"pay", b""] {
+            fs::write(&path, content).unwrap();
+            assert!(blobs.get_blob(id).await.is_err());
+        }
+        drop(created);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     async fn direct_reopen_keeps_history_lazy_and_checkpoint_size_independent() {
-        use std::io::{Seek, SeekFrom, Write};
         let (root, storage, created) = create_test_document(true).await;
         let id = created.id;
         let blob = created
@@ -3806,7 +3716,7 @@ mod tests {
             components.checkpoints.checkpoint().await.unwrap().unwrap(),
             b"internal"[..]
         );
-        let BlobTreeId::Blob(blob_id) = blob.id() else {
+        let BlobTreeIdKind::Blob(blob_id) = blob.id().kind() else {
             panic!("leaf expected")
         };
         assert_eq!(
@@ -3841,16 +3751,6 @@ mod tests {
         assert_eq!(fs::read(&*components.events.0.path).unwrap(), events_before);
         assert_eq!(fs::read(&path).unwrap(), content_before);
         drop((history, components));
-        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.seek(SeekFrom::Start(33)).unwrap();
-        file.write_all(b"X").unwrap();
-        drop(file);
-        let components = storage.open_document(&id).await.unwrap().unwrap();
-        assert_eq!(
-            components.blobs.get_blob(blob_id).await.unwrap(),
-            b"Xld payload"[..]
-        );
-        drop(components);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3962,11 +3862,11 @@ mod tests {
         let child_handle = blobs.put_node(child.clone()).await.unwrap();
         let parent = BlobTreeNode::new(vec![child_handle.id()]);
         let parent_handle = blobs.put_node(parent.clone()).await.unwrap();
-        let missing_blob = BlobTreeId::Blob(BlobId::for_bytes(b"missing"));
+        let missing_blob = BlobTreeId::from(BlobId::for_bytes(b"missing"));
         let missing_node = BlobTreeNode::new(vec![missing_blob]);
-        for missing in [missing_blob, BlobTreeId::Node(missing_node.id().unwrap())] {
+        for missing in [missing_blob, BlobTreeId::from(missing_node.id())] {
             let incomplete = BlobTreeNode::new(vec![child_handle.id(), missing]);
-            let id = BlobTreeId::Node(incomplete.id().unwrap());
+            let id = BlobTreeId::from(incomplete.id());
             assert!(matches!(
                 blobs.put_node(incomplete).await,
                 Err(FileStorageError::Rejected("missing node child"))
@@ -4000,10 +3900,7 @@ mod tests {
             .await
             .unwrap();
         for node in [child, parent] {
-            assert_eq!(
-                reopened.blobs.get_node(node.id().unwrap()).await.unwrap(),
-                node
-            );
+            assert_eq!(reopened.blobs.get_node(node.id()).await.unwrap(), node);
         }
         assert_eq!(
             reopened
@@ -4016,7 +3913,7 @@ mod tests {
         assert!(
             reopened
                 .blobs
-                .resolve(BlobTreeId::Node(BlobTreeNode::default().id().unwrap()))
+                .resolve(BlobTreeId::from(BlobTreeNode::default().id()))
                 .await
                 .unwrap()
                 .is_none()
@@ -4031,7 +3928,7 @@ mod tests {
         let blobs = &created.components.blobs;
         let child = blobs.put_blob(Bytes::from_static(b"child")).await.unwrap();
         let parent = BlobTreeNode::new(vec![child.id()]);
-        let parent_id = parent.id().unwrap();
+        let parent_id = parent.id();
         *blobs.0.value_fault.lock().unwrap() = Some(JournalFault::BeforeSync);
 
         assert!(matches!(
@@ -4042,12 +3939,12 @@ mod tests {
             let state = blobs.0.state.lock().unwrap();
             assert!(state.contains(child.id()).unwrap());
             assert!(
-                !state.contains(BlobTreeId::Node(parent_id)).unwrap(),
+                !state.contains(BlobTreeId::from(parent_id)).unwrap(),
                 "the parent must not be published before synchronization succeeds"
             );
         }
         assert!(matches!(
-            blobs.resolve(BlobTreeId::Node(parent_id)).await,
+            blobs.resolve(BlobTreeId::from(parent_id)).await,
             Err(FileStorageError::Ambiguous)
         ));
         assert!(matches!(
@@ -4179,7 +4076,7 @@ mod tests {
             .now_or_never()
             .unwrap()
             .unwrap();
-        assert_eq!(third.id().get(), second.id().get() + 99 + 16);
+        assert_eq!(third.id().get(), second.id().get() + 98 + 16);
         drop(workers);
         release.send(()).unwrap();
         checkpoint.await.unwrap();
@@ -4360,7 +4257,7 @@ mod tests {
                 created
                     .components
                     .blobs
-                    .resolve(BlobTreeId::Blob(BlobId::for_bytes(b"missing")))
+                    .resolve(BlobTreeId::from(BlobId::for_bytes(b"missing")))
                     .await,
                 Err(FileStorageError::Ambiguous)
             ));
@@ -4558,12 +4455,12 @@ mod tests {
                 let root = root();
                 fs::create_dir_all(&root).unwrap();
                 let path = root.join(format!("0000000000000001{suffix}.sea"));
-                fs::write(&path, b"SEANEXT2").unwrap();
+                fs::write(&path, b"SEANEXT3").unwrap();
                 assert!(matches!(
                     Factory::open(&root, durable),
                     Err(FileStorageError::Corrupt("incompatible journal format"))
                 ));
-                assert_eq!(fs::read(&path).unwrap(), b"SEANEXT2");
+                assert_eq!(fs::read(&path).unwrap(), b"SEANEXT3");
                 assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
                 fs::remove_dir_all(root).unwrap();
             }
@@ -4749,7 +4646,7 @@ mod tests {
             .events
             .append(Event {
                 payload: Bytes::new(),
-                blob_tree: Some(BlobTreeId::Blob(BlobId::for_bytes(b"missing"))),
+                blob_tree: Some(BlobTreeId::from(BlobId::for_bytes(b"missing"))),
             })
             .await
             .unwrap();

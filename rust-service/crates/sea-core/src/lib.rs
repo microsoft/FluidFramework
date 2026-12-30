@@ -20,7 +20,7 @@ pub use archive::{
     CommittedEvent, Event, EventPosition, EventSubmission, SessionCommittedEvent, SessionId,
     SessionStream, ValueError,
 };
-pub use blob::{BlobId, BlobTreeError, BlobTreeId, BlobTreeNode, BlobTreeNodeId};
+pub use blob::{BlobId, BlobTreeError, BlobTreeId, BlobTreeIdKind, BlobTreeNode, BlobTreeNodeId};
 pub use blob_body::{BlobBody, BlobReader, BlobUploadError};
 pub use blob_tree::{
     BlobTreeBodyItem, BlobTreeBodyStream, BlobTreeHint, BlobTreeItem, BlobTreeReadError,

@@ -1,14 +1,14 @@
 //! Bounded versioned wire values for Sea sessions.
 
 use sea_core::{
-    BlobTreeNode,
+    BlobTreeId, BlobTreeIdKind, BlobTreeNode,
     node_batch::{self, UploadOutcome},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 /// Current Sea logical-stream opening version.
-pub const PROTOCOL_VERSION: u16 = 17;
+pub const PROTOCOL_VERSION: u16 = 18;
 
 /// Charged bytes allowed in unconsumed event delivery.
 pub const LOAD_EVENT_WINDOW_BYTES: u32 = 8 * 1024 * 1024;
@@ -276,8 +276,8 @@ const NETWORK_LENGTH_BYTES: usize = 4;
 const NETWORK_HEADER_BYTES: usize = 1;
 /// Smallest complete length-delimited network frame.
 pub const MIN_FRAME_BYTES: usize = NETWORK_LENGTH_BYTES + NETWORK_HEADER_BYTES;
-// Both postcard TreeId variants have a one-byte tag and a fixed-width digest.
-const TREE_ID_BYTES: usize = 1 + 32;
+// Postcard encodes BlobTreeId as a fixed-width array without a length.
+const TREE_ID_BYTES: usize = 32;
 
 /// Maximum accepted encoded frame size.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -388,7 +388,7 @@ impl BlobTreePrefix {
 /// Rejects wrong-stream kinds, unrepresentable lengths, and complete-frame limits before output.
 pub fn encode_blob_tree_prefix(
     role: StreamRole,
-    id: TreeId,
+    id: BlobTreeId,
     payload_length: u64,
     limits: Limits,
 ) -> Result<BlobTreePrefix, ProtocolError> {
@@ -405,7 +405,7 @@ pub fn encode_blob_tree_prefix(
             .checked_add(payload_length)
             .ok_or(ProtocolError::FrameTooLarge)?,
     )?;
-    let ceiling = if role == StreamRole::Content && matches!(id, TreeId::Blob(_)) {
+    let ceiling = if role == StreamRole::Content && matches!(id.kind(), BlobTreeIdKind::Blob(_)) {
         limits.max_blob_frame_bytes
     } else {
         limits.max_frame_bytes
@@ -443,7 +443,7 @@ fn check_retrieval(
         MessageKind::PutNode => {
             encode_blob_tree_prefix(
                 StreamRole::Content,
-                TreeId::Node([0; 32]),
+                BlobTreeId::from([0xff; 32]),
                 (frame_bytes - MIN_FRAME_BYTES) as u64,
                 limits,
             )?;
@@ -484,9 +484,13 @@ fn finish_frame(encoded: &mut [u8], kind: MessageKind) -> Result<(), ProtocolErr
     Ok(())
 }
 
-// Postcard encodes TreeId::Blob as variant zero before the digest.
+// A blob tree response starts with its identity, whose first byte holds the kind.
 fn is_blob_frame(kind: MessageKind, payload: &[u8]) -> bool {
-    kind == MessageKind::PutBlob || (kind == MessageKind::BlobTree && payload.first() == Some(&0))
+    kind == MessageKind::PutBlob
+        || (kind == MessageKind::BlobTree
+            && payload
+                .first()
+                .is_some_and(|&byte| !BlobTreeId::is_node_prefix(byte)))
 }
 
 /// An incomplete, validated blob upload. Read the remaining bytes directly from the stream.
@@ -648,37 +652,6 @@ impl Default for Limits {
     }
 }
 
-/// A typed blob or node identity on the wire.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum TreeId {
-    /// Domain-separated immutable leaf identity.
-    Blob([u8; 32]),
-    /// Domain-separated immutable node identity.
-    Node([u8; 32]),
-}
-
-impl From<TreeId> for sea_core::BlobTreeId {
-    fn from(id: TreeId) -> Self {
-        match id {
-            TreeId::Blob(bytes) => {
-                Self::Blob(sea_core::BlobId::from_bytes(&bytes).expect("fixed blob identity"))
-            }
-            TreeId::Node(bytes) => Self::Node(
-                sea_core::BlobTreeNodeId::from_bytes(&bytes).expect("fixed node identity"),
-            ),
-        }
-    }
-}
-
-impl From<sea_core::BlobTreeId> for TreeId {
-    fn from(id: sea_core::BlobTreeId) -> Self {
-        match id {
-            sea_core::BlobTreeId::Blob(id) => Self::Blob(*id.as_bytes()),
-            sea_core::BlobTreeId::Node(id) => Self::Node(*id.as_bytes()),
-        }
-    }
-}
-
 /// Extensible optional content loading preferences.
 ///
 /// Unknown versions preserve their opaque payload and request no speculative content.
@@ -744,7 +717,7 @@ pub struct Snapshot {
     /// Included committed event and document-scoped snapshot version.
     pub at_event: u64,
     /// Immutable content-tree root.
-    pub root: TreeId,
+    pub root: BlobTreeId,
 }
 
 /// One event submission or committed event value.
@@ -753,14 +726,14 @@ pub struct Event {
     /// Opaque application payload.
     pub payload: Vec<u8>,
     /// Optional immutable content-tree root.
-    pub blob_tree: Option<TreeId>,
+    pub blob_tree: Option<BlobTreeId>,
 }
 
 impl From<Event> for sea_core::Event {
     fn from(event: Event) -> Self {
         Self {
             payload: event.payload.into(),
-            blob_tree: event.blob_tree.map(Into::into),
+            blob_tree: event.blob_tree,
         }
     }
 }
@@ -769,7 +742,7 @@ impl From<&sea_core::Event> for Event {
     fn from(event: &sea_core::Event) -> Self {
         Self {
             payload: event.payload.to_vec(),
-            blob_tree: event.blob_tree.map(Into::into),
+            blob_tree: event.blob_tree,
         }
     }
 }
@@ -883,8 +856,8 @@ pub mod payload {
     use serde::{Deserialize, Serialize};
 
     use super::{
-        ArchiveIntent, ErrorKind, Event, LoadingHint, Snapshot, SnapshotParticipation,
-        StreamStatus, TreeId,
+        ArchiveIntent, BlobTreeId, ErrorKind, Event, LoadingHint, Snapshot, SnapshotParticipation,
+        StreamStatus,
     };
 
     /// Payload for a message with no fields.
@@ -918,7 +891,7 @@ pub mod payload {
     #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
     pub struct GetBlobTrees {
         /// Explicitly requested content roots.
-        pub roots: Vec<TreeId>,
+        pub roots: Vec<BlobTreeId>,
         /// Optional descendant loading preferences.
         pub hint: LoadingHint,
     }
@@ -936,7 +909,7 @@ pub mod payload {
     #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
     pub struct BlobTree {
         /// Typed immutable content identity.
-        pub id: TreeId,
+        pub id: BlobTreeId,
         /// Raw stored blob bytes or canonical `BlobTreeNode::encode` bytes.
         pub payload: Vec<u8>,
     }
@@ -1068,7 +1041,7 @@ pub mod payload {
         /// Included event boundary.
         pub at_event: u64,
         /// Immutable content root.
-        pub root: TreeId,
+        pub root: BlobTreeId,
     }
 
     /// Committed event receipt payload.
@@ -1162,7 +1135,7 @@ pub enum Request {
     /// Fetches authorized roots and optionally their descendants.
     GetBlobTrees {
         /// Explicitly requested content roots.
-        roots: Vec<TreeId>,
+        roots: Vec<BlobTreeId>,
         /// Optional descendant loading preferences.
         hint: LoadingHint,
     },
@@ -1228,7 +1201,7 @@ pub enum Request {
         /// Included event boundary.
         at_event: u64,
         /// Immutable content root.
-        root: TreeId,
+        root: BlobTreeId,
     },
 }
 
@@ -1259,7 +1232,7 @@ pub enum Response {
     /// One fetched or prefetched immutable content item.
     BlobTree {
         /// Typed immutable content identity.
-        id: TreeId,
+        id: BlobTreeId,
         /// Raw stored blob bytes or canonical `BlobTreeNode::encode` bytes.
         payload: Vec<u8>,
     },
@@ -1319,7 +1292,7 @@ pub enum Response {
 impl Request {
     /// Drop prefetch before truncating the roots so descendants never displace explicit roots.
     pub(crate) fn demand_request(
-        mut roots: Vec<TreeId>,
+        mut roots: Vec<BlobTreeId>,
         hint: sea_core::BlobTreeHint,
         limits: Limits,
     ) -> Result<Self, ProtocolError> {
@@ -1646,11 +1619,11 @@ pub fn encode_request_frame(
         Request::PutNode { node } => {
             let kind = request.kind();
             kind.validate_on(role)?;
-            let size = network_frame_length(node.encoded_len()?)?;
+            let size = network_frame_length(node.encoded_len())?;
             check_retrieval(kind, size, limits)?;
             let mut encoded = Vec::with_capacity(size);
             encoded.resize(MIN_FRAME_BYTES, 0);
-            node.encode_into(&mut encoded)?;
+            node.encode_into(&mut encoded);
             finish_frame(&mut encoded, kind)?;
             Ok(encoded)
         }
@@ -1811,7 +1784,9 @@ pub fn decode_request_frame(
             }
             let mut nodes = Vec::with_capacity(count);
             for _ in 0..count {
-                nodes.push(node_batch::decode_next(&mut input)?);
+                nodes.push(
+                    node_batch::decode_next(&mut input).map_err(ProtocolError::InvalidBatch)?,
+                );
             }
             if !input.is_empty() {
                 return Err(ProtocolError::InvalidBatch("trailing node bytes"));
@@ -1914,11 +1889,11 @@ pub fn encode_response_frame(
                         ids.push(id);
                     }
                     while ids.len() > 1
-                        && MIN_FRAME_BYTES + 4 + 33 * ids.len() > limits.max_frame_bytes
+                        && MIN_FRAME_BYTES + TREE_ID_BYTES * ids.len() > limits.max_frame_bytes
                     {
                         ids.pop();
                     }
-                    BlobTreeNode::new(ids).encode()?.to_vec()
+                    BlobTreeNode::new(ids).encode().to_vec()
                 }
             };
             encode_network_frame(&NetworkFrame { kind, payload }, limits)
@@ -2060,22 +2035,18 @@ pub fn decode_response_network_frame(
             }
         }
         MessageKind::NodesUploaded => {
-            if frame.payload.is_empty() {
-                Response::NodesUploaded(UploadOutcome::Complete)
-            } else {
-                if frame.payload.len() > 4 + 33 * node_batch::MAX_MISSING {
-                    return Err(ProtocolError::InvalidBatch("too many misses"));
-                }
-                let node = BlobTreeNode::decode(&frame.payload)?;
-                let ids = node.children();
-                let (&first, rest) = ids
-                    .split_first()
-                    .ok_or(ProtocolError::InvalidBatch("empty misses"))?;
-                if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
-                    return Err(ProtocolError::InvalidBatch("duplicate miss"));
-                }
-                Response::NodesUploaded(UploadOutcome::Missing(first, rest.to_vec()))
+            if frame.payload.len() > TREE_ID_BYTES * node_batch::MAX_MISSING {
+                return Err(ProtocolError::InvalidBatch("too many misses"));
             }
+            let node = BlobTreeNode::decode(&frame.payload)?;
+            let ids = node.children();
+            if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+                return Err(ProtocolError::InvalidBatch("duplicate miss"));
+            }
+            Response::NodesUploaded(match ids {
+                [] => UploadOutcome::Complete,
+                [first, rest @ ..] => UploadOutcome::Missing(*first, rest.to_vec()),
+            })
         }
         MessageKind::NodeStored => {
             let value: wire::NodeId = decode_typed_payload(frame)?;
@@ -2192,9 +2163,9 @@ pub enum ProtocolError {
 mod tests {
     use super::signals;
     use super::{
-        ArchiveIntent, ErrorKind, Event, Limits, LoadingHint, MessageKind, NETWORK_LENGTH_BYTES,
-        NetworkFrame, NetworkFrameDecoder, PROTOCOL_VERSION, ProtocolError, Request, Response,
-        Snapshot, SnapshotParticipation, StreamEvent, StreamRole, StreamStatus, TreeId,
+        ArchiveIntent, BlobTreeId, ErrorKind, Event, Limits, LoadingHint, MessageKind,
+        NETWORK_LENGTH_BYTES, NetworkFrame, NetworkFrameDecoder, PROTOCOL_VERSION, ProtocolError,
+        Request, Response, Snapshot, SnapshotParticipation, StreamEvent, StreamRole, StreamStatus,
         decode_request_frame, decode_response_network_frame, encode_network_frame,
         encode_request_frame, encode_response_frame,
     };
@@ -2245,8 +2216,8 @@ mod tests {
             id,
             payload: vec![1; 128],
         };
-        let blob = response(TreeId::Blob([0; 32]));
-        let node = response(TreeId::Node([0; 32]));
+        let blob = response(BlobTreeId::from([0; 32]));
+        let node = response(BlobTreeId::from([0x80; 32]));
         assert!(encode_response_frame(StreamRole::Event, &blob, limits).is_err());
         assert!(encode_response_frame(role, &node, limits).is_err());
         let frame = encode_response_frame(role, &blob, limits).unwrap();
@@ -2282,7 +2253,7 @@ mod tests {
     #[test]
     fn demand_prefix_fits_exactly_across_count_boundaries() {
         let role = StreamRole::Content;
-        let roots: Vec<_> = (0..130).map(|i| TreeId::Blob([i; 32])).collect();
+        let roots: Vec<_> = (0..130).map(|i| BlobTreeId::from([i; 32])).collect();
         let hint = sea_core::BlobTreeHint {
             blob_child_prefix: 1,
             max_extra_items: u32::MAX,
@@ -2322,7 +2293,7 @@ mod tests {
         for len in [0, 127, 128, 16383, 16384] {
             let payload = vec![3; len];
             let response = Response::BlobTree {
-                id: TreeId::Blob([0; 32]),
+                id: BlobTreeId::from([0; 32]),
                 payload: payload.clone(),
             };
             let max_frame_bytes = encode_response_frame(role, &response, Limits::default())
@@ -2349,9 +2320,9 @@ mod tests {
     #[test]
     fn streamed_prefix_matches_buffered_frames_and_complete_limits() {
         let limits = Limits::default();
-        let maximum = limits.max_frame_bytes - 42;
+        let maximum = limits.max_frame_bytes - 41;
         for role in [StreamRole::Event, StreamRole::Content] {
-            for id in [TreeId::Blob([0xa5; 32]), TreeId::Node([0x71; 32])] {
+            for id in [BlobTreeId::from([0x25; 32]), BlobTreeId::from([0xf1; 32])] {
                 for length in [0, 1, 127, 128, 16_383, 16_384, 1024 * 1024, maximum] {
                     let payload = vec![0x93; length];
                     let prefix =
@@ -2388,13 +2359,18 @@ mod tests {
             }
             for length in [maximum as u64 + 1, u64::from(u32::MAX), u64::MAX] {
                 assert!(matches!(
-                    super::encode_blob_tree_prefix(role, TreeId::Blob([0; 32]), length, limits),
+                    super::encode_blob_tree_prefix(role, BlobTreeId::from([0; 32]), length, limits),
                     Err(ProtocolError::FrameTooLarge)
                 ));
             }
         }
         assert!(matches!(
-            super::encode_blob_tree_prefix(StreamRole::Author, TreeId::Blob([0; 32]), 0, limits),
+            super::encode_blob_tree_prefix(
+                StreamRole::Author,
+                BlobTreeId::from([0; 32]),
+                0,
+                limits
+            ),
             Err(ProtocolError::WrongStream { .. })
         ));
     }
@@ -2407,13 +2383,13 @@ mod tests {
             encode_request_frame(role, &Request::PutNodes(Vec::new()), Limits::uniform(6)),
             Err(ProtocolError::FrameTooLarge)
         ));
-        let id = BlobTreeId::Blob(BlobId::for_bytes(b"absent"));
+        let id = BlobTreeId::from(BlobId::for_bytes(b"absent"));
         let node = BlobTreeNode::new(vec![id]);
         let request = Request::PutNodes(vec![node.clone(), node]);
-        let exact = Limits::uniform(81);
+        let exact = Limits::uniform(79);
         let encoded = encode_request_frame(role, &request, exact).unwrap();
-        assert_eq!(encoded.len(), 81);
-        assert!(encode_request_frame(role, &request, Limits::uniform(80)).is_err());
+        assert_eq!(encoded.len(), 79);
+        assert!(encode_request_frame(role, &request, Limits::uniform(78)).is_err());
         let frame = decode_one_network_frame(&encoded);
         assert_eq!(decode_request_frame(role, &frame).unwrap(), request);
         for end in 0..frame.payload.len() {
@@ -2436,25 +2412,22 @@ mod tests {
             );
         }
         let more = (0..7)
-            .map(|n| BlobTreeId::Blob(BlobId::for_bytes(&[n])))
+            .map(|n| BlobTreeId::from(BlobId::for_bytes(&[n])))
             .collect();
         let result = Response::NodesUploaded(UploadOutcome::Missing(id, more));
-        let frame = encode_response_frame(role, &result, Limits::uniform(42)).unwrap();
+        let frame = encode_response_frame(role, &result, Limits::uniform(37)).unwrap();
         assert_eq!(
             decode_response_network_frame(role, &decode_one_network_frame(&frame)).unwrap(),
             Response::NodesUploaded(UploadOutcome::Missing(id, vec![]))
         );
-        assert!(encode_response_frame(role, &result, Limits::uniform(41)).is_err());
+        assert!(encode_response_frame(role, &result, Limits::uniform(36)).is_err());
         let frame = encode_response_frame(role, &result, Limits::default()).unwrap();
         assert_eq!(
             decode_response_network_frame(role, &decode_one_network_frame(&frame)).unwrap(),
             result
         );
-        for count in [0, 2, 9] {
-            let payload = BlobTreeNode::new(vec![id; count])
-                .encode()
-                .unwrap()
-                .to_vec();
+        for count in [2, 9] {
+            let payload = BlobTreeNode::new(vec![id; count]).encode().to_vec();
             assert!(
                 decode_response_network_frame(
                     role,
@@ -2471,7 +2444,7 @@ mod tests {
     #[test]
     fn every_message_kind_has_one_explicit_byte() {
         use MessageKind as Kind;
-        // Pin the v17 assignments independently of the generated decoder.
+        // Pin the v18 assignments independently of the generated decoder.
         let assignments = [
             (3, Kind::Submit),
             (5, Kind::Read),
@@ -2671,9 +2644,9 @@ mod tests {
     fn every_request_payload_round_trips_without_outer_enum_encoding() {
         let event = Event {
             payload: b"payload".to_vec(),
-            blob_tree: Some(TreeId::Blob([3; 32])),
+            blob_tree: Some(BlobTreeId::from([3; 32])),
         };
-        let node = sea_core::BlobTreeNode::new(vec![sea_core::BlobTreeId::Blob(
+        let node = sea_core::BlobTreeNode::new(vec![sea_core::BlobTreeId::from(
             sea_core::BlobId::for_bytes(b"leaf"),
         )]);
         let cases = vec![
@@ -2750,7 +2723,7 @@ mod tests {
                     fence: Some(3),
                     expected_parent: None,
                     at_event: 2,
-                    root: TreeId::Node([9; 32]),
+                    root: BlobTreeId::from([0x89; 32]),
                 },
             ),
             (
@@ -2783,7 +2756,7 @@ mod tests {
             (
                 StreamRole::Content,
                 Request::GetBlobTrees {
-                    roots: vec![TreeId::Blob([5; 32]), TreeId::Node([6; 32])],
+                    roots: vec![BlobTreeId::from([5; 32]), BlobTreeId::from([0x86; 32])],
                     hint: LoadingHint::encode(sea_core::session::BlobTreeHint {
                         blob_child_prefix: u32::MAX,
                         max_extra_items: 17,
@@ -2834,8 +2807,8 @@ mod tests {
         let limits = Limits::default();
         for (payload_length, length_bytes) in [(0, 1), (127, 1), (128, 2), (16383, 2), (16384, 3)] {
             for (position, position_bytes) in [(127, 1), (128, 2), (16383, 2), (16384, 3)] {
-                for blob_tree in [None, Some(TreeId::Node([1; 32]))] {
-                    let blob_bytes = if blob_tree.is_some() { 34 } else { 0 };
+                for blob_tree in [None, Some(BlobTreeId::from([0x81; 32]))] {
+                    let blob_bytes = if blob_tree.is_some() { 33 } else { 0 };
                     let event = Event {
                         payload: vec![42; payload_length],
                         blob_tree,
@@ -2927,7 +2900,7 @@ mod tests {
     fn every_response_payload_round_trips_without_outer_enum_encoding() {
         let snapshot = Snapshot {
             at_event: 2,
-            root: TreeId::Node([2; 32]),
+            root: BlobTreeId::from([0x82; 32]),
         };
         let stream_event = StreamEvent {
             kind: super::SessionEventKind::Application,
@@ -2995,14 +2968,14 @@ mod tests {
             (
                 StreamRole::Content,
                 Response::BlobTree {
-                    id: TreeId::Blob([3; 32]),
+                    id: BlobTreeId::from([3; 32]),
                     payload: b"blob".to_vec(),
                 },
             ),
             (
                 StreamRole::Event,
                 Response::BlobTree {
-                    id: TreeId::Node([4; 32]),
+                    id: BlobTreeId::from([0x84; 32]),
                     payload: vec![0],
                 },
             ),
@@ -3124,12 +3097,12 @@ mod tests {
 
     #[test]
     fn node_publication_requires_room_for_the_complete_demand_frame() {
-        let leaf = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"leaf"));
+        let leaf = sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"leaf"));
         let limits = Limits::default();
-        for count in [127_098, 127_099] {
+        for count in [131_070, 131_071] {
             let node = sea_core::BlobTreeNode::new(vec![leaf; count]);
-            let payload = node.encode().unwrap().to_vec();
-            let id = TreeId::Node(*node.id().unwrap().as_bytes());
+            let payload = node.encode().to_vec();
+            let id = BlobTreeId::from(*node.id().as_bytes());
             let demand = encode_response_frame(
                 StreamRole::Content,
                 &Response::BlobTree { id, payload },
@@ -3137,7 +3110,7 @@ mod tests {
             );
             let publish =
                 encode_request_frame(StreamRole::Content, &Request::PutNode { node }, limits);
-            if count == 127_098 {
+            if count == 131_070 {
                 demand.unwrap();
                 publish.unwrap();
             } else {
@@ -3149,9 +3122,9 @@ mod tests {
 
     #[test]
     fn node_publication_uses_the_bounded_canonical_codec() {
-        let leaf = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"leaf"));
+        let leaf = sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"leaf"));
         let node = sea_core::BlobTreeNode::new(vec![leaf, leaf]);
-        let bytes = node.encode().unwrap();
+        let bytes = node.encode();
         let request = Request::PutNode { node };
         let role = StreamRole::Content;
         let encoded = encode_request_frame(role, &request, Limits::default()).unwrap();
@@ -3161,11 +3134,7 @@ mod tests {
             encode_request_frame(role, &request, Limits::uniform(encoded.len() - 1)),
             Err(ProtocolError::FrameTooLarge)
         ));
-        for malformed in [vec![0xff; 4], vec![0; 5], {
-            let mut invalid = bytes.to_vec();
-            invalid[4] = 2;
-            invalid
-        }] {
+        for malformed in [vec![0xff; 4], vec![0; 5]] {
             frame.payload = malformed;
             assert!(matches!(
                 decode_request_frame(role, &frame),
@@ -3338,7 +3307,7 @@ mod tests {
             assert_eq!(request.stream_role(), StreamRole::Event);
         }
         let hint = LoadingHint::default();
-        let roots = vec![TreeId::Blob([3; 32])];
+        let roots = vec![BlobTreeId::from([3; 32])];
         let encoded = encode_request_frame(
             StreamRole::Content,
             &Request::GetBlobTrees {
@@ -3352,7 +3321,7 @@ mod tests {
             decode_one_network_frame(&encoded).payload,
             postcard::to_allocvec(&super::payload::GetBlobTrees { roots, hint }).unwrap()
         );
-        let id = TreeId::Blob([3; 32]);
+        let id = BlobTreeId::from([3; 32]);
         let payload = vec![1, 2];
         let encoded = encode_response_frame(
             StreamRole::Content,
@@ -3386,7 +3355,7 @@ mod tests {
 
     #[test]
     fn event_open_requires_the_loading_hint_field() {
-        assert_eq!(PROTOCOL_VERSION, 17);
+        assert_eq!(PROTOCOL_VERSION, 18);
         let frame = NetworkFrame {
             kind: MessageKind::OpenEventStream,
             payload: postcard::to_allocvec(&(12_u16, vec![1_u8], ArchiveIntent::Open, None::<u64>))
@@ -3426,7 +3395,7 @@ mod tests {
         let mut responses = vec![
             Response::LoadSnapshot(super::Snapshot {
                 at_event: u64::MAX,
-                root: super::TreeId::Node([255; 32]),
+                root: super::BlobTreeId::from([255; 32]),
             }),
             Response::StreamProgress {
                 previous: Some(u64::MAX),
@@ -3436,8 +3405,8 @@ mod tests {
         ];
         for size in [0, 1, 4096, super::LOAD_CONTENT_MAX_ITEM_BYTES - 512] {
             for id in [
-                super::TreeId::Blob([255; 32]),
-                super::TreeId::Node([255; 32]),
+                super::BlobTreeId::from([0x7f; 32]),
+                super::BlobTreeId::from([255; 32]),
             ] {
                 responses.push(Response::BlobTree {
                     id,
@@ -3452,7 +3421,7 @@ mod tests {
                 minimum_reference: Some(u64::MAX),
                 event: super::Event {
                     payload: vec![7; size],
-                    blob_tree: Some(super::TreeId::Node([255; 32])),
+                    blob_tree: Some(super::BlobTreeId::from([255; 32])),
                 },
             })));
         }

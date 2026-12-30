@@ -5,7 +5,7 @@ Applications normally construct one of those backends instead of implementing th
 Neither provider client is a dependency of this crate or of `sea-core`.
 
 The adapter implements all document storage components over an exclusively owned, ordered record journal.
-Records use the `SEAREM02` ordered-node format and a content checksum.
+Records use the `SEAREM03` ordered-node format and a content checksum.
 Earlier records are incompatible. Use fresh storage rather than mixing formats.
 Recovery validates the complete history and its blob, event, and snapshot dependencies.
 Archive positions are consecutive event ordinals; snapshot positions are sparse event ordinals.

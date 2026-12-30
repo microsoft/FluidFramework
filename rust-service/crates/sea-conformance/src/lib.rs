@@ -288,9 +288,9 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
         .put_node(BlobTreeNode::default())
         .await
         .expect("empty node");
-    let missing = sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"missing"));
+    let missing = sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"missing"));
     let incomplete = BlobTreeNode::new(vec![empty.id(), leaf.id(), missing]);
-    let absent = sea_core::BlobTreeId::Node(incomplete.id().unwrap());
+    let absent = sea_core::BlobTreeId::from(incomplete.id());
     assert!(view.blobs().put_node(incomplete.clone()).await.is_err());
     let parent = BlobTreeNode::new(vec![absent, absent]);
     for (node, expected) in [(&incomplete, missing), (&parent, absent)] {
@@ -300,7 +300,7 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
         );
         assert!(
             view.blobs()
-                .resolve(sea_core::BlobTreeId::Node(node.id().unwrap()))
+                .resolve(sea_core::BlobTreeId::from(node.id()))
                 .await
                 .unwrap()
                 .is_none()
@@ -320,13 +320,13 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
     for node in [incomplete, parent.clone(), parent] {
         assert!(
             matches!(view.blobs().publish_node(node.clone()).await.unwrap(),
-            NodePublication::Stored(handle) if handle.id() == sea_core::BlobTreeId::Node(node.id().unwrap()))
+            NodePublication::Stored(handle) if handle.id() == sea_core::BlobTreeId::from(node.id()))
         );
     }
     let node = BlobTreeNode::new(vec![leaf.id(), empty.id(), leaf.id()]);
-    let expected = node.id().unwrap();
+    let expected = node.id();
     let root = view.blobs().put_node(node).await.expect("complete tree");
-    assert_eq!(root.id(), sea_core::BlobTreeId::Node(expected));
+    assert_eq!(root.id(), sea_core::BlobTreeId::from(expected));
     assert_eq!(
         view.blobs().get_node(expected).await.unwrap().children(),
         &[leaf.id(), empty.id(), leaf.id()]

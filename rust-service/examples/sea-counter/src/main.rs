@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use sea_core::{
-    BlobTreeHint, BlobTreeId, BlobTreeItem, Event, EventPosition, MonitoredStreamItem,
+    BlobTreeHint, BlobTreeIdKind, BlobTreeItem, Event, EventPosition, MonitoredStreamItem,
     MonitoredStreamStatus, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
@@ -74,7 +74,7 @@ async fn recover(session: &CounterSession) -> Result<i64, &'static str> {
         .expect("load");
     let mut value = 0_i64;
     if let Some(snapshot) = load.snapshot {
-        let BlobTreeId::Blob(root) = snapshot.root else {
+        let BlobTreeIdKind::Blob(root) = snapshot.root.kind() else {
             panic!("counter snapshot root must be a blob");
         };
         let BlobTreeItem::Blob { id, bytes } = load

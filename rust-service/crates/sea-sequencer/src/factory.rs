@@ -77,7 +77,7 @@ mod tests {
     use futures_util::StreamExt;
     use sea_core::{BlobTreeHint, SeaArchiveExt};
     use sea_core::{
-        BlobTreeId, BlobTreeNode, Event, EventSubmission, MonitoredStreamItem, SeaArchive,
+        BlobTreeIdKind, BlobTreeNode, Event, EventSubmission, MonitoredStreamItem, SeaArchive,
         SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionSnapshot,
         SnapshotParticipation,
         factory::{PassThroughFactory, PassThroughSession},
@@ -166,13 +166,13 @@ mod tests {
 
         let payload = Bytes::from_static(b"snapshot state");
         let root = author.put_blob(payload.clone()).await.unwrap();
-        let BlobTreeId::Blob(blob_id) = root else {
+        let BlobTreeIdKind::Blob(blob_id) = root.kind() else {
             panic!("blob publication returned a node");
         };
         assert_eq!(author.get_blob(blob_id).await.unwrap(), payload);
         let node = BlobTreeNode::new(vec![root]);
         let node_identity = author.put_node(node.clone()).await.unwrap();
-        let BlobTreeId::Node(node_id) = node_identity else {
+        let BlobTreeIdKind::Node(node_id) = node_identity.kind() else {
             panic!("node publication returned a blob");
         };
         assert_eq!(author.get_node(node_id).await.unwrap(), node);

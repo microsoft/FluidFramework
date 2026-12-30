@@ -271,7 +271,7 @@ fn view(state: &Arc<Mutex<State>>) -> SeaView<Blobs, Events, Snapshots> {
 fn snapshot() -> TestSnapshot {
     Snapshot {
         root: Handle {
-            id: BlobTreeId::Blob(BlobId::for_bytes(b"tree")),
+            id: BlobTreeId::from(BlobId::for_bytes(b"tree")),
             available: true,
         },
         at_event: Handle {

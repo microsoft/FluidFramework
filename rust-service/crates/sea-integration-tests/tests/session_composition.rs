@@ -30,10 +30,10 @@ use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use sea_compression::CompressionSession;
 use sea_core::{
-    BlobTreeHint, BlobTreeId, BlobTreeNode, ClassifiedError, ErrorKind, Event, EventPosition,
-    EventSubmission, MonitoredStreamItem, MonitoredStreamStatus, SeaArchive, SeaArchiveExt,
-    SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionCommittedEvent, SessionSnapshot,
-    SnapshotParticipation,
+    BlobTreeHint, BlobTreeId, BlobTreeIdKind, BlobTreeNode, ClassifiedError, ErrorKind, Event,
+    EventPosition, EventSubmission, MonitoredStreamItem, MonitoredStreamStatus, SeaArchive,
+    SeaArchiveExt, SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionCommittedEvent,
+    SessionSnapshot, SnapshotParticipation,
     factory::{OpenedSession, PassThroughFactory, PassThroughSession, SessionFactory},
     storage::{DocumentId, LoadStart, SeaStorage},
 };
@@ -637,10 +637,10 @@ async fn verify_membership<Writer: SeaSession, Observer: SeaSession>(
 
 /// Checks plaintext and stored references without assuming deterministic encryption.
 async fn check_content<Session: SeaArchive>(session: &Session, trace: &Trace) {
-    let BlobTreeId::Node(root) = trace.root else {
+    let BlobTreeIdKind::Node(root) = trace.root.kind() else {
         panic!("expected node")
     };
-    let BlobTreeId::Blob(leaf) = trace.leaf else {
+    let BlobTreeIdKind::Blob(leaf) = trace.leaf.kind() else {
         panic!("expected blob")
     };
     let node = session.get_node(root).await.unwrap();
@@ -672,7 +672,7 @@ async fn check_content<Session: SeaArchive>(session: &Session, trace: &Trace) {
             .unwrap();
         assert_eq!(ids, expected);
     }
-    let BlobTreeId::Node(summary) = trace.summary else {
+    let BlobTreeIdKind::Node(summary) = trace.summary.kind() else {
         panic!("expected summary node")
     };
     assert_eq!(
@@ -683,7 +683,7 @@ async fn check_content<Session: SeaArchive>(session: &Session, trace: &Trace) {
         (names, br#"["state"]"#.as_slice()),
         (projection, PROJECTION),
     ] {
-        let BlobTreeId::Blob(id) = reference else {
+        let BlobTreeIdKind::Blob(id) = reference.kind() else {
             panic!("expected metadata blob")
         };
         assert_eq!(session.get_blob(id).await.unwrap(), plaintext);
@@ -905,9 +905,9 @@ async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> Co
     let leaf = session.put_blob(payload.clone()).await.unwrap();
     let empty = session.put_blob(Bytes::new()).await.unwrap();
     let child = BlobTreeNode::new(vec![leaf, empty]);
-    let branch = BlobTreeId::Node(child.id().unwrap());
+    let branch = BlobTreeId::from(child.id());
     let parent = BlobTreeNode::new(vec![branch, branch]);
-    let root = BlobTreeId::Node(parent.id().unwrap());
+    let root = BlobTreeId::from(parent.id());
     assert_eq!(
         session.put_nodes(vec![child, parent]).await.unwrap(),
         sea_core::node_batch::UploadOutcome::Complete
@@ -923,16 +923,16 @@ async fn content_tree<Session: SeaArchive>(session: &Session, seed: usize) -> Co
 
 /// Traverses every level through a different session, checking plaintext and shared identities.
 async fn verify_tree<Session: SeaArchive>(session: &Session, tree: &ContentTree) {
-    let BlobTreeId::Node(root) = tree.root else {
+    let BlobTreeIdKind::Node(root) = tree.root.kind() else {
         panic!("expected root node")
     };
-    let BlobTreeId::Node(branch) = tree.branch else {
+    let BlobTreeIdKind::Node(branch) = tree.branch.kind() else {
         panic!("expected nested node")
     };
-    let BlobTreeId::Blob(leaf) = tree.leaf else {
+    let BlobTreeIdKind::Blob(leaf) = tree.leaf.kind() else {
         panic!("expected binary leaf")
     };
-    let BlobTreeId::Blob(empty) = tree.empty else {
+    let BlobTreeIdKind::Blob(empty) = tree.empty.kind() else {
         panic!("expected empty leaf")
     };
     assert_eq!(

@@ -114,7 +114,7 @@ impl SeaConnectionService for FaultConnection {
                 host.flush().await.unwrap();
                 let mut content = inner
                     .content_request(protocol::Request::GetBlobTrees {
-                        roots: vec![protocol::TreeId::Blob(id)],
+                        roots: vec![sea_core::BlobTreeId::from(id)],
                         hint: protocol::LoadingHint::default(),
                     })
                     .await
@@ -128,11 +128,9 @@ impl SeaConnectionService for FaultConnection {
                         "fault must use a persisted file body, not an overlay or synthetic error"
                     )
                 };
-                let file = tokio::task::spawn_blocking(move || {
-                    find_content(&root, &format!("01{digest}"))
-                })
-                .await
-                .unwrap();
+                let file = tokio::task::spawn_blocking(move || find_content(&root, &digest))
+                    .await
+                    .unwrap();
                 SeaContentResponse::Blob {
                     id,
                     body: BlobBody::Reader {
@@ -239,7 +237,7 @@ impl AsyncRead for TruncateAfterRead {
                 std::fs::OpenOptions::new()
                     .write(true)
                     .open(file)?
-                    .set_len(33)
+                    .set_len(0)
             }));
         }
         if let Some(truncating) = &mut self.truncating {

@@ -1,9 +1,6 @@
 //! Shared local and wire bounds for dependency-ordered immutable publication.
 
-use crate::{
-    BlobTreeId, BlobTreeNode, BlobTreeNodeId,
-    blob::{CHILD_BYTES, encoded_size},
-};
+use crate::{BlobTreeId, BlobTreeNode, BlobTreeNodeId, blob::CONTENT_ID_BYTES};
 use std::collections::HashMap;
 
 /// Includes duplicate inputs, even if only the first is published.
@@ -14,6 +11,8 @@ pub const MAX_MISSING: usize = 8;
 pub const DEFAULT_FRAME_BYTES: usize = 4 * 1024 * 1024;
 /// Network length and kind.
 const HEADER: usize = 5;
+/// Child count before each node in a batch.
+const NODE_HEADER: usize = size_of::<u32>();
 
 /// One complete publication or a nonempty set of absent external dependencies.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,11 +35,12 @@ pub fn fitting_prefix(
     let mut bytes = HEADER + 2;
     let mut nodes = 0;
     for count in counts.into_iter().take(MAX_NODES) {
-        let size = u32::try_from(count).ok().and_then(|n| encoded_size(n).ok());
-        let Some(next) = size.and_then(|n| {
-            let length = (usize::BITS - n.leading_zeros()).div_ceil(7) as usize;
-            (n.checked_add(HEADER + CHILD_BYTES + length)? <= limit).then_some(())?;
-            bytes.checked_add(n).filter(|total| *total <= limit)
+        let Some(next) = count.checked_mul(CONTENT_ID_BYTES).and_then(|n| {
+            let length = (usize::BITS - (n | 1).leading_zeros()).div_ceil(7) as usize;
+            (n.checked_add(HEADER + CONTENT_ID_BYTES + length)? <= limit).then_some(())?;
+            bytes
+                .checked_add(NODE_HEADER + n)
+                .filter(|total| *total <= limit)
         }) else {
             if nodes == 0 {
                 return Err("first node exceeds frame limit");
@@ -64,14 +64,11 @@ pub fn validate(nodes: &[BlobTreeNode], limit: usize) -> Result<Vec<bool>, &'sta
     let largest = nodes
         .iter()
         .max_by_key(|node| node.children().len())
-        .map(BlobTreeNode::encoded_len)
-        .transpose()
-        .map_err(|_| "invalid node")?;
+        .map(BlobTreeNode::encoded_len);
     let mut scratch = Vec::with_capacity(largest.unwrap_or(0));
     validate_order(nodes, |node| {
         scratch.clear();
-        node.encode_into(&mut scratch)
-            .map(BlobTreeNodeId::for_encoded_bytes)
+        BlobTreeNodeId::for_encoded_bytes(node.encode_into(&mut scratch))
     })
 }
 
@@ -109,8 +106,8 @@ pub fn encode_into(
             .to_be_bytes(),
     );
     let result = validate_order(nodes, |node| {
-        node.encode_into(output)
-            .map(BlobTreeNodeId::for_encoded_bytes)
+        output.extend_from_slice(&node_header(node));
+        BlobTreeNodeId::for_encoded_bytes(node.encode_into(output))
     });
     if result.is_err() {
         output.truncate(prefix);
@@ -118,37 +115,47 @@ pub fn encode_into(
     result.map(|_| ())
 }
 
+/// Encodes the child count of a node whose batch passed [`batch_size`].
+fn node_header(node: &BlobTreeNode) -> [u8; NODE_HEADER] {
+    u32::try_from(node.children().len())
+        .expect("frame limits bound the count")
+        .to_be_bytes()
+}
+
 fn validate_order(
     nodes: &[BlobTreeNode],
-    mut identity: impl FnMut(&BlobTreeNode) -> Result<BlobTreeNodeId, crate::BlobTreeError>,
+    mut identity: impl FnMut(&BlobTreeNode) -> BlobTreeNodeId,
 ) -> Result<Vec<bool>, &'static str> {
-    let mut index = HashMap::with_capacity(nodes.len());
+    let mut index = HashMap::<BlobTreeId, usize>::with_capacity(nodes.len());
     let mut first = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
-        let id = identity(node).map_err(|_| "invalid node")?;
-        first.push(*index.entry(id).or_insert(i) == i);
+        first.push(*index.entry(identity(node).into()).or_insert(i) == i);
     }
     for (i, node) in nodes.iter().enumerate() {
-        if first[i] && node.children().iter().any(|child| {
-            matches!(child, BlobTreeId::Node(id) if index.get(id).is_some_and(|pos| *pos >= i))
-        }) {
+        if first[i]
+            && node
+                .children()
+                .iter()
+                .any(|child| index.get(child).is_some_and(|pos| *pos >= i))
+        {
             return Err("forward reference in node batch");
         }
     }
     Ok(first)
 }
 
-/// Splits one canonical node from a concatenation without allocating from unchecked counts.
+/// Splits one counted node from a batch without allocating from unchecked counts.
 ///
 /// # Errors
-/// Returns a codec error for a truncated or malformed node.
-pub fn decode_next(input: &mut &[u8]) -> Result<BlobTreeNode, crate::BlobTreeError> {
-    use crate::BlobTreeError::TruncatedNode;
-    let count = u32::from_be_bytes(*input.first_chunk().ok_or(TruncatedNode)?);
-    let bytes = input
-        .split_off(..encoded_size(count)?)
-        .ok_or(TruncatedNode)?;
-    BlobTreeNode::decode(bytes)
+/// Rejects a count that exceeds the remaining input.
+pub fn decode_next(input: &mut &[u8]) -> Result<BlobTreeNode, &'static str> {
+    let (count, rest) = input.split_first_chunk().ok_or("truncated node count")?;
+    *input = rest;
+    let bytes = (u32::from_be_bytes(*count) as usize)
+        .checked_mul(CONTENT_ID_BYTES)
+        .and_then(|size| input.split_off(..size))
+        .ok_or("truncated node")?;
+    BlobTreeNode::decode(bytes).map_err(|_| "invalid node")
 }
 
 #[cfg(test)]
@@ -169,7 +176,7 @@ mod tests {
     #[test]
     fn batch_payload_appends_canonical_nodes_or_leaves_the_prefix_unchanged() {
         let empty = BlobTreeNode::default();
-        let parent = BlobTreeNode::new(vec![BlobTreeId::Node(empty.id().unwrap())]);
+        let parent = BlobTreeNode::new(vec![empty.id().into()]);
         let prefix = [0x44; HEADER];
         let mut frame = prefix.to_vec();
         assert!(encode_into(&[parent.clone(), empty.clone()], 100, &mut frame).is_err());
@@ -179,7 +186,8 @@ mod tests {
         let mut expected = prefix.to_vec();
         expected.extend_from_slice(&3_u16.to_be_bytes());
         for node in nodes {
-            expected.extend_from_slice(&node.encode().unwrap());
+            expected.extend_from_slice(&node_header(&node));
+            expected.extend_from_slice(&node.encode());
         }
         assert_eq!(frame, expected);
     }
@@ -187,15 +195,17 @@ mod tests {
     #[test]
     fn exact_frame_count_and_first_occurrence_order() {
         let empty = BlobTreeNode::default();
-        let parent = BlobTreeNode::new(vec![BlobTreeId::Node(empty.id().unwrap())]);
+        let parent = BlobTreeNode::new(vec![empty.id().into()]);
         assert!(validate(&[parent.clone(), empty.clone()], 100).is_err());
         assert_eq!(
             validate(&[empty.clone(), parent, empty.clone()], 100).unwrap(),
             [true, true, false]
         );
-        assert_eq!(fitting_prefix([1, 1], 81).unwrap(), (2, 81));
-        assert_eq!(fitting_prefix([1, 1], 80).unwrap(), (1, 44));
-        assert!(fitting_prefix([1], 75).is_err());
+        assert_eq!(fitting_prefix([1, 1], 79).unwrap(), (2, 79));
+        assert_eq!(fitting_prefix([1, 1], 78).unwrap(), (1, 43));
+        assert!(fitting_prefix([1], 69).is_err());
+        assert_eq!(fitting_prefix([0], 38).unwrap(), (1, 11));
+        assert!(fitting_prefix([0], 37).is_err());
         assert!(validate(&vec![empty.clone(); 256], 1031).is_ok());
         assert!(validate(&vec![empty; 257], 2000).is_err());
     }

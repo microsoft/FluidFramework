@@ -5,7 +5,7 @@
 ## Contracts
 
 - `EventPosition` is an ordered `u64` newtype with a canonical eight-byte encoding. Ordering is meaningful only within one archive; adjacency and a starting value are not part of the contract.
-- `BlobId` and `BlobTreeNodeId` use domain-separated BLAKE3 identities, while `BlobTreeId` preserves the leaf-or-node kind.
+- `BlobId` and `BlobTreeNodeId` use domain-separated BLAKE3 identities, and `BlobTreeId` holds either kind.
 - `storage::Snapshot` holds tree and committed-event availability handles; its version is the event position, not a separate publication identity.
 - `storage::SeaStorage` allocates document IDs and exclusively opens blob, event, and snapshot components. `SeaView` composes their dependency checks and publication order.
 - `session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator}` separate content/history, ordered authors, and conditional snapshot coordination. `SeaSession` is their convenience marker.
@@ -41,12 +41,13 @@ Snapshot archives use event positions as their positions; initial empty state ha
 
 `BlobTreeNode` is an immutable sequence of typed references.
 The empty sequence and repeated references are valid. Applications own names and other edge metadata.
-Each node starts with a big-endian `u32` count, then one tag byte (`0` for a blob, `1` for a node) and 32 digest bytes per child.
-The canonical size is `4 + 33 * count` bytes.
+The canonical node encoding is the concatenation of its 32-byte child identities, without a header.
+A batch of nodes precedes each one with a big-endian `u32` child count.
 `BlobTreeNode::encode_into` appends to an existing buffer and returns only the canonical bytes of that node.
 Use the returned slice for identity computation so network headers and storage tags do not become part of the identity.
-Node identities hash `sea:node:v1` followed by NUL and the canonical bytes in order.
-Blob identities retain the `sea:blob:v2` domain.
+Identities are BLAKE3 hashes whose most significant bit is replaced by the kind: clear for a blob, set for a node.
+Node identities hash the canonical bytes in order, and blob identities hash the stored bytes.
+Any 32 bytes are therefore a valid `BlobTreeId`, while `BlobId` and `BlobTreeNodeId` reject identities of the other kind.
 Publishing a node requires every referenced object to be available, including ordinary blobs used for application metadata.
 
 ### Loading
@@ -82,6 +83,7 @@ They return `BlobTreeBodyStream` and `SessionBodyLoad`; the existing materialize
 Their compatibility defaults wrap materialized content, including payload decorators' transformations.
 `BlobBody::copy_to` sends only the declared extent and rejects early EOF; `collect` preserves byte-returning consumers.
 The core depends only on Tokio's I/O traits and utilities, not filesystem or runtime features.
+The optional `serde` feature encodes a `BlobTreeId` as its 32 bytes for wire formats.
 Readers are `Send` on native targets and may be browser-local on WASM.
 Dropping a body cannot cancel filesystem work already dispatched by a backend.
 Requests accept up to 4,096 explicit roots, including duplicates.

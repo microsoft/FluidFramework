@@ -21,7 +21,7 @@ const SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
 /// High location bits select a segment; low bits select its frame offset.
 const LOCATION_STRIDE: u64 = 1 << 32;
 /// Versioned manifest encoding.
-const MAGIC: &[u8; 8] = b"SEAAZR02";
+const MAGIC: &[u8; 8] = b"SEAAZR03";
 /// Maximum manifest response accepted during recovery.
 const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
 
