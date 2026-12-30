@@ -442,8 +442,7 @@ impl Opening {
     fn write_value(
         &self,
         path: &Path,
-        value: &[u8],
-        write: fn(&Path, &[u8], bool) -> Result<(), FileStorageError>,
+        value: atomic_file::Value<'_>,
     ) -> Result<(), FileStorageError> {
         drop(self.lock()?);
         #[cfg(test)]
@@ -461,11 +460,11 @@ impl Opening {
                     return Err(FileStorageError::Ambiguous);
                 }
                 if matches!(fault, Some(crate::journal::JournalFault::BeforeSync)) {
-                    atomic_file::stage(path, &[value]).map_err(|_| FileStorageError::Ambiguous)?;
+                    atomic_file::stage(path, value).map_err(|_| FileStorageError::Ambiguous)?;
                     return Err(FileStorageError::Ambiguous);
                 }
             }
-            write(path, value, self.durable)?;
+            atomic_file::write(path, value, self.durable)?;
             #[cfg(test)]
             {
                 if self.durable {
@@ -492,7 +491,10 @@ impl Opening {
     ) -> Result<(), FileStorageError> {
         let key = Key::Content(id);
         state.unpublished.lock().unwrap().insert(key);
-        let result = self.write_value(&state.content_path(id), content, atomic_file::write);
+        let result = self.write_value(
+            &state.content_path(id),
+            atomic_file::Value::Content(content),
+        );
         if result.is_ok() || matches!(result, Err(FileStorageError::Rejected(_))) {
             state.unpublished.lock().unwrap().remove(&key);
         }
@@ -530,8 +532,7 @@ impl Opening {
                                 };
                                 opening.write_value(
                                     &state.content_path(*id),
-                                    record,
-                                    atomic_file::write,
+                                    atomic_file::Value::Content(record),
                                 )?;
                             }
                         }
@@ -2033,8 +2034,7 @@ impl FileCheckpoint {
     fn publish_checkpoint_blocking(&self, checkpoint: &[u8]) -> Result<(), FileStorageError> {
         self.0.write_value(
             &self.0.path.with_extension("checkpoint"),
-            checkpoint,
-            atomic_file::write_checked,
+            atomic_file::Value::Metadata(checkpoint),
         )
     }
 }
@@ -3375,6 +3375,17 @@ mod tests {
                 .publish_checkpoint(Bytes::from_static(b"new"))
                 .await;
             assert!(components.events.0.journal.lock().unwrap().ready().is_ok());
+            if matches!(fault, JournalFault::BeforeSync) {
+                let pending = components
+                    .events
+                    .0
+                    .path
+                    .with_extension("checkpoint.pending");
+                assert_eq!(
+                    atomic_file::read_checked(&pending).unwrap().unwrap(),
+                    b"new"
+                );
+            }
             if matches!(fault, JournalFault::BeforeWrite) {
                 assert!(matches!(result, Err(FileStorageError::Rejected(_))));
                 assert_eq!(
@@ -3648,7 +3659,7 @@ mod tests {
             ] {
                 let path = blobs.0.published().unwrap().content_path(address.into());
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                atomic_file::write(&path, content, durable).unwrap();
+                atomic_file::write(&path, atomic_file::Value::Content(content), durable).unwrap();
                 assert!(matches!(
                     blobs.get_node(address).await,
                     Err(FileStorageError::Corrupt(_))
