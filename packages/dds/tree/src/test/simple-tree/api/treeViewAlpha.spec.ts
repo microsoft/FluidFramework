@@ -152,6 +152,54 @@ describe("automatic schema upgrades", () => {
 		});
 	}
 
+	it("updates the application's display for the states in the changeset example", async () => {
+		const tree = new TestTreeProviderLite().trees[0];
+		const config = new TreeViewConfigurationAlpha({
+			schema: [factory.number, After],
+			autoUpgradeSchema: true,
+		});
+		TreeViewAlpha.initializeNew(tree, config, 5).dispose();
+		const result = TreeViewAlpha.openExisting(tree, config);
+		assert(result.canView);
+		const { view } = result;
+		const states: string[] = [];
+		const render = (root: number | After): void => {
+			assert.equal(root, 5);
+			states.push("ready");
+		};
+		const showWaitingForSchemaUpgrade = (): void => {
+			states.push("waiting");
+		};
+		const showIncompatibleSchema = (): void => {
+			states.push("incompatible");
+		};
+		const refreshView = (): void => {
+			const { canView, canUpgrade } = view.compatibility;
+			if (canView) {
+				render(view.root);
+			} else if (canUpgrade) {
+				showWaitingForSchemaUpgrade();
+			} else {
+				showIncompatibleSchema();
+			}
+		};
+
+		view.events.on("rootChanged", refreshView);
+		refreshView();
+		assert.deepEqual(states, ["ready"]);
+
+		replaceSchema(view, [factory.number, Before]);
+		assert.deepEqual(states, ["ready", "waiting"]);
+		await flushSchemaUpgrades();
+		assert.deepEqual(states, ["ready", "waiting", "ready"]);
+
+		replaceSchema(view, [factory.number, After, factory.string]);
+		assert.deepEqual(states, ["ready", "waiting", "ready", "incompatible"]);
+		await flushSchemaUpgrades();
+		assert.deepEqual(states, ["ready", "waiting", "ready", "incompatible"]);
+		view.dispose();
+	});
+
 	it("does not upgrade on viewWith creation", async () => {
 		const tree = new TestTreeProviderLite().trees[0];
 		TreeViewAlpha.initializeNew(tree, beforeConfig, undefined).dispose();

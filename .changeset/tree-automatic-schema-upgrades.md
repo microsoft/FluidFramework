@@ -5,10 +5,11 @@
 ---
 Opt into automatic schema upgrades after schema changes
 
-After a tree view is opened or initialized, another client can change the stored schema and make the view incompatible.
-Previously, applications had to apply any required upgrade themselves.
-To let the view restore compatibility automatically, set the new alpha `TreeViewConfigurationAlpha.autoUpgradeSchema` option to `true`.
-The option is disabled by default, so existing applications keep their manual control.
+Set the new alpha `TreeViewConfigurationAlpha.autoUpgradeSchema` option to `true` to restore view compatibility automatically after later stored-schema changes.
+The option is disabled by default and follows the configured staged upgrade policy.
+
+Upgrades run asynchronously, so use a `rootChanged` listener to show a waiting state and render the root again when compatibility is restored.
+The display functions below are supplied by your application.
 
 ```typescript
 const config = new TreeViewConfigurationAlpha({
@@ -16,16 +17,29 @@ const config = new TreeViewConfigurationAlpha({
 	autoUpgradeSchema: true,
 });
 const result = TreeViewAlpha.openExisting(tree, config);
+
+if (!result.canView) {
+	showIncompatibleSchema();
+} else {
+	const { view } = result;
+	const refreshView = (): void => {
+		const { canView, canUpgrade } = view.compatibility;
+		if (canView) {
+			render(view.root);
+		} else if (canUpgrade) {
+			showWaitingForSchemaUpgrade();
+		} else {
+			showIncompatibleSchema();
+		}
+	};
+
+	view.events.on("rootChanged", refreshView);
+	refreshView();
+}
 ```
 
-To avoid editing during event callbacks and to let pending runtime disposal finish, automatic upgrades run in a later task after the schema change.
-Until that task runs, the view can be temporarily incompatible, so schema and root event listeners must still check compatibility before reading the root.
-If an upgrade restores compatibility, it raises another schema change event followed by a root change event, allowing listeners to read the root again.
+The listener reads the root only when `canView` is true.
+When both `canView` and `canUpgrade` are false, no permitted upgrade can restore compatibility.
+The waiting state is not a failure notification.
 
-Before applying an upgrade, the view rechecks compatibility and follows the configured staged upgrade policy.
-It leaves already-viewable schemas and schemas that cannot be upgraded unchanged; applications still need to handle incompatibilities that cannot be resolved by an upgrade.
-Because an applied upgrade changes the shared document, it can affect other clients.
-
-The option applies for the lifetime of the view.
-Disposing the view or its owning runtime cancels its pending upgrade, while forked views inherit the setting and handle schema changes on their own branches.
-If an automatic upgrade fails, the failure is reported through telemetry and the view remains in a failed state rather than throwing from the queued task.
+Unexpected upgrade errors are reported through telemetry and leave the view in a failed state; there is no dedicated upgrade-failure event for this listener to handle.
