@@ -74,6 +74,16 @@ interface ProjectedReader {
 
 /** Registration, authority and projected readers live and retire with one SEA session. */
 class SessionMembership {
+	private closeTask: Promise<void> | undefined;
+	public readonly stagedSnapshots = new Map<
+		string,
+		{
+			expectedParent: Uint8Array | undefined;
+			atEvent: Uint8Array;
+			root: Uint8Array;
+			fence: bigint | undefined;
+		}
+	>();
 	public closing: Promise<void> | undefined;
 	public readonly lost = new Deferred<never>();
 	public readonly subscriptions = new Set<ProjectedReader>();
@@ -91,6 +101,11 @@ class SessionMembership {
 
 	public checkActive(): void {
 		if (this.failure !== undefined) throw this.failure;
+	}
+
+	public async close(): Promise<void> {
+		this.closeTask ??= this.session.close();
+		await this.closeTask;
 	}
 
 	public takeReaders(): ProjectedReader[] {
@@ -205,11 +220,6 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private loadingHint: SeaBlobTreeHint;
 	private pendingEventItem: SeaLoadResult | undefined;
 	private announcedPosition: bigint | undefined;
-	/** Uploaded proposals are private to this author until their summary op commits. */
-	private readonly stagedSnapshots = new Map<
-		string,
-		{ expectedParent: Uint8Array | undefined; atEvent: Uint8Array; root: Uint8Array }
-	>();
 
 	/** Uses a caller-owned factory for every create, open, and reconnect. */
 	public constructor(
@@ -228,10 +238,20 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Requires live membership for all archive and author operations. */
 	private current(): SeaSession {
-		if (this.session === undefined) {
-			throw new Error("SEA session is not open");
-		}
-		return this.session;
+		return this.currentMembership().session;
+	}
+
+	private currentMembership(): SessionMembership {
+		if (this.membership === undefined) throw new Error("SEA session is not open");
+		return this.membership;
+	}
+
+	private checkPublisher(membership: SessionMembership, fence: bigint | undefined): void {
+		if (this.membership !== membership)
+			throw new Error("summary publication requires its original session");
+		membership.checkActive();
+		if (!this.canPublishSnapshot || membership.fence !== fence)
+			throw new Error("summary publication requires its original nomination");
 	}
 
 	/** Serializes membership changes and drains archive operations admitted before replacement. */
@@ -434,6 +454,9 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			}
 			await this.registerSnapshots(membership);
 			sessionStatus.set(this, {
+				get fence() {
+					return membership.fence;
+				},
 				get failure() {
 					return membership.failure;
 				},
@@ -490,7 +513,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			}
 		} catch (error) {
 			if (this.membership !== membership) return;
-			membership.failure = sessionError(error, "SEA snapshot registration");
+			membership.failure ??= sessionError(error, "SEA snapshot registration");
 			const readers = membership.takeReaders();
 			for (const reader of readers) {
 				try {
@@ -819,7 +842,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		referencePosition?: Uint8Array,
 		blobTree?: Uint8Array,
 	): Promise<Uint8Array> {
-		const session = this.current();
+		const membership = this.currentMembership();
+		const { session, fence } = membership;
 		try {
 			if (this.direct)
 				return encodePosition(
@@ -841,7 +865,10 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					? (JSON.parse(message.contents) as { handle?: string })
 					: message.contents;
 			const handle = typeof proposal === "object" ? proposal?.handle : undefined;
-			const staged = typeof handle === "string" ? this.stagedSnapshots.get(handle) : undefined;
+			const staged =
+				isSummary && typeof handle === "string"
+					? membership.stagedSnapshots.get(handle)
+					: undefined;
 			if (isSummary) {
 				if (typeof handle !== "string")
 					throw new Error("summary proposal requires a snapshot handle");
@@ -852,12 +879,11 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				) {
 					throw new Error("summary proposal must reference a published snapshot");
 				}
+				this.checkPublisher(membership, staged === undefined ? fence : staged.fence);
 			}
 			const position = await session.submit(decodePosition(referencePosition), payload);
 			if (isSummary) {
-				if (this.session !== session) {
-					throw new Error("summary publication requires its original session");
-				}
+				this.checkPublisher(membership, fence);
 				const acknowledgedHandle =
 					staged === undefined
 						? handle
@@ -868,13 +894,16 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 									staged.root,
 								),
 							);
-				if (handle !== undefined) this.stagedSnapshots.delete(handle);
+				this.checkPublisher(membership, fence);
+				if (handle !== undefined) membership.stagedSnapshots.delete(handle);
 				await this.readProjectedFrom(
 					session,
 					this.projectionCursor === undefined
 						? undefined
 						: encodePosition(this.projectionCursor),
+					membership,
 				);
+				this.checkPublisher(membership, fence);
 				const proposalSequence = Number(this.sequence(position));
 				await session.submit(
 					position,
@@ -894,7 +923,15 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			}
 			return encodePosition(position);
 		} catch (error) {
-			await session.close().catch(() => {});
+			if (this.membership === membership) {
+				// Closing the author can wake delivery before submitEvent rejects.
+				membership.failure ??= sessionError(error, "SEA submission");
+				try {
+					await membership.close();
+				} catch (closeError) {
+					throw setupAndCloseError(error, closeError);
+				}
+			}
 			throw error;
 		}
 	}
@@ -932,14 +969,17 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		atEvent: Uint8Array | undefined,
 		root: Uint8Array,
 	): Promise<Uint8Array> {
-		this.current();
+		const membership = this.currentMembership();
+		membership.checkActive();
 		if (atEvent === undefined)
 			throw new Error("summary proposal requires a reference position");
 		const handle = crypto.getRandomValues(new Uint8Array(16));
-		this.stagedSnapshots.set(bytesKey(handle), {
-			expectedParent: expectedParent?.slice(),
-			atEvent: atEvent.slice(),
-			root: root.slice(),
+		membership.stagedSnapshots.set(bytesKey(handle), {
+			fence: membership.fence,
+			expectedParent:
+				expectedParent === undefined ? undefined : Uint8Array.from(expectedParent),
+			atEvent: Uint8Array.from(atEvent),
+			root: Uint8Array.from(root),
 		});
 		return handle;
 	}
@@ -950,28 +990,32 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		atEvent: Uint8Array | undefined,
 		root: Uint8Array,
 	): Promise<Uint8Array> {
-		this.membership?.checkActive();
+		const membership = this.currentMembership();
+		const { session, fence } = membership;
+		membership.checkActive();
 		if (this.direct) {
 			const position = decodePosition(atEvent);
 			if (position === undefined) throw new Error("direct snapshot requires a SEA position");
-			const snapshot = await this.current().publishSnapshot(
+			const snapshot = await session.publishSnapshot(
 				decodePosition(expectedParent),
-				this.membership?.fence,
+				fence,
 				position,
 				{ kind: "node", bytes: root },
 			);
 			return encodePosition(snapshot.atEvent);
 		}
+		this.checkPublisher(membership, fence);
 		let position = decodePosition(atEvent) ?? this.sequencePositions.get(0n);
 		if (position === undefined) {
 			if (expectedParent !== undefined || this.nextSequence !== 1n) {
 				throw new Error("a snapshot must reference a known application position");
 			}
-			position = await this.current().submit(
+			position = await session.submit(
 				undefined,
 				encoder.encode(JSON.stringify({ seaFluid: "initialize", version: 1 })),
 				{ kind: "node", bytes: root },
 			);
+			this.checkPublisher(membership, fence);
 			this.positionSequences.set(position, 0n);
 			this.sequencePositions.set(0n, position);
 		}
@@ -996,12 +1040,13 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					this.membershipModes.get(id) ?? "write",
 				]),
 		};
-		const session = this.current();
 		const metadata = await session.putBlob(encoder.encode(JSON.stringify(checkpoint)));
+		this.checkPublisher(membership, fence);
 		const snapshotRoot = await session.putNode([metadata, { kind: "node", bytes: root }]);
-		const snapshot = await this.current().publishSnapshot(
+		this.checkPublisher(membership, fence);
+		const snapshot = await session.publishSnapshot(
 			decodePosition(expectedParent),
-			this.membership?.fence,
+			fence,
 			position,
 			snapshotRoot,
 		);
@@ -1352,7 +1397,6 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			return;
 		}
 		if (owner === undefined) this.archiveDocument = undefined;
-		this.stagedSnapshots.clear();
 		const archiveSession = this.archiveSession;
 		this.archiveSession = undefined;
 		const membership = this.membership;
@@ -1384,7 +1428,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			membership?.lost.reject(membership.failure);
 			const close = Promise.allSettled([...this.archiveOperations]).then(() =>
 				finishCleanup([
-					session?.close(),
+					membership?.close(),
 					archiveSession?.then(
 						(archive) => archive.close(),
 						() => {},

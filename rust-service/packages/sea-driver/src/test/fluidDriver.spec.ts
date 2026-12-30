@@ -244,56 +244,124 @@ describe("SeaDriver", () => {
 		}
 	});
 
-	it("accepted summary proposals cannot publish through a replacement session", async () => {
-		const service = await createMemoryService({ environment: "node" });
-		const writer = new SeaSessionDriverClient(async (...args) => {
-			const session = await service.open(...args);
-			return {
-				...session,
-				submit: async (...submissionArgs) => {
-					const position = await session.submit(...submissionArgs);
-					if (JSON.parse(decoder.decode(submissionArgs[1])).type === MessageType.Summarize) {
+	for (const replaceAt of ["proposal", "wrapper", "publication"]) {
+		it(`accepted summary proposals stay with their author through ${replaceAt}`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			let proposed = false;
+			let acknowledgments = 0;
+			const writer = new SeaSessionDriverClient(async (...args) => {
+				const session = await service.open(...args);
+				const replace = async (stage: string): Promise<void> => {
+					if (proposed && replaceAt === stage)
 						await writer.openSession(session.document, encoder.encode("replacement"));
-					}
-					return position;
-				},
-			};
-		}, "clientSelected");
-		try {
-			const document = await writer.create();
-			await writer.openSession(document, encoder.encode("session"));
-			const root = await writer.publishSummary([]);
-			const initial = await writer.publishSnapshotRoot(undefined, undefined, root.digest);
-			await writer.announceMembership(encoder.encode(JSON.stringify({ mode: "write" })));
-			await writer.readProjected();
-			const reference = writer.positionForSequence(1);
-			assert.ok(reference);
-			const staged = await writer.stageSnapshotRoot(initial, reference, root.digest);
-			await assert.rejects(
-				writer.submitEvent(
-					encoder.encode(
-						JSON.stringify({
-							type: MessageType.Summarize,
-							contents: JSON.stringify({ handle: bytesKey(staged) }),
-						}),
+				};
+				return {
+					...session,
+					submit: async (...submissionArgs) => {
+						const message = JSON.parse(decoder.decode(submissionArgs[1]));
+						if (message.type === MessageType.SummaryAck) acknowledgments++;
+						const position = await session.submit(...submissionArgs);
+						if (message.type === MessageType.Summarize) {
+							proposed = true;
+							await replace("proposal");
+						}
+						return position;
+					},
+					putNode: async (children) => {
+						const node = await session.putNode(children);
+						await replace("wrapper");
+						return node;
+					},
+					publishSnapshot: async (...args) => {
+						const result = await session.publishSnapshot(...args);
+						await replace("publication");
+						return result;
+					},
+				};
+			}, "clientSelected");
+			try {
+				const document = await writer.create();
+				await writer.openSession(document, encoder.encode("session"));
+				const root = await writer.publishSummary([]);
+				const initial = await writer.publishSnapshotRoot(undefined, undefined, root.digest);
+				await writer.announceMembership(encoder.encode(JSON.stringify({ mode: "write" })));
+				await writer.readProjected();
+				const reference = writer.positionForSequence(1);
+				assert.ok(reference);
+				const staged = await writer.stageSnapshotRoot(initial, reference, root.digest);
+				await assert.rejects(
+					writer.submitEvent(
+						encoder.encode(
+							JSON.stringify({
+								type: MessageType.Summarize,
+								contents: JSON.stringify({ handle: bytesKey(staged) }),
+							}),
+						),
+						reference,
 					),
-					reference,
-				),
-				/original session/,
-			);
-			assert.deepEqual((await writer.latestSnapshot())?.id, initial);
-			assert.equal(
-				(await writer.readProjected()).operations.some(
-					(operation) => operation.eventType === "summaryAck",
-				),
-				false,
-			);
-		} finally {
-			writer.disconnect();
-			await writer.reconnect();
-			service.close();
-		}
-	});
+					/original session/,
+				);
+				assert.deepEqual(
+					(await writer.latestSnapshot())?.id,
+					replaceAt === "publication" ? reference : initial,
+				);
+				assert.equal(acknowledgments, 0);
+				assert.equal(
+					(await writer.readProjected()).operations.some(
+						(operation) => operation.eventType === "summaryAck",
+					),
+					false,
+				);
+			} finally {
+				writer.disconnect();
+				await writer.reconnect();
+				service.close();
+			}
+		});
+	}
+
+	for (const staged of [false, true]) {
+		it(`requires SEA nomination before proposing a ${staged ? "staged" : "published"} snapshot`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			const publisher = new SeaSessionDriverClient(service.open, "clientSelected");
+			const writer = new SeaSessionDriverClient(service.open, "seaSelected");
+			try {
+				const document = await publisher.create();
+				await publisher.openSession(document, encoder.encode("publisher"));
+				const root = await publisher.publishSummary([]);
+				const initial = await publisher.publishSnapshotRoot(undefined, undefined, root.digest);
+				await writer.openSession(document, encoder.encode("writer"));
+				await writer.announceMembership(encoder.encode('{"mode":"write"}'));
+				const reference = (await writer.readProjected()).cursor;
+				assert.ok(reference);
+				assert.equal(writer.canPublishSnapshot, false);
+				const handle = staged
+					? await writer.stageSnapshotRoot(initial, reference, root.digest)
+					: initial;
+				await assert.rejects(
+					writer.submitEvent(
+						encoder.encode(
+							JSON.stringify({
+								type: MessageType.Summarize,
+								contents: { handle: bytesKey(handle) },
+							}),
+						),
+						reference,
+					),
+					/nomination/u,
+				);
+				assert.deepEqual(
+					(await publisher.readProjected()).operations.map((op) => op.eventType),
+					["joined", "left"],
+				);
+			} finally {
+				publisher.disconnect();
+				writer.disconnect();
+				await Promise.all([publisher.reconnect(), writer.reconnect()]);
+				service.close();
+			}
+		});
+	}
 
 	it("unpublished summary proposals terminate membership without an acknowledgment", async () => {
 		const service = await createMemoryService({ environment: "node" });
@@ -1215,15 +1283,48 @@ describe("SeaDriver", () => {
 			reopening = connection.reconnect().then(() => {
 				reopened = true;
 			});
+			const submitDuringReconnect = (): void =>
+				connection.submit([
+					{
+						clientSequenceNumber: 2,
+						referenceSequenceNumber: connection.checkpointSequenceNumber,
+						type: "op",
+						contents: "during reconnect",
+					},
+				]);
+			assert.throws(submitDuringReconnect, /before membership is established/u);
 			await setImmediate();
+			assert.throws(submitDuringReconnect, /before membership is established/u);
+			assert.equal(connection.pending.size, 0);
 			assert.deepEqual(
 				errors,
 				[],
 				"intentional stream cancellation must not report synchronization failure",
 			);
 			assert.equal(reopened, false, "reconnect must drain the previous signal close");
+			const subscribe = adapter.subscribeProjected.bind(adapter);
+			let admitted = false;
+			adapter.subscribeProjected = async (...args) => {
+				adapter.subscribeProjected = subscribe;
+				const reader = await subscribe(...args);
+				// Probe the handoff from the first registration to the next queued open.
+				let remaining = 32;
+				const probe = (): void => {
+					try {
+						submitDuringReconnect();
+						admitted = true;
+					} catch (error) {
+						assert.match(String(error), /before membership is established/u);
+						if (--remaining > 0) queueMicrotask(probe);
+					}
+				};
+				queueMicrotask(probe);
+				return reader;
+			};
+			const replacement = connection.reconnect();
 			releaseSignalClose();
-			await reopening;
+			await Promise.all([reopening, replacement]);
+			assert.equal(admitted, false);
 			assert.equal(
 				(await connection.synchronize()).filter((message) => message.type === "op").length,
 				0,
@@ -1324,6 +1425,235 @@ describe("SeaDriver", () => {
 			service.close();
 		}
 	});
+
+	for (const failure of [
+		"replacement",
+		"late receipt",
+		"lost echo receipt",
+		"renomination",
+		"invalid proposal",
+		"invalid proposal with signal",
+		"invalid proposal without listeners",
+	]) {
+		it(`scopes queued submissions and failures to the original session: ${failure}`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			let duringOpen: (() => void) | undefined;
+			let rejectSend: ((error: Error) => void) | undefined;
+			const adapter = new SeaSessionDriverClient(
+				async (...args) => {
+					const session = await service.open(...args);
+					const close = session.close.bind(session);
+					session.close = async () => {
+						rejectSend?.(Object.assign(new Error("signal send closed"), { canRetry: true }));
+						await close();
+					};
+					const getSnapshot = session.getSnapshot.bind(session);
+					session.getSnapshot = async (reference) => {
+						duringOpen?.();
+						return getSnapshot(reference);
+					};
+					return session;
+				},
+				failure === "renomination" ? "seaSelected" : "clientSelected",
+			);
+			if (failure === "invalid proposal with signal") {
+				const open = adapter.openSignals.bind(adapter);
+				adapter.openSignals = async (member) => ({
+					...(await open(member)),
+					send: () =>
+						new Promise<void>((_, reject) => {
+							rejectSend = reject;
+						}),
+				});
+			}
+			if (failure === "replacement") {
+				// Keep delivery from observing retirement before the old receipt arrives.
+				Object.defineProperty(adapter, "openSignals", { value: undefined });
+				adapter.subscribeProjected = async () => {
+					let cancel!: () => void;
+					const blocked = new Promise<never>((_, fail) => {
+						cancel = () => fail(new Error("cancelled"));
+					});
+					return { next: async () => blocked, cancel };
+				};
+			}
+			const document = await adapter.create();
+			const id = bytesKey(document);
+			const owner = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => adapter,
+				{},
+			);
+			const connection = await owner.connectToDeltaStream({
+				details: { capabilities: { interactive: true } },
+				permission: [],
+				scopes: [],
+				user: { id: "writer" },
+				mode: "write",
+			});
+			let disconnects = 0;
+			let reason: unknown;
+			const listenerFree = failure.endsWith("without listeners");
+			if (!listenerFree)
+				connection.on("disconnect", (error) => {
+					disconnects++;
+					reason = error;
+				});
+			const echo = new Promise<void>(
+				(resolve) =>
+					!listenerFree &&
+					connection.on("op", (_, messages) => {
+						if (messages.some((message) => message.type === "op")) resolve();
+					}),
+			);
+			let reject!: (reason: Error) => void;
+			const receipt = new Promise<Uint8Array>((_, fail) => {
+				reject = fail;
+			});
+			const submit = adapter.submitEvent.bind(adapter);
+			let attempts = 0;
+			adapter.submitEvent = async (...args) => {
+				attempts++;
+				if (failure === "replacement") {
+					const previous = adapter.sessionId;
+					const other = await adapter.create();
+					await adapter.openSession(other, encoder.encode("replacement"));
+					assert.deepEqual(adapter.sessionId, previous);
+					return encodeU64(1n);
+				}
+				if (failure === "late receipt") return receipt;
+				if (failure === "renomination") {
+					assert.ok(adapter.canPublishSnapshot);
+					const peer = new SeaSessionDriverClient(service.open, "clientSelected");
+					try {
+						await peer.openSession(document, encoder.encode("peer"));
+						await setImmediate();
+						assert.equal(adapter.canPublishSnapshot, false);
+					} finally {
+						peer.disconnect();
+						await peer.reconnect();
+					}
+					await setImmediate();
+					assert.ok(adapter.canPublishSnapshot);
+					return encodeU64(1n);
+				}
+				const result = await submit(...args);
+				if (attempts === 1) {
+					await echo;
+					throw new Error("receipt lost");
+				}
+				return result;
+			};
+			const message = (clientSequenceNumber: number, type = "op") => ({
+				clientSequenceNumber,
+				referenceSequenceNumber: connection.checkpointSequenceNumber,
+				type,
+				contents: {},
+			});
+			try {
+				if (failure.startsWith("invalid proposal")) {
+					const original = adapter.sessionId;
+					if (failure.endsWith("signal")) {
+						connection.once("disconnect", () => {
+							throw new Error("listener failed");
+						});
+						connection.submitSignal("pending");
+					}
+					connection.submit([message(1, MessageType.Summarize)]);
+					await setImmediate();
+					if (listenerFree) {
+						await assert.rejects(connection.waitForIdle(), /requires a snapshot handle/u);
+					} else {
+						assert.equal(disconnects, 1);
+						assert.ok(reason instanceof Error && !("canRetry" in reason));
+						assert.ok(
+							(reason instanceof AggregateError ? reason.errors : [reason]).some(
+								(cause: Error) => cause.message.includes("requires a snapshot handle"),
+							),
+						);
+					}
+					if (failure.endsWith("signal")) {
+						await assert.rejects(connection.waitForIdle(), (error: unknown) => {
+							assert.ok(error instanceof AggregateError);
+							assert.match(error.errors[0].message, /requires a snapshot handle/u);
+							assert.equal(error.errors[1].message, "listener failed");
+							return true;
+						});
+					}
+					if (listenerFree || failure.endsWith("signal")) {
+						await connection.reconnect();
+						assert.equal((await connection.recoverPending()).get(1)?.kind, "notCommitted");
+						await connection.resubmitPending(() => [message(1)]);
+						assert.equal(connection.pending.size, 0);
+						return;
+					}
+					const other = await adapter.create();
+					duringOpen = () => connection.dispose();
+					await adapter.openSession(other, encoder.encode("replacement"));
+					assert.ok(connection.disposed);
+					assert.deepEqual(adapter.sessionId, original);
+					return;
+				}
+				if (failure === "lost echo receipt") {
+					connection.once("disconnect", () => {
+						throw new Error("listener failed");
+					});
+				}
+				connection.submit(
+					failure === "lost echo receipt"
+						? [message(1)]
+						: [message(1), message(2, MessageType.Summarize)],
+				);
+				if (failure === "renomination") {
+					assert.doesNotThrow(() => JSON.stringify([...connection.pending]));
+					await assert.rejects(connection.waitForIdle(), /original nomination/u);
+					assert.equal(attempts, 1);
+					return;
+				}
+				await setImmediate();
+				assert.equal(attempts, 1);
+				if (failure === "late receipt") {
+					const old = connection.waitForIdle();
+					connection.disconnect();
+					await connection.reconnect();
+					reject(new Error("old failure"));
+					await assert.rejects(old, /old failure/u);
+					await connection.waitForIdle();
+					assert.equal(disconnects, 1);
+					assert.equal((await connection.recoverPending()).get(2)?.kind, "notCommitted");
+				} else if (failure === "replacement") {
+					await assert.rejects(connection.waitForIdle(), /original session/u);
+					assert.ok(adapter.sessionId);
+					assert.equal(disconnects, 1);
+				} else {
+					await assert.rejects(connection.waitForIdle(), (error: unknown) => {
+						assert.ok(error instanceof AggregateError);
+						assert.deepEqual(
+							error.errors.map((cause: Error) => cause.message),
+							["receipt lost", "listener failed"],
+						);
+						return true;
+					});
+					assert.equal(disconnects, 1);
+					await connection.reconnect();
+					assert.equal((await connection.recoverPending()).size, 0);
+					connection.submit([message(2)]);
+					await connection.waitForIdle();
+					assert.equal(attempts, 2);
+				}
+			} finally {
+				owner.dispose();
+				await adapter.reconnect();
+				service.close();
+			}
+		});
+	}
 
 	it("terminal recovery proves a prefix before transforming only the unaccepted suffix", async () => {
 		const service = await createMemoryService({ environment: "node" });
@@ -1910,6 +2240,19 @@ describe("SeaDriver", () => {
 				}
 				const reconnect = connection.reconnect();
 				await pending;
+				assert.throws(
+					() =>
+						connection.submit([
+							{
+								clientSequenceNumber: 1,
+								referenceSequenceNumber: 0,
+								type: "op",
+								contents: {},
+							},
+						]),
+					/before membership is established/u,
+				);
+				assert.equal(connection.pending.size, 0);
 				if (paused) owner.dispose();
 				else connection.dispose();
 				release();

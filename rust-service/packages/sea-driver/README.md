@@ -241,6 +241,8 @@ Incremental publication rejects stale parents.
 Uploaded summaries remain private until their Fluid proposal commits, then the adapter publishes the snapshot and appends a durable acknowledgment referencing the proposal.
 Acknowledgments occupy their own sequence positions but are excluded from the runtime submission ledger.
 Failure between proposal and acknowledgment closes the session without retrying; a committed proposal may remain unacknowledged.
+Proposal submission, wrapper creation, publication and acknowledgment use the original author session.
+Losing the session or its nomination stops the remaining steps; it cannot undo an already committed proposal or snapshot.
 Delta connections preserve pending messages and their original session across explicit recovery; they do not automatically retry or resubmit ambiguous writes.
 `recoverPending()` requires a fresh session and replays the old session through its durable leave.
 It counts and verifies the accepted application prefix against the ordered attempt ledger before returning the unaccepted suffix; a missing join, missing leave, or non-prefix history rejects recovery.
@@ -310,6 +312,9 @@ Summary download materializes a full tree and does not distinguish separately up
 The neutral session supplies ordered submission acknowledgments.
 A submission remains pending until its acknowledgment arrives or its projected local operation is observed.
 Write failure or response loss rejects `waitForIdle()` without discarding pending identity.
+Each membership owns its submission queue. A failed write disconnects only that membership, even if no caller waits for the receipt.
+After reconnect, `waitForIdle()` observes the new queue. Resolve old pending messages before submitting new work.
+Wait for reconnect to finish before submitting. A submission during establishment is rejected rather than recorded under a provisional identity.
 Explicit recovery and transformed resubmission follow the terminal-prefix contract above; a single `notCommitted` lookup does not authorize replay.
 Reconnect replaces the projected-operation subscription, resuming from the last projected cursor.
 `restartSubscription()` replaces only the projected reader from its consumed cursor, preserving the Fluid client identity, writer membership, signal registration, and submission sequence.

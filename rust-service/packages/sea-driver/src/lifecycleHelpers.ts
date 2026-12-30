@@ -15,6 +15,7 @@ import type { ProjectedOperation, SeaDriverClient } from "./wasmClient.js";
 /** Capture the session's status at open, before either delivery stream is registered. */
 export interface SessionStatus {
 	readonly failure: unknown;
+	readonly fence: bigint | undefined;
 	readonly lost: Promise<never>;
 	readonly readSetup: SeaDriverClient["readProjected"];
 	readonly finishClose: () => Promise<void>;
