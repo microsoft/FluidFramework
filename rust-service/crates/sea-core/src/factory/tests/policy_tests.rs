@@ -151,8 +151,8 @@ impl DocumentPolicy for TestPolicy {
             WriteRequest::Submit(submission) => submission.event.payload.len(),
             WriteRequest::Blob(payload) => payload.len(),
             WriteRequest::BlobBody(length) => usize::try_from(length).map_err(|_| Refused)?,
-            WriteRequest::Node(node) => node.encode().len(),
-            WriteRequest::Nodes(nodes) => nodes.iter().map(|node| node.encode().len()).sum(),
+            WriteRequest::Node(node) => node.encoded_len(),
+            WriteRequest::Nodes(nodes) => nodes.iter().map(BlobTreeNode::encoded_len).sum(),
         };
         let mut capacity = self.capacity.lock().unwrap();
         if capacity.requests >= self.max_requests
