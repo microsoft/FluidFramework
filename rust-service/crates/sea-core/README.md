@@ -44,8 +44,6 @@ The empty sequence and repeated references are valid. Applications own names and
 The canonical node encoding is the concatenation of its 32-byte child identities, without a header.
 `BlobTreeNode::children` and `BlobTreeNode::as_bytes` borrow the same storage as typed identities and canonical bytes, respectively.
 A batch of nodes precedes each one with a big-endian `u32` child count.
-`BlobTreeNode::encode_into` appends to an existing buffer and returns only the canonical bytes of that node.
-Use the returned slice for identity computation so network headers and storage tags do not become part of the identity.
 Identities are BLAKE3 hashes whose most significant bit is replaced by the kind: clear for a blob, set for a node.
 Node identities hash the canonical bytes in order, and blob identities hash the stored bytes.
 Any 32 bytes are therefore a valid `BlobTreeId`, while `BlobId` and `BlobTreeNodeId` reject identities of the other kind.

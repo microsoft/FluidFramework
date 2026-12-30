@@ -1624,7 +1624,7 @@ pub fn encode_request_frame(
             check_retrieval(kind, size, limits)?;
             let mut encoded = Vec::with_capacity(size);
             encoded.resize(MIN_FRAME_BYTES, 0);
-            node.encode_into(&mut encoded);
+            encoded.extend_from_slice(node.as_bytes());
             finish_frame(&mut encoded, kind)?;
             Ok(encoded)
         }
@@ -1894,7 +1894,7 @@ pub fn encode_response_frame(
                     {
                         ids.pop();
                     }
-                    BlobTreeNode::new(ids).encode().to_vec()
+                    BlobTreeNode::new(ids).as_bytes().to_vec()
                 }
             };
             encode_network_frame(&NetworkFrame { kind, payload }, limits)
@@ -2428,7 +2428,7 @@ mod tests {
             result
         );
         for count in [2, 9] {
-            let payload = BlobTreeNode::new(vec![id; count]).encode().to_vec();
+            let payload = BlobTreeNode::new(vec![id; count]).as_bytes().to_vec();
             assert!(
                 decode_response_network_frame(
                     role,
@@ -3102,7 +3102,7 @@ mod tests {
         let limits = Limits::default();
         for count in [131_070, 131_071] {
             let node = sea_core::BlobTreeNode::new(vec![leaf; count]);
-            let payload = node.encode().to_vec();
+            let payload = node.as_bytes().to_vec();
             let id = BlobTreeId::from(*node.id().as_bytes());
             let demand = encode_response_frame(
                 StreamRole::Content,

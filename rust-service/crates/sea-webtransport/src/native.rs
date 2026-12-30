@@ -2347,11 +2347,11 @@ mod tests {
             .is_ok()
         );
         let node = BlobTreeNode::default();
-        let (encoded, id) = node.encode_with_id();
+        let id = node.id();
         assert!(
             blob_tree_from_response(Response::BlobTree {
                 id: sea_core::BlobTreeId::from(*id.as_bytes()),
-                payload: encoded.to_vec(),
+                payload: node.as_bytes().to_vec(),
             })
             .is_ok()
         );

@@ -256,19 +256,6 @@ impl BlobTreeNode {
         Bytes::copy_from_slice(self.as_bytes())
     }
 
-    /// Appends one canonical node, returning just the appended bytes for identity computation.
-    pub fn encode_into<'a>(&self, encoded: &'a mut Vec<u8>) -> &'a [u8] {
-        let start = encoded.len();
-        encoded.extend_from_slice(self.as_bytes());
-        &encoded[start..]
-    }
-
-    /// Returns the canonical bytes and their identity.
-    #[must_use]
-    pub fn encode_with_id(&self) -> (Bytes, BlobTreeNodeId) {
-        (self.encode(), self.id())
-    }
-
     /// Computes the identity of the complete ordered sequence.
     #[must_use]
     pub fn id(&self) -> BlobTreeNodeId {
@@ -404,10 +391,9 @@ mod tests {
                 expected.extend([id; 32]);
             }
             let value = BlobTreeNode::new(children);
-            let (encoded, id) = value.encode_with_id();
-            assert_eq!(encoded.as_ref(), expected);
+            assert_eq!(value.as_bytes(), expected);
             assert_eq!(
-                id.as_bytes(),
+                value.id().as_bytes(),
                 blake3::Hash::from_hex(digest).unwrap().as_bytes()
             );
             assert_eq!(BlobTreeNode::decode(&expected).unwrap(), value);
