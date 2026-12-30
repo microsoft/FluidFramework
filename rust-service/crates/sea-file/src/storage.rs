@@ -1885,9 +1885,8 @@ impl FileBlobs {
         let file = fs::File::open(state.content_path(BlobTreeId::from(id)))
             .map_err(|error| missing_content(error, "missing blob"))?;
         let length = file.metadata()?.len();
+        drop(publication);
         // Reading checks every other length.
-        // A failure here poisons the document's publication lock. Debug builds need not
-        // continue serving a document after detecting corrupt storage.
         debug_assert!(
             length != 0 || id == BlobId::for_bytes(b""),
             "stored blob does not match its identity"
@@ -3684,6 +3683,9 @@ mod tests {
             fs::write(&path, content).unwrap();
             assert!(blobs.get_blob(id).await.is_err());
         }
+        // A mismatch fails only its own read.
+        fs::write(&path, b"payload").unwrap();
+        assert_eq!(blobs.get_blob(id).await.unwrap(), b"payload"[..]);
         drop(created);
         fs::remove_dir_all(root).unwrap();
     }
