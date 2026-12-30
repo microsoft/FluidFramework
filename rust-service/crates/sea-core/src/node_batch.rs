@@ -27,7 +27,7 @@ pub enum UploadOutcome {
 /// Each node must also fit a demand response with typed ID and postcard length.
 ///
 /// # Errors
-/// Rejects a nonempty input whose first node cannot fit.
+/// Rejects a first node that exceeds the frame limit or the `u32` child count.
 pub fn fitting_prefix(
     counts: impl IntoIterator<Item = usize>,
     limit: usize,
@@ -36,6 +36,7 @@ pub fn fitting_prefix(
     let mut nodes = 0;
     for count in counts.into_iter().take(MAX_NODES) {
         let Some(next) = count.checked_mul(CONTENT_ID_BYTES).and_then(|n| {
+            u32::try_from(count).ok()?;
             let length = (usize::BITS - (n | 1).leading_zeros()).div_ceil(7) as usize;
             (n.checked_add(HEADER + CONTENT_ID_BYTES + length)? <= limit).then_some(())?;
             bytes
@@ -118,7 +119,7 @@ pub fn encode_into(
 /// Encodes the child count of a node whose batch passed [`batch_size`].
 fn node_header(node: &BlobTreeNode) -> [u8; NODE_HEADER] {
     u32::try_from(node.children().len())
-        .expect("frame limits bound the count")
+        .expect("batch sizing checked the child count")
         .to_be_bytes()
 }
 
@@ -190,6 +191,14 @@ mod tests {
             expected.extend_from_slice(&node.encode());
         }
         assert_eq!(frame, expected);
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn batch_child_count_must_fit_its_header() {
+        let too_many = u32::MAX as usize + 1;
+        assert!(fitting_prefix([too_many], usize::MAX).is_err());
+        assert_eq!(fitting_prefix([0, too_many], usize::MAX).unwrap(), (1, 11));
     }
 
     #[test]

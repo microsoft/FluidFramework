@@ -1886,6 +1886,8 @@ impl FileBlobs {
             .map_err(|error| missing_content(error, "missing blob"))?;
         let length = file.metadata()?.len();
         // Reading checks every other length.
+        // A failure here poisons the document's publication lock. Debug builds need not
+        // continue serving a document after detecting corrupt storage.
         debug_assert!(
             length != 0 || id == BlobId::for_bytes(b""),
             "stored blob does not match its identity"
