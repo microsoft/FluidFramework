@@ -22,6 +22,7 @@
 //! Uncertain writes and failed workers terminate authoritative observations until recovery.
 
 pub use crate::journal::FileStorageError;
+mod upload;
 use crate::{
     atomic_file,
     journal::{FRAME_HEADER, Journal, RECORD_START, frame_end, read_prefix, read_record},
@@ -130,7 +131,13 @@ impl Factory {
             journal.durable(),
         )?;
         let content = path.with_extension("content");
-        fs::create_dir_all(&content)?;
+        match fs::create_dir(&content) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && content.is_dir() => {
+                upload::recover(&content)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
         if journal.durable() {
             fs::File::open(&content)?.sync_all()?;
             fs::File::open(content.parent().unwrap())?.sync_all()?;
@@ -1308,6 +1315,21 @@ impl ReferenceableStore for FileBlobs {
 
 #[async_trait]
 impl BlobStore for FileBlobs {
+    async fn put_blob_body(
+        &self,
+        body: BlobBody,
+    ) -> Result<Self::Handle, sea_core::BlobUploadError<Self::Error>> {
+        match body {
+            BlobBody::Reader { length, reader } if self.0.durable => {
+                self.stage_blob(length, reader).await
+            }
+            other => self
+                .put_blob(other.collect().await?)
+                .await
+                .map_err(sea_core::BlobUploadError::Source),
+        }
+    }
+
     async fn put_blob(&self, payload: Bytes) -> Result<Self::Handle, Self::Error> {
         self.0.admission()?;
         let _preparation = self
@@ -2864,6 +2886,193 @@ mod tests {
                 fs::remove_dir_all(root).unwrap();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn streamed_upload_publishes_one_compatible_record_and_recovers_abandoned_stages() {
+        let (root, storage, created) = create_test_document(true).await;
+        let blobs = &created.components.blobs;
+        let bytes = Bytes::from(vec![17; 6 * 1024 * 1024 + 3]);
+        let id = BlobId::for_bytes(&bytes);
+        let body = || BlobBody::Reader {
+            length: bytes.len() as u64,
+            reader: Box::pin(std::io::Cursor::new(bytes.clone())),
+        };
+        let (first, second) =
+            tokio::join!(blobs.put_blob_body(body()), blobs.put_blob_body(body()));
+        for result in [first, second] {
+            assert_eq!(result.unwrap().id(), BlobTreeId::Blob(id));
+        }
+        let path = blobs
+            .0
+            .published()
+            .unwrap()
+            .content_path(BlobTreeId::Blob(id));
+        let record = atomic_file::read(&path).unwrap().unwrap();
+        assert_eq!(record[0], 1);
+        assert_eq!(&record[1..], bytes.as_ref());
+        let directory = path.parent().unwrap();
+        let staging = directory.join(".uploads");
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+        fs::write(staging.join("42"), b"partial").unwrap();
+        let pending = directory.join(".upload.pending");
+        fs::write(&pending, b"unpublished").unwrap();
+        let document = created.id.clone();
+        drop(created);
+        let reopened = storage.open_document(&document).await.unwrap().unwrap();
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+        assert!(!pending.try_exists().unwrap());
+        assert_eq!(reopened.blobs.get_blob(id).await.unwrap(), bytes);
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn streamed_upload_failed_pending_sync_allows_retry() {
+        let (root, _storage, created) = create_test_document(true).await;
+        let blobs = &created.components.blobs;
+        let payload = b"retry";
+        let id = BlobTreeId::Blob(BlobId::for_bytes(payload));
+        let body = || BlobBody::Reader {
+            length: payload.len() as u64,
+            reader: Box::pin(&payload[..]),
+        };
+        *blobs.0.value_fault.lock().unwrap() = Some(JournalFault::BeforeSync);
+        assert!(matches!(
+            blobs.put_blob_body(body()).await,
+            Err(sea_core::BlobUploadError::Source(FileStorageError::Io(_)))
+        ));
+        check_upload_cleanup(blobs).await;
+        assert!(blobs.resolve(id).await.unwrap().is_none());
+        assert_eq!(blobs.put_blob_body(body()).await.unwrap().id(), id);
+        drop(created);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn streamed_upload_recovery_respects_publication_boundary() {
+        for after_rename in [false, true] {
+            let (root, storage, created) = create_test_document(true).await;
+            let blobs = &created.components.blobs;
+            let payload = b"published";
+            let id = BlobId::for_bytes(payload);
+            *blobs.0.value_fault.lock().unwrap() = Some(if after_rename {
+                JournalFault::AfterSync
+            } else {
+                JournalFault::BeforeWrite
+            });
+            let result = blobs
+                .put_blob_body(BlobBody::Reader {
+                    length: payload.len() as u64,
+                    reader: Box::pin(&payload[..]),
+                })
+                .await;
+            let Err(sea_core::BlobUploadError::Source(error)) = result else {
+                panic!("publication must not be acknowledged");
+            };
+            if after_rename {
+                assert!(matches!(error, FileStorageError::Ambiguous));
+                assert!(matches!(
+                    blobs.resolve(BlobTreeId::Blob(id)).await,
+                    Err(FileStorageError::Ambiguous)
+                ));
+            } else {
+                assert!(matches!(error, FileStorageError::Rejected(_)));
+                check_upload_cleanup(blobs).await;
+            }
+            let document = created.id.clone();
+            drop(created);
+            let reopened = storage.open_document(&document).await.unwrap().unwrap();
+            assert_eq!(
+                reopened
+                    .blobs
+                    .resolve(BlobTreeId::Blob(id))
+                    .await
+                    .unwrap()
+                    .is_some(),
+                after_rename
+            );
+            if after_rename {
+                assert_eq!(&reopened.blobs.get_blob(id).await.unwrap()[..], payload);
+            }
+            drop(reopened);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    async fn check_upload_cleanup(blobs: &FileBlobs) {
+        let pressure = blobs.write_pressure().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), pressure.wait_below(0, 0))
+            .await
+            .unwrap()
+            .unwrap();
+        let directory = blobs.0.path.with_extension("content");
+        assert_eq!(fs::read_dir(directory.join(".uploads")).unwrap().count(), 0);
+        assert!(!directory.join(".upload.pending").try_exists().unwrap());
+    }
+
+    #[test]
+    fn streamed_upload_can_be_dropped_outside_the_entered_runtime() {
+        use tokio::io::AsyncWriteExt as _;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (root, _storage, created) = runtime.block_on(create_test_document(true));
+        let blobs = &created.components.blobs;
+        let pressure = blobs.write_pressure().unwrap();
+        let (mut source, reader) = tokio::io::duplex(1);
+        let mut upload = blobs.put_blob_body(BlobBody::Reader {
+            length: 100,
+            reader: Box::pin(reader),
+        });
+        runtime.block_on(async {
+            tokio::select! {
+                result = &mut upload => panic!("premature upload: {result:?}"),
+                result = source.write_all(b"part") => result.unwrap(),
+            }
+        });
+        drop(upload);
+        assert_eq!(pressure.current().unwrap().preparation.requests, 1);
+        runtime.block_on(check_upload_cleanup(blobs));
+        drop(created);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn streamed_upload_cancellation_and_short_input_do_not_publish() {
+        use tokio::io::AsyncWriteExt as _;
+        let (root, _storage, created) = create_test_document(true).await;
+        let blobs = &created.components.blobs;
+        let pressure = blobs.write_pressure().unwrap();
+        let id = BlobTreeId::Blob(BlobId::for_bytes(b"short"));
+        for cancel in [true, false] {
+            let (mut source, reader) = tokio::io::duplex(1);
+            let mut upload = blobs.put_blob_body(BlobBody::Reader {
+                length: 12 * 1024 * 1024,
+                reader: Box::pin(reader),
+            });
+            tokio::select! {
+                result = &mut upload => panic!("premature upload: {result:?}"),
+                result = source.write_all(b"short") => result.unwrap(),
+            }
+            let sample = pressure.current().unwrap();
+            assert_eq!(sample.mutations.requests, 0);
+            assert!((1..128 * 1024).contains(&sample.preparation.bytes));
+            if cancel {
+                drop(upload);
+            } else {
+                drop(source);
+                assert!(
+                    matches!(upload.await, Err(sea_core::BlobUploadError::Read(error))
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof)
+                );
+            }
+            check_upload_cleanup(blobs).await;
+            assert!(blobs.resolve(id).await.unwrap().is_none());
+        }
+        drop(created);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

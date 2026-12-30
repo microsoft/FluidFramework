@@ -150,6 +150,7 @@ impl DocumentPolicy for TestPolicy {
         let bytes = match request {
             WriteRequest::Submit(submission) => submission.event.payload.len(),
             WriteRequest::Blob(payload) => payload.len(),
+            WriteRequest::BlobBody(length) => usize::try_from(length).map_err(|_| Refused)?,
             WriteRequest::Node(node) => node.encode().unwrap().len(),
             WriteRequest::Nodes(nodes) => {
                 nodes.iter().map(|node| node.encode().unwrap().len()).sum()

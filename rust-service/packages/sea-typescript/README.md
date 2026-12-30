@@ -60,7 +60,8 @@ Remote sessions default to 4 MiB per complete frame.
 Set `maxBlobFrameBytes` in session options to allow a larger frame for individual blob uploads and demand downloads.
 For example, `{ maxBlobFrameBytes: 16 * 1024 * 1024 }` permits frames up to 16 MiB if the server also allows them.
 The limit includes the header, typed identity and length on download, so the usable payload is slightly smaller.
-Receivers buffer complete blobs; choose a limit that fits your memory budget with concurrent transfers.
+TypeScript clients still buffer complete blobs even when the server streams uploads to durable storage.
+Choose a limit that fits your memory budget with concurrent transfers.
 This option does not increase limits for nodes, events or opening prefetch.
 
 Clients with smaller limits can still open the document and read smaller items.

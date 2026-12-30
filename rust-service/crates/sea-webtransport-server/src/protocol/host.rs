@@ -505,6 +505,13 @@ impl SeaConnectionService for HostedSession {
         self.service.open_content_stream(request).await
     }
 
+    async fn upload_blob(
+        &self,
+        body: sea_core::BlobBody,
+    ) -> Result<super::SeaContentStream, protocol::Response> {
+        self.service.upload_blob(body).await
+    }
+
     async fn content_request(
         &self,
         request: protocol::Request,
@@ -1648,6 +1655,7 @@ mod tests {
             Arc::new(host),
             TransportConfig {
                 max_frame_bytes: 4070,
+                max_blob_frame_bytes: Some(8 * 1024 * 1024),
                 ..TransportConfig::default()
             },
         )
@@ -1662,7 +1670,10 @@ mod tests {
             let client = NativeSeaClient::connect(
                 format!("https://{address}/sea"),
                 certificate_hash,
-                ClientTransportConfig::default(),
+                ClientTransportConfig {
+                    max_blob_frame_bytes: Some(8 * 1024 * 1024),
+                    ..ClientTransportConfig::default()
+                },
                 NativeSessionOpen {
                     archive: Bytes::new(),
                     intent: protocol::ArchiveIntent::Create,
@@ -1683,6 +1694,22 @@ mod tests {
             });
             trace.record("client: connected");
             check_maximal_batch(&client).await;
+            {
+                use sea_core::{BlobId, SeaArchiveExt as _};
+                // Exceed the whole-value preparation budget only on the streaming backend.
+                let size = if mode == "durable-file" {
+                    6 * 1024 * 1024
+                } else {
+                    300 * 1024
+                };
+                let bytes = Bytes::from(vec![23; size]);
+                let id = BlobId::for_bytes(&bytes);
+                assert_eq!(
+                    client.put_blob(bytes.clone()).await.unwrap(),
+                    BlobTreeId::Blob(id)
+                );
+                assert_eq!(client.get_blob(id).await.unwrap(), bytes);
+            }
             let stages = trace.snapshot();
             for stage in [
                 "backend: worker queued",

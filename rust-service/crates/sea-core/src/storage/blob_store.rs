@@ -31,6 +31,18 @@ pub trait BlobStore: ReferenceableStore<Id = BlobTreeId> {
     /// Publishes or deduplicates one immutable blob and returns evidence of its availability.
     async fn put_blob(&self, payload: Bytes) -> Result<Self::Handle, Self::Error>;
 
+    /// Publishes exactly the declared extent. Backends can stage it incrementally.
+    /// Storage futures require `Send`; browser-local readers use the session fallback.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn put_blob_body(
+        &self,
+        body: crate::BlobBody,
+    ) -> Result<Self::Handle, crate::BlobUploadError<Self::Error>> {
+        self.put_blob(body.collect().await?)
+            .await
+            .map_err(crate::BlobUploadError::Source)
+    }
+
     /// Fetches one immutable blob, trusting published payload bytes.
     ///
     /// Ordinary reads need not recompute the content hash. Callers requiring integrity validation

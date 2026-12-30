@@ -188,6 +188,14 @@ where
         }
     }
 
+    async fn upload_blob(
+        &self,
+        body: sea_core::BlobBody,
+    ) -> Result<SeaContentStream, protocol::Response> {
+        let response = self.store_blob(body).await?;
+        Ok(Box::pin(stream::once(async move { response.into() })))
+    }
+
     async fn content_request(
         &self,
         request: protocol::Request,
@@ -261,6 +269,26 @@ impl<S> SessionDispatcher<S>
 where
     S: SeaArchive + SeaAuthorSession + SeaSnapshotCoordinator,
 {
+    async fn store_blob(
+        &self,
+        body: sea_core::BlobBody,
+    ) -> Result<protocol::Response, protocol::Response> {
+        let id = match body {
+            sea_core::BlobBody::Bytes(bytes) => {
+                self.session.put_blob(bytes).await.map_err(error_response)?
+            }
+            body @ sea_core::BlobBody::Reader { .. } => self
+                .session
+                .put_blob_body(body)
+                .await
+                .map_err(error_response)?,
+        };
+        let BlobTreeId::Blob(id) = id else {
+            return Err(invalid("blob store returned a node"));
+        };
+        Ok(protocol::Response::BlobStored { id: *id.as_bytes() })
+    }
+
     /// Forwards both identities for validation by the receiving session.
     async fn publish_snapshot(
         &self,
@@ -350,15 +378,7 @@ where
                 Err(invalid("request is not valid for this logical stream"))
             }
             protocol::Request::PutBlob { payload } => {
-                let id = self
-                    .session
-                    .put_blob(Bytes::from(payload))
-                    .await
-                    .map_err(error_response)?;
-                let BlobTreeId::Blob(id) = id else {
-                    return Err(invalid("blob store returned a node"));
-                };
-                Ok(protocol::Response::BlobStored { id: *id.as_bytes() })
+                self.store_blob(Bytes::from(payload).into()).await
             }
             protocol::Request::PutNode { node } => {
                 let id = self.session.put_node(node).await.map_err(error_response)?;

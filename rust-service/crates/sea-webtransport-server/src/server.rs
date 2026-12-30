@@ -1273,6 +1273,81 @@ async fn dispatch_content(
     })))
 }
 
+/// Keep a borrowed transport on this task while storage consumes an owned reader.
+/// If admission rejects the upload, drain exactly this frame before allowing reuse.
+async fn receive_upload(
+    receive: &mut impl ReceiveStream,
+    service: &dyn SeaConnectionService,
+    upload: protocol::BlobUpload,
+    operation_timeout: Duration,
+) -> Result<crate::SeaContentStream, WebTransportError> {
+    use tokio::io::AsyncWriteExt as _;
+    const CHUNK: usize = 64 * 1024;
+    let (reader, mut pipe) = tokio::io::duplex(CHUNK);
+    let body = sea_core::BlobBody::Reader {
+        length: upload.length as u64,
+        reader: Box::pin(reader),
+    };
+    let pump = async move {
+        let mut draining = pipe.write_all(&upload.prefix).await.is_err();
+        let mut remaining = upload.length - upload.prefix.len();
+        let mut buffer = vec![0; CHUNK];
+        while remaining > 0 {
+            let capacity = remaining.min(CHUNK);
+            let count = timeout(operation_timeout, receive.read(&mut buffer[..capacity]))
+                .await
+                .map_err(|_| WebTransportError::Timeout)??
+                .filter(|count| *count != 0)
+                .ok_or(WebTransportError::Disconnected)?;
+            if !draining {
+                draining = pipe.write_all(&buffer[..count]).await.is_err();
+            }
+            remaining -= count;
+        }
+        Ok::<_, WebTransportError>(draining)
+    };
+    let store = async { Ok::<_, WebTransportError>(service.upload_blob(body).await) };
+    let (drained, result) = tokio::try_join!(pump, store)?;
+    match result {
+        Ok(_) if drained => Err(transport_error(
+            "upload acknowledged without consuming the body",
+        )),
+        Ok(responses) => Ok(responses),
+        Err(response) => Ok(Box::pin(stream::once(async move { response.into() }))),
+    }
+}
+
+async fn next_content_request(
+    send: &mut impl SendStream,
+    receive: &mut impl ReceiveStream,
+    decoder: &mut protocol::NetworkFrameDecoder,
+    service: &dyn SeaConnectionService,
+    config: &TransportConfig,
+    limits: protocol::Limits,
+    metrics: &Metrics,
+) -> Result<Option<crate::SeaContentStream>, WebTransportError> {
+    loop {
+        if let Some(frame) = decoder.next_frame()? {
+            let request = protocol::decode_request_frame(protocol::StreamRole::Content, &frame)?;
+            metrics.add_wire_bytes(frame.encoded_len()?);
+            drop(frame);
+            return dispatch_content(send, service, request, limits).await;
+        }
+        if let Some(upload) = decoder.take_blob_upload(256 * 1024)? {
+            let bytes = upload.frame_bytes;
+            let responses = tokio::select! {
+                () = send.stopped() => return Ok(None),
+                result = receive_upload(receive, service, upload, config.operation_timeout) => result?,
+            };
+            metrics.add_wire_bytes(bytes);
+            return Ok(Some(responses));
+        }
+        if !read_frame_chunk(receive, decoder, config.operation_timeout).await? {
+            return Ok(None);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn serve_content_stream(
     mut send: impl SendStream,
@@ -1306,17 +1381,17 @@ async fn serve_content_stream(
         return send.finish().await.map_err(transport_error);
     }
     let mut decoder = protocol::NetworkFrameDecoder::new(limits);
-    while let Some(frame) =
-        read_next_network_frame(&mut receive, &mut decoder, config.operation_timeout).await?
+    while let Some(responses) = next_content_request(
+        &mut send,
+        &mut receive,
+        &mut decoder,
+        service.as_ref(),
+        config,
+        limits,
+        metrics,
+    )
+    .await?
     {
-        let request = protocol::decode_request_frame(role, &frame)?;
-        metrics.add_wire_bytes(frame.encoded_len()?);
-        drop(frame);
-        let Some(responses) =
-            dispatch_content(&mut send, service.as_ref(), request, limits).await?
-        else {
-            return Ok(());
-        };
         let mut responses =
             prepare_demand_responses(responses, limits, config.operation_timeout).peekable();
         let mut sent_root = false;
@@ -1441,25 +1516,36 @@ async fn read_next_network_frame(
     decoder: &mut protocol::NetworkFrameDecoder,
     operation_timeout: Duration,
 ) -> Result<Option<protocol::NetworkFrame>, WebTransportError> {
-    let mut buffer = [0_u8; 8192];
     loop {
         if let Some(frame) = decoder.next_frame()? {
             return Ok(Some(frame));
         }
-        let read = receive.read(&mut buffer);
-        let result = if decoder.has_partial_frame() {
-            timeout(operation_timeout, read)
-                .await
-                .map_err(|_| WebTransportError::Timeout)?
-        } else {
-            read.await
-        };
-        let Some(count) = result.map_err(transport_error)? else {
-            decoder.finish()?;
+        if !read_frame_chunk(receive, decoder, operation_timeout).await? {
             return Ok(None);
-        };
-        decoder.push(&buffer[..count]);
+        }
     }
+}
+
+async fn read_frame_chunk(
+    receive: &mut impl ReceiveStream,
+    decoder: &mut protocol::NetworkFrameDecoder,
+    operation_timeout: Duration,
+) -> Result<bool, WebTransportError> {
+    let mut buffer = [0_u8; 8192];
+    let read = receive.read(&mut buffer);
+    let result = if decoder.has_partial_frame() {
+        timeout(operation_timeout, read)
+            .await
+            .map_err(|_| WebTransportError::Timeout)?
+    } else {
+        read.await
+    };
+    let Some(count) = result.map_err(transport_error)? else {
+        decoder.finish()?;
+        return Ok(false);
+    };
+    decoder.push(&buffer[..count]);
+    Ok(true)
 }
 
 async fn read_one_network_frame(

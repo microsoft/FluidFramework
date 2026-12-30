@@ -106,6 +106,16 @@ pub trait SeaArchive: crate::SeaService {
     async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error>;
     /// Publishes immutable content and returns the stored representation's blob identity.
     async fn put_blob(&self, payload: Bytes) -> Result<BlobTreeId, Self::Error>;
+
+    /// Publishes an exact-length body. The default preserves byte-oriented decorators.
+    async fn put_blob_body(
+        &self,
+        body: crate::BlobBody,
+    ) -> Result<BlobTreeId, crate::BlobUploadError<Self::Error>> {
+        self.put_blob(body.collect().await?)
+            .await
+            .map_err(crate::BlobUploadError::Source)
+    }
     /// Fetches explicit roots first, then eligible descendants in breadth-first order.
     ///
     /// Typed identities are deduplicated across the request. The hint excludes explicit roots

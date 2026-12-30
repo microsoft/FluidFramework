@@ -108,6 +108,21 @@ Nonempty ranges reject bounds beyond their initialization head; reversed/equal r
 Progress advances only with delivery, reports backlog, and remains coherent when discovering new appends.
 Normal commits and uncertain writes wake readers outside the state lock; uncertain openings terminate reads with an error.
 
+### Durable blob uploads
+
+`put_blob_body` stages reader-backed durable uploads in the document's `.content/.uploads` directory.
+Storage uses one 64 KiB chunk plus an 8 KiB preparation allowance, not a reservation proportional to the entire input.
+Neither a file worker nor the mutation queue is held while waiting for the next chunk.
+The writer computes the blob identity and record checksum incrementally and checks for duplicates in mutation order.
+Even a duplicate can require temporary disk space for the complete record, but it does not replace the published file.
+
+The ordered mutation worker synchronizes the checksummed file and moves it to a single pending name in the content directory.
+It synchronizes the directory before the same-directory publication rename and again before exposing the identity.
+Dropping an unfinished upload schedules cleanup on the staging runtime.
+The next exclusive opening removes the pending name and abandoned staging files after a crash, without scanning published content.
+Cancellation after mutation admission does not revoke the write.
+`put_blob` and buffered storage continue to use whole-value admission.
+
 ### Blob Reads
 
 `BlobStore::open_blob` returns visible pending-overlay `Bytes` without copying, or opens an independent file cursor.

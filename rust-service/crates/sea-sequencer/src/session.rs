@@ -1067,6 +1067,20 @@ impl<Storage: SeaStorage + 'static> SeaArchive for LocalSession<Storage> {
             .map(|handle| handle.id())
             .map_err(SessionError::Storage)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn put_blob_body(
+        &self,
+        body: sea_core::BlobBody,
+    ) -> Result<BlobTreeId, sea_core::BlobUploadError<Self::Error>> {
+        self.view()
+            .await
+            .map_err(sea_core::BlobUploadError::Source)?
+            .blobs()
+            .put_blob_body(body)
+            .await
+            .map(|handle| handle.id())
+            .map_err(|error| error.map_source(SessionError::Storage))
+    }
     fn get_blob_trees(
         &self,
         roots: Vec<BlobTreeId>,

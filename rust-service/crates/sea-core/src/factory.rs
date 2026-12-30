@@ -170,6 +170,17 @@ impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
         self.source.put_blob(payload)
     }
 
+    fn put_blob_body<'life0, 'async_trait>(
+        &'life0 self,
+        body: crate::BlobBody,
+    ) -> SessionFuture<'async_trait, Result<BlobTreeId, crate::BlobUploadError<Self::Error>>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.source.put_blob_body(body)
+    }
+
     fn get_blob_trees(
         &self,
         roots: Vec<BlobTreeId>,

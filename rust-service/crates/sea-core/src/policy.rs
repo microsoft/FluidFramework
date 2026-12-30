@@ -36,6 +36,8 @@ pub enum WriteRequest<'a> {
     Submit(&'a EventSubmission),
     /// An immutable leaf publication.
     Blob(&'a Bytes),
+    /// Declared input bytes, reserved before reading a streamed leaf.
+    BlobBody(u64),
     /// An immutable node publication.
     Node(&'a BlobTreeNode),
     /// One bounded reservation covering every node, including repeated inputs.
@@ -56,8 +58,8 @@ pub trait DocumentPolicy: SessionBounds {
     ///
     /// Acquisition must reject synchronously if the document's independent request or byte limit
     /// is exhausted. Drop releases the charge on cancellation, refusal, or entry into the source.
-    /// For batches only, retain the charge through source completion or cancellation because
-    /// storage admission for one node does not account for the remaining suffix.
+    /// For batches and incoming bodies retain the charge through completion or cancellation:
+    /// storage admission for one node or chunk does not account for the remaining input.
     type Permit: SessionBounds;
     /// Bounded ownership of one live reader, including a pending source load.
     ///
@@ -566,6 +568,27 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
             .put_blob(payload)
             .await
             .map_err(PolicyError::Source)
+    }
+
+    async fn put_blob_body(
+        &self,
+        body: crate::BlobBody,
+    ) -> Result<BlobTreeId, crate::BlobUploadError<Self::Error>> {
+        if let crate::BlobBody::Bytes(bytes) = body {
+            return self
+                .put_blob(bytes)
+                .await
+                .map_err(crate::BlobUploadError::Source);
+        }
+        let (admission, _permit) = self
+            .admit_write(WriteRequest::BlobBody(body.len()))
+            .await
+            .map_err(crate::BlobUploadError::Source)?;
+        drop(admission);
+        self.source
+            .put_blob_body(body)
+            .await
+            .map_err(|error| error.map_source(PolicyError::Source))
     }
 
     fn get_blob_trees(

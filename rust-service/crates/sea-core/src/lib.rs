@@ -21,7 +21,7 @@ pub use archive::{
     SessionStream, ValueError,
 };
 pub use blob::{BlobId, BlobTreeError, BlobTreeId, BlobTreeNode, BlobTreeNodeId};
-pub use blob_body::{BlobBody, BlobReader};
+pub use blob_body::{BlobBody, BlobReader, BlobUploadError};
 pub use blob_tree::{
     BlobTreeBodyItem, BlobTreeBodyStream, BlobTreeHint, BlobTreeItem, BlobTreeReadError,
     BlobTreeStream, MAX_BLOB_TREE_BYTES, MAX_BLOB_TREE_ITEMS, MAX_BLOB_TREE_ROOTS,

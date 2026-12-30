@@ -55,6 +55,30 @@ impl Error for BlobTreeError {}
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BlobId([u8; CONTENT_ID_BYTES]);
 
+/// Incremental equivalent of [`BlobId::for_bytes`] for exact-length uploads.
+pub struct BlobHasher(Hasher);
+
+impl Default for BlobHasher {
+    fn default() -> Self {
+        let mut hash = Hasher::new();
+        hash.update(BLOB_DOMAIN);
+        Self(hash)
+    }
+}
+
+impl BlobHasher {
+    /// Adds the next contiguous bytes in storage order.
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// Returns the identity of all supplied bytes.
+    #[must_use]
+    pub fn finish(self) -> BlobId {
+        BlobId(*self.0.finalize().as_bytes())
+    }
+}
+
 impl BlobId {
     /// Computes the identity of the supplied stored bytes.
     #[must_use]

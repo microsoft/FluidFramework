@@ -72,6 +72,10 @@ Empty requests produce no items.
 A nonempty successful response includes its first root, but normal completion can truncate later roots or descendants at implementation limits.
 Track missing identities and request them explicitly; stream completion does not prove complete subtree coverage.
 `open_blob_trees` and `load_bodies` expose the same selection through owned, known-length `BlobBody` values.
+`SeaArchive::put_blob_body` accepts this representation for uploads.
+The default collects exactly the declared bytes and calls `put_blob`, preserving existing transformations.
+Native storage can override `BlobStore::put_blob_body` to avoid materialization.
+`BlobUploadError` distinguishes an input read failure from a source error, including uncertain publication.
 They return `BlobTreeBodyStream` and `SessionBodyLoad`; the existing materialized item and load types remain unchanged.
 Their compatibility defaults wrap materialized content, including payload decorators' transformations.
 `BlobBody::copy_to` sends only the declared extent and rejects early EOF; `collect` preserves byte-returning consumers.
@@ -160,11 +164,13 @@ Streams preserve progress and release the source on an observed error or end; an
 Identity-scoped revocation and retention remain the source/cache's responsibility.
 A source-revoked but unpolled stream can retain its admission permit until dropped, even when source/cache retention has already been released independently.
 
-`acquire_write` synchronously reserves a policy-owned RAII permit before any ordering or pressure wait for `submit`, `put_blob`, `put_node`, or `put_nodes`.
+`acquire_write` synchronously reserves a policy-owned RAII permit before any ordering or pressure wait for `submit`, `put_blob`, `put_blob_body`, `put_node`, or `put_nodes`.
 Policies must independently bound waiting requests and charged bytes and reject when either reservation is unavailable.
 The borrowed `WriteRequest` exposes the input without requiring encoding or copying.
 The policy defines its byte unit; visible `Bytes` lengths do not bound larger shared backing allocations, upstream buffers, or never-polled caller futures.
-Permits cover both ordering and pressure waits and release on cancellation, refusal, or source entry, except for batches.
+Permits cover both ordering and pressure waits and release on cancellation, refusal, or source entry, except for batches and reader-backed uploads.
+Policies receive `WriteRequest::BlobBody` with the declared length before reading a streamed upload.
+The wrapper holds that permit through completion or cancellation.
 Check all node restrictions at once and charge the entire input including duplicates for a batch.
 Its permit remains held until completion or cancellation because unprocessed nodes are not yet owned by storage.
 They are not storage reservations or an accounting ledger for accepted writes.

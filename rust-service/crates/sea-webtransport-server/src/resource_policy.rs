@@ -172,6 +172,9 @@ impl<E: ClassifiedError> DocumentPolicy for AdmissionPolicy<E> {
         let bytes = match input {
             WriteRequest::Submit(submission) => submission.event.payload.len().checked_add(128),
             WriteRequest::Blob(payload) => payload.len().checked_add(128),
+            WriteRequest::BlobBody(length) => usize::try_from(length)
+                .ok()
+                .and_then(|n| n.checked_add(128)),
             WriteRequest::Node(node) => size_of_val(node.children()).checked_add(128),
             WriteRequest::Nodes(nodes) => {
                 // The source retains a first-occurrence mask, but not its temporary hash index.
@@ -686,6 +689,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn incoming_body_holds_its_full_charge_until_cancelled() {
+        use sea_core::{BlobBody, policy::PolicySession};
+        let storage = sea_memory::MemoryStorage::new();
+        let (_, view) = storage.create_view().await.unwrap();
+        let runtime = LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
+            .await
+            .unwrap();
+        let source = runtime.open_session(None).await.unwrap();
+        let policy = Arc::new(AdmissionPolicy::new(
+            None,
+            runtime.live_cache_pressure().unwrap(),
+        ));
+        let session = PolicySession::new(source, policy.clone());
+        let (_pending, reader) = tokio::io::duplex(1);
+        let mut upload = session.put_blob_body(BlobBody::Reader {
+            length: (WRITE_BYTES - 128) as u64,
+            reader: Box::pin(reader),
+        });
+        assert!(futures_util::poll!(&mut upload).is_pending());
+        assert_eq!(policy.bytes.available_permits(), 0);
+        assert!(session.put_blob(Bytes::new()).await.is_err());
+        drop(upload);
+        assert_eq!(policy.bytes.available_permits(), WRITE_BYTES);
+        session.put_blob(Bytes::new()).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn every_write_kind_reserves_its_logical_bytes_before_source_admission() {
         use sea_core::{BlobId, BlobTreeId, BlobTreeNode};
 
@@ -710,6 +740,10 @@ mod tests {
         let nodes = [node.clone(), node.clone()];
         for (request, charge) in [
             (WriteRequest::Blob(&payload), 128 + payload.len()),
+            (
+                WriteRequest::BlobBody(payload.len() as u64),
+                128 + payload.len(),
+            ),
             (WriteRequest::Submit(&submission), 128 + payload.len()),
             (WriteRequest::Node(&node), 128 + 2 * size_of::<BlobTreeId>()),
             (
@@ -720,6 +754,7 @@ mod tests {
             let permit = policy
                 .acquire_write(match &request {
                     WriteRequest::Blob(payload) => WriteRequest::Blob(payload),
+                    WriteRequest::BlobBody(length) => WriteRequest::BlobBody(*length),
                     WriteRequest::Submit(submission) => WriteRequest::Submit(submission),
                     WriteRequest::Node(node) => WriteRequest::Node(node),
                     WriteRequest::Nodes(nodes) => WriteRequest::Nodes(nodes),

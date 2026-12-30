@@ -53,7 +53,8 @@ Embedded hosts continue to select this policy explicitly with `SessionSetup::def
 Resource-policy and pass-through modes are mutually exclusive in the executable.
 The process reports `EXPERIMENTAL_RESOURCE_POLICY` for activation provenance.
 One policy per document permits at most 128 pending writes with 16 MiB of logical input charges and 128 live-reader reservations.
-Write permits cover policy/FIFO waiting, then release before source invocation except for node batches.
+Write permits cover policy/FIFO waiting, then release before source invocation except for node batches and streamed uploads.
+Streamed uploads reserve the entire declared payload plus 128 bytes through source completion or cancellation.
 A batch retains one permit through source completion or cancellation, charging all node and reference positions and the duplicate mask.
 Storage admission remains authoritative for individual writes, including writes that outlive the caller.
 Live-reader permits cover pending loads and returned unbounded streams and release on observed termination or drop.
@@ -106,7 +107,14 @@ Opening a document does not require support for its largest blob.
 An oversized first root fails the request; after delivering that root, the server can end traversal before an oversized item.
 Clients request outstanding roots again to distinguish a required item that does not fit from omitted prefetch.
 Storage, admission and transport timeouts still apply independently.
-Allow for buffered uploads on concurrent streams when choosing a limit.
+On both transports, incomplete `PutBlob` frames above 256 KiB can stream to durable file storage.
+The server validates the frame and embedded payload lengths before handing off the body.
+It uses a 64 KiB read buffer and a 64 KiB pipe, with no unbounded producer queue.
+If storage rejects an upload early, the transport drains the remaining frame before reusing the stream.
+Truncation, peer cancellation or read timeout ends the transfer without a successful receipt.
+Small or already complete frames, non-streaming backends and byte-oriented decorators can still materialize the entire payload.
+Account for concurrent transfers and temporary disk space when choosing a limit.
+
 Demand delivery prepares at most two queued items while sending the current frame.
 Only reader bodies at most 4 KiB are collected during preparation, bounding newly collected queued payloads to 8 KiB plus their bounded reader buffers.
 This bound excludes already-resident bodies and materialized nodes, whose backing allocations can be larger.

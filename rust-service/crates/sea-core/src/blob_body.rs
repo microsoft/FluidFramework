@@ -5,6 +5,58 @@ use std::{io, pin::Pin};
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
+/// Distinguishes failure to read an incoming body from a publication failure.
+#[derive(Debug)]
+pub enum BlobUploadError<E> {
+    /// The input ended early or failed before publication.
+    Read(io::Error),
+    /// The underlying operation failed, possibly after committing.
+    Source(E),
+}
+
+impl<E> From<io::Error> for BlobUploadError<E> {
+    fn from(error: io::Error) -> Self {
+        Self::Read(error)
+    }
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for BlobUploadError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(error) => write!(f, "blob input: {error}"),
+            Self::Source(error) => error.fmt(f),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for BlobUploadError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read(error) => Some(error),
+            Self::Source(error) => Some(error),
+        }
+    }
+}
+
+impl<E: crate::ClassifiedError> crate::ClassifiedError for BlobUploadError<E> {
+    fn kind(&self) -> crate::ErrorKind {
+        match self {
+            Self::Read(_) => crate::ErrorKind::Unavailable,
+            Self::Source(error) => error.kind(),
+        }
+    }
+}
+
+impl<E> BlobUploadError<E> {
+    /// Preserves input errors across backend and session adapters.
+    pub fn map_source<F>(self, map: impl FnOnce(E) -> F) -> BlobUploadError<F> {
+        match self {
+            Self::Read(error) => BlobUploadError::Read(error),
+            Self::Source(error) => BlobUploadError::Source(map(error)),
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 /// An owned native reader; filesystem implementations retain their own admission and leases.
 pub type BlobReader = Pin<Box<dyn AsyncRead + Send + 'static>>;

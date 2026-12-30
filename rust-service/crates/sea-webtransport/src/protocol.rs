@@ -550,6 +550,16 @@ fn is_blob_frame(kind: MessageKind, payload: &[u8]) -> bool {
     kind == MessageKind::PutBlob || (kind == MessageKind::BlobTree && payload.first() == Some(&0))
 }
 
+/// An incomplete, validated blob upload. Read the remaining bytes directly from the stream.
+pub struct BlobUpload {
+    /// Exact length of the complete wire frame for accounting.
+    pub frame_bytes: usize,
+    /// Declared blob extent, including the bytes already received.
+    pub length: usize,
+    /// Payload bytes read along with the frame and vector headers.
+    pub prefix: Vec<u8>,
+}
+
 /// Incrementally decodes bounded network envelopes while retaining coalesced trailing bytes.
 #[derive(Debug)]
 pub struct NetworkFrameDecoder {
@@ -576,6 +586,41 @@ impl NetworkFrameDecoder {
     #[must_use]
     pub fn has_partial_frame(&self) -> bool {
         !self.buffered.is_empty()
+    }
+
+    /// Detaches an incomplete `PutBlob` above the buffering threshold on a content stream.
+    /// Complete frames (including coalesced input) stay on the ordinary decoding path.
+    /// The caller must consume exactly the outstanding body or abandon the stream.
+    ///
+    /// # Errors
+    /// Rejects malformed headers, inconsistent lengths and non-retrievable uploads.
+    pub fn take_blob_upload(
+        &mut self,
+        threshold: usize,
+    ) -> Result<Option<BlobUpload>, ProtocolError> {
+        let Some((MessageKind::PutBlob, frame_bytes)) = self.header()? else {
+            return Ok(None);
+        };
+        // A postcard vector length inside a u32-bounded frame needs at most five bytes.
+        if frame_bytes <= threshold
+            || self.buffered.len() >= frame_bytes
+            || self.buffered.len() < MIN_FRAME_BYTES + 5
+        {
+            return Ok(None);
+        }
+        let (length, prefix) = postcard::take_from_bytes::<u32>(&self.buffered[MIN_FRAME_BYTES..])
+            .map_err(ProtocolError::InvalidPayload)?;
+        let length = length as usize;
+        if length != frame_bytes - (self.buffered.len() - prefix.len()) {
+            return Err(ProtocolError::IncompleteFrame);
+        }
+        let prefix = prefix.to_vec();
+        self.buffered.clear();
+        Ok(Some(BlobUpload {
+            frame_bytes,
+            length,
+            prefix,
+        }))
     }
 
     /// Validates the available envelope header before exposing its complete frame length.
@@ -2168,6 +2213,41 @@ mod tests {
         decode_request_frame, decode_response_network_frame, encode_network_frame,
         encode_request_frame, encode_response_frame,
     };
+
+    #[test]
+    fn streamed_upload_validates_both_lengths_and_leaves_complete_frames_alone() {
+        let mut wire = encode_request_frame(
+            StreamRole::Content,
+            &Request::PutBlob {
+                payload: vec![42; 65536],
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        let mut decoder = NetworkFrameDecoder::new(Limits::default());
+        for byte in &wire[..9] {
+            decoder.push(&[*byte]);
+            assert!(decoder.take_blob_upload(1024).unwrap().is_none());
+        }
+        decoder.push(&wire[9..100]);
+        let upload = decoder.take_blob_upload(1024).unwrap().unwrap();
+        assert_eq!(upload.frame_bytes, wire.len());
+        assert_eq!(upload.length, 65536);
+        assert_eq!(upload.prefix, vec![42; 92]);
+        decoder.finish().unwrap();
+
+        decoder.push(&wire);
+        decoder.push(&wire[..10]);
+        assert!(decoder.take_blob_upload(1024).unwrap().is_none());
+        assert!(decoder.next_frame().unwrap().is_some());
+        assert!(decoder.take_blob_upload(1024).unwrap().is_some());
+        wire[super::MIN_FRAME_BYTES] ^= 1;
+        decoder.push(&wire[..10]);
+        assert!(matches!(
+            decoder.take_blob_upload(1024),
+            Err(ProtocolError::IncompleteFrame)
+        ));
+    }
 
     #[test]
     fn only_demand_blob_frames_can_exceed_the_ordinary_ceiling() {

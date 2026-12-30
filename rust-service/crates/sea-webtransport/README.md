@@ -27,7 +27,8 @@ The server also caps both values at its configured limits.
 By default both limits are 4 MiB.
 Set `TransportConfig::max_blob_frame_bytes` to opt in to larger `PutBlob` and demand `BlobTree` leaf frames, including their framing overhead.
 Nodes, batches, events and unsolicited content retain their existing limits.
-The limit controls wire bytes, not peak memory: receivers still buffer complete frames.
+The limit controls wire bytes, not peak memory.
+The server can stream incoming blobs to durable storage; clients still buffer complete download frames.
 
 If a valid root list and its hint do not fit, the session client drops the hint and requests the largest prefix that fits.
 It fails if even one root cannot fit or if the first returned item is not the first requested root.

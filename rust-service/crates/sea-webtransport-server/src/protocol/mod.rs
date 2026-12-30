@@ -214,6 +214,24 @@ pub trait SeaConnectionService: Send + Sync {
     /// Acknowledges a content-stream opening on the bound session.
     async fn open_content_stream(&self, request: protocol::Request) -> protocol::Response;
 
+    /// Handles a large upload. Custom dispatchers retain their ordinary request path by default.
+    async fn upload_blob(
+        &self,
+        body: sea_core::BlobBody,
+    ) -> Result<SeaContentStream, protocol::Response> {
+        let bytes = body
+            .collect()
+            .await
+            .map_err(|error| protocol::Response::Error {
+                kind: protocol::ErrorKind::Unavailable,
+                message: error.to_string(),
+            })?;
+        self.content_request(protocol::Request::PutBlob {
+            payload: bytes.into(),
+        })
+        .await
+    }
+
     /// Handles one bounded content operation.
     async fn content_request(
         &self,
