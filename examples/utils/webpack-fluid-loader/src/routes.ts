@@ -3,7 +3,6 @@
  * Licensed under the MIT License.
  */
 
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -32,8 +31,6 @@ const tsLoaderPath = fileURLToPath(import.meta.resolve("ts-loader"));
 
 const appBundleDirectory = "bundle";
 const appBundlePublicPath = "/app";
-
-const getThisOrigin = (options: RouteOptions): string => `http://localhost:${options.port}`;
 
 function getTestTenantCredentials(mode: "spo" | "spo-df"): {
 	credentials: LoginCredentials;
@@ -229,7 +226,7 @@ const makeAfterMiddlewares = (
 					true /* forceReauth */,
 				);
 				options.odspAccessToken = tokens.accessToken;
-				res.redirect(`${getThisOrigin(options)}/pushLogin`);
+				res.redirect("/pushLogin");
 			},
 		},
 		{
@@ -254,18 +251,11 @@ const makeAfterMiddlewares = (
 			},
 		},
 		{
-			path: "/file*",
-			middleware: (req, res) => {
-				const buffer = fs.readFileSync(req.params[0].substr(1));
-				res.end(buffer);
-			},
-		},
-		{
 			/**
 			 * For urls of format - http://localhost:8080/doc/<id>.
 			 * This is when user is trying to load an existing document. We try to load a Container with `id` as documentId.
 			 */
-			path: "/doc/:id*",
+			path: "/doc/:id",
 			// eslint-disable-next-line @typescript-eslint/no-misused-promises
 			middleware: async (req, res) => {
 				const ready = await isReady(req, res);
@@ -286,7 +276,7 @@ const makeAfterMiddlewares = (
 			 * For other `ids`, we treat this as the user trying to load an existing document. We redirect to
 			 * http://localhost:8080/doc/<id>.
 			 */
-			path: "/:id*",
+			path: "/:id",
 			// eslint-disable-next-line @typescript-eslint/no-misused-promises
 			middleware: async (req: express.Request, res) => {
 				const documentId = req.params.id;
@@ -298,11 +288,8 @@ const makeAfterMiddlewares = (
 					documentId !== "manualAttach" &&
 					documentId !== "testorderer"
 				) {
-					// The `id` is not for a new document. We assume the user is trying to load an existing document and
-					// redirect them to - http://localhost:8080/doc/<id>.
-					const reqUrl = req.baseUrl.replace(documentId, `doc/${documentId}`);
-					const newUrl = `${getThisOrigin(options)}${reqUrl}`;
-					res.redirect(newUrl);
+					// Use the original URL to preserve trailing path segments and the query string.
+					res.redirect(`/doc${req.originalUrl}`);
 					return;
 				}
 
