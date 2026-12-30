@@ -71,7 +71,9 @@ Blob and node content is immutable and deduplicated; node publication checks chi
 Node membership proves transitive availability because publication and recovery establish closure and content is never removed.
 Reusing a stored node checks membership without taking the journal writer lock or checking its children again.
 Membership checks the hash-addressed filename; writer independence does not imply an I/O-free lookup.
-New nodes are encoded once for identity and persistence; durable publication rechecks membership within document mutation order.
+New nodes are encoded directly after the file tag, and the same canonical bytes determine the node identity.
+Durable publication rechecks membership within document mutation order.
+Persisted node reads check the record checksum, file tag and addressed identity before decoding the node.
 Publication hashing and failure handling, node validation, and journal and checkpoint checks are independent of the [blob read policy](#blob-reads).
 The document opening owns content and checkpoint publication failures independently of the event and snapshot journals.
 Events are never deduplicated or retried, and snapshots must advance their event position.

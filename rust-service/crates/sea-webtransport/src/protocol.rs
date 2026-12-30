@@ -536,13 +536,19 @@ pub fn encode_network_frame(
     {
         return Err(ProtocolError::FrameTooLarge);
     }
-    let declared_length = u32::try_from(complete_length - NETWORK_LENGTH_BYTES)
-        .map_err(|_| ProtocolError::FrameTooLarge)?;
     let mut encoded = Vec::with_capacity(complete_length);
-    encoded.extend_from_slice(&declared_length.to_be_bytes());
-    encoded.push(frame.kind.into());
+    encoded.resize(MIN_FRAME_BYTES, 0);
     encoded.extend_from_slice(&frame.payload);
+    finish_frame(&mut encoded, frame.kind)?;
     Ok(encoded)
+}
+
+fn finish_frame(encoded: &mut [u8], kind: MessageKind) -> Result<(), ProtocolError> {
+    let declared_length = u32::try_from(encoded.len() - NETWORK_LENGTH_BYTES)
+        .map_err(|_| ProtocolError::FrameTooLarge)?;
+    encoded[..NETWORK_LENGTH_BYTES].copy_from_slice(&declared_length.to_be_bytes());
+    encoded[NETWORK_LENGTH_BYTES] = kind.into();
+    Ok(())
 }
 
 // Postcard encodes TreeId::Blob as variant zero before the digest.
@@ -1667,23 +1673,29 @@ pub fn encode_request_frame(
         Request::PutNode { node } => {
             let kind = request.kind();
             kind.validate_on(role)?;
-            check_retrieval(kind, network_frame_length(node.encoded_len()?)?, limits)?;
-            let payload = node.encode()?.into();
-            encode_network_frame(&NetworkFrame { kind, payload }, limits)
+            let size = network_frame_length(node.encoded_len()?)?;
+            check_retrieval(kind, size, limits)?;
+            let mut encoded = Vec::with_capacity(size);
+            encoded.resize(MIN_FRAME_BYTES, 0);
+            node.encode_into(&mut encoded)?;
+            finish_frame(&mut encoded, kind)?;
+            Ok(encoded)
         }
         Request::PutNodes(nodes) => {
             let kind = request.kind();
             kind.validate_on(role)?;
-            node_batch::validate(nodes, limits.max_frame_bytes)
-                .map_err(ProtocolError::InvalidBatch)?;
-            let mut payload = u16::try_from(nodes.len())
-                .map_err(|_| ProtocolError::FrameTooLarge)?
-                .to_be_bytes()
-                .to_vec();
-            for node in nodes {
-                payload.extend_from_slice(&node.encode()?);
-            }
-            encode_network_frame(&NetworkFrame { kind, payload }, limits)
+            let mut encoded = vec![0; MIN_FRAME_BYTES];
+            node_batch::encode_into(nodes, limits.max_frame_bytes, &mut encoded).map_err(
+                |error| {
+                    if nodes.is_empty() {
+                        ProtocolError::FrameTooLarge
+                    } else {
+                        ProtocolError::InvalidBatch(error)
+                    }
+                },
+            )?;
+            finish_frame(&mut encoded, kind)?;
+            Ok(encoded)
         }
         Request::GetSnapshot { id } => {
             encode_typed_payload(role, request.kind(), &wire::SnapshotId { id: *id }, limits)
@@ -2418,6 +2430,10 @@ mod tests {
     fn batch_frames_reject_bad_extents_and_bound_typed_misses() {
         use sea_core::{BlobId, BlobTreeId, BlobTreeNode, node_batch::UploadOutcome};
         let role = StreamRole::Content;
+        assert!(matches!(
+            encode_request_frame(role, &Request::PutNodes(Vec::new()), Limits::uniform(6)),
+            Err(ProtocolError::FrameTooLarge)
+        ));
         let id = BlobTreeId::Blob(BlobId::for_bytes(b"absent"));
         let node = BlobTreeNode::new(vec![id]);
         let request = Request::PutNodes(vec![node.clone(), node]);

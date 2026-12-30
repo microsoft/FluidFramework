@@ -6,7 +6,7 @@
 use std::{error::Error, fmt};
 
 use blake3::Hasher;
-use bytes::{Buf as _, BufMut as _, Bytes, BytesMut};
+use bytes::{Buf as _, Bytes};
 
 const CONTENT_ID_BYTES: usize = 32;
 const BLOB_DOMAIN: &[u8] = b"sea:blob:v2\0";
@@ -177,19 +177,34 @@ impl BlobTreeNode {
     /// # Errors
     /// Returns an error if the count or encoded size is not representable.
     pub fn encode(&self) -> Result<Bytes, BlobTreeError> {
+        let mut encoded = Vec::new();
+        self.encode_into(&mut encoded)?;
+        Ok(encoded.into())
+    }
+
+    /// Appends one canonical node, returning just the appended bytes for identity computation.
+    ///
+    /// # Errors
+    /// Rejects unrepresentable child counts or combined lengths before writing.
+    pub fn encode_into<'a>(&self, encoded: &'a mut Vec<u8>) -> Result<&'a [u8], BlobTreeError> {
+        let start = encoded.len();
         let count =
             u32::try_from(self.children.len()).map_err(|_| BlobTreeError::TooManyChildren)?;
-        let mut encoded = BytesMut::with_capacity(encoded_size(count)?);
-        encoded.put_u32(count);
+        let size = encoded_size(count)?;
+        if size > (isize::MAX as usize) - start {
+            return Err(BlobTreeError::TooManyChildren);
+        }
+        encoded.reserve_exact(size);
+        encoded.extend_from_slice(&count.to_be_bytes());
         for child in &self.children {
             let (tag, bytes) = match child {
                 BlobTreeId::Blob(id) => (0, id.as_bytes()),
                 BlobTreeId::Node(id) => (1, id.as_bytes()),
             };
-            encoded.put_u8(tag);
+            encoded.push(tag);
             encoded.extend_from_slice(bytes);
         }
-        Ok(encoded.freeze())
+        Ok(&encoded[start..])
     }
 
     /// Encodes once for both persistence and identity.
@@ -207,7 +222,9 @@ impl BlobTreeNode {
     /// # Errors
     /// Returns the same errors as [`Self::encode`].
     pub fn id(&self) -> Result<BlobTreeNodeId, BlobTreeError> {
-        self.encode_with_id().map(|(_, id)| id)
+        Ok(BlobTreeNodeId::for_encoded_bytes(
+            self.encode_into(&mut Vec::new())?,
+        ))
     }
 
     /// Validates the full extent before allocating from the declared count.

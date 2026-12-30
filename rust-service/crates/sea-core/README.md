@@ -43,6 +43,8 @@ Snapshot archives use event positions as their positions; initial empty state ha
 The empty sequence and repeated references are valid. Applications own names and other edge metadata.
 Each node starts with a big-endian `u32` count, then one tag byte (`0` for a blob, `1` for a node) and 32 digest bytes per child.
 The canonical size is `4 + 33 * count` bytes.
+`BlobTreeNode::encode_into` appends to an existing buffer and returns only the canonical bytes of that node.
+Use the returned slice for identity computation so network headers and storage tags do not become part of the identity.
 Node identities hash `sea:node:v1` followed by NUL and the canonical bytes in order.
 Blob identities retain the `sea:blob:v2` domain.
 Publishing a node requires every referenced object to be available, including ordinary blobs used for application metadata.
@@ -118,6 +120,8 @@ The session facets add membership, author ordering/recovery, and conditional sna
 `SeaArchive::put_blob` and `put_node` return `BlobTreeId` for the stored representation.
 `put_nodes` accepts up to 256 nodes, children before parents, including empty nodes and repeated references.
 Use `node_batch::fitting_prefix` with the session's `node_frame_limit()` to bound both publication and later retrieval.
+`node_batch::encode_into` appends the count and ordered nodes while validating their dependencies against the bytes being written.
+`node_batch::validate` performs the same checks without constructing a batch payload, reusing one scratch buffer sized for the largest node.
 The receiver checks the whole order before writing and uses only the first occurrence of each supplied identity.
 `Complete` guarantees availability in this document, not event or snapshot publication.
 `Missing` names one to eight distinct absent external children, not necessarily all of them.

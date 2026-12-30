@@ -790,23 +790,31 @@ impl State {
         self.path.with_extension("content").join(name)
     }
 
-    /// Reads a content record and verifies persisted bytes against its typed identity.
-    fn content_record(&self, id: BlobTreeId) -> Result<Option<Vec<u8>>, FileStorageError> {
-        let key = Key::Content(id);
+    /// Check the identity against the exact stored bytes, then decode only once.
+    fn node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, FileStorageError> {
+        let key = Key::Content(BlobTreeId::Node(id));
         let publication = self.unpublished.lock().unwrap();
         if publication.contains(&key) {
-            return Ok(None);
+            return Err(FileStorageError::Rejected("missing node"));
         }
-        if let Some(record) = self.pending.lock().unwrap().get(&key) {
-            return Ok(Some(record.to_vec()));
-        }
-        let Some(record) = atomic_file::read(&self.content_path(id))? else {
-            return Ok(None);
+        let pending = self.pending.lock().unwrap().get(&key).cloned();
+        // The immutable pending overlay was keyed from this encoding at admission.
+        let persisted;
+        let record = if let Some(bytes) = &pending {
+            bytes.as_ref()
+        } else {
+            persisted = atomic_file::read(&self.content_path(BlobTreeId::Node(id)))?
+                .ok_or(FileStorageError::Rejected("missing node"))?;
+            persisted.as_slice()
         };
-        if record_key(&record)? != key {
+        drop(publication);
+        let encoded = record
+            .strip_prefix(&[2])
+            .ok_or(FileStorageError::Corrupt("record identity"))?;
+        if pending.is_none() && BlobTreeNodeId::for_encoded_bytes(encoded) != id {
             return Err(FileStorageError::Corrupt("addressed record identity"));
         }
-        Ok(Some(record))
+        BlobTreeNode::decode(encoded).map_err(|_| FileStorageError::Corrupt("node encoding"))
     }
 
     /// Fetches an event only when an archive reader requests it.
@@ -927,24 +935,6 @@ pub(crate) enum Key {
 /// Converts the empty sentinel into an optional event position.
 fn nonzero_position(offset: u64) -> Option<EventPosition> {
     (offset != 0).then(|| EventPosition::new(offset))
-}
-
-/// Determines the identity represented by a journal record.
-fn record_key(record: &[u8]) -> Result<Key, FileStorageError> {
-    match record.first() {
-        Some(1) => Ok(Key::Content(BlobTreeId::Blob(BlobId::for_bytes(
-            &record[1..],
-        )))),
-        Some(2) => Ok(Key::Content(BlobTreeId::Node(
-            BlobTreeNode::decode(&record[1..])
-                .and_then(|node| node.id())
-                .map_err(|_| FileStorageError::Corrupt("node identity"))?,
-        ))),
-        Some(3) if record.len() >= 9 => Ok(Key::Event(EventPosition::new(u64::from_be_bytes(
-            record[1..9].try_into().unwrap(),
-        )))),
-        _ => Err(FileStorageError::Corrupt("record identity")),
-    }
 }
 
 /// A journal record's decoding and pending-record address space.
@@ -1366,18 +1356,23 @@ impl BlobStore for FileBlobs {
         node: BlobTreeNode,
     ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
         self.0.admission()?;
-        // The boxed children, canonical encoding and tagged file record can coexist.
-        let charge = node
+        // Keep the established conservative admission charge, even when the tagged
+        // record and canonical encoding share one allocation.
+        let size = node
             .encoded_len()
-            .ok()
-            .and_then(|bytes| bytes.checked_mul(2))
+            .map_err(|_| FileStorageError::Rejected("node preparation size overflow"))?;
+        let charge = size
+            .checked_mul(2)
             .and_then(|bytes| bytes.checked_add(size_of_val(node.children())))
             .and_then(|bytes| bytes.checked_add(129))
             .ok_or(FileStorageError::Rejected("node preparation size overflow"))?;
         let preparation = self.0.preparation.reserve(charge)?;
-        let (encoded, id) = node
-            .encode_with_id()
+        let mut record = Vec::with_capacity(1 + size);
+        record.push(2);
+        let encoded = node
+            .encode_into(&mut record)
             .map_err(|_| FileStorageError::Rejected("node encoding"))?;
+        let id = BlobTreeNodeId::for_encoded_bytes(encoded);
         let children_pending = self.0.buffered.is_some()
             && self
                 .0
@@ -1413,9 +1408,6 @@ impl BlobStore for FileBlobs {
                     ));
                 }
             }
-            let mut record = Vec::with_capacity(1 + encoded.len());
-            record.push(2);
-            record.extend_from_slice(&encoded);
             return self
                 .admit_content(id, Bytes::from(record))
                 .await
@@ -1424,13 +1416,15 @@ impl BlobStore for FileBlobs {
         let component = self.clone();
         self.0
             .execute(charge, move || {
-                component.put_node_blocking(&node, &encoded, id)
+                component.put_node_blocking(&node, &record, id)
             })
             .await
     }
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
         let component = self.clone();
-        self.0.query(move || component.get_node_blocking(id)).await
+        self.0
+            .query(move || component.0.published()?.node(id))
+            .await
     }
 }
 
@@ -1930,7 +1924,7 @@ impl FileBlobs {
     fn put_node_blocking(
         &self,
         node: &BlobTreeNode,
-        encoded: &[u8],
+        record: &[u8],
         id: BlobTreeNodeId,
     ) -> Result<NodePublication<FileHandle<BlobTreeId>, FileStorageError>, FileStorageError> {
         let state = self.0.published()?;
@@ -1943,22 +1937,10 @@ impl FileBlobs {
                     ));
                 }
             }
-            let mut record = Vec::with_capacity(1 + encoded.len());
-            record.push(2);
-            record.extend_from_slice(encoded);
             self.0
-                .publish_content(&state, BlobTreeId::Node(id), &record)?;
+                .publish_content(&state, BlobTreeId::Node(id), record)?;
         }
         Ok(NodePublication::Stored(self.0.handle(BlobTreeId::Node(id))))
-    }
-    /// Decodes a pending node or reads one with persisted checksum and typed-identity validation.
-    fn get_node_blocking(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, FileStorageError> {
-        let record = self
-            .0
-            .published()?
-            .content_record(BlobTreeId::Node(id))?
-            .ok_or(FileStorageError::Rejected("missing node"))?;
-        BlobTreeNode::decode(&record[1..]).map_err(|_| FileStorageError::Corrupt("node encoding"))
     }
 }
 
@@ -3754,6 +3736,30 @@ mod tests {
                 components.blobs.get_node(node_id).await,
                 Err(FileStorageError::Corrupt(_))
             ));
+            // Valid checksums cannot substitute for the record tag, address or node layout.
+            for (address, record) in [
+                (node_id, &[1, 0, 0, 0, 0][..]),
+                (
+                    BlobTreeNodeId::from_bytes(&[7; 32]).unwrap(),
+                    &[2, 0, 0, 0, 0][..],
+                ),
+                (
+                    BlobTreeNodeId::for_encoded_bytes(&[0, 0, 0, 1]),
+                    &[2, 0, 0, 0, 1][..],
+                ),
+            ] {
+                let path = components
+                    .blobs
+                    .0
+                    .published()
+                    .unwrap()
+                    .content_path(BlobTreeId::Node(address));
+                atomic_file::write(&path, record, durable).unwrap();
+                assert!(matches!(
+                    components.blobs.get_node(address).await,
+                    Err(FileStorageError::Corrupt(_))
+                ));
+            }
             drop(components);
             storage.shutdown().await.unwrap();
             fs::remove_dir_all(root).unwrap();

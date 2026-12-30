@@ -428,7 +428,7 @@ fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: Option<usize>) -> SeaConte
             };
         }
         BlobTreeBodyItem::Node { node, .. } => match node.encode() {
-            Ok(bytes) => bytes.to_vec(),
+            Ok(bytes) => bytes.into(),
             Err(error) => return invalid(&error.to_string()).into(),
         },
     };
