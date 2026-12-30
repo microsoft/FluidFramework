@@ -1,6 +1,6 @@
 # Workspace Architecture
 
-This document records the current Rust workspace package graph.
+This guide maps the [Sea system layers](SEA_ARCHITECTURE.md#system-layers) to Rust workspace packages.
 Cargo manifests are authoritative when this summary and the workspace differ.
 
 ## Current Package Graph
@@ -18,10 +18,10 @@ Development-only conformance fixtures and integration-test dependencies are desc
 | `sea-remote` | `crates/sea-remote/` | `sea-core` | Shared fenced-journal storage components, recovery, and live reads for optional remote providers. |
 | `sea-postgres` | `crates/sea-postgres/` | `sea-core`, `sea-remote` | PostgreSQL storage with dedicated connections and session advisory locks. |
 | `sea-azure` | `crates/sea-azure/` | `sea-core`, `sea-remote` | Azure/Azurite storage with leased append segments and fenced rollover. |
-| `sea-content-addressed` | `crates/sea-content-addressed/` | `sea-core` | Reusable immutable blob and directory storage. |
+| `sea-content-addressed` | `crates/sea-content-addressed/` | `sea-core` | Filesystem `BlobStore` for immutable blobs and ordered nodes, not a complete document backend. |
 | `sea-sequencer` | `crates/sea-sequencer/` | `sea-core` | Multi-user local `SeaSession`, stable event positions, accepted-prefix recovery, fencing, replay, and subscriptions. |
 | `sea-signals` | `crates/sea-signals/` | `sea-core` | Bounded memory-only document messaging and live membership, independent of archive sequencing. |
-| `sea-webtransport` | `crates/sea-webtransport/` | `sea-core` | Versioned Sea framing, shared session client, and native/browser transport primitives. |
+| `sea-webtransport` | `crates/sea-webtransport/` | `sea-core` | Shared wire protocol and session client for WebTransport and optional WebSocket connections. |
 | `sea-wasm` | `crates/sea-wasm/` | `sea-core`; optional `sea-memory`, `sea-sequencer`, `sea-signals`, `sea-webtransport`, and `sea-compression` | Shared session/signal bindings and feature-gated stack construction. |
 | `sea-webtransport-server` | `crates/sea-webtransport-server/` | `sea-core`, `sea-file`, `sea-memory`, `sea-sequencer`, `sea-signals`, `sea-webtransport` | Native server executable, typed document hosting, and protocol adaptation. |
 | `sea-compression` | `crates/sea-compression/` | `sea-core` | Transparent stateless compression `SeaSession` decorator. |
@@ -34,18 +34,9 @@ The PostgreSQL and Azure providers are opt-in library crates, not dependencies o
 Their service tests require explicitly configured local or hosted services.
 `sea-integration-tests` uses core, memory storage, the sequencer, payload decorators, and the WebTransport client and server as development dependencies.
 
-At runtime, the primary service path is:
+The [native server](crates/sea-webtransport-server/README.md) hosts the sequencer over memory, buffered-file, or durable-file storage.
+It accepts the current Sea protocol at `/sea` without negotiating older versions.
+Local clients can use the sequencer directly without either transport crate.
 
-```text
-application or Fluid adapter
-	-> local, native, or browser SeaSession client
-	-> optional session decorators
-	-> sea-sequencer
-	-> SeaView over one exclusive document opening
-	-> blob, event, and snapshot components from a SeaStorage factory
-	-> memory, buffered-file, or durable-file backend
-```
-
-The final native process is `sea-webtransport-server` and accepts the current Sea protocol at `/sea`, without old-version negotiation.
-The `sea-typescript` package owns generated `sea-wasm` artifacts and exposes neutral local and remote factories.
-The transport crate no longer generates JavaScript session or local test-service classes.
+Outside the Cargo workspace, [`sea-typescript`](packages/sea-typescript/README.md) owns the generated `sea-wasm` artifacts and exposes neutral local and remote factories.
+The transport crate does not generate JavaScript session or local test-service classes.

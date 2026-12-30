@@ -29,9 +29,9 @@ flowchart TD
 	View --> Snapshots[SnapshotArchive]
 ```
 
-Applications use the session contracts locally or through WebTransport.
+Applications use the same session contracts locally or over the network.
 The sequencer turns an exclusively opened document into a shared service for multiple clients.
-Optional session decorators add compression, encryption, or remote access without changing the application's session interface.
+Optional session decorators can transform payloads or control resource use without changing the application's session interface.
 
 ## Minimum Progress and Optional Optimization
 
@@ -71,7 +71,8 @@ The [`sea-core::storage`](crates/sea-core/src/storage/mod.rs) module defines ind
 | [`SeaStorage`](crates/sea-core/src/storage/mod.rs) | Allocates document identities and creates or reopens one exclusive writable set of components per document. |
 | [`SeaView`](crates/sea-core/src/storage/mod.rs) | Composes those components into a document reader/writer and enforces cross-component dependencies. This is a concrete type, not a trait. |
 
-The key composition rule is that referenced data must be available before a reference to it is published: blob trees before dependent events, and events before dependent snapshots.
+Referenced data must be available before a reference to it is published.
+Children precede their parent nodes, blob trees precede dependent events, and a snapshot requires both its root and its committed event.
 Recovery must preserve those dependencies as well as event order.
 [`ReferenceableStore` and `StorageHandle`](crates/sea-core/src/storage/referenceable_store.rs) express this distinction between a value's identity and evidence that a store can make it available.
 This lets `SeaView` coordinate publication without requiring a distributed transaction across its components.
@@ -104,7 +105,9 @@ The [`sea-core::session`](crates/sea-core/src/session.rs) traits separate three 
 | `SeaSnapshotCoordinator` | Snapshot participation, publisher authority, and conditional publication. Extends `SeaArchive`. |
 | `SeaSession` | Marker trait for types implementing `SeaArchive`, `SeaAuthorSession`, and `SeaSnapshotCoordinator`. Adds no methods; automatically implemented for types satisfying those traits. |
 
-Content puts return `BlobTreeId`. Snapshot publication, selection, and loads use `SessionSnapshot { root, at_event }`.
+Individual blob and node writes return the stored `BlobTreeId`.
+Batch node writes report completion or missing dependencies as described under [minimum progress](#minimum-progress-and-optional-optimization).
+Snapshot publication, selection, and loads use `SessionSnapshot { root, at_event }`.
 These identities name dependencies, not authority or proof of availability.
 The receiving sequencer resolves them against its own document; only storage uses availability handles.
 See [Decision 0032](historical/decisions/0032-session-identities.md).
@@ -114,9 +117,9 @@ It owns author identity, reference validation, event ordering, and snapshot publ
 Persisted numeric session reservations and immutable event positions survive recovery; active memberships and publisher authority do not.
 Independent internal checkpoints restore the applied boundary, durable floor, session-ID reservation, and outstanding announcements before replaying a bounded event tail.
 Recovery settles departures for prior sessions and resets runtime-only lag-window history before admitting fresh sessions.
-File storage restores settled-tail cursors without scanning older journal payloads; content is hash-addressed and events use byte offsets with predecessor traversal.
-Sparse snapshot lookup uses binary search over fixed-width records.
-Application snapshots do not control this recovery path.
+Application snapshots do not control sequencer recovery.
+The [file backend](crates/sea-file/README.md) separately restores settled journal tails without scanning older payloads.
+It addresses content by hash, locates events by byte offset with predecessor traversal, and uses binary search over fixed-width snapshot records.
 Clients identify their own accepted submissions by session and application-event ordinal, not by a separate Sea operation ID.
 Sessions can opt into ordered durable announcements with immutable public metadata.
 Close and replacement append departures; recovery appends departures for outstanding announcements before new sessions are admitted.
@@ -142,18 +145,25 @@ The [session contracts](crates/sea-core/src/session.rs) define lifecycle, recove
 
 ## Optional Session Decorators
 
-Session decorators wrap sessions, preserving the same API surface while adding functionality.
-Decorators can be stacked in application-chosen order, including repeated layers.
-Their order determines where and how operations are transformed.
+Applications can stack session decorators, including repeated layers.
+Their order determines which representation each layer sees.
 
 ### Transport
 
-[`sea-webtransport`](crates/sea-webtransport/README.md) carries the session contracts over [WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport) and supports both native and browser clients.
-
-TODO: sea-webtransport is supposed to support single round trip document loads, including op streaming. Make sure this actually works (including getting needed blobs), and note it here and it the web-transport readme, citing the APi used to do this (SeaSession::load?).
-
+[`sea-webtransport`](crates/sea-webtransport/README.md) implements the session contracts over [WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport) for native and browser clients.
+The optional WebSocket transport carries the same Sea protocol.
 [`sea-webtransport-server`](crates/sea-webtransport-server/README.md) owns endpoint binding, connection acceptance, document routing, transport liveness, TLS, and shutdown.
-It consumes the shared protocol; the production client does not depend on the server, sequencer, or storage implementations.
+The client shares the protocol with the server without depending on the server, sequencer, or storage implementations.
+
+Opening a remote session starts snapshot selection, replay, and live delivery.
+The first `SeaArchive::load` with the same starting policy and hint [reuses the opening stream](crates/sea-webtransport/README.md#lifecycle-and-ownership).
+The client can consume the event suffix and the selected snapshot's content independently, without separate snapshot and history requests.
+This does not guarantee a complete document in one round trip: prefetch is bounded, and the application must request missing content explicitly.
+
+The peers agree on separate frame limits for ordinary messages and [demand blob transfers](crates/sea-webtransport-server/README.md#independent-recovery-delivery).
+Larger blob frames require both peers to opt in and do not enlarge node, event, or opening prefetch limits.
+Streaming is independent of that agreement: the server can stream uploads to durable file storage and send reader-backed downloads, while clients still buffer download frames.
+Storage and admission limits still apply even when a frame fits.
 
 ### Payload Decorators
 
@@ -168,22 +178,16 @@ Sea interprets no child names. Applications can store names in ordinary leaves t
 
 ## Application Adapters
 
-Some adapters which wrap sessions to implement different APIs are provided.
-
 [`sea-wasm`](crates/sea-wasm/README.md) owns shared JavaScript-facing session bindings and feature-gated concrete stack construction.
 Local memory, browser WebTransport, and compressed sessions use the same binding implementation and typed identities.
 [`sea-typescript`](packages/sea-typescript/README.md) is the non-Fluid-specific application entrypoint and sole owner of generated artifacts, lazy initialization, and capability-specific factories.
 Its APIs contain no Fluid projection or SharedTree dependencies.
-Fluid projection belongs to `sea-driver`, which consumes injected neutral session factories; direct SharedTree integration remains above that layer.
 Cargo features determine included capabilities, session options enable supported decorators, and loaders select artifacts without changing service semantics.
 
-[`SeaDriver`](packages/sea-driver/README.md) is a Fluid driver, allowing Fluid applications to run on Sea. It maps Fluid sequence numbers, messages, summaries, blob trees, and reconnection behavior onto the Sea model.
-
-`DirectSharedTreeClient` skips most of the Fluid runtime logic and directly integrates Sea events into SharedTree for much lower overhead.
-It also can apply batched updates to the tree for much faster handling of op backlogs (regular Fluid drivers could do this, but currently do not beyond their limited op bunching). The direct SharedTree integration used Sea's built in service assisted summarizer selection instead of Fluid's.
-
-TODO: Direct shared tree integration needs summary support. Maybe initially use a separate tree as thats known to work and just having one it likely to break due to current assumptions in SharedTree.
-TODO: Direct shared tree integration should ideally not need a separate summary tree, and should be able to work off the existing tree, but this is not implemented.
+[`SeaDriver`](packages/sea-driver/README.md) consumes injected session factories and maps Fluid sequence numbers, messages, summaries, and reconnection behavior onto Sea.
+The [direct SharedTree host](packages/sea-tree/README.md) reuses the driver's storage adapter without a Fluid container runtime.
+It applies Sea events in bounded batches and uses Sea's publisher selection rather than Fluid's election.
+The selected host summarizes acknowledged state from its existing SharedTree kernel; it does not maintain a second tree for summarization.
 
 ## Contract Validation
 
