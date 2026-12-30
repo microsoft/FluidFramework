@@ -20,7 +20,14 @@ import type {
 import { MessageType } from "@fluidframework/driver-definitions/internal";
 import { Deferred } from "@fluidframework/core-utils/internal";
 
-import { digestKey, hexToBytes } from "./lifecycleHelpers.js";
+import {
+	digestKey,
+	finishCleanup,
+	hexToBytes,
+	sessionError,
+	sessionStatus,
+	setupAndCloseError,
+} from "./lifecycleHelpers.js";
 import { SummaryDirectory, SummaryWriter } from "./summaryCodec.js";
 import { SummaryReader } from "./summaryReader.js";
 import type {
@@ -60,6 +67,39 @@ export interface SeaSessionDriverOptions {
 	readonly contentCacheObjects?: number;
 }
 
+interface ProjectedReader {
+	readonly stream: SeaStream<SeaLoadResult>;
+	reject?: (error: unknown) => void;
+}
+
+/** Registration, authority and projected readers live and retire with one SEA session. */
+class SessionMembership {
+	public closing: Promise<void> | undefined;
+	public readonly lost = new Deferred<never>();
+	public readonly subscriptions = new Set<ProjectedReader>();
+	public snapshots: SeaStream<SeaSnapshotCoordination> | undefined;
+	public fence: bigint | undefined;
+	public failure: unknown;
+
+	public constructor(
+		public readonly session: SeaSession,
+		public readonly identity?: Uint8Array,
+	) {
+		// Direct sessions have no Fluid signal registration waiting on this promise.
+		void this.lost.promise.catch(() => {});
+	}
+
+	public checkActive(): void {
+		if (this.failure !== undefined) throw this.failure;
+	}
+
+	public takeReaders(): ProjectedReader[] {
+		const readers = [...this.subscriptions];
+		this.subscriptions.clear();
+		return readers;
+	}
+}
+
 interface PendingContentRead {
 	readonly id: SeaTreeId;
 	readonly result: Deferred<SeaBlobTreeItem>;
@@ -94,14 +134,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	public get canPublishSnapshot(): boolean {
 		return (
 			this.session !== undefined &&
-			this.snapshotFailure === undefined &&
+			this.membership?.failure === undefined &&
 			(this.participation === "clientSelected" ||
-				(this.participation === "seaSelected" && this.snapshotFence !== undefined))
+				(this.participation === "seaSelected" && this.membership?.fence !== undefined))
 		);
 	}
 	/** Identity assigned to the currently open membership. */
 	public get sessionId(): Uint8Array | undefined {
-		return this.sessionIdentity?.slice();
+		return this.membership?.identity?.slice();
 	}
 	/** Membership records already occupy the projected history, without synthetic joins. */
 	public readonly applicationSequenceOffset = 0;
@@ -120,9 +160,11 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	/** Next non-initialization Fluid sequence number. */
 	private nextSequence = 1n;
 	/** Current document membership, independent of the factory's shared service. */
-	private session: SeaSession | undefined;
-	/** Session identity used to ignore cleanup from superseded delta connections. */
-	private sessionIdentity: Uint8Array | undefined;
+	private membership: SessionMembership | undefined;
+
+	private get session(): SeaSession | undefined {
+		return this.membership?.session;
+	}
 	/** Owned document identity, retained for lazy storage access after delta membership ends. */
 	private archiveDocument: Uint8Array | undefined;
 	/** Restrict node operations to their session without exposing mutable membership state. */
@@ -161,15 +203,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private readonly cacheBytes: number;
 	private readonly cacheObjects: number;
 	private loadingHint: SeaBlobTreeHint;
-	private readonly subscriptions = new Set<SeaStream<SeaLoadResult>>();
 	private pendingEventItem: SeaLoadResult | undefined;
 	private announcedPosition: bigint | undefined;
-	/** Snapshot registration owning this session's publication authority. */
-	private snapshotStream: SeaStream<SeaSnapshotCoordination> | undefined;
-	/** Latest observed SEA-selected nomination fence. */
-	private snapshotFence: bigint | undefined;
-	/** Coordination failures prevent publication with stale authority. */
-	private snapshotFailure: unknown;
 	/** Uploaded proposals are private to this author until their summary op commits. */
 	private readonly stagedSnapshots = new Map<
 		string,
@@ -294,9 +329,10 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	/** Allocates document storage within the exclusive membership transition. */
 	private async createSession(): Promise<Uint8Array> {
 		this.disconnect();
-		await this.closing;
-		this.session = await this.factory(undefined, {});
-		this.archiveDocument = Uint8Array.from(this.session.document);
+		await this.reconnect();
+		const session = await this.factory(undefined, {});
+		this.membership = new SessionMembership(session);
+		this.archiveDocument = Uint8Array.from(session.document);
 		this.direct = false;
 		return this.archiveDocument.slice();
 	}
@@ -338,14 +374,15 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		direct = false,
 	): Promise<void> {
 		this.disconnect();
-		await this.closing;
+		await this.reconnect();
 		const reference = decodePosition(resumeAfter);
-		this.session = await this.factory(document, {
+		const session = await this.factory(document, {
 			...(reference === undefined ? {} : { reference }),
 			...(direct ? { loadingHint: this.loadingHint } : {}),
 		});
-		this.archiveDocument = Uint8Array.from(this.session.document);
-		this.sessionIdentity = this.session.sessionId.slice();
+		this.archiveDocument = Uint8Array.from(session.document);
+		const membership = new SessionMembership(session, Uint8Array.from(session.sessionId));
+		this.membership = membership;
 		try {
 			if (this.projectionDocument !== bytesKey(document) || this.direct !== direct) {
 				this.projectionBase = undefined;
@@ -395,43 +432,83 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				this.eventStream = this.current().read(start);
 				this.eventResumeAfter = start;
 			}
-			const stream = await this.current().coordinateSnapshots(this.participation);
-			this.snapshotStream = stream;
-			const state = await stream.next();
-			if (state === undefined) {
-				throw new Error("SEA snapshot registration ended");
-			}
-			this.snapshotFence = state.fence;
-			this.snapshotFailure = undefined;
-			void this.watchSnapshots(stream).catch((error: unknown) => {
-				if (this.snapshotStream === stream) {
-					this.snapshotFailure = error;
-				}
+			await this.registerSnapshots(membership);
+			sessionStatus.set(this, {
+				get failure() {
+					return membership.failure;
+				},
+				lost: membership.lost.promise,
+				readSetup: (after) => this.readProjectedFrom(session, after, membership),
+				finishClose: async () => this.awaitClose(membership.closing),
 			});
 		} catch (error) {
 			this.disconnect();
-			await this.closing;
+			try {
+				await this.reconnect();
+			} catch (closeError) {
+				throw setupAndCloseError(error, closeError);
+			}
 			throw error;
 		}
 	}
 
-	/** Continuously observes nomination changes without blocking publication on a notification read. */
-	private async watchSnapshots(stream: SeaStream<SeaSnapshotCoordination>): Promise<void> {
-		while (this.snapshotStream === stream) {
+	private async registerSnapshots(membership: SessionMembership): Promise<void> {
+		try {
+			const stream = await membership.session.coordinateSnapshots(this.participation);
+			if (membership !== this.membership) {
+				stream.cancel();
+				membership.checkActive();
+			}
+			membership.snapshots = stream;
 			const state = await stream.next();
-			if (this.snapshotStream !== stream) {
-				return;
-			}
+			membership.checkActive();
 			if (state === undefined) {
-				throw new Error("SEA snapshot registration ended");
+				throw Object.assign(new Error("SEA snapshot registration ended"), { canRetry: true });
 			}
-			this.snapshotFence = state.fence;
+			membership.fence = state.fence;
+			void this.watchSnapshots(membership, stream);
+		} catch (error) {
+			throw sessionError(error, "SEA snapshot registration");
+		}
+	}
+
+	/** Continuously observes nomination changes without blocking publication on a notification read. */
+	private async watchSnapshots(
+		membership: SessionMembership,
+		stream: SeaStream<SeaSnapshotCoordination>,
+	): Promise<void> {
+		try {
+			while (this.membership === membership) {
+				const state = await stream.next();
+				if (this.membership !== membership) return;
+				if (state === undefined) {
+					throw Object.assign(new Error("SEA snapshot registration ended"), {
+						canRetry: true,
+					});
+				}
+				membership.fence = state.fence;
+			}
+		} catch (error) {
+			if (this.membership !== membership) return;
+			membership.failure = sessionError(error, "SEA snapshot registration");
+			const readers = membership.takeReaders();
+			for (const reader of readers) {
+				try {
+					reader.stream.cancel();
+				} catch (closeError) {
+					membership.failure = setupAndCloseError(membership.failure, closeError);
+				}
+			}
+			for (const reader of readers) reader.reject?.(membership.failure);
+			membership.lost.reject(membership.failure);
 		}
 	}
 
 	/** Announces Fluid metadata while keeping its interpretation above the neutral session API. */
 	public async announceMembership(metadata: Uint8Array): Promise<void> {
-		this.announcedPosition = await this.current().announceMembership(metadata);
+		const session = this.current();
+		const position = await session.announceMembership(metadata);
+		if (session === this.session) this.announcedPosition = position;
 	}
 
 	/** Keeps reconstruction local to this handoff. The memoized opening retains only metadata. */
@@ -522,18 +599,22 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		void this.contentTask.catch(() => {});
 	}
 
-	private observeContent<Result>(result: Promise<Result>): Promise<Result> {
+	private observeContent<Result>(
+		result: Promise<Result>,
+		reader?: ProjectedReader,
+	): Promise<Result> {
 		if (this.contentFailure !== undefined) {
 			void result.catch(() => {});
 			return Promise.reject(this.contentFailure.error);
 		}
-		if (this.contentStream === undefined) return result;
+		if (this.contentStream === undefined && reader === undefined) return result;
 		return new Promise<Result>((resolve, reject) => {
 			const failed = (error: unknown): void => {
 				this.contentObservers.delete(failed);
 				reject(error);
 			};
-			this.contentObservers.add(failed);
+			if (reader !== undefined) reader.reject = failed;
+			if (this.contentStream !== undefined) this.contentObservers.add(failed);
 			void result.then((value) => {
 				this.contentObservers.delete(failed);
 				resolve(value);
@@ -869,15 +950,13 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		atEvent: Uint8Array | undefined,
 		root: Uint8Array,
 	): Promise<Uint8Array> {
-		if (this.snapshotFailure !== undefined) {
-			throw this.snapshotFailure;
-		}
+		this.membership?.checkActive();
 		if (this.direct) {
 			const position = decodePosition(atEvent);
 			if (position === undefined) throw new Error("direct snapshot requires a SEA position");
 			const snapshot = await this.current().publishSnapshot(
 				decodePosition(expectedParent),
-				this.snapshotFence,
+				this.membership?.fence,
 				position,
 				{ kind: "node", bytes: root },
 			);
@@ -922,7 +1001,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		const snapshotRoot = await session.putNode([metadata, { kind: "node", bytes: root }]);
 		const snapshot = await this.current().publishSnapshot(
 			decodePosition(expectedParent),
-			this.snapshotFence,
+			this.membership?.fence,
 			position,
 			snapshotRoot,
 		);
@@ -938,7 +1017,9 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private async readProjectedFrom(
 		session: SeaSession,
 		after?: Uint8Array,
+		setup?: SessionMembership,
 	): Promise<ProjectedReadPage> {
+		setup?.checkActive();
 		if (this.direct && session === this.session) await this.prepareOpeningLoad(session);
 		const start = this.readStart(decodePosition(after));
 		const openingStream =
@@ -947,6 +1028,12 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				: undefined;
 		const opening = openingStream !== undefined;
 		const stream = openingStream ?? session.read(start);
+		const reader: ProjectedReader = { stream };
+		setup?.subscriptions.add(reader);
+		const cancel = (): void => {
+			if (!opening && (setup === undefined || setup.subscriptions.delete(reader)))
+				stream.cancel();
+		};
 		const operations: ProjectedOperation[] = [];
 		let cursor = start === undefined ? undefined : encodePosition(start);
 		let caughtUpThrough: bigint | undefined;
@@ -955,7 +1042,11 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				const item =
 					opening && this.pendingEventItem !== undefined
 						? this.pendingEventItem
-						: await this.observeContent(stream.next());
+						: await this.observeContent(
+								stream.next(),
+								setup === undefined ? undefined : reader,
+							);
+				setup?.checkActive();
 				if (opening) this.pendingEventItem = undefined;
 				if (item?.kind === "progress" && item.status === "AwaitingNewItems") {
 					const announced = opening ? (this.announcedPosition ?? -1n) : -1n;
@@ -976,12 +1067,19 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					(caughtUpThrough !== undefined && (decodePosition(cursor) ?? -1n) >= caughtUpThrough)
 				) {
 					if (opening) this.eventResumeAfter = decodePosition(cursor);
-					return cursor === undefined ? { operations } : { operations, cursor };
+					break;
 				}
 			}
-		} finally {
-			if (!opening) stream.cancel();
+		} catch (error) {
+			try {
+				cancel();
+			} catch (closeError) {
+				throw setupAndCloseError(error, closeError);
+			}
+			throw error;
 		}
+		cancel();
+		return cursor === undefined ? { operations } : { operations, cursor };
 	}
 
 	/** A snapshot replaces its prefix; explicit older cursors cannot be served by this projection. */
@@ -998,10 +1096,15 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	public async subscribeProjected(
 		after?: Uint8Array,
 	): Promise<ProjectedOperationSubscription> {
+		const membership = this.membership;
+		if (membership === undefined) throw new Error("SEA session is not open");
+		membership.checkActive();
 		const start = this.readStart(decodePosition(after));
 		if (this.eventStream === undefined || start !== this.eventResumeAfter) {
-			this.eventStream?.cancel();
+			const previous = this.eventStream;
+			this.eventStream = undefined;
 			this.pendingEventItem = undefined;
+			previous?.cancel();
 			this.eventStream = this.current().read(start);
 			this.eventResumeAfter = start;
 		}
@@ -1009,15 +1112,19 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		const content = this.contentStream;
 		if (stream === undefined) throw new Error("SEA event stream is not open");
 		this.eventStream = undefined;
-		this.subscriptions.add(stream);
+		const reader: ProjectedReader = { stream };
+		membership.subscriptions.add(reader);
 		let pending = this.pendingEventItem;
 		this.pendingEventItem = undefined;
 		return {
 			next: async () => {
 				for (;;) {
-					const item = pending ?? (await this.observeContent(stream.next()));
+					membership.checkActive();
+					const item = pending ?? (await this.observeContent(stream.next(), reader));
 					pending = undefined;
-					if (item === undefined) throw new Error("SEA subscription ended");
+					membership.checkActive();
+					if (item === undefined)
+						throw Object.assign(new Error("SEA subscription ended"), { canRetry: true });
 					if (item.kind === "event") {
 						const operation = this.project(item);
 						if (operation !== undefined) return operation;
@@ -1025,9 +1132,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				}
 			},
 			cancel: () => {
-				this.subscriptions.delete(stream);
-				stream.cancel();
-				content?.cancel();
+				try {
+					if (membership.subscriptions.delete(reader)) {
+						reader.reject?.(new Error("SEA subscription ended"));
+						stream.cancel();
+					}
+				} finally {
+					if (this.contentStream === content) content?.cancel();
+				}
 			},
 		};
 	}
@@ -1234,8 +1346,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	public disconnect(owner?: Uint8Array): void {
 		if (
 			owner !== undefined &&
-			(this.sessionIdentity === undefined ||
-				bytesKey(owner) !== bytesKey(this.sessionIdentity))
+			(this.membership?.identity === undefined ||
+				bytesKey(owner) !== bytesKey(this.membership.identity))
 		) {
 			return;
 		}
@@ -1243,10 +1355,16 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.stagedSnapshots.clear();
 		const archiveSession = this.archiveSession;
 		this.archiveSession = undefined;
-		this.sessionIdentity = undefined;
-		this.contentStream?.cancel();
+		const membership = this.membership;
+		this.membership = undefined;
+		sessionStatus.delete(this);
+		const streams = [
+			this.contentStream,
+			...this.openingReads,
+			this.eventStream,
+			membership?.snapshots,
+		];
 		this.contentStream = undefined;
-		for (const stream of this.openingReads) stream.cancel();
 		this.openingReads.clear();
 		this.contentTask = undefined;
 		this.contentFailure = undefined;
@@ -1254,28 +1372,34 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		this.contentCache.clear();
 		this.contentBytes = 0;
 		this.contentGeneration++;
-		for (const stream of this.subscriptions) stream.cancel();
-		this.subscriptions.clear();
-		this.eventStream?.cancel();
 		this.eventStream = undefined;
 		this.eventResumeAfter = undefined;
 		this.openingLoad = undefined;
 		this.pendingEventItem = undefined;
 		this.announcedPosition = undefined;
-		const snapshots = this.snapshotStream;
-		this.snapshotStream = undefined;
-		snapshots?.cancel();
-		this.snapshotFence = undefined;
-		const session = this.session;
-		this.session = undefined;
+		const session = membership?.session;
 		if (session !== undefined || archiveSession !== undefined) {
-			this.closing = Promise.allSettled([...this.archiveOperations]).then(async () => {
-				await session?.close();
-				await archiveSession?.then(
-					(archive) => archive.close(),
-					() => {},
-				);
-			});
+			if (membership !== undefined)
+				membership.failure ??= new Error("SEA subscription ended: membership retired");
+			membership?.lost.reject(membership.failure);
+			const close = Promise.allSettled([...this.archiveOperations]).then(() =>
+				finishCleanup([
+					session?.close(),
+					archiveSession?.then(
+						(archive) => archive.close(),
+						() => {},
+					),
+				]),
+			);
+			this.closing = finishCleanup([
+				...(membership?.takeReaders() ?? []).map(async (reader) => {
+					reader.reject?.(membership?.failure);
+					reader.stream.cancel();
+				}),
+				...streams.map(async (stream) => stream?.cancel()),
+				close,
+			]);
+			if (membership !== undefined) membership.closing = this.closing;
 			void this.closing.catch(() => {});
 		}
 	}
@@ -1291,9 +1415,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Waits for prior disposal; the subsequent open obtains a fresh session from the factory. */
 	public async reconnect(..._args: readonly unknown[]): Promise<void> {
-		const closing = this.closing;
+		await this.awaitClose(this.closing);
+	}
+
+	private async awaitClose(closing: Promise<void> | undefined): Promise<void> {
 		try {
 			await closing;
+		} catch (error) {
+			throw sessionError(error, "SEA session close");
 		} finally {
 			// Report a failed close once, but do not let its settled promise block every future open.
 			if (this.closing === closing) this.closing = Promise.resolve();

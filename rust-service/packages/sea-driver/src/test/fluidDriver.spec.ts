@@ -542,6 +542,512 @@ describe("SeaDriver", () => {
 		}
 	});
 
+	for (const failure of [
+		"subscription",
+		"subscription and cleanup",
+		"signal loss",
+		"signal EOF",
+		"signal EOF before projected rejection",
+		"signal EOF and blocked reader",
+		"signal EOF and coordination failure",
+		"signal live EOF and coordination failure",
+		"subscription open and coordination failure",
+		"signal registration and coordination failure",
+		"signal open and coordination failure",
+		"live coordination",
+		"paused coordination",
+		"restart coordination",
+		"standalone coordination",
+	]) {
+		it(`keeps a late ${failure} failure scoped to the original connection`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			let interrupt!: () => void;
+			const competing = failure.endsWith("coordination failure");
+			const stopped = new Promise<undefined>((resolve, reject) => {
+				interrupt = () =>
+					competing ? reject(new Error("permanent coordination failure")) : resolve(undefined);
+			});
+			let interruptOnce = competing || failure.endsWith("coordination");
+			const notifications: string[] = [];
+			const adapter = new SeaSessionDriverClient(async (...args) => {
+				const session = await service.open(...args);
+				if (!interruptOnce) return session;
+				return {
+					...session,
+					coordinateSnapshots: async (mode) => {
+						interruptOnce = false;
+						const stream = await session.coordinateSnapshots(mode);
+						let initial = true;
+						return {
+							cancel: () => stream.cancel(),
+							next: () => {
+								if (!initial) return stopped;
+								initial = false;
+								return stream.next();
+							},
+						};
+					},
+				};
+			}, "clientSelected");
+			const id = bytesKey(await adapter.create());
+			const paused = failure === "paused coordination";
+			let buffered!: () => void;
+			const full = new Promise<void>((resolve) => {
+				buffered = resolve;
+			});
+			if (paused) {
+				const subscribe = adapter.subscribeProjected.bind(adapter);
+				adapter.subscribeProjected = async () => {
+					adapter.subscribeProjected = subscribe;
+					return subscribe();
+				};
+			}
+			const owner = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => adapter,
+				{
+					onSynchronizationError: () => notifications.push("error"),
+					...(paused ? { subscriptionBatchMaxOperations: 1, onSynchronized: buffered } : {}),
+				},
+			);
+			if (failure === "subscription and cleanup") {
+				const open = adapter.openSignals.bind(adapter);
+				adapter.openSignals = async (member) => {
+					const signals = await open(member);
+					return {
+						...signals,
+						close: async () => {
+							await signals.close();
+							throw new Error("permanent close failure");
+						},
+					};
+				};
+			}
+			if (failure.startsWith("subscription") && !competing) {
+				adapter.subscribeProjected = async () => ({
+					next: async () => {
+						if (failure === "subscription and cleanup") {
+							await Promise.resolve();
+							throw Object.assign(new Error("offline"), { kind: "Unavailable" });
+						}
+						throw new Error("subscription failed before handoff");
+					},
+					cancel: () => {
+						if (failure === "subscription and cleanup")
+							throw Object.assign(new Error("cancel failed"), { kind: "Closed" });
+					},
+				});
+			}
+			if (failure === "signal EOF before projected rejection") {
+				adapter.subscribeProjected = async () => ({
+					next: async () => {
+						throw new Error("projected failure after EOF");
+					},
+					cancel: () => {},
+				});
+			}
+			if (failure === "signal EOF and blocked reader") {
+				adapter.subscribeProjected = async () => ({
+					next: async () => new Promise<never>(() => {}),
+					cancel: async () => {
+						throw new Error("cancel did not wake reader");
+					},
+				});
+			}
+			const late = failure.endsWith("open and coordination failure");
+			let blocked = late || failure === "signal registration and coordination failure";
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			if (late && failure.startsWith("subscription")) {
+				const subscribe = adapter.subscribeProjected.bind(adapter);
+				adapter.subscribeProjected = async (...args) => {
+					const reader = await subscribe(...args);
+					if (!blocked) return reader;
+					blocked = false;
+					interrupt();
+					await gate;
+					return {
+						...reader,
+						cancel: async () => {
+							await reader.cancel();
+							notifications.push("late close");
+						},
+					};
+				};
+			}
+			let endRelay!: () => void;
+			const relayEOF = new Promise<undefined>((resolve) => {
+				endRelay = () => resolve(undefined);
+			});
+			if (failure.startsWith("signal")) {
+				const open = adapter.openSignals.bind(adapter);
+				adapter.openSignals = async (member) => {
+					const signals = await open(member);
+					if (late) {
+						if (!blocked) return signals;
+						blocked = false;
+						interrupt();
+						await gate;
+						return {
+							...signals,
+							close: async () => {
+								await signals.close();
+								notifications.push("late close");
+							},
+						};
+					}
+					let initial = true;
+					if (blocked) {
+						let wake!: () => void;
+						const closed = new Promise<void>((resolve) => {
+							wake = resolve;
+						});
+						return {
+							...signals,
+							next: async () => {
+								interrupt();
+								await closed;
+								return undefined;
+							},
+							close: async () => {
+								await signals.close();
+								blocked = false;
+								wake();
+							},
+						};
+					}
+					return {
+						...signals,
+						next: () => {
+							if (failure === "signal registration and coordination failure")
+								return signals.next();
+							if (initial) {
+								initial = false;
+								return signals.next();
+							}
+							if (failure.startsWith("signal live")) return relayEOF;
+							if (competing) interrupt();
+							if (failure.startsWith("signal EOF")) return Promise.resolve(undefined);
+							return Promise.reject(Object.assign(new Error("offline"), { kind: "Closed" }));
+						},
+					};
+				};
+			}
+			const writer = {
+				details: { capabilities: { interactive: true } },
+				permission: [],
+				scopes: [],
+				user: { id: "writer" },
+				mode: "write" as const,
+			};
+			let notify!: () => void;
+			const synchronizationError = new Promise<void>((resolve) => {
+				notify = resolve;
+			});
+			const standalone = failure === "standalone coordination";
+			if (failure.startsWith("subscription") || failure.startsWith("signal")) {
+				try {
+					for (let attempt = 0; attempt < (competing ? 1 : 2); attempt++) {
+						if (blocked) {
+							await assert.rejects(
+								owner.connectToDeltaStream(writer),
+								/permanent coordination failure/u,
+							);
+							assert.equal(blocked, false);
+							const replacement = await owner.connectToDeltaStream(writer);
+							if (late) {
+								release();
+								await setImmediate();
+								assert.deepEqual(notifications, ["late close"]);
+								assert.equal(replacement.disposed, false);
+							}
+							replacement.dispose();
+							continue;
+						}
+						if (competing) {
+							const check = (error: unknown): boolean => {
+								assert.ok(error instanceof AggregateError);
+								assert.equal("canRetry" in error, false);
+								assert.deepEqual(
+									error.errors.map((cause: Error) => cause.message),
+									["signal connection ended", "permanent coordination failure"],
+								);
+								return true;
+							};
+							if (failure.startsWith("signal live")) {
+								const live = await owner.connectToDeltaStream(writer);
+								const disconnected = new Promise<unknown>((resolve) =>
+									live.once("disconnect", resolve),
+								);
+								interrupt();
+								endRelay();
+								check(await disconnected);
+							} else {
+								await assert.rejects(owner.connectToDeltaStream(writer), check);
+							}
+							continue;
+						}
+						if (failure === "signal EOF and blocked reader") {
+							await assert.rejects(
+								owner.connectToDeltaStream(writer),
+								/setup and close failed/u,
+							);
+							continue;
+						}
+						if (failure === "subscription and cleanup") {
+							await assert.rejects(owner.connectToDeltaStream(writer), (error: unknown) => {
+								assert.ok(error instanceof AggregateError);
+								assert.equal("canRetry" in error, false);
+								const [delivery, cleanup] = error.errors;
+								assert.ok(
+									delivery instanceof Error && delivery.message === "SEA delivery lost",
+								);
+								assert.ok(cleanup instanceof AggregateError);
+								assert.deepEqual(
+									cleanup.errors.map((cause: Error) => cause.message),
+									["SEA connection close lost", "permanent close failure"],
+								);
+								return true;
+							});
+							continue;
+						}
+						await assert.rejects(
+							owner.connectToDeltaStream(writer),
+							failure === "subscription"
+								? /subscription failed before handoff/u
+								: { canRetry: true },
+						);
+						assert.equal(adapter.sessionId, undefined);
+					}
+				} finally {
+					owner.dispose();
+					await adapter.reconnect();
+					service.close();
+				}
+				return;
+			}
+			const connection = standalone
+				? new SeaDeltaConnection(
+						"writer",
+						{
+							clientId: "writer",
+							remoteClientId: "remote",
+							cursor: undefined,
+							lastPosition: undefined,
+							remoteClientSequenceNumber: 0,
+							remoteSequenceNumbers: new Map(),
+						},
+						encoder.encode("writer"),
+						Buffer.from(id, "hex"),
+						adapter,
+						writer,
+						"write",
+						[],
+						notify,
+					)
+				: await owner.connectToDeltaStream(writer);
+			try {
+				if (standalone) await connection.open();
+				const lost = standalone
+					? synchronizationError
+					: new Promise<void>((resolve) =>
+							connection.once("disconnect", () => {
+								notifications.push("disconnect");
+								resolve();
+							}),
+						);
+				if (paused) await full;
+				if (paused) {
+					const peer = new SeaSessionDriverClient(service.open, "clientSelected");
+					try {
+						await peer.openSession(Buffer.from(id, "hex"), encoder.encode("peer"));
+						await peer.submitEvent(
+							encoder.encode('{"type":"op","contents":"offline"}'),
+							(await peer.readProjected()).cursor,
+						);
+					} finally {
+						peer.disconnect();
+						await peer.reconnect();
+					}
+					assert.ok(
+						(await connection.synchronize()).some((message) => message.contents === "offline"),
+					);
+				}
+				const restarting =
+					failure === "restart coordination" ? connection.restartSubscription() : undefined;
+				interrupt();
+				if (restarting !== undefined) await assert.rejects(restarting, { canRetry: true });
+				await lost;
+				if (!standalone) assert.deepEqual(notifications, ["error", "disconnect"]);
+				await connection.reconnect();
+				if (paused)
+					assert.equal(
+						connection.initialMessages.filter((message) => message.contents === "offline")
+							.length,
+						1,
+					);
+				await connection.recoverPending();
+				const received = new Promise<void>((resolve) =>
+					connection.on("op", (_, messages) => {
+						if (messages.some((message) => message.type === "op")) resolve();
+					}),
+				);
+				connection.submit([
+					{
+						clientSequenceNumber: 1,
+						referenceSequenceNumber: connection.checkpointSequenceNumber,
+						type: "op",
+						contents: {},
+					},
+				]);
+				await connection.waitForIdle();
+				await received;
+			} finally {
+				connection.dispose();
+				owner.dispose();
+				await adapter.reconnect();
+				service.close();
+			}
+		});
+	}
+
+	it("detaches a throwing reader once and still closes the session", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		let cancels = 0;
+		let closes = 0;
+		let inject = false;
+		const adapter = new SeaSessionDriverClient(async (...args) => {
+			const session = await service.open(...args);
+			return {
+				...session,
+				read: (...readArgs) => {
+					const reader = session.read(...readArgs);
+					return {
+						...reader,
+						cancel: () => {
+							reader.cancel();
+							if (inject) {
+								cancels++;
+								throw new Error("reader cancellation failed");
+							}
+						},
+					};
+				},
+				close: async () => {
+					if (inject) closes++;
+					await session.close();
+				},
+			};
+		}, "clientSelected");
+		const id = bytesKey(await adapter.create());
+		const owner = new SeaDocumentService(
+			{ type: "fluid", id, url: `fluid://localhost/minimal/${id}`, tokens: {}, endpoints: {} },
+			async () => adapter,
+			{},
+		);
+		try {
+			const connection = await owner.connectToDeltaStream({
+				details: { capabilities: { interactive: true } },
+				permission: [],
+				scopes: [],
+				user: { id: "writer" },
+				mode: "write",
+			});
+			inject = true;
+			connection.disconnect();
+			await assert.rejects(connection.reconnect(), /reader cancellation failed/u);
+			await adapter.reconnect();
+			assert.equal(cancels, 1);
+			assert.equal(closes, 1);
+		} finally {
+			inject = false;
+			owner.dispose();
+			await adapter.reconnect();
+			service.close();
+		}
+	});
+
+	it("includes operations arriving before the loader attaches its listener exactly once", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const adapter = new SeaSessionDriverClient(service.open, "clientSelected");
+		// Without membership announcements the subscription is the only source of replay.
+		Object.defineProperty(adapter, "announceMembership", { value: undefined });
+		const id = bytesKey(await adapter.create());
+		const owner = new SeaDocumentService(
+			{ type: "fluid", id, url: `fluid://localhost/minimal/${id}`, tokens: {}, endpoints: {} },
+			async () => adapter,
+			{ subscriptionBatchMaxOperations: 2 },
+		);
+		let cancel!: () => void;
+		const end = new Promise<void>((resolve) => {
+			cancel = resolve;
+		});
+		let retry = false;
+		adapter.subscribeProjected = async (after) => {
+			let sequence = after?.[7] ?? 0;
+			return {
+				next: async () => {
+					const number = ++sequence;
+					if (number === 2 && !retry)
+						throw Object.assign(new Error("offline"), { kind: "Unavailable" });
+					if (number > 3) {
+						await end;
+						throw new Error("cancelled");
+					}
+					return {
+						position: new Uint8Array(8).fill(number, 7),
+						sequenceNumber: BigInt(number + 1),
+						session: encoder.encode("other"),
+						localSequenceNumber: BigInt(number),
+						eventType: "application",
+						payload: encoder.encode(JSON.stringify({ type: "op", contents: number })),
+					};
+				},
+				cancel: () => {
+					if (retry) cancel();
+				},
+			};
+		};
+		try {
+			const connect = async () =>
+				owner.connectToDeltaStream({
+					details: { capabilities: { interactive: true } },
+					permission: [],
+					scopes: [],
+					user: { id: "writer" },
+					mode: "write",
+				});
+			await assert.rejects(connect(), { canRetry: true });
+			retry = true;
+			const connection = await connect();
+			assert.ok(connection.initialMessages.some((message) => message.contents === 1));
+			const received = new Promise<unknown[]>((resolve) =>
+				connection.on("op", (_, messages) =>
+					resolve(messages.map((message) => message.contents)),
+				),
+			);
+			assert.deepEqual(await received, [3]);
+			assert.deepEqual(
+				connection.initialMessages
+					.filter((message) => message.type === "op")
+					.map((message) => message.contents),
+				[1, 2],
+			);
+		} finally {
+			owner.dispose();
+			await adapter.reconnect();
+			service.close();
+		}
+	});
+
 	it("subscription restart preserves membership, signals, and ordered delivery", async () => {
 		const service = await createMemoryService({ environment: "node" });
 		let sessionOpens = 0;
@@ -1332,7 +1838,7 @@ describe("SeaDriver", () => {
 		try {
 			await Promise.all(
 				[connect(), connect()].map(async (opening) =>
-					assert.rejects(opening, { kind: "Unavailable" }),
+					assert.rejects(opening, { kind: "Unavailable", canRetry: true }),
 				),
 			);
 			const connection = await connect();
@@ -1483,39 +1989,265 @@ describe("SeaDriver", () => {
 		});
 	}
 
-	it("overlapping delta opens finish initialization before replacing the shared session", async () => {
+	it("rejects coordination failures known at handoff even while the projected pump is resuming", async () => {
 		const service = await createMemoryService({ environment: "node" });
-		const seed = await service.open(undefined, {});
-		let releaseSignals = (): void => {};
-		const blocked = new Promise<void>((resolve) => {
-			releaseSignals = resolve;
-		});
-		let enteredSignals = (): void => {};
-		const entered = new Promise<void>((resolve) => {
-			enteredSignals = resolve;
-		});
-		let opens = 0;
-		const adapter = new SeaSessionDriverClient(async (document, options) => {
-			opens += 1;
-			return service.open(document, options);
-		}, "readOnly");
-		const openSignals = adapter.openSignals.bind(adapter);
-		let signalOpens = 0;
-		adapter.openSignals = async (member) => {
-			if (++signalOpens === 1) {
-				enteredSignals();
-				await blocked;
-			}
-			return openSignals(member);
-		};
-		const id = Buffer.from(seed.document).toString("hex");
-		const documentService = new SeaDocumentService(
-			{ type: "fluid", id, url: `fluid://localhost/minimal/${id}`, tokens: {}, endpoints: {} },
-			async () => adapter,
-			{},
-		);
-		const pending: Promise<SeaDeltaConnection>[] = [];
 		try {
+			for (let offset = 0; offset < 20; offset++) {
+				const delay = offset % 10;
+				const overlap = offset >= 10;
+				let firstSession = true;
+				let release!: () => void;
+				const stop = new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				const adapter = new SeaSessionDriverClient(async (...args) => {
+					const session = await service.open(...args);
+					return {
+						...session,
+						coordinateSnapshots: async (mode) => {
+							const stream = await session.coordinateSnapshots(mode);
+							if (!firstSession) return stream;
+							firstSession = false;
+							let first = true;
+							return {
+								cancel: () => stream.cancel(),
+								next: async () => {
+									if (first) {
+										first = false;
+										return stream.next();
+									}
+									await stop;
+									for (let i = 0; i < delay; i++) await Promise.resolve();
+									return undefined;
+								},
+							};
+						},
+					};
+				}, "clientSelected");
+				const subscribe = adapter.subscribeProjected.bind(adapter);
+				let failedBeforeReplacement = false;
+				adapter.subscribeProjected = async (...args) => {
+					const reader = await subscribe(...args);
+					const cancel = reader.cancel;
+					reader.cancel = () => {
+						failedBeforeReplacement = !adapter.canPublishSnapshot;
+						return cancel();
+					};
+					release();
+					return reader;
+				};
+				const id = bytesKey(await adapter.create());
+				let healthy = false;
+				const owner = new SeaDocumentService(
+					{
+						type: "fluid",
+						id,
+						url: `fluid://localhost/minimal/${id}`,
+						tokens: {},
+						endpoints: {},
+					},
+					async () => adapter,
+					{
+						onDeltaConnection: () => {
+							healthy = adapter.canPublishSnapshot;
+						},
+					},
+				);
+				try {
+					const connect = () =>
+						owner.connectToDeltaStream({
+							details: { capabilities: { interactive: true } },
+							permission: [],
+							scopes: [],
+							user: { id: "writer" },
+							mode: "write",
+						});
+					const opening = connect();
+					const replacement = overlap ? connect() : undefined;
+					await Promise.all([
+						opening.then(
+							() =>
+								assert.ok(
+									overlap ? !failedBeforeReplacement : healthy,
+									`lost before handoff at offset ${offset}`,
+								),
+							(error: unknown) => assert.match(String(error), /snapshot registration ended/u),
+						),
+						replacement,
+					]);
+				} finally {
+					owner.dispose();
+					await adapter.reconnect();
+				}
+			}
+		} finally {
+			service.close();
+		}
+	});
+
+	for (const cancelFails of ["never", "before", "after"]) {
+		it(`a failed snapshot watcher wakes the membership subscription (cancel failure: ${cancelFails})`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			let fail!: (error: Error) => void;
+			const failure = new Promise<never>((_, reject) => {
+				fail = reject;
+			});
+			let cancellations = 0;
+			let inject = true;
+			const client = new SeaSessionDriverClient(async (...args) => {
+				const session = await service.open(...args);
+				return {
+					...session,
+					read: (...readArgs) => {
+						const reader = session.read(...readArgs);
+						return {
+							...reader,
+							cancel: () => {
+								const second = ++cancellations === 2;
+								if (second && cancelFails === "before") throw new Error("reader failed");
+								reader.cancel();
+								if (second && cancelFails === "after") throw new Error("reader failed");
+							},
+						};
+					},
+					coordinateSnapshots: async (mode) => {
+						const stream = await session.coordinateSnapshots(mode);
+						if (!inject) return stream;
+						inject = false;
+						let first = true;
+						return {
+							cancel: () => stream.cancel(),
+							next: async () => {
+								if (!first) return failure;
+								first = false;
+								return stream.next();
+							},
+						};
+					},
+				};
+			}, "clientSelected");
+			try {
+				const document = await client.create();
+				await client.openSession(document, new Uint8Array());
+				const subscriptions = [
+					await client.subscribeProjected(),
+					await client.subscribeProjected(),
+				];
+				const waiting = subscriptions.map((subscription) => subscription.next());
+				cancellations = 0;
+				fail(Object.assign(new Error("lost snapshot coordination"), { kind: "Unavailable" }));
+				const expected =
+					cancelFails !== "never"
+						? (error: unknown) => {
+								assert.ok(error instanceof AggregateError);
+								assert.equal("canRetry" in error, false);
+								assert.deepEqual(
+									error.errors.map((cause: Error) => cause.message),
+									["SEA snapshot registration lost", "reader failed"],
+								);
+								return true;
+							}
+						: { canRetry: true };
+				await Promise.all(waiting.map(async (read) => assert.rejects(read, expected)));
+				assert.equal(cancellations, 2);
+				await assert.rejects(client.subscribeProjected(), expected);
+				await client.openSession(document, new Uint8Array());
+				assert.equal(client.canPublishSnapshot, true);
+			} finally {
+				client.disconnect();
+				await client.reconnect();
+				service.close();
+			}
+		});
+	}
+
+	for (const stage of [
+		"first read",
+		"first read and close",
+		"history",
+		"history rejection",
+		"signals rejection",
+		"signals",
+		"signals and close",
+		"signals and permanent close",
+		"subscription",
+		"subscription and close",
+	]) {
+		it(`classifies coordination loss during ${stage}`, async () => {
+			const permanent = stage.endsWith("rejection");
+			const firstRead = stage.startsWith("first read");
+			let failSignals = stage.startsWith("signals");
+			const failClose = stage.endsWith("close");
+			const permanentClose = stage.endsWith("permanent close");
+			let loseCoordination!: () => void;
+			const lost = new Promise<undefined>((resolve) => {
+				loseCoordination = () => resolve(undefined);
+			});
+			let historyCancelled = false;
+			const service = await createMemoryService({ environment: "node" });
+			let inject = true;
+			const adapter = new SeaSessionDriverClient(async (...args) => {
+				const session = await service.open(...args);
+				let registered = false;
+				return {
+					...session,
+					read: (...args) => {
+						if (!registered || !stage.startsWith("history")) return session.read(...args);
+						let wake!: () => void;
+						const cancelled = new Promise<undefined>((resolve) => {
+							wake = () => resolve(undefined);
+						});
+						return {
+							next: async () => {
+								loseCoordination();
+								if (permanent) throw new Error("permanent read failure");
+								return cancelled;
+							},
+							cancel: () => {
+								historyCancelled = true;
+								wake();
+							},
+						};
+					},
+					close: async () => {
+						await session.close();
+						if (registered && permanentClose) throw new Error("session close failed");
+						if (registered && failClose)
+							throw Object.assign(new Error("offline"), { kind: "Closed" });
+					},
+					coordinateSnapshots: async (mode) => {
+						const stream = await session.coordinateSnapshots(mode);
+						if (!inject) return stream;
+						registered = true;
+						inject = false;
+						let initial = true;
+						return {
+							cancel: () => stream.cancel(),
+							next: () => {
+								if (firstRead)
+									return Promise.reject(
+										Object.assign(new Error("offline"), { kind: "Unavailable" }),
+									);
+								if (!initial) return lost;
+								initial = false;
+								return stream.next();
+							},
+						};
+					},
+				};
+			}, "clientSelected");
+			const id = bytesKey(await adapter.create());
+			const owner = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => adapter,
+				{},
+			);
 			const client = {
 				details: { capabilities: { interactive: true } },
 				permission: [],
@@ -1523,44 +2255,248 @@ describe("SeaDriver", () => {
 				user: { id: "writer" },
 				mode: "write" as const,
 			};
-			const first = documentService.connectToDeltaStream(client);
-			pending.push(first);
-			await entered;
-			const second = documentService.connectToDeltaStream(client);
-			pending.push(second);
-			const results = Promise.allSettled(pending);
-			await setImmediate();
-			assert.equal(
-				opens,
-				1,
-				"a queued delta must not replace a session still opening signals",
-			);
-			assert.equal(signalOpens, 1);
-			releaseSignals();
-			assert.deepEqual(
-				(await results).map((result) => result.status),
-				["fulfilled", "fulfilled"],
-			);
-			assert.equal(opens, 2);
-			assert.equal(signalOpens, 2);
-			const retired = await first;
-			const active = await second;
-			assert.equal(retired.disposed, true);
-			await assert.rejects(retired.reconnect(), /disposed/u);
-			assert.equal(active.disposed, false);
-			assert.ok(adapter.sessionId);
-			assert.equal(opens, 2);
-		} finally {
-			releaseSignals();
-			for (const result of await Promise.allSettled(pending)) {
-				if (result.status === "fulfilled") result.value.dispose();
+			let closed = false;
+			const subscribe = adapter.subscribeProjected.bind(adapter);
+			adapter.subscribeProjected = async (...args) => {
+				if (stage.startsWith("subscription")) {
+					loseCoordination();
+					await setImmediate();
+				}
+				return subscribe(...args);
+			};
+			const open = adapter.openSignals.bind(adapter);
+			adapter.openSignals = async (member) => {
+				const signals = await open(member);
+				return {
+					...signals,
+					next: async () => {
+						if (failSignals) {
+							failSignals = false;
+							loseCoordination();
+							if (permanent) throw new Error("permanent read failure");
+							await setImmediate();
+							throw Object.assign(new Error("signals offline"), { kind: "Unavailable" });
+						}
+						return signals.next();
+					},
+					close: async () => {
+						await signals.close();
+						if (!firstRead && !closed && failClose) {
+							closed = true;
+							throw Object.assign(new Error("signals offline"), { kind: "Closed" });
+						}
+						closed = true;
+					},
+				};
+			};
+			try {
+				await assert.rejects(owner.connectToDeltaStream(client), (error: unknown) => {
+					assert.ok(error instanceof Error);
+					assert.equal(
+						error.message,
+						failClose
+							? "SEA session setup and close failed"
+							: firstRead
+								? "SEA snapshot registration lost"
+								: "SEA snapshot registration ended",
+					);
+					assert.equal("canRetry" in error && error.canRetry === true, !permanentClose);
+					return true;
+				});
+				assert.equal(historyCancelled, stage.startsWith("history"));
+				assert.equal(closed, !firstRead && !stage.startsWith("history"));
+				assert.equal(adapter.sessionId, undefined);
+				const next = await owner.connectToDeltaStream(client);
+				assert.ok(adapter.sessionId);
+				next.dispose();
+			} finally {
+				owner.dispose();
+				await adapter.reconnect();
+				service.close();
 			}
-			documentService.dispose();
+		});
+	}
+
+	it("detaches a superseded preopened reader before cancellation can throw", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		let fail = false;
+		let attempts = 0;
+		const adapter = new SeaSessionDriverClient(async (...args) => {
+			const session = await service.open(...args);
+			return {
+				...session,
+				read: (...readArgs) => {
+					const reader = session.read(...readArgs);
+					return {
+						...reader,
+						cancel: () => {
+							reader.cancel();
+							if (fail) {
+								attempts++;
+								throw new Error("cancel failed");
+							}
+						},
+					};
+				},
+			};
+		}, "clientSelected");
+		try {
+			const document = await adapter.create();
+			await adapter.openSession(document, new Uint8Array());
+			await adapter.announceMembership(encoder.encode('{"mode":"write"}'));
+			const { cursor } = await adapter.readProjected();
+			fail = true;
+			await assert.rejects(adapter.subscribeProjected(cursor), /cancel failed/u);
+			adapter.disconnect();
 			await adapter.reconnect();
-			await seed.close();
+			assert.equal(attempts, 1);
+		} finally {
+			adapter.disconnect();
+			await adapter.reconnect();
 			service.close();
 		}
 	});
+
+	it("preserves a permanent history failure when cancellation also fails transiently", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const adapter = new SeaSessionDriverClient(
+			async (...args) => ({
+				...(await service.open(...args)),
+				read: () => ({
+					next: async () => {
+						throw new Error("invalid history");
+					},
+					cancel: () => {
+						throw Object.assign(new Error("cancelled"), { kind: "Closed" });
+					},
+				}),
+			}),
+			"clientSelected",
+		);
+		try {
+			const document = await adapter.create();
+			await assert.rejects(
+				adapter.openSession(document, new Uint8Array()),
+				(error: unknown) => {
+					assert.ok(error instanceof AggregateError);
+					assert.equal("canRetry" in error, false);
+					assert.deepEqual(
+						error.errors.map((cause: Error) => cause.message),
+						["invalid history", "SEA connection close lost"],
+					);
+					return true;
+				},
+			);
+		} finally {
+			adapter.disconnect();
+			await adapter.reconnect();
+			service.close();
+		}
+	});
+
+	for (const failFirst of [false, true]) {
+		it(`overlapping delta opens preserve the first result before replacement (failure: ${failFirst})`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			const seed = await service.open(undefined, {});
+			let releaseSignals = (): void => {};
+			const blocked = new Promise<void>((resolve) => {
+				releaseSignals = resolve;
+			});
+			let enteredSignals = (): void => {};
+			const entered = new Promise<void>((resolve) => {
+				enteredSignals = resolve;
+			});
+			let opens = 0;
+			const adapter = new SeaSessionDriverClient(async (document, options) => {
+				opens += 1;
+				return service.open(document, options);
+			}, "readOnly");
+			const openSignals = adapter.openSignals.bind(adapter);
+			let signalOpens = 0;
+			const subscribe = adapter.subscribeProjected.bind(adapter);
+			if (failFirst) {
+				adapter.subscribeProjected = async (...args) =>
+					signalOpens === 1
+						? {
+								next: async () => {
+									await Promise.resolve();
+									throw new Error("first reader failed");
+								},
+								cancel: () => {},
+							}
+						: subscribe(...args);
+			}
+			adapter.openSignals = async (member) => {
+				if (++signalOpens === 1) {
+					enteredSignals();
+					await blocked;
+				}
+				return openSignals(member);
+			};
+			const id = Buffer.from(seed.document).toString("hex");
+			const documentService = new SeaDocumentService(
+				{
+					type: "fluid",
+					id,
+					url: `fluid://localhost/minimal/${id}`,
+					tokens: {},
+					endpoints: {},
+				},
+				async () => adapter,
+				{},
+			);
+			const pending: Promise<SeaDeltaConnection>[] = [];
+			try {
+				const client = {
+					details: { capabilities: { interactive: true } },
+					permission: [],
+					scopes: [],
+					user: { id: "writer" },
+					mode: "write" as const,
+				};
+				const first = documentService.connectToDeltaStream(client);
+				pending.push(first);
+				await entered;
+				const second = documentService.connectToDeltaStream(client);
+				pending.push(second);
+				const results = Promise.allSettled(pending);
+				await setImmediate();
+				assert.equal(
+					opens,
+					1,
+					"a queued delta must not replace a session still opening signals",
+				);
+				assert.equal(signalOpens, 1);
+				releaseSignals();
+				assert.deepEqual(
+					(await results).map((result) => result.status),
+					[failFirst ? "rejected" : "fulfilled", "fulfilled"],
+				);
+				assert.equal(opens, 2);
+				assert.equal(signalOpens, 2);
+				const active = await second;
+				if (failFirst) {
+					await assert.rejects(first, /first reader failed/u);
+				} else {
+					const retired = await first;
+					assert.equal(retired.disposed, true);
+					await assert.rejects(retired.reconnect(), /disposed/u);
+				}
+				assert.equal(active.disposed, false);
+				assert.ok(adapter.sessionId);
+				assert.equal(opens, 2);
+			} finally {
+				releaseSignals();
+				for (const result of await Promise.allSettled(pending)) {
+					if (result.status === "fulfilled") result.value.dispose();
+				}
+				documentService.dispose();
+				await adapter.reconnect();
+				await seed.close();
+				service.close();
+			}
+		});
+	}
 
 	it("read-first document services retain independent memberships and shared writer identities", async () => {
 		const service = await createMemoryService({ environment: "node" });

@@ -35,6 +35,7 @@ import {
 	externalClientId,
 	projectOperation,
 	remoteClientId,
+	sessionError,
 	type DeltaConnectionLifecycle,
 } from "./lifecycleHelpers.js";
 import { SeaDocumentStorage } from "./storage.js";
@@ -148,6 +149,16 @@ export class SeaDocumentService extends Events implements IDocumentService {
 
 	/** Opens a delta connection, preserving lifecycle across read-to-write replacement. */
 	public async connectToDeltaStream(client: IClient): Promise<SeaDeltaConnection> {
+		try {
+			const connection = await this.openDeltaStream(client);
+			this.options.onDeltaConnection?.(connection);
+			return this.owner.handoff(connection);
+		} catch (error) {
+			throw sessionError(error, "SEA connection setup");
+		}
+	}
+
+	private async openDeltaStream(client: IClient): Promise<SeaDeltaConnection> {
 		const mode = client.mode ?? "write";
 		const lifecycle = this.getDeltaLifecycle(mode);
 		const logicalClientId = lifecycle.clientId;
@@ -174,7 +185,6 @@ export class SeaDocumentService extends Events implements IDocumentService {
 			this.options.subscriptionBatchMaxPayloadBytes,
 		);
 		await connection.open();
-		this.options.onDeltaConnection?.(connection);
 		return connection;
 	}
 

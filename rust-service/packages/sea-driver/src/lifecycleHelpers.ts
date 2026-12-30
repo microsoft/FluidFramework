@@ -10,7 +10,65 @@ import type {
 } from "@fluidframework/driver-definitions/internal";
 import { MessageType } from "@fluidframework/driver-definitions/internal";
 
-import type { ProjectedOperation } from "./wasmClient.js";
+import type { ProjectedOperation, SeaDriverClient } from "./wasmClient.js";
+
+/** Capture the session's status at open, before either delivery stream is registered. */
+export interface SessionStatus {
+	readonly failure: unknown;
+	readonly lost: Promise<never>;
+	readonly readSetup: SeaDriverClient["readProjected"];
+	readonly finishClose: () => Promise<void>;
+}
+
+export const sessionStatus = new WeakMap<SeaDriverClient, SessionStatus>();
+
+/** Translate transient SEA transport failures for Fluid's connection retry policy. */
+export function sessionError(error: unknown, operation: string): unknown {
+	if (error instanceof Error && "canRetry" in error) return error;
+	const kind = (error as { kind?: unknown } | undefined)?.kind;
+	if (kind === "Unavailable" || kind === "Closed") {
+		return Object.assign(new Error(`${operation} lost`, { cause: error }), {
+			canRetry: true,
+			kind,
+		});
+	}
+	return error ?? new Error(`${operation} failed`);
+}
+
+/** Preserve both failures without turning a permanent setup error into a retry. */
+export function setupAndCloseError(error: unknown, closeError: unknown): AggregateError {
+	const causes = [
+		sessionError(error, "SEA connection setup"),
+		sessionError(closeError, "SEA connection close"),
+	];
+	return aggregateFailures(causes, "SEA session setup and close failed");
+}
+
+/** Drain all channels, preserving permanent failures even when another close is retryable. */
+export async function finishCleanup(
+	tasks: readonly (Promise<void> | undefined)[],
+): Promise<void> {
+	const errors: unknown[] = [];
+	for (const result of await Promise.allSettled(tasks)) {
+		if (result.status === "rejected")
+			errors.push(sessionError(result.reason, "SEA connection close"));
+	}
+	if (errors.length === 1) throw errors[0];
+	if (errors.length > 1) throw aggregateFailures(errors, "Multiple SEA cleanup failures");
+}
+
+function aggregateFailures(causes: unknown[], message: string): AggregateError {
+	const failures = new AggregateError(causes, message);
+	if (
+		causes.every(
+			(failure) =>
+				failure instanceof Error && "canRetry" in failure && failure.canRetry === true,
+		)
+	) {
+		return Object.assign(failures, { canRetry: true });
+	}
+	return failures;
+}
 
 /**
  * UTF-8 encoder for protocol identities, payloads, and summary paths.

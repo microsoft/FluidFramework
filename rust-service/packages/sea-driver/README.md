@@ -97,6 +97,13 @@ Cancelling an old subscription cannot cancel a replacement session's content str
 Delta disconnection invalidates both delivery pumps before closing either stream.
 The document service serializes storage session establishment, delta replacement and explicit reconnect.
 Replacement retires the previous delta connection. Document disposal is terminal, including for queued and in-flight opens.
+The document service rejects known setup failures so Fluid can apply its retry limits and backoff.
+The first delivery failure the driver observes determines the disconnect, together with any already recorded coordination failure.
+Setup also reports cleanup errors. The driver does not wait for independent readers to report competing failures.
+Operations arriving before Fluid attaches its operation listener are included in the initial messages.
+After one configured batch of additional operations, reads pause until the listener attaches.
+Before attachment, `synchronize()` returns a preview without advancing the delivery cursor.
+Loss of snapshot coordination interrupts the affected membership's delivery, while a healthy non-nominated member continues reading.
 Reconnect waits for the same outstanding signal and event cleanup, so expected cancellation is not reported as a live synchronization failure.
 
 ## Summary layout
