@@ -5,12 +5,19 @@
 
 const { spawnSync } = require("node:child_process");
 
-const pnpm = process.env.npm_execpath;
-if (pnpm === undefined) {
+const pnpmEntryPointPath = process.env.npm_execpath;
+if (pnpmEntryPointPath === undefined) {
 	console.error("Run this script with pnpm run install-no-frozen.");
 	process.exit(1);
 }
 
+// pnpm 12 sets npm_execpath to its native executable, which must be launched directly.
+// pnpm 11 uses a JavaScript entry point that needs Node.js (process.execPath) to run it.
+// TODO: Once all workspaces use native pnpm 12.0.0+, remove this JavaScript-launcher compatibility layer.
+// Pass pnpmEntryPointPath directly to both spawnSync calls and remove scriptPathArgs.
+const isJavaScriptEntryPoint = /\.[cm]?js$/i.test(pnpmEntryPointPath);
+const executablePath = isJavaScriptEntryPoint ? process.execPath : pnpmEntryPointPath;
+const scriptPathArgs = isJavaScriptEntryPoint ? [pnpmEntryPointPath] : [];
 const args = process.argv.slice(2);
 const registryArgs = [];
 for (let index = 0; index < args.length; index++) {
@@ -29,8 +36,8 @@ for (let index = 0; index < args.length; index++) {
 }
 
 const config = spawnSync(
-	process.execPath,
-	[pnpm, "config", "get", "registry", ...registryArgs],
+	executablePath,
+	[...scriptPathArgs, "config", "get", "registry", ...registryArgs],
 	{
 		encoding: "utf8",
 		stdio: ["inherit", "pipe", "inherit"],
@@ -60,7 +67,9 @@ const installArgs = ["install", "--no-frozen-lockfile", ...args];
 if (minimumReleaseAge !== undefined) {
 	installArgs.push(`--config.minimum-release-age=${minimumReleaseAge}`);
 }
-const install = spawnSync(process.execPath, [pnpm, ...installArgs], { stdio: "inherit" });
+const install = spawnSync(executablePath, [...scriptPathArgs, ...installArgs], {
+	stdio: "inherit",
+});
 if (install.error !== undefined) {
 	console.error(install.error);
 	process.exit(1);

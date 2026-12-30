@@ -62,10 +62,30 @@ steps:
           }
           trap cleanup EXIT
 
+          # Include platform-specific optional packages that this runner would normally skip.
           pnpm config set --location=project --json supportedArchitectures '{"os":["win32","linux","darwin"],"cpu":["x64","arm64"],"libc":["glibc","musl"]}'
-          # Reuse the configured store, but keep fetched modules separate from the normal host-platform installation.
-          pnpm fetch --ignore-scripts --modules-dir "$temp_dir/node_modules" --config.enable-global-virtual-store=false --reporter=ndjson |
-            node "$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/scripts/check-pnpm-fetch.cjs"
+          # TODO: Once all workspaces use pnpm 12.11.1+, remove this version check and the fallback below.
+          # Delete scripts/check-pnpm-fetch.cjs and its legacy-path tests at the same time.
+          pnpm_version="$(pnpm --version)"
+          IFS=. read -r pnpm_major pnpm_minor pnpm_patch <<< "${pnpm_version%%[-+]*}"
+          if (( pnpm_major > 12 ||
+            (pnpm_major == 12 && (pnpm_minor > 11 || (pnpm_minor == 11 && pnpm_patch >= 1))) )) &&
+            [[ "$pnpm_version" != 12.11.1-* ]]; then
+            # "Store-only" downloads into pnpm's configured store without installing a node_modules tree.
+            # Both enable-modules-dir=false and enable-global-virtual-store=false are required for this mode.
+            # A frozen install in this mode fails on missing optional downloads, unlike fetch.
+            # --frozen-lockfile uses the existing resolutions without updating the lockfile.
+            # --ignore-scripts avoids lifecycle/build scripts when downloading other platforms' packages.
+            # --config.enable-modules-dir=false leaves the host node_modules untouched.
+            # --config.enable-global-virtual-store=false avoids linking/building into the global virtual store.
+            pnpm install --frozen-lockfile --ignore-scripts \
+              --config.enable-modules-dir=false \
+              --config.enable-global-virtual-store=false
+          else
+            # Reuse the configured store, but keep fetched modules separate from the normal host-platform installation.
+            pnpm fetch --ignore-scripts --modules-dir "$temp_dir/node_modules" --config.enable-global-virtual-store=false --reporter=ndjson 2>&1 |
+              node "$(Pipeline.Workspace)/$(FluidFrameworkDirectory)/scripts/check-pnpm-fetch.cjs"
+          fi
           echo "Dependencies fetched for all supported platforms."
 
   - task: Bash@3
