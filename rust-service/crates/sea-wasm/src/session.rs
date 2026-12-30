@@ -6,7 +6,7 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures_util::StreamExt as _;
+use futures_util::TryStreamExt as _;
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeNode, BlobTreeStream, ClassifiedError, ErrorKind,
     EventPosition, SeaArchive, SeaAuthorSession, SeaService, SeaSession, SeaSnapshotCoordinator,
@@ -28,7 +28,11 @@ pub struct BindingError {
 
 impl BindingError {
     /// Preserves the classification and diagnostic of a concrete stack failure.
-    pub(crate) fn from_error(error: &impl ClassifiedError) -> Self {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "map_err supplies the owned error"
+    )]
+    pub(crate) fn from_error(error: impl ClassifiedError) -> Self {
         Self {
             kind: error.kind(),
             message: error.to_string(),
@@ -70,9 +74,11 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         after: Option<EventPosition>,
         stop_after: Option<EventPosition>,
     ) -> ArchiveStream<SessionCommittedEvent, EventPosition, Self::Error> {
-        map_monitored_stream(self.inner.read(after, stop_after), Ok, |error| {
-            BindingError::from_error(&error)
-        })
+        map_monitored_stream(
+            self.inner.read(after, stop_after),
+            Ok,
+            BindingError::from_error,
+        )
     }
 
     async fn load(
@@ -84,17 +90,11 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
             .inner
             .load(start, hint)
             .await
-            .map_err(|error| BindingError::from_error(&error))?;
+            .map_err(BindingError::from_error)?;
         Ok(SessionLoad {
             snapshot: loaded.snapshot,
-            content: Box::pin(
-                loaded
-                    .content
-                    .map(|item| item.map_err(|error| BindingError::from_error(&error))),
-            ),
-            events: map_monitored_stream(loaded.events, Ok, |error| {
-                BindingError::from_error(&error)
-            }),
+            content: Box::pin(loaded.content.map_err(BindingError::from_error)),
+            events: map_monitored_stream(loaded.events, Ok, BindingError::from_error),
         })
     }
 
@@ -102,7 +102,7 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         self.inner
             .get_snapshot(start)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
 
     async fn load_bodies(
@@ -114,17 +114,11 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
             .inner
             .load_bodies(start, hint)
             .await
-            .map_err(|error| BindingError::from_error(&error))?;
+            .map_err(BindingError::from_error)?;
         Ok(sea_core::SessionBodyLoad {
             snapshot: loaded.snapshot,
-            content: Box::pin(
-                loaded
-                    .content
-                    .map(|item| item.map_err(|error| BindingError::from_error(&error))),
-            ),
-            events: map_monitored_stream(loaded.events, Ok, |error| {
-                BindingError::from_error(&error)
-            }),
+            content: Box::pin(loaded.content.map_err(BindingError::from_error)),
+            events: map_monitored_stream(loaded.events, Ok, BindingError::from_error),
         })
     }
 
@@ -136,7 +130,7 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         Box::pin(
             self.inner
                 .open_blob_trees(roots, hint)
-                .map(|item| item.map_err(|error| BindingError::from_error(&error))),
+                .map_err(BindingError::from_error),
         )
     }
 
@@ -144,7 +138,17 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         self.inner
             .put_blob(payload)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
+    }
+
+    async fn put_blob_body(
+        &self,
+        body: sea_core::BlobBody,
+    ) -> Result<BlobTreeId, sea_core::BlobUploadError<Self::Error>> {
+        self.inner
+            .put_blob_body(body)
+            .await
+            .map_err(|error| error.map_source(BindingError::from_error))
     }
 
     fn get_blob_trees(
@@ -155,7 +159,7 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         Box::pin(
             self.inner
                 .get_blob_trees(roots, hint)
-                .map(|item| item.map_err(|error| BindingError::from_error(&error))),
+                .map_err(BindingError::from_error),
         )
     }
 
@@ -163,7 +167,7 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         self.inner
             .put_node(node)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
     fn node_frame_limit(&self) -> usize {
         self.inner.node_frame_limit()
@@ -175,7 +179,7 @@ impl<Session: SeaSession> SeaArchive for SessionAdapter<Session> {
         self.inner
             .put_nodes(nodes)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
 }
 
@@ -186,20 +190,17 @@ impl<Session: SeaSession> SeaAuthorSession for SessionAdapter<Session> {
         self.inner
             .announce_membership(metadata)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error> {
         self.inner
             .submit(submission)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
 
     async fn close(&self) -> Result<(), Self::Error> {
-        self.inner
-            .close()
-            .await
-            .map_err(|error| BindingError::from_error(&error))
+        self.inner.close().await.map_err(BindingError::from_error)
     }
 }
 
@@ -214,10 +215,8 @@ impl<Session: SeaSession> SeaSnapshotCoordinator for SessionAdapter<Session> {
             .inner
             .coordinate_snapshots(participation)
             .await
-            .map_err(|error| BindingError::from_error(&error))?;
-        Ok(Box::pin(stream.map(|result| {
-            result.map_err(|error| BindingError::from_error(&error))
-        })))
+            .map_err(BindingError::from_error)?;
+        Ok(Box::pin(stream.map_err(BindingError::from_error)))
     }
 
     async fn publish_snapshot(
@@ -229,20 +228,21 @@ impl<Session: SeaSession> SeaSnapshotCoordinator for SessionAdapter<Session> {
         self.inner
             .publish_snapshot(expected_parent, fence, snapshot)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
 
     async fn revoke_snapshot_publisher(&self) -> Result<(), Self::Error> {
         self.inner
             .revoke_snapshot_publisher()
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
 }
 
 #[cfg(all(test, feature = "memory", feature = "compression"))]
 mod tests {
     use super::*;
+    use futures_util::StreamExt as _;
     use sea_core::{Event, SeaArchiveExt, storage::SeaStorage};
     use sea_memory::MemoryStorage;
     use sea_sequencer::session::{LocalSequencer, LocalSession};
@@ -314,6 +314,27 @@ mod tests {
             sea_compression::CompressionSession::new(local_session().await),
         ))
         .await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn body_upload_preserves_input_errors_and_checks_membership_before_reading() {
+        use sea_core::{BlobBody, BlobUploadError};
+
+        let short = || BlobBody::Reader {
+            length: 1,
+            reader: Box::pin(std::io::Cursor::new(b"")),
+        };
+        let session = SessionAdapter::new(local_session().await);
+        assert!(matches!(
+            session.put_blob_body(short()).await,
+            Err(BlobUploadError::Read(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof
+        ));
+        session.close().await.unwrap();
+        assert!(matches!(
+            session.put_blob_body(short()).await,
+            Err(BlobUploadError::Source(error)) if error.kind() == ErrorKind::Rejected
+        ));
     }
 
     #[tokio::test]

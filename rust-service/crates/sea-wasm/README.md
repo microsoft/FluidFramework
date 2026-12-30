@@ -10,8 +10,10 @@ The [JavaScript bindings](src/bindings.rs) and [signal adapters](src/signals.rs)
 The [core session contracts](../sea-core/src/session.rs) define archive, author, and snapshot behavior; this crate adapts those contracts rather than defining another session model.
 
 The transport-independent session adapter exposes typed identities and hides concrete error types.
-Its Rust body APIs forward owned bodies and preserve error classification without collecting them.
-The JavaScript-facing byte APIs still return materialized payloads.
+Its Rust body APIs forward reads and uploads without collecting them in the adapter.
+The underlying session controls admission and materialization.
+Upload reader errors remain distinct from classified service failures.
+The JavaScript-facing byte APIs still use materialized payloads.
 Storage, transport, and decorator construction remain separate from session operations.
 `publishSnapshot` forwards the supplied identities directly, without reading the tree or history.
 The receiving service validates the dependencies. The JavaScript API reports invalid snapshot references as rejected input.

@@ -29,7 +29,11 @@ use wasm_bindgen::prelude::*;
 use crate::session::{BindingError, BindingSession, SessionAdapter};
 
 /// Converts classified failures into JavaScript errors without losing their category.
-pub(crate) fn service_error(error: &impl ClassifiedError) -> JsValue {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "map_err supplies the owned error"
+)]
+pub(crate) fn service_error(error: impl ClassifiedError) -> JsValue {
     let result = js_sys::Error::new(&error.to_string());
     let _ = Reflect::set(
         result.as_ref(),
@@ -293,7 +297,7 @@ impl SeaSession {
                 .inner
                 .put_blob(Bytes::copy_from_slice(payload))
                 .await
-                .map_err(|error| service_error(&error))?,
+                .map_err(service_error)?,
         })
     }
 
@@ -307,7 +311,7 @@ impl SeaSession {
             .inner
             .get_blob(id)
             .await
-            .map_err(|error| service_error(&error))?
+            .map_err(service_error)?
             .to_vec())
     }
 
@@ -321,11 +325,7 @@ impl SeaSession {
                 .collect::<Result<_, _>>()?,
         );
         Ok(SeaTreeId {
-            inner: self
-                .inner
-                .put_node(node)
-                .await
-                .map_err(|error| service_error(&error))?,
+            inner: self.inner.put_node(node).await.map_err(service_error)?,
         })
     }
 
@@ -392,10 +392,7 @@ impl SeaSession {
             .collect::<Result<_, _>>()?;
         let session = self.inner.clone();
         Ok(wasm_bindgen_futures::future_to_promise(async move {
-            let result = session
-                .put_nodes(nodes)
-                .await
-                .map_err(|error| service_error(&error))?;
+            let result = session.put_nodes(nodes).await.map_err(service_error)?;
             let missing = Array::new();
             if let UploadOutcome::Missing(first, rest) = result {
                 for inner in std::iter::once(first).chain(rest) {
@@ -412,11 +409,7 @@ impl SeaSession {
         let BlobTreeId::Node(id) = id.inner else {
             return Err(invalid("getNode requires a node identity"));
         };
-        let node = self
-            .inner
-            .get_node(id)
-            .await
-            .map_err(|error| service_error(&error))?;
+        let node = self.inner.get_node(id).await.map_err(service_error)?;
         Ok(node_children(&node))
     }
 
@@ -427,7 +420,7 @@ impl SeaSession {
             .announce_membership(Bytes::copy_from_slice(metadata))
             .await
             .map(EventPosition::get)
-            .map_err(|error| service_error(&error))
+            .map_err(service_error)
     }
 
     /// Submits opaque application data in session order.
@@ -457,7 +450,7 @@ impl SeaSession {
             })
             .await
             .map(EventPosition::get)
-            .map_err(|error| service_error(&error))
+            .map_err(service_error)
     }
 
     /// Opens monitored history after the exclusive `after` cursor through inclusive `stop_after`.
@@ -469,10 +462,7 @@ impl SeaSession {
             stop_after.map(EventPosition::new),
         );
         SeaEventStream {
-            stream: RefCell::new(Some(Box::pin(events.map(|item| {
-                item.map_err(|error| service_error(&error))
-                    .and_then(event_result)
-            })))),
+            stream: RefCell::new(Some(Box::pin(events.map(event_result)))),
             pending: RefCell::new(None),
         }
     }
@@ -501,12 +491,9 @@ impl SeaSession {
                 },
             )
             .await
-            .map_err(|error| service_error(&error))?;
+            .map_err(service_error)?;
         let snapshot = futures_util::stream::iter(loaded.snapshot.map(snapshot_result));
-        let events = loaded.events.map(|item| {
-            item.map_err(|error| service_error(&error))
-                .and_then(event_result)
-        });
+        let events = loaded.events.map(event_result);
         let result = Object::new();
         set(
             &result,
@@ -531,7 +518,7 @@ impl SeaSession {
                 LoadStart::ReplayAtLeastAllAfter(EventPosition::new(position))
             }))
             .await
-            .map_err(|error| service_error(&error))?;
+            .map_err(service_error)?;
         snapshot.map_or(Ok(JsValue::UNDEFINED), snapshot_result)
     }
 
@@ -551,7 +538,7 @@ impl SeaSession {
             .inner
             .coordinate_snapshots(participation)
             .await
-            .map_err(|error| service_error(&error))?;
+            .map_err(service_error)?;
         Ok(SeaSnapshotStream {
             stream: RefCell::new(Some(stream)),
             pending: RefCell::new(None),
@@ -583,7 +570,7 @@ impl SeaSession {
                 if error.kind() == sea_core::ErrorKind::InvalidPosition {
                     invalid(&error.to_string())
                 } else {
-                    service_error(&error)
+                    service_error(error)
                 }
             })?;
         snapshot_result(snapshot)
@@ -598,15 +585,9 @@ impl SeaSession {
             .into_iter()
             .filter_map(|connection| connection.upgrade())
         {
-            connection
-                .close_signals()
-                .await
-                .map_err(|error| service_error(&error))?;
+            connection.close_signals().await.map_err(service_error)?;
         }
-        self.inner
-            .close()
-            .await
-            .map_err(|error| service_error(&error))
+        self.inner.close().await.map_err(service_error)
     }
 
     /// Opens ephemeral messaging using a document-scoped connection identity.
@@ -623,7 +604,7 @@ impl SeaSession {
                 metadata: Bytes::copy_from_slice(metadata),
             })
             .await
-            .map_err(|error| service_error(&error))?;
+            .map_err(service_error)?;
         self.signals.borrow_mut().push(Rc::downgrade(&inner));
         Ok(crate::signals::SeaSignals { inner })
     }
@@ -633,7 +614,7 @@ impl SeaSession {
 fn content_stream(stream: sea_core::BlobTreeStream<BindingError>) -> SeaEventStream {
     SeaEventStream {
         stream: RefCell::new(Some(Box::pin(stream.map(|item| {
-            let item = item.map_err(|error| service_error(&error))?;
+            let item = item.map_err(service_error)?;
             let result = Object::new();
             set(&result, "id", SeaTreeId { inner: item.id() })?;
             match item {
@@ -677,8 +658,9 @@ fn snapshot_result(snapshot: SessionSnapshot) -> Result<JsValue, JsValue> {
 
 /// Encodes event and progress cases without transport-protocol values.
 fn event_result(
-    item: MonitoredStreamItem<sea_core::SessionCommittedEvent, EventPosition>,
+    item: Result<MonitoredStreamItem<sea_core::SessionCommittedEvent, EventPosition>, BindingError>,
 ) -> Result<JsValue, JsValue> {
+    let item = item.map_err(service_error)?;
     let result = Object::new();
     match item {
         MonitoredStreamItem::Item(event) => {
@@ -818,7 +800,7 @@ impl SeaSnapshotStream {
         let state = result
             .map_err(|_| invalid("snapshot stream cancelled"))?
             .ok_or_else(|| invalid("snapshot stream ended"))?
-            .map_err(|error| service_error(&error))?;
+            .map_err(service_error)?;
         self.stream.replace(Some(stream));
         let result = Object::new();
         set(&result, "latest", state.latest.map(EventPosition::get))?;
@@ -881,14 +863,10 @@ impl SeaMemoryService {
                 .ok_or_else(|| invalid("document does not exist in this memory service"))?;
             (document, sequencer)
         } else {
-            let (document, view) = self
-                .storage
-                .create_view()
-                .await
-                .map_err(|error| service_error(&error))?;
+            let (document, view) = self.storage.create_view().await.map_err(service_error)?;
             let sequencer = sea_sequencer::session::LocalSequencer::recover(view)
                 .await
-                .map_err(|error| service_error(&error))?;
+                .map_err(service_error)?;
             let document = document.as_bytes().to_vec();
             sequencers.insert(document.clone(), sequencer.clone());
             (document, sequencer)
@@ -897,7 +875,7 @@ impl SeaMemoryService {
         let session = sequencer
             .open_session(options.reference)
             .await
-            .map_err(|error| service_error(&error))?;
+            .map_err(service_error)?;
         let room = self
             .signals
             .borrow_mut()
@@ -953,7 +931,7 @@ pub async fn open_remote(
         timeout_milliseconds,
     )
     .await
-    .map_err(|error| service_error(&sea_webtransport::SeaClientError::from(error)))?;
+    .map_err(|error| service_error(sea_webtransport::SeaClientError::from(error)))?;
     let intent = if document.is_some() {
         ArchiveIntent::Open
     } else {
@@ -970,7 +948,7 @@ pub async fn open_remote(
         },
     )
     .await
-    .map_err(|error| service_error(&error))?;
+    .map_err(service_error)?;
     let document = session.document().as_bytes().to_vec();
     let signals = Rc::new(crate::signals::FactoryAdapter(session.signal_service()));
     let session_id = session.session_id().clone();
@@ -992,7 +970,7 @@ pub async fn open_webtransport(
     check_options(options)?;
     let transport = BrowserTransport::connect(url, certificate_hash)
         .await
-        .map_err(|error| service_error(&sea_webtransport::SeaClientError::from(error)))?;
+        .map_err(|error| service_error(sea_webtransport::SeaClientError::from(error)))?;
     let intent = if document.is_some() {
         ArchiveIntent::Open
     } else {
@@ -1009,7 +987,7 @@ pub async fn open_webtransport(
         },
     )
     .await
-    .map_err(|error| service_error(&error))?;
+    .map_err(service_error)?;
     let document = session.document().as_bytes().to_vec();
     let signals = Rc::new(crate::signals::FactoryAdapter(session.signal_service()));
     let session_id = session.session_id().clone();

@@ -40,7 +40,7 @@ where
             .0
             .open_signals(member)
             .await
-            .map_err(|error| BindingError::from_error(&error))?;
+            .map_err(BindingError::from_error)?;
         Ok(Rc::new(ConnectionAdapter(connection)))
     }
 }
@@ -56,19 +56,16 @@ impl<Connection: Signals> Signals for ConnectionAdapter<Connection> {
         self.0
             .send_signal(submission)
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
     async fn next_signal(&self) -> Result<Option<SignalEvent>, BindingError> {
-        self.0
-            .next_signal()
-            .await
-            .map_err(|error| BindingError::from_error(&error))
+        self.0.next_signal().await.map_err(BindingError::from_error)
     }
     async fn close_signals(&self) -> Result<(), BindingError> {
         self.0
             .close_signals()
             .await
-            .map_err(|error| BindingError::from_error(&error))
+            .map_err(BindingError::from_error)
     }
 }
 
@@ -108,7 +105,7 @@ impl SeaSignals {
                 },
             })
             .await
-            .map_err(|error| service_error(&error))
+            .map_err(service_error)
     }
     /// Receives a membership observation or opaque message; concurrent reads are rejected.
     ///
@@ -117,12 +114,7 @@ impl SeaSignals {
     /// # Errors
     /// Reports concurrent reads, terminal delivery failures, or result encoding errors.
     pub async fn next(&self) -> Result<JsValue, JsValue> {
-        let Some(event) = self
-            .inner
-            .next_signal()
-            .await
-            .map_err(|error| service_error(&error))?
-        else {
+        let Some(event) = self.inner.next_signal().await.map_err(service_error)? else {
             return Ok(JsValue::UNDEFINED);
         };
         let result = Object::new();
@@ -179,10 +171,7 @@ impl SeaSignals {
     /// # Errors
     /// Preserves any concrete service failure while releasing membership.
     pub async fn close(&self) -> Result<(), JsValue> {
-        self.inner
-            .close_signals()
-            .await
-            .map_err(|error| service_error(&error))
+        self.inner.close_signals().await.map_err(service_error)
     }
 }
 
