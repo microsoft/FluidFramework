@@ -64,6 +64,79 @@ describe("SEA direct incremental summary storage", () => {
 		service.close();
 	});
 
+	it("retains the projected app and protocol layout and preserves empty directories", async () => {
+		const summary = tree({
+			".app": tree({
+				data: blob("application"),
+				empty: tree({ nested: tree({}) }),
+				".protocol": tree({ extra: blob("extra") }),
+			}),
+			".protocol": tree({ attributes: blob("metadata") }),
+			ignored: blob("outside"),
+		});
+		const expected = await storage.uploadSummaryTree(
+			tree({
+				data: blob("application"),
+				empty: tree({ nested: tree({}) }),
+				".protocol": tree({ attributes: blob("metadata"), extra: blob("extra") }),
+			}),
+		);
+		await storage.uploadInitialSummary(summary);
+		const snapshot = await client.latestSnapshot();
+		assert.ok(snapshot);
+		assert.deepEqual(
+			(await client.resolveSnapshot(snapshot.publishedRoot, false)).summaryRoot,
+			expected,
+		);
+		const direct = await readDirectory(client, await storage.uploadSummaryTree(summary));
+		const app = direct.get(".app");
+		assert.ok(app);
+		assert.ok((await readDirectory(client, app.bytes)).has("empty"));
+		await assert.rejects(
+			storage.uploadSummaryWithContext(
+				tree({
+					".app": tree({ ".protocol": tree({ attributes: blob("duplicate") }) }),
+					".protocol": tree({ attributes: blob("metadata") }),
+				}),
+				{ referenceSequenceNumber: 0, ackHandle: undefined, proposalHandle: undefined },
+			),
+			/colliding/u,
+		);
+	});
+
+	it("skips handle-free parents and reuses projected subtrees without rebuilding them", async () => {
+		await storage.uploadInitialSummary(
+			tree({ stable: tree({ nested: tree({ value: blob("kept") }) }) }),
+		);
+		const snapshot = await client.latestSnapshot();
+		assert.ok(snapshot);
+		const context = {
+			referenceSequenceNumber: 0,
+			ackHandle: undefined,
+			proposalHandle: bytesToHex(snapshot.id),
+		};
+		const unwrap = client.resolveSnapshot.bind(client);
+		let wrappers = 0;
+		client.resolveSnapshot = async (...args) => {
+			wrappers++;
+			return unwrap(...args);
+		};
+		client.fetchSummary = async () => assert.fail("must not expand the parent manifest");
+		await storage.uploadSummaryWithContext(tree({ value: blob("changed") }), context);
+		assert.equal(wrappers, 0);
+		assert.equal(directoryReads.length, 0);
+		directoryUploads = 0;
+		await storage.uploadSummaryWithContext(
+			tree({
+				alias: { type: SummaryType.Handle, handleType: SummaryType.Tree, handle: "/stable" },
+			}),
+			context,
+		);
+		assert.equal(wrappers, 1);
+		assert.equal(directoryReads.length, 1);
+		assert.equal(directoryUploads, 1);
+	});
+
 	it("preserves the base of a root handle across split direct publication", async () => {
 		const original = await storage.uploadSummaryTree(tree({ value: blob("original") }));
 		const replacement = await storage.uploadSummaryTree(tree({ value: blob("replacement") }));
@@ -335,9 +408,10 @@ describe("SEA direct incremental summary storage", () => {
 			/cannot change document/u,
 		);
 		await writing;
-		const upload = client.uploadBlob.bind(client);
+		const nodes = await client.withNodeSession(async (current) => current);
+		const upload = nodes.putBlob;
 		let count = 0;
-		client.uploadBlob = async (bytes) => {
+		nodes.putBlob = async (bytes) => {
 			if (++count === 8)
 				await assert.rejects(
 					client.openSession(document, new Uint8Array()),
@@ -346,7 +420,7 @@ describe("SEA direct incremental summary storage", () => {
 			return upload(bytes);
 		};
 		await storage.uploadInitialSummary(summary);
-		assert.equal(count, 12);
+		assert.equal(count, 13);
 		const snapshot = await client.latestSnapshot();
 		assert.ok(snapshot);
 		const { summaryRoot } = await client.resolveSnapshot(snapshot.publishedRoot, false);
@@ -360,13 +434,14 @@ describe("SEA direct incremental summary storage", () => {
 		const other = await service.open(undefined, {});
 		const original = await client.withNodeSession(async (session) => session.document);
 		const id = Buffer.from(original);
-		const upload = client.uploadBlob.bind(client);
+		const nodes = await client.withNodeSession(async (current) => current);
+		const upload = nodes.putBlob;
 		let count = 0;
-		client.uploadBlob = async (bytes) => {
+		let replacement: Promise<void> | undefined;
+		nodes.putBlob = async (bytes) => {
 			if (++count === 8) {
-				const replacement = client.openSession(id, new Uint8Array());
+				replacement = client.openSession(id, new Uint8Array());
 				id.set(other.document);
-				await replacement;
 			}
 			return upload(bytes);
 		};
@@ -377,7 +452,8 @@ describe("SEA direct incremental summary storage", () => {
 				),
 			);
 			await storage.uploadInitialSummary(summary);
-			assert.equal(count, 12);
+			await replacement;
+			assert.equal(count, 13);
 			await client.withNodeSession(async (session) =>
 				assert.deepEqual(session.document, original),
 			);
@@ -480,7 +556,7 @@ describe("SEA direct incremental summary storage", () => {
 		assert.equal(directoryUploads, 0);
 	});
 
-	it("sorts pairs by UTF-16, preserves leading BOMs and omits empty paths only when flattening", async () => {
+	it("sorts pairs by UTF-16, preserves leading BOMs and omits empty paths only from blob lists", async () => {
 		const names = [
 			"\uFEFFx",
 			"x",
@@ -492,14 +568,19 @@ describe("SEA direct incremental summary storage", () => {
 			"é",
 			"e\u0301",
 		];
-		const summary = tree(Object.fromEntries(names.map((name) => [name, blob(name)])));
+		const summary = tree({
+			...Object.fromEntries(names.map((name) => [name, blob(name)])),
+			empty: tree({}),
+		});
 		const root = await storage.uploadSummaryTree(summary);
 		const contents = await readDirectory(client, root);
-		assert.deepEqual([...contents.keys()], [...names].sort());
+		assert.deepEqual([...contents.keys()], [...names, "empty"].sort());
 		for (const [name, id] of contents) {
+			if (name === "empty") continue;
 			assert.deepEqual(await client.fetchBlob(id.bytes), new TextEncoder().encode(name));
 		}
-		await storage.uploadInitialSummary(tree({ ...summary.tree, empty: tree({}) }));
+		assert.equal((await client.fetchSummary(root)).length, names.length);
+		await storage.uploadInitialSummary(summary);
 		const snapshot = await client.latestSnapshot();
 		assert.ok(snapshot);
 		assert.deepEqual(

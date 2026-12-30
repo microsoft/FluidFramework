@@ -160,7 +160,7 @@ export class SeaDocumentStorage implements IDocumentStorageService {
         maximumCacheDurationMs: 432000000;
     };
     readBlob(id: string): Promise<ArrayBufferLike>;
-    static snapshotTree(id: string, entries: readonly SummaryEntry[]): ISnapshotTree;
+    static snapshotTree(id: string, entries: readonly SummaryEntry[], emptyDirectories?: readonly string[]): ISnapshotTree;
     uploadInitialSummary(summary: ISummaryTree): Promise<void>;
     uploadSummaryTree(summary: ISummaryTree, baseRoot?: Uint8Array): Promise<Uint8Array>;
     uploadSummaryWithContext(summary: ISummaryTree, context: ISummaryContext): Promise<string>;
@@ -188,10 +188,12 @@ export interface SeaDriverClient {
         readonly children: readonly SeaTreeId[];
         readonly prefetched?: SeaBlobTreeItem;
     }>;
-    fetchSummary(digest: Uint8Array, prefetchedRoot?: SeaBlobTreeItem): Promise<readonly SummaryEntry[]>;
+    fetchSummary(digest: Uint8Array, prefetchedRoot?: SeaBlobTreeItem, onEmptyDirectory?: (path: string) => void): Promise<readonly SummaryEntry[]>;
+    fetchSummaryDirectories?(root: Uint8Array): Promise<(digest: Uint8Array) => ReadonlyMap<string, SeaTreeId>>;
     latestSnapshot(): Promise<DriverSnapshot | undefined>;
     loadDirectSnapshot?(): Promise<(DriverSnapshot & {
         readonly entries: readonly SummaryEntry[];
+        readonly emptyDirectories?: readonly string[];
     }) | undefined>;
     openDirectSession?(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, prefetchBlobs?: boolean): Promise<void>;
     openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array): Promise<void>;
@@ -239,10 +241,12 @@ export class SeaSessionDriverClient implements SeaDriverClient {
     fetchBlob(digest: Uint8Array): Promise<Uint8Array>;
     fetchBlobs(digests: readonly Uint8Array[]): Promise<readonly Uint8Array[]>;
     fetchNode(digest: Uint8Array, target?: 0 | 1): ReturnType<SeaDriverClient["fetchNode"]>;
-    fetchSummary(digest: Uint8Array, prefetchedRoot?: SeaBlobTreeItem): Promise<readonly SummaryEntry[]>;
+    fetchSummary(digest: Uint8Array, prefetchedRoot?: SeaBlobTreeItem, onEmptyDirectory?: (path: string) => void): Promise<readonly SummaryEntry[]>;
+    fetchSummaryDirectories(root: Uint8Array): Promise<(digest: Uint8Array) => ReadonlyMap<string, SeaTreeId>>;
     latestSnapshot(): ReturnType<SeaDriverClient["latestSnapshot"]>;
     loadDirectSnapshot(): Promise<(DriverSnapshot & {
         entries: readonly SummaryEntry[];
+        emptyDirectories: readonly string[];
     }) | undefined>;
     openDirectSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, prefetchBlobs?: boolean): Promise<void>;
     openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array): Promise<void>;

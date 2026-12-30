@@ -337,7 +337,11 @@ export class DirectSharedTreeClient {
 						entries.map((entry) => [pathDecoder.decode(entry.path), entry.blob]),
 					);
 				}
-				const snapshotTree = SeaDocumentStorage.snapshotTree(byteKey(snapshot.id), entries);
+				const snapshotTree = SeaDocumentStorage.snapshotTree(
+					byteKey(snapshot.id),
+					entries,
+					snapshot.emptyDirectories,
+				);
 				await host.tree.kernel.loadCore({
 					getSnapshotTree: () => snapshotTree,
 					readBlob: async (path) => {

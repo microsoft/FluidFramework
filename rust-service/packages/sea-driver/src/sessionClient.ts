@@ -536,7 +536,11 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Keeps reconstruction local to this handoff. The memoized opening retains only metadata. */
 	public async loadDirectSnapshot(): Promise<
-		(DriverSnapshot & { entries: readonly SummaryEntry[] }) | undefined
+		| (DriverSnapshot & {
+				entries: readonly SummaryEntry[];
+				emptyDirectories: readonly string[];
+		  })
+		| undefined
 	> {
 		const session = this.current();
 		const reader = new SummaryReader();
@@ -544,9 +548,13 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		if (snapshot === undefined) return undefined;
 		await this.contentTask;
 		if (this.session !== session) throw new Error("SEA opening load was cancelled");
-		const entries = await this.reconstruct(session, snapshot.publishedRoot, reader, true);
+		await this.loadDirectories(session, snapshot.publishedRoot, reader, true);
 		if (this.session !== session) throw new Error("SEA opening load was cancelled");
-		return { ...snapshot, entries };
+		const emptyDirectories: string[] = [];
+		const entries = reader.entries(snapshot.publishedRoot, (path) =>
+			emptyDirectories.push(path),
+		);
+		return { ...snapshot, entries, emptyDirectories };
 	}
 
 	/** Starts the independent event and content streams only once, including for event-only callers. */
@@ -1350,12 +1358,33 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		});
 	}
 
+	/** Loads the directory graph once for a group of nested handle lookups. */
+	public fetchSummaryDirectories(
+		root: Uint8Array,
+	): Promise<(digest: Uint8Array) => ReadonlyMap<string, SeaTreeId>> {
+		return this.withArchiveSession(async (session) => {
+			const reader = new SummaryReader();
+			await this.loadDirectories(session, root, reader, false, {
+				blobChildPrefix: 1,
+				maxExtraItems: this.loadingHint.maxExtraItems ?? 0,
+			});
+			return (digest) => {
+				const directory = new Map<string, SeaTreeId>();
+				for (const [name, id] of reader.directory(digestKey(digest))) {
+					directory.set(name, copyId(id));
+				}
+				return directory;
+			};
+		});
+	}
+
 	/** Reads only a summary root. Wrapper interpretation belongs to explicit snapshot resolution. */
 	public fetchSummary(
 		digest: Uint8Array,
 		prefetchedRoot?: SeaBlobTreeItem,
+		onEmptyDirectory?: (path: string) => void,
 	): Promise<readonly SummaryEntry[]> {
-		return this.withArchiveSession((session) => {
+		return this.withArchiveSession(async (session) => {
 			const reader = new SummaryReader();
 			if (prefetchedRoot !== undefined) {
 				if (
@@ -1365,23 +1394,25 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					throw new Error("incorrect prefetched summary root");
 				reader.accept(prefetchedRoot);
 			}
-			return this.reconstruct(session, digest, reader);
+			await this.loadDirectories(session, digest, reader);
+			return reader.entries(digest, onEmptyDirectory);
 		});
 	}
 
 	/** Completes an opening or demand graph with full policy for nodes and no extras for names. */
-	private reconstruct(
+	private loadDirectories(
 		session: SeaSession,
 		digest: Uint8Array,
 		reader: SummaryReader,
 		opening = false,
-	): Promise<SummaryEntry[]> {
+		hint = this.loadingHint,
+	): Promise<void> {
 		const generation = this.contentGeneration;
 		return reader.finish(digest, async (roots, metadata) => {
 			await this.consumeContents(session, roots, {
 				generation,
 				opening,
-				hint: metadata ? noExtras : this.loadingHint,
+				hint: metadata ? noExtras : hint,
 				accept: (item) => reader.accept(item),
 			});
 		});

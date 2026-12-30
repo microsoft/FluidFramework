@@ -15,22 +15,28 @@ import {
 import { makeStubDataStoreKind } from "@fluidframework/shared-object-base/internal";
 import { spy, stub, useFakeTimers } from "sinon";
 
-import { createSeaServiceClient, SeaSessionDriverClient } from "../index.js";
+import { createSeaServiceClient } from "../index.js";
 import { SeaDocumentStorage } from "../storage.js";
+import { SummaryDirectory, SummaryWriter } from "../summaryCodec.js";
 
 describe("SEA ServiceClient", () => {
 	it("prefetches the projected summary lazily by default and respects a zero budget", async () => {
 		const service = await createMemoryService({ environment: "node" });
 		const containers: FluidContainer[] = [];
-		const original = SeaSessionDriverClient.prototype.publishSummary;
-		const upload = stub(SeaSessionDriverClient.prototype, "publishSummary").callsFake(
-			async function (this: SeaSessionDriverClient, entries) {
-				const leaf = entries[0];
-				assert.ok(leaf);
-				const path = new TextEncoder().encode(`${"nested/".repeat(20)}blob`);
-				return original.call(this, [...entries, { path, blob: leaf.blob }]);
-			},
-		);
+		const original = SummaryWriter.prototype.write;
+		const upload = stub(SummaryWriter.prototype, "write").callsFake(async function (
+			this: SummaryWriter,
+			summary,
+		) {
+			let directory = summary;
+			for (let i = 0; i < 20; i++) {
+				const child = new SummaryDirectory();
+				directory.children.set("nested", child);
+				directory = child;
+			}
+			directory.children.set("blob", { content: "deep" });
+			return original.call(this, summary);
+		});
 		try {
 			const root = makeStubDataStoreKind("deep-service-root");
 			const writer = createSeaServiceClient({

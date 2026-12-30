@@ -38,27 +38,40 @@ export class SummaryReader {
 		}
 	}
 
-	/** Completes the graph in batches, then resolves paths without additional reads. */
+	/** Completes the graph in batches without expanding repeated directory references. */
 	public async finish(
 		root: Uint8Array,
 		read: (roots: readonly SeaTreeId[], metadata: boolean) => Promise<void>,
-	): Promise<SummaryEntry[]> {
+	): Promise<void> {
 		const key = digestKey(root);
 		if (!this.nodes.has(key)) this.pendingNodes.set(key, { kind: "node", bytes: root });
 		while (this.pendingNodes.size > 0) {
 			await read([...this.pendingNodes.values()], false);
 		}
 		if (this.pendingNames.size > 0) await read([...this.pendingNames.values()], true);
+	}
+
+	/** Reads one directory from the completed graph. */
+	public directory(key: string): ReadonlyMap<string, SeaTreeId> {
+		const children = this.nodes.get(key);
+		if (children === undefined) throw new Error("missing summary node");
+		const names = this.names.get(digestKey(namesBlob(children).bytes));
+		if (names === undefined) throw new Error("missing summary names");
+		return namedChildren(children, names);
+	}
+
+	/** Report empty paths separately: no blob entry can represent an empty directory. */
+	public entries(root: Uint8Array, onEmptyDirectory?: (path: string) => void): SummaryEntry[] {
 		const entries: SummaryEntry[] = [];
-		const pending = [{ key, prefix: "" }];
+		const pending = [{ key: digestKey(root), prefix: "" }];
 		while (pending.length > 0) {
 			const current = pending.pop();
 			if (current === undefined) break;
-			const children = this.nodes.get(current.key);
-			if (children === undefined) throw new Error("missing summary node");
-			const names = this.names.get(digestKey(namesBlob(children).bytes));
-			if (names === undefined) throw new Error("missing summary names");
-			for (const [name, child] of namedChildren(children, names)) {
+			const directory = this.directory(current.key);
+			if (directory.size === 0 && current.prefix !== "") {
+				onEmptyDirectory?.(current.prefix.slice(0, -1));
+			}
+			for (const [name, child] of directory) {
 				const path = current.prefix + name;
 				if (child.kind === "node") {
 					pending.push({ key: digestKey(child.bytes), prefix: `${path}/` });

@@ -25,6 +25,181 @@ const summary: ISummaryTree = {
 
 describe("SEA snapshot layout", () => {
 	for (const direct of [false, true]) {
+		it(`preserves empty subtrees in ${direct ? "direct" : "projected"} reads and handles`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			const client = new SeaSessionDriverClient(service.open, "clientSelected");
+			const storage = new SeaDocumentStorage(client);
+			try {
+				const doc = await client.create();
+				if (direct) await client.openDirectSession(doc, new Uint8Array());
+				else await client.openSession(doc, new Uint8Array());
+				const input: ISummaryTree = {
+					type: 1,
+					tree: {
+						extra: {
+							type: 1,
+							tree: { x: { type: 1, tree: {} }, y: { type: 2, content: "y" } },
+						},
+					},
+				};
+				const root = await storage.uploadSummaryTree(input);
+				const position = direct
+					? await client.submitEvent(new Uint8Array(), undefined)
+					: undefined;
+				const id = await client.publishSnapshotRoot(undefined, position, root);
+				if (direct) {
+					await client.openDirectSession(doc, new Uint8Array());
+					const opened = await client.loadDirectSnapshot();
+					assert.ok(opened);
+					assert.equal(opened.entries.length, 1);
+					assert.deepEqual(opened.emptyDirectories, ["extra/x"]);
+				}
+				const tree = await storage.getSnapshotTree();
+				assert.ok(tree?.trees.extra?.trees.x);
+				const restored = await storage.downloadSummary({
+					type: 3,
+					handleType: 1,
+					handle: bytesToHex(id),
+				});
+				assert.deepEqual(await storage.uploadSummaryTree(restored), root);
+				if (!direct) {
+					const context = {
+						referenceSequenceNumber: 0,
+						ackHandle: bytesToHex(id),
+						proposalHandle: undefined,
+					};
+					client.stageSnapshotRoot = async (_parent, _at, digest) => digest;
+					const alias = await storage.uploadSummaryWithContext(
+						{
+							type: 1,
+							tree: { moved: { type: 3, handleType: 1, handle: "/extra/x" } },
+						},
+						context,
+					);
+					assert.ok(
+						(await storage.getSnapshotTree({ id: alias, treeId: alias }))?.trees.moved,
+					);
+					await assert.rejects(
+						storage.uploadSummaryWithContext(
+							{
+								type: 1,
+								tree: {
+									".app": {
+										type: 1,
+										tree: { ".protocol": { type: 3, handleType: 1, handle: "/extra" } },
+									},
+									".protocol": { type: 1, tree: { x: { type: 2, content: "conflict" } } },
+								},
+							},
+							context,
+						),
+						/colliding/u,
+					);
+				}
+			} finally {
+				client.disconnect();
+				await client.reconnect();
+				service.close();
+			}
+		});
+	}
+
+	it("batches projected nested handles independently of cache retention and prefetch", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const widths: number[] = [];
+		const client = new SeaSessionDriverClient(
+			async (id, options) => {
+				const session = await service.open(id, options);
+				return {
+					...session,
+					getBlobTrees: (roots, hint) => {
+						widths.push(roots.length);
+						return session.getBlobTrees(roots, hint);
+					},
+				};
+			},
+			"clientSelected",
+			{ contentCacheObjects: 0, loadingHint: { maxExtraItems: 0 } },
+		);
+		try {
+			await client.openSession(await client.create(), new Uint8Array());
+			const storage = new SeaDocumentStorage(client);
+			await storage.uploadInitialSummary(summary);
+			const parent = await client.latestSnapshot();
+			assert.ok(parent);
+			widths.length = 0;
+			let digest: Uint8Array | undefined;
+			client.stageSnapshotRoot = async (_expected, _position, root) => {
+				digest = root;
+				return root;
+			};
+			await storage.uploadSummaryWithContext(
+				{
+					type: 1,
+					tree: {
+						a: { type: 3, handleType: 2, handle: "/constructor/x" },
+						b: { type: 3, handleType: 2, handle: "/__proto__/x" },
+					},
+				},
+				{
+					referenceSequenceNumber: 0,
+					ackHandle: bytesToHex(parent.id),
+					proposalHandle: undefined,
+				},
+			);
+			assert.deepEqual(widths, [1, 1, 2, 2], "wrapper, root, child nodes, distinct names");
+			assert.ok(digest);
+			const expected = await storage.uploadSummaryTree({
+				type: 1,
+				tree: {
+					a: { type: 2, content: "ctor" },
+					b: { type: 2, content: "proto" },
+				},
+			});
+			assert.deepEqual(digest, expected);
+			widths.length = 0;
+			const aliases: ISummaryTree = { type: 1, tree: {} };
+			const protocol: ISummaryTree = { type: 1, tree: {} };
+			for (const key of ["left", "right"]) {
+				aliases.tree[key] = { type: 3, handleType: 1, handle: "/constructor" };
+				protocol.tree[key] = { type: 1, tree: { y: { type: 2, content: key } } };
+			}
+			await storage.uploadSummaryWithContext(
+				{
+					type: 1,
+					tree: {
+						".app": { type: 1, tree: { ".protocol": aliases } },
+						".protocol": protocol,
+					},
+				},
+				{
+					referenceSequenceNumber: 0,
+					ackHandle: bytesToHex(parent.id),
+					proposalHandle: undefined,
+				},
+			);
+			assert.deepEqual(widths, [1, 1, 2, 2], "overlapping aliases must reuse the index");
+			const merged = await client.fetchSummary(digest);
+			const contents = await Promise.all(
+				merged.map(async (entry) => [
+					new TextDecoder().decode(entry.path),
+					new TextDecoder().decode(await client.fetchBlob(entry.blob)),
+				]),
+			);
+			assert.deepEqual(contents, [
+				[".protocol/left/x", "ctor"],
+				[".protocol/left/y", "left"],
+				[".protocol/right/x", "ctor"],
+				[".protocol/right/y", "right"],
+			]);
+		} finally {
+			client.disconnect();
+			await client.reconnect();
+			service.close();
+		}
+	});
+
+	for (const direct of [false, true]) {
 		it(`resolves ${direct ? "direct" : "projected"} snapshots and raw digests without inferring wrappers`, async () => {
 			const service = await createMemoryService({
 				environment: "node",

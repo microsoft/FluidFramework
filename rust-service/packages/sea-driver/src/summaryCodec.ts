@@ -78,13 +78,16 @@ export async function readDirectory(
 	return namedChildren(children, decodeNames(bytes));
 }
 
+export type SummaryChild = SummaryDirectory | SeaTreeId | { content: string | Uint8Array };
+
 /** A directory under construction. Existing typed references stop recursive publication. */
 export class SummaryDirectory {
-	/** Logical children, including deferred application uploads on the direct path. */
-	public readonly children = new Map<
-		string,
-		SummaryDirectory | SeaTreeId | { content: string | Uint8Array }
-	>();
+	/** Logical children, including deferred application uploads. */
+	public readonly children: Map<string, SummaryChild>;
+
+	public constructor(entries?: ReadonlyMap<string, SeaTreeId>) {
+		this.children = new Map<string, SummaryChild>(entries);
+	}
 
 	/** Inserts a pre-uploaded entry, rejecting duplicate paths and file/directory collisions. */
 	public insert(entry: SummaryEntry): void {
@@ -105,7 +108,7 @@ export class SummaryDirectory {
 }
 
 /** Stops scheduling on the first failure and drains every already-admitted upload. */
-export async function uploadAll<T>(
+async function uploadAll<T>(
 	items: readonly T[],
 	upload: (item: T) => Promise<void>,
 ): Promise<void> {
@@ -137,7 +140,7 @@ interface Upload {
 export class SummaryWriter {
 	/** Keys are exact JSON encodings in UTF-16 code unit order. */
 	private readonly names = new Map<string, Upload>();
-	/** Metadata and direct application blobs consume the same slots. */
+	/** Metadata and application blobs consume the same slots. */
 	private readonly uploads: Upload[] = [];
 	/** Postorder permits local identity construction before resolving aliases between branches. */
 	private readonly build: ((session: NodeSession) => void)[] = [];

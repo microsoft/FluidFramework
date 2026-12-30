@@ -4,7 +4,6 @@
  */
 
 import { strict as assert } from "node:assert";
-import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 
 import { SummaryType, type ISummaryTree } from "@fluidframework/driver-definitions";
@@ -22,12 +21,8 @@ import {
 	SeaDocumentStorage,
 	SeaDriver,
 	SeaSessionDriverClient,
-	type BlobUpload,
-	type ProjectedOperationSubscription,
-	type ProjectedReadPage,
-	type SeaDriverClient,
-	type SummaryEntry,
-	type SummaryPublication,
+	type DriverSnapshot,
+	type NodeSession,
 } from "../index.js";
 
 describe("SeaDriver", () => {
@@ -3002,432 +2997,353 @@ describe("SeaDriver", () => {
 		}
 	});
 
-	interface FixtureSnapshot {
-		readonly id: Uint8Array;
-		readonly publishedRoot: Uint8Array;
-		readonly projected: boolean;
-		readonly atEvent?: Uint8Array;
-	}
+	describe("summary storage", () => {
+		let service: Awaited<ReturnType<typeof createMemoryService>>;
+		let client: SeaSessionDriverClient;
+		let storage: SeaDocumentStorage;
+		let session: NodeSession;
+		beforeEach(async () => {
+			service = await createMemoryService({ environment: "node" });
+			client = new SeaSessionDriverClient(service.open, "clientSelected");
+			await client.create();
+			session = await client.withNodeSession(async (current) => current);
+			storage = new SeaDocumentStorage(client);
 
-	class SummaryFixtureClient implements SeaDriverClient {
-		public async withSummaryDocument<Result>(
-			operation: () => Promise<Result>,
-		): Promise<Result> {
-			return operation();
-		}
-
-		public async withNodeSession(): Promise<never> {
-			throw new Error("directory operations are covered by the neutral-session fixture");
-		}
-
-		public async resolveSnapshot(): Promise<never> {
-			throw new Error("fixture snapshots are unwrapped");
-		}
-
-		public async uploadNode(): Promise<Uint8Array> {
-			throw new Error("directory operations are covered by the neutral-session fixture");
-		}
-
-		public async fetchNode(): Promise<never> {
-			throw new Error("directory operations are covered by the neutral-session fixture");
-		}
-
-		private readonly blobs = new Map<string, Uint8Array>();
-		private readonly summaries = new Map<string, readonly SummaryEntry[]>();
-		private readonly snapshots = new Map<string, FixtureSnapshot>();
-		private latestSnapshotId: Uint8Array | undefined;
-
-		public blobUploadCount = 0;
-		public async create(): Promise<Uint8Array> {
-			return encodeU64(1n);
-		}
-
-		public async openSession(
-			_document: Uint8Array,
-			_session: Uint8Array,
-			_resumeAfter?: Uint8Array,
-		): Promise<void> {}
-
-		public async submitEvent(): Promise<Uint8Array> {
-			throw new Error("not implemented by summary fixture");
-		}
-
-		public async latestSnapshot(): Promise<FixtureSnapshot | undefined> {
-			return this.latestSnapshotId === undefined
-				? undefined
-				: this.snapshot(this.latestSnapshotId);
-		}
-
-		public async snapshot(id: Uint8Array): Promise<FixtureSnapshot | undefined> {
-			return this.snapshots.get(bytesKey(id));
-		}
-
-		public async publishSnapshotRoot(
-			expectedParent: Uint8Array | undefined,
-			atEvent: Uint8Array | undefined,
-			root: Uint8Array,
-		): Promise<Uint8Array> {
-			if (!sameOptionalBytes(expectedParent, this.latestSnapshotId)) {
-				throw new Error("snapshot parent conflict");
-			}
-			if (!this.summaries.has(bytesKey(root))) {
-				throw new Error("snapshot root does not exist");
-			}
-			const id = atEvent ?? encodeU64(1n);
-			if (this.snapshots.has(bytesKey(id))) {
-				throw new Error("snapshot position conflict");
-			}
-			const snapshot = {
-				id,
-				publishedRoot: root.slice(),
-				projected: false,
-				...(atEvent === undefined ? {} : { atEvent: atEvent.slice() }),
+			// Exercise real directory storage but acknowledge proposals without a delta stream.
+			const snapshots = new Map<string, DriverSnapshot>();
+			let latest: DriverSnapshot | undefined;
+			client.latestSnapshot = async () => latest;
+			client.snapshot = async (id) => snapshots.get(bytesKey(id));
+			client.positionForSequence = (sequence) => encodeU64(BigInt(sequence));
+			client.publishSnapshotRoot = async (parent, position, root) => {
+				if (!sameOptionalBytes(parent, latest?.id))
+					throw new Error("snapshot parent conflict");
+				const id = position ?? encodeU64(1n);
+				if (snapshots.has(bytesKey(id))) throw new Error("snapshot position conflict");
+				await client.fetchNode(root);
+				latest = { id, publishedRoot: root, projected: false };
+				snapshots.set(bytesKey(id), latest);
+				return id;
 			};
-			this.snapshots.set(bytesKey(id), snapshot);
-			this.latestSnapshotId = id;
-			return id;
-		}
-
-		public positionForSequence(sequenceNumber: number): Uint8Array | undefined {
-			return sequenceNumber > 0 ? encodeU64(BigInt(sequenceNumber)) : undefined;
-		}
-
-		public async readProjected(): Promise<ProjectedReadPage> {
-			throw new Error("not implemented by summary fixture");
-		}
-
-		public subscribeProjected(): ProjectedOperationSubscription {
-			throw new Error("not implemented by summary fixture");
-		}
-
-		public async uploadBlob(payload: Uint8Array): Promise<BlobUpload> {
-			this.blobUploadCount++;
-			const digest = digestBytes(payload);
-			this.blobs.set(bytesKey(digest), payload.slice());
-			return {
-				digest,
-				sizeBytes: BigInt(payload.length),
-				deduplicated: false,
-			};
-		}
-
-		public async fetchBlob(digest: Uint8Array): Promise<Uint8Array> {
-			const payload = this.blobs.get(bytesKey(digest));
-			if (payload === undefined) {
-				throw new Error("blob does not exist");
-			}
-			return payload.slice();
-		}
-
-		public async publishSummary(
-			entries: readonly SummaryEntry[],
-		): Promise<SummaryPublication> {
-			for (const entry of entries) {
-				if (!this.blobs.has(bytesKey(entry.blob))) {
-					throw new Error("summary references a missing blob");
-				}
-			}
-			const hash = createHash("sha256");
-			for (const entry of entries) {
-				hash.update(entry.path);
-				hash.update("\0");
-				hash.update(entry.blob);
-			}
-			const digest = new Uint8Array(hash.digest());
-			this.summaries.set(
-				bytesKey(digest),
-				entries.map((entry) => ({ path: entry.path.slice(), blob: entry.blob.slice() })),
-			);
-			return {
-				digest,
-				entryCount: entries.length,
-				persistedBytes: 0n,
-				deduplicated: false,
-			};
-		}
-
-		public async fetchSummary(digest: Uint8Array): Promise<readonly SummaryEntry[]> {
-			const entries = this.summaries.get(bytesKey(digest));
-			if (entries === undefined) {
-				throw new Error("summary does not exist");
-			}
-			return entries.map((entry) => ({ path: entry.path.slice(), blob: entry.blob.slice() }));
-		}
-
-		public disconnect(): void {}
-
-		public async reconnect(): Promise<void> {}
-	}
-
-	it("driver creation disposes its client when initial summary upload fails", async () => {
-		const client = new SummaryFixtureClient();
-		let disconnected = false;
-		client.disconnect = () => {
-			disconnected = true;
-		};
-		client.uploadBlob = async () => {
-			throw new Error("injected summary upload failure");
-		};
-		const driver = new SeaDriver(async () => client);
-		await assert.rejects(
-			driver.createContainer(tree({ leaf: blob("initial") }), {
-				type: "fluid",
-				id: "new",
-				url: "fluid://sea/documents/new",
-				tokens: {},
-				endpoints: {},
-			}),
-			/injected summary upload failure/u,
-		);
-		assert.equal(disconnected, true);
-	});
-
-	it("summary blob uploads overlap with bounded refill and publish only after completion", async () => {
-		const client = new SummaryFixtureClient();
-		const storage = createStorage(client);
-		const upload = client.uploadBlob.bind(client);
-		const pending: (() => void)[] = [];
-		let started = 0;
-		let active = 0;
-		let peak = 0;
-		client.uploadBlob = async (payload) => {
-			started++;
-			active++;
-			peak = Math.max(peak, active);
-			await new Promise<void>((resolve) => pending.push(resolve));
-			const result = await upload(payload);
-			active--;
-			return result;
-		};
-		const result = storage.uploadInitialSummary(
-			tree(
-				Object.fromEntries(
-					Array.from({ length: 24 }, (_, index) => [
-						`blob-${index}`,
-						blob(`content-${index}`),
-					]),
-				),
-			),
-		);
-		await setImmediate();
-		assert.equal(started, 8, "uploads must overlap before any receipt returns");
-		assert.equal(await client.latestSnapshot(), undefined);
-		const completeLast = pending.pop();
-		assert.ok(completeLast);
-		completeLast();
-		await setImmediate();
-		assert.equal(started, 9, "one completed upload must refill without waiting for its peers");
-		while (pending.length > 0) {
-			const complete = pending.shift();
-			assert.ok(complete);
-			complete();
-			await setImmediate();
-			assert.ok(active <= 8);
-		}
-		await result;
-		assert.equal(started, 24);
-		assert.equal(peak, 8);
-		assert.ok(await client.latestSnapshot());
-		const snapshot = await storage.getSnapshotTree();
-		assert.ok(snapshot);
-		assert.equal(Object.keys(snapshot.blobs).length, 24);
-	});
-
-	it("summary upload failure drains admitted blobs without scheduling or publishing a suffix", async () => {
-		const client = new SummaryFixtureClient();
-		const storage = createStorage(client);
-		const upload = client.uploadBlob.bind(client);
-		const pending: { complete: () => void; fail: (error: Error) => void }[] = [];
-		client.uploadBlob = async (payload) => {
-			await new Promise<void>((complete, fail) => pending.push({ complete, fail }));
-			return upload(payload);
-		};
-		let settled = false;
-		const failure = new Error("blob upload failed");
-		const result = storage.uploadInitialSummary(
-			tree(
-				Object.fromEntries(
-					Array.from({ length: 24 }, (_, index) => [
-						`branch-${index}`,
-						tree({ leaf: blob(`content-${index}`) }),
-					]),
-				),
-			),
-		);
-		const rejected = assert.rejects(result, (error) => {
-			settled = true;
-			assert.equal(error, failure);
-			return true;
+			client.stageSnapshotRoot = client.publishSnapshotRoot;
 		});
-		await setImmediate();
-		assert.equal(pending.length, 8);
-		const [first, ...others] = pending;
-		assert.ok(first);
-		first.fail(failure);
-		await setImmediate();
-		assert.equal(
-			settled,
-			false,
-			"failure must wait for admitted uploads before callers dispose resources",
-		);
-		assert.equal(pending.length, 8, "no suffix upload may start after observed failure");
-		for (const pendingUpload of others) pendingUpload.complete();
-		await rejected;
-		assert.equal(pending.length, 8);
-		assert.equal(client.blobUploadCount, 7);
-		assert.equal(await client.latestSnapshot(), undefined);
-	});
 
-	it("incremental summaries reuse tree and blob handles and include attachments", async () => {
-		const client = new SummaryFixtureClient();
-		const storage = createStorage(client);
-		const retainedAttachment = await storage.createBlob(
-			encoder.encode("retained attachment").buffer,
-		);
-		const firstHandle = await storage.uploadSummaryWithContext(
-			tree({
-				stable: tree({
-					leaf: blob("stable leaf"),
-					nested: tree({ child: blob("stable child") }),
+		afterEach(async () => {
+			client.disconnect();
+			await client.reconnect();
+			service.close();
+		});
+
+		it("driver creation disposes its client when initial summary upload fails", async () => {
+			let disconnected = false;
+			const disconnect = client.disconnect.bind(client);
+			client.disconnect = (owner) => {
+				disconnected = true;
+				disconnect(owner);
+			};
+			client.withNodeSession = async () => {
+				disconnected = false;
+				throw new Error("injected summary upload failure");
+			};
+			const driver = new SeaDriver(async () => client);
+			await assert.rejects(
+				driver.createContainer(tree({ leaf: blob("initial") }), {
+					type: "fluid",
+					id: "new",
+					url: "fluid://sea/documents/new",
+					tokens: {},
+					endpoints: {},
 				}),
-				single: blob("single blob"),
-				retainedAttachment: {
-					type: SummaryType.Attachment,
-					id: retainedAttachment.id,
-				},
-			}),
-			summaryContext(),
-		);
-		const directAttachment = await storage.createBlob(encoder.encode("attachment").buffer);
-		const secondHandle = await storage.uploadSummaryWithContext(
-			tree({
-				copiedTree: {
-					type: SummaryType.Handle,
-					handleType: SummaryType.Tree,
-					handle: "/stable",
-				},
-				copiedBlob: {
-					type: SummaryType.Handle,
-					handleType: SummaryType.Blob,
-					handle: "/single",
-				},
-				copiedAttachment: {
-					type: SummaryType.Handle,
-					handleType: SummaryType.Attachment,
-					handle: "/retainedAttachment",
-				},
-				directAttachment: {
-					type: SummaryType.Attachment,
-					id: directAttachment.id,
-				},
-				changed: blob("changed blob"),
-			}),
-			summaryContext(firstHandle),
-		);
-		assert.equal(client.blobUploadCount, 6, "handles must not upload referenced blobs again");
-		const [firstVersion] = await storage.getVersions(firstHandle, 1);
-		assert(firstVersion !== undefined);
-		const firstSnapshot = await storage.getSnapshotTree(firstVersion);
-		const secondSnapshot = await storage.getSnapshotTree();
-		assert(firstSnapshot !== null);
-		assert(secondSnapshot !== null);
-		const copiedTree = secondSnapshot.trees.copiedTree;
-		const stableTree = firstSnapshot.trees.stable;
-		assert(copiedTree !== undefined);
-		assert(stableTree !== undefined);
-		const copiedNestedTree = copiedTree.trees.nested;
-		const stableNestedTree = stableTree.trees.nested;
-		assert(copiedNestedTree !== undefined);
-		assert(stableNestedTree !== undefined);
-		const changedBlob = secondSnapshot.blobs.changed;
-		assert(changedBlob !== undefined);
-		assert.equal(secondSnapshot.id, secondHandle);
-		assert.equal(copiedTree.blobs.leaf, stableTree.blobs.leaf);
-		assert.equal(copiedNestedTree.blobs.child, stableNestedTree.blobs.child);
-		assert.equal(secondSnapshot.blobs.copiedBlob, firstSnapshot.blobs.single);
-		assert.equal(
-			secondSnapshot.blobs.copiedAttachment,
-			firstSnapshot.blobs.retainedAttachment,
-		);
-		assert.equal(secondSnapshot.blobs.directAttachment, directAttachment.id);
-		assert.equal(
-			decoder.decode(new Uint8Array(await storage.readBlob(changedBlob))),
-			"changed blob",
-		);
-	});
+				/injected summary upload failure/u,
+			);
+			assert.equal(disconnected, true);
+		});
 
-	it("summary handles require a parent and attachments must identify an uploaded blob", async () => {
-		const storage = createStorage(new SummaryFixtureClient());
-		await assert.rejects(
-			storage.uploadSummaryWithContext(
+		it("summary blob uploads overlap with bounded refill and publish only after completion", async () => {
+			const upload = session.putBlob;
+			const pending: (() => void)[] = [];
+			let started = 0;
+			let active = 0;
+			let peak = 0;
+			session.putBlob = async (payload) => {
+				started++;
+				active++;
+				peak = Math.max(peak, active);
+				await new Promise<void>((resolve) => pending.push(resolve));
+				const result = await upload(payload);
+				active--;
+				return result;
+			};
+			const result = storage.uploadInitialSummary(
+				tree(
+					Object.fromEntries(
+						Array.from({ length: 24 }, (_, index) => [
+							`blob-${index}`,
+							blob(`content-${index}`),
+						]),
+					),
+				),
+			);
+			await setImmediate();
+			assert.equal(started, 8, "uploads must overlap before any receipt returns");
+			assert.equal(await client.latestSnapshot(), undefined);
+			const completeLast = pending.pop();
+			assert.ok(completeLast);
+			completeLast();
+			await setImmediate();
+			assert.equal(
+				started,
+				9,
+				"one completed upload must refill without waiting for its peers",
+			);
+			while (pending.length > 0) {
+				const complete = pending.shift();
+				assert.ok(complete);
+				complete();
+				await setImmediate();
+				assert.ok(active <= 8);
+			}
+			await result;
+			assert.equal(started, 25, "24 application blobs and one names blob");
+			assert.equal(peak, 8);
+			assert.ok(await client.latestSnapshot());
+			const snapshot = await storage.getSnapshotTree();
+			assert.ok(snapshot);
+			assert.equal(Object.keys(snapshot.blobs).length, 24);
+		});
+
+		it("summary upload failure drains admitted blobs without scheduling or publishing a suffix", async () => {
+			const upload = session.putBlob;
+			let completed = 0;
+			const pending: { complete: () => void; fail: (error: Error) => void }[] = [];
+			session.putBlob = async (payload) => {
+				await new Promise<void>((complete, fail) => pending.push({ complete, fail }));
+				completed++;
+				return upload(payload);
+			};
+			let settled = false;
+			const failure = new Error("blob upload failed");
+			const result = storage.uploadInitialSummary(
+				tree(
+					Object.fromEntries(
+						Array.from({ length: 24 }, (_, index) => [
+							`branch-${index}`,
+							tree({ leaf: blob(`content-${index}`) }),
+						]),
+					),
+				),
+			);
+			const rejected = assert.rejects(result, (error) => {
+				settled = true;
+				assert.equal(error, failure);
+				return true;
+			});
+			await setImmediate();
+			assert.equal(pending.length, 8);
+			const [first, ...others] = pending;
+			assert.ok(first);
+			first.fail(failure);
+			await setImmediate();
+			assert.equal(
+				settled,
+				false,
+				"failure must wait for admitted uploads before callers dispose resources",
+			);
+			assert.equal(pending.length, 8, "no suffix upload may start after observed failure");
+			for (const pendingUpload of others) pendingUpload.complete();
+			await rejected;
+			assert.equal(pending.length, 8);
+			assert.equal(completed, 7);
+			assert.equal(await client.latestSnapshot(), undefined);
+		});
+
+		it("incremental summaries reuse tree and blob handles and include attachments", async () => {
+			const retainedAttachment = await storage.createBlob(
+				encoder.encode("retained attachment").buffer,
+			);
+			const firstHandle = await storage.uploadSummaryWithContext(
 				tree({
-					reused: {
-						type: SummaryType.Handle,
-						handleType: SummaryType.Blob,
-						handle: "/missing",
+					stable: tree({
+						leaf: blob("stable leaf"),
+						nested: tree({ child: blob("stable child") }),
+					}),
+					single: blob("single blob"),
+					retainedAttachment: {
+						type: SummaryType.Attachment,
+						id: retainedAttachment.id,
 					},
 				}),
 				summaryContext(),
-			),
-			/acknowledged parent snapshot/u,
-		);
-		const parent = await storage.uploadSummaryWithContext(
-			tree({ present: blob("present") }),
-			summaryContext(),
-		);
-		await assert.rejects(
-			storage.uploadSummaryWithContext(
+			);
+			const directAttachment = await storage.createBlob(encoder.encode("attachment").buffer);
+			const uploaded: string[] = [];
+			const put = session.putBlob;
+			session.putBlob = async (bytes) => {
+				uploaded.push(decoder.decode(bytes));
+				return put(bytes);
+			};
+			const secondHandle = await storage.uploadSummaryWithContext(
 				tree({
-					reused: {
+					copiedTree: {
 						type: SummaryType.Handle,
-						handleType: SummaryType.Blob,
-						handle: "/missing",
-					},
-				}),
-				summaryContext(parent),
-			),
-			/does not resolve/u,
-		);
-		await assert.rejects(
-			storage.uploadSummaryWithContext(
-				tree({
-					missing: { type: SummaryType.Attachment, id: "00".repeat(32) },
-				}),
-				summaryContext(parent),
-			),
-			/missing blob/u,
-		);
-	});
-
-	it("incremental summary publication rejects a stale acknowledged parent", async () => {
-		const storage = createStorage(new SummaryFixtureClient());
-		const parent = await storage.uploadSummaryWithContext(
-			tree({ stable: blob("parent") }),
-			summaryContext(),
-		);
-		const winner = await storage.uploadSummaryWithContext(
-			tree({ stable: blob("winner") }),
-			summaryContext(parent),
-		);
-		await assert.rejects(
-			storage.uploadSummaryWithContext(
-				tree({
-					stable: {
-						type: SummaryType.Handle,
-						handleType: SummaryType.Blob,
+						handleType: SummaryType.Tree,
 						handle: "/stable",
 					},
+					copiedBlob: {
+						type: SummaryType.Handle,
+						handleType: SummaryType.Blob,
+						handle: "/single",
+					},
+					copiedAttachment: {
+						type: SummaryType.Handle,
+						handleType: SummaryType.Attachment,
+						handle: "/retainedAttachment",
+					},
+					directAttachment: {
+						type: SummaryType.Attachment,
+						id: directAttachment.id,
+					},
+					changed: blob("changed blob"),
+				}),
+				summaryContext(firstHandle),
+			);
+			assert.equal(uploaded.length, 2, "only root names and changed content");
+			assert.ok(uploaded.includes("changed blob"));
+			const [firstVersion] = await storage.getVersions(firstHandle, 1);
+			assert(firstVersion !== undefined);
+			const firstSnapshot = await storage.getSnapshotTree(firstVersion);
+			const secondSnapshot = await storage.getSnapshotTree();
+			assert(firstSnapshot !== null);
+			assert(secondSnapshot !== null);
+			const copiedTree = secondSnapshot.trees.copiedTree;
+			const stableTree = firstSnapshot.trees.stable;
+			assert(copiedTree !== undefined);
+			assert(stableTree !== undefined);
+			const copiedNestedTree = copiedTree.trees.nested;
+			const stableNestedTree = stableTree.trees.nested;
+			assert(copiedNestedTree !== undefined);
+			assert(stableNestedTree !== undefined);
+			const changedBlob = secondSnapshot.blobs.changed;
+			assert(changedBlob !== undefined);
+			assert.equal(secondSnapshot.id, secondHandle);
+			assert.equal(copiedTree.blobs.leaf, stableTree.blobs.leaf);
+			assert.equal(copiedNestedTree.blobs.child, stableNestedTree.blobs.child);
+			assert.equal(secondSnapshot.blobs.copiedBlob, firstSnapshot.blobs.single);
+			assert.equal(
+				secondSnapshot.blobs.copiedAttachment,
+				firstSnapshot.blobs.retainedAttachment,
+			);
+			assert.equal(secondSnapshot.blobs.directAttachment, directAttachment.id);
+			assert.equal(
+				decoder.decode(new Uint8Array(await storage.readBlob(changedBlob))),
+				"changed blob",
+			);
+		});
+
+		it("merges disjoint protocol paths through tree handles before admitting uploads", async () => {
+			const parent = await storage.uploadSummaryWithContext(
+				tree({
+					extra: tree({ nested: tree({ x: blob("x") }) }),
+					attributes: tree({ y: blob("y") }),
+				}),
+				summaryContext(),
+			);
+			const handle = (path: string) =>
+				({ type: SummaryType.Handle, handleType: SummaryType.Tree, handle: path }) as const;
+			const app = tree({ ".protocol": handle("/extra") });
+			const put = session.putBlob;
+			let uploads = 0;
+			session.putBlob = async (bytes) => {
+				uploads++;
+				return put(bytes);
+			};
+			await assert.rejects(
+				storage.uploadSummaryWithContext(
+					tree({ ".app": app, ".protocol": tree({ nested: tree({ x: blob("conflict") }) }) }),
+					summaryContext(parent),
+				),
+				/colliding/u,
+			);
+			assert.equal(uploads, 0);
+			await storage.uploadSummaryWithContext(
+				tree({
+					".app": app,
+					".protocol": tree({ nested: handle("/attributes"), z: blob("z") }),
 				}),
 				summaryContext(parent),
-			),
-			/parent conflict/u,
-		);
-		assert.equal((await storage.getVersions(null, 1))[0]?.id, winner);
-	});
+			);
+			const merged = (await storage.getSnapshotTree())?.trees[".protocol"];
+			assert.ok(merged?.blobs.z);
+			assert.deepEqual(Object.keys(merged.trees.nested?.blobs ?? {}).sort(), ["x", "y"]);
+		});
 
-	function createStorage(client: SummaryFixtureClient): SeaDocumentStorage {
-		return new SeaDocumentStorage(client);
-	}
+		it("summary handles require a parent and attachments must identify an uploaded blob", async () => {
+			await assert.rejects(
+				storage.uploadSummaryWithContext(
+					tree({
+						reused: {
+							type: SummaryType.Handle,
+							handleType: SummaryType.Blob,
+							handle: "/missing",
+						},
+					}),
+					summaryContext(),
+				),
+				/acknowledged parent snapshot/u,
+			);
+			const parent = await storage.uploadSummaryWithContext(
+				tree({ present: blob("present") }),
+				summaryContext(),
+			);
+			await assert.rejects(
+				storage.uploadSummaryWithContext(
+					tree({
+						reused: {
+							type: SummaryType.Handle,
+							handleType: SummaryType.Blob,
+							handle: "/missing",
+						},
+					}),
+					summaryContext(parent),
+				),
+				/does not resolve/u,
+			);
+			await assert.rejects(
+				storage.uploadSummaryWithContext(
+					tree({
+						missing: { type: SummaryType.Attachment, id: "00".repeat(32) },
+					}),
+					summaryContext(parent),
+				),
+				/summary blob unavailable/u,
+			);
+		});
+
+		it("incremental summary publication rejects a stale acknowledged parent", async () => {
+			const parent = await storage.uploadSummaryWithContext(
+				tree({ stable: blob("parent") }),
+				summaryContext(),
+			);
+			const winner = await storage.uploadSummaryWithContext(
+				tree({ stable: blob("winner") }),
+				summaryContext(parent),
+			);
+			await assert.rejects(
+				storage.uploadSummaryWithContext(
+					tree({
+						stable: {
+							type: SummaryType.Handle,
+							handleType: SummaryType.Blob,
+							handle: "/stable",
+						},
+					}),
+					summaryContext(parent),
+				),
+				/parent conflict/u,
+			);
+			assert.equal((await storage.getVersions(null, 1))[0]?.id, winner);
+		});
+	});
 
 	function tree(children: ISummaryTree["tree"]): ISummaryTree {
 		return { type: SummaryType.Tree, tree: children };
@@ -3444,10 +3360,6 @@ describe("SeaDriver", () => {
 			referenceSequenceNumber:
 				ackHandle === undefined ? 3 : Number(BigInt(`0x${ackHandle}`)) + 3,
 		};
-	}
-
-	function digestBytes(payload: Uint8Array): Uint8Array {
-		return new Uint8Array(createHash("sha256").update(payload).digest());
 	}
 
 	function bytesKey(bytes: Uint8Array): string {

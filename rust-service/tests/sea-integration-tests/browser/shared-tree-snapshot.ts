@@ -529,7 +529,11 @@ async function download(id: string, scheduledAt = performance.now()) {
 						opening = {
 							id: version,
 							treeId: documentHex(snapshot.publishedRoot),
-							tree: SeaDocumentStorage.snapshotTree(version, snapshot.entries),
+							tree: SeaDocumentStorage.snapshotTree(
+								version,
+								snapshot.entries,
+								snapshot.emptyDirectories,
+							),
 						};
 					}
 				}

@@ -200,9 +200,13 @@ export interface SeaDriverClient {
 		resumeAfter?: Uint8Array,
 		prefetchBlobs?: boolean,
 	): Promise<void>;
-	/** Returns the opening snapshot and retains its gap-free suffix for reads and live delivery. */
+	/** Returns the opening snapshot, including empty directory paths separately from blob entries, and retains its gap-free suffix. */
 	loadDirectSnapshot?(): Promise<
-		(DriverSnapshot & { readonly entries: readonly SummaryEntry[] }) | undefined
+		| (DriverSnapshot & {
+				readonly entries: readonly SummaryEntry[];
+				readonly emptyDirectories?: readonly string[];
+		  })
+		| undefined
 	>;
 	/** Submits one opaque event, optionally retaining an attachment node in direct mode, and returns its canonical position. */
 	submitEvent(
@@ -246,10 +250,15 @@ export interface SeaDriverClient {
 	fetchBlobs?(digests: readonly Uint8Array[]): Promise<readonly Uint8Array[]>;
 	/** Publishes a flattened summary manifest. */
 	publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication>;
-	/** Fetches a summary by its own digest, optionally consuming the matching root from a wrapper read. */
+	/** Loads directory metadata in batches for nested handles without expanding a flat manifest. */
+	fetchSummaryDirectories?(
+		root: Uint8Array,
+	): Promise<(digest: Uint8Array) => ReadonlyMap<string, SeaTreeId>>;
+	/** Fetches blob entries and optionally reports each empty directory by its relative path. */
 	fetchSummary(
 		digest: Uint8Array,
 		prefetchedRoot?: SeaBlobTreeItem,
+		onEmptyDirectory?: (path: string) => void,
 	): Promise<readonly SummaryEntry[]>;
 	/** Disconnects transport without implicit recovery; an optional owner cannot close a replacement. */
 	disconnect(session?: Uint8Array): void;

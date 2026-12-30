@@ -111,9 +111,17 @@ Reconnect waits for the same outstanding signal and event cleanup, so expected c
 Each named Fluid directory is an ordered Sea node.
 Its first child is a blob containing a UTF-8 JSON array of names; the remaining children correspond to those names in JavaScript UTF-16 code unit order.
 Names are not normalized. Empty segments, `.` and `..`, slashes, NUL and unpaired surrogates are invalid.
-The direct writer preserves empty directories as nodes referencing `[]`; flattened summaries omit empty directories.
-Both writers share names uploads within one summary only and use the returned stored identities.
-They compute node identities locally, deduplicate definitions and order them by dependency, including handles that alias another branch.
+Direct and projected summaries preserve empty directories as nodes referencing `[]`.
+Tree handles can reference an empty directory, and a blob at the same path conflicts with it.
+Snapshot trees and downloaded summaries retain empty directories, including those reached through handles.
+Flattened `fetchSummary` results still list only blobs; the optional callback reports relative paths of empty directories.
+`loadDirectSnapshot` returns those paths separately in `emptyDirectories`.
+Previously omitted directories cannot be reconstructed from older stored summaries.
+When a projected summary contains both `.app` and `.protocol` trees, the application children appear at the root and protocol entries under `.protocol`.
+If the application also contributes `.protocol` entries, the writer merges disjoint paths, expanding tree handles at overlapping directories and rejecting collisions before upload.
+The shared writer uploads each distinct names list once per summary and uses the returned stored identities.
+It computes node identities locally, deduplicates definitions and orders them by dependency, including handles that alias another branch.
+Names and new application blobs share an eight-worker pool.
 Each request uses one archive session for both sizing and publication.
 A replacement session for the same document can continue with its own limits.
 If a reconnect has already detached the old session and the destination is not yet known, new summary attempts fail rather than following the next session.
@@ -143,8 +151,6 @@ Tree and blob handles resolve against the immutable `baseRoot`; this need not be
 Handles and paths are validated before uploads start.
 The adapter reads only handle ancestors and shares those reads within an upload.
 A tree handle reuses its directory ID without traversing or rebuilding its descendants.
-Names and new application blobs share an eight-worker pool, and explicitly represented directories are composed bottom-up.
-The flattened Fluid summary path uploads application blobs before collecting names.
 `SeaDriverClient.fetchNode` and `uploadNode` operate on raw, ordered, typed references.
 Direct `submitEvent` calls can supply an attachment node as the third argument to retain application blobs with the event.
 The non-direct Fluid path rejects that argument.
@@ -303,8 +309,11 @@ For an incremental summary, the driver resolves the parent from `ISummaryContext
 Blob and tree handles are paths into that parent snapshot.
 The driver resolves those paths, reuses the referenced identities, uploads new content, and conditionally publishes against the expected parent.
 A stale parent fails without retry because selecting another parent could change the summary's event boundary or invalidate its handles.
-The current implementation fetches the complete parent directory manifest and rebuilds the complete directory structure.
-Content addressing avoids persisting unchanged content again, but parent traversal and idempotent directory requests still consume work.
+Without handles, publication checks the parent snapshot identity without reading its contents.
+Top-level handles require only the parent wrapper and root directory metadata unless the application also contributes `.protocol` entries.
+For nested handles or overlapping protocol directories, the session driver loads the parent directory graph in batches and resolves paths without expanding a flat manifest.
+Injected clients without `fetchSummaryDirectories` use individual ancestor reads instead.
+Referenced subtrees that need no merging retain their stored identities and do not need to be uploaded again.
 Summary download materializes a full tree and does not distinguish separately uploaded attachments from other blob leaves.
 
 ## Submission and Snapshot Coordination
