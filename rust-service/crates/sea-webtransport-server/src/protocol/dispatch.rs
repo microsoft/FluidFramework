@@ -413,7 +413,7 @@ fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: usize) -> Option<SeaConten
         },
         BlobTreeBodyItem::Node { node, .. } => protocol::Response::BlobTree {
             id,
-            payload: node.encode().into(),
+            payload: node.as_bytes().to_vec(),
         }
         .into(),
     })

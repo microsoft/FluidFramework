@@ -1729,6 +1729,7 @@ dependencies = [
  "futures-util",
  "serde",
  "tokio",
+ "zerocopy",
 ]
 
 [[package]]

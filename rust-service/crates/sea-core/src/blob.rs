@@ -7,6 +7,7 @@ use std::{error::Error, fmt};
 
 use blake3::Hasher;
 use bytes::Bytes;
+use zerocopy::{Immutable, IntoBytes};
 
 /// Encoded size of one identity, including its kind.
 pub(crate) const CONTENT_ID_BYTES: usize = 32;
@@ -136,7 +137,8 @@ impl BlobTreeNodeId {
 /// The identity of a blob-tree leaf or node.
 ///
 /// Every 32-byte value is a valid identity, whose [`kind`](Self::kind) is its domain bit.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[repr(transparent)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Immutable, IntoBytes)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct BlobTreeId([u8; CONTENT_ID_BYTES]);
 
@@ -217,7 +219,7 @@ impl From<BlobTreeNodeId> for BlobTreeId {
 /// Ordered typed references. Empty nodes and repeated references are valid.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BlobTreeNode {
-    /// Child positions are implicit, starting at zero.
+    /// The transparent child identities are already in canonical byte order.
     children: Box<[BlobTreeId]>,
 }
 
@@ -236,42 +238,41 @@ impl BlobTreeNode {
         &self.children
     }
 
+    /// Borrows the canonical encoding without copying the children.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        self.children().as_bytes()
+    }
+
     /// Returns the canonical size without encoding.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        self.children.len() * CONTENT_ID_BYTES
+        self.as_bytes().len()
     }
 
-    /// Encodes the concatenated child identities.
+    /// Copies the canonical bytes into an owned buffer.
     #[must_use]
     pub fn encode(&self) -> Bytes {
-        let mut encoded = Vec::new();
-        self.encode_into(&mut encoded);
-        encoded.into()
+        Bytes::copy_from_slice(self.as_bytes())
     }
 
     /// Appends one canonical node, returning just the appended bytes for identity computation.
     pub fn encode_into<'a>(&self, encoded: &'a mut Vec<u8>) -> &'a [u8] {
         let start = encoded.len();
-        encoded.reserve_exact(self.encoded_len());
-        for child in &self.children {
-            encoded.extend_from_slice(child.as_bytes());
-        }
+        encoded.extend_from_slice(self.as_bytes());
         &encoded[start..]
     }
 
-    /// Encodes once for both persistence and identity.
+    /// Returns the canonical bytes and their identity.
     #[must_use]
     pub fn encode_with_id(&self) -> (Bytes, BlobTreeNodeId) {
-        let encoded = self.encode();
-        let id = BlobTreeNodeId::for_encoded_bytes(&encoded);
-        (encoded, id)
+        (self.encode(), self.id())
     }
 
     /// Computes the identity of the complete ordered sequence.
     #[must_use]
     pub fn id(&self) -> BlobTreeNodeId {
-        self.encode_with_id().1
+        BlobTreeNodeId::for_encoded_bytes(self.as_bytes())
     }
 
     /// Decodes concatenated child identities.

@@ -17,6 +17,7 @@ futures-core.workspace = true
 futures-util.workspace = true
 serde = { version = "1.0.219", features = ["derive"], optional = true }
 tokio = { version = "1.47.1", default-features = false, features = ["io-util"] }
+zerocopy = { version = "0.8.57", features = ["derive"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio.workspace = true

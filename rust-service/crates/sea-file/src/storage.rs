@@ -1342,7 +1342,7 @@ impl BlobStore for FileBlobs {
         // A conservative charge for the node, its encoding and bookkeeping.
         let charge = node.encoded_len().saturating_mul(3).saturating_add(128);
         let preparation = self.0.preparation.reserve(charge)?;
-        let (encoded, id) = node.encode_with_id();
+        let id = node.id();
         let children_pending = self.0.buffered.is_some()
             && self
                 .0
@@ -1355,6 +1355,7 @@ impl BlobStore for FileBlobs {
         }
         if self.0.buffered.is_some() {
             let id = BlobTreeId::from(id);
+            let encoded = node.encode();
             if !children_pending {
                 let component = self.clone();
                 let retained_preparation = preparation.clone();
@@ -1385,9 +1386,7 @@ impl BlobStore for FileBlobs {
         }
         let component = self.clone();
         self.0
-            .execute(charge, move || {
-                component.put_node_blocking(&node, &encoded, id)
-            })
+            .execute(charge, move || component.put_node_blocking(&node, id))
             .await
     }
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error> {
@@ -1911,7 +1910,6 @@ impl FileBlobs {
     fn put_node_blocking(
         &self,
         node: &BlobTreeNode,
-        encoded: &[u8],
         id: BlobTreeNodeId,
     ) -> Result<NodePublication<FileHandle<BlobTreeId>, FileStorageError>, FileStorageError> {
         let state = self.0.published()?;
@@ -1925,7 +1923,7 @@ impl FileBlobs {
                 }
             }
             self.0
-                .publish_content(&state, BlobTreeId::from(id), encoded)?;
+                .publish_content(&state, BlobTreeId::from(id), node.as_bytes())?;
         }
         Ok(NodePublication::Stored(self.0.handle(BlobTreeId::from(id))))
     }

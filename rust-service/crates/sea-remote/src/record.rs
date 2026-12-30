@@ -46,7 +46,7 @@ impl Record {
                     return Err(Error::rejected("encoded record exceeds 4 MiB"));
                 }
                 body.put_u8(1);
-                body.extend_from_slice(&node.encode());
+                body.extend_from_slice(node.as_bytes());
             }
             Self::Event(event) => {
                 body.put_u8(2);

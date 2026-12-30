@@ -59,11 +59,11 @@ pub(super) fn open<S: SeaStorage + 'static>(
                     .get_node(id)
                     .await
                     .map_err(SessionError::Storage)?;
-                let (encoded, actual) = node.encode_with_id();
-                if actual != id {
+                if node.id() != id {
                     return Err(SessionError::Corrupt("node identity mismatch"));
                 }
-                (BlobTreeBodyItem::Node { id, node }, encoded.len() as u64)
+                let size = node.encoded_len() as u64;
+                (BlobTreeBodyItem::Node { id, node }, size)
             }
         };
         if state.items > 0 && size > (MAX_BLOB_TREE_BYTES as u64).saturating_sub(state.bytes) {

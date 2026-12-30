@@ -1,6 +1,6 @@
 //! Shared local and wire bounds for dependency-ordered immutable publication.
 
-use crate::{BlobTreeId, BlobTreeNode, BlobTreeNodeId, blob::CONTENT_ID_BYTES};
+use crate::{BlobTreeId, BlobTreeNode, blob::CONTENT_ID_BYTES};
 use std::collections::HashMap;
 
 /// Includes duplicate inputs, even if only the first is published.
@@ -61,16 +61,7 @@ pub fn fitting_prefix(
 /// Rejects oversized batches and references to a supplied node not yet available in batch order.
 pub fn validate(nodes: &[BlobTreeNode], limit: usize) -> Result<Vec<bool>, &'static str> {
     batch_size(nodes, limit)?;
-    // Allocate once even when nodes grow successively wider.
-    let largest = nodes
-        .iter()
-        .max_by_key(|node| node.children().len())
-        .map(BlobTreeNode::encoded_len);
-    let mut scratch = Vec::with_capacity(largest.unwrap_or(0));
-    validate_order(nodes, |node| {
-        scratch.clear();
-        BlobTreeNodeId::for_encoded_bytes(node.encode_into(&mut scratch))
-    })
+    validate_order(nodes)
 }
 
 fn batch_size(nodes: &[BlobTreeNode], limit: usize) -> Result<usize, &'static str> {
@@ -81,7 +72,7 @@ fn batch_size(nodes: &[BlobTreeNode], limit: usize) -> Result<usize, &'static st
     Ok(size)
 }
 
-/// Appends a batch payload, including its count, hashing each node in place.
+/// Validates a batch before appending its count and node records.
 /// `limit` includes the standard network header, which is not appended here.
 ///
 /// # Errors
@@ -97,7 +88,7 @@ pub fn encode_into(
     if size > limit {
         return Err("node batch exceeds limit");
     }
-    let prefix = output.len();
+    validate_order(nodes)?;
     output
         .try_reserve_exact(size - HEADER)
         .map_err(|_| "node batch exceeds capacity")?;
@@ -106,14 +97,11 @@ pub fn encode_into(
             .map_err(|_| "too many nodes")?
             .to_be_bytes(),
     );
-    let result = validate_order(nodes, |node| {
+    for node in nodes {
         output.extend_from_slice(&node_header(node));
-        BlobTreeNodeId::for_encoded_bytes(node.encode_into(output))
-    });
-    if result.is_err() {
-        output.truncate(prefix);
+        output.extend_from_slice(node.as_bytes());
     }
-    result.map(|_| ())
+    Ok(())
 }
 
 /// Encodes the child count of a node whose batch passed [`batch_size`].
@@ -123,14 +111,11 @@ fn node_header(node: &BlobTreeNode) -> [u8; NODE_HEADER] {
         .to_be_bytes()
 }
 
-fn validate_order(
-    nodes: &[BlobTreeNode],
-    mut identity: impl FnMut(&BlobTreeNode) -> BlobTreeNodeId,
-) -> Result<Vec<bool>, &'static str> {
+fn validate_order(nodes: &[BlobTreeNode]) -> Result<Vec<bool>, &'static str> {
     let mut index = HashMap::<BlobTreeId, usize>::with_capacity(nodes.len());
     let mut first = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
-        first.push(*index.entry(identity(node).into()).or_insert(i) == i);
+        first.push(*index.entry(node.id().into()).or_insert(i) == i);
     }
     for (i, node) in nodes.iter().enumerate() {
         if first[i]

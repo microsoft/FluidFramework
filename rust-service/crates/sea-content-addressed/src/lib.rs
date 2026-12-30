@@ -167,8 +167,8 @@ impl ContentStore {
     /// Returns an error for an oversized node or failed durable publication.
     pub fn put_node(&self, node: &BlobTreeNode) -> Result<BlobTreeNodeId, StoreError> {
         self.check_node_size(node)?;
-        let (encoded, id) = node.encode_with_id();
-        publish(&self.nodes, &hex(id.as_bytes()), &encoded)?;
+        let id = node.id();
+        publish(&self.nodes, &hex(id.as_bytes()), node.as_bytes())?;
         Ok(id)
     }
 

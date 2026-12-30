@@ -61,14 +61,14 @@ impl ContentStore {
         child: BlobTreeId,
         synchronize: impl FnOnce(&std::path::Path) -> Result<(), StoreError>,
     ) -> Result<NodePublication<ContentHandle, StoreError>, StoreError> {
-        let (encoded, id) = parent.encode_with_id();
+        let id = parent.id();
         Ok(match self.resolve(BlobTreeId::from(id)).await? {
             Some(handle) => {
                 // A concurrent publisher's link may be visible before its directory sync.
                 crate::publish_with_sync(
                     &self.nodes,
                     &crate::hex(id.as_bytes()),
-                    &encoded,
+                    parent.as_bytes(),
                     synchronize,
                 )?;
                 NodePublication::Stored(handle)
