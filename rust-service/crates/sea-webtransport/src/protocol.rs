@@ -1130,7 +1130,8 @@ pub enum Request {
         /// Complete ordered sequence, using the storage codec on the wire.
         node: sea_core::BlobTreeNode,
     },
-    /// A two-byte count followed by canonical nodes in child-first order.
+    /// A big-endian `u16` node count followed by nodes in child-first order.
+    /// Each canonical node is prefixed with its big-endian `u32` child count.
     PutNodes(Vec<BlobTreeNode>),
     /// Fetches authorized roots and optionally their descendants.
     GetBlobTrees {
