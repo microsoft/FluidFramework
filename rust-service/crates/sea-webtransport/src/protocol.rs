@@ -21,12 +21,37 @@ pub const LOAD_CONTENT_MAX_ITEM_BYTES: usize = 256 * 1024;
 
 pub mod signals;
 
-/// Explicit wire identity of every Sea network message.
-///
-/// Retired lookup kinds 7, 9, 132, and 134 remain reserved.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[repr(u8)]
-pub enum MessageKind {
+// Keep each wire byte next to its variant, including gaps left by retired messages.
+macro_rules! message_kinds {
+    ($( $(#[$doc:meta])* $kind:ident = $byte:literal, )*) => {
+        /// Explicit wire identity of every Sea network message.
+        ///
+        /// Retired lookup kinds 7, 9, 132, and 134 remain reserved.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        #[repr(u8)]
+        pub enum MessageKind {
+            $( $(#[$doc])* $kind = $byte, )*
+        }
+
+        impl MessageKind {
+            /// Every assigned message kind in numeric order.
+            pub const ALL: [Self; 39] = [$(Self::$kind),*];
+        }
+
+        impl TryFrom<u8> for MessageKind {
+            type Error = ProtocolError;
+
+            fn try_from(value: u8) -> Result<Self, ProtocolError> {
+                match value {
+                    $($byte => Ok(Self::$kind),)*
+                    _ => Err(ProtocolError::UnknownMessageKind(value)),
+                }
+            }
+        }
+    };
+}
+
+message_kinds! {
     /// Event submission request.
     Submit = 3,
     /// Bounded event-read request.
@@ -107,55 +132,6 @@ pub enum MessageKind {
     Error = 255,
 }
 
-impl TryFrom<u8> for MessageKind {
-    type Error = ProtocolError;
-
-    fn try_from(value: u8) -> Result<Self, ProtocolError> {
-        match value {
-            3 => Ok(Self::Submit),
-            5 => Ok(Self::Read),
-            6 => Ok(Self::PutBlob),
-            8 => Ok(Self::PutNode),
-            10 => Ok(Self::GetSnapshot),
-            11 => Ok(Self::LatestSnapshot),
-            16 => Ok(Self::Close),
-            17 => Ok(Self::OpenEventStream),
-            18 => Ok(Self::OpenAuthorStream),
-            19 => Ok(Self::OpenSnapshotStream),
-            20 => Ok(Self::PublishSnapshot),
-            21 => Ok(Self::OpenContentStream),
-            22 => Ok(Self::AnnounceMembership),
-            23 => Ok(Self::OpenSignalStream),
-            24 => Ok(Self::SendSignal),
-            25 => Ok(Self::SubmitWithoutBlob),
-            26 => Ok(Self::GetBlobTrees),
-            27 => Ok(Self::LoadCredit),
-            28 => Ok(Self::CancelLoadContent),
-            29 => Ok(Self::CancelLoadEvents),
-            30 => Ok(Self::PutNodes),
-            128 => Ok(Self::Acknowledged),
-            129 => Ok(Self::EventCommitted),
-            131 => Ok(Self::BlobStored),
-            133 => Ok(Self::NodeStored),
-            135 => Ok(Self::Snapshot),
-            136 => Ok(Self::LoadSnapshot),
-            137 => Ok(Self::LoadEvent),
-            138 => Ok(Self::StreamProgress),
-            139 => Ok(Self::EventStreamOpened),
-            140 => Ok(Self::SnapshotCoordination),
-            141 => Ok(Self::ResponseComplete),
-            142 => Ok(Self::SignalEvent),
-            143 => Ok(Self::LoadEventWithoutBlob),
-            144 => Ok(Self::BlobTree),
-            145 => Ok(Self::LoadContentComplete),
-            146 => Ok(Self::LoadContentError),
-            147 => Ok(Self::NodesUploaded),
-            255 => Ok(Self::Error),
-            _ => Err(ProtocolError::UnknownMessageKind(value)),
-        }
-    }
-}
-
 impl From<MessageKind> for u8 {
     fn from(value: MessageKind) -> Self {
         value as Self
@@ -178,49 +154,6 @@ pub enum StreamRole {
 }
 
 impl MessageKind {
-    /// Every assigned message kind in numeric order.
-    pub const ALL: [Self; 39] = [
-        Self::Submit,
-        Self::Read,
-        Self::PutBlob,
-        Self::PutNode,
-        Self::GetSnapshot,
-        Self::LatestSnapshot,
-        Self::Close,
-        Self::OpenEventStream,
-        Self::OpenAuthorStream,
-        Self::OpenSnapshotStream,
-        Self::PublishSnapshot,
-        Self::OpenContentStream,
-        Self::AnnounceMembership,
-        Self::OpenSignalStream,
-        Self::SendSignal,
-        Self::SubmitWithoutBlob,
-        Self::GetBlobTrees,
-        Self::LoadCredit,
-        Self::CancelLoadContent,
-        Self::CancelLoadEvents,
-        Self::PutNodes,
-        Self::Acknowledged,
-        Self::EventCommitted,
-        Self::BlobStored,
-        Self::NodeStored,
-        Self::Snapshot,
-        Self::LoadSnapshot,
-        Self::LoadEvent,
-        Self::StreamProgress,
-        Self::EventStreamOpened,
-        Self::SnapshotCoordination,
-        Self::ResponseComplete,
-        Self::SignalEvent,
-        Self::LoadEventWithoutBlob,
-        Self::BlobTree,
-        Self::LoadContentComplete,
-        Self::LoadContentError,
-        Self::NodesUploaded,
-        Self::Error,
-    ];
-
     /// Returns whether this message kind is valid on `role`.
     #[must_use]
     pub const fn is_valid_on(self, role: StreamRole) -> bool {
@@ -724,6 +657,28 @@ pub enum TreeId {
     Node([u8; 32]),
 }
 
+impl From<TreeId> for sea_core::BlobTreeId {
+    fn from(id: TreeId) -> Self {
+        match id {
+            TreeId::Blob(bytes) => {
+                Self::Blob(sea_core::BlobId::from_bytes(&bytes).expect("fixed blob identity"))
+            }
+            TreeId::Node(bytes) => Self::Node(
+                sea_core::BlobTreeNodeId::from_bytes(&bytes).expect("fixed node identity"),
+            ),
+        }
+    }
+}
+
+impl From<sea_core::BlobTreeId> for TreeId {
+    fn from(id: sea_core::BlobTreeId) -> Self {
+        match id {
+            sea_core::BlobTreeId::Blob(id) => Self::Blob(*id.as_bytes()),
+            sea_core::BlobTreeId::Node(id) => Self::Node(*id.as_bytes()),
+        }
+    }
+}
+
 /// Extensible optional content loading preferences.
 ///
 /// Unknown versions preserve their opaque payload and request no speculative content.
@@ -799,6 +754,24 @@ pub struct Event {
     pub payload: Vec<u8>,
     /// Optional immutable content-tree root.
     pub blob_tree: Option<TreeId>,
+}
+
+impl From<Event> for sea_core::Event {
+    fn from(event: Event) -> Self {
+        Self {
+            payload: event.payload.into(),
+            blob_tree: event.blob_tree.map(Into::into),
+        }
+    }
+}
+
+impl From<&sea_core::Event> for Event {
+    fn from(event: &sea_core::Event) -> Self {
+        Self {
+            payload: event.payload.to_vec(),
+            blob_tree: event.blob_tree.map(Into::into),
+        }
+    }
 }
 
 /// Service-observed event origin, separate from opaque application metadata.
@@ -1405,7 +1378,7 @@ impl Request {
         }
     }
 
-    /// Returns the logical stream that owns this request.
+    /// Returns the owning stream, even when the request is also valid on another stream.
     #[must_use]
     pub const fn stream_role(&self) -> StreamRole {
         match self {
@@ -2497,13 +2470,54 @@ mod tests {
 
     #[test]
     fn every_message_kind_has_one_explicit_byte() {
+        use MessageKind as Kind;
+        // Pin the v17 assignments independently of the generated decoder.
+        let assignments = [
+            (3, Kind::Submit),
+            (5, Kind::Read),
+            (6, Kind::PutBlob),
+            (8, Kind::PutNode),
+            (10, Kind::GetSnapshot),
+            (11, Kind::LatestSnapshot),
+            (16, Kind::Close),
+            (17, Kind::OpenEventStream),
+            (18, Kind::OpenAuthorStream),
+            (19, Kind::OpenSnapshotStream),
+            (20, Kind::PublishSnapshot),
+            (21, Kind::OpenContentStream),
+            (22, Kind::AnnounceMembership),
+            (23, Kind::OpenSignalStream),
+            (24, Kind::SendSignal),
+            (25, Kind::SubmitWithoutBlob),
+            (26, Kind::GetBlobTrees),
+            (27, Kind::LoadCredit),
+            (28, Kind::CancelLoadContent),
+            (29, Kind::CancelLoadEvents),
+            (30, Kind::PutNodes),
+            (128, Kind::Acknowledged),
+            (129, Kind::EventCommitted),
+            (131, Kind::BlobStored),
+            (133, Kind::NodeStored),
+            (135, Kind::Snapshot),
+            (136, Kind::LoadSnapshot),
+            (137, Kind::LoadEvent),
+            (138, Kind::StreamProgress),
+            (139, Kind::EventStreamOpened),
+            (140, Kind::SnapshotCoordination),
+            (141, Kind::ResponseComplete),
+            (142, Kind::SignalEvent),
+            (143, Kind::LoadEventWithoutBlob),
+            (144, Kind::BlobTree),
+            (145, Kind::LoadContentComplete),
+            (146, Kind::LoadContentError),
+            (147, Kind::NodesUploaded),
+            (255, Kind::Error),
+        ];
+        assert_eq!(Kind::ALL, assignments.map(|(_, kind)| kind));
         for byte in 0_u8..=u8::MAX {
             let decoded = MessageKind::try_from(byte);
-            if let Some(kind) = MessageKind::ALL
-                .iter()
-                .copied()
-                .find(|kind| u8::from(*kind) == byte)
-            {
+            if let Some(&(_, kind)) = assignments.iter().find(|(value, _)| *value == byte) {
+                assert_eq!(u8::from(kind), byte);
                 assert_eq!(decoded.expect("assigned message kind"), kind);
             } else {
                 assert!(matches!(
@@ -2782,6 +2796,9 @@ mod tests {
             (StreamRole::Author, Request::Close),
         ];
         for (role, request) in cases {
+            // Close and LatestSnapshot are valid outside their owning stream.
+            assert_eq!(request.kind().request_role(), Some(request.stream_role()));
+            assert!(request.kind().is_valid_on(request.stream_role()));
             let encoded =
                 encode_request_frame(role, &request, Limits::default()).expect("request encoding");
             assert_eq!(encoded[NETWORK_LENGTH_BYTES], u8::from(request.kind()));

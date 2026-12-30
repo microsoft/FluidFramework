@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use sea_core::{
-    BlobId, BlobTreeBodyItem, BlobTreeId, BlobTreeNodeId, Event, EventPosition,
-    MonitoredStreamItem, MonitoredStreamStatus, SessionSnapshot,
+    BlobTreeBodyItem, BlobTreeId, EventPosition, MonitoredStreamItem, MonitoredStreamStatus,
+    SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation as ArchiveSnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
     storage::LoadStart,
@@ -80,15 +80,7 @@ where
                 .map(|snapshot| protocol::Response::LoadSnapshot(snapshot_to_wire(&snapshot))),
         );
         Ok(SeaLoadStreams {
-            events: Box::pin(snapshot.chain(load.events.map(|item| match item {
-                Ok(MonitoredStreamItem::Item(event)) => session_event_to_wire(&event),
-                Ok(MonitoredStreamItem::Progress(progress)) => protocol::Response::StreamProgress {
-                    previous: progress.previous.map(EventPosition::get),
-                    latest_known: progress.latest_known.map(EventPosition::get),
-                    status: stream_status_to_wire(progress.status),
-                },
-                Err(error) => error_response(error),
-            }))),
+            events: Box::pin(snapshot.chain(load.events.map(event_response))),
             content: Box::pin(stream::unfold(
                 (Some(load.content), false),
                 |(items, delivered_root)| async move {
@@ -202,10 +194,10 @@ where
     ) -> Result<SeaContentStream, protocol::Response> {
         if let protocol::Request::GetBlobTrees { roots, hint } = request {
             let hint = hint.decode().map_err(|error| invalid(&error.to_string()))?;
-            let first = roots.first().copied().map(tree_from_wire);
+            let first = roots.first().copied().map(BlobTreeId::from);
             let items = self
                 .session
-                .open_blob_trees(roots.into_iter().map(tree_from_wire).collect(), hint);
+                .open_blob_trees(roots.into_iter().map(Into::into).collect(), hint);
             return Ok(Box::pin(stream::unfold(
                 (items, first, false),
                 |(mut items, first, done)| async move {
@@ -237,23 +229,29 @@ where
                 after.map(EventPosition::new),
                 stop_after.map(EventPosition::new),
             );
-            return Ok(Box::pin(stream.map(|item| {
-                SeaContentResponse::from(match item {
-                    Ok(MonitoredStreamItem::Item(event)) => session_event_to_wire(&event),
-                    Ok(MonitoredStreamItem::Progress(progress)) => {
-                        protocol::Response::StreamProgress {
-                            previous: progress.previous.map(EventPosition::get),
-                            latest_known: progress.latest_known.map(EventPosition::get),
-                            status: stream_status_to_wire(progress.status),
-                        }
-                    }
-                    Err(error) => error_response(error),
-                })
-            })));
+            return Ok(Box::pin(stream.map(|item| event_response(item).into())));
         }
         self.request_inner(request).await.map(|response| {
             Box::pin(stream::once(async move { response.into() })) as SeaContentStream
         })
+    }
+}
+
+/// Opening replay and explicit history reads carry the same events and progress.
+fn event_response(
+    item: Result<
+        MonitoredStreamItem<sea_core::SessionCommittedEvent, EventPosition>,
+        impl sea_core::ClassifiedError,
+    >,
+) -> protocol::Response {
+    match item {
+        Ok(MonitoredStreamItem::Item(event)) => session_event_to_wire(&event),
+        Ok(MonitoredStreamItem::Progress(progress)) => protocol::Response::StreamProgress {
+            previous: progress.previous.map(EventPosition::get),
+            latest_known: progress.latest_known.map(EventPosition::get),
+            status: stream_status_to_wire(progress.status),
+        },
+        Err(error) => error_response(error),
     }
 }
 
@@ -303,7 +301,7 @@ where
                 expected_parent.map(EventPosition::new),
                 fence,
                 SessionSnapshot {
-                    root: tree_from_wire(root),
+                    root: root.into(),
                     at_event: EventPosition::new(at_event),
                 },
             )
@@ -338,7 +336,7 @@ where
                     .session
                     .submit(EventSubmission {
                         reference: reference.map(EventPosition::new),
-                        event: event_from_wire(event),
+                        event: event.into(),
                     })
                     .await
                     .map_err(error_response)?;
@@ -404,7 +402,7 @@ fn blob_tree_encoded_len(item: &BlobTreeBodyItem) -> Option<usize> {
     };
     protocol::encode_blob_tree_prefix(
         protocol::StreamRole::Content,
-        tree_to_wire(item.id()),
+        item.id().into(),
         length? as u64,
         protocol::Limits::uniform(usize::MAX),
     )
@@ -413,7 +411,7 @@ fn blob_tree_encoded_len(item: &BlobTreeBodyItem) -> Option<usize> {
 }
 
 fn blob_tree_to_wire(item: BlobTreeBodyItem, ceiling: Option<usize>) -> SeaContentResponse {
-    let id = tree_to_wire(item.id());
+    let id = protocol::TreeId::from(item.id());
     let encoded_length = blob_tree_encoded_len(&item);
     if encoded_length.is_none()
         || ceiling.is_some_and(|limit| encoded_length.unwrap_or(usize::MAX) > limit)
@@ -450,40 +448,8 @@ fn session_event_to_wire(event: &sea_core::archive::SessionCommittedEvent) -> pr
 
         reference: event.reference.map(EventPosition::get),
         minimum_reference: event.minimum_reference.map(EventPosition::get),
-        event: event_to_wire(&event.committed.event),
+        event: (&event.committed.event).into(),
     }))
-}
-
-fn event_from_wire(event: protocol::Event) -> Event {
-    Event {
-        payload: Bytes::from(event.payload),
-        blob_tree: event.blob_tree.map(tree_from_wire),
-    }
-}
-
-fn event_to_wire(event: &Event) -> protocol::Event {
-    protocol::Event {
-        payload: event.payload.to_vec(),
-        blob_tree: event.blob_tree.map(tree_to_wire),
-    }
-}
-
-fn tree_from_wire(id: protocol::TreeId) -> BlobTreeId {
-    match id {
-        protocol::TreeId::Blob(bytes) => {
-            BlobTreeId::Blob(BlobId::from_bytes(&bytes).expect("fixed blob identity"))
-        }
-        protocol::TreeId::Node(bytes) => {
-            BlobTreeId::Node(BlobTreeNodeId::from_bytes(&bytes).expect("fixed node identity"))
-        }
-    }
-}
-
-fn tree_to_wire(id: BlobTreeId) -> protocol::TreeId {
-    match id {
-        BlobTreeId::Blob(id) => protocol::TreeId::Blob(*id.as_bytes()),
-        BlobTreeId::Node(id) => protocol::TreeId::Node(*id.as_bytes()),
-    }
 }
 
 const fn snapshot_participation_from_wire(
@@ -501,7 +467,7 @@ const fn snapshot_participation_from_wire(
 fn snapshot_to_wire(snapshot: &SessionSnapshot) -> protocol::Snapshot {
     protocol::Snapshot {
         at_event: snapshot.at_event.get(),
-        root: tree_to_wire(snapshot.root),
+        root: snapshot.root.into(),
     }
 }
 
@@ -566,7 +532,7 @@ mod tests {
             .put_blob(bytes::Bytes::from(payload.clone()))
             .await
             .unwrap();
-        let id = super::tree_to_wire(tree);
+        let id = protocol::TreeId::from(tree);
         let position = session
             .submit(sea_core::EventSubmission {
                 reference: None,
@@ -671,7 +637,7 @@ mod tests {
         drop((body, large_demand));
         let mut oversized = dispatcher.session.open_blob_trees(
             vec![
-                super::tree_from_wire(id),
+                id.into(),
                 sea_core::BlobTreeId::Blob(sea_core::BlobId::for_bytes(b"absent")),
             ],
             sea_core::BlobTreeHint::default(),
@@ -1049,7 +1015,7 @@ mod tests {
         let leaf = protocol::TreeId::Blob(id);
         let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
             .content_request(protocol::Request::PutNode {
-                node: sea_core::BlobTreeNode::new(vec![super::tree_from_wire(leaf); 2]),
+                node: sea_core::BlobTreeNode::new(vec![leaf.into(); 2]),
             })
             .await
             .unwrap()
@@ -1080,7 +1046,7 @@ mod tests {
             };
             assert_eq!(*id, root);
             let node = sea_core::BlobTreeNode::decode(payload).unwrap();
-            assert_eq!(node.children(), &[super::tree_from_wire(leaf); 2]);
+            assert_eq!(node.children(), &[sea_core::BlobTreeId::from(leaf); 2]);
             if expected == 2 {
                 assert_eq!(
                     responses[1],
@@ -1246,7 +1212,7 @@ mod tests {
         let leaf = protocol::TreeId::Blob(id);
         let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
             .content_request(protocol::Request::PutNode {
-                node: sea_core::BlobTreeNode::new(vec![super::tree_from_wire(leaf)]),
+                node: sea_core::BlobTreeNode::new(vec![leaf.into()]),
             })
             .await
             .unwrap()

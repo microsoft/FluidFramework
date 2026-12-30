@@ -192,30 +192,45 @@ where
         }
     }
 
-    /// Opens independent signal membership without event or author authority.
-    pub async fn open_signal_stream(
+    /// Reads the opening acknowledgment. The caller ends the deadline only after
+    /// any required initial coordination or membership notification.
+    async fn open_acknowledged(
         &self,
-        opening: protocol::signals::OpenSignals,
-    ) -> Result<SignalStream<Transport::Stream>, ClientError<Transport::Error>> {
+        request: Request,
+    ) -> Result<FramedStream<Transport::Stream>, ClientError<Transport::Error>> {
         self.state.check_connected()?;
-        let outgoing = protocol::encode_request_frame(
-            StreamRole::Signal,
-            &Request::OpenSignalStream(opening),
-            self.limits,
-        )?;
-        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
+        let role = request.stream_role();
+        let outgoing = protocol::encode_request_frame(role, &request, self.limits)?;
+        drop(request);
+        let limits = if role == StreamRole::Content {
+            self.limits
+        } else {
+            self.limits.ordinary()
+        };
+        let mut stream = FramedStream::open(&self.transport, limits).await?;
         stream.send(&outgoing).await?;
         let frame = stream
             .receive()
             .await?
             .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
 
-        let response = protocol::decode_response_network_frame(StreamRole::Signal, &frame)?;
+        let response = protocol::decode_response_network_frame(role, &frame)?;
         if response != Response::Acknowledged {
             return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
                 response,
             )));
         }
+        Ok(stream)
+    }
+
+    /// Opens independent signal membership without event or author authority.
+    pub async fn open_signal_stream(
+        &self,
+        opening: protocol::signals::OpenSignals,
+    ) -> Result<SignalStream<Transport::Stream>, ClientError<Transport::Error>> {
+        let stream = self
+            .open_acknowledged(Request::OpenSignalStream(opening))
+            .await?;
         Ok(SignalStream {
             terminal: false,
             stream,
@@ -333,23 +348,9 @@ where
         &self,
     ) -> Result<AuthorStream<Transport::Stream>, ClientError<Transport::Error>> {
         let authority = self.state.authority()?;
-        self.state.check_connected()?;
-
-        let request = Request::OpenAuthorStream { authority };
-        let outgoing = protocol::encode_request_frame(StreamRole::Author, &request, self.limits)?;
-        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
-        stream.send(&outgoing).await?;
-        let frame = stream
-            .receive()
-            .await?
-            .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
-
-        let response = protocol::decode_response_network_frame(StreamRole::Author, &frame)?;
-        if response != Response::Acknowledged {
-            return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
-                response,
-            )));
-        }
+        let mut stream = self
+            .open_acknowledged(Request::OpenAuthorStream { authority })
+            .await?;
         stream.end_request();
         Ok(AuthorStream {
             terminal: false,
@@ -365,26 +366,12 @@ where
         participation: protocol::SnapshotParticipation,
     ) -> Result<SnapshotStream<Transport::Stream>, ClientError<Transport::Error>> {
         let authority = self.state.authority()?;
-        self.state.check_connected()?;
-
-        let request = Request::OpenSnapshotStream {
-            authority,
-            participation,
-        };
-        let outgoing = protocol::encode_request_frame(StreamRole::Snapshot, &request, self.limits)?;
-        let mut stream = FramedStream::open(&self.transport, self.limits.ordinary()).await?;
-        stream.send(&outgoing).await?;
-        let frame = stream
-            .receive()
-            .await?
-            .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
-
-        let response = protocol::decode_response_network_frame(StreamRole::Snapshot, &frame)?;
-        if response != Response::Acknowledged {
-            return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
-                response,
-            )));
-        }
+        let stream = self
+            .open_acknowledged(Request::OpenSnapshotStream {
+                authority,
+                participation,
+            })
+            .await?;
         let mut snapshot = SnapshotStream {
             terminal: false,
             stream,
@@ -403,26 +390,12 @@ where
         &self,
     ) -> Result<ContentStream<Transport::Stream>, ClientError<Transport::Error>> {
         let authority = self.state.authority()?;
-        self.state.check_connected()?;
-
-        let request = Request::OpenContentStream {
-            authority,
-            limits: self.limits,
-        };
-        let outgoing = protocol::encode_request_frame(StreamRole::Content, &request, self.limits)?;
-        let mut stream = FramedStream::open(&self.transport, self.limits).await?;
-        stream.send(&outgoing).await?;
-        let frame = stream
-            .receive()
-            .await?
-            .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
-
-        let response = protocol::decode_response_network_frame(StreamRole::Content, &frame)?;
-        if response != Response::Acknowledged {
-            return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
-                response,
-            )));
-        }
+        let mut stream = self
+            .open_acknowledged(Request::OpenContentStream {
+                authority,
+                limits: self.limits,
+            })
+            .await?;
         stream.end_request();
         Ok(ContentStream {
             terminal: false,

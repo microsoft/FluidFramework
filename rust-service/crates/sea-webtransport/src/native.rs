@@ -16,8 +16,8 @@ use futures_util::{
 };
 use sea_core::{
     ArchiveEventStream, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
-    ErrorKind, Event, EventPosition, MonitoredStreamItem, MonitoredStreamProgress,
-    MonitoredStreamStatus, SessionSnapshot,
+    ErrorKind, EventPosition, MonitoredStreamItem, MonitoredStreamProgress, MonitoredStreamStatus,
+    SessionSnapshot,
     archive::{
         CommittedEvent, EventSubmission, SessionCommittedEvent, SessionId, SessionStream,
         SnapshotParticipation,
@@ -631,7 +631,7 @@ where
     /// Converts both wire identities without reading content or history.
     fn snapshot_from_wire(snapshot: &protocol::Snapshot) -> SessionSnapshot {
         SessionSnapshot {
-            root: tree_from_wire(snapshot.root),
+            root: snapshot.root.into(),
             at_event: EventPosition::new(snapshot.at_event),
         }
     }
@@ -874,7 +874,7 @@ where
             }
             let first = roots.first().copied();
             let request = protocol::Request::demand_request(
-                roots.into_iter().map(tree_to_wire).collect(),
+                roots.into_iter().map(Into::into).collect(),
                 hint,
                 client.limits,
             )?;
@@ -1114,7 +1114,7 @@ where
             .ok_or(SeaClientError::new(SeaClientErrorReason::Closed))?
             .request(protocol::Request::Submit {
                 reference: submission.reference.map(EventPosition::get),
-                event: event_to_wire(&submission.event),
+                event: (&submission.event).into(),
             })
             .await?
         {
@@ -1177,7 +1177,7 @@ where
                 fence,
                 expected_parent: expected_parent.map(EventPosition::get),
                 at_event: snapshot.at_event.get(),
-                root: tree_to_wire(snapshot.root),
+                root: snapshot.root.into(),
             })
             .await?
         {
@@ -1288,7 +1288,7 @@ fn session_event_from_wire(
         },
         committed: CommittedEvent {
             position: EventPosition::new(event.position),
-            event: event_from_wire(event.event),
+            event: event.event.into(),
         },
 
         session_id: SessionId::new(event.session)
@@ -1297,20 +1297,6 @@ fn session_event_from_wire(
         reference: event.reference.map(EventPosition::new),
         minimum_reference: event.minimum_reference.map(EventPosition::new),
     })
-}
-
-fn event_from_wire(event: protocol::Event) -> Event {
-    Event {
-        payload: Bytes::from(event.payload),
-        blob_tree: event.blob_tree.map(tree_from_wire),
-    }
-}
-
-fn event_to_wire(event: &Event) -> protocol::Event {
-    protocol::Event {
-        payload: event.payload.to_vec(),
-        blob_tree: event.blob_tree.map(tree_to_wire),
-    }
 }
 
 /// Decodes typed content from the authenticated session.
@@ -1323,7 +1309,7 @@ fn blob_tree_from_response(
 ) -> Result<sea_core::session::BlobTreeItem, SeaClientError> {
     use sea_core::session::BlobTreeItem;
     match response {
-        protocol::Response::BlobTree { id, payload } => match tree_from_wire(id) {
+        protocol::Response::BlobTree { id, payload } => match BlobTreeId::from(id) {
             BlobTreeId::Blob(id) => Ok(BlobTreeItem::Blob {
                 id,
                 bytes: Bytes::from(payload),
@@ -1346,24 +1332,6 @@ fn blob_tree_from_response(
             SeaClientErrorReason::Service(kind, message),
         )),
         response => Err(response_error(response)),
-    }
-}
-
-fn tree_from_wire(id: protocol::TreeId) -> BlobTreeId {
-    match id {
-        protocol::TreeId::Blob(bytes) => {
-            BlobTreeId::Blob(BlobId::from_bytes(&bytes).expect("fixed blob identity"))
-        }
-        protocol::TreeId::Node(bytes) => {
-            BlobTreeId::Node(BlobTreeNodeId::from_bytes(&bytes).expect("fixed node identity"))
-        }
-    }
-}
-
-fn tree_to_wire(id: BlobTreeId) -> protocol::TreeId {
-    match id {
-        BlobTreeId::Blob(id) => protocol::TreeId::Blob(*id.as_bytes()),
-        BlobTreeId::Node(id) => protocol::TreeId::Node(*id.as_bytes()),
     }
 }
 
@@ -2273,7 +2241,7 @@ mod tests {
                 assert!(client.event_stream.lock().await.is_none());
                 assert_eq!(load.snapshot.as_ref().map(|value| value.at_event), cursor);
                 if let Some(loaded) = &load.snapshot {
-                    assert_eq!(tree_to_wire(loaded.root), snapshot.root);
+                    assert_eq!(protocol::TreeId::from(loaded.root), snapshot.root);
                 }
                 assert!(matches!(
                     load.events.next().now_or_never()
