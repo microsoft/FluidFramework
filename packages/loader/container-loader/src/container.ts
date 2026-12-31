@@ -2515,11 +2515,13 @@ export class Container
 				async () => runtimeFactory.instantiateRuntime(context, existing),
 			);
 
+			// Take ownership before validation so the failure path disposes an incompatible runtime.
+			this._runtime = runtime;
+
 			// Validate that the Runtime is compatible with this Loader.
 			const maybeRuntimeCompatDetails = runtime as FluidObject<ILayerCompatDetails>;
 			validateRuntimeCompatibility(maybeRuntimeCompatDetails.ILayerCompatDetails, this.mc);
 
-			this._runtime = runtime;
 			this.#_lifecycleEvents.emit("runtimeInstantiated");
 			this.#_loadedCodeDetails = codeDetails;
 		} catch (error) {

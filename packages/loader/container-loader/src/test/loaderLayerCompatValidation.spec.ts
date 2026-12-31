@@ -9,11 +9,27 @@ import {
 	type FluidLayer,
 	type ILayerCompatDetails,
 	type ILayerCompatSupportRequirements,
+	type IProvideLayerCompatDetails,
+	type IProvideLayerCompatSupportRequirements,
 	generation as currentGeneration,
+	stringToBuffer,
 } from "@fluid-internal/client-utils";
-import type { ICriticalContainerError } from "@fluidframework/container-definitions/internal";
+import {
+	LoaderHeader,
+	type IContainer,
+	type ICriticalContainerError,
+	type IRuntime,
+	type IRuntimeFactory,
+} from "@fluidframework/container-definitions/internal";
 import type { ITelemetryBaseProperties } from "@fluidframework/core-interfaces/internal";
-import type { IResolvedUrl, IUrlResolver } from "@fluidframework/driver-definitions/internal";
+import {
+	SummaryType,
+	type IDocumentService,
+	type IDocumentServiceFactory,
+	type IDocumentStorageService,
+	type IResolvedUrl,
+	type IUrlResolver,
+} from "@fluidframework/driver-definitions/internal";
 import {
 	createChildLogger,
 	createChildMonitoringContext,
@@ -31,8 +47,9 @@ import {
 	validateRuntimeCompatibility,
 } from "../loaderLayerCompatState.js";
 import { pkgVersion } from "../packageVersion.js";
+import type { IPendingDetachedContainerState } from "../serializedStateManager.js";
 
-import { failSometimeProxy } from "./failProxy.js";
+import { AbsentProperty, failSometimeProxy } from "./failProxy.js";
 import {
 	createTestCodeLoaderProxy,
 	createTestDocumentServiceFactoryProxy,
@@ -118,6 +135,133 @@ function validateDisposeCall(
 }
 
 describe("Loader Layer compatibility", () => {
+	describe("Runtime ownership", () => {
+		for (const operation of ["create", "load"] as const) {
+			describe(operation, () => {
+				let layerCompatDetails: ILayerCompatDetails | undefined;
+				let disposeRuntime: Sinon.SinonSpy;
+				let loader: Loader;
+				let snapshot: IPendingDetachedContainerState;
+
+				beforeEach(async () => {
+					layerCompatDetails = undefined;
+					disposeRuntime = Sinon.spy();
+					const runtimeFactory: IRuntimeFactory = {
+						get IRuntimeFactory(): IRuntimeFactory {
+							return this;
+						},
+						instantiateRuntime: async () =>
+							failSometimeProxy<IRuntime & IProvideLayerCompatDetails>({
+								ILayerCompatDetails: layerCompatDetails ?? AbsentProperty,
+								createSummary: () => ({ type: SummaryType.Tree, tree: {} }),
+								getPendingLocalState: () => ({}),
+								setConnectionStatus: () => {},
+								dispose: disposeRuntime,
+							}),
+					};
+					const resolvedUrl: IResolvedUrl = {
+						id: "document",
+						endpoints: {},
+						tokens: {},
+						type: "fluid",
+						url: "https://localhost/tenant/document",
+					};
+					loader = new Loader({
+						codeLoader: {
+							load: async (details) => ({
+								details,
+								module: { fluidExport: runtimeFactory },
+							}),
+						},
+						urlResolver: failSometimeProxy<IUrlResolver>({
+							resolve: async () => resolvedUrl,
+						}),
+						documentServiceFactory: failSometimeProxy<
+							IDocumentServiceFactory &
+								IProvideLayerCompatDetails &
+								IProvideLayerCompatSupportRequirements
+						>({
+							ILayerCompatDetails: AbsentProperty,
+							ILayerCompatSupportRequirements: AbsentProperty,
+							createDocumentService: async () =>
+								failSometimeProxy<IDocumentService>({
+									resolvedUrl,
+									policies: {},
+									on: AbsentProperty,
+									off: AbsentProperty,
+									dispose: () => {},
+									connectToStorage: async () =>
+										failSometimeProxy<IDocumentStorageService>({
+											policies: AbsentProperty,
+											getSnapshot: AbsentProperty,
+											getVersions: async () => [{ id: "snapshot", treeId: "snapshot" }],
+											getSnapshotTree: async () => snapshot.baseSnapshot,
+											readBlob: async (id) => {
+												const content = snapshot.snapshotBlobs[id];
+												assert(typeof content === "string");
+												return stringToBuffer(content, "utf8");
+											},
+										}),
+								}),
+						}),
+					});
+					const seed = await loader.createDetachedContainer({ package: "none" });
+					try {
+						snapshot = JSON.parse(seed.serialize()) as IPendingDetachedContainerState;
+					} finally {
+						seed.dispose();
+					}
+					disposeRuntime.resetHistory();
+				});
+
+				/** Creates or loads a container without opening a delta connection. */
+				async function initializeContainer(): Promise<IContainer> {
+					return operation === "create"
+						? loader.createDetachedContainer({ package: "none" })
+						: loader.resolve({
+								url: "https://localhost/tenant/document",
+								headers: { [LoaderHeader.loadMode]: { deltaConnection: "none" } },
+							});
+				}
+
+				it("disposes the runtime when compatibility validation rejects it", async () => {
+					layerCompatDetails = {
+						pkgVersion,
+						generation: runtimeSupportRequirementsForLoader.minSupportedGeneration - 1,
+						supportedFeatures: new Set(),
+					};
+					let validationError: Error | undefined;
+					await assert.rejects(initializeContainer, (error: Error) => {
+						validationError = error;
+						return isLayerIncompatibilityError(error);
+					});
+					assert(disposeRuntime.calledOnce, "Rejected runtime should be disposed once");
+					assert.strictEqual(disposeRuntime.firstCall.args[0], validationError);
+				});
+
+				it("retains a compatible runtime until the container is disposed", async () => {
+					layerCompatDetails = {
+						pkgVersion,
+						generation: runtimeSupportRequirementsForLoader.minSupportedGeneration,
+						supportedFeatures: new Set(runtimeSupportRequirementsForLoader.requiredFeatures),
+					};
+					const container = await initializeContainer();
+					try {
+						assert(
+							disposeRuntime.notCalled,
+							"Successful initialization should retain the runtime",
+						);
+					} finally {
+						container.dispose();
+					}
+					container.dispose();
+					assert(disposeRuntime.calledOnce, "Container should dispose its runtime once");
+					assert.strictEqual(disposeRuntime.firstCall.args[0], undefined);
+				});
+			});
+		}
+	});
+
 	/**
 	 * These tests ensure that the validation logic for layer compatibility is correct
 	 * and has the correct error / properties.
