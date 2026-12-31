@@ -10,7 +10,7 @@ import { MockFluidDataStoreRuntime } from "@fluidframework/test-runtime-utils/in
 
 import { asAlpha } from "../../api.js";
 import { FormatValidatorBasic } from "../../external-utilities/index.js";
-import { type SharedTreeOptions, Tree } from "../../shared-tree/index.js";
+import { ForestTypeOptimized, type SharedTreeOptions, Tree } from "../../shared-tree/index.js";
 import { SchemaFactory, TreeViewConfiguration } from "../../simple-tree/index.js";
 import { configuredSharedTree, type ISharedTree } from "../../treeFactory.js";
 import { createSnapshotCompressor, TestTreeProviderLite } from "../utils.js";
@@ -26,14 +26,17 @@ export interface TestTree {
 	) => Promise<void>;
 }
 
-// TODO: The generated test trees should eventually be updated to use the chunked-forest.
+/**
+ * Provides persisted-format scenarios using the optimized forest unless overridden.
+ */
 export function generateTestTrees(options: SharedTreeOptions): TestTree[] {
 	const factoryOptions: SharedTreeOptions = {
 		jsonValidator: FormatValidatorBasic,
+		forest: ForestTypeOptimized,
 		...options,
 	};
 	const factory = configuredSharedTree(factoryOptions).getFactory();
-	const testTrees: TestTree[] = [
+	return [
 		{
 			name: "tree-with-identifier-field",
 			runScenario: async (takeSnapshot) => {
@@ -253,11 +256,7 @@ export function generateTestTrees(options: SharedTreeOptions): TestTree[] {
 						StringArray,
 					]) {}
 
-					const provider = new TestTreeProviderLite(
-						1,
-						configuredSharedTree(options).getFactory(),
-						true,
-					);
+					const provider = new TestTreeProviderLite(1, factory, true);
 					const tree = provider.trees[0];
 					const view = tree.viewWith(
 						new TreeViewConfiguration({
@@ -442,6 +441,4 @@ export function generateTestTrees(options: SharedTreeOptions): TestTree[] {
 			},
 		},
 	];
-
-	return testTrees;
 }
