@@ -73,6 +73,8 @@ pub trait BlobStore: ReferenceableStore<Id = BlobTreeId> {
         node: BlobTreeNode,
     ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error>;
 
-    /// Fetches and verifies one immutable node.
+    /// Fetches one immutable node, which must match `id`.
+    ///
+    /// Callers rely on this and do not verify the identity again.
     async fn get_node(&self, id: BlobTreeNodeId) -> Result<BlobTreeNode, Self::Error>;
 }

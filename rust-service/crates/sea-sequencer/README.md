@@ -61,7 +61,7 @@ Cached unbounded reads register at creation, so closure also terminates subscrip
 Loads use `LoadStart`, returning an optional `SessionSnapshot` and the live suffix without an atomic captured head.
 `load(start, hint)` also returns a lazy content stream rooted at that snapshot.
 `load_bodies` selects that same snapshot and live suffix once and returns owned leaf sources; `open_blob_trees` also exposes them for demand reads.
-Content traversal opens one body at a time, verifies node identities, and visits unique typed IDs breadth-first after all explicit roots.
+Content traversal opens one body at a time, relies on storage to verify node identities, and visits unique typed IDs breadth-first after all explicit roots.
 Ordinary blob reads trust the backend's integrity policy without recomputing blob hashes.
 Declared body lengths count toward traversal's byte budget without reading rejected or omitted payloads.
 The byte-returning APIs collect the same traversal one leaf at a time, reporting deferred I/O failures as `SessionError::BlobRead`.

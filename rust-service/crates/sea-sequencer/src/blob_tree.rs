@@ -59,9 +59,6 @@ pub(super) fn open<S: SeaStorage + 'static>(
                     .get_node(id)
                     .await
                     .map_err(SessionError::Storage)?;
-                if node.id() != id {
-                    return Err(SessionError::Corrupt("node identity mismatch"));
-                }
                 let size = node.encoded_len() as u64;
                 (BlobTreeBodyItem::Node { id, node }, size)
             }
