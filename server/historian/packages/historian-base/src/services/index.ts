@@ -37,7 +37,7 @@ export type {
 } from "./documentAccess";
 export { getReusableDocumentAccessProof } from "./documentAccess";
 export { RedisCache } from "./redisCache";
-export { RedisTenantCache } from "./redisTenantCache";
+export { type INamespacedTenantCacheKey, RedisTenantCache } from "./redisTenantCache";
 export { type IDocument, RestGitService } from "./restGitService";
 export { RiddlerService } from "./riddlerService";
 export { SimplifiedCustomDataRetriever } from "./simplifiedCustomDataRetriever";

@@ -29,7 +29,21 @@ import { v4 as uuid } from "uuid";
 import { getRequestErrorTranslator } from "../utils";
 
 import type { ITenantService } from "./definitions";
-import type { RedisTenantCache } from "./redisTenantCache";
+import type { INamespacedTenantCacheKey, RedisTenantCache } from "./redisTenantCache";
+
+/**
+ * Namespaces tenant details separately from verified-token markers.
+ */
+function getTenantDetailsCacheKey(tenantId: string): INamespacedTenantCacheKey {
+	return { namespace: "tenantDetails", key: tenantId };
+}
+
+/**
+ * Namespaces verified-token markers separately from tenant details and raw-key entries.
+ */
+function getVerifiedTokenCacheKey(token: string): INamespacedTenantCacheKey {
+	return { namespace: "verifiedToken", key: token };
+}
 
 export class RiddlerService implements ITenantService, ITenantConfigManager {
 	private readonly restWrapper: RestWrapper;
@@ -74,7 +88,10 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 	}
 
 	public async deleteFromCache(tenantId: string, token: string): Promise<boolean> {
-		const results = await Promise.all([this.cache.delete(tenantId), this.cache.delete(token)]);
+		const results = await Promise.all([
+			this.cache.delete(getTenantDetailsCacheKey(tenantId)),
+			this.cache.delete(getVerifiedTokenCacheKey(token)),
+		]);
 
 		return results.every(Boolean);
 	}
@@ -84,7 +101,8 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 		includeDisabledTenant = false,
 	): Promise<ITenantConfig> {
 		const lumberProperties = { [BaseTelemetryProperties.tenantId]: tenantId };
-		const cachedDetail = await this.cache.get(tenantId).catch((error) => {
+		const cacheKey = getTenantDetailsCacheKey(tenantId);
+		const cachedDetail = await this.cache.get(cacheKey).catch((error) => {
 			Lumberjack.error(`Error fetching tenant details from cache`, lumberProperties, error);
 			return undefined;
 		});
@@ -96,7 +114,7 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 		const details = await this.restWrapper
 			.get<ITenantConfig>(tenantUrl, { includeDisabledTenant })
 			.catch(getRequestErrorTranslator(tenantUrl, "GET", lumberProperties));
-		this.cache.set(tenantId, JSON.stringify(details)).catch((error) => {
+		this.cache.set(cacheKey, JSON.stringify(details)).catch((error) => {
 			Lumberjack.error(`Error caching tenant details to redis`, lumberProperties, error);
 		});
 		return details;
@@ -146,7 +164,8 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 				this.throwInvalidTokenErrorAsNetworkError(cachedInvalidTokenError);
 			}
 		}
-		const cachedToken = await this.cache.exists(token).catch((error) => {
+		const cacheKey = getVerifiedTokenCacheKey(token);
+		const cachedToken = await this.cache.exists(cacheKey).catch((error) => {
 			Lumberjack.error(`Error fetching token from cache`, lumberProperties, error);
 			return false;
 		});
@@ -176,7 +195,7 @@ export class RiddlerService implements ITenantService, ITenantConfigManager {
 					tokenLifetimeInSec - (tokenLifetimeInSec * 5) / 100,
 				);
 			}
-			this.cache.set(token, "", tokenLifetimeInSec).catch((error) => {
+			this.cache.set(cacheKey, "", tokenLifetimeInSec).catch((error) => {
 				Lumberjack.error(`Error caching token to redis`, lumberProperties, error);
 			});
 		} catch (error: unknown) {
