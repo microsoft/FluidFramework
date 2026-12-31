@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import { assert } from "@fluidframework/core-utils/internal";
+import { assert, oob } from "@fluidframework/core-utils/internal";
 import {
 	type IdAllocator,
 	type RangeQueryResult,
@@ -110,6 +110,23 @@ export interface ReadOnlyDetachedFieldIndex {
 export type DetachedFieldIndexCheckpoint = () => void;
 
 /**
+ * A point a {@link DetachedFieldIndex} can be restored to, made by {@link DetachedFieldIndex.createRestorePoint}.
+ * @remarks
+ * Restore points form a stack: each must be released, and restored at most when it is the newest open one.
+ */
+export interface DetachedFieldIndexRestorePoint {
+	/**
+	 * Restores the index to the state it was in when this restore point was created.
+	 * This restore point stays open, and can be restored again.
+	 */
+	restore(): void;
+	/**
+	 * Closes this restore point. It can no longer be restored.
+	 */
+	release(): void;
+}
+
+/**
  * Tracks the identities, forest locations, and retention revisions of detached root nodes.
  * @remarks
  * A detached node ID combines an optional revision (`major`) with a node identifier scoped to that revision (`minor`).
@@ -198,6 +215,30 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	private isFullyLoaded = true;
 
 	/**
+	 * Records which undo the changes made to the index since the oldest open restore point, oldest first,
+	 * or undefined if no restore point is open (see {@link DetachedFieldIndex.createRestorePoint}).
+	 */
+	#undoLog: (() => void)[] | undefined;
+
+	/**
+	 * The positions in {@link DetachedFieldIndex.#undoLog} at which the open restore points start.
+	 */
+	readonly #restorePointStarts: number[] = [];
+
+	/**
+	 * Whether the index is being restored to a restore point, in which case its changes are not recorded.
+	 */
+	#restoring = false;
+
+	/**
+	 * The record in {@link DetachedFieldIndex.#undoLog} which restores the order of the fields in {@link DetachedFieldIndex.fieldToRanges}, if any.
+	 * @remarks
+	 * One such record, made after the newest open restore point started, is enough to undo the removal of any number of fields:
+	 * the records of later changes are undone first.
+	 */
+	#fieldOrderRestore: { readonly index: number; readonly undo: () => void } | undefined;
+
+	/**
 	 * @param name - A name for the index, used as a prefix for the generated field keys.
 	 * @param rootIdAllocator - An ID allocator used to generate unique field keys.
 	 */
@@ -239,6 +280,130 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 		this.isFullyLoaded = source.isFullyLoaded;
 	}
 
+	/**
+	 * Creates a point which the index can be restored to, which must be released when no longer needed.
+	 * @remarks
+	 * Unlike {@link DetachedFieldIndex.createCheckpoint}, this does not copy the index:
+	 * while a restore point is open, each change to the index records how to undo it,
+	 * so the cost is proportional to the changes made, not to the size of the index.
+	 * Restore points form a stack (see {@link DetachedFieldIndexRestorePoint}).
+	 */
+	public createRestorePoint(): DetachedFieldIndexRestorePoint {
+		const log = (this.#undoLog ??= []);
+		const start = log.length;
+		const maxId = this.rootIdAllocator.getMaxId();
+		this.#restorePointStarts.push(start);
+		let open = true;
+		return {
+			restore: () => {
+				assert(open, "A released restore point cannot be restored");
+				const current = this.#undoLog;
+				assert(
+					current !== undefined && current.length >= start,
+					"Restore points must be restored in the reverse order of their creation",
+				);
+				this.#restoring = true;
+				try {
+					for (let index = current.length - 1; index >= start; index--) {
+						(current[index] ?? oob())();
+					}
+				} finally {
+					this.#restoring = false;
+				}
+				current.length = start;
+				this.rootIdAllocator = idAllocatorFromMaxId(maxId) as IdAllocator<ForestRootId>;
+			},
+			release: () => {
+				assert(open, "A restore point can only be released once");
+				open = false;
+				const starts = this.#restorePointStarts;
+				starts.splice(starts.lastIndexOf(start), 1);
+				if (starts.length === 0) {
+					this.#undoLog = undefined;
+					this.#fieldOrderRestore = undefined;
+				}
+			},
+		};
+	}
+
+	/**
+	 * The log to record how to undo a change to the index in, or undefined if the change need not be recorded.
+	 */
+	#recordingLog(): (() => void)[] | undefined {
+		return this.#restoring ? undefined : this.#undoLog;
+	}
+
+	/**
+	 * Records how to undo {@link DetachedFieldIndex.#replaceField}, while a restore point is open.
+	 */
+	#recordFieldChange(root: ForestRootId, records: readonly DetachedFieldIndexRecord[]): void {
+		const log = this.#recordingLog();
+		if (log === undefined) {
+			return;
+		}
+		const previous = this.fieldToRanges.get(root);
+		if (previous === undefined) {
+			if (records.length > 0) {
+				log.push(() => this.#replaceField(root, []));
+			}
+		} else {
+			if (records.length === 0) {
+				// The field is removed from `fieldToRanges`, so its position there must be restored too.
+				this.#recordFieldOrder(log);
+			}
+			log.push(() => this.#replaceField(root, previous));
+		}
+	}
+
+	/**
+	 * Records how to restore the order of the fields in {@link DetachedFieldIndex.fieldToRanges}, which summaries follow,
+	 * unless that is already recorded since the newest open restore point started.
+	 * @remarks
+	 * Recording the order for each removed field would make removing many fields quadratic.
+	 */
+	#recordFieldOrder(log: (() => void)[]): void {
+		const restore = this.#fieldOrderRestore;
+		const newestStart = Math.max(...this.#restorePointStarts);
+		if (
+			restore !== undefined &&
+			restore.index >= newestStart &&
+			log[restore.index] === restore.undo
+		) {
+			return;
+		}
+		const roots = [...this.fieldToRanges.keys()];
+		const undo = (): void => {
+			// The records of later changes have been undone, so the same fields are present, possibly in a different order.
+			const fields = new Map(this.fieldToRanges);
+			assert(fields.size === roots.length, "Restored fields must match the recorded fields");
+			this.fieldToRanges.clear();
+			for (const root of roots) {
+				this.fieldToRanges.set(root, fields.get(root) ?? oob());
+			}
+		};
+		this.#fieldOrderRestore = { index: log.length, undo };
+		log.push(undo);
+	}
+
+	/**
+	 * Records how to undo a change to the index which clears it, while a restore point is open.
+	 */
+	#recordWholeIndexChange(): void {
+		const log = this.#recordingLog();
+		if (log === undefined) {
+			return;
+		}
+		const fields = [...this.fieldToRanges];
+		const isFullyLoaded = this.isFullyLoaded;
+		log.push(() => {
+			this.purge();
+			for (const [root, records] of fields) {
+				this.#replaceField(root, records);
+			}
+			this.isFullyLoaded = isFullyLoaded;
+		});
+	}
+
 	public *ranges(): Iterable<DetachedFieldIndexRecord> {
 		for (const records of this.fieldToRanges.values()) {
 			for (const { id, latestRelevantRevision, ...range } of records) {
@@ -256,6 +421,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Removes all entries from the index.
 	 */
 	public purge(): void {
+		this.#recordWholeIndexChange();
 		this.detachedNodeToField.clear();
 		this.fieldToRanges.clear();
 		this.latestRelevantRevisionToFields.clear();
@@ -492,6 +658,7 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	 * Work is proportional to the field's fragmentation, not its node count.
 	 */
 	#replaceField(root: ForestRootId, records: readonly DetachedFieldIndexRecord[]): void {
+		this.#recordFieldChange(root, records);
 		const previousRecords = this.fieldToRanges.get(root);
 		for (const previous of previousRecords ?? []) {
 			this.detachedNodeToField.delete(previous.id, previous.count);
@@ -594,6 +761,9 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 				records.map((record) => ({ ...record, latestRelevantRevision: latestRevision })),
 			);
 		}
+		this.#recordingLog()?.push(() => {
+			this.isFullyLoaded = false;
+		});
 		this.isFullyLoaded = true;
 	}
 }

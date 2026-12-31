@@ -1506,4 +1506,152 @@ describe("DetachedFieldIndex methods", () => {
 			assertSummaryDataEqual(index.getSummaryData(), originalData);
 		});
 	});
+
+	describe("restore points", () => {
+		/**
+		 * The index's content, including the order of its fields and which ranges each revision last touched.
+		 */
+		function snapshot(index: DetachedFieldIndex, revisions: readonly RevisionTag[]): unknown {
+			return {
+				ranges: [...index.ranges()],
+				summary: index.getSummaryData(),
+				// The order of the ranges a revision last touched is unspecified.
+				byRevision: revisions.map((revision) =>
+					index
+						.getRangesLastTouchedByRevision(revision)
+						.map(({ id, count }) => `${String(id.major)}/${id.minor}+${count}`)
+						.sort(),
+				),
+			};
+		}
+
+		function removeField(index: DetachedFieldIndex, root: ForestRootId): void {
+			index.deleteRange(root, { start: 0, end: index.getFieldLength(root) });
+		}
+
+		it("restore every kind of change exactly, including the order of the fields", () => {
+			const index = makeDetachedFieldIndex();
+			const [r1, r2, r3] = [mintRevisionTag(), mintRevisionTag(), mintRevisionTag()];
+			const root1 = index.createRange(makeDetachedNodeId(r1, 1), r1, 2);
+			const root2 = index.createRange(makeDetachedNodeId(r2, 1), r2);
+			const root3 = index.createRange(makeDetachedNodeId(r3, 1), r3, 3);
+			const before = snapshot(index, [r1, r2, r3]);
+
+			const point = index.createRestorePoint();
+			removeField(index, root2);
+			index.deleteRange(root1, { start: 0, end: 1 });
+			index.updateLatestRevision(makeDetachedNodeId(r3, 2), r1);
+			const added = index.createRange(makeDetachedNodeId(r2, 5), r3);
+			removeField(index, root3);
+			assert.notDeepEqual(snapshot(index, [r1, r2, r3]), before);
+
+			point.restore();
+			assert.deepEqual(snapshot(index, [r1, r2, r3]), before);
+			// A restore point can be restored again after more changes, and field IDs allocated since it was created are reused.
+			assert.equal(index.createRange(makeDetachedNodeId(r2, 9), r2), added);
+			point.restore();
+			assert.deepEqual(snapshot(index, [r1, r2, r3]), before);
+			point.release();
+			assert.throws(() => point.restore());
+			assert.throws(() => point.release());
+		});
+
+		it("nest, keeping the changes of a released inner one for the outer one", () => {
+			const index = makeDetachedFieldIndex();
+			const [r1, r2] = [mintRevisionTag(), mintRevisionTag()];
+			const root1 = index.createRange(makeDetachedNodeId(r1, 1), r1);
+			const atOuter = snapshot(index, [r1, r2]);
+			const outer = index.createRestorePoint();
+			const root2 = index.createRange(makeDetachedNodeId(r2, 1), r2);
+			const atInner = snapshot(index, [r1, r2]);
+			const inner = index.createRestorePoint();
+			removeField(index, root1);
+			inner.restore();
+			assert.deepEqual(snapshot(index, [r1, r2]), atInner);
+			removeField(index, root2);
+			inner.release();
+			outer.restore();
+			assert.deepEqual(snapshot(index, [r1, r2]), atOuter);
+			outer.release();
+		});
+
+		it("restore many field removals, in order, at each level of nesting", () => {
+			const index = makeDetachedFieldIndex();
+			const [r1, r2] = [mintRevisionTag(), mintRevisionTag()];
+			const roots = [0, 1, 2, 3, 4, 5, 6, 7].map((minor) =>
+				index.createRange(makeDetachedNodeId(r1, minor * 10), r1, 2),
+			);
+			const other = index.createRange(makeDetachedNodeId(r2, 0), r2, 2);
+			const root = (position: number): ForestRootId => roots[position] ?? assert.fail();
+			const atOuter = snapshot(index, [r1, r2]);
+			const outer = index.createRestorePoint();
+			removeField(index, root(3));
+			removeField(index, root(0));
+			const added = index.createRange(makeDetachedNodeId(r1, 200), r1);
+			const atInner = snapshot(index, [r1, r2]);
+			const inner = index.createRestorePoint();
+			for (const position of [7, 1, 5]) {
+				removeField(index, root(position));
+			}
+			removeField(index, added);
+			index.createRange(makeDetachedNodeId(r1, 30), r1, 2);
+			inner.restore();
+			assert.deepEqual(snapshot(index, [r1, r2]), atInner);
+			// Removing every field.
+			for (const removed of [...[1, 2, 4, 5, 6, 7].map(root), other, added]) {
+				removeField(index, removed);
+			}
+			inner.restore();
+			assert.deepEqual(snapshot(index, [r1, r2]), atInner);
+			removeField(index, root(2));
+			inner.release();
+			outer.restore();
+			assert.deepEqual(snapshot(index, [r1, r2]), atOuter);
+			outer.release();
+		});
+
+		it("restore loading from a summary", () => {
+			const index = makeDetachedFieldIndex();
+			const [r1, r2] = [mintRevisionTag(), mintRevisionTag()];
+			index.createRange(makeDetachedNodeId(r1, 1), r1);
+			const source = makeDetachedFieldIndex();
+			source.createRange(makeDetachedNodeId(r2, 0), r2, 3);
+			source.createRange(makeDetachedNodeId(r2, 10), r2);
+			const before = snapshot(index, [r1, r2]);
+			const point = index.createRestorePoint();
+			index.loadData(source.getSummaryData());
+			index.setRevisionsForLoadedData(r2);
+			index.purge();
+			point.restore();
+			assert.deepEqual(snapshot(index, [r1, r2]), before);
+			// The index is fully loaded again.
+			assert.throws(() => index.setRevisionsForLoadedData(r2));
+			point.release();
+		});
+
+		for (const [name, replace] of [
+			["purge", (index: DetachedFieldIndex) => index.purge()],
+			[
+				"loadData",
+				(index: DetachedFieldIndex) => index.loadData({ fields: [], maxId: brand(10) }),
+			],
+			["a checkpoint", (index: DetachedFieldIndex) => index.createCheckpoint()()],
+		] as const) {
+			it(`restore field changes made before ${name}`, () => {
+				const index = makeDetachedFieldIndex();
+				const [r1, r2] = [mintRevisionTag(), mintRevisionTag()];
+				index.createRange(makeDetachedNodeId(r1, 1), r1);
+				const root2 = index.createRange(makeDetachedNodeId(r2, 1), r2, 2);
+				const before = snapshot(index, [r1, r2]);
+				const point = index.createRestorePoint();
+				index.createRange(makeDetachedNodeId(r1, 2), r1);
+				index.deleteRange(root2, { start: 0, end: 1 });
+				index.updateLatestRevision(makeDetachedNodeId(r2, 2), r1);
+				replace(index);
+				point.restore();
+				assert.deepEqual(snapshot(index, [r1, r2]), before);
+				point.release();
+			});
+		}
+	});
 });
