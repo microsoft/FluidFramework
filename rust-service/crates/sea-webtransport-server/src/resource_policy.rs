@@ -228,6 +228,17 @@ mod tests {
     };
     use sea_sequencer::session::LocalSequencer;
 
+    /// Keeps each pressure test's storage alive independently of its cached sequencer.
+    async fn cached_document() -> (
+        sea_memory::MemoryStorage,
+        Arc<LocalSequencer<sea_memory::MemoryStorage>>,
+    ) {
+        let storage = sea_memory::MemoryStorage::new();
+        let (_, view) = storage.create_view().await.unwrap();
+        let runtime = LocalSequencer::recover_with_live_cache(view).await.unwrap();
+        (storage, runtime)
+    }
+
     #[test]
     fn terminal_observation_errors_are_definitive() {
         let errors: [AdmissionError<FileStorageError>; 3] = [
@@ -285,12 +296,7 @@ mod tests {
     async fn failed_observations_release_permits_and_end_only_wrapper_append_authority() {
         use sea_core::policy::{PolicyError, PolicySession};
         for storage_failure in [false, true] {
-            let storage = sea_memory::MemoryStorage::new();
-            let (_, view) = storage.create_view().await.unwrap();
-            let runtime =
-                LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
-                    .await
-                    .unwrap();
+            let (_storage, runtime) = cached_document().await;
             let source = runtime.open_session(None).await.unwrap();
             let mut events = source.read(None, None);
             catch_up(&mut events).await;
@@ -351,11 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn output_pressure_refuses_admission_then_sheds_without_slow_reader_polling() {
-        let storage = sea_memory::MemoryStorage::new();
-        let (_, view) = storage.create_view().await.unwrap();
-        let runtime = LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
-            .await
-            .unwrap();
+        let (_storage, runtime) = cached_document().await;
         let author = runtime.open_session(None).await.unwrap();
         let mut slow = author.read(None, None);
         let mut fast = author.read(None, None);
@@ -423,11 +425,7 @@ mod tests {
 
     #[tokio::test]
     async fn byte_only_output_pressure_checks_both_admission_paths_inclusively() {
-        let storage = sea_memory::MemoryStorage::new();
-        let (_, view) = storage.create_view().await.unwrap();
-        let runtime = LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
-            .await
-            .unwrap();
+        let (_storage, runtime) = cached_document().await;
         let author = runtime.open_session(None).await.unwrap();
         let mut slow = author.read(None, None);
         catch_up(&mut slow).await;
@@ -482,11 +480,7 @@ mod tests {
 
     #[tokio::test]
     async fn byte_pressure_sheds_stopped_readers_and_monitor_does_not_own_the_document() {
-        let storage = sea_memory::MemoryStorage::new();
-        let (_, view) = storage.create_view().await.unwrap();
-        let runtime = LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
-            .await
-            .unwrap();
+        let (_storage, runtime) = cached_document().await;
         let author = runtime.open_session(None).await.unwrap();
         let mut slow = author.read(None, None);
         catch_up(&mut slow).await;
@@ -693,11 +687,7 @@ mod tests {
     #[tokio::test]
     async fn incoming_body_holds_its_full_charge_until_cancelled() {
         use sea_core::{BlobBody, policy::PolicySession};
-        let storage = sea_memory::MemoryStorage::new();
-        let (_, view) = storage.create_view().await.unwrap();
-        let runtime = LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
-            .await
-            .unwrap();
+        let (_storage, runtime) = cached_document().await;
         let source = runtime.open_session(None).await.unwrap();
         let policy = Arc::new(AdmissionPolicy::new(
             None,
@@ -721,11 +711,7 @@ mod tests {
     async fn every_write_kind_reserves_its_logical_bytes_before_source_admission() {
         use sea_core::{BlobId, BlobTreeId, BlobTreeNode};
 
-        let storage = sea_memory::MemoryStorage::new();
-        let (_, view) = storage.create_view().await.unwrap();
-        let runtime = LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view)
-            .await
-            .unwrap();
+        let (_storage, runtime) = cached_document().await;
         let policy = AdmissionPolicy::new(None, runtime.live_cache_pressure().unwrap());
         let payload = Bytes::from_static(b"payload");
         let submission = EventSubmission {
@@ -779,9 +765,7 @@ mod tests {
 
     #[tokio::test]
     async fn admission_bounds_are_shared_and_release_on_drop() {
-        let storage = sea_memory::MemoryStorage::new();
-        let (_, view) = storage.create_view().await.unwrap();
-        let runtime = sea_sequencer::session::LocalSequencer::<sea_memory::MemoryStorage>::recover_with_live_cache(view).await.unwrap();
+        let (_storage, runtime) = cached_document().await;
         let policy = AdmissionPolicy::new(None, runtime.live_cache_pressure().unwrap());
         let empty = Bytes::new();
         let permits = (0..128)

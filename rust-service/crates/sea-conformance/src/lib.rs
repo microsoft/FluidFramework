@@ -420,13 +420,14 @@ pub async fn run_snapshot_archive_conformance<Storage: SeaStorage>(storage: &Sto
                 .expect("event"),
         );
     }
+    let snapshot = |index: usize| Snapshot {
+        root: root.clone(),
+        at_event: events[index].clone(),
+    };
     for index in [0, 2] {
         components
             .snapshots
-            .append(Snapshot {
-                root: root.clone(),
-                at_event: events[index].clone(),
-            })
+            .append(snapshot(index))
             .await
             .expect("snapshot");
     }
@@ -469,14 +470,9 @@ pub async fn run_snapshot_archive_conformance<Storage: SeaStorage>(storage: &Sto
     );
     for index in [0, 2] {
         assert!(
-            components
-                .snapshots
-                .append(Snapshot {
-                    root: root.clone(),
-                    at_event: events[index].clone()
-                })
-                .await
-                .is_err()
+            components.snapshots.append(snapshot(index)).await.is_err(),
+            "accepted out-of-order snapshot at {:?}",
+            events[index].id()
         );
     }
     assert_snapshot_ranges(

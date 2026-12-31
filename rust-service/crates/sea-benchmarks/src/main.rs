@@ -1056,6 +1056,17 @@ mod tests {
         warmups: 0,
     };
 
+    /// Reopened sessions contain application records without blob references.
+    fn submission(payload: Bytes, reference: Option<EventPosition>) -> EventSubmission {
+        EventSubmission {
+            reference,
+            event: Event {
+                payload,
+                blob_tree: None,
+            },
+        }
+    }
+
     #[test]
     fn command_parser_accepts_help_for_program_and_measurement() {
         for arguments in [&["--help"][..], &["-h"], &["help"], &["measure", "--help"]] {
@@ -1203,13 +1214,7 @@ mod tests {
         let sessions = open_local_sessions::<MemoryStorage>(view, 1).await.unwrap();
         let session = &sessions[0];
         session
-            .submit(EventSubmission {
-                reference: None,
-                event: Event {
-                    payload: Bytes::from_static(b"wrong"),
-                    blob_tree: None,
-                },
-            })
+            .submit(submission(Bytes::from_static(b"wrong"), None))
             .await
             .unwrap();
         assert_eq!(
@@ -1235,30 +1240,15 @@ mod tests {
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
             .unwrap();
-        let first = session
-            .submit(EventSubmission {
-                reference: None,
-                event: Event {
-                    payload: Bytes::from(generator.payload(config.fixture, 0)),
-                    blob_tree: None,
-                },
-            })
-            .await
-            .unwrap();
+        let payload = |index| Bytes::from(generator.payload(config.fixture, index));
+        let at_event = session.submit(submission(payload(0), None)).await.unwrap();
         let root = session.put_blob(Bytes::new()).await.unwrap();
-        let at_event = first;
         session
             .publish_snapshot(None, None, SessionSnapshot { root, at_event })
             .await
             .unwrap();
         session
-            .submit(EventSubmission {
-                reference: Some(first),
-                event: Event {
-                    payload: Bytes::from(generator.payload(config.fixture, 1)),
-                    blob_tree: None,
-                },
-            })
+            .submit(submission(payload(1), Some(at_event)))
             .await
             .unwrap();
 
@@ -1288,28 +1278,17 @@ mod tests {
         let generator = FixtureGenerator::new(config.seed);
         let mut last = None;
         for index in 0..config.records {
-            last = Some(
-                session
-                    .submit(EventSubmission {
-                        reference: last,
-                        event: Event {
-                            payload: Bytes::from(generator.payload(config.fixture, index)),
-                            blob_tree: None,
-                        },
-                    })
-                    .await
-                    .unwrap(),
-            );
+            let payload = Bytes::from(generator.payload(config.fixture, index));
+            last = Some(session.submit(submission(payload, last)).await.unwrap());
         }
-        let position = last.unwrap();
-        assert_ne!(position, EventPosition::new(config.records));
+        let at_event = last.unwrap();
+        assert_ne!(at_event, EventPosition::new(config.records));
         let root = session
             .put_blob(Bytes::from(
                 generator.payload(FixtureKind::Snapshot, config.records),
             ))
             .await
             .unwrap();
-        let at_event = position;
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await
@@ -1368,18 +1347,11 @@ mod tests {
             .await
             .unwrap();
         let session = sequencer.open_session(None).await.unwrap();
-        let position = session
-            .submit(EventSubmission {
-                reference: None,
-                event: Event {
-                    payload: Bytes::new(),
-                    blob_tree: None,
-                },
-            })
+        let at_event = session
+            .submit(submission(Bytes::new(), None))
             .await
             .unwrap();
         let root = session.put_blob(Bytes::new()).await.unwrap();
-        let at_event = position;
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await

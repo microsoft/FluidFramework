@@ -139,7 +139,7 @@ mod tests {
     use sea_memory::MemoryStorage;
 
     use super::*;
-    use crate::session::LocalSequencer;
+    use crate::session::tests::{create_sequencer, member};
 
     #[tokio::test]
     async fn materialized_body_failure_terminates_before_later_roots() {
@@ -167,13 +167,8 @@ mod tests {
 
     /// Opens an empty document without the experimental live cache.
     async fn session() -> LocalSession<MemoryStorage> {
-        let (_, view) = MemoryStorage::new().create_view().await.unwrap();
-        LocalSequencer::recover(view)
-            .await
-            .unwrap()
-            .open_session(None)
-            .await
-            .unwrap()
+        let (_, runtime) = create_sequencer(&MemoryStorage::new()).await;
+        member(&runtime).await
     }
 
     /// Publishes a node in the same document as its children.
@@ -281,51 +276,28 @@ mod tests {
         let left = node(&session, &[deep, leaf]).await;
         let right = node(&session, &[deep, other]).await;
         let root = node(&session, &[left, right]).await;
-        let items: Vec<_> = session
-            .get_blob_trees(
+        for (roots, blob_child_prefix, max_extra_items, expected) in [
+            (
                 vec![root, leaf, root],
-                BlobTreeHint {
-                    blob_child_prefix: u32::MAX,
-                    max_extra_items: 10,
-                },
-            )
-            .try_collect()
-            .await
-            .unwrap();
-        assert_eq!(
-            items.iter().map(BlobTreeItem::id).collect::<Vec<_>>(),
-            vec![root, leaf, left, right, deep, other],
-        );
-        let items: Vec<_> = session
-            .get_blob_trees(
-                vec![root, leaf],
-                BlobTreeHint {
-                    blob_child_prefix: 0,
-                    max_extra_items: 10,
-                },
-            )
-            .try_collect()
-            .await
-            .unwrap();
-        assert_eq!(
-            items.iter().map(BlobTreeItem::id).collect::<Vec<_>>(),
-            vec![root, leaf, left, right, deep],
-        );
-        let items: Vec<_> = session
-            .get_blob_trees(
-                vec![root, left],
-                BlobTreeHint {
-                    blob_child_prefix: 0,
-                    max_extra_items: 1,
-                },
-            )
-            .try_collect()
-            .await
-            .unwrap();
-        assert_eq!(
-            items.iter().map(BlobTreeItem::id).collect::<Vec<_>>(),
-            vec![root, left, right]
-        );
+                u32::MAX,
+                10,
+                vec![root, leaf, left, right, deep, other],
+            ),
+            (vec![root, leaf], 0, 10, vec![root, leaf, left, right, deep]),
+            (vec![root, left], 0, 1, vec![root, left, right]),
+        ] {
+            let hint = BlobTreeHint {
+                blob_child_prefix,
+                max_extra_items,
+            };
+            let items: Vec<_> = session
+                .get_blob_trees(roots, hint)
+                .map_ok(|item| item.id())
+                .try_collect()
+                .await
+                .unwrap_or_else(|error| panic!("{hint:?}: {error}"));
+            assert_eq!(items, expected, "{hint:?}");
+        }
     }
 
     #[tokio::test]
@@ -443,10 +415,7 @@ mod tests {
             roots
         );
 
-        let root = session
-            .put_node(BlobTreeNode::new(roots.clone()))
-            .await
-            .unwrap();
+        let root = node(&session, &roots).await;
         let items: Vec<_> = session
             .get_blob_trees(
                 vec![root],

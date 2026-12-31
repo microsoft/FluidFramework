@@ -33,6 +33,7 @@ struct Capacity {
 }
 
 /// Shared document fixture, deliberately not `Clone`.
+#[derive(Default)]
 struct TestPolicy {
     /// Refuse open before touching the source.
     refuse_session: AtomicBool,
@@ -63,18 +64,9 @@ impl TestPolicy {
     /// Creates a bounded, immediately ready policy.
     fn new(max_requests: usize, max_bytes: usize) -> Arc<Self> {
         Arc::new(Self {
-            refuse_session: AtomicBool::new(false),
-            refuse_reader: AtomicBool::new(false),
-            readers: Arc::default(),
-            blocked: AtomicBool::new(false),
-            capacity: Arc::default(),
             max_requests,
             max_bytes,
-            acquisitions: AtomicUsize::new(0),
-            wait_polls: AtomicUsize::new(0),
-            fail_wait: AtomicBool::new(false),
-            #[cfg(target_arch = "wasm32")]
-            local: std::rc::Rc::default(),
+            ..Self::default()
         })
     }
 }
@@ -207,17 +199,6 @@ fn pending<T>(future: &mut SessionFuture<'_, T>, wake: &Arc<WakeCount>) {
     );
 }
 
-/// One caller-ordered submission accepted by the existing source fixture.
-fn submission() -> EventSubmission {
-    EventSubmission {
-        reference: Some(EventPosition::new(7)),
-        event: Event {
-            payload: Bytes::from_static(b"payload"),
-            blob_tree: None,
-        },
-    }
-}
-
 /// Confirms error classification and the source error's original allocation.
 fn source_error<T>(result: Result<T, PolicyError<TestError, Refused>>, expected: &TestError) {
     let Err(PolicyError::Source(error)) = result else {
@@ -226,18 +207,9 @@ fn source_error<T>(result: Result<T, PolicyError<TestError, Refused>>, expected:
     assert_error::<()>(Err(error), expected);
 }
 
-/// Moves one instrumented stream into the source before read/load.
-fn install_stream(source: &TestSession) -> Arc<AtomicUsize> {
-    let drops = Arc::new(AtomicUsize::new(0));
-    *source.stream.lock().unwrap() = Some(Box::pin(TestStream {
-        drops: drops.clone(),
-    }));
-    drops
-}
-
 #[test]
 fn factory_admission_precedes_source_and_open_has_no_post_source_suspension() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(1, 7);
     let factory = PolicyFactory::new(TestFactory(source.clone()), policy.clone());
     policy.refuse_session.store(true, Ordering::SeqCst);
@@ -267,7 +239,7 @@ fn factory_admission_precedes_source_and_open_has_no_post_source_suspension() {
 
 #[test]
 fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(1, 7);
     let session = PolicySession::new(source.clone(), policy.clone());
     policy.refuse_reader.store(true, Ordering::SeqCst);
@@ -292,7 +264,7 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
         ready(session.get_snapshot(LoadStart::Beginning)),
         &source.error,
     );
-    let drops = install_stream(&source);
+    let (drops, _) = source.install_stream();
     let bounded = session.read(Some(EventPosition::new(7)), Some(EventPosition::new(11)));
     assert_eq!(
         bounded.progress().latest_known,
@@ -301,7 +273,7 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
     drop(bounded);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     policy.refuse_reader.store(false, Ordering::SeqCst);
-    let drops = install_stream(&source);
+    let (drops, _) = source.install_stream();
     let hint = BlobTreeHint {
         blob_child_prefix: u32::MAX,
         max_extra_items: 19,
@@ -328,7 +300,7 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
 
 #[test]
 fn reader_permits_cover_pending_loads_owned_streams_and_cancellation() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     source.pending_load.store(true, Ordering::SeqCst);
     let policy = TestPolicy::new(1, 7);
     let session = PolicySession::new(source.clone(), policy.clone());
@@ -357,10 +329,10 @@ fn reader_permits_cover_pending_loads_owned_streams_and_cancellation() {
     );
     assert_eq!(policy.readers.load(Ordering::SeqCst), 0);
     source.failed_load.store(false, Ordering::SeqCst);
-    let drops = install_stream(&source);
+    let (drops, _) = source.install_stream();
     let loaded = ready(session.load(LoadStart::LatestSnapshot, BlobTreeHint::default())).unwrap();
     assert_eq!(policy.readers.load(Ordering::SeqCst), 1);
-    let bounded_drops = install_stream(&source);
+    let (bounded_drops, _) = source.install_stream();
     let bounded = session.read(Some(EventPosition::new(7)), Some(EventPosition::new(11)));
     assert_eq!(policy.readers.load(Ordering::SeqCst), 1);
     drop(bounded);
@@ -372,7 +344,7 @@ fn reader_permits_cover_pending_loads_owned_streams_and_cancellation() {
 
 #[test]
 fn close_wakes_policy_waits_across_clones_and_never_waits_for_admission() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(3, 21);
     policy.blocked.store(true, Ordering::SeqCst);
     let session = PolicySession::new(source.clone(), policy.clone());
@@ -405,7 +377,7 @@ fn close_wakes_policy_waits_across_clones_and_never_waits_for_admission() {
 
 #[test]
 fn body_operations_forward_without_bypassing_live_reader_admission() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     source.pending_load.store(true, Ordering::SeqCst);
     let policy = TestPolicy::new(1, 7);
     let session = PolicySession::new(source.clone(), policy.clone());
@@ -420,7 +392,7 @@ fn body_operations_forward_without_bypassing_live_reader_admission() {
     drop(loading);
     assert_eq!(policy.readers.load(Ordering::SeqCst), 0);
     source.pending_load.store(false, Ordering::SeqCst);
-    let drops = install_stream(&source);
+    let (drops, _) = source.install_stream();
     let loaded =
         ready(session.load_bodies(LoadStart::LatestSnapshot, BlobTreeHint::default())).unwrap();
     assert_eq!(policy.readers.load(Ordering::SeqCst), 1);
@@ -440,8 +412,10 @@ fn body_operations_forward_without_bypassing_live_reader_admission() {
 
 #[test]
 fn batch_permit_covers_duplicates_through_source_cancellation() {
-    let mut source = TestSession::new();
-    source.pending_batch = true;
+    let source = TestSession {
+        pending_batch: true,
+        ..TestSession::default()
+    };
     let policy = TestPolicy::new(2, 64);
     let session = PolicySession::new(PassThroughSession::new(source.clone()), policy.clone());
     assert_eq!(session.node_frame_limit(), source.node_frame_limit());
@@ -474,7 +448,7 @@ fn batch_permit_covers_duplicates_through_source_cancellation() {
 fn streamed_permit_precedes_input_and_preserves_read_and_source_errors() {
     use crate::{BlobBody, BlobUploadError};
 
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(2, 7);
     let session = PolicySession::new(source.clone(), policy.clone());
     let (_sender, reader) = tokio::io::duplex(1);
@@ -517,7 +491,7 @@ fn streamed_permit_precedes_input_and_preserves_read_and_source_errors() {
 #[test]
 fn bounded_wait_ownership_is_acquired_before_suspension_and_released_on_drop() {
     for (requests, bytes) in [(1, 100), (100, 7)] {
-        let source = TestSession::new();
+        let source = TestSession::default();
         source.successful_submit.store(true, Ordering::SeqCst);
         let policy = TestPolicy::new(requests, bytes);
         policy.blocked.store(true, Ordering::SeqCst);
@@ -548,7 +522,7 @@ fn bounded_wait_ownership_is_acquired_before_suspension_and_released_on_drop() {
 
 #[test]
 fn rejected_submit_terminates_clones_without_autonomous_close() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(1, 7);
     policy.blocked.store(true, Ordering::SeqCst);
     let session = PolicySession::new(source.clone(), policy.clone());
@@ -573,7 +547,7 @@ fn rejected_submit_terminates_clones_without_autonomous_close() {
 #[test]
 fn ordered_submits_release_fifo_after_source_entry_and_preserve_cancellation() {
     for enter_suffix in [false, true] {
-        let source = TestSession::new();
+        let source = TestSession::default();
         source.pending_submit.store(true, Ordering::SeqCst);
         let policy = TestPolicy::new(2, 14);
         policy.blocked.store(true, Ordering::SeqCst);
@@ -625,7 +599,7 @@ fn ordered_submits_release_fifo_after_source_entry_and_preserve_cancellation() {
 
 #[test]
 fn canceling_a_pre_source_head_releases_the_next_turn_without_revoking_authority() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     source.successful_submit.store(true, Ordering::SeqCst);
     let policy = TestPolicy::new(2, 14);
     policy.blocked.store(true, Ordering::SeqCst);
@@ -646,7 +620,7 @@ fn canceling_a_pre_source_head_releases_the_next_turn_without_revoking_authority
 
 #[test]
 fn source_failure_rejects_a_queued_suffix_and_close_does_not_cancel_entered_work() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(2, 14);
     policy.blocked.store(true, Ordering::SeqCst);
     let session = PolicySession::new(source.clone(), policy.clone());
@@ -675,7 +649,7 @@ fn source_failure_rejects_a_queued_suffix_and_close_does_not_cancel_entered_work
 
 #[test]
 fn policy_wait_failure_is_terminal_but_does_not_touch_source() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(1, 7);
     policy.fail_wait.store(true, Ordering::SeqCst);
     let session = PolicySession::new(source.clone(), policy.clone());
@@ -693,7 +667,7 @@ fn policy_wait_failure_is_terminal_but_does_not_touch_source() {
 
 #[test]
 fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let policy = TestPolicy::new(1, 100);
     let wrapped = PolicySession::new(source.clone(), policy.clone());
     let session = session_object(&wrapped);
@@ -799,7 +773,7 @@ impl MonitoredStream for TerminatingStream {
 
 #[test]
 fn stream_maps_progress_and_classified_failure_then_immediately_releases_source() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let drops = Arc::new(AtomicUsize::new(0));
     let progress = MonitoredStreamProgress {
         previous: Some(EventPosition::new(7)),
@@ -829,7 +803,7 @@ fn stream_maps_progress_and_classified_failure_then_immediately_releases_source(
 
 #[test]
 fn stream_end_releases_source_and_reader_permit_and_preserves_final_progress() {
-    let source = TestSession::new();
+    let source = TestSession::default();
     let drops = Arc::new(AtomicUsize::new(0));
     let mut progress = MonitoredStreamProgress {
         previous: Some(EventPosition::new(7)),

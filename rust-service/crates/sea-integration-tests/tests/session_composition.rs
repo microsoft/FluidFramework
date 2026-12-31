@@ -239,6 +239,7 @@ impl Fixture {
 /// Membership is already established by `Fixture::open`, so this host supplies only the
 /// opening handshake and delegates to that session's dispatcher, except for injected rejections.
 /// It does not exercise the production host's authentication or reconnect-grace policy.
+#[derive(Clone)]
 struct TestHost {
     /// Identity of the already-open document.
     document: Bytes,
@@ -250,11 +251,7 @@ struct TestHost {
 
 impl SeaServiceHost for TestHost {
     fn connect(&self, _liveness: LivenessPolicy) -> Arc<dyn SeaConnectionService> {
-        Arc::new(TestHost {
-            document: self.document.clone(),
-            dispatcher: self.dispatcher.clone(),
-            probe: self.probe.clone(),
-        })
+        Arc::new(self.clone())
     }
 }
 
@@ -703,15 +700,13 @@ async fn publish<Session: SeaSession>(
         .publish_snapshot(parent, selected.fence, snapshot)
         .await
         .unwrap();
-    assert_eq!(accepted.root, root);
-    assert_eq!(accepted.at_event, position);
+    assert_eq!(accepted, snapshot);
     assert_eq!(
         session
             .publish_snapshot(parent, selected.fence, snapshot)
             .await
-            .unwrap()
-            .at_event,
-        position
+            .unwrap(),
+        snapshot
     );
     while coordination.next().await.unwrap().unwrap().latest != Some(position) {}
     session.revoke_snapshot_publisher().await.unwrap();
@@ -1048,7 +1043,7 @@ async fn collaborative_snapshot<Session: SeaSession>(
             .await
             .is_err()
     );
-    verify_snapshot_publication(peer, tree, position, parent, snapshot).await;
+    verify_snapshot_publication(peer, snapshot, parent, tree.branch).await;
     while client_selected.next().await.unwrap().unwrap().latest != Some(position) {}
     peer.revoke_snapshot_publisher().await.unwrap();
     let renewed = loop {
@@ -1065,11 +1060,11 @@ async fn collaborative_snapshot<Session: SeaSession>(
 /// Checks parent fencing and exact snapshot retries without accepting conflicting content.
 async fn verify_snapshot_publication<Session: SeaSession>(
     peer: &Session,
-    tree: &ContentTree,
-    position: EventPosition,
-    parent: Option<EventPosition>,
     snapshot: SessionSnapshot,
+    parent: Option<EventPosition>,
+    conflicting_root: BlobTreeId,
 ) {
+    let position = snapshot.at_event;
     let wrong_parent = if parent.is_some() {
         None
     } else {
@@ -1088,18 +1083,14 @@ async fn verify_snapshot_publication<Session: SeaSession>(
         parent
     );
     let accepted = peer.publish_snapshot(parent, None, snapshot).await.unwrap();
-    assert_eq!(accepted.root, tree.root);
-    assert_eq!(accepted.at_event, position);
+    assert_eq!(accepted, snapshot);
     assert_eq!(
-        peer.publish_snapshot(parent, None, snapshot)
-            .await
-            .unwrap()
-            .at_event,
-        position
+        peer.publish_snapshot(parent, None, snapshot).await.unwrap(),
+        snapshot
     );
     let conflicting = SessionSnapshot {
-        root: tree.branch,
-        at_event: position,
+        root: conflicting_root,
+        ..snapshot
     };
     assert!(
         peer.publish_snapshot(Some(position), None, conflicting)
@@ -1112,7 +1103,7 @@ async fn verify_snapshot_publication<Session: SeaSession>(
             .unwrap()
             .unwrap()
             .root,
-        tree.root
+        snapshot.root
     );
 }
 
@@ -1161,11 +1152,13 @@ async fn load_peer<Session: SeaArchive>(
         .await
         .unwrap();
     assert_eq!(
-        loaded.snapshot.as_ref().map(|value| value.at_event),
-        snapshot.map(|(position, _)| *position)
+        loaded.snapshot,
+        snapshot.map(|(position, tree)| SessionSnapshot {
+            at_event: *position,
+            root: tree.root,
+        })
     );
     if let Some((position, tree)) = snapshot {
-        assert_eq!(loaded.snapshot.unwrap().root, tree.root);
         verify_tree(peer, tree).await;
         for event in history.iter().filter(|event| event.position > *position) {
             verify_event(&next_event(&mut loaded.events).await, event);

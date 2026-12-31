@@ -334,22 +334,14 @@ mod tests {
             .publish_snapshot(None, fence, snapshot)
             .await
             .unwrap();
-        assert_eq!(published.root, root);
-        assert_eq!(published.at_event, first);
-        assert_eq!(
-            wrapped
-                .get_snapshot(LoadStart::LatestSnapshot)
-                .await
-                .unwrap()
-                .unwrap()
-                .root,
-            root
-        );
+        assert_eq!(published, snapshot);
+        let latest = wrapped.get_snapshot(LoadStart::LatestSnapshot).await;
+        assert_eq!(latest.unwrap(), Some(snapshot));
         let mut loaded = wrapped
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        assert_eq!(loaded.snapshot.unwrap().at_event, first);
+        assert_eq!(loaded.snapshot, Some(snapshot));
         let content = loaded.content.next().await.unwrap().unwrap();
         assert_eq!(content.id(), root);
         assert!(matches!(content, BlobTreeItem::Blob { bytes, .. } if bytes == b"snapshot"[..]));

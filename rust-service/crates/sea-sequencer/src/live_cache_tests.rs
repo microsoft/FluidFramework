@@ -1,8 +1,9 @@
 //! Focused experimental-cache regressions through the existing deterministic storage seam.
 
 use super::*;
-use crate::session::tests::data;
-use sea_core::{MonitoredStreamItem, MonitoredStreamStatus, archive::SessionEventKind};
+use sea_core::{
+    MonitoredStreamItem, MonitoredStreamStatus, SessionCommittedEvent, archive::SessionEventKind,
+};
 use std::future::Future;
 
 /// Counts executor notifications without spawning a task or polling to discover a change.
@@ -23,14 +24,11 @@ async fn fixture() -> (FaultStorage, Arc<LocalSequencer<FaultStorage>>) {
     (storage, runtime)
 }
 
+/// Monitored session delivery through the fault-injecting backend.
+type Reader = ArchiveStream<SessionCommittedEvent, EventPosition, SessionError<FaultError>>;
+
 /// Polls through catch-up progress without leaving a subscription parked on data.
-async fn caught_up(
-    stream: &mut ArchiveStream<
-        sea_core::SessionCommittedEvent,
-        EventPosition,
-        SessionError<FaultError>,
-    >,
-) {
+async fn caught_up(stream: &mut Reader) {
     settles(async {
         loop {
             match stream.next().await.unwrap().unwrap() {
@@ -183,6 +181,22 @@ async fn historical_and_cached_backlogs_report_fallen_behind_without_inconsisten
     }
 }
 
+/// A two-event backlog must clear the lag indication exactly at its reported frontier.
+async fn assert_backlog(reader: &mut Reader, first: EventPosition, frontier: EventPosition) {
+    for (position, status) in [
+        (first, MonitoredStreamStatus::FallenBehind),
+        (frontier, MonitoredStreamStatus::StreamingBacklog),
+    ] {
+        let event = settles(data(reader)).await.unwrap();
+        assert_eq!(event.committed.position, position);
+        let progress = reader.progress();
+        assert_eq!(progress.previous, Some(position));
+        assert_eq!(progress.latest_known, Some(frontier));
+        assert_eq!(progress.status, status, "at {position:?}");
+    }
+    caught_up(reader).await;
+}
+
 #[tokio::test]
 async fn cached_progress_discovers_retained_and_new_frontiers_before_delivering_items() {
     let (_, runtime) = fixture().await;
@@ -192,44 +206,10 @@ async fn cached_progress_discovers_retained_and_new_frontiers_before_delivering_
     let first = author.submit(submission(b"one")).await.unwrap();
     let second = author.submit(submission(b"two")).await.unwrap();
     let mut reader = author.read(None, None);
-    for position in [first, second] {
-        assert_eq!(
-            settles(data(&mut reader)).await.unwrap().committed.position,
-            position
-        );
-        let progress = reader.progress();
-        assert_eq!(progress.previous, Some(position));
-        assert_eq!(progress.latest_known, Some(second));
-        assert_eq!(
-            progress.status,
-            if position == second {
-                MonitoredStreamStatus::StreamingBacklog
-            } else {
-                MonitoredStreamStatus::FallenBehind
-            }
-        );
-    }
-    caught_up(&mut reader).await;
+    assert_backlog(&mut reader, first, second).await;
     let third = author.submit(submission(b"three")).await.unwrap();
     let fourth = author.submit(submission(b"four")).await.unwrap();
-    for position in [third, fourth] {
-        assert_eq!(
-            settles(data(&mut reader)).await.unwrap().committed.position,
-            position
-        );
-        let progress = reader.progress();
-        assert_eq!(progress.previous, Some(position));
-        assert_eq!(progress.latest_known, Some(fourth));
-        assert_eq!(
-            progress.status,
-            if position == fourth {
-                MonitoredStreamStatus::StreamingBacklog
-            } else {
-                MonitoredStreamStatus::FallenBehind
-            }
-        );
-    }
-    caught_up(&mut reader).await;
+    assert_backlog(&mut reader, third, fourth).await;
     assert_eq!(reader.progress().previous, reader.progress().latest_known);
     let fifth = author.submit(submission(b"five")).await.unwrap();
     assert!(matches!(
@@ -326,34 +306,18 @@ async fn historical_finite_load_and_missed_handoff_preserve_exact_delivered_curs
     // No claim during replay: this publication is immediately reclaimed.
     let third = author.submit(submission(b"three")).await.unwrap();
     assert_eq!(runtime.live_cache_stats().unwrap().entries, 0);
-    assert_eq!(
-        settles(data(&mut historical))
-            .await
-            .unwrap()
-            .committed
-            .position,
-        second
-    );
-    assert_eq!(
-        settles(data(&mut historical))
-            .await
-            .unwrap()
-            .committed
-            .position,
-        third
-    );
+    for expected in [second, third] {
+        let event = settles(data(&mut historical)).await.unwrap();
+        assert_eq!(event.committed.position, expected);
+    }
     caught_up(&mut historical).await;
     assert_eq!(runtime.live_cache_stats().unwrap().claims, 1);
     let mut finite = author.read(Some(first), Some(third));
     let reads = storage.events.reads.load(Ordering::SeqCst);
-    assert_eq!(
-        settles(data(&mut finite)).await.unwrap().committed.position,
-        second
-    );
-    assert_eq!(
-        settles(data(&mut finite)).await.unwrap().committed.position,
-        third
-    );
+    for expected in [second, third] {
+        let event = settles(data(&mut finite)).await.unwrap();
+        assert_eq!(event.committed.position, expected);
+    }
     assert!(settles(data(&mut finite)).await.is_none());
     assert!(storage.events.reads.load(Ordering::SeqCst) > reads);
     assert_eq!(runtime.live_cache_stats().unwrap().claims, 1);

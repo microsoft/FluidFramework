@@ -1359,6 +1359,15 @@ mod tests {
         (id, sequencer)
     }
 
+    /// Reacquires an existing document after the test releases its previous opening.
+    pub(super) async fn reopen<Storage: SeaStorage + 'static>(
+        storage: &Storage,
+        id: &DocumentId,
+    ) -> Arc<LocalSequencer<Storage>> {
+        let view = storage.open_view(id).await.unwrap().expect("known view");
+        LocalSequencer::<Storage>::recover(view).await.unwrap()
+    }
+
     #[tokio::test]
     async fn committed_minimum_survives_new_members_and_recovery() {
         let storage = MemoryStorage::new();
@@ -1389,11 +1398,7 @@ mod tests {
             Err(SessionError::Closed)
         ));
         drop((stale, first, runtime));
-        let recovered = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let recovered = reopen(&storage, &id).await;
         let fresh = member(&recovered).await;
         let mut below = submission(b"below-floor");
         below.reference = Some(initial);
@@ -1495,11 +1500,7 @@ mod tests {
             .await
             .unwrap();
         drop((participation, writer, runtime));
-        let recovered = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let recovered = reopen(&storage, &id).await;
         let reader = member(&recovered).await;
         let loaded = reader
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
@@ -1584,11 +1585,7 @@ mod tests {
             .unwrap();
         drop((history, observer, first, second, replacement, runtime));
 
-        let recovered = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let recovered = reopen(&storage, &id).await;
         let observer = member(&recovered).await;
         let mut replay = observer.read(None, None);
         let mut kinds = Vec::new();
@@ -1654,11 +1651,7 @@ mod tests {
         };
         assert!(head.get() - boundary.get() < 2 * checkpoint::INTERVAL as u64);
         drop((writer, late, unannounced, runtime));
-        let recovered = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let recovered = reopen(&storage, &id).await;
         {
             let state = recovered.runtime.lock().await;
             assert!(state.announced.is_empty());
@@ -1711,11 +1704,7 @@ mod tests {
             .await
             .unwrap();
         drop((writer, runtime));
-        let recovered = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let recovered = reopen(&storage, &id).await;
         {
             let mut state = recovered.runtime.lock().await;
             assert!(state.recent_positions.is_empty());
@@ -1753,11 +1742,7 @@ mod tests {
         assert_eq!(checkpoint.session_id_reserved_through, 256);
         assert!(checkpoint.applied_through.is_none());
         drop((first, runtime));
-        let runtime = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let runtime = reopen(&storage, &id).await;
         let next = runtime.open_session(None).await.unwrap();
         assert_eq!(next.session_id().as_bytes().as_ref(), 257_u64.to_be_bytes());
         assert!(runtime.runtime.lock().await.recent_positions.is_empty());
@@ -1775,11 +1760,7 @@ mod tests {
         );
         assert!(runtime.open_session(None).await.is_err());
         drop((last, runtime));
-        let runtime = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let runtime = reopen(&storage, &id).await;
         assert!(runtime.open_session(None).await.is_err());
     }
 
@@ -2164,7 +2145,7 @@ mod tests {
                 "snapshot position already has a different root"
             ))
         ));
-        assert_registration_replacement(&first, nomination, root, initial, new_fence).await;
+        assert_registration_replacement(&first, nomination, snapshot, new_fence).await;
     }
 
     /// Dropping an older stream cannot revoke a newer registration for the same session.
@@ -2174,8 +2155,7 @@ mod tests {
             SnapshotCoordination,
             SessionError<sea_memory::MemoryStorageError>,
         >,
-        root: BlobTreeId,
-        initial: EventPosition,
+        retry: SessionSnapshot,
         new_fence: u64,
     ) {
         let mut replacement = first
@@ -2185,10 +2165,6 @@ mod tests {
         drop(nomination);
         let fence = replacement.next().await.unwrap().unwrap().fence.unwrap();
         assert_ne!(fence, new_fence);
-        let retry = SessionSnapshot {
-            root,
-            at_event: initial,
-        };
         first
             .publish_snapshot(None, Some(fence), retry)
             .await
@@ -2413,11 +2389,7 @@ mod tests {
         assert!(first.submit(submission(b"conflict")).await.unwrap() > position);
         runtime.shutdown().await.unwrap();
         drop((first, authority, runtime));
-        let recovered = LocalSequencer::<MemoryStorage>::recover(
-            storage.open_view(&id).await.unwrap().unwrap(),
-        )
-        .await
-        .unwrap();
+        let recovered = reopen(&storage, &id).await;
         let reconnected = recovered.open_session(Some(position)).await.unwrap();
         assert!(reconnected.submit(submission(b"original")).await.unwrap() > position);
         assert_eq!(

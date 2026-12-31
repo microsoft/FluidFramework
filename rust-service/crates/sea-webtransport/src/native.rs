@@ -1522,8 +1522,27 @@ mod tests {
         }
     }
 
+    /// Sends scripted response bytes to one stream.
+    type Peer = mpsc::UnboundedSender<Vec<u8>>;
+
+    /// Pairs a fresh scripted stream with the peer that supplies its frames.
+    fn opening_stream() -> (Peer, OpeningStream) {
+        let (sender, incoming) = mpsc::unbounded_channel();
+        let stream = OpeningStream {
+            incoming,
+            cancelled: None,
+            received: None,
+        };
+        (sender, stream)
+    }
+
+    /// Keeps peer indices in the order the client will open the streams.
+    fn opening_streams(count: usize) -> (Vec<Peer>, Vec<OpeningStream>) {
+        std::iter::repeat_with(opening_stream).take(count).unzip()
+    }
+
     /// Encodes one real protocol frame for the selected logical stream.
-    fn reply(sender: &mpsc::UnboundedSender<Vec<u8>>, role: StreamRole, response: &Response) {
+    fn reply(sender: &Peer, role: StreamRole, response: &Response) {
         sender
             .send(
                 protocol::encode_response_frame(role, response, protocol::Limits::default())
@@ -1535,20 +1554,14 @@ mod tests {
     /// Opens a session while leaving all snapshot, replay, and live frames under test control.
     async fn opening_client(
         reference: Option<EventPosition>,
-    ) -> (
-        SessionClient<OpeningTransport>,
-        mpsc::UnboundedSender<Vec<u8>>,
-    ) {
+    ) -> (SessionClient<OpeningTransport>, Peer) {
         opening_client_with_streams(reference, Vec::new()).await
     }
 
     async fn opening_client_with_streams(
         reference: Option<EventPosition>,
         additional: Vec<OpeningStream>,
-    ) -> (
-        SessionClient<OpeningTransport>,
-        mpsc::UnboundedSender<Vec<u8>>,
-    ) {
+    ) -> (SessionClient<OpeningTransport>, Peer) {
         opening_client_with_observed_reads(reference, additional, None).await
     }
 
@@ -1557,24 +1570,11 @@ mod tests {
         reference: Option<EventPosition>,
         additional: Vec<OpeningStream>,
         received: Option<Arc<tokio::sync::Notify>>,
-    ) -> (
-        SessionClient<OpeningTransport>,
-        mpsc::UnboundedSender<Vec<u8>>,
-    ) {
-        let (events, incoming) = mpsc::unbounded_channel();
-        let (author, author_incoming) = mpsc::unbounded_channel();
-        let mut streams = VecDeque::from([
-            OpeningStream {
-                incoming,
-                cancelled: None,
-                received,
-            },
-            OpeningStream {
-                incoming: author_incoming,
-                cancelled: None,
-                received: None,
-            },
-        ]);
+    ) -> (SessionClient<OpeningTransport>, Peer) {
+        let (events, mut event_stream) = opening_stream();
+        event_stream.received = received;
+        let (author, author_stream) = opening_stream();
+        let mut streams = VecDeque::from([event_stream, author_stream]);
         streams.extend(additional);
         let transport = OpeningTransport {
             streams: std::sync::Mutex::new(streams),
@@ -1624,17 +1624,9 @@ mod tests {
     async fn content_requests_overlap_with_a_bound_and_reuse_completed_streams() {
         use futures_util::FutureExt as _;
 
-        let mut senders = Vec::new();
-        let mut streams = Vec::new();
-        for _ in 0..CONTENT_CONCURRENCY {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            reply(&sender, StreamRole::Content, &Response::Acknowledged);
-            senders.push(sender);
-            streams.push(OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            });
+        let (senders, streams) = opening_streams(CONTENT_CONCURRENCY);
+        for sender in &senders {
+            reply(sender, StreamRole::Content, &Response::Acknowledged);
         }
         let (client, _events) = opening_client_with_streams(None, streams).await;
         let mut requests: Vec<_> = (0..CONTENT_CONCURRENCY)
@@ -1680,25 +1672,11 @@ mod tests {
         use futures_util::FutureExt as _;
 
         for opening_ready in [false, true] {
-            let (active, incoming) = mpsc::unbounded_channel();
-            let (opening, opening_incoming) = mpsc::unbounded_channel();
+            let (active, first_stream) = opening_stream();
+            let (opening, second_stream) = opening_stream();
             reply(&active, StreamRole::Content, &Response::Acknowledged);
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![
-                    OpeningStream {
-                        incoming,
-                        cancelled: None,
-                        received: None,
-                    },
-                    OpeningStream {
-                        incoming: opening_incoming,
-                        cancelled: None,
-                        received: None,
-                    },
-                ],
-            )
-            .await;
+            let (client, _events) =
+                opening_client_with_streams(None, vec![first_stream, second_stream]).await;
             let mut first = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
             let mut second = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
             assert!(first.as_mut().now_or_never().is_none());
@@ -1753,17 +1731,7 @@ mod tests {
             }
         }
 
-        let mut senders = Vec::new();
-        let mut streams = Vec::new();
-        for _ in 0..3 {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            senders.push(sender);
-            streams.push(OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            });
-        }
+        let (senders, streams) = opening_streams(3);
         reply(&senders[0], StreamRole::Content, &Response::Acknowledged);
         let (client, _events) = opening_client_with_streams(None, streams).await;
         let mut first = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
@@ -1813,16 +1781,8 @@ mod tests {
         use futures_util::FutureExt as _;
 
         for close_pool in [false, true] {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                }],
-            )
-            .await;
+            let (sender, stream) = opening_stream();
+            let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
             let mut request = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
             assert!(request.as_mut().now_or_never().is_none());
             if close_pool {
@@ -1852,17 +1812,7 @@ mod tests {
     async fn cancelled_callers_cannot_exceed_the_total_content_stream_budget() {
         use futures_util::FutureExt as _;
 
-        let mut senders = Vec::new();
-        let mut streams = Vec::new();
-        for _ in 0..CONTENT_CONCURRENCY {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            senders.push(sender);
-            streams.push(OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            });
-        }
+        let (senders, streams) = opening_streams(CONTENT_CONCURRENCY);
         let (client, _events) = opening_client_with_streams(None, streams).await;
         let mut requests: Vec<_> = (0..CONTENT_CONCURRENCY)
             .map(|_| Box::pin(client.content_request(protocol::Request::LatestSnapshot)))
@@ -1907,25 +1857,11 @@ mod tests {
     async fn unused_opening_failure_is_reported_by_the_next_acquisition() {
         use futures_util::FutureExt as _;
 
-        let (active, incoming) = mpsc::unbounded_channel();
-        let (opening, pending) = mpsc::unbounded_channel();
+        let (active, first_stream) = opening_stream();
+        let (opening, second_stream) = opening_stream();
         reply(&active, StreamRole::Content, &Response::Acknowledged);
-        let (client, _events) = opening_client_with_streams(
-            None,
-            vec![
-                OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                },
-                OpeningStream {
-                    incoming: pending,
-                    cancelled: None,
-                    received: None,
-                },
-            ],
-        )
-        .await;
+        let (client, _events) =
+            opening_client_with_streams(None, vec![first_stream, second_stream]).await;
         let mut first = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
         assert!(first.as_mut().now_or_never().is_none());
         tokio::task::yield_now().await;
@@ -1964,16 +1900,8 @@ mod tests {
         use futures_util::FutureExt as _;
 
         for explicit_close in [false, true] {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                }],
-            )
-            .await;
+            let (sender, stream) = opening_stream();
+            let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
             let pool = Arc::downgrade(&client.content_pool);
             let mut request = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
             assert!(request.as_mut().now_or_never().is_none());
@@ -2010,7 +1938,7 @@ mod tests {
             ),
             (UploadOutcome::Complete, false),
         ] {
-            let (sender, incoming) = mpsc::unbounded_channel();
+            let (sender, stream) = opening_stream();
             reply(&sender, StreamRole::Content, &Response::Acknowledged);
             reply(
                 &sender,
@@ -2021,15 +1949,7 @@ mod tests {
                 reply(&sender, StreamRole::Content, &Response::ResponseComplete);
             }
             drop(sender);
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                }],
-            )
-            .await;
+            let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
             assert!(client.put_nodes(batch.clone()).await.is_err());
             assert_eq!(content_counts(&client), (0, 0, 0));
             assert_eq!(
@@ -2041,7 +1961,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn batch_failure_survives_a_stalled_completion_without_retry() {
-        let (sender, incoming) = mpsc::unbounded_channel();
+        let (sender, stream) = opening_stream();
         reply(&sender, StreamRole::Content, &Response::Acknowledged);
         reply(
             &sender,
@@ -2051,15 +1971,7 @@ mod tests {
                 message: "reopen required".into(),
             },
         );
-        let (client, _events) = opening_client_with_streams(
-            None,
-            vec![OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            }],
-        )
-        .await;
+        let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
         let first = BlobTreeNode::default();
         let parent = BlobTreeNode::new(vec![BlobTreeId::from(first.id())]);
         let error = client.put_nodes(vec![first, parent]).await.unwrap_err();
@@ -2070,17 +1982,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn batch_deadline_stops_after_three_bisections_even_with_multiple_nodes_left() {
-        let mut peers = Vec::new();
-        let mut streams = Vec::new();
-        for _ in 0..5 {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            reply(&sender, StreamRole::Content, &Response::Acknowledged);
-            peers.push(sender);
-            streams.push(OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            });
+        let (peers, streams) = opening_streams(5);
+        for sender in &peers {
+            reply(sender, StreamRole::Content, &Response::Acknowledged);
         }
         let (client, _events) = opening_client_with_streams(None, streams).await;
         // The first branch still contains two distinct nodes at the retry limit.
@@ -2113,16 +2017,12 @@ mod tests {
             Some(UploadOutcome::Missing(external, vec![])),
             Some(UploadOutcome::Missing(supplied, vec![])),
         ] {
-            let (stalled, incoming) = mpsc::unbounded_channel();
+            let (stalled, stream) = opening_stream();
             reply(&stalled, StreamRole::Content, &Response::Acknowledged);
-            let mut streams = vec![OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            }];
+            let mut streams = vec![stream];
             let mut batch = vec![child.clone()];
             if let Some(outcome) = suffix.clone() {
-                let (sender, incoming) = mpsc::unbounded_channel();
+                let (sender, stream) = opening_stream();
                 reply(&sender, StreamRole::Content, &Response::Acknowledged);
                 // Only the first half references the external child. Reversing the halves
                 // would turn this valid request for repair into a foreign dependency.
@@ -2139,11 +2039,7 @@ mod tests {
                     );
                     reply(&sender, StreamRole::Content, &Response::ResponseComplete);
                 }
-                streams.push(OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                });
+                streams.push(stream);
                 batch.push(BlobTreeNode::new(vec![supplied]));
             }
             let (client, _events) = opening_client_with_streams(None, streams).await;
@@ -2170,17 +2066,9 @@ mod tests {
         use futures_util::FutureExt as _;
 
         for cancelled in [true, false] {
-            let mut senders = Vec::new();
-            let mut streams = Vec::new();
-            for _ in 0..2 {
-                let (sender, incoming) = mpsc::unbounded_channel();
-                reply(&sender, StreamRole::Content, &Response::Acknowledged);
-                senders.push(sender);
-                streams.push(OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                });
+            let (mut senders, streams) = opening_streams(2);
+            for sender in &senders {
+                reply(sender, StreamRole::Content, &Response::Acknowledged);
             }
             let (client, _events) = opening_client_with_streams(None, streams).await;
             let mut request = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
@@ -2244,19 +2132,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_different_hint_leaves_the_opening_load_for_a_matching_caller() {
-        let (sender, incoming) = mpsc::unbounded_channel();
+        let (sender, stream) = opening_stream();
         reply(&sender, StreamRole::Content, &Response::Acknowledged);
         reply(&sender, StreamRole::Content, &Response::Snapshot(None));
         reply(&sender, StreamRole::Content, &Response::ResponseComplete);
-        let (client, events) = opening_client_with_streams(
-            None,
-            vec![OpeningStream {
-                incoming,
-                cancelled: None,
-                received: None,
-            }],
-        )
-        .await;
+        let (client, events) = opening_client_with_streams(None, vec![stream]).await;
         let hint = sea_core::BlobTreeHint::default();
         let mut different = hint;
         different.blob_child_prefix ^= 1;
@@ -2683,17 +2563,9 @@ mod tests {
     async fn finite_blob_tree_reads_reuse_only_completed_streams_and_require_progress() {
         use futures_util::FutureExt as _;
         for response in [None, Some(3), Some(4)] {
-            let (sender, incoming) = mpsc::unbounded_channel();
+            let (sender, stream) = opening_stream();
             reply(&sender, StreamRole::Content, &Response::Acknowledged);
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                }],
-            )
-            .await;
+            let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
             let id = BlobId::for_bytes(&[3]);
             let mut items = client.get_blob_trees(
                 vec![
@@ -2742,23 +2614,14 @@ mod tests {
     #[tokio::test]
     async fn snapshot_pump_explicitly_cancels_transport_on_drop_or_receive_failure() {
         for drop_owner in [true, false] {
-            let (events, incoming) = mpsc::unbounded_channel();
-            let (snapshots, snapshot_incoming) = mpsc::unbounded_channel();
+            let (events, event_stream) = opening_stream();
+            let (snapshots, mut snapshot_stream) = opening_stream();
             let (cancelled, cancellation) = oneshot::channel();
+            snapshot_stream.cancelled = Some(cancelled);
+            let streams = VecDeque::from([event_stream, snapshot_stream]);
             let client = Client::new(
                 OpeningTransport {
-                    streams: std::sync::Mutex::new(VecDeque::from([
-                        OpeningStream {
-                            incoming,
-                            cancelled: None,
-                            received: None,
-                        },
-                        OpeningStream {
-                            incoming: snapshot_incoming,
-                            cancelled: Some(cancelled),
-                            received: None,
-                        },
-                    ])),
+                    streams: std::sync::Mutex::new(streams),
                 },
                 protocol::Limits::default(),
             );

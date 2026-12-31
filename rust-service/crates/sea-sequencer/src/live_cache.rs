@@ -773,10 +773,16 @@ mod tests {
 
     #[tokio::test]
     async fn pressure_waits_do_not_retain_the_cache_and_termination_is_not_readiness() {
-        for terminal in [
-            Terminal::Closed,
-            Terminal::RecoveryRequired,
-            Terminal::Storage(Arc::new(std::io::Error::other("failed opening"))),
+        use std::mem::discriminant;
+
+        let failure = Arc::new(std::io::Error::other("failed opening"));
+        for (terminal, expected) in [
+            (Terminal::Closed, SessionError::Closed),
+            (Terminal::RecoveryRequired, SessionError::RecoveryRequired),
+            (
+                Terminal::Storage(failure.clone()),
+                SessionError::StorageInvalidated(failure),
+            ),
         ] {
             let cache = LiveCache::new(None);
             let pressure = cache.pressure();
@@ -788,17 +794,12 @@ mod tests {
             tokio::pin!(below, above);
             assert!(futures_util::poll!(&mut below).is_pending());
             assert!(futures_util::poll!(&mut above).is_pending());
-            cache.terminate(terminal.clone());
-            assert_eq!(
-                std::mem::discriminant(&below.await.unwrap_err()),
-                std::mem::discriminant(&terminal.error())
-            );
-            assert!(above.await.is_err());
+            cache.terminate(terminal);
+            let cause = discriminant(&expected);
+            assert_eq!(discriminant(&below.await.unwrap_err()), cause);
+            assert_eq!(discriminant(&above.await.unwrap_err()), cause);
             cache.terminate(Terminal::Closed);
-            assert_eq!(
-                std::mem::discriminant(&pressure.current().unwrap_err()),
-                std::mem::discriminant(&terminal.error())
-            );
+            assert_eq!(discriminant(&pressure.current().unwrap_err()), cause);
             check_accounting(&cache);
             assert_eq!(cache.stats(), LiveCacheStats::default());
         }

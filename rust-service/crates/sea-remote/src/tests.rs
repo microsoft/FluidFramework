@@ -50,6 +50,15 @@ struct Provider(Arc<Mutex<Service>>);
 /// One exclusive provider opening.
 struct Connection(Arc<Mutex<Service>>);
 
+impl Service {
+    /// Pairs an isolated adapter with direct access to its provider state for fault injection.
+    fn fixture(self) -> (Arc<Mutex<Self>>, Storage<Provider>) {
+        let service = Arc::new(Mutex::new(self));
+        let storage = Storage::new(Provider(service.clone()));
+        (service, storage)
+    }
+}
+
 impl Connection {
     /// Models an atomic provider group whose acknowledgment can be interrupted or lost.
     async fn publish(&mut self, records: Vec<Bytes>) -> Result<Vec<u64>> {
@@ -160,8 +169,7 @@ impl Journal for Connection {
 #[tokio::test]
 async fn missing_children_are_not_journal_mutations_or_terminal_failures() {
     use sea_core::storage::NodePublication;
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     let blobs = view.blobs();
     let leaf = BlobTreeId::from(BlobId::for_bytes(b"leaf"));
@@ -212,8 +220,7 @@ async fn event_groups_obey_count_and_exact_byte_limits() {
             vec![2, 1],
         ),
     ] {
-        let service = Arc::new(Mutex::new(Service::default()));
-        let storage = Storage::new(Provider(service.clone()));
+        let (service, storage) = Service::default().fixture();
         let (_, view) = storage.create_view().await.unwrap();
         let count = values.len();
         let results = view.append_batch(values).await;
@@ -243,8 +250,7 @@ async fn event_groups_obey_count_and_exact_byte_limits() {
 
 #[tokio::test]
 async fn batch_input_error_commits_only_the_valid_prefix() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     let results = view
         .append_batch(vec![
@@ -264,8 +270,7 @@ async fn batch_input_error_commits_only_the_valid_prefix() {
 #[tokio::test]
 async fn interrupted_group_poisons_head_and_prefetched_reads_until_recovery() {
     for cancelled in [false, true] {
-        let service = Arc::new(Mutex::new(Service::default()));
-        let storage = Storage::new(Provider(service.clone()));
+        let (service, storage) = Service::default().fixture();
         let (id, view) = storage.create_view().await.unwrap();
         assert!(
             view.append_batch(vec![(Bytes::new(), None); 3])
@@ -320,8 +325,7 @@ async fn interrupted_group_poisons_head_and_prefetched_reads_until_recovery() {
 
 #[tokio::test]
 async fn bounded_replay_pages_over_interleaved_journal_records() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     for _ in 0..3 {
         assert!(
@@ -381,8 +385,7 @@ async fn bounded_replay_pages_over_interleaved_journal_records() {
 #[tokio::test]
 async fn uncertain_and_cancelled_appends_poison_heads_until_fenced_recovery() {
     for cancelled in [false, true] {
-        let service = Arc::new(Mutex::new(Service::default()));
-        let storage = Storage::new(Provider(service.clone()));
+        let (service, storage) = Service::default().fixture();
         let (id, view) = storage.create_view().await.unwrap();
         {
             let mut backend = service.lock().unwrap();
@@ -462,11 +465,11 @@ async fn recovery_rejects_corruption_and_missing_dependency_without_exposing_a_p
             event.clone(),
         ];
         records.extend(suffix);
-        let service = Arc::new(Mutex::new(Service {
+        let (service, storage) = Service {
             records,
             ..Service::default()
-        }));
-        let storage = Storage::new(Provider(service.clone()));
+        }
+        .fixture();
         let error = storage
             .create_view()
             .await
@@ -482,8 +485,7 @@ async fn recovery_rejects_corruption_and_missing_dependency_without_exposing_a_p
 
 #[tokio::test]
 async fn recovery_and_page_fetch_require_live_ownership() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let loss = Error::new(ErrorKind::Conflict, "ownership lost");
     service.lock().unwrap().check_error = Some(loss.clone());
     let error = storage.create_document().await.err().expect("lost lease");
@@ -514,8 +516,7 @@ async fn recovery_and_page_fetch_require_live_ownership() {
 
 #[tokio::test]
 async fn flush_and_shutdown_wait_for_admitted_mutations() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     service.lock().unwrap().pause = true;
     let mut shutdown = Box::pin(storage.shutdown());
@@ -535,11 +536,11 @@ async fn flush_and_shutdown_wait_for_admitted_mutations() {
 async fn cancelled_reopen_preserves_the_release_barrier() {
     for shutdown in [false, true] {
         let (settle, release) = tokio::sync::oneshot::channel();
-        let service = Arc::new(Mutex::new(Service {
+        let (service, storage) = Service {
             release: Some(release),
             ..Service::default()
-        }));
-        let storage = Storage::new(Provider(service.clone()));
+        }
+        .fixture();
         let (id, view) = storage.create_view().await.unwrap();
         drop(view);
         // Poll once and drop the waiter while the provider cannot yet finish close.
@@ -572,11 +573,11 @@ async fn cancelled_reopen_preserves_the_release_barrier() {
 async fn cancelled_reopen_reports_release_failure_to_flush_or_reopen() {
     for flush in [false, true] {
         let (settle, release) = tokio::sync::oneshot::channel();
-        let service = Arc::new(Mutex::new(Service {
+        let (service, storage) = Service {
             release: Some(release),
             ..Service::default()
-        }));
-        let storage = Storage::new(Provider(service.clone()));
+        }
+        .fixture();
         let (id, view) = storage.create_view().await.unwrap();
         drop(view);
         assert!(storage.open_view(&id).now_or_never().is_none());
@@ -607,8 +608,7 @@ async fn cancelled_reopen_reports_release_failure_to_flush_or_reopen() {
 
 #[tokio::test]
 async fn stream_and_handle_each_retain_the_opening_until_release() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (id, view) = storage.create_view().await.unwrap();
     let handle = view.append(Bytes::new(), None).await.unwrap();
     let stream = view.read(None, None);
@@ -631,8 +631,7 @@ async fn stream_and_handle_each_retain_the_opening_until_release() {
 
 #[tokio::test]
 async fn recovered_snapshots_keep_sparse_bounds() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let created = storage.create_document().await.unwrap();
     let parts = created.components;
     let root = parts
@@ -706,8 +705,7 @@ async fn recovered_snapshots_keep_sparse_bounds() {
 
 #[tokio::test]
 async fn matching_identities_cannot_substitute_for_fresh_handles() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (id, view) = storage.create_view().await.unwrap();
     let root = view
         .blobs()
@@ -855,11 +853,11 @@ fn provider_bounds_include_framing_and_strict_location_order() {
 #[tokio::test]
 async fn malformed_commit_locations_poison_the_whole_attempt() {
     for locations in [vec![0], vec![0, 0]] {
-        let service = Arc::new(Mutex::new(Service {
+        let (service, storage) = Service {
             locations: Some(locations),
             ..Service::default()
-        }));
-        let storage = Storage::new(Provider(service.clone()));
+        }
+        .fixture();
         let (_, view) = storage.create_view().await.unwrap();
         let results = view.append_batch(vec![(Bytes::new(), None); 2]).await;
         assert_eq!(results.len(), 2);
@@ -873,8 +871,7 @@ async fn malformed_commit_locations_poison_the_whole_attempt() {
 
 #[tokio::test]
 async fn checked_non_event_cannot_satisfy_an_indexed_read() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     let handle = view.append(Bytes::new(), None).await.unwrap();
     service.lock().unwrap().records[0] = Record::Checkpoint(Bytes::from_static(b"x"))
@@ -895,7 +892,7 @@ async fn checked_non_event_cannot_satisfy_an_indexed_read() {
 
 #[tokio::test]
 async fn idle_live_read_releases_the_writer_and_observes_new_entries() {
-    let storage = Storage::new(Provider(Arc::default()));
+    let (_, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     let mut stream = view.read(None, None);
     let mut next = stream.next();
@@ -918,7 +915,7 @@ async fn idle_live_read_releases_the_writer_and_observes_new_entries() {
 
 #[tokio::test]
 async fn invalid_ranges_and_shutdown_stop_delivery_without_advancing() {
-    let storage = Storage::new(Provider(Arc::default()));
+    let (_, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
     let bound = Some(EventPosition::new(2));
     for mut invalid in [view.read(None, bound), view.read(bound, None)] {
@@ -947,8 +944,7 @@ async fn invalid_ranges_and_shutdown_stop_delivery_without_advancing() {
 
 #[tokio::test]
 async fn checkpoint_replacement_is_independent_and_uncertainty_requires_recovery() {
-    let service = Arc::new(Mutex::new(Service::default()));
-    let storage = Storage::new(Provider(service.clone()));
+    let (service, storage) = Service::default().fixture();
     let (id, view) = storage.create_view().await.unwrap();
     assert_eq!(
         view.publish_checkpoint(Bytes::new())

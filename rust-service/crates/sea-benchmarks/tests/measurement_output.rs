@@ -1,6 +1,6 @@
 //! Verifies the result rows that consumers read from the benchmark executable.
 
-use sea_benchmarks::{BenchmarkResult, MeasurementBoundary, SCHEMA_VERSION};
+use sea_benchmarks::{BenchmarkResult, MeasurementBoundary};
 use std::process::Command;
 
 #[test]
@@ -39,7 +39,7 @@ fn measured_rows_exclude_warmups_and_identify_the_timed_boundary() {
             .collect();
         assert_eq!(rows.len(), 2);
         for (repetition, row) in (1..=2).zip(rows) {
-            assert_eq!(row.schema_version, SCHEMA_VERSION);
+            assert_eq!(row.schema_version, 3);
             assert_eq!(row.repetition, repetition);
             assert_eq!(row.measurement_boundary, boundary);
             assert_eq!(row.workload.warmup_repetitions, 1);

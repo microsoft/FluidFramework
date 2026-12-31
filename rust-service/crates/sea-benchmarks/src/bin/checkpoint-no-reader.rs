@@ -386,20 +386,16 @@ mod tests {
         let (_, view) = storage.create_view().await.unwrap();
         let sequencer = recover::<MemoryStorage>(view).await.unwrap();
         let session = sequencer.open_session(None).await.unwrap();
+        let submission = |sequence| EventSubmission {
+            reference: None,
+            event: Event {
+                payload: payload(sequence),
+                blob_tree: None,
+            },
+        };
         let mut receipts = Vec::new();
         for sequence in 1..=2 {
-            receipts.push(
-                session
-                    .submit(EventSubmission {
-                        reference: None,
-                        event: Event {
-                            payload: payload(sequence),
-                            blob_tree: None,
-                        },
-                    })
-                    .await
-                    .unwrap(),
-            );
+            receipts.push(session.submit(submission(sequence)).await.unwrap());
         }
         assert_eq!(
             verify_replay(&session, session.session_id(), &receipts).await,
@@ -424,18 +420,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        receipts.push(
-            session
-                .submit(EventSubmission {
-                    reference: None,
-                    event: Event {
-                        payload: payload(2),
-                        blob_tree: None,
-                    },
-                })
-                .await
-                .unwrap(),
-        );
+        receipts.push(session.submit(submission(2)).await.unwrap());
         assert!(
             verify_replay(&session, session.session_id(), &receipts)
                 .await

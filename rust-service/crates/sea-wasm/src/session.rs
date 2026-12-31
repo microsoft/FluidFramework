@@ -287,23 +287,22 @@ mod tests {
             .await
             .unwrap();
         coordination.next().await.unwrap().unwrap();
-        let published = session
-            .publish_snapshot(
-                None,
-                None,
-                SessionSnapshot {
-                    root: blob,
-                    at_event: position,
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(published.at_event, position);
+        let snapshot = SessionSnapshot {
+            root: blob,
+            at_event: position,
+        };
+        assert_eq!(
+            session
+                .publish_snapshot(None, None, snapshot)
+                .await
+                .unwrap(),
+            snapshot
+        );
         let loaded = session
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        assert_eq!(loaded.snapshot.unwrap().root, published.root);
+        assert_eq!(loaded.snapshot, Some(snapshot));
         session.close().await.unwrap();
     }
 

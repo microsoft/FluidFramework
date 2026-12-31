@@ -892,6 +892,22 @@ mod tests {
         drop(registration);
     }
 
+    /// All three read paths must report a broken snapshot dependency rather than skip it.
+    async fn assert_broken_snapshot(snapshots: &MemorySnapshotArchive, position: EventPosition) {
+        assert!(matches!(
+            snapshots.get_snapshot_at(position).await,
+            Err(MemoryStorageError::InconsistentHistory)
+        ));
+        assert!(matches!(
+            snapshots.latest_at_or_before(None).await,
+            Err(MemoryStorageError::InconsistentHistory)
+        ));
+        assert!(matches!(
+            collect_items(snapshots.read(None, Some(position))).await,
+            Err(MemoryStorageError::InconsistentHistory)
+        ));
+    }
+
     #[tokio::test]
     async fn snapshot_resolution_rejects_missing_event_dependency() {
         let storage = MemoryStorage::new();
@@ -907,18 +923,7 @@ mod tests {
             .await
             .unwrap();
         event.document.events.lock().unwrap().entries.clear();
-        assert!(matches!(
-            components.snapshots.get_snapshot_at(event.id()).await,
-            Err(MemoryStorageError::InconsistentHistory)
-        ));
-        assert!(matches!(
-            components.snapshots.latest_at_or_before(None).await,
-            Err(MemoryStorageError::InconsistentHistory)
-        ));
-        assert!(matches!(
-            collect_items(components.snapshots.read(None, Some(event.id()))).await,
-            Err(MemoryStorageError::InconsistentHistory)
-        ));
+        assert_broken_snapshot(&components.snapshots, event.id()).await;
     }
 
     #[tokio::test]
@@ -1180,15 +1185,13 @@ mod tests {
                 .flat_map(|worker| worker.join().unwrap())
                 .collect::<Vec<_>>()
         });
-        let positions: std::collections::BTreeSet<_> = handles
+        let mut positions: Vec<_> = handles
             .into_iter()
             .map(|handle| handle.unwrap().id())
             .collect();
-        assert_eq!(positions.len(), 32);
-        assert_eq!(
-            positions.iter().copied().collect::<Vec<_>>(),
-            (2..=33).map(EventPosition::new).collect::<Vec<_>>()
-        );
+        positions.sort_unstable();
+        let expected: Vec<_> = (2..=33).map(EventPosition::new).collect();
+        assert_eq!(positions, expected);
         let head = view.head().await.unwrap();
         assert_eq!(head, positions.last().copied());
         assert_eq!(
@@ -1493,18 +1496,7 @@ mod tests {
             .unwrap()
             .blobs
             .clear();
-        assert!(matches!(
-            components.snapshots.get_snapshot_at(first.id()).await,
-            Err(MemoryStorageError::InconsistentHistory)
-        ));
-        assert!(matches!(
-            components.snapshots.latest_at_or_before(None).await,
-            Err(MemoryStorageError::InconsistentHistory)
-        ));
-        assert!(matches!(
-            collect_items(components.snapshots.read(None, Some(first.id()))).await,
-            Err(MemoryStorageError::InconsistentHistory)
-        ));
+        assert_broken_snapshot(&components.snapshots, first.id()).await;
         drop(components);
         assert!(matches!(
             storage.open_document(&created.id).await,

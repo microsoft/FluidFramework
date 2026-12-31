@@ -202,7 +202,7 @@ impl BlobStore for ContentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::StoreConfig;
+    use crate::{StoreConfig, tests::test_directory};
     use std::fs;
 
     #[test]
@@ -236,7 +236,7 @@ mod tests {
 
     #[tokio::test]
     async fn closure_provenance_reopen_and_missing_dependency() {
-        let root = PathBuf::from("target").join(format!("sea-next-content-{}", std::process::id()));
+        let root = test_directory();
         let store = ContentStore::open(root.join("first"), StoreConfig::default()).unwrap();
         let other = ContentStore::open(root.join("other"), StoreConfig::default()).unwrap();
         let blob = BlobStore::put_blob(&store, Bytes::from_static(b"content"))
@@ -326,8 +326,7 @@ mod tests {
 
     #[tokio::test]
     async fn trait_publication_and_resolution_validate_transitive_content() {
-        let root =
-            PathBuf::from("target").join(format!("sea-content-closure-{}", std::process::id()));
+        let root = test_directory();
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
         let leaf = BlobStore::put_blob(&store, Bytes::from_static(b"leaf"))
             .await
@@ -407,8 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn opened_blob_extents_survive_growth_and_reject_short_reads() {
-        let root =
-            PathBuf::from("target").join(format!("sea-content-bodies-{}", std::process::id()));
+        let root = test_directory();
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();
         let id = store.put_blob(&Bytes::from_static(b"content")).unwrap();
         let path = store.blobs.join(crate::hex(id.as_bytes()));

@@ -281,13 +281,22 @@ impl Executor {
 mod tests {
     use super::*;
 
-    /// Provides an ordered control operation without filesystem dependencies.
-    fn task(operation: impl FnOnce() -> Result<(), FileStorageError> + Send + 'static) -> Task {
-        Task {
-            records: Vec::new(),
-            events: false,
-            run: Box::new(move |_| operation()),
-        }
+    /// Admits a control operation without touching the filesystem or waiting for completion.
+    async fn admit_control(
+        executor: &Arc<Executor>,
+        bytes: usize,
+        operation: impl FnOnce() -> Result<(), FileStorageError> + Send + 'static,
+    ) -> Result<(), FileStorageError> {
+        executor
+            .admit(bytes, || {
+                let task = Task {
+                    records: Vec::new(),
+                    events: false,
+                    run: Box::new(move |_| operation()),
+                };
+                Ok(((), task))
+            })
+            .await
     }
 
     #[tokio::test]
@@ -339,37 +348,25 @@ mod tests {
         let executor = Executor::new(Arc::new(Semaphore::new(1)));
         let (release_first, first) = std::sync::mpsc::channel();
         let (release_later, later) = std::sync::mpsc::channel();
-        executor
-            .admit(1, || {
-                Ok((
-                    (),
-                    task(move || {
-                        first
-                            .recv_timeout(std::time::Duration::from_secs(5))
-                            .unwrap();
-                        Ok(())
-                    }),
-                ))
-            })
-            .await
-            .unwrap();
+        admit_control(&executor, 1, move || {
+            first
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
         let flush = executor.flush(false);
         tokio::pin!(flush);
         assert!(futures_util::poll!(&mut flush).is_pending());
-        executor
-            .admit(1, || {
-                Ok((
-                    (),
-                    task(move || {
-                        later
-                            .recv_timeout(std::time::Duration::from_secs(5))
-                            .unwrap();
-                        Ok(())
-                    }),
-                ))
-            })
-            .await
-            .unwrap();
+        admit_control(&executor, 1, move || {
+            later
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
         release_first.send(()).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(1), flush)
             .await
@@ -388,28 +385,18 @@ mod tests {
         let observations = Arc::new(Mutex::new(Vec::new()));
         for _ in 0..128 {
             let observed = observations.clone();
-            hot.admit(32 * 1024, || {
-                Ok((
-                    (),
-                    task(move || {
-                        observed.lock().unwrap().push("hot");
-                        Ok(())
-                    }),
-                ))
+            admit_control(&hot, 32 * 1024, move || {
+                observed.lock().unwrap().push("hot");
+                Ok(())
             })
             .await
             .unwrap();
         }
         tokio::task::yield_now().await;
         let observed = observations.clone();
-        cold.admit(1, || {
-            Ok((
-                (),
-                task(move || {
-                    observed.lock().unwrap().push("cold");
-                    Ok(())
-                }),
-            ))
+        admit_control(&cold, 1, move || {
+            observed.lock().unwrap().push("cold");
+            Ok(())
         })
         .await
         .unwrap();
@@ -433,12 +420,11 @@ mod tests {
         let workers = Arc::new(Semaphore::new(1));
         let held = workers.clone().acquire_owned().await.unwrap();
         let executor = Executor::new(workers);
-        executor
-            .admit(MAX_BYTES, || Ok(((), task(|| Ok(())))))
+        admit_control(&executor, MAX_BYTES, || Ok(()))
             .await
             .unwrap();
         let mut waiting = (0..MAX_REQUESTS)
-            .map(|_| Box::pin(executor.admit(1, || Ok(((), task(|| Ok(())))))))
+            .map(|_| Box::pin(admit_control(&executor, 1, || Ok(()))))
             .collect::<Vec<_>>();
         for future in &mut waiting {
             assert!(futures_util::poll!(future).is_pending());
@@ -461,21 +447,15 @@ mod tests {
             let workers = Arc::new(Semaphore::new(1));
             let held = workers.clone().acquire_owned().await.unwrap();
             let executor = Executor::new(workers);
-            executor
-                .admit(MAX_BYTES, || {
-                    Ok((
-                        (),
-                        task(move || {
-                            if fail {
-                                Err(FileStorageError::Ambiguous)
-                            } else {
-                                Ok(())
-                            }
-                        }),
-                    ))
-                })
-                .await
-                .unwrap();
+            admit_control(&executor, MAX_BYTES, move || {
+                if fail {
+                    Err(FileStorageError::Ambiguous)
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .unwrap();
             assert!(
                 executor
                     .admit::<()>(MAX_BYTES + 1, || unreachable!())
@@ -483,13 +463,13 @@ mod tests {
                     .is_err()
             );
             {
-                let waiting = executor.admit(MAX_BYTES, || Ok(((), task(|| Ok(())))));
+                let waiting = admit_control(&executor, MAX_BYTES, || Ok(()));
                 tokio::pin!(waiting);
                 assert!(futures_util::poll!(&mut waiting).is_pending());
                 assert!(executor.admit::<()>(1, || unreachable!()).await.is_err());
             }
             assert_eq!(executor.queue.lock().unwrap().accepted, 1);
-            let waiting = executor.admit(1, || Ok(((), task(|| Ok(())))));
+            let waiting = admit_control(&executor, 1, || Ok(()));
             tokio::pin!(waiting);
             assert!(futures_util::poll!(&mut waiting).is_pending());
             drop(held);

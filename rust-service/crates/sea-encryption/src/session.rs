@@ -263,7 +263,7 @@ mod tests {
     };
 
     /// Deterministic nonce source that records how many payloads request a nonce.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, Default)]
     struct CountingNonce {
         /// Shared request count used to detect skipped or repeated encryption.
         calls: Arc<AtomicUsize>,
@@ -286,6 +286,17 @@ mod tests {
         LocalSequencer::recover(view)
             .await
             .expect("recover the empty in-memory document")
+    }
+
+    /// Builds an unreferenced application event without a content tree.
+    fn submission(payload: &'static [u8]) -> EventSubmission {
+        EventSubmission {
+            reference: None,
+            event: Event {
+                payload: Bytes::from_static(payload),
+                blob_tree: None,
+            },
+        }
     }
 
     /// Immediately admits the fixed, small workload in the composed ordering regression.
@@ -323,13 +334,6 @@ mod tests {
             sea_core::policy::PolicySession::new(encrypted.clone(), Arc::new(OrderingPolicy));
         // Model the prior append's still-held encryption gate at its completion boundary.
         let preceding = encrypted.author_terminal.lock().await;
-        let submission = |payload| EventSubmission {
-            reference: None,
-            event: Event {
-                payload: Bytes::from_static(payload),
-                blob_tree: None,
-            },
-        };
         let mut first = wrapped.submit(submission(b"first"));
         assert!(first.as_mut().now_or_never().is_none());
         drop(preceding);
@@ -355,29 +359,21 @@ mod tests {
     #[tokio::test]
     async fn cancelled_gate_waiter_preserves_authority_and_does_not_encrypt() {
         let runtime = new_runtime().await;
-        let calls = Arc::new(AtomicUsize::new(0));
+        let nonces = CountingNonce::default();
         let encrypted = EncryptionSession::with_nonce_source(
             runtime.open_session(None).await.unwrap(),
             TestKeys::new(),
-            CountingNonce {
-                calls: calls.clone(),
-            },
+            nonces.clone(),
         );
         let clone = encrypted.clone();
         let preceding = encrypted.author_terminal.lock().await;
-        let submission = EventSubmission {
-            reference: None,
-            event: Event {
-                payload: Bytes::from_static(b"accepted"),
-                blob_tree: None,
-            },
-        };
+        let submission = submission(b"accepted");
         let mut cancelled = encrypted.submit(submission.clone());
         assert!(cancelled.as_mut().now_or_never().is_none());
         let mut successor = clone.submit(submission.clone());
         assert!(successor.as_mut().now_or_never().is_none());
         drop(cancelled);
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(nonces.calls.load(Ordering::SeqCst), 0);
         assert!(!*preceding);
         drop(preceding);
 
@@ -387,7 +383,7 @@ mod tests {
             .unwrap();
         let second = encrypted.submit(submission).await.unwrap();
         assert!(first < second);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(nonces.calls.load(Ordering::SeqCst), 2);
         assert!(!*encrypted.author_terminal.lock().await);
     }
 
@@ -410,14 +406,9 @@ mod tests {
         let runtime = new_runtime().await;
         let raw = runtime.open_session(None).await.unwrap();
         let keys = TestKeys::new();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let wrapped = EncryptionSession::with_nonce_source(
-            raw.clone(),
-            keys.clone(),
-            CountingNonce {
-                calls: calls.clone(),
-            },
-        );
+        let nonces = CountingNonce::default();
+        let wrapped =
+            EncryptionSession::with_nonce_source(raw.clone(), keys.clone(), nonces.clone());
         let payload = Bytes::from_static(b"application payload");
         let blob = wrapped.put_blob(payload.clone()).await.unwrap();
         let BlobTreeIdKind::Blob(id) = blob.kind() else {
@@ -476,7 +467,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(nonces.calls.load(Ordering::Relaxed), 2);
         let mut encoded = raw.read(None, Some(position));
         let mut decoded = wrapped.read(None, Some(position));
         let control = next_event(&mut encoded).await;
@@ -535,22 +526,14 @@ mod tests {
             .publish_snapshot(None, fence, snapshot)
             .await
             .unwrap();
-        assert_eq!(published.root, root);
-        assert_eq!(published.at_event, first);
-        assert_eq!(
-            wrapped
-                .get_snapshot(LoadStart::LatestSnapshot)
-                .await
-                .unwrap()
-                .unwrap()
-                .root,
-            root
-        );
+        assert_eq!(published, snapshot);
+        let latest = wrapped.get_snapshot(LoadStart::LatestSnapshot).await;
+        assert_eq!(latest.unwrap(), Some(snapshot));
         let mut loaded = wrapped
             .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
             .await
             .unwrap();
-        assert_eq!(loaded.snapshot.unwrap().at_event, first);
+        assert_eq!(loaded.snapshot, Some(snapshot));
         let content = loaded.content.next().await.unwrap().unwrap();
         assert_eq!(content.id(), root);
         assert!(matches!(content, BlobTreeItem::Blob { bytes, .. } if bytes.is_empty()));
@@ -619,16 +602,7 @@ mod tests {
             .put_blob(Bytes::from_static(b"not an envelope"))
             .await
             .unwrap();
-        let position = raw
-            .submit(EventSubmission {
-                reference: None,
-                event: Event {
-                    payload: Bytes::from_static(b"not an envelope"),
-                    blob_tree: None,
-                },
-            })
-            .await
-            .unwrap();
+        let position = raw.submit(submission(b"not an envelope")).await.unwrap();
         let wrapped = EncryptionSession::new(raw, TestKeys::new());
         let BlobTreeIdKind::Blob(id) = malformed_blob.kind() else {
             panic!("expected blob")
@@ -675,13 +649,7 @@ mod tests {
         let wrapped = EncryptionSession::new(raw.clone(), TestKeys::empty());
         wrapped.announce_membership(Bytes::new()).await.unwrap();
         let clone = wrapped.clone();
-        let submission = EventSubmission {
-            reference: None,
-            event: Event {
-                payload: Bytes::new(),
-                blob_tree: None,
-            },
-        };
+        let submission = submission(b"");
         assert!(matches!(
             wrapped.submit(submission.clone()).await,
             Err(EncryptionError::KeyUnavailable { .. })
@@ -759,23 +727,14 @@ mod tests {
     async fn equal_submissions_encrypt_independently_and_recheck_authority() {
         let runtime = new_runtime().await;
         let keys = TestKeys::new();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let nonces = CountingNonce {
-            calls: calls.clone(),
-        };
+        let nonces = CountingNonce::default();
         let first = EncryptionSession::with_nonce_source(
             runtime.open_session(None).await.unwrap(),
             keys.clone(),
             nonces.clone(),
         );
-        let submission = EventSubmission {
-            reference: None,
-            event: Event {
-                payload: Bytes::from_static(b"plaintext"),
-                blob_tree: None,
-            },
-        };
-        let position = first.submit(submission.clone()).await.unwrap();
+        let original = submission(b"plaintext");
+        let position = first.submit(original.clone()).await.unwrap();
         first.close().await.unwrap();
         keys.rotate();
         let reconnected = EncryptionSession::with_nonce_source(
@@ -783,29 +742,16 @@ mod tests {
             keys.clone(),
             nonces.clone(),
         );
-        assert!(reconnected.submit(submission.clone()).await.unwrap() > position);
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert!(reconnected.submit(original.clone()).await.unwrap() > position);
+        assert_eq!(nonces.calls.load(Ordering::Relaxed), 2);
         let other = EncryptionSession::with_nonce_source(
             runtime.open_session(None).await.unwrap(),
             keys,
             nonces,
         );
-        assert!(other.submit(submission.clone()).await.unwrap() > position);
-        let mut changed_submission = submission;
-        changed_submission.event.payload = Bytes::from_static(b"changed");
-        assert!(reconnected.submit(changed_submission).await.unwrap() > position);
-        assert!(
-            first
-                .submit(EventSubmission {
-                    reference: None,
-                    event: Event {
-                        payload: Bytes::new(),
-                        blob_tree: None
-                    }
-                })
-                .await
-                .is_err()
-        );
+        assert!(other.submit(original).await.unwrap() > position);
+        assert!(reconnected.submit(submission(b"changed")).await.unwrap() > position);
+        assert!(first.submit(submission(b"")).await.is_err());
     }
 
     /// Cancels after wrapper admission but before any inner append, then checks that clone
@@ -822,15 +768,8 @@ mod tests {
             std::future::pending::<()>().await;
         };
         assert!(preparation.now_or_never().is_none());
-        let submission = EventSubmission {
-            reference: None,
-            event: Event {
-                payload: Bytes::new(),
-                blob_tree: None,
-            },
-        };
         assert!(matches!(
-            clone.submit(submission).await,
+            clone.submit(submission(b"")).await,
             Err(EncryptionError::Closed)
         ));
         let observer = runtime.open_session(None).await.unwrap();

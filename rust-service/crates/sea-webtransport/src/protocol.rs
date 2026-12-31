@@ -2667,7 +2667,7 @@ mod tests {
         let node = sea_core::BlobTreeNode::new(vec![sea_core::BlobTreeId::from(
             sea_core::BlobId::for_bytes(b"leaf"),
         )]);
-        let cases = vec![
+        let mut cases = vec![
             (
                 StreamRole::Signal,
                 Request::OpenSignalStream(signals::OpenSignals {
@@ -2730,13 +2730,6 @@ mod tests {
             ),
             (
                 StreamRole::Snapshot,
-                Request::OpenSnapshotStream {
-                    authority: vec![7; 32],
-                    participation: SnapshotParticipation::SeaSelected,
-                },
-            ),
-            (
-                StreamRole::Snapshot,
                 Request::PublishSnapshot {
                     fence: Some(3),
                     expected_parent: None,
@@ -2786,35 +2779,31 @@ mod tests {
             (StreamRole::Snapshot, Request::LatestSnapshot),
             (StreamRole::Author, Request::Close),
         ];
-        for (role, request) in cases {
-            // Close and LatestSnapshot are valid outside their owning stream.
-            assert_eq!(request.kind().request_role(), Some(request.stream_role()));
-            assert!(request.kind().is_valid_on(request.stream_role()));
-            let encoded =
-                encode_request_frame(role, &request, Limits::default()).expect("request encoding");
-            assert_eq!(encoded[NETWORK_LENGTH_BYTES], u8::from(request.kind()));
-            let frame = decode_one_network_frame(&encoded);
-
-            assert_eq!(
-                decode_request_frame(role, &frame).expect("request decoding"),
-                request
-            );
-        }
         for participation in [
             SnapshotParticipation::ReadOnly,
             SnapshotParticipation::SeaSelected,
             SnapshotParticipation::ClientSelected,
         ] {
-            let request = Request::OpenSnapshotStream {
-                authority: vec![7; 32],
-                participation,
-            };
-            let encoded = encode_request_frame(StreamRole::Snapshot, &request, Limits::default())
-                .expect("snapshot participation encoding");
+            cases.push((
+                StreamRole::Snapshot,
+                Request::OpenSnapshotStream {
+                    authority: vec![7; 32],
+                    participation,
+                },
+            ));
+        }
+        for (role, request) in cases {
+            // Close and LatestSnapshot are valid outside their owning stream.
+            assert_eq!(request.kind().request_role(), Some(request.stream_role()));
+            assert!(request.kind().is_valid_on(request.stream_role()));
+            let encoded = encode_request_frame(role, &request, Limits::default())
+                .unwrap_or_else(|error| panic!("encoding {request:?}: {error}"));
+            assert_eq!(encoded[NETWORK_LENGTH_BYTES], u8::from(request.kind()));
             let frame = decode_one_network_frame(&encoded);
+
             assert_eq!(
-                decode_request_frame(StreamRole::Snapshot, &frame)
-                    .expect("snapshot participation decoding"),
+                decode_request_frame(role, &frame)
+                    .unwrap_or_else(|error| panic!("decoding {request:?}: {error}")),
                 request
             );
         }
@@ -3171,6 +3160,23 @@ mod tests {
         }
     }
 
+    /// Exercises the same hint in both demand and opening requests.
+    fn requests_with_hint(hint: LoadingHint) -> [Request; 2] {
+        [
+            Request::GetBlobTrees {
+                roots: Vec::new(),
+                hint: hint.clone(),
+            },
+            Request::OpenEventStream {
+                version: PROTOCOL_VERSION,
+                archive: vec![1],
+                intent: ArchiveIntent::Open,
+                resume_after: None,
+                hint,
+            },
+        ]
+    }
+
     #[test]
     fn loading_hint_versions_round_trip_and_unknown_payloads_are_preserved() {
         for blob_child_prefix in [0, 1, 2, u32::MAX] {
@@ -3200,19 +3206,7 @@ mod tests {
             let decoded = hint.decode().unwrap();
             assert_eq!(decoded.blob_child_prefix, 0);
             assert_eq!(decoded.max_extra_items, 0);
-            for request in [
-                Request::GetBlobTrees {
-                    roots: Vec::new(),
-                    hint: hint.clone(),
-                },
-                Request::OpenEventStream {
-                    version: PROTOCOL_VERSION,
-                    archive: vec![1],
-                    intent: ArchiveIntent::Open,
-                    resume_after: None,
-                    hint: hint.clone(),
-                },
-            ] {
+            for request in requests_with_hint(hint) {
                 let role = request.stream_role();
                 let encoded = encode_request_frame(role, &request, Limits::default()).unwrap();
                 assert_eq!(
@@ -3234,19 +3228,7 @@ mod tests {
                 hint.decode(),
                 Err(ProtocolError::InvalidPayload(_))
             ));
-            for request in [
-                Request::GetBlobTrees {
-                    roots: Vec::new(),
-                    hint: hint.clone(),
-                },
-                Request::OpenEventStream {
-                    version: PROTOCOL_VERSION,
-                    archive: vec![1],
-                    intent: ArchiveIntent::Open,
-                    resume_after: None,
-                    hint: hint.clone(),
-                },
-            ] {
+            for request in requests_with_hint(hint.clone()) {
                 let role = request.stream_role();
                 assert!(matches!(
                     encode_request_frame(role, &request, Limits::default()),

@@ -42,7 +42,7 @@ mod live_cache_tests;
 
 use super::{
     LocalSequencer, SessionError,
-    tests::{create_sequencer, member, submission},
+    tests::{create_sequencer, data, member, reopen, submission},
 };
 use sea_core::{SessionSnapshot, archive::SnapshotParticipation, storage::LoadStart};
 
@@ -465,10 +465,7 @@ async fn checkpoint_failure_stops_tail_growth_before_next_submission() {
             super::checkpoint::INTERVAL
         );
         drop((writer, runtime));
-        let recovered =
-            LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-                .await
-                .unwrap();
+        let recovered = reopen(&storage, &id).await;
         let mut state = recovered.runtime.lock().await;
         assert_eq!(
             state.applied_through.unwrap().get(),
@@ -493,11 +490,8 @@ async fn failed_reservations_expose_no_authority_and_recovery_skips_committed_ra
         assert!(runtime.runtime.lock().await.members.is_empty());
         assert!(runtime.open_session(None).await.is_err());
         drop(runtime);
-        let recovered =
-            LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-                .await
-                .unwrap();
-        let session = recovered.open_session(None).await.unwrap();
+        let recovered = reopen(&storage, &id).await;
+        let session = member(&recovered).await;
         assert_eq!(session.session_id().get(), expected);
     }
 }
@@ -514,19 +508,8 @@ async fn cancelled_reservations_require_recovery_before_allocating_again() {
         assert!(runtime.runtime.lock().await.members.is_empty());
         assert!(runtime.open_session(None).await.is_err());
         drop(runtime);
-        let recovered =
-            LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-                .await
-                .unwrap();
-        assert_eq!(
-            recovered
-                .open_session(None)
-                .await
-                .unwrap()
-                .session_id()
-                .get(),
-            expected
-        );
+        let recovered = reopen(&storage, &id).await;
+        assert_eq!(member(&recovered).await.session_id().get(), expected);
     }
 }
 
@@ -554,14 +537,11 @@ async fn interrupted_recovery_departures_are_not_duplicated_on_reopen() {
     ));
     assert!(recovery.as_mut().now_or_never().is_none());
     drop(recovery);
-    let recovered =
-        LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-            .await
-            .unwrap();
-    let observer = recovered.open_session(None).await.unwrap();
+    let recovered = reopen(&storage, &id).await;
+    let observer = member(&recovered).await;
     let mut history = observer.read(None, Some(EventPosition::new(4)));
     let mut departures = Vec::new();
-    while let Some(event) = super::tests::data(&mut history).await {
+    while let Some(event) = data(&mut history).await {
         if event.kind == sea_core::archive::SessionEventKind::Left {
             departures.push(event.session_id);
         }
@@ -645,6 +625,12 @@ async fn settles<Output>(future: impl std::future::Future<Output = Output>) -> O
         .expect("released work must settle")
 }
 
+/// Polls once without letting an exhausted Tokio budget masquerade as backpressure.
+#[track_caller]
+fn assert_pending_unconstrained(future: impl std::future::Future) {
+    assert!(tokio::task::unconstrained(future).now_or_never().is_none());
+}
+
 #[tokio::test]
 async fn idle_ready_submissions_apply_before_receipts_and_rejection_ends_authority() {
     let (storage, runtime) = fixture().await;
@@ -711,14 +697,14 @@ async fn buffered_submissions_preserve_first_poll_order_with_exhausted_budget() 
     assert_eq!(receipts.len(), 257);
     let mut replay = writer.read(None, receipts.last().copied());
     for (index, position) in receipts.iter().enumerate() {
-        let event = settles(super::tests::data(&mut replay)).await.unwrap();
+        let event = settles(data(&mut replay)).await.unwrap();
         assert_eq!(
             event.committed.event.payload,
             Bytes::from(index.to_string())
         );
         assert_eq!(event.committed.position, *position);
     }
-    assert!(settles(super::tests::data(&mut replay)).await.is_none());
+    assert!(settles(data(&mut replay)).await.is_none());
 }
 
 #[tokio::test]
@@ -736,11 +722,7 @@ async fn delayed_persistence_admits_a_bounded_ring_and_publishes_only_after_comm
         let mut pending = Vec::new();
         for member in &members {
             let mut future = Box::pin(member.submit(submission(b"queued")));
-            assert!(
-                tokio::task::unconstrained(future.as_mut())
-                    .now_or_never()
-                    .is_none()
-            );
+            assert_pending_unconstrained(future.as_mut());
             pending.push(future);
         }
         assert_eq!(runtime.pipeline.occupancy().0, 256);
@@ -758,7 +740,7 @@ async fn delayed_persistence_admits_a_bounded_ring_and_publishes_only_after_comm
         assert_eq!(runtime.pipeline.occupancy(), (0, 0));
         assert!(storage.events.batches.load(Ordering::SeqCst) > 0);
         for _ in 0..257 {
-            settles(super::tests::data(&mut reader)).await.unwrap();
+            settles(data(&mut reader)).await.unwrap();
         }
         while reader.next().now_or_never().is_some() {}
     }
@@ -782,20 +764,15 @@ async fn cancelled_admitted_entry_discards_queued_session_suffix_before_leave() 
     settles(writer.close()).await.unwrap();
     let mut reader = observer.read(None, Some(EventPosition::new(3)));
     assert_eq!(
-        super::tests::data(&mut reader).await.unwrap().kind,
+        data(&mut reader).await.unwrap().kind,
         sea_core::archive::SessionEventKind::Joined
     );
     assert_eq!(
-        super::tests::data(&mut reader)
-            .await
-            .unwrap()
-            .committed
-            .event
-            .payload,
+        data(&mut reader).await.unwrap().committed.event.payload,
         Bytes::from_static(b"first")
     );
     assert_eq!(
-        super::tests::data(&mut reader).await.unwrap().kind,
+        data(&mut reader).await.unwrap().kind,
         sea_core::archive::SessionEventKind::Left
     );
     assert_eq!(storage.events.calls.load(Ordering::SeqCst), 3);
@@ -994,11 +971,7 @@ async fn capacity_wait_preserves_same_session_order_and_failure_prefix() {
         input.event.payload = Bytes::from(vec![0; 3 * 1024 * 1024]);
         storage.events.arm(Failure::GateBefore);
         let mut blocked = Box::pin(leader.submit(input));
-        assert!(
-            tokio::task::unconstrained(blocked.as_mut())
-                .now_or_never()
-                .is_none()
-        );
+        assert_pending_unconstrained(blocked.as_mut());
         let mut input = submission(b"first");
         input.event.payload = Bytes::from(vec![0; 2 * 1024 * 1024]);
         if invalid {
@@ -1006,16 +979,8 @@ async fn capacity_wait_preserves_same_session_order_and_failure_prefix() {
         }
         let mut first = Box::pin(writer.submit(input));
         let mut second = Box::pin(cloned_writer.submit(submission(b"second")));
-        assert!(
-            tokio::task::unconstrained(first.as_mut())
-                .now_or_never()
-                .is_none()
-        );
-        assert!(
-            tokio::task::unconstrained(second.as_mut())
-                .now_or_never()
-                .is_none()
-        );
+        assert_pending_unconstrained(first.as_mut());
+        assert_pending_unconstrained(second.as_mut());
         assert_eq!(
             runtime.pipeline.occupancy().0,
             1,
@@ -1048,40 +1013,20 @@ async fn capacity_wait_cancellation_preserves_authority_and_close_needs_no_admis
         input.event.payload = Bytes::from(vec![0; 3 * 1024 * 1024]);
         storage.events.arm(Failure::GateBefore);
         let mut blocked = Box::pin(leader.submit(input));
-        assert!(
-            tokio::task::unconstrained(blocked.as_mut())
-                .now_or_never()
-                .is_none()
-        );
+        assert_pending_unconstrained(blocked.as_mut());
         let mut input = submission(b"first");
         input.event.payload = Bytes::from(vec![0; 2 * 1024 * 1024]);
         let mut first = Box::pin(writer.submit(input));
-        assert!(
-            tokio::task::unconstrained(first.as_mut())
-                .now_or_never()
-                .is_none()
-        );
+        assert_pending_unconstrained(first.as_mut());
         let mut cancelled_waiter = Box::pin(cloned_writer.submit(submission(b"cancelled-waiter")));
-        assert!(
-            tokio::task::unconstrained(cancelled_waiter.as_mut())
-                .now_or_never()
-                .is_none()
-        );
+        assert_pending_unconstrained(cancelled_waiter.as_mut());
         let mut second = Box::pin(cloned_writer.submit(submission(b"second")));
-        assert!(
-            tokio::task::unconstrained(second.as_mut())
-                .now_or_never()
-                .is_none()
-        );
+        assert_pending_unconstrained(second.as_mut());
         assert_eq!(runtime.pipeline.occupancy().0, 1);
         drop(cancelled_waiter);
         if close {
             let mut closing = Box::pin(writer.close());
-            assert!(
-                tokio::task::unconstrained(closing.as_mut())
-                    .now_or_never()
-                    .is_none()
-            );
+            assert_pending_unconstrained(closing.as_mut());
             storage.events.release.notify_one();
             settles(closing).await.unwrap();
             assert!(matches!(settles(first).await, Err(SessionError::Closed)));
@@ -1090,11 +1035,7 @@ async fn capacity_wait_cancellation_preserves_authority_and_close_needs_no_admis
             assert_eq!(storage.events.calls.load(Ordering::SeqCst), 1);
         } else {
             drop(first);
-            assert!(
-                tokio::task::unconstrained(second.as_mut())
-                    .now_or_never()
-                    .is_none()
-            );
+            assert_pending_unconstrained(second.as_mut());
             assert_eq!(
                 runtime.pipeline.occupancy().0,
                 2,
@@ -1181,7 +1122,7 @@ async fn cancelled_dispatched_same_session_batch_settles_before_leave_without_qu
     settles(writer.close()).await.unwrap();
     let mut reader = leader.read(None, Some(EventPosition::new(5)));
     let mut records = Vec::new();
-    while let Some(record) = settles(super::tests::data(&mut reader)).await {
+    while let Some(record) = settles(data(&mut reader)).await {
         records.push(record);
     }
     assert_eq!(records.len(), 5);
@@ -1231,10 +1172,7 @@ async fn batch_floor_does_not_invalidate_a_prepared_lower_reference() {
     assert_eq!(storage.events.batches.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.runtime.lock().await.minimum_reference, floor);
     drop((leader, writer, runtime));
-    let recovered =
-        LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-            .await
-            .unwrap();
+    let recovered = reopen(&storage, &id).await;
     assert_eq!(recovered.runtime.lock().await.minimum_reference, floor);
 }
 
@@ -1257,10 +1195,7 @@ async fn floor_advances_only_with_the_committed_event() {
         let expected = committed.then_some(initial);
         assert_eq!(runtime.runtime.lock().await.minimum_reference, expected);
         drop((session, runtime));
-        let recovered =
-            LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-                .await
-                .unwrap();
+        let recovered = reopen(&storage, &id).await;
         assert_eq!(recovered.runtime.lock().await.minimum_reference, expected);
     }
 }
@@ -1322,19 +1257,11 @@ async fn failed_reconciliation_blocks_mutation_and_absence_claims_until_recovery
         assert!(session.submit(submission(b"later")).await.is_err());
         assert_eq!(storage.events.calls.load(Ordering::SeqCst), 1);
         drop((session, runtime));
-        let recovered =
-            LocalSequencer::<FaultStorage>::recover(storage.open_view(&id).await.unwrap().unwrap())
-                .await
-                .unwrap();
+        let recovered = reopen(&storage, &id).await;
         let session = member(&recovered).await;
         let mut replay = session.read(None, None);
         assert_eq!(
-            super::tests::data(&mut replay)
-                .await
-                .unwrap()
-                .committed
-                .event
-                .payload,
+            data(&mut replay).await.unwrap().committed.event.payload,
             Bytes::from_static(b"uncertain")
         );
     }
@@ -1372,11 +1299,7 @@ async fn failed_reconciliation_prevents_terminal_leave_until_recovery() {
                 "failed close or shutdown must not release the unresolved view"
             );
             drop((session, runtime));
-            let recovered = LocalSequencer::<FaultStorage>::recover(
-                storage.open_view(&id).await.unwrap().unwrap(),
-            )
-            .await
-            .unwrap();
+            let recovered = reopen(&storage, &id).await;
             assert_eq!(storage.events.calls.load(Ordering::SeqCst), 3);
             let observer = member(&recovered).await;
             let head = observer
@@ -1389,11 +1312,9 @@ async fn failed_reconciliation_prevents_terminal_leave_until_recovery() {
                 .unwrap();
             let mut stream = observer.read(None, Some(head));
             let mut kinds = Vec::new();
-            while let Some(item) = stream.next().await {
-                if let sea_core::MonitoredStreamItem::Item(event) = item.unwrap() {
-                    assert_eq!(event.session_id, old_session);
-                    kinds.push(event.kind);
-                }
+            while let Some(event) = data(&mut stream).await {
+                assert_eq!(event.session_id, old_session);
+                kinds.push(event.kind);
             }
             assert_eq!(
                 kinds,
@@ -1452,22 +1373,16 @@ async fn cancelling_before_or_after_commit_retains_the_same_backend_future_until
             Err(SessionError::Closed)
         ));
         let mut replay = second.read(None, Some(accepted));
-        let cancelled = super::tests::data(&mut replay).await.unwrap();
+        let cancelled = data(&mut replay).await.unwrap();
         assert_eq!(cancelled.session_id, first.session);
         assert_eq!(
             cancelled.committed.event.payload,
             Bytes::from_static(b"cancelled")
         );
         assert!(cancelled.committed.position < accepted);
-        assert_eq!(
-            super::tests::data(&mut replay)
-                .await
-                .unwrap()
-                .committed
-                .position,
-            accepted
-        );
-        assert!(super::tests::data(&mut replay).await.is_none());
+        let next = data(&mut replay).await.unwrap();
+        assert_eq!(next.committed.position, accepted);
+        assert!(data(&mut replay).await.is_none());
         assert_eq!(storage.events.calls.load(Ordering::SeqCst), 2);
     }
 }

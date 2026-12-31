@@ -211,25 +211,12 @@ mod tests {
     fn assert_range_progress(
         progress: &MonitoredStreamProgress<EventPosition>,
         previous: Option<EventPosition>,
-        positions: &[u64],
-        stop: u64,
-        empty: bool,
+        remaining: &[EventPosition],
     ) {
         assert_eq!(progress.previous, previous);
-        let remaining: Vec<_> = positions
-            .iter()
-            .copied()
-            .filter(|ordinal| {
-                !empty && Some(EventPosition::new(*ordinal)) > previous && *ordinal <= stop
-            })
-            .collect();
         assert_eq!(
             progress.latest_known,
-            remaining
-                .last()
-                .copied()
-                .map(EventPosition::new)
-                .or(previous)
+            remaining.last().copied().or(previous)
         );
         assert_eq!(
             progress.status,
@@ -265,8 +252,14 @@ mod tests {
 
                     let empty = after.is_some_and(|after| after >= stop);
                     let invalid = !empty && (after > head || Some(stop) > head);
-                    let mut previous = initial.previous;
-                    let mut delivered = Vec::new();
+                    let expected: Vec<_> = positions
+                        .iter()
+                        .copied()
+                        .filter(|ordinal| !invalid && Some(*ordinal) > after && *ordinal <= stop)
+                        .map(EventPosition::new)
+                        .collect();
+                    let mut remaining = expected.as_slice();
+                    let mut previous = after.map(EventPosition::new);
                     let mut errors = 0;
                     let mut completed = false;
                     for _ in 0..positions.len() + 3 {
@@ -284,32 +277,22 @@ mod tests {
                             Some(Ok(item)) => {
                                 assert!(!invalid);
                                 if let MonitoredStreamItem::Item(position) = item {
-                                    assert!(Some(position) > previous);
-                                    previous = Some(position);
-                                    delivered.push(position.get());
+                                    previous = remaining.split_off_first().copied();
+                                    assert_eq!(
+                                        Some(position),
+                                        previous,
+                                        "after={after:?}, stop={stop}"
+                                    );
                                 } else if let MonitoredStreamItem::Progress(progress) = item {
                                     assert_eq!(progress, stream.progress());
                                 }
-                                assert_range_progress(
-                                    &stream.progress(),
-                                    previous,
-                                    &positions,
-                                    stop,
-                                    empty,
-                                );
+                                assert_range_progress(&stream.progress(), previous, remaining);
                             }
                         }
                     }
                     assert!(completed, "finite read must terminate");
                     assert_eq!(errors, usize::from(invalid));
-                    let expected: Vec<_> = positions
-                        .iter()
-                        .copied()
-                        .filter(|ordinal| {
-                            !invalid && !empty && Some(*ordinal) > after && *ordinal <= stop
-                        })
-                        .collect();
-                    assert_eq!(delivered, expected);
+                    assert!(remaining.is_empty(), "undelivered positions: {remaining:?}");
                     assert!(matches!(stream.next().now_or_never(), Some(None)));
                 }
             }

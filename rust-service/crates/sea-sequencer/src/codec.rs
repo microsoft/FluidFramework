@@ -170,6 +170,17 @@ pub(super) fn take_position<Error>(
 mod tests {
     use super::*;
 
+    /// Wraps the encoded payload at a position after the test submission's reference.
+    fn record(payload: Bytes) -> CommittedEvent {
+        CommittedEvent {
+            position: EventPosition::new(3),
+            event: Event {
+                payload,
+                blob_tree: None,
+            },
+        }
+    }
+
     #[test]
     fn decoded_payload_has_exact_backing_and_does_not_retain_encoded_storage() {
         for kind in [
@@ -197,13 +208,8 @@ mod tests {
                 backing[offset..offset + encoded.len()].copy_from_slice(&encoded);
                 let backing = std::sync::Arc::<[u8]>::from(backing);
                 let weak = std::sync::Arc::downgrade(&backing);
-                let record = CommittedEvent {
-                    position: EventPosition::new(3),
-                    event: Event {
-                        payload: Bytes::from_owner(backing).slice(offset..offset + encoded.len()),
-                        blob_tree: None,
-                    },
-                };
+                let slice = Bytes::from_owner(backing).slice(offset..offset + encoded.len());
+                let record = record(slice);
                 let decoded = decode_committed::<std::io::Error>(&record).unwrap();
                 assert_eq!(decoded.kind, kind);
                 assert_eq!(decoded.reference, reference);
@@ -235,13 +241,7 @@ mod tests {
                 metadata,
             )
             .unwrap();
-            let mut record = CommittedEvent {
-                position: EventPosition::new(3),
-                event: Event {
-                    payload: encoded.clone(),
-                    blob_tree: None,
-                },
-            };
+            let mut record = record(encoded.clone());
             let decoded = decode_committed::<std::io::Error>(&record).unwrap();
             assert_eq!(decoded.kind, kind);
             assert_eq!(decoded.committed.event.payload.as_ref(), metadata);
@@ -273,13 +273,7 @@ mod tests {
             b"payload",
         )
         .unwrap();
-        let mut record = CommittedEvent {
-            position: EventPosition::new(3),
-            event: Event {
-                payload: encoded.clone(),
-                blob_tree: None,
-            },
-        };
+        let mut record = record(encoded.clone());
         let decoded = decode_committed::<std::io::Error>(&record).unwrap();
         assert_eq!(decoded.kind, SessionEventKind::Application);
         assert_eq!(

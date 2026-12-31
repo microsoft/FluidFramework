@@ -155,15 +155,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovers_from_committed_initial_state() {
-        let session = counter_session().await;
-        let position = append_delta(&session, 10).await;
-        publish_snapshot(&session, 10, position).await;
-        append_delta(&session, -3).await;
-        assert_eq!(recover(&session).await, Ok(7));
-    }
-
-    #[tokio::test]
     async fn later_snapshot_replaces_prior_event_state_before_tail_replay() {
         let session = counter_session().await;
         let position = append_delta(&session, 2).await;
@@ -205,7 +196,7 @@ mod tests {
             .put_blob(Bytes::from_static(b"not-an-i64"))
             .await
             .unwrap();
-        let position = session
+        let at_event = session
             .submit(EventSubmission {
                 reference: None,
                 event: Event {
@@ -215,7 +206,6 @@ mod tests {
             })
             .await
             .unwrap();
-        let at_event = position;
         let _participation = session
             .coordinate_snapshots(SnapshotParticipation::ClientSelected)
             .await

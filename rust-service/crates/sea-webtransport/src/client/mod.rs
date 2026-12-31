@@ -1486,10 +1486,9 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn shared_client_decodes_fragmented_and_coalesced_event_responses() {
-        let limits = protocol::Limits::default();
-        let opened = protocol::encode_response_frame(
+    /// Supplies the event authority used by scripted stream tests.
+    fn event_opened(limits: protocol::Limits) -> Vec<u8> {
+        protocol::encode_response_frame(
             StreamRole::Event,
             &Response::EventStreamOpened {
                 limits: protocol::Limits::uniform(1024),
@@ -1499,7 +1498,13 @@ mod tests {
             },
             limits,
         )
-        .expect("event stream opening");
+        .expect("event stream opening")
+    }
+
+    #[tokio::test]
+    async fn shared_client_decodes_fragmented_and_coalesced_event_responses() {
+        let limits = protocol::Limits::default();
+        let opened = event_opened(limits);
         let caught_up = protocol::encode_response_frame(
             StreamRole::Event,
             &Response::StreamProgress {
@@ -1546,17 +1551,7 @@ mod tests {
     #[tokio::test]
     async fn event_stream_cancel_delegates_to_transport() {
         let limits = protocol::Limits::default();
-        let opened = protocol::encode_response_frame(
-            StreamRole::Event,
-            &Response::EventStreamOpened {
-                limits: protocol::Limits::uniform(1024),
-                session: 1,
-                document: vec![8; 8],
-                authority: vec![9; 32],
-            },
-            limits,
-        )
-        .expect("event stream opening");
+        let opened = event_opened(limits);
         let cancelled = Arc::new(AtomicBool::new(false));
         let client = Client::new(
             ScriptedTransport {
@@ -1908,17 +1903,7 @@ mod tests {
     #[tokio::test]
     async fn shared_author_stream_binds_authority_and_orders_receipts() {
         let limits = protocol::Limits::default();
-        let event_opened = protocol::encode_response_frame(
-            StreamRole::Event,
-            &Response::EventStreamOpened {
-                limits: protocol::Limits::uniform(1024),
-                session: 1,
-                document: vec![8; 8],
-                authority: vec![9; 32],
-            },
-            limits,
-        )
-        .expect("event opening");
+        let event_opened = event_opened(limits);
         let author_opened =
             protocol::encode_response_frame(StreamRole::Author, &Response::Acknowledged, limits)
                 .expect("author opening");

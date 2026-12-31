@@ -366,7 +366,7 @@ mod tests {
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
 
     /// Keeps filesystem fixtures inside this checkout, independent of the host temporary directory.
-    fn test_directory() -> PathBuf {
+    pub(super) fn test_directory() -> PathBuf {
         let root = PathBuf::from("target").join(format!(
             "sea-content-addressed-{}-{}",
             std::process::id(),
@@ -488,16 +488,17 @@ mod tests {
             Bytes::from_static(b"max")
         );
         let blob = store.put_blob(&Bytes::from_static(b"ok")).unwrap();
-        fs::write(store.blobs.join(hex(blob.as_bytes())), b"four").unwrap();
+        let path = store.blobs.join(hex(blob.as_bytes()));
+        fs::write(&path, b"four").unwrap();
         assert!(matches!(
             store.get_blob(blob),
             Err(StoreError::Corrupt(
                 "stored object exceeds configured bound"
             ))
         ));
-        fs::write(store.blobs.join(hex(blob.as_bytes())), b"no").unwrap();
+        fs::write(&path, b"no").unwrap();
         assert_eq!(store.get_blob(blob).unwrap(), b"no"[..]);
-        fs::write(store.blobs.join(hex(blob.as_bytes())), b"n").unwrap();
+        fs::write(path, b"n").unwrap();
         assert_eq!(store.get_blob(blob).unwrap(), b"n"[..]);
         fs::remove_dir_all(root).unwrap();
     }
@@ -534,18 +535,15 @@ mod tests {
         .unwrap();
         let boundary_id = boundary_store.put_node(&node).unwrap();
         assert_eq!(boundary_store.get_node(boundary_id).unwrap(), node);
-        fs::write(
-            boundary_store.nodes.join(hex(boundary_id.as_bytes())),
-            [1; 33],
-        )
-        .unwrap();
+        let path = boundary_store.nodes.join(hex(boundary_id.as_bytes()));
+        fs::write(&path, [1; 33]).unwrap();
         assert!(matches!(
             boundary_store.get_node(boundary_id),
             Err(StoreError::Corrupt(
                 "stored object exceeds configured bound"
             ))
         ));
-        fs::remove_file(boundary_store.nodes.join(hex(boundary_id.as_bytes()))).unwrap();
+        fs::remove_file(path).unwrap();
         drop(boundary_store);
 
         let store = ContentStore::open(&root, StoreConfig::default()).unwrap();

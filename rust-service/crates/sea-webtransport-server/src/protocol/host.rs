@@ -590,6 +590,22 @@ mod tests {
         )
     }
 
+    /// Binds a fresh memory host and returns the certificate pin for its clients.
+    fn memory_server(
+        config: TransportConfig,
+    ) -> (WebTransportServer, wtransport::tls::Sha256Digest) {
+        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
+        let hash = identity.certificate_chain().as_slice()[0].hash();
+        let server = WebTransportServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            identity,
+            Arc::new(memory_host()),
+            config,
+        )
+        .unwrap();
+        (server, hash)
+    }
+
     #[tokio::test]
     async fn signal_admission_requires_existing_document_and_one_registration_per_connection() {
         use sea_core::signals::SeaSignals as _;
@@ -648,15 +664,7 @@ mod tests {
         use sea_core::signals::{
             SeaSignals, SignalDelivery, SignalEvent, SignalMember, SignalSubmission,
         };
-        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
-        let hash = identity.certificate_chain().as_slice()[0].hash();
-        let server = WebTransportServer::bind(
-            "127.0.0.1:0".parse().unwrap(),
-            identity,
-            Arc::new(memory_host()),
-            TransportConfig::default(),
-        )
-        .unwrap();
+        let (server, hash) = memory_server(TransportConfig::default());
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let exercise = async {
@@ -1171,19 +1179,11 @@ mod tests {
     async fn smaller_peer_can_read_a_document_with_large_blobs() {
         use sea_core::{BlobTreeHint, ClassifiedError, ErrorKind, SeaArchiveExt};
 
-        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
-        let hash = identity.certificate_chain().as_slice()[0].hash();
-        let server = WebTransportServer::bind(
-            "127.0.0.1:0".parse().unwrap(),
-            identity,
-            Arc::new(memory_host()),
-            TransportConfig {
-                max_frame_bytes: 1024,
-                max_blob_frame_bytes: Some(8192),
-                ..TransportConfig::default()
-            },
-        )
-        .unwrap();
+        let (server, hash) = memory_server(TransportConfig {
+            max_frame_bytes: 1024,
+            max_blob_frame_bytes: Some(8192),
+            ..TransportConfig::default()
+        });
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let connect = |archive: Bytes, max_blob_frame_bytes| {
@@ -1576,15 +1576,7 @@ mod tests {
 
     #[tokio::test]
     async fn replaced_event_authority_cannot_be_used_by_an_old_author_stream() {
-        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
-        let hash = identity.certificate_chain().as_slice()[0].hash();
-        let server = WebTransportServer::bind(
-            "127.0.0.1:0".parse().unwrap(),
-            identity,
-            Arc::new(memory_host()),
-            TransportConfig::default(),
-        )
-        .unwrap();
+        let (server, hash) = memory_server(TransportConfig::default());
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let serving = tokio::spawn(server.serve_until_shutdown());
@@ -1636,21 +1628,13 @@ mod tests {
 
     #[tokio::test]
     async fn immediate_shutdown_releases_session_without_reconnect_grace() {
-        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
-        let certificate_hash = identity.certificate_chain().as_slice()[0].hash();
-        let server = WebTransportServer::bind(
-            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-            identity,
-            Arc::new(memory_host()),
-            TransportConfig {
-                liveness: LivenessPolicy {
-                    reconnect_grace: Duration::from_secs(30),
-                    ..LivenessPolicy::default()
-                },
-                ..TransportConfig::default()
+        let (server, certificate_hash) = memory_server(TransportConfig {
+            liveness: LivenessPolicy {
+                reconnect_grace: Duration::from_secs(30),
+                ..LivenessPolicy::default()
             },
-        )
-        .unwrap();
+            ..TransportConfig::default()
+        });
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let measurements = server.measurement_handle();
@@ -1854,18 +1838,10 @@ mod tests {
 
     #[tokio::test]
     async fn server_survives_malformed_and_abandoned_response_streams() {
-        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
-        let certificate_hash = identity.certificate_chain().as_slice()[0].hash();
-        let server = WebTransportServer::bind(
-            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-            identity,
-            Arc::new(memory_host()),
-            TransportConfig {
-                operation_timeout: Duration::from_millis(50),
-                ..TransportConfig::default()
-            },
-        )
-        .unwrap();
+        let (server, certificate_hash) = memory_server(TransportConfig {
+            operation_timeout: Duration::from_millis(50),
+            ..TransportConfig::default()
+        });
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let serving = server.serve_until_shutdown();
@@ -2350,15 +2326,7 @@ mod tests {
 
     #[tokio::test]
     async fn raw_load_replenishes_event_window_and_completes_empty_content() {
-        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
-        let hash = identity.certificate_chain().as_slice()[0].hash();
-        let server = WebTransportServer::bind(
-            "127.0.0.1:0".parse().unwrap(),
-            identity,
-            Arc::new(memory_host()),
-            TransportConfig::default(),
-        )
-        .unwrap();
+        let (server, hash) = memory_server(TransportConfig::default());
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let serving = tokio::spawn(server.serve_until_shutdown());

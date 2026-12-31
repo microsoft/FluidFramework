@@ -293,16 +293,18 @@ mod tests {
     #[test]
     fn fixtures_are_deterministic_and_distinct() {
         let generator = FixtureGenerator::default();
-        for kind in [
-            FixtureKind::Empty,
-            FixtureKind::SmallCompressible,
-            FixtureKind::SmallIncompressible,
-            FixtureKind::LargeCompressible,
-            FixtureKind::LargeIncompressible,
-            FixtureKind::Snapshot,
+        for (kind, size) in [
+            (FixtureKind::Empty, 0),
+            (FixtureKind::SmallCompressible, 64),
+            (FixtureKind::SmallIncompressible, 64),
+            (FixtureKind::LargeCompressible, 65_536),
+            (FixtureKind::LargeIncompressible, 65_536),
+            (FixtureKind::Snapshot, 8),
         ] {
-            assert_eq!(generator.payload(kind, 7), generator.payload(kind, 7));
-            assert_eq!(generator.payload(kind, 7).len(), kind.payload_size());
+            let payload = generator.payload(kind, 7);
+            assert_eq!(kind.payload_size(), size, "{kind:?}");
+            assert_eq!(payload.len(), size, "{kind:?}");
+            assert_eq!(payload, generator.payload(kind, 7), "{kind:?}");
         }
         assert_ne!(
             generator.payload(FixtureKind::SmallIncompressible, 7),

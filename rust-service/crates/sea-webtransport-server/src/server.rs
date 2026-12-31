@@ -1673,7 +1673,7 @@ mod tests {
     use wtransport::ClientConfig;
 
     /// Records lifecycle callbacks and can reject an upload before reading its body.
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct AdmissionService {
         /// Reconnect-grace arguments in callback order.
         closures: Arc<Mutex<Vec<bool>>>,
@@ -1682,10 +1682,7 @@ mod tests {
 
     impl SeaServiceHost for AdmissionService {
         fn connect(&self, _liveness: LivenessPolicy) -> Arc<dyn SeaConnectionService> {
-            Arc::new(Self {
-                closures: self.closures.clone(),
-                tasks: self.tasks.clone(),
-            })
+            Arc::new(self.clone())
         }
     }
 
@@ -1782,6 +1779,22 @@ mod tests {
         finished: Arc<AtomicBool>,
     }
 
+    impl TestSend {
+        /// Records writes and completion independently for each simulated peer.
+        fn new(
+            stopped: watch::Receiver<bool>,
+            responses: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
+        ) -> Self {
+            Self {
+                writes: Arc::default(),
+                responses,
+                stopped,
+                fail: Arc::default(),
+                finished: Arc::default(),
+            }
+        }
+    }
+
     impl tokio::io::AsyncWrite for TestSend {
         fn poll_write(
             self: std::pin::Pin<&mut Self>,
@@ -1866,14 +1879,8 @@ mod tests {
             let (requests, receive) = tokio::sync::mpsc::unbounded_channel();
             let (output, responses) = tokio::sync::mpsc::unbounded_channel();
             let (stop, stopped) = watch::channel(false);
-            let aborted = Arc::new(AtomicBool::new(false));
-            let send = TestSend {
-                writes: Arc::new(AtomicUsize::new(0)),
-                responses: Some(output),
-                stopped,
-                fail: aborted.clone(),
-                finished: Arc::new(AtomicBool::new(false)),
-            };
+            let send = TestSend::new(stopped, Some(output));
+            let aborted = send.fail.clone();
             let opening = protocol::Response::EventStreamOpened {
                 limits: protocol::Limits::default(),
                 session: 1,
@@ -2111,13 +2118,7 @@ mod tests {
         let (response, polled, dropped) = pending_body(u64::MAX);
         let (output, mut responses) = tokio::sync::mpsc::unbounded_channel();
         let (_stop, stopped) = watch::channel(false);
-        let mut send = TestSend {
-            writes: Arc::default(),
-            responses: Some(output),
-            stopped,
-            fail: Arc::default(),
-            finished: Arc::default(),
-        };
+        let mut send = TestSend::new(stopped, Some(output));
         assert!(
             write_content_response(
                 &mut send,
@@ -2187,15 +2188,9 @@ mod tests {
             let (requests, receive) = tokio::sync::mpsc::unbounded_channel();
             let (output, responses) = tokio::sync::mpsc::unbounded_channel();
             let (stop, stopped) = watch::channel(false);
-            let aborted = Arc::new(AtomicBool::new(false));
-            let finished = Arc::new(AtomicBool::new(false));
-            let send = TestSend {
-                writes: Arc::default(),
-                responses: Some(output),
-                stopped,
-                fail: aborted.clone(),
-                finished: finished.clone(),
-            };
+            let send = TestSend::new(stopped, Some(output));
+            let aborted = send.fail.clone();
+            let finished = send.finished.clone();
             let role = protocol::StreamRole::Content;
             requests
                 .send(
@@ -2338,14 +2333,8 @@ mod tests {
                 let (response, _, dropped) = pending_body(1);
                 let (output, mut responses) = tokio::sync::mpsc::unbounded_channel();
                 let (_stop, stopped) = watch::channel(false);
-                let writes = Arc::new(AtomicUsize::new(0));
-                let mut send = TestSend {
-                    writes: writes.clone(),
-                    responses: Some(output),
-                    stopped,
-                    fail: Arc::default(),
-                    finished: Arc::default(),
-                };
+                let mut send = TestSend::new(stopped, Some(output));
+                let writes = send.writes.clone();
                 let started = Instant::now();
                 let deadline = started + Duration::from_secs(5);
                 let metrics = Metrics::default();
@@ -2697,14 +2686,8 @@ mod tests {
     #[tokio::test]
     async fn ready_responses_yield_to_other_work() {
         let (_stop, stopped) = watch::channel(false);
-        let writes = Arc::new(AtomicUsize::new(0));
-        let mut send = TestSend {
-            writes: writes.clone(),
-            responses: None,
-            stopped,
-            fail: Arc::new(AtomicBool::new(false)),
-            finished: Arc::new(AtomicBool::new(false)),
-        };
+        let mut send = TestSend::new(stopped, None);
+        let writes = send.writes.clone();
         let metrics = Metrics::default();
         tokio::join!(
             biased;
@@ -2874,24 +2857,17 @@ mod tests {
             let (responses, output) = tokio::sync::mpsc::unbounded_channel();
             let (submissions, admitted) = tokio::sync::mpsc::unbounded_channel();
             let calls = Arc::new(Mutex::new(Vec::new()));
-            let finished = Arc::new(AtomicBool::new(false));
+            let send = TestSend::new(watch::channel(false).1, Some(responses));
             let metrics = Arc::new(Metrics::default());
-            let fail = Arc::new(AtomicBool::new(false));
+            let fail = send.fail.clone();
             let service = Arc::new(StreamBindingProbe {
                 admitted: Some(1),
                 current: Arc::new(AtomicU64::new(1)),
                 calls: calls.clone(),
-                finished: finished.clone(),
+                finished: send.finished.clone(),
                 submissions: Some(submissions),
                 content: Arc::default(),
             });
-            let send = TestSend {
-                writes: Arc::new(AtomicUsize::new(0)),
-                responses: Some(responses),
-                stopped: watch::channel(false).1,
-                fail: fail.clone(),
-                finished,
-            };
             let observations = metrics.clone();
             let serving = tokio::spawn(async move {
                 serve_author_stream(
@@ -3454,13 +3430,7 @@ mod tests {
         )
         .unwrap();
         let (_stop, stopped) = watch::channel(false);
-        let mut send = TestSend {
-            writes: Arc::default(),
-            responses: None,
-            stopped,
-            fail: Arc::default(),
-            finished: Arc::default(),
-        };
+        let mut send = TestSend::new(stopped, None);
         // The complete request fits, but the second node's typed demand frame does not.
         // The admission probe panics if any prefix reaches content_request.
         let result = dispatch_content(
@@ -3522,13 +3492,7 @@ mod tests {
         drop(requests);
         let (_stop, stopped) = watch::channel(false);
         let result = serve_content_stream(
-            TestSend {
-                writes: Arc::new(AtomicUsize::new(0)),
-                responses: None,
-                stopped,
-                fail: Arc::new(AtomicBool::new(false)),
-                finished: Arc::new(AtomicBool::new(false)),
-            },
+            TestSend::new(stopped, None),
             TestReceive(receive),
             service,
             &config,
@@ -3578,17 +3542,12 @@ mod tests {
             )
             .unwrap();
         let (stop, stopped) = watch::channel(false);
-        let writes = Arc::new(AtomicUsize::new(0));
+        let send = TestSend::new(stopped, None);
+        let writes = send.writes.clone();
         let config = TransportConfig::default();
         let metrics = Metrics::default();
         let serving = serve_content_stream(
-            TestSend {
-                writes: writes.clone(),
-                responses: None,
-                stopped,
-                fail: Arc::new(AtomicBool::new(false)),
-                finished: Arc::new(AtomicBool::new(false)),
-            },
+            send,
             TestReceive(receive),
             service,
             &config,
@@ -3928,14 +3887,10 @@ mod tests {
             .hash()
             .fmt(wtransport::tls::Sha256DigestFmt::DottedHex)
             .replace(':', "");
-        let closures = Arc::new(Mutex::new(Vec::new()));
         let server = WebTransportServer::bind(
             "127.0.0.1:0".parse().unwrap(),
             identity,
-            Arc::new(AdmissionService {
-                closures,
-                tasks: Arc::default(),
-            }),
+            Arc::new(AdmissionService::default()),
             TransportConfig {
                 max_connections: 1,
                 liveness: LivenessPolicy {

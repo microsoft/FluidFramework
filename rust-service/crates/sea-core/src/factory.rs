@@ -322,7 +322,7 @@ mod tests {
     };
 
     /// Sentinel error whose shared payload must survive forwarding.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, Default)]
     struct TestError(Arc<()>);
 
     impl fmt::Display for TestError {
@@ -409,7 +409,7 @@ mod tests {
     }
 
     /// Cloneable source with browser-local ownership.
-    #[derive(Clone)]
+    #[derive(Clone, Default)]
     struct TestSession {
         /// Pending close observations shared by source clones.
         observation: Arc<Observation>,
@@ -439,23 +439,15 @@ mod tests {
     }
 
     impl TestSession {
-        /// Creates a source without an initialized subscription.
-        fn new() -> Self {
-            Self {
-                observation: Arc::default(),
-                stream: Arc::default(),
-                error: TestError(Arc::default()),
-                calls: Arc::default(),
-                pending_submit: Arc::default(),
-                pending_load: Arc::default(),
-                failed_load: Arc::default(),
-                successful_submit: Arc::default(),
-                load_hint: Arc::default(),
-                content: None,
-                pending_batch: false,
-                #[cfg(target_arch = "wasm32")]
-                local: std::rc::Rc::default(),
-            }
+        /// Installs a fresh subscription and returns its drop counter and original address.
+        fn install_stream(&self) -> (Arc<AtomicUsize>, *const ()) {
+            let drops = Arc::new(AtomicUsize::new(0));
+            let stream = Box::pin(TestStream {
+                drops: drops.clone(),
+            });
+            let address = std::ptr::from_ref(&*stream).cast::<()>();
+            *self.stream.lock().unwrap() = Some(stream);
+            (drops, address)
         }
 
         /// Returns the snapshot shared by the fixture's read and publication paths.
@@ -722,6 +714,17 @@ mod tests {
     #[path = "policy_tests.rs"]
     mod policy_tests;
 
+    /// One caller-ordered submission accepted by the source fixture.
+    fn submission() -> EventSubmission {
+        EventSubmission {
+            reference: Some(EventPosition::new(7)),
+            event: Event {
+                payload: Bytes::from_static(b"payload"),
+                blob_tree: None,
+            },
+        }
+    }
+
     /// Confirms that a source failure retains both classification and its payload allocation.
     fn assert_error<T>(result: Result<T, TestError>, expected: &TestError) {
         let Err(error) = result else {
@@ -735,7 +738,7 @@ mod tests {
     fn single_root_reads_reject_missing_and_mismatched_first_items() {
         use crate::{BlobTreeReadError, SeaArchiveExt};
 
-        let mut source = TestSession::new();
+        let mut source = TestSession::default();
         let blob = BlobId::for_bytes(b"requested");
         let node = BlobTreeNode::default();
         assert_eq!(
@@ -774,7 +777,7 @@ mod tests {
 
     #[test]
     fn factory_and_dynamic_facets_preserve_identities_and_errors() {
-        let source = TestSession::new();
+        let source = TestSession::default();
         let factory = PassThroughFactory::new(TestFactory(source.clone()));
         let object = factory_object(&factory);
         assert_error(ready(object.open_session(None)), &source.error);
@@ -828,16 +831,7 @@ mod tests {
             ready(session.announce_membership(Bytes::from_static(b"metadata"))),
             &source.error,
         );
-        assert_error(
-            ready(session.submit(EventSubmission {
-                reference: Some(EventPosition::new(7)),
-                event: Event {
-                    payload: Bytes::from_static(b"payload"),
-                    blob_tree: None,
-                },
-            })),
-            &source.error,
-        );
+        assert_error(ready(session.submit(submission())), &source.error);
         assert_error(
             ready(session.coordinate_snapshots(SnapshotParticipation::SeaSelected)),
             &source.error,
@@ -855,7 +849,7 @@ mod tests {
 
     #[test]
     fn abandoning_an_open_cancels_only_the_source_operation() {
-        let source = TestSession::new();
+        let source = TestSession::default();
         let factory = PassThroughFactory::new(TestFactory(source.clone()));
         let mut opening = factory.open_session(Some(EventPosition::new(8)));
         assert_eq!(source.observation.polls.load(Ordering::SeqCst), 0);
@@ -874,7 +868,7 @@ mod tests {
 
     #[test]
     fn close_returns_the_source_future_and_preserves_poll_and_drop_boundaries() {
-        let source = TestSession::new();
+        let source = TestSession::default();
         let session = PassThroughSession::new(source.clone());
         let mut future = session.close();
         assert_eq!(
@@ -897,15 +891,10 @@ mod tests {
 
     #[test]
     fn reads_and_loads_return_the_same_subscription_and_snapshot_identities() {
-        let source = TestSession::new();
+        let source = TestSession::default();
         let session = PassThroughSession::new(source.clone());
         for load in [false, true] {
-            let drops = Arc::new(AtomicUsize::new(0));
-            let stream = Box::pin(TestStream {
-                drops: drops.clone(),
-            });
-            let address = std::ptr::from_ref(&*stream).cast::<()>();
-            *source.stream.lock().unwrap() = Some(stream);
+            let (drops, address) = source.install_stream();
             let events = if load {
                 let hint = BlobTreeHint {
                     blob_child_prefix: u32::MAX,
@@ -937,14 +926,9 @@ mod tests {
 
     #[test]
     fn body_load_preserves_one_selection_and_the_original_event_stream() {
-        let source = TestSession::new();
+        let source = TestSession::default();
         let session = PassThroughSession::new(source.clone());
-        let drops = Arc::new(AtomicUsize::new(0));
-        let stream = Box::pin(TestStream {
-            drops: drops.clone(),
-        });
-        let address = std::ptr::from_ref(&*stream).cast::<()>();
-        *source.stream.lock().unwrap() = Some(stream);
+        let (drops, address) = source.install_stream();
         let mut loaded =
             ready(session.load_bodies(LoadStart::LatestSnapshot, BlobTreeHint::default())).unwrap();
         assert_eq!(

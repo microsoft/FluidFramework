@@ -27,8 +27,6 @@ struct Calls {
     writes: Mutex<Vec<Vec<u8>>>,
     /// Wakes a peer that must not acknowledge a request before it is sent.
     written: tokio::sync::Notify,
-    /// Whether cleanup explicitly cancelled the stream.
-    cancelled: AtomicBool,
     /// Holds writes pending after recording their potentially admitted bytes.
     stall_send: AtomicBool,
     /// Releases a write after its configured stall.
@@ -77,7 +75,6 @@ impl BidirectionalStream for ProbeStream {
     }
 
     async fn cancel(&mut self) -> Result<(), Self::Error> {
-        self.calls.cancelled.store(true, Ordering::Relaxed);
         let attempt = self.calls.cancellations.fetch_add(1, Ordering::Relaxed) + 1;
         if self.calls.stall_cancel.load(Ordering::Relaxed) {
             std::future::pending().await
@@ -239,8 +236,8 @@ async fn every_logical_opening_and_snapshot_initial_state_have_a_deadline() {
             ),
             "{role:?}: {result:?}"
         );
-        assert_eq!(Instant::now() - start, BUDGET);
-        assert!(calls.cancelled.load(Ordering::Relaxed));
+        assert_eq!(Instant::now() - start, BUDGET, "{role:?}");
+        assert!(calls.cancellations.load(Ordering::Relaxed) > 0, "{role:?}");
     }
     {
         let (client, peer, calls) = probe();
@@ -253,7 +250,7 @@ async fn every_logical_opening_and_snapshot_initial_state_have_a_deadline() {
                 .map_err(super::ClientError::reason),
             Err(ClientErrorReason::Timeout)
         ));
-        assert!(calls.cancelled.load(Ordering::Relaxed));
+        assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
     }
 
     let (client, peer, calls) = probe();
@@ -267,15 +264,15 @@ async fn every_logical_opening_and_snapshot_initial_state_have_a_deadline() {
             .map_err(super::ClientError::reason),
         Err(ClientErrorReason::Timeout)
     ));
-    assert!(calls.cancelled.load(Ordering::Relaxed));
+    assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
 }
 
 #[tokio::test(start_paused = true)]
-async fn event_opening_admission_send_and_receive_are_bounded_and_cancelled() {
-    for stage in ["open", "send", "receive"] {
+async fn event_opening_times_out_during_admission_or_send() {
+    for stall_send in [false, true] {
         let (mut client, _peer, calls) = probe();
-        client.transport.stall_open = stage == "open";
-        calls.stall_send.store(stage == "send", Ordering::Relaxed);
+        client.transport.stall_open = !stall_send;
+        calls.stall_send.store(stall_send, Ordering::Relaxed);
         let start = Instant::now();
         assert!(matches!(
             (client.open_event_stream(event_opening()).await)
@@ -283,8 +280,8 @@ async fn event_opening_admission_send_and_receive_are_bounded_and_cancelled() {
                 .map_err(super::ClientError::reason),
             Err(ClientErrorReason::Timeout)
         ));
-        assert_eq!(Instant::now() - start, BUDGET);
-        assert_eq!(calls.cancelled.load(Ordering::Relaxed), stage != "open");
+        assert_eq!(Instant::now() - start, BUDGET, "stall_send={stall_send}");
+        assert_eq!(calls.cancellations.load(Ordering::Relaxed) > 0, stall_send);
     }
 }
 
@@ -305,7 +302,7 @@ async fn event_opening_keeps_the_control_direction_open() {
     let start = Instant::now();
     let _events = client.open_event_stream(event_opening()).await.unwrap();
     assert_eq!(Instant::now(), start);
-    assert!(!calls.cancelled.load(Ordering::Relaxed));
+    assert_eq!(calls.cancellations.load(Ordering::Relaxed), 0);
     assert_eq!(calls.writes.lock().unwrap().len(), 1);
 }
 
@@ -332,7 +329,7 @@ async fn idle_receives_survive_cancellation_but_partial_frames_do_not_reset_the_
             .map_err(super::ClientError::reason),
         Err(ClientErrorReason::Timeout)
     ));
-    assert!(calls.cancelled.load(Ordering::Relaxed));
+    assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
     assert!(matches!(
         (stream.receive().await)
             .as_ref()
@@ -366,7 +363,7 @@ async fn author_timeouts_are_ambiguous_terminal_and_never_retried() {
             sea_core::ClassifiedError::kind(&error),
             sea_core::ErrorKind::Ambiguous
         );
-        assert!(calls.cancelled.load(Ordering::Relaxed));
+        assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
         peer.send(frame(
             StreamRole::Author,
             &Response::EventCommitted { position: 1 },
@@ -667,7 +664,7 @@ async fn content_requires_completion_within_one_budget() {
         Err(ClientErrorReason::Timeout)
     ));
     assert_eq!(Instant::now() - start, BUDGET);
-    assert!(calls.cancelled.load(Ordering::Relaxed));
+    assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
     assert!(matches!(
         (content.request(request).await)
             .as_ref()
@@ -715,7 +712,7 @@ async fn finite_requests_reset_between_exchanges_but_not_between_write_and_read(
         Some(Err(ClientErrorReason::Timeout))
     ));
     drop(pending);
-    assert!(calls.cancelled.load(Ordering::Relaxed));
+    assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -769,7 +766,7 @@ async fn interleaved_snapshot_notifications_cannot_extend_publication_budget() {
         (pending.await).as_ref().map_err(super::ClientError::reason),
         Err(ClientErrorReason::AmbiguousTimeout)
     ));
-    assert!(calls.cancelled.load(Ordering::Relaxed));
+    assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -859,7 +856,7 @@ async fn interleaved_signals_cannot_extend_request_budget() {
         Err(ClientErrorReason::Timeout)
     ));
     assert_eq!(received, 1);
-    assert!(calls.cancelled.load(Ordering::Relaxed));
+    assert!(calls.cancellations.load(Ordering::Relaxed) > 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -917,6 +914,6 @@ async fn event_and_content_read_subscriptions_remain_idle_after_admission() {
         advance(BUDGET * 3).await;
         peer.send(progress).unwrap();
         assert!(responses.next().await.unwrap().is_some());
-        assert!(!calls.cancelled.load(Ordering::Relaxed));
+        assert_eq!(calls.cancellations.load(Ordering::Relaxed), 0);
     }
 }

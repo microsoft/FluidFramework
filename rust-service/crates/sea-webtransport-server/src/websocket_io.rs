@@ -259,14 +259,23 @@ mod tests {
     use tokio::time::{Duration, timeout};
     use tokio_tungstenite::tungstenite::protocol::Role;
 
+    /// A raw WebSocket over an in-memory byte stream.
+    type TestSocket = WebSocketStream<tokio::io::DuplexStream>;
+
+    /// Creates an isolated pair with the requested byte capacity for backpressure tests.
+    async fn socket_pair(capacity: usize) -> (TestSocket, TestSocket) {
+        let (client, server) = tokio::io::duplex(capacity);
+        let client =
+            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await;
+        let server =
+            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
+        (client, server)
+    }
+
     #[tokio::test]
     async fn short_writes_share_one_record_until_flush() {
-        let (client, server) = tokio::io::duplex(CHUNK_BYTES * 2);
-        let (mut send, _receive) = split(
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await,
-        );
-        let mut peer =
-            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await;
+        let (mut peer, server) = socket_pair(CHUNK_BYTES * 2).await;
+        let (mut send, _receive) = split(server);
         tokio::io::AsyncWriteExt::write_all(&mut send, b"prefix")
             .await
             .unwrap();
@@ -298,12 +307,8 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_flush_preserves_one_record_and_shutdown_sends_one_fin() {
-        let (client, server) = tokio::io::duplex(128);
-        let (mut send, _receive) = split(
-            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await,
-        );
-        let server =
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
+        let (client, server) = socket_pair(128).await;
+        let (mut send, _receive) = split(client);
         let payload = vec![37; CHUNK_BYTES + 1];
         let count = tokio::io::AsyncWriteExt::write(&mut send, &payload)
             .await
@@ -339,13 +344,9 @@ mod tests {
 
     #[tokio::test]
     async fn abort_never_sends_directional_fin() {
-        let (client, server) = tokio::io::duplex(128);
-        let (mut send, receive) = split(
-            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await,
-        );
-        let (_send, mut peer) = split(
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await,
-        );
+        let (client, server) = socket_pair(128).await;
+        let (mut send, receive) = split(client);
+        let (_send, mut peer) = split(server);
         tokio::io::AsyncWriteExt::write(&mut send, &vec![7; CHUNK_BYTES])
             .await
             .unwrap();
@@ -386,12 +387,8 @@ mod tests {
             }
         }
         for length in [1024 * 1024, 16 * 1024 * 1024] {
-            let (client, server) = tokio::io::duplex(128);
-            let (mut send, _receive) = split(
-                WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await,
-            );
-            let server =
-                WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
+            let (client, server) = socket_pair(128).await;
+            let (mut send, _receive) = split(client);
             let read = Arc::new(AtomicUsize::new(0));
             let maximum = Arc::new(AtomicUsize::new(0));
             let body = sea_core::BlobBody::Reader {
@@ -436,13 +433,9 @@ mod tests {
 
     #[tokio::test]
     async fn finish_preserves_reverse_direction_and_cancel_notifies_writer() {
-        let (client, server) = tokio::io::duplex(4096);
-        let (mut client_send, mut client_receive) = split(
-            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await,
-        );
-        let (mut server_send, mut server_receive) = split(
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await,
-        );
+        let (client, server) = socket_pair(4096).await;
+        let (mut client_send, mut client_receive) = split(client);
+        let (mut server_send, mut server_receive) = split(server);
         client_send.write_all(b"request").await.unwrap();
         client_send.finish().await.unwrap();
         let mut buffer = [0; 7];
@@ -466,25 +459,17 @@ mod tests {
 
     #[tokio::test]
     async fn unexpected_close_is_not_clean_eof() {
-        let (client, server) = tokio::io::duplex(4096);
-        let client =
-            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await;
-        let (_send, mut receive) = split(
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await,
-        );
+        let (client, server) = socket_pair(4096).await;
+        let (_send, mut receive) = split(server);
         drop(client);
         assert!(receive.read(&mut [0; 8]).await.is_err());
     }
 
     #[tokio::test]
     async fn stalled_stream_is_bounded_independent_and_recovers_without_losing_bytes() {
-        let (client, server) = tokio::io::duplex(128);
-        let (mut client_send, _client_receive) = split(
-            WebSocketStream::from_raw_socket(client, Role::Client, Some(socket_config())).await,
-        );
-        let (_server_send, mut server_receive) = split(
-            WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await,
-        );
+        let (client, server) = socket_pair(128).await;
+        let (mut client_send, _client_receive) = split(client);
+        let (_server_send, mut server_receive) = split(server);
         assert!(
             timeout(Duration::from_millis(20), server_receive.read(&mut [0; 1]))
                 .await
@@ -502,23 +487,9 @@ mod tests {
                 .await
                 .is_err()
         );
-        let (independent_client, independent_server) = tokio::io::duplex(4096);
-        let (mut independent_send, _independent_receive) = split(
-            WebSocketStream::from_raw_socket(
-                independent_client,
-                Role::Client,
-                Some(socket_config()),
-            )
-            .await,
-        );
-        let (_independent_send, mut independent_receive) = split(
-            WebSocketStream::from_raw_socket(
-                independent_server,
-                Role::Server,
-                Some(socket_config()),
-            )
-            .await,
-        );
+        let (independent_client, independent_server) = socket_pair(4096).await;
+        let (mut independent_send, _independent_receive) = split(independent_client);
+        let (_independent_send, mut independent_receive) = split(independent_server);
         independent_send.write_all(b"independent").await.unwrap();
         let mut reply = [0; 11];
         timeout(

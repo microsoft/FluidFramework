@@ -356,9 +356,11 @@ mod tests {
             BlobTreeNode::decode(&encoded),
             Err(BlobTreeError::InvalidNodeLength { actual: 33 })
         );
+        let mut expected = *blake3::hash(&encoded).as_bytes();
+        expected[0] |= 0x80;
         assert_eq!(
-            BlobTreeNodeId::for_encoded_bytes(&encoded),
-            BlobTreeNodeId(super::domain_hash(super::NODE_DOMAIN, &encoded))
+            BlobTreeNodeId::for_encoded_bytes(&encoded).as_bytes(),
+            &expected
         );
     }
 

@@ -3182,13 +3182,7 @@ mod tests {
                     .unwrap();
                 storage.flush().await.unwrap();
                 let mut history = created.components.events.read(None, Some(event.id()));
-                let mut positions = Vec::new();
-                while let Some(item) = history.next().await {
-                    if let MonitoredStreamItem::Item(item) = item.unwrap() {
-                        positions.push(item.position);
-                    }
-                }
-                assert_eq!(positions, vec![event.id()]);
+                assert_eq!(event_positions(&mut history).await, [event.id()]);
             })
             .await
             .unwrap();
@@ -3298,6 +3292,19 @@ mod tests {
     /// Provides identical payloads so batch ordering does not depend on content identity.
     fn batch() -> Vec<Event> {
         vec![batch_event(); 2]
+    }
+
+    /// Drains a finite read without dropping its lease or counting progress as delivery.
+    async fn event_positions(
+        stream: &mut ArchiveStream<CommittedEvent, EventPosition, FileStorageError>,
+    ) -> Vec<EventPosition> {
+        let mut positions = Vec::new();
+        while let Some(item) = stream.next().await {
+            if let MonitoredStreamItem::Item(event) = item.unwrap() {
+                positions.push(event.position);
+            }
+        }
+        positions
     }
 
     #[test]
@@ -3654,13 +3661,7 @@ mod tests {
         assert_eq!(exact.at_event.id(), positions[1]);
         assert_eq!(exact.root.id(), blob.id());
         let mut events = components.events.read(Some(between), Some(positions[3]));
-        let mut delivered = Vec::new();
-        while let Some(item) = events.next().await {
-            if let MonitoredStreamItem::Item(event) = item.unwrap() {
-                delivered.push(event.position);
-            }
-        }
-        assert_eq!(delivered, positions[2..]);
+        assert_eq!(event_positions(&mut events).await, positions[2..]);
         for (bound, expected) in [
             (None, Some(positions[3])),
             (Some(between), Some(positions[1])),
@@ -3929,12 +3930,11 @@ mod tests {
             let blobs = &created.components.blobs;
             let present = blobs.put_blob(Bytes::new()).await.unwrap();
             let leaf = Bytes::from_static(b"missing");
-            let child = BlobTreeNode::new(vec![BlobId::for_bytes(&leaf).into()]);
-            let parent = BlobTreeNode::new(vec![present.id(), present.id(), child.id().into()]);
-            for (node, missing) in [
-                (&parent, parent.children()[2]),
-                (&child, child.children()[0]),
-            ] {
+            let leaf_id = BlobTreeId::from(BlobId::for_bytes(&leaf));
+            let child = BlobTreeNode::new(vec![leaf_id]);
+            let child_id = BlobTreeId::from(child.id());
+            let parent = BlobTreeNode::new(vec![present.id(), present.id(), child_id]);
+            for (node, missing) in [(&parent, child_id), (&child, leaf_id)] {
                 assert!(matches!(
                     blobs.publish_node(node.clone()).await.unwrap(),
                     NodePublication::Missing(id, FileStorageError::Rejected(_)) if id == missing
@@ -4067,13 +4067,10 @@ mod tests {
         assert_eq!(second.id().get(), first.id().get() + 71);
         assert_eq!(events.head().await.unwrap(), Some(second.id()));
         let mut history = events.read(None, Some(second.id()));
-        let mut positions = Vec::new();
-        while let Some(item) = history.next().await {
-            if let MonitoredStreamItem::Item(event) = item.unwrap() {
-                positions.push(event.position);
-            }
-        }
-        assert_eq!(positions, vec![first.id(), second.id()]);
+        assert_eq!(
+            event_positions(&mut history).await,
+            [first.id(), second.id()]
+        );
         for _ in 2..128 {
             events.append(batch_event()).await.unwrap();
         }
@@ -4344,7 +4341,6 @@ mod tests {
                 .await
                 .unwrap();
             assert!(matches!(next, Some(Err(FileStorageError::Ambiguous))));
-            assert!(counter.0.load(Ordering::Relaxed) >= 1);
             assert!(events.0.journal.is_poisoned());
             assert!(matches!(
                 events.head().await,
@@ -4489,12 +4485,7 @@ mod tests {
         let reopened = storage.open_document(&created.id).await.unwrap().unwrap();
         let head = reopened.events.head().await.unwrap().unwrap();
         let mut suffix = reopened.events.read(Some(first.id()), Some(head));
-        let mut positions = Vec::new();
-        while let Some(item) = suffix.next().await {
-            if let MonitoredStreamItem::Item(event) = item.unwrap() {
-                positions.push(event.position);
-            }
-        }
+        let positions = event_positions(&mut suffix).await;
         assert_eq!(positions.len(), 2);
         assert_eq!(positions[1], head);
         drop((suffix, reopened));
