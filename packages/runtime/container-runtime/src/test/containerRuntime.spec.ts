@@ -1454,12 +1454,7 @@ describe("Runtime", () => {
 					});
 
 					for (const hasPriorChanges of [false, true]) {
-						it(`restores hasStagedChanges to ${hasPriorChanges} after rollback in staging mode`, function () {
-							// TODO: Re-enable once we fix the known bug where rolling back all staged changes leaves hasStagedChanges true.
-							if (!hasPriorChanges) {
-								this.skip();
-							}
-
+						it(`restores hasStagedChanges to ${hasPriorChanges} after rollback in staging mode`, () => {
 							const channels = stubChannelCollection(containerRuntime);
 							const events: boolean[] = [];
 							containerRuntime.on("hasStagedChangesChanged", (value) => {
