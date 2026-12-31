@@ -3,14 +3,13 @@
  * Licensed under the MIT License.
  */
 
-import fs from "node:fs";
-
 import type { ICommitDetails } from "@fluidframework/gitresources";
 import { Router } from "express";
 import * as git from "isomorphic-git";
 import type nconf from "nconf";
 
 import { queryParamToNumber, queryParamToString } from "../../../utils";
+import { gitFs as fs } from "../gitFs";
 import * as utils from "../utils";
 
 export async function getCommits(

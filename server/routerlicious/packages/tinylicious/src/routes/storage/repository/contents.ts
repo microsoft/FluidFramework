@@ -4,11 +4,12 @@
  */
 
 import { Router } from "express";
+import * as git from "isomorphic-git";
 import type nconf from "nconf";
 
 import { queryParamToString } from "../../../utils";
 import { getBlob } from "../git/blobs";
-import { getTree } from "../git/trees";
+import { gitFs as fs } from "../gitFs";
 import * as utils from "../utils";
 
 export async function getContent(
@@ -18,17 +19,35 @@ export async function getContent(
 	path: string,
 	ref: string,
 ): Promise<any> {
-	const tree = await getTree(store, tenantId, authorization, ref, true, true);
-
-	let content;
-	for (const entry of tree.tree) {
-		if (entry.path === path) {
-			content = await getBlob(store, tenantId, authorization, entry.sha, true);
-		}
+	if (ref === "") {
+		return undefined;
 	}
-
-	// eslint-disable-next-line @typescript-eslint/no-unsafe-return
-	return content;
+	const options = { fs, dir: utils.getGitDir(store, tenantId) };
+	let oid: string;
+	try {
+		oid = await git.resolveRef({ ...options, ref });
+	} catch (error) {
+		// The recursive walker treated an unresolved ref as an empty tree.
+		if (error instanceof git.Errors.NotFoundError) {
+			return undefined;
+		}
+		throw error;
+	}
+	let { tree } = await git.readTree({ ...options, oid });
+	const segments = path.split("/");
+	for (const [index, segment] of segments.entries()) {
+		const entry = tree.find((candidate) => candidate.path === segment);
+		if (entry === undefined) {
+			return undefined;
+		}
+		if (index === segments.length - 1) {
+			return getBlob(store, tenantId, authorization, entry.oid, true);
+		}
+		if (entry.type !== "tree") {
+			return undefined;
+		}
+		({ tree } = await git.readTree({ ...options, oid: entry.oid }));
+	}
 }
 
 export function create(store: nconf.Provider): Router {

@@ -13,6 +13,7 @@ export class WebServer implements IWebServer {
 	) {}
 
 	public async close(): Promise<void> {
-		await Promise.all([this.httpServer.close(), this.webSocketServer.close()]);
+		// Socket.IO owns the attached HTTP server and waits for its requests to drain.
+		await this.webSocketServer.close();
 	}
 }

@@ -3,8 +3,6 @@
  * Licensed under the MIT License.
  */
 
-/* eslint-disable @typescript-eslint/no-unsafe-return */
-
 import type { ICollection } from "@fluidframework/server-services-core";
 import * as charwise from "charwise";
 import * as _ from "lodash";
@@ -35,7 +33,33 @@ async function readStream<T>(stream): Promise<T[]> {
 	});
 }
 
+/**
+ * Helper function to wait for a sublevel operation that only reports completion through a callback.
+ * @remarks Sublevel write operations return nothing, and report errors as "error" events when no callback is given.
+ */
+export async function callbackToPromise(
+	operation: (callback: (error?: unknown) => void) => void,
+): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		operation((error) => (error ? reject(error) : resolve()));
+	});
+}
+
+function getValueByKey(propertyBag, key: string) {
+	const keys = key.split(".");
+	let v = propertyBag;
+	for (const splitKey of keys) {
+		v = v[splitKey];
+	}
+	return v;
+}
+
 export class Collection<T> implements ICollection<T> {
+	/**
+	 * The last pending update of each key, which the next update of that key waits for (see `serializeUpdate`).
+	 */
+	private readonly pendingUpdates = new Map<string, Promise<void>>();
+
 	constructor(
 		private readonly db: any,
 		private readonly property: ICollectionProperty,
@@ -66,14 +90,16 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async update(filter: any, set: any, addToSet: any): Promise<void> {
-		const value = await this.findOneInternal(filter);
-		if (value) {
-			// eslint-disable-next-line import-x/namespace
-			_.extend(value, set);
-			return this.insertOne(value);
-		} else {
-			throw new Error("Not found");
-		}
+		return this.serializeUpdate(filter, async () => {
+			const value = await this.findOneInternal(filter);
+			if (value) {
+				// eslint-disable-next-line import-x/namespace
+				_.extend(value, set);
+				return this.insertOne(value);
+			} else {
+				throw new Error("Not found");
+			}
+		});
 	}
 
 	public async findAndUpdate(query: any, value: any): Promise<{ value: any; existing: boolean }> {
@@ -81,14 +107,17 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async upsert(filter: any, set: any, addToSet: any): Promise<void> {
-		const value = await this.findOneInternal(filter);
-		if (value) {
-			// eslint-disable-next-line import-x/namespace
-			_.extend(value, set);
-			return this.insertOne(value);
-		} else {
-			return this.insertOne(set);
-		}
+		return this.serializeUpdate(filter, async () => {
+			const value = await this.findOneInternal(filter);
+			if (value) {
+				// eslint-disable-next-line import-x/namespace
+				_.extend(value, set);
+				return this.insertOne(value);
+			} else {
+				// Checkpoint writes supply the key in the filter, not in the update.
+				return this.insertOne({ ...filter, ...set });
+			}
+		});
 	}
 
 	public async insertOne(value: any): Promise<any> {
@@ -96,13 +125,15 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	public async findOrCreate(query: any, value: any): Promise<{ value: any; existing: boolean }> {
-		const existing = await this.findOneInternal(query);
-		if (existing) {
-			return { value: existing, existing: true };
-		} else {
-			const item = await this.insertOneInternal(value);
-			return { value: item, existing: false };
-		}
+		return this.serializeUpdate(query, async () => {
+			const existing = await this.findOneInternal(query);
+			if (existing) {
+				return { value: existing, existing: true };
+			} else {
+				const item = await this.insertOneInternal(value);
+				return { value: item, existing: false };
+			}
+		});
 	}
 
 	public async insertMany(values: any[], ordered: boolean): Promise<void> {
@@ -114,20 +145,74 @@ export class Collection<T> implements ICollection<T> {
 				value,
 			});
 		}
-		return this.db.batch(batchValues);
+		return callbackToPromise((callback) => this.db.batch(batchValues, callback));
 	}
 
 	public async deleteOne(filter: any): Promise<any> {
-		return this.db.del(this.getKey(filter));
+		return callbackToPromise((callback) => this.db.del(this.getKey(filter), callback));
 	}
 
-	// We should probably implement this.
 	public async deleteMany(filter: any): Promise<any> {
-		throw new Error("Method not implemented.");
+		// Keys only encode indexed fields, so a filter on any other field would delete values it excludes.
+		const unindexedFields = Object.keys(filter).filter(
+			(field) => !this.property.indexes.includes(field),
+		);
+		if (unindexedFields.length > 0) {
+			throw new Error(
+				`deleteMany only supports indexed fields, not: ${unindexedFields.join(", ")}`,
+			);
+		}
+
+		if (this.property.limit === undefined) {
+			// Without a range index, a filter identifies at most one value.
+			return this.deleteOne(filter);
+		}
+
+		const entries = await readStream<{ key: string; value: unknown }>(
+			this.db.createReadStream(this.getRangeKeys(filter)),
+		);
+		// Keys join IDs without escaping "!", so the range can also contain the keys of another document.
+		const identityIndexes = this.property.indexes.slice(0, -1);
+		const keys = entries
+			.filter(({ value }) =>
+				identityIndexes.every((index) => getValueByKey(value, index) === filter[index]),
+			)
+			.map(({ key }) => key);
+		await callbackToPromise((callback) =>
+			this.db.batch(
+				keys.map((key) => ({ type: "del", key })),
+				callback,
+			),
+		);
 	}
 
 	public async createIndex(index: any, unique: boolean): Promise<void> {
 		return;
+	}
+
+	/**
+	 * Runs an operation that reads and then writes the value matching a filter after the earlier such operations on
+	 * that value, since an operation that interleaves with another can overwrite its changes.
+	 */
+	private async serializeUpdate<TResult>(
+		filter: any,
+		operation: () => Promise<TResult>,
+	): Promise<TResult> {
+		const key = this.getQueryKey(filter, this.property.indexes.length);
+		const previous = this.pendingUpdates.get(key);
+		const result = previous === undefined ? operation() : previous.then(operation);
+		const pending = result.then(
+			() => undefined,
+			() => undefined,
+		);
+		this.pendingUpdates.set(key, pending);
+		try {
+			return await result;
+		} finally {
+			if (this.pendingUpdates.get(key) === pending) {
+				this.pendingUpdates.delete(key);
+			}
+		}
 	}
 
 	private async insertOneInternal(value: any): Promise<any> {
@@ -154,15 +239,6 @@ export class Collection<T> implements ICollection<T> {
 
 	// Generate an insertion key for a value based on index structure.
 	private getKey(value: any) {
-		function getValueByKey(propertyBag, key: string) {
-			const keys = key.split(".");
-			let v = propertyBag;
-			for (const splitKey of keys) {
-				v = v[splitKey];
-			}
-			return v;
-		}
-
 		const values: any[] = [];
 		for (const key of this.property.indexes) {
 			const innerValue = getValueByKey(value, key);
@@ -174,39 +250,15 @@ export class Collection<T> implements ICollection<T> {
 	}
 
 	private async findInternal(query: any, sort?: any): Promise<T[]> {
-		const isRange = this.property.limit !== undefined;
-		const indexes = this.property.indexes;
-		const indexLen = isRange ? indexes.length - 1 : indexes.length;
-		const queryValues: any[] = [];
-		for (let i = 0; i < indexLen; ++i) {
-			const queryValue = query[indexes[i]];
-			if (queryValue !== undefined) {
-				queryValues.push(
-					isNaN(queryValue) ? queryValue : charwise.encode(Number(queryValue)),
-				);
-			}
-		}
-		const key = queryValues.join("!");
-		// Property limit check is redundant with `isRange` value, but it helps with type checking.
-		if (isRange && this.property.limit !== undefined) {
-			const rangeKey = indexes[indexes.length - 1];
-			const from =
-				query[rangeKey] && query[rangeKey].$gt > 0 ? Number(query[rangeKey].$gt) + 1 : 1;
-			const to =
-				query[rangeKey] && query[rangeKey].$lt > 0
-					? Number(query[rangeKey].$lt) - 1
-					: from + this.property.limit - 1;
-
-			const gte = `${key}!${charwise.encode(Number(from))}`;
-			const lte = `${key}!${charwise.encode(Number(to))}`;
+		if (this.property.limit !== undefined) {
 			const valueStream = this.db.createValueStream({
-				gte,
-				lte,
+				...this.getRangeKeys(query),
 				limit: this.property.limit,
 			});
 
 			return readStream(valueStream);
 		} else {
+			const key = this.getQueryKey(query, this.property.indexes.length);
 			return new Promise<T[]>((resolve, reject) => {
 				this.db.get(key, (err, val) => {
 					if (err) {
@@ -221,5 +273,54 @@ export class Collection<T> implements ICollection<T> {
 				});
 			});
 		}
+	}
+
+	/**
+	 * Generates the key prefix for a query from the values it specifies for the first `indexCount` indexes.
+	 */
+	private getQueryKey(query: any, indexCount: number): string {
+		const indexes = this.property.indexes;
+		const queryValues: any[] = [];
+		for (let i = 0; i < indexCount; ++i) {
+			const queryValue = query[indexes[i]];
+			if (queryValue !== undefined) {
+				queryValues.push(
+					isNaN(queryValue) ? queryValue : charwise.encode(Number(queryValue)),
+				);
+			}
+		}
+		return queryValues.join("!");
+	}
+
+	/**
+	 * Generates the inclusive key range for a query on a collection whose last index is a number.
+	 * Values must satisfy every bound. A missing upper bound leaves that end of the range open, but a missing lower
+	 * bound starts it at 0: sequence numbers aren't negative, and keys below that can belong to another document
+	 * whose ID is the queried ID followed by "!" (for example "a!E" for "a").
+	 * The stream limits the number of results, not the sequence numbers, since earlier ops may have been pruned.
+	 */
+	private getRangeKeys(query: any): { gte: string; lte: string } {
+		const indexes = this.property.indexes;
+		const condition = query[indexes[indexes.length - 1]];
+		if (typeof condition === "number") {
+			const exactKey = this.getQueryKey(query, indexes.length);
+			return { gte: exactKey, lte: exactKey };
+		}
+
+		const key = this.getQueryKey(query, indexes.length - 1);
+		// Sequence numbers are integers, so exclusive bounds become the adjacent inclusive bounds.
+		const from = Math.max(
+			typeof condition?.$gt === "number" ? condition.$gt + 1 : 0,
+			typeof condition?.$gte === "number" ? condition.$gte : 0,
+		);
+		const to = Math.min(
+			typeof condition?.$lt === "number" ? condition.$lt - 1 : Number.MAX_SAFE_INTEGER,
+			typeof condition?.$lte === "number" ? condition.$lte : Number.MAX_SAFE_INTEGER,
+		);
+
+		return {
+			gte: `${key}!${charwise.encode(Number(from))}`,
+			lte: `${key}!${charwise.encode(Number(to))}`,
+		};
 	}
 }
