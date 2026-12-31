@@ -9,6 +9,7 @@ import { independentView, TreeViewConfiguration } from "@fluidframework/tree/alp
 import { PlainText } from "@fluidframework/tree/internal";
 import { act, renderHook } from "@testing-library/react";
 import globalJsdom from "global-jsdom";
+import { useLayoutEffect } from "react";
 
 // Allow import of the file being tested; the hook is not re-exported from text/index.
 // eslint-disable-next-line import-x/no-internal-modules
@@ -54,6 +55,26 @@ describe("useTreeSynchronizedString", () => {
 	});
 
 	describe("selection", () => {
+		it("rebinds a tracked caret when switching to a shorter tree", () => {
+			const { result, rerender } = renderHook(
+				({ tree }) => {
+					const state = useTreeSynchronizedString(tree);
+					useLayoutEffect(() => {
+						if (state.text === "new") {
+							assert.deepEqual(state.selection, { start: 3, end: 3 });
+						}
+					});
+					return state;
+				},
+				{ initialProps: { tree: PlainText.Tree.fromString("longer") } },
+			);
+			act(() => result.current.setSelection({ start: 6, end: 6 }));
+
+			rerender({ tree: PlainText.Tree.fromString("new") });
+			assert.equal(result.current.text, "new");
+			assert.deepEqual(result.current.selection, { start: 3, end: 3 });
+		});
+
 		it("extends a range when text is inserted inside it", () => {
 			// "hello" with selection "el" (1-3); insert "XX" at index 2, inside the selection.
 			// start (before the insert) is unchanged; end (after it) shifts by the inserted length.

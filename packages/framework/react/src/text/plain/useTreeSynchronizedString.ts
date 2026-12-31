@@ -10,13 +10,25 @@ import {
 	utf16LengthForCodePoints,
 } from "@fluidframework/tree/internal";
 import { clamp } from "@fluidframework/core-utils/internal";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { applyTextOps, remapSelectionOnReread, type TextSelection } from "./plainUtils.js";
 
 interface SelectionAnchors {
 	readonly start: ArrayPlaceAnchor;
 	readonly end: ArrayPlaceAnchor;
+}
+
+function clampSelection(
+	selection: TextSelection | undefined,
+	text: string,
+): TextSelection | undefined {
+	return selection === undefined
+		? undefined
+		: {
+				start: clamp(selection.start, 0, text.length),
+				end: clamp(selection.end, 0, text.length),
+			};
 }
 
 /**
@@ -93,89 +105,97 @@ export function useTreeSynchronizedString(
 	tree: PlainText.Tree,
 	initialSelection?: TextSelection,
 ): SynchronizedString {
-	const [text, setText] = useState(() => tree.fullString());
+	// Keep anchors with the text they index, even while switching trees before cleanup.
+	const snapshot = useMemo<{ text: string; anchors?: SelectionAnchors }>(
+		() => ({ text: tree.fullString() }),
+		[tree],
+	);
 	const [, setSelectionVersion] = useState(0);
 
-	const textRef = useRef(text);
 	const selectionRef = useRef<TextSelection | undefined>(initialSelection);
-	const anchorsRef = useRef<SelectionAnchors | undefined>(undefined);
 
 	const disposeSelectionAnchors = useCallback(() => {
 		// Replacing or clearing a selection transfers ownership away from its previous anchors.
-		anchorsRef.current?.start.dispose();
-		anchorsRef.current?.end.dispose();
-		anchorsRef.current = undefined;
-	}, []);
+		snapshot.anchors?.start.dispose();
+		snapshot.anchors?.end.dispose();
+		snapshot.anchors = undefined;
+	}, [snapshot]);
 
 	const setSelection = useCallback(
 		(trackedSelection: TextSelection | undefined) => {
 			disposeSelectionAnchors();
-			selectionRef.current = trackedSelection;
-			if (trackedSelection !== undefined) {
-				const value = textRef.current;
-				const start = clamp(trackedSelection.start, 0, value.length);
-				const end = clamp(trackedSelection.end, 0, value.length);
-				anchorsRef.current = {
-					start: tree.createInsertionAnchor(codePointCount(value.slice(0, start))),
-					end: tree.createInsertionAnchor(codePointCount(value.slice(0, end))),
+			const value = snapshot.text;
+			const bounded = clampSelection(trackedSelection, value);
+			selectionRef.current = bounded;
+			if (bounded !== undefined) {
+				snapshot.anchors = {
+					start: tree.createInsertionAnchor(codePointCount(value.slice(0, bounded.start))),
+					end: tree.createInsertionAnchor(codePointCount(value.slice(0, bounded.end))),
 				};
 			}
 			// Anchor updates do not affect React state, so explicitly publish the new selection.
 			setSelectionVersion((version) => version + 1);
 		},
-		[disposeSelectionAnchors, tree],
+		[disposeSelectionAnchors, snapshot, tree],
 	);
 
-	useEffect(() => {
-		const full = tree.fullString();
-		textRef.current = full;
-		setText(full);
-		// Recreate the anchors against the newly bound tree while preserving the tracked offsets.
-		if (selectionRef.current !== undefined) {
-			setSelection(selectionRef.current);
-		}
-
-		const off = tree.onCharactersChanged((ops) => {
-			if (ops === undefined) {
-				// No incremental delta is available for this change, so re-read the whole string.
-				// This happens when the character field's marks couldn't be composed into a single
-				// delta — e.g. the field was modified across multiple batches within one flush (such
-				// as an interleaved schema change) — or when the tree is out of sync with the delta.
-				const previous = textRef.current;
-				const reread = tree.fullString();
-				textRef.current = reread;
-				setText(reread);
-				// Without a delta we can't know exactly how the text mutated, so we can't faithfully
-				// move a selection range across the edit. Make a best effort by inferring a single
-				// contiguous edit from the old/new text (see remapSelectionOnReread); if an endpoint
-				// lands in the ambiguous replaced span, the selection is dropped rather than placed at
-				// an arbitrary position. A consumer that needs an accurate caret should read it from
-				// the rendered element.
-				setSelection(remapSelectionOnReread(selectionRef.current, previous, reread));
-				return;
+	const subscribe = useCallback(
+		(notify: () => void) => {
+			// Catch up with changes between render and subscription.
+			snapshot.text = tree.fullString();
+			// Recreate the anchors against the newly bound tree while preserving the tracked offsets.
+			if (selectionRef.current !== undefined) {
+				setSelection(selectionRef.current);
 			}
 
-			const value = applyTextOps(textRef.current, ops);
-			textRef.current = value;
-			setText(value);
-		});
+			const off = tree.onCharactersChanged((ops) => {
+				if (ops === undefined) {
+					// No incremental delta is available for this change, so re-read the whole string.
+					// This happens when the character field's marks couldn't be composed into a single
+					// delta — e.g. the field was modified across multiple batches within one flush (such
+					// as an interleaved schema change) — or when the tree is out of sync with the delta.
+					const previous = snapshot.text;
+					const reread = tree.fullString();
+					snapshot.text = reread;
+					// Without a delta we can't know exactly how the text mutated, so we can't faithfully
+					// move a selection range across the edit. Make a best effort by inferring a single
+					// contiguous edit from the old/new text (see remapSelectionOnReread); if an endpoint
+					// lands in the ambiguous replaced span, the selection is dropped rather than placed at
+					// an arbitrary position. A consumer that needs an accurate caret should read it from
+					// the rendered element.
+					setSelection(remapSelectionOnReread(selectionRef.current, previous, reread));
+				} else {
+					snapshot.text = applyTextOps(snapshot.text, ops);
+				}
+				notify();
+			});
 
-		return () => {
-			off();
-			disposeSelectionAnchors();
-		};
-	}, [disposeSelectionAnchors, setSelection, tree]);
+			return () => {
+				off();
+				disposeSelectionAnchors();
+			};
+		},
+		[disposeSelectionAnchors, setSelection, snapshot, tree],
+	);
+
+	// A deferred render can leave a controlled textarea behind the tree when the next
+	// keystroke arrives. A full-value diff would then delete the unseen remote edits.
+	const getSnapshot = useCallback(() => snapshot.text, [snapshot]);
+	const text = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
 	// Resolve the live code-point anchor indices back to the UTF-16 offsets used by DOM selections.
-	const anchors = anchorsRef.current;
-	const selection =
-		anchors === undefined
-			? selectionRef.current
-			: {
-					start: utf16LengthForCodePoints(text, 0, anchors.start.index),
-					end: utf16LengthForCodePoints(text, 0, anchors.end.index),
-				};
-	selectionRef.current = selection;
+	const { anchors } = snapshot;
+	let selection: TextSelection | undefined;
+	if (anchors === undefined) {
+		// A new tree can be shorter than the previous one, even before we subscribe.
+		selection = clampSelection(selectionRef.current, text);
+	} else {
+		selection = {
+			start: utf16LengthForCodePoints(text, 0, anchors.start.index),
+			end: utf16LengthForCodePoints(text, 0, anchors.end.index),
+		};
+		selectionRef.current = selection;
+	}
 
 	return { text, selection, setSelection };
 }
