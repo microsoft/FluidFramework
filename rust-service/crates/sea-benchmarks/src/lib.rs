@@ -180,7 +180,7 @@ pub struct Measurements {
     pub commit_latency_microseconds: Distribution,
     /// Storage appends or session submissions acknowledged per second across the commit phase.
     pub commit_throughput_records_per_second: f64,
-    /// Time in microseconds to consume a finite read to its end.
+    /// Time to consume bounded storage history or the requested session record count, in microseconds.
     pub finite_read_microseconds: f64,
     /// Records observed by the finite read.
     pub finite_read_records: u64,
@@ -308,6 +308,14 @@ mod tests {
             generator.payload(FixtureKind::SmallIncompressible, 7),
             generator.payload(FixtureKind::SmallIncompressible, 8)
         );
+        assert_ne!(
+            generator.payload(FixtureKind::SmallIncompressible, 7),
+            FixtureGenerator::new(0).payload(FixtureKind::SmallIncompressible, 7)
+        );
+        assert_eq!(
+            generator.payload(FixtureKind::Snapshot, 0x0102_0304_0506_0708),
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
     }
 
     #[test]
@@ -369,12 +377,16 @@ mod tests {
 
     #[test]
     fn distribution_reports_tail_and_sample_variance() {
-        let distribution = summarize(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+        let distribution = summarize(vec![2.0, 5.0, 1.0, 4.0, 3.0]);
         assert!((distribution.median - 3.0).abs() < f64::EPSILON);
         assert!((distribution.p95 - 5.0).abs() < f64::EPSILON);
         assert!(
             (distribution.sample_standard_deviation - 1.581_138_830_084_189_8).abs() < f64::EPSILON
         );
+        assert!(
+            (distribution.coefficient_of_variation - 0.527_046_276_694_729_9).abs() < f64::EPSILON
+        );
+        assert!(summarize(vec![0.0]).coefficient_of_variation.abs() < f64::EPSILON);
     }
 
     #[test]

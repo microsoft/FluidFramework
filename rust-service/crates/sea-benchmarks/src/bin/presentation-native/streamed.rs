@@ -656,6 +656,21 @@ mod tests {
     use super::*;
     use std::task::Poll;
 
+    #[tokio::test]
+    async fn completed_failure_is_reported_while_other_roles_are_pending() {
+        let mut tasks = JoinSet::new();
+        tasks.spawn(std::future::pending());
+        let failed = tasks.spawn(async { Err("document 1 observer: failed".to_owned()) });
+        while !failed.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            completed_tasks(&mut tasks),
+            Err("document 1 observer: failed".to_owned())
+        );
+        assert_eq!(tasks.len(), 1);
+    }
+
     #[test]
     fn drain_override_remains_bounded_and_preserves_default() {
         assert_eq!(drain_timeout(None).unwrap(), Duration::from_secs(30));

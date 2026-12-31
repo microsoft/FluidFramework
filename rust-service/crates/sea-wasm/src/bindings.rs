@@ -258,6 +258,7 @@ fn remote_limits(options: &SeaSessionOptions) -> sea_webtransport::protocol::Lim
 #[wasm_bindgen]
 impl SeaSession {
     /// Requests typed immutable content, with advisory bounded descendants.
+    /// Transfers ownership of each root. Supply a separate object for every occurrence.
     #[wasm_bindgen(js_name = getBlobTrees)]
     pub fn get_blob_trees(
         &self,
@@ -543,6 +544,7 @@ impl SeaSession {
     }
 
     /// Sends both identities directly to the session for validation and conditional publication.
+    /// Missing publication dependencies are reported as `Rejected` rather than `InvalidPosition`.
     #[wasm_bindgen(js_name = publishSnapshot)]
     pub async fn publish_snapshot(
         &self,

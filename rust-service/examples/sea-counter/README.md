@@ -18,4 +18,5 @@ recovered counter: 4
 ```
 
 The example demonstrates ordered submissions, blob-backed snapshots, snapshot-plus-tail recovery, and rejection of counter payloads that are not exactly eight bytes.
+Both snapshot values and event deltas use signed, big-endian 64-bit integers.
 It does not provide persistence, networking, multi-process coordination, or a performance measurement.

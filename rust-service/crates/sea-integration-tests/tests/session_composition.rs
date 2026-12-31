@@ -1417,7 +1417,17 @@ macro_rules! configurations {
                         MonitoredStreamItem::Progress(progress) => assert_eq!(progress.latest_known, None),
                         MonitoredStreamItem::Item(_) => panic!("rejected submission committed"),
                     }
-                    recovered.submit(submission).await.unwrap();
+                    let receipt = recovered.submit(submission.clone()).await.unwrap();
+                    let delivered = next_event(&mut history).await;
+                    assert_eq!(delivered.committed.position, receipt);
+                    assert_eq!(delivered.committed.event, submission.event);
+                    assert_eq!(probe_fixture.hops.len(), expected_hops * 2);
+                    for (index, hop) in probe_fixture.hops.iter().skip(expected_hops).enumerate() {
+                        assert_eq!(
+                            hop.submissions.load(Ordering::SeqCst), 1,
+                            "blocked hop {blocked}: rebuilt hop {index} did not receive exactly one submission"
+                        );
+                    }
                     recovered.close().await.unwrap();
                 }).await.expect("transport path probe timed out");
                 probe_fixture.stop_endpoints().await;

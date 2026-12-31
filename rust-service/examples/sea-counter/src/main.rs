@@ -135,6 +135,16 @@ async fn main() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn decodes_signed_big_endian_values_and_rejects_short_input() {
+        let bytes = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe];
+        assert_eq!(decode_counter_value(&bytes, "bad length"), Ok(-2));
+        assert_eq!(
+            decode_counter_value(&bytes[1..], "bad length"),
+            Err("bad length")
+        );
+    }
+
     #[tokio::test]
     async fn replays_without_a_snapshot_and_stops_at_the_live_boundary() {
         let session = counter_session().await;

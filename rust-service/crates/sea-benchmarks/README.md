@@ -217,6 +217,8 @@ Its median and p95 select the upper sample at zero-based rank `ceil((samples - 1
 Results are procedure observations, not capacity claims.
 
 For periodic snapshot workloads, commit throughput includes snapshot publication wall time and `snapshot_publish_microseconds` is the sum across all publications in the repetition.
+The storage snapshot timer starts after the blob upload. The decorated session timer includes payload generation and upload.
+Do not compare these two duration fields as timings of the same operation.
 The general harness measures acknowledgment throughput; its later orderly file flush is outside that timer.
 Use `storage-pipeline` for drain-inclusive buffered throughput rather than interpreting acknowledgment-only measurements as sustained file-write capacity.
 
@@ -229,6 +231,8 @@ File recovery reopens the backend-assigned document ID after releasing the prior
 Snapshot verification compares the selected snapshot with the final replayed event position, not the record count: positions can be byte offsets.
 It also fetches the snapshot blob and checks its exact final counter payload.
 Storage reads use an explicit committed upper bound; session reads collect the configured number of acknowledged submissions.
+Both paths check the exact payload multiset, allowing concurrent writers to finish in either order.
+The session check does not establish that no further events exist.
 Sequenced-session commit measurements include sequencing and author-session work and are not directly comparable with schema-version-2 raw-stream decorator results.
 File-backed cells report recursive persisted size.
 Whole-process CPU sampling spans backend construction, the workload, and file flush/recovery where applicable; it is not a commit-only observation.

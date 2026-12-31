@@ -410,6 +410,10 @@ mod tests {
                 .await
                 .is_err()
         );
+        assert_eq!(
+            verify_replay(&session, session.session_id(), &[receipts[1], receipts[1]]).await,
+            Err("finite replay mismatch at 0".to_owned())
+        );
         assert!(
             verify_replay(&session, session.session_id(), &[receipts[1]])
                 .await
@@ -436,6 +440,17 @@ mod tests {
             verify_replay(&session, session.session_id(), &receipts)
                 .await
                 .is_err()
+        );
+        session.close().await.unwrap();
+        sequencer.shutdown().await.unwrap();
+
+        let (_, view) = storage.create_view().await.unwrap();
+        let sequencer = recover::<MemoryStorage>(view).await.unwrap();
+        let session = sequencer.open_session(None).await.unwrap();
+        let joined = session.announce_membership(payload(1)).await.unwrap();
+        assert_eq!(
+            verify_replay(&session, session.session_id(), &[joined]).await,
+            Err("finite replay mismatch at 0".to_owned())
         );
         session.close().await.unwrap();
         sequencer.shutdown().await.unwrap();

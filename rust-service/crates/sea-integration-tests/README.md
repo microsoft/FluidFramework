@@ -22,6 +22,7 @@ Configurations range from a bare session to duplicate payload wrappers, reversed
 Transport probes count decoded submissions at each endpoint and inject a rejection at each hop.
 The rejection must reach the caller without commitment or traffic to deeper hops and must terminate that submission stream.
 Removing the rejection and rebuilding the stack must restore submissions through every hop.
+The probe checks one submission at each rebuilt endpoint and matches its live delivery to the receipt and original event.
 Scenarios check endpoint counts for every connection generation, including all three hops of `repeated_stress` after reconnect.
 
 The collaboration scenarios use empty and binary event payloads up to 8 KiB, nested nodes with shared subtrees, and exact plaintext history expectations independent of the returned events.
@@ -45,4 +46,4 @@ cargo test -p sea-integration-tests
 cargo clippy -p sea-integration-tests --all-targets -- -D warnings
 ```
 
-The crate is included in the [workspace validation commands](../../DEVELOPMENT.md#canonical-workspace-commands).
+The crate is included in the [workspace validation commands](../../DEVELOPMENT.md#canonical-rust-checks).

@@ -1,64 +1,109 @@
 # Iteration 0021: consumers Report
 
-Status: in progress
-Branch: `rust-service/iteration-0021/consumers`
-Worktree: <!-- TODO(required): record the worktree path -->
-Base commit: <!-- TODO(required): record the base commit -->
-Final commit: <!-- TODO(required): record the final commit, or for simplification link the frozen patch and accepted checkpoint mapping; explain why none exists when applicable -->
-Agent or owner: <!-- TODO(required): record the agent or owner -->
-Model and tool version: <!-- TODO(required): record known values; use unknown when unavailable -->
-Instruction source: <!-- TODO(required): link the assigned instruction file and record its commit -->
-Session or transcript reference: <!-- TODO(required): record a safe reference when useful; otherwise none -->
-Started and finished: <!-- TODO(required): record known timestamps or unknown -->
+Status: reviewed; coordinator validation recorded below
+Branch: `rust-service-iteration-0021-consumers`
+Worktree: `/workspaces/FluidFramework-rust-service-iteration-0021-consumers`
+Base commit: `9a3ece8b98afb3fd62e9374bc22ae86910b7b69e` (clean kickoff verified by coordinator)
+Final commit: None by delegate; coordinator owns validation and commit.
+Agent or owner: Copilot consumers quality agent
+Model and tool version: unknown; Rust pin 1.98.1
+Instruction source: [consumers](instructions/consumers.md) at `9a3ece8b98afb3fd62e9374bc22ae86910b7b69e`
+Session or transcript reference: none
+Started and finished: 2026-12-31T00:51:26Z; finish unknown
+
+Hypothesis: Correct final state can mask incorrect binding ownership, recovery selection or measurement attribution.
+Reassess all four assigned packages, starting with ordered content and recovery.
+Plan: coordinator-run focused selectors, package suites, canonical gates and extended generated-consumer checks.
 
 ## Outcome
 
-<!-- TODO(required): summarize completed scope, result, and confidence -->
+Reassessed all assigned Rust packages, including unchanged helpers, binaries, the full composition matrix and counter.
+Checked the generated consumers separately from native Rust tests. No production logic, dependencies or shared fixtures changed.
+Source inspection supports the findings below; runtime acceptance is not claimed.
 
 ## Hypothesis Results
 
-<!-- TODO(required): state which charter hypotheses were supported, falsified, or remain inconclusive and link evidence -->
+Supported. A default ceiling masks lost session-specific sizing. A wrapper can close an author before Rust sees invalid input.
+The recovery probe checked rejection counters on the old connections but only awaited a receipt on the new ones.
+A missing fixture can be replaced with another valid payload without changing the count.
+The corresponding checks below isolate those cases. Rejected the hypothesis that ordinary counter replay alone satisfies snapshot replacement: the existing value 20 differs from its event delta 2.
 
 ## Deliverables and Commits
 
-<!-- TODO(required): list deliverables and ordered commits, or frozen patch identities and bases for simplification. Link tracked and untracked contents and their accepted checkpoint commits, adaptations, rejections, or deferrals. -->
+One uncommitted batch from the kickoff above, relative to `rust-service/`:
+
+- `crates/sea-wasm/`: `README.md`, `src/bindings.rs`, `src/session.rs`, new `tests/generated.test.mjs`.
+- `crates/sea-integration-tests/`: `README.md`, `tests/session_composition.rs`.
+- `crates/sea-benchmarks/`: `README.md`, `src/lib.rs`, `src/main.rs`, `src/bin/checkpoint-no-reader.rs`, `src/bin/session-factory.rs`, `src/bin/storage-pipeline.rs`, `src/bin/presentation-native.rs`, `src/bin/presentation-native/streamed.rs`, new `tests/measurement_output.rs`.
+- `examples/sea-counter/`: `README.md`, `src/main.rs`; this report.
 
 ## Validation Evidence
 
-<!-- TODO(required): list exact commands, outcomes, relevant test names, and retained machine-readable output. For retained output, record expected-file/count, nonzero-size, parse, provenance, and domain-invariant checks. -->
+Coordinator validation at handoff: scoped formatting and `cargo test --locked -p sea-wasm -p sea-integration-tests -p sea-benchmarks -p sea-counter --all-features` passed (69 tests), with no Cargo lockfile change.
+See [integration](integration.md) for combined checks and final disposition. The delegate's notes below describe the handoff before validation.
+
+File inspection only by delegate; no command exits observed. Coordinator owns formatting and all execution.
+Use guarded checkout and worktree-local `TMPDIR` for file fixtures. From `rust-service/`:
+
+```sh
+cargo fmt -p sea-wasm -p sea-benchmarks -p sea-integration-tests -p sea-counter
+cargo fmt --all -- --check
+cargo test -p sea-wasm --features memory,compression --lib -- --exact session::tests::batch_sizing_and_publication_use_the_wrapped_session_limit session::tests::body_load_keeps_the_selected_root_hint_and_event_suffix
+cargo test -p sea-integration-tests --test session_composition -- --exact repeated_stress
+cargo test -p sea-counter -- --exact tests::decodes_signed_big_endian_values_and_rejects_short_input
+cargo test -p sea-benchmarks --all-features --tests -- --exact tests::fixtures_are_deterministic_and_distinct tests::distribution_reports_tail_and_sample_variance tests::payload_verification_accepts_reordering_but_not_duplicate_substitution tests::reopened_session_rejects_wrong_payloads_without_snapshots tests::cache_observations_reject_a_live_subscription tests::replay_checks_identity_receipts_payloads_and_complete_history tests::bounded_single_session_replays_in_order tests::acknowledgments_use_completion_window_not_submission_window tests::shedding_does_not_hide_other_errors_or_missing_acknowledgments streamed::tests::completed_failure_is_reported_while_other_roles_are_pending measured_rows_exclude_warmups_and_identify_the_timed_boundary
+cargo clippy -p sea-wasm -p sea-benchmarks -p sea-integration-tests -p sea-counter --all-targets --all-features -- -D warnings
+cargo test -p sea-wasm -p sea-benchmarks -p sea-integration-tests -p sea-counter --all-features
+RUSTDOCFLAGS='-D warnings' cargo doc -p sea-wasm -p sea-benchmarks -p sea-integration-tests -p sea-counter --all-features --no-deps
+node scripts/check-documentation.mjs
+node --test scripts/benchmark-gates.test.mjs
+```
+
+No other Cargo package depends directly on these packages. Integrated checks per `DEVELOPMENT.md`, including `./test.sh --extended` and root `pnpm policy-check --path rust-service`.
+After generating the memory package in the checkout under test, additionally run `node --test crates/sea-wasm/tests/generated.test.mjs` from `rust-service/`; this is not a Mocha selector.
+No retained machine output. The CLI regression parses stdout in memory, not a performance dataset.
 
 ## Behavioral Contracts and Test Layers
 
-<!-- TODO(required): for every changed production crate, name the relied-upon behavior and quote or link the precise owning contract text; implementation and tests do not substitute for a promise. List focused module/crate tests, shared conformance tests, and integration/generated/browser tests with the distinct responsibility each proves. For every already-adequate disposition, name the exact owning decision and the nearest test that would fail if only that decision regressed; reject topical coverage that another component can satisfy while the behavior remains broken. Separately assess diagnostic locality: shared conformance does not replace a practical owner-local regression test merely because the implementation invokes it. If documentation or tests were not changed for a crate, identify the sufficient existing evidence or differently owned boundary and justify the omission. -->
+### Reviewed boundary dispositions
+
+Dispositions are proposed, subject to validation.
+The owner column identifies the package; unqualified README quotes refer to that package's guide.
+Validation labels refer to the commands above: N = native package tests, G = generated memory and browser gates, R = additional raw Node test, B = benchmark gate tests.
+Each is requested, not reported as passed. Shared conformance checks substitutability, not a consumer's conversion, composition or measurement decisions.
+
+See [reviewed boundaries](../quality-inventory.md#reviewed-boundaries) for the 31 rows from this report.
 
 ## Notable Events
 
-Record an event when a hypothesis is falsified, three similar attempts fail, substantial effort is lost, human intervention is needed, a workaround appears, or a reusable technique is discovered.
-
 | Type | Attempt or event | Evidence | Impact | Resolution or state | Reusable lesson |
 | --- | --- | --- | --- | --- | --- |
-| <!-- TODO(required): replace with a notable event or an explicit none-reviewed row --> | | | | | |
+| Inherited evidence invalidated | Checked 0020's handle test | `missing_snapshot_dependencies_do_not_publish` now uses typed identities | Old README promised incompatible handles | Replaced with document availability rule | Recheck actual consumer signatures before reusing rows. |
+| Masked regression | Traced invalid append through TypeScript | `invokeAuthor` closes on error itself | Could not use that test for Rust closure | Added direct generated session test within owned crate | Bypass independent cleanup before asserting ownership. |
 
 ## Contract and Integration Friction
 
-<!-- TODO(required): record shared API limitations, cross-workstream dependencies, and undocumented exceptions; write none when there were none -->
+The existing generated Mocha harness is outside delegated paths. Direct coordinator messaging was unavailable; the crate-owned Node test uses the same generated memory artifact without modifying a shared fixture.
+No extra transport limits inferred from a successful browser load. Normal content truncation and service-specific materialization remain permitted.
 
 ## Human Interventions
 
-<!-- TODO(required): record decisions or corrections supplied by a person and why they were needed; write none when there were none -->
+None.
 
 ## Measurements
 
-<!-- TODO(required): report applicable performance, size, dependency, and effort measurements with environment metadata; mark non-applicable fields -->
+Performance and size measurements not applicable. No dependency changes. Elapsed time unknown.
 
 ## Proposed Decisions
 
-<!-- TODO(required): link decision records or state that no shared decision is proposed -->
+None. No change to shared semantics or benchmark definitions.
 
 ## Candidate Skills and Process Changes
 
-<!-- TODO(required): describe reusable triggers and procedures, supported by the event above; write none when there were none -->
+No new skill. The existing instruction to isolate owner decisions applies to validation and cleanup by higher-level wrappers as well.
 
 ## Remaining Work and Risks
 
-<!-- TODO(required): enumerate unfinished work, intentional artifacts, confidence, and recommended next instructions -->
+Coordinator to format, validate the batch including both new test files, reconcile rows with command results, and submit to independent review.
+No new runtime defect established. No liveness mutations, timed campaigns, physical durability qualification or browser execution by delegate.
+Retain any native or browser timeout evidence under `KNOWN_ISSUES.md`; a passing retry does not explain a failure.

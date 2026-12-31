@@ -1114,18 +1114,26 @@ mod tests {
     }
 
     #[test]
-    fn payload_verification_rejects_duplicate_wrong_payloads() {
+    fn payload_verification_accepts_reordering_but_not_duplicate_substitution() {
         let config = Config {
-            records: 4,
+            fixture: FixtureKind::SmallIncompressible,
+            records: 2,
             writers: 2,
             ..TEST_CONFIG
         };
-        let wrong_payloads = [b"wrong".as_slice(); 4];
+        let generator = FixtureGenerator::new(config.seed);
+        let first = generator.payload(config.fixture, 0);
+        let second = generator.payload(config.fixture, 1);
 
         assert_eq!(
-            verify_payloads(wrong_payloads, &FixtureGenerator::default(), &config),
+            verify_payloads([second.as_slice(), first.as_slice()], &generator, &config),
+            Ok(())
+        );
+        assert_eq!(
+            verify_payloads([first.as_slice(); 2], &generator, &config),
             Err("finite read payloads did not match fixtures".to_owned())
         );
+        assert!(verify_payloads([first.as_slice(), &second, &first], &generator, &config).is_err());
     }
 
     #[tokio::test]
@@ -1187,6 +1195,28 @@ mod tests {
             verify_reopened_storage(&storage, &config).await,
             Err("finite read payloads did not match fixtures".to_owned())
         );
+    }
+
+    #[tokio::test]
+    async fn reopened_session_rejects_wrong_payloads_without_snapshots() {
+        let (_, view) = MemoryStorage::new().create_view().await.unwrap();
+        let sessions = open_local_sessions::<MemoryStorage>(view, 1).await.unwrap();
+        let session = &sessions[0];
+        session
+            .submit(EventSubmission {
+                reference: None,
+                event: Event {
+                    payload: Bytes::from_static(b"wrong"),
+                    blob_tree: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            verify_reopened_session(session, &TEST_CONFIG).await,
+            Err("finite read payloads did not match fixtures".to_owned())
+        );
+        session.close().await.unwrap();
     }
 
     #[tokio::test]
