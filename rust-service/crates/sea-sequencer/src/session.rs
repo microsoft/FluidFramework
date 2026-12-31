@@ -22,6 +22,10 @@ mod fault_tests;
 #[path = "pipeline.rs"]
 mod pipeline;
 
+#[path = "reference_floor.rs"]
+mod reference_floor;
+use reference_floor::{ActivePolicy, ReferenceFloorPolicy};
+
 #[path = "checkpoint.rs"]
 mod checkpoint;
 
@@ -144,12 +148,10 @@ struct PendingControl<Error> {
     event: Option<Event>,
 }
 
-/// Number of recent positions from the lag candidate through the head.
-const REFERENCE_LAG: usize = 1024;
-/// Minimum number of committed entries per window-driven floor advance.
-const FLOOR_STEP: usize = 64;
-/// The lag and debounce windows share the candidate position.
-const POSITION_WINDOW: usize = REFERENCE_LAG + FLOOR_STEP - 1;
+/// Share the reference validation cache with the policy, retaining at least a recovery tail.
+fn position_window() -> usize {
+    ActivePolicy::HISTORY.max(checkpoint::INTERVAL + pipeline::ENTRY_LIMIT)
+}
 
 /// Authoritative mutable session state serialized across all clients.
 struct Runtime<Storage: SeaStorage> {
@@ -304,21 +306,8 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
                 "reference precedes the committed minimum",
             ));
         }
-        let minimum = self
-            .members
-            .iter()
-            .map(|(identity, member)| {
-                if identity == session {
-                    submission.reference
-                } else {
-                    member.declared_reference
-                }
-            })
-            .min()
-            .flatten();
         let minimum = if advance_floor {
-            self.proposed_minimum(minimum, submission.reference)
-                .max(floor)
+            self.proposed_minimum(Some(session), submission.reference)
         } else {
             floor
         };
@@ -387,20 +376,21 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         Ok(())
     }
 
-    /// Chooses an advance without coupling admission enforcement to membership progress.
-    /// A 1024-entry lag window prevents idle readers from pinning the floor indefinitely.
-    /// Window advances require 64 committed entries beyond the floor, independent of position encoding.
+    /// Bound a speculative proposal independently of the policy's advancement heuristic.
     fn proposed_minimum(
         &self,
-        cooperative: Option<EventPosition>,
+        author: Option<&SessionId>,
         reference: Option<EventPosition>,
     ) -> Option<EventPosition> {
-        // The first FLOOR_STEP entries end at the lag candidate. All must exceed the floor.
-        let window = (self.recent_positions.len() == POSITION_WINDOW
-            && self.recent_positions.front().copied() > self.minimum_reference)
-            .then(|| self.recent_positions[FLOOR_STEP - 1]);
-        self.minimum_reference
-            .max(cooperative.max(window).min(reference))
+        let members = self.members.iter().filter_map(|(identity, member)| {
+            (Some(identity) != author).then_some(member.declared_reference)
+        });
+        let proposal = ActivePolicy::propose(
+            self.minimum_reference,
+            &self.recent_positions,
+            members.chain(std::iter::once(reference)),
+        );
+        self.minimum_reference.max(proposal.min(reference))
     }
 
     /// Records settled events and validates reference floors and membership transitions.
@@ -428,7 +418,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         {
             member.declared_reference = committed.reference;
         }
-        if self.recent_positions.len() == POSITION_WINDOW {
+        if self.recent_positions.len() == position_window() {
             self.recent_positions.pop_front();
         }
         self.recent_positions.push_back(record.position);
@@ -483,13 +473,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
     ) -> Result<EventPosition, SessionError<Storage::Error>> {
         self.checkpoint_if_due().await?;
         let reference = self.applied_through;
-        let minimum = self
-            .members
-            .values()
-            .map(|member| member.declared_reference)
-            .min()
-            .unwrap_or(reference);
-        let minimum = self.proposed_minimum(minimum, reference);
+        let minimum = self.proposed_minimum(None, reference);
         let event = Event {
             payload: encode_membership(session, kind, reference, minimum, metadata)?,
             blob_tree: None,
@@ -1438,25 +1422,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn floor_debounce_counts_events_not_numeric_position_units() {
-        let storage = MemoryStorage::new();
-        let (_, sequencer) = create_sequencer(&storage).await;
-        let mut runtime = sequencer.runtime.lock().await;
-        for ordinal in 1..=1152_u64 {
-            let position = EventPosition::new(8 + ordinal * ordinal * 4099);
-            runtime.recent_positions.push_back(position);
-            while runtime.recent_positions.len() > POSITION_WINDOW {
-                runtime.recent_positions.pop_front();
-            }
-            runtime.minimum_reference = runtime.proposed_minimum(None, Some(position));
-            let expected_ordinal = ordinal.saturating_sub(1023) / 64 * 64;
-            let expected = (expected_ordinal != 0)
-                .then(|| EventPosition::new(8 + expected_ordinal * expected_ordinal * 4099));
-            assert_eq!(runtime.minimum_reference, expected);
-        }
-    }
-
-    #[tokio::test]
     async fn idle_members_cannot_pin_the_debounced_reference_window() {
         let storage = MemoryStorage::new();
         let (_, runtime) = create_sequencer(&storage).await;
@@ -1650,7 +1615,7 @@ mod tests {
         let unannounced = member(&runtime).await;
         let (boundary, floor, head) = {
             let state = runtime.runtime.lock().await;
-            assert_eq!(state.recent_positions.len(), POSITION_WINDOW);
+            assert_eq!(state.recent_positions.len(), position_window());
             let view = state.view().unwrap();
             let checkpoint =
                 checkpoint::Checkpoint::decode::<()>(view.checkpoint().await.unwrap().unwrap())

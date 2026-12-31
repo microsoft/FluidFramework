@@ -210,7 +210,10 @@ Application/membership envelopes persist the resulting floor atomically with the
 Failed appends do not advance it; recovery rejects decreasing, forward, or context-inconsistent metadata and restores the floor before admitting mutations.
 Only committed advances are enforceable; policy heuristics and debouncing must not affect correctness.
 
-Advancement policy combines cooperative member progress with a 1024-entry lag window, requiring 64 committed entries beyond the current floor before a window advance.
+The private [`ReferenceFloorPolicy`](src/reference_floor.rs) trait separates the advancement heuristic from admission and persistence.
+The `ActivePolicy` alias selects the implementation at compile time.
+The sequencer shares its bounded reference validation cache with the policy and falls back to storage to validate older positions.
+The current policy combines cooperative member progress with a 1024-entry lag window, requiring 64 committed entries beyond the current floor before a window advance.
 Positions are opaque ordered values; numeric spacing does not affect this policy.
 Only the final candidate in a storage batch may advance the floor, preventing speculative advances from rejecting another entry in that batch.
 Earlier entries carry the frozen committed floor; an invalid final candidate defers advancement.
