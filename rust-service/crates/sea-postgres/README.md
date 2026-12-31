@@ -10,7 +10,9 @@ Call `PostgresFactory::initialize` once before creating documents to install the
 Use a dedicated database and restrict direct writes to these tables.
 Initialization is idempotent and can run concurrently.
 The `sea_format_v2` column identifies the ordered-node schema even for empty documents.
-Initialization rejects the older schema without migration. Use a fresh database.
+Initialization rejects the older schema without migration.
+Opening also rejects a document table without the format marker, even if initialization was skipped.
+Use a fresh database.
 Document IDs are database-assigned positive 64-bit integers, encoded in big-endian order.
 
 Each active document owns a dedicated PostgreSQL connection with a session advisory lock.
@@ -53,4 +55,5 @@ SEA_POSTGRES_URL='host=127.0.0.1 user=postgres password=sea-local-only dbname=se
 ```
 
 The tests fail if the configuration is missing or the service is unreachable.
+The legacy-format test needs permission to create and remove an isolated schema in the test database.
 Ordinary workspace tests do not require a running database.

@@ -571,13 +571,14 @@ impl<F: Factory> SeaStorage for Storage<F> {
         if self.registry.closed.load(Ordering::Acquire) {
             return Err(Error::rejected("storage is shut down"));
         }
-        if let Some(previous) = openings.get(id)
-            && previous.opening.upgrade().is_some()
-        {
-            return Err(Error::new(ErrorKind::Conflict, "document is already open"));
-        }
-        if let Some(mut previous) = openings.remove(id) {
-            released(&mut previous.released).await?;
+        if let Some(previous) = openings.get_mut(id) {
+            if previous.opening.upgrade().is_some() {
+                return Err(Error::new(ErrorKind::Conflict, "document is already open"));
+            }
+            // Leave the barrier in the registry if this waiter is cancelled.
+            let result = released(&mut previous.released).await;
+            openings.remove(id);
+            result?;
         }
         let Some(journal) = self.registry.factory.open(id).await? else {
             return Ok(None);
