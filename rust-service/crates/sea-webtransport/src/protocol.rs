@@ -7,6 +7,8 @@ use sea_core::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
+use self::payload as wire;
+
 /// Current Sea logical-stream opening version.
 pub const PROTOCOL_VERSION: u16 = 18;
 
@@ -1466,7 +1468,6 @@ pub fn encode_request_frame(
     request: &Request,
     limits: Limits,
 ) -> Result<Vec<u8>, ProtocolError> {
-    use payload as wire;
     match request {
         Request::OpenEventStream { hint, .. } | Request::GetBlobTrees { hint, .. } => {
             hint.decode()?;
@@ -1651,7 +1652,6 @@ pub fn decode_request_frame(
     role: StreamRole,
     frame: &NetworkFrame,
 ) -> Result<Request, ProtocolError> {
-    use payload as wire;
     frame.kind.validate_on(role)?;
 
     Ok(match frame.kind {
@@ -1806,7 +1806,6 @@ pub fn encode_response_frame(
     response: &Response,
     limits: Limits,
 ) -> Result<Vec<u8>, ProtocolError> {
-    use payload as wire;
     match response {
         Response::SignalEvent(value) => encode_typed_payload(role, response.kind(), value, limits),
         Response::Acknowledged | Response::ResponseComplete | Response::LoadContentComplete => {
@@ -1959,7 +1958,6 @@ pub fn decode_response_network_frame(
     role: StreamRole,
     frame: &NetworkFrame,
 ) -> Result<Response, ProtocolError> {
-    use payload as wire;
     frame.kind.validate_on(role)?;
 
     Ok(match frame.kind {

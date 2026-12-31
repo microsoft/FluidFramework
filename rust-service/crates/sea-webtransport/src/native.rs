@@ -33,10 +33,7 @@ use tokio::sync::{Mutex, Notify, Semaphore, mpsc, oneshot, watch};
 use wtransport::tls::Sha256Digest;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{
-    TransportConfig, WebTransportError,
-    transport::native::{NativeTransport, connect_once},
-};
+use crate::{TransportConfig, WebTransportError, transport::native::NativeTransport};
 use crate::{
     client::{
         AuthorStream, Client, ClientError, ClientErrorReason, ClientStateError, ContentStream,
@@ -547,14 +544,9 @@ impl SessionClient<NativeTransport> {
     ) -> Result<Self, SeaClientError> {
         config.validate()?;
         let url = url.into();
-        let (endpoint, connection) =
-            connect_once(&url, certificate_hash, config.operation_timeout).await?;
-        Self::open(
-            NativeTransport::new(endpoint, connection, config.operation_timeout),
-            config.limits(),
-            open,
-        )
-        .await
+        let transport =
+            NativeTransport::connect(&url, certificate_hash, config.operation_timeout).await?;
+        Self::open(transport, config.limits(), open).await
     }
 }
 
@@ -1339,8 +1331,8 @@ fn response_error(response: protocol::Response) -> SeaClientError {
 mod tests {
     use super::*;
     use crate::protocol::{Response, StreamRole};
-    use sea_core::BlobId;
-    use std::collections::VecDeque;
+    use futures_util::FutureExt as _;
+    use sea_core::{BlobId, node_batch::UploadOutcome};
 
     fn blob_response(value: u8) -> Response {
         Response::BlobTree {
@@ -1622,8 +1614,6 @@ mod tests {
 
     #[tokio::test]
     async fn content_requests_overlap_with_a_bound_and_reuse_completed_streams() {
-        use futures_util::FutureExt as _;
-
         let (senders, streams) = opening_streams(CONTENT_CONCURRENCY);
         for sender in &senders {
             reply(sender, StreamRole::Content, &Response::Acknowledged);
@@ -1669,8 +1659,6 @@ mod tests {
 
     #[tokio::test]
     async fn returned_content_stream_is_used_while_opening_finishes_for_future_reuse() {
-        use futures_util::FutureExt as _;
-
         for opening_ready in [false, true] {
             let (active, first_stream) = opening_stream();
             let (opening, second_stream) = opening_stream();
@@ -1718,7 +1706,6 @@ mod tests {
 
     #[tokio::test]
     async fn returned_content_stream_wakes_waiters_despite_cancellation() {
-        use futures_util::FutureExt as _;
         use std::{
             sync::atomic::{AtomicBool, Ordering},
             task::{Context, Wake, Waker},
@@ -1778,8 +1765,6 @@ mod tests {
 
     #[tokio::test]
     async fn content_open_failure_and_pool_closure_interrupt_acquisition() {
-        use futures_util::FutureExt as _;
-
         for close_pool in [false, true] {
             let (sender, stream) = opening_stream();
             let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
@@ -1810,8 +1795,6 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_callers_cannot_exceed_the_total_content_stream_budget() {
-        use futures_util::FutureExt as _;
-
         let (senders, streams) = opening_streams(CONTENT_CONCURRENCY);
         let (client, _events) = opening_client_with_streams(None, streams).await;
         let mut requests: Vec<_> = (0..CONTENT_CONCURRENCY)
@@ -1855,8 +1838,6 @@ mod tests {
 
     #[tokio::test]
     async fn unused_opening_failure_is_reported_by_the_next_acquisition() {
-        use futures_util::FutureExt as _;
-
         let (active, first_stream) = opening_stream();
         let (opening, second_stream) = opening_stream();
         reply(&active, StreamRole::Content, &Response::Acknowledged);
@@ -1897,8 +1878,6 @@ mod tests {
 
     #[tokio::test]
     async fn closing_or_dropping_the_content_pool_cancels_owned_openings() {
-        use futures_util::FutureExt as _;
-
         for explicit_close in [false, true] {
             let (sender, stream) = opening_stream();
             let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
@@ -1925,7 +1904,6 @@ mod tests {
 
     #[tokio::test]
     async fn batch_refuses_invalid_dependencies_and_incomplete_responses() {
-        use sea_core::node_batch::UploadOutcome;
         let empty = BlobTreeNode::default();
         let supplied = BlobTreeId::from(empty.id());
         let external = BlobTreeId::from(BlobId::for_bytes(b"external"));
@@ -2007,7 +1985,6 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn batch_deadline_splits_only_immutable_multi_node_uploads() {
-        use sea_core::node_batch::UploadOutcome;
         let external = BlobTreeId::from(BlobId::for_bytes(b"external"));
         let child = BlobTreeNode::new(vec![external]);
         let supplied = BlobTreeId::from(child.id());
@@ -2063,8 +2040,6 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_and_failed_content_requests_release_capacity_without_reusing_the_stream() {
-        use futures_util::FutureExt as _;
-
         for cancelled in [true, false] {
             let (mut senders, streams) = opening_streams(2);
             for sender in &senders {
@@ -2106,8 +2081,6 @@ mod tests {
 
     #[tokio::test]
     async fn submission_reserves_fifo_even_when_cooperative_budget_is_exhausted() {
-        use futures_util::FutureExt as _;
-
         let (client, _events) = opening_client(None).await;
         let preceding = client.author_stream.lock().await;
         while tokio::task::coop::has_budget_remaining() {
@@ -2159,8 +2132,6 @@ mod tests {
 
     #[tokio::test]
     async fn matching_load_consumes_opening_prefix_and_continues_live_without_another_stream() {
-        use futures_util::FutureExt as _;
-
         for reference in [None, Some(EventPosition::new(7))] {
             for with_snapshot in [false, true] {
                 let (client, events) = opening_client(reference).await;
@@ -2284,8 +2255,6 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_content_drains_a_partially_received_frame_before_delivering_events() {
-        use futures_util::FutureExt as _;
-
         let received = Arc::new(tokio::sync::Notify::new());
         let (client, sender) =
             opening_client_with_observed_reads(None, Vec::new(), Some(received.clone())).await;
@@ -2561,7 +2530,6 @@ mod tests {
 
     #[tokio::test]
     async fn finite_blob_tree_reads_reuse_only_completed_streams_and_require_progress() {
-        use futures_util::FutureExt as _;
         for response in [None, Some(3), Some(4)] {
             let (sender, stream) = opening_stream();
             reply(&sender, StreamRole::Content, &Response::Acknowledged);

@@ -24,10 +24,12 @@ use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use sea_core::{
     BlobId, BlobTreeNode, BlobTreeNodeId, ClassifiedError, Durability, ErrorKind, EventPosition,
+    SessionSnapshot,
+    archive::{SessionEventKind, SnapshotParticipation},
     map_monitored_stream,
     session::{SeaArchive, SeaSnapshotCoordinator},
     storage::{
-        Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, NodePublication,
+        Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, LoadStart, NodePublication,
         ReferenceableStore, SeaStorage, SnapshotArchive, StorageComponents, StorageSurface,
     },
 };
@@ -44,7 +46,6 @@ use super::{
     LocalSequencer, SessionError,
     tests::{create_sequencer, data, member, reopen, submission},
 };
-use sea_core::{SessionSnapshot, archive::SnapshotParticipation, storage::LoadStart};
 
 /// One-shot backend behavior selected by a test before submitting work.
 #[derive(Clone, Copy, Default)]
@@ -542,7 +543,7 @@ async fn interrupted_recovery_departures_are_not_duplicated_on_reopen() {
     let mut history = observer.read(None, Some(EventPosition::new(4)));
     let mut departures = Vec::new();
     while let Some(event) = data(&mut history).await {
-        if event.kind == sea_core::archive::SessionEventKind::Left {
+        if event.kind == SessionEventKind::Left {
             departures.push(event.session_id);
         }
     }
@@ -765,7 +766,7 @@ async fn cancelled_admitted_entry_discards_queued_session_suffix_before_leave() 
     let mut reader = observer.read(None, Some(EventPosition::new(3)));
     assert_eq!(
         data(&mut reader).await.unwrap().kind,
-        sea_core::archive::SessionEventKind::Joined
+        SessionEventKind::Joined
     );
     assert_eq!(
         data(&mut reader).await.unwrap().committed.event.payload,
@@ -773,7 +774,7 @@ async fn cancelled_admitted_entry_discards_queued_session_suffix_before_leave() 
     );
     assert_eq!(
         data(&mut reader).await.unwrap().kind,
-        sea_core::archive::SessionEventKind::Left
+        SessionEventKind::Left
     );
     assert_eq!(storage.events.calls.load(Ordering::SeqCst), 3);
 }
@@ -1134,7 +1135,7 @@ async fn cancelled_dispatched_same_session_batch_settles_before_leave_without_qu
         records[3].committed.event.payload,
         Bytes::from_static(b"second")
     );
-    assert_eq!(records[4].kind, sea_core::archive::SessionEventKind::Left);
+    assert_eq!(records[4].kind, SessionEventKind::Left);
     assert_eq!(storage.events.calls.load(Ordering::SeqCst), 5);
 }
 
@@ -1269,7 +1270,6 @@ async fn failed_reconciliation_blocks_mutation_and_absence_claims_until_recovery
 
 #[tokio::test]
 async fn failed_reconciliation_prevents_terminal_leave_until_recovery() {
-    use sea_core::archive::SessionEventKind;
     for failure in [Failure::FailHead, Failure::FailRead] {
         for shutdown in [false, true] {
             let storage = FaultStorage::default();
@@ -1389,7 +1389,6 @@ async fn cancelling_before_or_after_commit_retains_the_same_backend_future_until
 
 #[tokio::test]
 async fn failed_append_and_cancelled_ack_end_announced_prefix_before_later_work() {
-    use sea_core::archive::SessionEventKind;
     for failure in [
         Failure::Reject,
         Failure::AmbiguousAbsent,

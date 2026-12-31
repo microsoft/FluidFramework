@@ -10,7 +10,7 @@ use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use rand_core::{OsRng, RngCore as _};
 use sea_core::storage::{DocumentId, SeaStorage};
-use sea_core::{EventPosition, archive::SessionId};
+use sea_core::{EventPosition, archive::SessionId, signals::SeaSignals as _};
 use sea_sequencer::factory::LocalSessionFactory;
 use sea_webtransport::protocol;
 use tokio::{sync::Mutex, time::sleep};
@@ -222,7 +222,6 @@ impl SeaConnectionService for HostedConnection {
     }
 
     async fn signal_datagram(&self, submission: protocol::signals::Submission) {
-        use sea_core::signals::SeaSignals as _;
         if let Some(connection) = self.signals.lock().await.as_ref() {
             let _ = connection.send_signal(submission.into()).await;
         }
@@ -264,7 +263,6 @@ impl SeaConnectionService for HostedConnection {
     }
 
     async fn connection_closed(&self, allow_reconnect_grace: bool) {
-        use sea_core::signals::SeaSignals as _;
         if let Some(signals) = self.signals.lock().await.take() {
             let _ = signals.close_signals().await;
         }

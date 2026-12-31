@@ -2,8 +2,7 @@
 
 use super::*;
 use crate::policy::{DocumentPolicy, PolicyError, PolicyFactory, PolicySession, WriteRequest};
-use futures_util::{StreamExt, future::poll_fn};
-use std::sync::atomic::AtomicBool;
+use futures_util::future::poll_fn;
 
 /// Definitive refusal distinct from the fixture source's ambiguous failure.
 #[derive(Debug)]

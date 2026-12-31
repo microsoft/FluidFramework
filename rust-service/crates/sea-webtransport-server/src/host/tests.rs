@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
@@ -204,7 +207,7 @@ async fn experimental_file_registry_shutdown_releases_cache_without_subscriber_p
 
 #[tokio::test]
 async fn file_registry_recovers_checkpointed_offsets_and_departures() {
-    use sea_core::{MonitoredStreamItem, archive::SessionEventKind, storage::SeaStorage};
+    use sea_core::{MonitoredStreamItem, archive::SessionEventKind};
 
     let root = std::env::temp_dir().join(format!("sea-registry-checkpoint-{}", std::process::id()));
     let storage = sea_file::durable::DurableStorage::open(&root).unwrap();
@@ -419,8 +422,6 @@ async fn shutdown_waits_for_cancelled_callers_document_worker() {
 
 #[tokio::test]
 async fn unused_lifecycle_operations_do_not_initialize_storage() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let attempts = Arc::new(AtomicUsize::new(0));
     let observed = attempts.clone();
     let host = DocumentHost::new(
@@ -453,7 +454,6 @@ async fn unused_lifecycle_operations_do_not_initialize_storage() {
 
 #[tokio::test]
 async fn backend_initialization_failure_remains_retryable() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let attempts = Arc::new(AtomicUsize::new(0));
     let observed = attempts.clone();
     let host = DocumentHost::new(
@@ -482,8 +482,6 @@ async fn backend_initialization_failure_remains_retryable() {
 
 #[tokio::test]
 async fn document_registry_shares_concurrent_first_opens() {
-    use sea_core::storage::SeaStorage as _;
-
     let storage = sea_memory::MemoryStorage::new();
     let (id, view) = storage
         .create_view()
@@ -589,8 +587,6 @@ async fn custom_storage_uses_generic_document_and_lifecycle_dispatch() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn slow_document_initialization_preserves_executor_progress_and_cancellation_ownership() {
-    use sea_core::storage::SeaStorage as _;
-
     for create in [false, true] {
         let storage = sea_memory::MemoryStorage::new();
         let (existing, view) = storage.create_view().await.unwrap();
@@ -642,8 +638,6 @@ async fn slow_document_initialization_preserves_executor_progress_and_cancellati
 
 #[tokio::test]
 async fn document_registry_retries_failed_initialization() {
-    use sea_core::storage::{DocumentId, SeaStorage as _};
-
     let storage = sea_memory::MemoryStorage::new();
     let (id, external_view) = storage.create_view().await.expect("external writer");
     let registry = self::registry(storage);

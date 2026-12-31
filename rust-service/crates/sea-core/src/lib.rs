@@ -6,7 +6,6 @@ pub mod archive;
 pub mod blob;
 pub mod blob_body;
 pub mod blob_tree;
-mod checksum;
 pub mod factory;
 pub mod monitored_stream;
 pub mod node_batch;
@@ -30,7 +29,6 @@ pub use blob_tree::{
     BlobTreeStream, MAX_BLOB_TREE_BYTES, MAX_BLOB_TREE_ITEMS, MAX_BLOB_TREE_ROOTS,
     MAX_BLOB_TREE_WORK, SeaArchiveExt,
 };
-pub use checksum::checksum;
 pub use monitored_stream::{
     BoxMonitoredStream, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus, boxed_monitored_stream, map_monitored_stream,
@@ -40,6 +38,16 @@ pub use session::{
     SessionSnapshot, SnapshotCoordination,
 };
 pub use snapshot::SnapshotParticipation;
+
+/// Returns the checksum that storage backends keep beside a persisted record
+/// to detect corruption when the record is not addressed by its content.
+///
+/// This is not a content identity.
+/// Use [`BlobId`] or [`BlobTreeNodeId`] to address content.
+#[must_use]
+pub fn checksum(bytes: &[u8]) -> [u8; 32] {
+    *blake3::hash(bytes).as_bytes()
+}
 
 /// A monitored stream of ordered archive events.
 pub type ArchiveEventStream<E> = BoxMonitoredStream<SessionCommittedEvent, EventPosition, E>;

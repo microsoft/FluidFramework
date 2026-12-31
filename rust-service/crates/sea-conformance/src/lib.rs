@@ -1,9 +1,15 @@
 #![doc = include_str!("../README.md")]
 
+use bytes::Bytes;
+use futures_util::StreamExt;
 use sea_core::{
-    SessionSnapshot,
+    BlobTreeId, BlobTreeNode, Event, EventPosition, MonitoredStreamItem, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
     session::SeaSession,
+    storage::{
+        Archive, ArchiveStream, BlobStore, LoadStart, NodePublication, ReferenceableStore,
+        SeaStorage, SeaView, Snapshot, SnapshotArchive, StorageHandle,
+    },
 };
 
 /// Exercises two fresh memberships sharing one empty document and runtime.
@@ -104,16 +110,6 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
     );
     drop(authority);
 }
-
-use bytes::Bytes;
-use futures_util::StreamExt;
-use sea_core::{
-    BlobTreeNode, Event, EventPosition, MonitoredStreamItem,
-    storage::{
-        Archive, ArchiveStream, BlobStore, LoadStart, NodePublication, ReferenceableStore,
-        SeaStorage, SeaView, Snapshot, SnapshotArchive, StorageHandle,
-    },
-};
 
 /// Concrete view provided by one conformance factory.
 type View<Storage> = SeaView<
@@ -240,7 +236,7 @@ pub async fn run_view_conformance<Storage: SeaStorage>(storage: &Storage) {
 async fn assert_reopened_history<Storage: SeaStorage>(
     storage: &Storage,
     id: &sea_core::storage::DocumentId,
-    root_id: sea_core::BlobTreeId,
+    root_id: BlobTreeId,
     positions: [EventPosition; 3],
     last_position: EventPosition,
 ) {
@@ -289,9 +285,9 @@ async fn check_tree_publication<Storage: SeaStorage>(view: &View<Storage>) -> Bl
         .put_node(BlobTreeNode::default())
         .await
         .expect("empty node");
-    let missing_blob = sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"missing"));
+    let missing_blob = BlobTreeId::from(sea_core::BlobId::for_bytes(b"missing"));
     let incomplete = BlobTreeNode::new(vec![empty.id(), leaf.id(), missing_blob]);
-    let missing_node = sea_core::BlobTreeId::from(incomplete.id());
+    let missing_node = BlobTreeId::from(incomplete.id());
     assert!(view.blobs().put_node(incomplete.clone()).await.is_err());
     let parent = BlobTreeNode::new(vec![missing_node, missing_node]);
     for (node, expected) in [(&incomplete, missing_blob), (&parent, missing_node)] {
@@ -301,7 +297,7 @@ async fn check_tree_publication<Storage: SeaStorage>(view: &View<Storage>) -> Bl
         );
         assert!(
             view.blobs()
-                .resolve(sea_core::BlobTreeId::from(node.id()))
+                .resolve(BlobTreeId::from(node.id()))
                 .await
                 .unwrap()
                 .is_none()
@@ -321,13 +317,13 @@ async fn check_tree_publication<Storage: SeaStorage>(view: &View<Storage>) -> Bl
     for node in [incomplete, parent.clone(), parent] {
         assert!(
             matches!(view.blobs().publish_node(node.clone()).await.unwrap(),
-            NodePublication::Stored(handle) if handle.id() == sea_core::BlobTreeId::from(node.id()))
+            NodePublication::Stored(handle) if handle.id() == BlobTreeId::from(node.id()))
         );
     }
     let node = BlobTreeNode::new(vec![leaf.id(), empty.id(), leaf.id()]);
     let expected = node.id();
     let root = view.blobs().put_node(node).await.expect("complete tree");
-    assert_eq!(root.id(), sea_core::BlobTreeId::from(expected));
+    assert_eq!(root.id(), BlobTreeId::from(expected));
     assert_eq!(
         view.blobs().get_node(expected).await.unwrap().children(),
         &[leaf.id(), empty.id(), leaf.id()]

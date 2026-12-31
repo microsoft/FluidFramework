@@ -1143,6 +1143,7 @@ mod tests {
     };
 
     use async_trait::async_trait;
+    use futures_util::FutureExt as _;
 
     use super::{Client, ClientErrorReason, ClientState, ClientStateError};
     use crate::protocol::{self, Request, Response, StreamRole};
@@ -1614,7 +1615,6 @@ mod tests {
 
     #[tokio::test]
     async fn author_error_or_cancelled_receipt_prevents_later_requests() {
-        use futures_util::FutureExt;
         for cancel_receipt in [false, true] {
             let cancelled = Arc::new(AtomicBool::new(false));
             let limits = protocol::Limits::default();
@@ -1668,7 +1668,6 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_exchanges_cannot_consume_stale_replies() {
-        use futures_util::FutureExt;
         let limits = protocol::Limits::default();
         let cancelled = Arc::new(AtomicBool::new(false));
         let suspended = || ScriptedStream {

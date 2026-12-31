@@ -352,7 +352,7 @@ impl<J: Journal> State<J> {
     }
 
     /// Loads and validates a known event record.
-    pub(crate) async fn event(&mut self, position: EventPosition) -> Result<CommittedEvent> {
+    async fn event(&mut self, position: EventPosition) -> Result<CommittedEvent> {
         let location = self
             .index
             .events

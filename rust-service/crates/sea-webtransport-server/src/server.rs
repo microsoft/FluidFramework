@@ -12,8 +12,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(test)]
-use async_trait::async_trait;
 use futures_util::{
     StreamExt as _, stream,
     stream::{FuturesOrdered, FuturesUnordered},
@@ -29,8 +27,6 @@ use wtransport::{
     endpoint::endpoint_side::Server as ServerSide,
 };
 
-#[cfg(test)]
-use crate::protocol::SeaResponseStream;
 use crate::protocol::{SeaConnectionService, SeaServiceHost};
 use crate::stream::{ReceiveStream, SendStream};
 use sea_webtransport::protocol;
@@ -1669,6 +1665,11 @@ pub(crate) fn transport_error(error: impl std::fmt::Display) -> WebTransportErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::SeaResponseStream;
+    use async_trait::async_trait;
+    use sea_core::storage::SeaStorage as _;
+    use sea_memory::MemoryStorage;
+    use sea_sequencer::session::LocalSequencer;
     use std::sync::{Mutex, atomic::AtomicBool};
     use wtransport::ClientConfig;
 
@@ -3450,11 +3451,7 @@ mod tests {
 
     #[tokio::test]
     async fn server_rejects_nodes_that_fit_only_the_publication_frame() {
-        use sea_core::{
-            BlobTreeNode, SeaArchive as _, SeaArchiveExt as _, storage::SeaStorage as _,
-        };
-        use sea_memory::MemoryStorage;
-        use sea_sequencer::session::LocalSequencer;
+        use sea_core::{BlobTreeNode, SeaArchive as _, SeaArchiveExt as _};
 
         let (_, view) = MemoryStorage::new().create_view().await.unwrap();
         let sequencer = LocalSequencer::<MemoryStorage>::recover(view)
@@ -3517,10 +3514,6 @@ mod tests {
 
     #[tokio::test]
     async fn idle_content_read_releases_its_stream_when_peer_cancels() {
-        use sea_core::storage::SeaStorage as _;
-        use sea_memory::MemoryStorage;
-        use sea_sequencer::session::LocalSequencer;
-
         let (_, view) = MemoryStorage::new().create_view().await.unwrap();
         let sequencer = LocalSequencer::<MemoryStorage>::recover(view)
             .await

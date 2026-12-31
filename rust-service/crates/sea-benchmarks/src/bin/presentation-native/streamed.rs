@@ -1,9 +1,10 @@
 //! Benchmark-only pipelined Sea author traffic over independently owned QUIC directions.
 
-use super::{Configuration, MeasurementClock, State, payload, protocol, subscription_was_shed};
+use super::{Configuration, State, payload, subscription_was_shed};
 use bytes::Bytes;
 use futures_util::TryFutureExt as _;
-use sea_webtransport::{SeaClientError, SeaClientErrorReason};
+use sea_benchmarks::measurement::MeasurementClock;
+use sea_webtransport::{SeaClientError, SeaClientErrorReason, protocol};
 use serde_json::{Value, json};
 use std::{
     future::Future,

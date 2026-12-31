@@ -981,33 +981,3 @@ async fn checkpoint_replacement_is_independent_and_uncertainty_requires_recovery
     assert_eq!(parts.snapshots.head().await.unwrap(), None);
     storage.shutdown().await.unwrap();
 }
-
-#[test]
-fn records_check_integrity_and_enforce_exact_size_boundary() {
-    let payload_length = crate::MAX_RECORD_BYTES - 8 - 1 - 32;
-    let accepted = Record::Blob(Bytes::from(vec![1; payload_length]))
-        .encode()
-        .unwrap();
-    assert_eq!(accepted.len(), crate::MAX_RECORD_BYTES);
-    assert!(Record::decode(&accepted).is_ok());
-    assert_eq!(
-        Record::Blob(Bytes::from(vec![1; payload_length + 1]))
-            .encode()
-            .unwrap_err()
-            .kind(),
-        ErrorKind::Rejected
-    );
-    let mut corrupt = accepted.to_vec();
-    corrupt[10] ^= 1;
-    assert_eq!(
-        Record::decode(&Bytes::from(corrupt)).err().unwrap().kind(),
-        ErrorKind::Corrupt
-    );
-    assert_eq!(
-        Record::decode(&accepted.slice(..accepted.len() - 1))
-            .err()
-            .unwrap()
-            .kind(),
-        ErrorKind::Corrupt
-    );
-}

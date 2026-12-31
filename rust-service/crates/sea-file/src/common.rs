@@ -1,6 +1,13 @@
 //! Preparation budgets, factory delegation, and blocking dispatch shared by the execution policies.
 
-use std::sync::Arc;
+use futures_util::Stream;
+use sea_core::{EventPosition, MonitoredStream, MonitoredStreamProgress, storage::ArchiveStream};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+};
 use tokio::sync::Semaphore;
 
 use crate::journal::FileStorageError;
@@ -12,12 +19,6 @@ pub(crate) struct PreparationBudget {
 }
 
 impl PreparationBudget {
-    /// Creates a separate bounded staging budget without worker ownership.
-    #[cfg(test)]
-    fn new() -> Self {
-        Self::with_budget(crate::pressure::DurableWritePressure::new().preparation)
-    }
-
     /// Shares the opening's preparation authority with its observation handle.
     pub(crate) fn with_budget(budget: Arc<crate::pressure::Budget>) -> Self {
         Self { budget }
@@ -146,14 +147,6 @@ macro_rules! file_factory {
     };
 }
 pub(crate) use file_factory;
-
-use futures_util::Stream;
-use sea_core::{EventPosition, MonitoredStream, MonitoredStreamProgress, storage::ArchiveStream};
-use std::{
-    future::Future,
-    pin::Pin,
-    task::{Context, Poll},
-};
 
 /// Relays file-source wakeups across worker completion and changes of polling task.
 #[derive(Default)]
@@ -398,7 +391,8 @@ mod tests {
 
     #[test]
     fn preparation_limits_reject_excess_and_retain_worker_owned_charges() {
-        let budget = PreparationBudget::new();
+        let preparation = crate::pressure::DurableWritePressure::new().preparation;
+        let budget = PreparationBudget::with_budget(preparation);
         let retained = budget.reserve(16 * 1024 * 1024).unwrap();
         assert!(matches!(
             budget.reserve(1),

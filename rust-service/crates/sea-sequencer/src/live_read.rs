@@ -17,6 +17,12 @@ use sea_core::{
     storage::{ArchiveStream, SeaStorage},
 };
 
+use super::{
+    LocalSession, RevocableLiveRead, SessionError,
+    live_cache::{LiveCache, Subscription},
+};
+use crate::codec::decode_committed;
+
 /// Keeps backlog status consistent when the positioned wrapper advances its delivered cursor.
 struct LiveReadStream<E> {
     /// The positioned stream owns data delivery and discovery progress.
@@ -47,11 +53,6 @@ impl<E> MonitoredStream for LiveReadStream<E> {
     }
 }
 
-use super::{
-    LocalSession, SessionError, decode_committed,
-    live_cache::{LiveCache, LiveReadRevocation, Subscription},
-};
-
 /// A replay cursor advances only on returned data, never on source progress.
 struct Reader<Storage: SeaStorage> {
     /// Keeps runtime work pollable, not just cache publication observable.
@@ -81,10 +82,7 @@ pub(super) fn read<Storage: SeaStorage + 'static>(
     session: LocalSession<Storage>,
     cache: &Arc<LiveCache<Storage::Error>>,
     after: Option<EventPosition>,
-) -> (
-    ArchiveStream<SessionCommittedEvent, EventPosition, SessionError<Storage::Error>>,
-    LiveReadRevocation,
-) {
+) -> RevocableLiveRead<Storage::Error> {
     let subscription = cache.subscribe(session.session.clone());
     let revocation = subscription.revocation();
     let mut changed = cache.changes();

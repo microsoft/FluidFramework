@@ -306,7 +306,7 @@ mod tests {
         pin::Pin,
         sync::{
             Arc, Mutex,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         task::{Context, Poll},
     };
@@ -315,11 +315,12 @@ mod tests {
     use futures_util::{StreamExt, task::noop_waker};
 
     use super::*;
-    use crate::{BlobId, BlobTreeItem, BlobTreeNodeId};
     use crate::{
-        ClassifiedError, ErrorKind, Event, MonitoredStream, MonitoredStreamItem,
-        MonitoredStreamProgress, MonitoredStreamStatus, SessionSnapshot,
+        BlobId, BlobTreeItem, BlobTreeNodeId, ClassifiedError, ErrorKind, Event, MonitoredStream,
+        MonitoredStreamItem, MonitoredStreamProgress, MonitoredStreamStatus,
     };
+
+    mod policy_tests;
 
     /// Sentinel error whose shared payload must survive forwarding.
     #[derive(Clone, Debug, Default)]
@@ -420,13 +421,13 @@ mod tests {
         /// Records source entry for policy admission tests.
         calls: Arc<Mutex<Vec<&'static str>>>,
         /// Makes submit suspend after source entry for cancellation and ordering tests.
-        pending_submit: Arc<std::sync::atomic::AtomicBool>,
+        pending_submit: Arc<AtomicBool>,
         /// Suspends snapshot/load creation before source subscription registration.
-        pending_load: Arc<std::sync::atomic::AtomicBool>,
+        pending_load: Arc<AtomicBool>,
         /// Returns a load failure before creating a source subscription.
-        failed_load: Arc<std::sync::atomic::AtomicBool>,
+        failed_load: Arc<AtomicBool>,
         /// Makes a nonpending submit succeed rather than return the sentinel error.
-        successful_submit: Arc<std::sync::atomic::AtomicBool>,
+        successful_submit: Arc<AtomicBool>,
         /// Records the load hint without consuming the independently polled content stream.
         load_hint: Arc<Mutex<BlobTreeHint>>,
         /// Supplies an explicit response instead of the default source error.
@@ -710,9 +711,6 @@ mod tests {
     fn session_object<S: SeaSession + Clone>(session: &S) -> &dyn SeaSession<Error = S::Error> {
         session
     }
-
-    #[path = "policy_tests.rs"]
-    mod policy_tests;
 
     /// One caller-ordered submission accepted by the source fixture.
     fn submission() -> EventSubmission {

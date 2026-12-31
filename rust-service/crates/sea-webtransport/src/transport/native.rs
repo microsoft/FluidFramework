@@ -12,25 +12,6 @@ use crate::WebTransportError;
 
 const CLOSE_CODE: VarInt = VarInt::from_u32(1);
 
-pub(crate) async fn connect_once(
-    url: &str,
-    certificate_hash: Sha256Digest,
-    operation_timeout: Duration,
-) -> Result<(Endpoint<Client>, Connection), WebTransportError> {
-    let endpoint = Endpoint::client(
-        ClientConfig::builder()
-            .with_bind_default()
-            .with_server_certificate_hashes([certificate_hash])
-            .build(),
-    )
-    .map_err(transport_error)?;
-    let connection = timeout(operation_timeout, endpoint.connect(url))
-        .await
-        .map_err(|_| WebTransportError::Timeout)?
-        .map_err(transport_error)?;
-    Ok((endpoint, connection))
-}
-
 fn transport_error(error: impl std::fmt::Display) -> WebTransportError {
     WebTransportError::Transport(error.to_string())
 }
@@ -40,20 +21,32 @@ pub struct NativeTransport {
     _endpoint: Endpoint<Client>,
     connection: Connection,
     /// Budget retained by every logical stream opened on this connection.
-    operation_timeout: std::time::Duration,
+    operation_timeout: Duration,
 }
 
 impl NativeTransport {
-    pub(crate) const fn new(
-        endpoint: Endpoint<Client>,
-        connection: Connection,
-        operation_timeout: std::time::Duration,
-    ) -> Self {
-        Self {
+    /// Opens one pinned connection and retains its timeout for logical streams.
+    pub(crate) async fn connect(
+        url: &str,
+        certificate_hash: Sha256Digest,
+        operation_timeout: Duration,
+    ) -> Result<Self, WebTransportError> {
+        let endpoint = Endpoint::client(
+            ClientConfig::builder()
+                .with_bind_default()
+                .with_server_certificate_hashes([certificate_hash])
+                .build(),
+        )
+        .map_err(transport_error)?;
+        let connection = timeout(operation_timeout, endpoint.connect(url))
+            .await
+            .map_err(|_| WebTransportError::Timeout)?
+            .map_err(transport_error)?;
+        Ok(Self {
             _endpoint: endpoint,
             connection,
             operation_timeout,
-        }
+        })
     }
 }
 
@@ -62,7 +55,7 @@ impl ClientTransport for NativeTransport {
     type Stream = NativeBidirectionalStream;
     type Error = WebTransportError;
 
-    fn operation_timeout(&self) -> Option<std::time::Duration> {
+    fn operation_timeout(&self) -> Option<Duration> {
         Some(self.operation_timeout)
     }
 
@@ -156,13 +149,13 @@ impl BidirectionalStream for NativeBidirectionalStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{self, Response, StreamRole};
     use futures_util::FutureExt as _;
     use wtransport::{Identity, ServerConfig};
 
     /// Reads exactly one peer request for the controlled stalled-server test.
-    async fn peer_request(receive: &mut wtransport::RecvStream) -> crate::protocol::NetworkFrame {
-        let mut decoder =
-            crate::protocol::NetworkFrameDecoder::new(crate::protocol::Limits::default());
+    async fn peer_request(receive: &mut wtransport::RecvStream) -> protocol::NetworkFrame {
+        let mut decoder = protocol::NetworkFrameDecoder::new(protocol::Limits::default());
         loop {
             if let Some(frame) = decoder.next_frame().unwrap() {
                 return frame;
@@ -176,16 +169,11 @@ mod tests {
     /// Sends one framed response without adding service-side timeout behavior.
     async fn peer_response(
         send: &mut wtransport::SendStream,
-        role: crate::protocol::StreamRole,
-        response: &crate::protocol::Response,
+        role: StreamRole,
+        response: &Response,
     ) {
         send.write_all(
-            &crate::protocol::encode_response_frame(
-                role,
-                response,
-                crate::protocol::Limits::default(),
-            )
-            .unwrap(),
+            &protocol::encode_response_frame(role, response, protocol::Limits::default()).unwrap(),
         )
         .await
         .unwrap();
@@ -194,7 +182,6 @@ mod tests {
     async fn peer_open_content(
         connection: &wtransport::Connection,
     ) -> (wtransport::SendStream, wtransport::RecvStream) {
-        use crate::protocol::{self, Response, StreamRole};
         let (mut send, mut receive) = connection.accept_bi().await.unwrap();
         assert_eq!(
             peer_request(&mut receive).await.kind,
@@ -207,7 +194,6 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn configured_native_client_times_out_and_resets_a_stalled_content_request() {
-        use crate::protocol::{self, Response, StreamRole};
         use sea_core::SeaArchiveExt as _;
 
         timeout(Duration::from_secs(10), async {
@@ -335,14 +321,14 @@ mod tests {
         .unwrap();
         let url = format!("https://{}/sea", server.local_addr().unwrap());
         let (client, peer) = timeout(Duration::from_secs(5), async {
-            tokio::join!(connect_once(&url, hash, Duration::from_secs(5)), async {
+            let connect = NativeTransport::connect(&url, hash, Duration::from_secs(5));
+            tokio::join!(connect, async {
                 server.accept().await.await.unwrap().accept().await.unwrap()
             })
         })
         .await
         .unwrap();
-        let (endpoint, connection) = client.unwrap();
-        let transport = NativeTransport::new(endpoint, connection, Duration::from_secs(5));
+        let transport = client.unwrap();
         assert!(transport.supports_datagrams());
         let maximum = transport.connection.max_datagram_size().unwrap();
         assert!(

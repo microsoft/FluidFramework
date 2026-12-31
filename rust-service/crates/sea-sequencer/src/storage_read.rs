@@ -9,11 +9,14 @@ use std::{
 use futures_util::{Stream, stream};
 use sea_core::{
     EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
-    MonitoredStreamStatus, SessionCommittedEvent, map_monitored_stream,
+    MonitoredStreamStatus, SessionCommittedEvent,
+    archive::SessionStream,
+    map_monitored_stream,
     storage::{ArchiveStream, SeaStorage},
 };
 
-use super::{LocalSession, SessionError, SessionStream, decode_committed};
+use super::{LocalSession, SessionError};
+use crate::codec::decode_committed;
 
 /// Couples an initialized backend read to the membership that authorized it.
 struct Active<E> {

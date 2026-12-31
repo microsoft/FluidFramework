@@ -10,7 +10,8 @@ use bytes::Bytes;
 use sea_core::{
     ClassifiedError, ErrorKind, SeaService,
     signals::{
-        SeaSignals, SignalDelivery, SignalEvent, SignalMember, SignalMessage, SignalSubmission,
+        SeaSignalService, SeaSignals, SignalDelivery, SignalEvent, SignalMember, SignalMessage,
+        SignalSubmission,
     },
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
@@ -255,7 +256,7 @@ impl SeaService for LocalSignalService {
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl sea_core::signals::SeaSignalService for LocalSignalService {
+impl SeaSignalService for LocalSignalService {
     type Connection = SignalConnection;
     async fn open_signals(
         &self,
@@ -390,8 +391,6 @@ mod tests {
 
     #[tokio::test]
     async fn service_broadcast_shares_admitted_payload_and_close_preempts_queued_data() {
-        use sea_core::signals::SeaSignalService;
-
         let room = SignalRoom::new(SignalLimits::default()).unwrap();
         let service = LocalSignalService::new(room.clone());
         let sender = connect(&room, "sender").await;

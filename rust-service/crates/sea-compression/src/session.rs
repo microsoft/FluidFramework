@@ -8,24 +8,24 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use sea_core::{
-    BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeStream, EventPosition,
-    SessionSnapshot,
-    archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
+    BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeStream, ClassifiedError,
+    EventPosition, EventSubmission, SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator,
+    SessionCommittedEvent, SessionLoad, SessionSnapshot, SessionStream, SnapshotCoordination,
+    SnapshotParticipation,
+    archive::SessionEventKind,
     map_monitored_stream,
-    session::{
-        SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator, SessionLoad, SnapshotCoordination,
-    },
+    node_batch::UploadOutcome,
     storage::{ArchiveStream, LoadStart},
 };
 
 /// Decodes data while leaving the source's positions, progress, and error classification intact.
-fn decode_events<Error: sea_core::ClassifiedError>(
+fn decode_events<Error: ClassifiedError>(
     source: ArchiveStream<SessionCommittedEvent, EventPosition, Error>,
 ) -> ArchiveStream<SessionCommittedEvent, EventPosition, CompressionError<Error>> {
     map_monitored_stream(
         source,
         |mut event| {
-            if event.kind == sea_core::archive::SessionEventKind::Application {
+            if event.kind == SessionEventKind::Application {
                 event.committed.event.payload = decompress_payload(&event.committed.event.payload)
                     .map_err(CompressionError::Corrupt)?;
             }
@@ -36,7 +36,7 @@ fn decode_events<Error: sea_core::ClassifiedError>(
 }
 
 /// Decodes leaves without recomputing or verifying their stored identities.
-fn decode_content<E: sea_core::ClassifiedError>(
+fn decode_content<E: ClassifiedError>(
     source: BlobTreeStream<E>,
 ) -> BlobTreeStream<CompressionError<E>> {
     Box::pin(
@@ -104,10 +104,7 @@ impl<Session: SeaArchive> SeaArchive for CompressionSession<Session> {
     fn node_frame_limit(&self) -> usize {
         self.inner.node_frame_limit()
     }
-    async fn put_nodes(
-        &self,
-        nodes: Vec<BlobTreeNode>,
-    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+    async fn put_nodes(&self, nodes: Vec<BlobTreeNode>) -> Result<UploadOutcome, Self::Error> {
         self.inner
             .put_nodes(nodes)
             .await
@@ -180,10 +177,10 @@ impl<Session: SeaSnapshotCoordinator> SeaSnapshotCoordinator for CompressionSess
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_core::BlobTreeIdKind;
-    use sea_core::archive::SessionEventKind;
-    use sea_core::{BlobId, SeaArchiveExt};
-    use sea_core::{ClassifiedError, ErrorKind, Event, MonitoredStreamItem, storage::SeaStorage};
+    use sea_core::{
+        BlobId, BlobTreeIdKind, ErrorKind, Event, MonitoredStreamItem, SeaArchiveExt,
+        storage::SeaStorage,
+    };
     use sea_memory::MemoryStorage;
     use sea_sequencer::session::LocalSequencer;
 
@@ -383,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn node_batch_preserves_inner_frame_limit_and_external_miss() {
-        use sea_core::{factory::SessionFactory, node_batch::UploadOutcome};
+        use sea_core::factory::SessionFactory;
         let factory = sea_sequencer::factory::LocalSessionFactory::new(new_runtime().await)
             .with_node_frame_limit(1024);
         let wrapped = CompressionSession::new(factory.open_session(None).await.unwrap().session);

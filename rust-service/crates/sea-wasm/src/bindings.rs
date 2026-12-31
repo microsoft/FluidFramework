@@ -24,6 +24,11 @@ use sea_core::{
     node_batch::{self, UploadOutcome},
     storage::LoadStart,
 };
+#[cfg(feature = "webtransport")]
+use sea_webtransport::{
+    SeaClientError, SessionClient, SessionOpen,
+    protocol::{ArchiveIntent, Limits},
+};
 use wasm_bindgen::prelude::*;
 
 use crate::session::{BindingError, BindingSession, SessionAdapter};
@@ -235,7 +240,7 @@ impl SeaSession {
 fn check_options(options: &SeaSessionOptions) -> Result<(), JsValue> {
     if options
         .max_blob_frame_bytes
-        .is_some_and(|size| (size as usize) < sea_core::node_batch::DEFAULT_FRAME_BYTES)
+        .is_some_and(|size| (size as usize) < node_batch::DEFAULT_FRAME_BYTES)
     {
         return Err(invalid("maxBlobFrameBytes must be at least 4 MiB"));
     }
@@ -247,8 +252,8 @@ fn check_options(options: &SeaSessionOptions) -> Result<(), JsValue> {
 }
 
 #[cfg(feature = "webtransport")]
-fn remote_limits(options: &SeaSessionOptions) -> sea_webtransport::protocol::Limits {
-    let mut limits = sea_webtransport::protocol::Limits::default();
+fn remote_limits(options: &SeaSessionOptions) -> Limits {
+    let mut limits = Limits::default();
     if let Some(size) = options.max_blob_frame_bytes {
         limits.max_blob_frame_bytes = size as usize;
     }
@@ -916,21 +921,18 @@ pub async fn open_remote(
     document: Option<Vec<u8>>,
     options: &SeaSessionOptions,
 ) -> Result<SeaSession, JsValue> {
-    use sea_webtransport::{
-        SessionClient, SessionOpen, protocol::ArchiveIntent,
-        transport::browser_socket::connect_browser_transport,
-    };
+    use sea_webtransport::transport::browser_socket::connect_browser_transport;
     check_options(options)?;
     let transport = connect_browser_transport(
         mode,
         url,
         certificate_hash,
         websocket_url,
-        sea_core::node_batch::DEFAULT_FRAME_BYTES,
+        node_batch::DEFAULT_FRAME_BYTES,
         timeout_milliseconds,
     )
     .await
-    .map_err(|error| service_error(sea_webtransport::SeaClientError::from(error)))?;
+    .map_err(|error| service_error(SeaClientError::from(error)))?;
     let intent = if document.is_some() {
         ArchiveIntent::Open
     } else {
@@ -963,13 +965,11 @@ pub async fn open_webtransport(
     document: Option<Vec<u8>>,
     options: &SeaSessionOptions,
 ) -> Result<SeaSession, JsValue> {
-    use sea_webtransport::{
-        SessionClient, SessionOpen, protocol::ArchiveIntent, transport::browser::BrowserTransport,
-    };
+    use sea_webtransport::transport::browser::BrowserTransport;
     check_options(options)?;
     let transport = BrowserTransport::connect(url, certificate_hash)
         .await
-        .map_err(|error| service_error(sea_webtransport::SeaClientError::from(error)))?;
+        .map_err(|error| service_error(SeaClientError::from(error)))?;
     let intent = if document.is_some() {
         ArchiveIntent::Open
     } else {

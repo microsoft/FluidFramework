@@ -26,6 +26,7 @@ use sea_core::{
     EventPosition, EventSubmission, MonitoredStreamItem, MonitoredStreamStatus, SeaArchive,
     SeaArchiveExt, SeaAuthorSession, SeaSession, SeaSnapshotCoordinator, SessionCommittedEvent,
     SessionSnapshot, SnapshotParticipation,
+    archive::SessionEventKind,
     factory::{OpenedSession, PassThroughFactory, PassThroughSession, SessionFactory},
     storage::{DocumentId, LoadStart, SeaStorage},
 };
@@ -36,9 +37,9 @@ use sea_webtransport::{
     NativeSeaClient, NativeSessionOpen, SeaClientErrorReason, WebTransportSessionFactory, protocol,
 };
 use sea_webtransport_server::{
-    LivenessPolicy, SeaConnectionService, SeaProtocolHost, SeaResponseStream, SeaServiceHost,
-    SessionDispatcher, ShutdownHandle, ShutdownMode, ShutdownOutcome, TransportConfig,
-    WebTransportError, WebTransportServer,
+    LivenessPolicy, SeaConnectionService, SeaContentStream, SeaLoadStreams, SeaProtocolHost,
+    SeaResponseStream, SeaServiceHost, SessionDispatcher, ShutdownHandle, ShutdownMode,
+    ShutdownOutcome, TransportConfig, WebTransportError, WebTransportServer,
 };
 use tokio::{task::JoinHandle, time::timeout};
 use wtransport::Identity;
@@ -195,7 +196,7 @@ impl Fixture {
                 archive: self.document.clone(),
                 intent: protocol::ArchiveIntent::Open,
                 reference: None,
-                hint: sea_core::BlobTreeHint::default(),
+                hint: BlobTreeHint::default(),
             },
         )
         .await
@@ -274,7 +275,7 @@ impl SeaConnectionService for TestHost {
     async fn open_event_stream(
         &self,
         request: protocol::Request,
-    ) -> Result<sea_webtransport_server::SeaLoadStreams, protocol::Response> {
+    ) -> Result<SeaLoadStreams, protocol::Response> {
         let protocol::Request::OpenEventStream {
             archive,
             version,
@@ -294,7 +295,7 @@ impl SeaConnectionService for TestHost {
             authority: b"composition-test".to_vec(),
         };
         let load = self.dispatcher.event_stream(resume_after, hint).await?;
-        Ok(sea_webtransport_server::SeaLoadStreams {
+        Ok(SeaLoadStreams {
             events: Box::pin(stream::once(async move { opened }).chain(load.events)),
             content: load.content,
         })
@@ -304,7 +305,7 @@ impl SeaConnectionService for TestHost {
         &self,
         resume_after: Option<u64>,
         hint: protocol::LoadingHint,
-    ) -> Result<sea_webtransport_server::SeaLoadStreams, protocol::Response> {
+    ) -> Result<SeaLoadStreams, protocol::Response> {
         self.dispatcher.event_stream(resume_after, hint).await
     }
 
@@ -348,7 +349,7 @@ impl SeaConnectionService for TestHost {
     async fn content_request(
         &self,
         request: protocol::Request,
-    ) -> Result<sea_webtransport_server::SeaContentStream, protocol::Response> {
+    ) -> Result<SeaContentStream, protocol::Response> {
         self.dispatcher.content_request(request).await
     }
 }
@@ -504,14 +505,11 @@ async fn verify_network_factory_facets(
     let announcement = next_event(&mut events).await;
     assert_eq!(announcement.committed.position, joined);
     assert_eq!(announcement.session_id, first.id);
-    assert_eq!(
-        announcement.kind,
-        sea_core::archive::SessionEventKind::Joined
-    );
+    assert_eq!(announcement.kind, SessionEventKind::Joined);
     first.session.close().await.unwrap();
     let departure = next_event(&mut events).await;
     assert_eq!(departure.session_id, first.id);
-    assert_eq!(departure.kind, sea_core::archive::SessionEventKind::Left);
+    assert_eq!(departure.kind, SessionEventKind::Left);
     let mut parent = snapshot.at_event;
     for at_event in [joined, departure.committed.position] {
         let publication = SessionSnapshot {
@@ -582,7 +580,6 @@ async fn verify_membership<Writer: SeaSession, Observer: SeaSession>(
     writer: &Writer,
     observer: &Observer,
 ) {
-    use sea_core::archive::SessionEventKind;
     let metadata = Bytes::from_static(b"public membership metadata");
     let joined = writer.announce_membership(metadata.clone()).await.unwrap();
     assert_eq!(

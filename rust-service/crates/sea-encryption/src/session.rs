@@ -11,12 +11,11 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use sea_core::{
     BlobTreeHint, BlobTreeId, BlobTreeItem, BlobTreeNode, BlobTreeStream, EventPosition,
-    SessionSnapshot,
-    archive::{EventSubmission, SessionCommittedEvent, SessionStream, SnapshotParticipation},
+    EventSubmission, SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator, SessionCommittedEvent,
+    SessionLoad, SessionSnapshot, SessionStream, SnapshotCoordination, SnapshotParticipation,
+    archive::SessionEventKind,
     map_monitored_stream,
-    session::{
-        SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator, SessionLoad, SnapshotCoordination,
-    },
+    node_batch::UploadOutcome,
     storage::{ArchiveStream, LoadStart},
 };
 
@@ -51,7 +50,7 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
         map_monitored_stream(
             source,
             move |mut event| {
-                if event.kind == sea_core::archive::SessionEventKind::Application {
+                if event.kind == SessionEventKind::Application {
                     event.committed.event.payload = decrypt_payload(
                         &keys,
                         &event.committed.event.payload,
@@ -149,10 +148,7 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
     fn node_frame_limit(&self) -> usize {
         self.inner.node_frame_limit()
     }
-    async fn put_nodes(
-        &self,
-        nodes: Vec<BlobTreeNode>,
-    ) -> Result<sea_core::node_batch::UploadOutcome, Self::Error> {
+    async fn put_nodes(&self, nodes: Vec<BlobTreeNode>) -> Result<UploadOutcome, Self::Error> {
         self.inner
             .put_nodes(nodes)
             .await
@@ -249,11 +245,9 @@ mod tests {
     use super::*;
     use crate::{NONCE_LENGTH, NonceUnavailable, tests::TestKeys};
     use futures_util::FutureExt;
-    use sea_core::BlobTreeIdKind;
-    use sea_core::{BlobId, SeaArchiveExt};
     use sea_core::{
-        ClassifiedError, ErrorKind, Event, MonitoredStreamItem, archive::SessionEventKind,
-        storage::SeaStorage,
+        BlobId, BlobTreeIdKind, ClassifiedError, ErrorKind, Event, MonitoredStreamItem,
+        SeaArchiveExt, storage::SeaStorage,
     };
     use sea_memory::MemoryStorage;
     use sea_sequencer::session::LocalSequencer;
@@ -670,7 +664,6 @@ mod tests {
     #[tokio::test]
     async fn batch_uses_stored_leaf_identities_even_after_reuploading_the_plaintext() {
         use sea_core::factory::SessionFactory;
-        use sea_core::node_batch::UploadOutcome;
 
         let runtime = new_runtime().await;
         let remote = new_runtime().await;
@@ -782,10 +775,7 @@ mod tests {
         }
         assert_eq!(
             kinds,
-            vec![
-                sea_core::archive::SessionEventKind::Joined,
-                sea_core::archive::SessionEventKind::Left
-            ]
+            vec![SessionEventKind::Joined, SessionEventKind::Left]
         );
         assert!(matches!(
             session.announce_membership(Bytes::new()).await,

@@ -10,13 +10,6 @@ pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024 - 4;
 /// Version marker prevents interpreting unrelated persisted formats as this journal.
 const MAGIC: &[u8] = b"SEAREM03";
 
-#[test]
-fn old_empty_node_record_is_rejected_even_with_a_valid_checksum() {
-    let mut old = b"SEAREM02\x01\0\0\0\0".to_vec();
-    old.extend_from_slice(&checksum(&old));
-    assert!(Record::decode(&Bytes::from(old)).is_err());
-}
-
 /// One atomic publication in document order.
 pub(crate) enum Record {
     /// Immutable leaf content.
@@ -131,4 +124,43 @@ fn take(bytes: &mut Bytes, count: usize) -> Result<Bytes> {
 fn take_tree_id(bytes: &mut Bytes) -> Result<BlobTreeId> {
     BlobTreeId::from_bytes(&take(bytes, CONTENT_ID_BYTES)?)
         .map_err(|e| Error::corrupt(e.to_string()))
+}
+
+#[test]
+fn old_empty_node_record_is_rejected_even_with_a_valid_checksum() {
+    let mut old = b"SEAREM02\x01\0\0\0\0".to_vec();
+    old.extend_from_slice(&checksum(&old));
+    assert!(Record::decode(&Bytes::from(old)).is_err());
+}
+
+#[test]
+fn records_check_integrity_and_enforce_exact_size_boundary() {
+    use sea_core::{ClassifiedError, ErrorKind};
+
+    let payload_length = MAX_RECORD_BYTES - 8 - 1 - 32;
+    let accepted = Record::Blob(Bytes::from(vec![1; payload_length]))
+        .encode()
+        .unwrap();
+    assert_eq!(accepted.len(), MAX_RECORD_BYTES);
+    assert!(Record::decode(&accepted).is_ok());
+    assert_eq!(
+        Record::Blob(Bytes::from(vec![1; payload_length + 1]))
+            .encode()
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Rejected
+    );
+    let mut corrupt = accepted.to_vec();
+    corrupt[10] ^= 1;
+    assert_eq!(
+        Record::decode(&Bytes::from(corrupt)).err().unwrap().kind(),
+        ErrorKind::Corrupt
+    );
+    assert_eq!(
+        Record::decode(&accepted.slice(..accepted.len() - 1))
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::Corrupt
+    );
 }
