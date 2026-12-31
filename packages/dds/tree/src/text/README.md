@@ -9,7 +9,10 @@ A collection of text related types, schema and utilities for working with text b
 ## Formatted text with tracked ranges
 
 Use `FormattedText.createSchemaWithRanges` from `@fluidframework/tree/alpha` to attach application-defined data to ranges of formatted text.
-It accepts named options for the schema factory, formatting, additional atom schemas, default formatting, and range data schema.
+Tracked ranges use [Extrinsic Locations](../extrinsic-locations/README.md).
+See its [current limitations](../extrinsic-locations/README.md#current-mvp-limitations) before adopting this feature.
+
+`FormattedText.createSchemaWithRanges` accepts named options for the schema factory, formatting, additional atom schemas, default formatting, and range data schema.
 The existing text editing and formatting APIs remain available.
 
 ```typescript

@@ -1,47 +1,23 @@
 # Extrinsic Locations
 
-Utilities for storing locations of content in a tree as data elsewhere in the same tree.
-Cases which need to store locations outside of the tree, or in memory are out of scope here, as they have very different requirements.
-
-There are a few different options for how this could work:
-
-1. We provide no special editing functionality, and users simply encode the positions somehow, and update them as necessary.
-
-2. A format for locations with is persistable outside trees is used. For example a path to the location, and some identifier for the exact commit/revision that path was valid in. Then, assuming sufficient history is available, this can be rebased as needed to get a location in the current revision.
-
-3. We provide first class support for the needed location types.
-APIs are provided for the supported location schema types.
-These schema can be used to store locations in the tree, and allow look up the position in the current version of the tree.
-Behind the scenes, this could be implemented using either of the above two approaches, or some combination (like persisting them and the current location in the current revision, but storing and lazily updating them as needed them as a location + commit reference in memory).
-
-4. You put something at the location in the tree you can search for, for example with an index. Putting an identifier on a node, then storing that identifier to look up where that node is is an example of this. This has overhead (extra data in the tree, and maintaining the index), and doesn't handle places in arrays in all cases.
-
-Option 2 is only valid if you have sufficient history available to rebase them. That is suitable for use in Presence, but not a good fit for use as content in trees as needed for this Extrinsic Locations feature.
-
-Option 1 is an excellent fit for in memory (non persisted) locations.
-By subscribing to changes, they can be kept up to date.
-For in memory locations which are nodes, holding onto a TreeNode accomplishes this, and the ArrayPlaceAnchor feature does array place locations (These amount to build in first class support, Option 3, built on-top of Option 1).
-
-For data locations actually stored in trees which need to include support for array place and range type locations (eliminating option 4), first class support (option 3) would be nice, but it adds a lot of complexity, since unlike in the in memory case, all the update logic has to be stable and identical across all clients, including on branches for which we don't have a forest. This gets particularly problematic with incremental summaries and eventual partial checkout support and would most likely require storing all history information to allow replacing old locations to the current revision (which would have to be available synchronously if we wanted synchronous location resolution) which would defeat out ability to do partial checkouts, or downloading and keeping in memory at all tracked locations.
-Theoretically some optimizations could be done by knowing where locations can be stored in the tree and what parts of the tree they are allowed to refer to to make partial checkouts still possible, but it complicates things a lot.
-
-Instead, **the current plan is to pursue option 1 and iteratively refine the experience by adding and improving various features and APIs and performance** for applications to use to maintain data invariants and while doing the needed kinds of edits.
-The idea is this approach gives the minimal functionality very early to unblock users.
-Then we provide a series of generally useful SharedTree features and optimizations which we want to do anyway.
-Collectively these improvements should get extrinsic location support point of being acceptable for production,
-while greatly improving lots of other use-cases along the way.
-
-Theoretically a followup to do option 3 could be done to provide a further improved experience if desired and the funding to address its challenges is provided.
-At the point where that would be done, concrete usage pattern from real apps will be known and performance data for them can be collected.
-Additionally we may have more information about needs or plans regarding partial document support at that point,
-and/or have done other work which has similar interactions with partial documents support (like narrowing schema changes) or persisted indexes.
-Thus we will be able to make a more informed choice about if and how to pursue option 3 at that point.
+An extrinsic location describes a position in a tree using data stored elsewhere in the same tree.
+For example, a comment can refer to a range of text without adding markers to the text.
+The comment and its endpoints must survive summary and reload, and clients must agree on what the comment covers after merging edits.
+Locations stored outside the tree and purely in-memory anchors have different requirements.
 
 ## Status
 
 Extrinsic ranges for arrays and formatted text are available as an early `@alpha` minimum viable product (MVP) and are not yet production-ready.
 
-See [Planned work](#planned-work) for implementation progress and future design plans.
+The MVP stores numeric endpoints and updates them alongside the content.
+It can reject an edit to prevent inconsistent results, even when the concurrent edit is unrelated.
+The longer-term goal is to merge edits without those rejections and without sending a separate update for each affected endpoint.
+These are distinct problems: a compact operation need not produce correct merge results, and a correct merge can still require a large op.
+
+- **Use the feature:** Start with [usage](#usage) and [current limitations](#current-mvp-limitations).
+- **Maintain it:** See the [implementation and tests](#implementation-structure) and [why locations are stored as ordinary data](#historical-decisions).
+- **Plan further work:** See [planned work](#planned-work) for dependencies and [experiments](#experimental-evidence) for supporting evidence.
+- **Investigate a design:** Check [endpoint merge semantics](#endpoint-merge-semantics), [bulk editing](#bulk-editing), and [the delta contract](#constant-size-ops-and-the-delta-contract).
 
 ## Usage
 
@@ -90,8 +66,12 @@ The current MVP has the following requirements and limitations:
 
 ## Implementation structure
 
-The MVP implements option 1 above: editing APIs maintain persisted numeric endpoints in a string-keyed map of range nodes.
+The editing APIs maintain persisted numeric endpoints in a string-keyed map of range nodes.
 The array and formatted-text integrations share the same tracker.
+During a structural edit, temporary array place anchors track the endpoints as sequence deltas are applied.
+The tracker writes the resulting positions back to the range nodes in the same transaction.
+`NoChangeConstraint` protects the assumptions made when computing those writes.
+For example, a range added concurrently would otherwise be missing from the set of endpoints updated by the edit.
 
 Each `ExtrinsicLocations.TrackedRange` exposes borrowed endpoint anchors whose `index` getters resolve through the tracker.
 These anchors require no cleanup and must not be disposed by the caller; doing so throws a `UsageError`.
@@ -101,107 +81,223 @@ Assigning `ExtrinsicLocations.TrackedRange.data` replaces its data without chang
 - [extrinsicLocationsNamespace.ts](./extrinsicLocationsNamespace.ts): Public namespace, shared range interfaces, and array schema integration.
 - [extrinsicRangeTracker.ts](./extrinsicRangeTracker.ts): Internal tracker, guarded transactions, temporary anchors, and storage access.
 - [textDomainFormatted.ts](../text/textDomainFormatted.ts): Formatted-text integration, schema upgrades, and lazy range storage.
+- [Array tests](../test/extrinsic-locations/arrayWithExtrinsicRanges.spec.ts): Insertion boundaries, removals, moves, and rejection of conflicting edits and undo.
+- [Tracker tests](../test/extrinsic-locations/extrinsicRangeTracker.spec.ts): Range operations and content-editing scopes.
+- [Formatted-text tests](../test/text/textDomainFormattedRanges.spec.ts) and [executable example](../test/text/textDomainFormattedRanges.example.spec.ts): How text editing and range tracking interact.
 
 ## Planned work
 
-The following tracks separate work on the constrained MVP from work on future index fields and bulk editing.
-They describe design directions, not commitments or a fixed implementation order.
+The following directions are not commitments or a fixed implementation order.
+The MVP can improve independently of a new field kind.
+Two investigations can also proceed in parallel: how to merge edits to a single index, and how to apply a compact operation to many values.
+Removing the range-maintenance constraints requires correct endpoint and collection membership semantics, not just a smaller op.
 
-### MVP and constraint-based improvements
+### Reducing conflicts in the MVP
 
-1. **Implemented:** An extrinsic range MVP using `NoChangeConstraint` to maintain its data invariants.
-It stores numeric endpoints and uses temporary array insertion anchors, which process sequence deltas, to update the endpoints after editing the array.
-It does not introduce a field kind.
-2. Implement a shallow `NoChangeConstraint` to reduce conflicts in the constrained approach.
-This is also useful for tables and should work across field kinds; it is not required for the proposed index field kind itself.
-3. **Partially implemented:** Range-enabled formatted text supports an explicit schema upgrade from existing text, with lazy range storage and no rewrite of existing content.
-Production rollout and stabilization remain future work.
-See the [upgrade documentation](../text/README.md#upgrade-existing-formatted-text).
-4. Ensure we have ways to hide fields from AI, not just expose methods to protect invariants.
-5. Write a command-pattern demo showing how to record rejected edits in telemetry and implement retries.
-Range-maintenance constraints can reject an enclosing application transaction, not just the text or range edit.
-The demo would explain this consequence and how applications can respond; it is supporting guidance, not a prerequisite for the range implementation.
+Investigate a shallow `NoChangeConstraint` that detects changes to a collection without rejecting edits to unrelated descendants.
+This could also benefit tables and should work across field kinds.
+Check which changes invalidate each read before narrowing a constraint: unchanged membership alone does not protect a write computed from an old endpoint value.
+
+If an index field can merge endpoint edits before bulk editing is available, the tracker could still enumerate ranges and guard just the membership of the range map.
+An alternative to a shallow constraint is to replace a sentinel node whenever membership changes and apply `NodeInDocumentConstraint` to the previous sentinel.
+Both are interim approaches: they can still reject concurrent range creation and require per-range edits.
+
+Applications would benefit from an example that records rejections and retries a command against the new state.
+The unit of retry may be the enclosing application transaction, not just the range edit.
 
 ### Index-field and bulk-editing work
 
-1. Schema versioning to allow schema changes that change the field kind without strict field kind ordering rules to prevent cycles.
-2. Add an experimental (alpha) index field kind.
-An insertion-oriented example is "if larger than A, add B", where A is adjusted when rebasing over other edits.
-This example is not a complete edit model: overlapping removals can also require adjusting B, and moves and removals need more detailed operations and rebase rules.
-3. Ensure stabilization and rollout of new field kinds is practical and robust, with useful errors rather than assertions.
-4. Generalize staged field kind changes (required to optional is supported; add required versus identifier).
-One direction will depend on the schema-versioning work above.
-5. "Drill down", also called "batch" editing: apply the same edit to all nodes at a path that can include wildcards or ranges.
-Also consider table and range-formatting use cases in the design.
-6. Work through the merge edge cases of the proposed design (see below), including undo/redo, moves, and cases where range ends can get swapped.
-The MVP has tests for its current constrained behavior; those do not validate the future design.
+- **Index field:** Prototype a field that stores a numeric child but accepts position adjustments rather than just replacements.
+  First test [convergence, composition, and undo](#endpoint-merge-semantics) independently of the schema and API.
+- **Bulk editing:** Define [which endpoints an edit targets](#bulk-editing) when the collection changes concurrently.
+  This affects merge results, not just encoding.
+- **Delta processing:** Establish [where existing values are read](#constant-size-ops-and-the-delta-contract) before relying on constant-size ops.
+  A batch of counter additions can exercise this boundary without first solving index rebasing.
 
-Related work: design anchors for presence.
-This is not part of extrinsic range support, but some requirements overlap.
+### Schema evolution and production readiness
 
-### Later work
+The [formatted-text upgrade](../text/README.md#upgrade-existing-formatted-text) adds optional range storage without rewriting existing content.
+It does not solve changing the field kind of already persisted endpoints.
+An experiment can use explicitly enabled message and history formats, as the counter experiment did.
+Before rollout, define how readers and writers negotiate support, how existing documents upgrade, and how unsupported combinations produce useful errors rather than assertions.
 
-These ideas can overlap with the tracks above, but depend on the relevant infrastructure and, in some cases, each other.
+Investigate schema versioning so that preventing upgrade cycles does not require a strict ordering of field kinds.
+Consider generalizing staged changes such as required to optional to support transitions between required and identifier fields.
+Allowing transitions in both directions needs a way to distinguish successive schema versions.
 
-1. Factor out Utilities for implementing terminal (no edits below them) and/or "static" (no edit to them can impact paths to content below them field kinds). Consider using for identifier field kind. Use for new "index" field kind. Add counter as a trivial feature using this as well (demo in inventory app). Should support multiple children: make things like a range kind with 2 children (start and end) easier we end up having to do that. Using this to add range start and range end, or fields with other kinds of anchoring are also options.
-2. Improve MVP concurrency 1: (Optional: Skip if shallow change constraint is ready): Use index field kinds for range ends. Add dummy child node to range container, which is replaced for every change to the set of ranges (adding or removing a range). Replace "NoChangeConstraint" with "NodeInDocumentConstraint" pointing to current dummy node.
-3. Improve MVP concurrency 2: (Optional: Skip if shallow change constraint is ready): Use index field kinds for range ends. Replace above dummy node scheme with a shallow `noChange` constraint pointing at the map of ranges.
-4. Improve MVP concurrency 3: Replace constraints with "Drill down" editing of index fields. No more rejected transactions.
-5. Deliver stable APIs, including safe rollout/evolution for existing text users.
-6. Presence integration for arrays. Maybe share some logic with new field kind[s]? (Not really part of this work, but has some overlap)
-7. Consider implementing support for multiple collections (or just single) ranges, or just locations.
-There are several ways this setup could be made more flexible, from allowing you to have a record of collections of ranges and locations (instead of just a single map collection), or full first class reference support.
+Before stabilizing the API, check that all writers, including AI-assisted editors, can be directed through the editing methods without exposing mutable storage that bypasses them.
+Test hydration, transaction rollback, undo/redo, summary and reload, and compatibility with existing text documents.
 
-## Notes:
+### Related work
 
-The following sections retain design questions and future plans.
-They are not commitments to deliver particular features.
+Consider sharing utilities for terminal fields (no independent edits below them) or fields whose edits cannot change paths to descendants.
+Compare identifier, counter, and proposed index fields before generalizing.
+Do not assume that all have one child or that none need repair data: a range field might manage both endpoints together.
+Other possible extensions include standalone positions, multiple range collections, and sharing position logic with Presence without requiring the same persistence model.
 
-### Editing semantics:
+## Endpoint merge semantics
 
-The MVP ties range lifetime to its owning collection, not to the covered content.
-Deletions shrink ranges without removing them, and moves use insertion-point semantics rather than carrying ranges with the moved content.
-Future designs could consider optional move-following behavior and its constraints.
-The relationship to anchors and presence remains a design question.
+The MVP ties range lifetime to its collection, not to the covered content.
+For a position `p`, inserting `n` items at `i` adds `n` if `p >= i`.
+For a nonempty half-open range, this excludes insertions at the start and includes insertions at the end.
+Removing `[i, j)` collapses positions from `i` through `j` to `i` and subtracts `j - i` from later positions.
+Empty ranges remain empty, and moves do not carry ranges with the moved content.
 
-### Designs:
+These rules describe sequential edits.
+**Rebasing the sequence edits correctly and then applying these rules to the current numbers is not sufficient.**
+The [projection experiment](#experimental-evidence) gives two counterexamples.
 
-Index field kind (accepted design direction; not implemented by this MVP):
-- Reuse sequence-field logic for index adjustment and rebasing where the behavior must match.
-Sharing that logic would help keep the two implementations consistent; it does not mean the MVP introduces a new field kind.
-- Child is just a number representing an index
+### Convergence
 
-Can we do better anchoring for better semantics? Does this require knowing both start and end, and maybe extra config inside the field, not just a single number?
+Start with `[0, 1, 2, 3]` and range `[1, 2)`.
+Concurrently, A removes the items `1` and `2`, and B inserts `99` at index 2.
+Both merge orders give `[0, 99, 3]`, but updating the endpoints after each sequence edit gives different answers:
 
-### Bulk editing:
+| Order | After the first edit | Rebased edit | Final range |
+| --- | --- | --- | --- |
+| A then B | `[1, 1)` | Insert `99` at index 1 | `[2, 2)` (empty) |
+| B then A | `[1, 3)` | Remove the original items on either side of `99` | `[1, 2)` (covers `99`) |
 
-Bulk editing is a general capability, not a feature specific to extrinsic ranges.
-It is relevant here because a content edit must update all affected ranges, including ranges added concurrently.
-Without an operation that applies to the whole collection, the constrained approach must reject conflicting edits to keep endpoints correct.
-Bulk operations could also avoid encoding a separate endpoint edit for every affected range when inserting a character.
-These are motivations for future work, not capabilities of the current MVP.
+Even the start position alone diverges.
+This is a problem with the proposed endpoint calculation, not with sequence convergence or the constrained MVP.
+Reusing sequence-field logic may help, but a design must specify how positions on opposite sides of a concurrent insertion remain distinguishable after a removal.
 
-How does this work in our setup? Allow all nodes (or maybe fields) in changesets to be roots for structural bulk edits?
-Do we need to make it more limited, like can only do edits which don't change the tree shape (Like replace leaf nodes)?
-Changing the shape means rebased are more complex.
-Do the later parts of this work (which impact merge results, not just optimized encoding) need to wait for
-ongoing rebaser/changeset work?
+### Undo and composition
+
+Removing `[1, 3)` maps positions 1, 2, and 3 to 1.
+Reinserting two items at 1 moves all three to 3, so the original positions cannot be recovered from the current numbers alone.
+Composing the removal with its inverse produces an empty content delta, which leaves all three original positions unchanged.
+Thus updating positions from the composed content delta can disagree with updating them after each edit.
+The experiment demonstrates this for both undo and rollback.
+
+An index changeset may need to retain distinctions even when its visible numeric result is unchanged.
+Check what information composition, transaction minimization, and inversion can discard.
+This does not by itself require storing more than a number in the forest.
+
+### What to investigate next
+
+A [follow-up model](#experimental-evidence) works for edits expressed in one common original coordinate system.
+For each original position, subtract the number of original items removed before it, counting overlapping removals only once, and add insertions at or before it.
+The model keeps edit identities and records which edits undo others, so it can account for selective undo and redo.
+It retains history; it is not a bounded-space implementation.
+
+Start by testing edits authored **after** other edits.
+For example, insert two items at 1, then remove one of those new items.
+That removal cannot be described as deleting an original item at the same numeric index.
+Investigate whether sequence cell identities and revision information can identify positions inside inserted content and preserve distinctions lost at collapsed boundaries.
+Determine what must survive history compaction and summary/reload.
+
+Also test overlapping removals, moves, explicit bound changes, and edits that could reverse the order of the endpoints.
+Decide whether independent index fields suffice or whether a range needs both endpoints and an anchoring policy to merge correctly.
+If ranges should optionally follow moved content, specify what happens when only part of a range moves.
+
+## Bulk editing
+
+A bulk edit (also called a batch or drill-down edit) would apply one operation at a path containing wildcards or ranges.
+For example, an insertion into an array could target both endpoints of every range in its collection.
+Enumerating the keys at authoring time misses ranges created concurrently.
+Evaluating a wildcard at application time alone does not settle the reverse merge order: a range added after the insertion has been applied may have been authored against the old array.
+
+Define how the edit interacts with concurrent creation, removal, replacement at the same key, moves, and explicit endpoint changes.
+Test both merge orders, including undo of the content edit after membership has changed.
+Only then can a design justify removing the corresponding constraints.
+Application-defined constraints can still reject transactions.
+
+Consider whether to support only operations that preserve tree shape at first.
+Structural edits can change which nodes a path selects and complicate rebasing.
+Compare the needs of tables and range formatting before choosing whether selectors operate on nodes, fields, or both.
+
+## Constant-size ops and the delta contract
+
+**Goal:** For a fixed-size selector and edit, the network op for updating N ranges should take O(1) space with respect to N.
+For example, inserting three items at index 10 could send one instruction: for every endpoint `p` in this collection, add 3 if `p >= 10`.
+The receiver may still visit O(N) endpoints and produce O(N) local changes.
+This goal says nothing about the size of arbitrary composed edits, undo information, or retained history.
+
+### Why a compact changeset is not enough
+
+A changeset represents an edit that can be rebased.
+A tree delta describes how to update the forest after rebasing.
+The delta is not the network op, but two properties of the [delta contract](../core/tree/delta.ts) constrain what the op must supply:
+
+1. [Changeset-to-delta conversion](../feature-libraries/modular-schema/modularChangeDelta.ts) does not read the current document.
+2. Delta marks can retain, detach, attach, or replace nodes, but cannot compute a new number from the old leaf value.
+   Replacing a numeric leaf with a newly built one requires a concrete value.
+
+The [counter experiment](#experimental-evidence) isolates the problem.
+Conceptually, adding 5 needs only the amount.
+Instead, the experimental changeset encodes `before` as well as `amount` and temporary storage IDs.
+Rebasing updates `before`, and delta conversion builds a leaf containing `before + amount`, replaces the old leaf, and destroys it.
+This works for one counter without changing the delta abstraction.
+
+For a batch, the same instruction can leave one endpoint unchanged and produce a different new value for every other endpoint.
+Without access to the collection, the converter cannot determine the targets or compute those values from the instruction alone.
+Carrying the individual inputs or results in the op costs O(N) space in the worst case.
+Compressing the repeated instruction or adding an index field kind does not remove that dependency.
+
+### Where could the current values come from?
+
+No approach has been selected.
+The key decision is where to resolve the selector and read the values, not whether to transmit a delta.
+
+| Approach | What it preserves | What needs investigation |
+| --- | --- | --- |
+| Extend delta with selectors and value transformations, such as addition or conditional adjustment. | Delta generation still needs no forest. | Traversal and consumers must understand the new operations or delegate their evaluation. |
+| Read the tree while converting a changeset to a delta. | The existing concrete delta and its consumers can remain unchanged. | Conversion needs the correct tree state. Callers without that state need another way to inspect changes. |
+| Separate a forest-independent delta from a concrete delta resolved against the tree. | Change processing can describe the operation without reading the tree, and downstream consumers can still receive concrete edits. | Define the translation boundary, read order, and ownership of temporary nodes. |
+
+The last approach need not materialize two complete delta trees.
+A visitor adapter might read the target collection and emit existing visitor operations as it goes.
+Check feasibility against these implementation points:
+
+- [Checkout application](../shared-tree/treeCheckout.ts) (`#applyInternalChange`) converts each data change and visits it with a combined visitor.
+  Determine which state the selector sees relative to other edits in the same change and how to keep the forest, anchors, and notifications consistent.
+- [Delta traversal](../core/tree/visitDelta.ts) (`visitDelta` and `DeltaVisitor`) separates detach and attach passes and also processes detached content.
+  Check whether an adapter can read values before they change, avoid applying a transformation twice, and create and release replacement nodes at the right time.
+- [Application-facing change detection](../shared-tree/treeCheckout.ts) (`sharedTreeChangeHasApplicationFacingChanges`) uses [delta profiling](../core/tree/deltaUtil.ts) without reading a forest.
+  Decide what it can report when a conditional operation might affect no values.
+
+To compare prototypes, hold the edit and selector fixed, increase the number of ranges with distinct endpoints, and measure the encoded op size separately from local allocations and application time.
+Verify the resulting values, including unaffected endpoints and the equality case at the insertion point.
+Then test concurrent membership changes and the [merge counterexamples](#endpoint-merge-semantics).
+Deferring arithmetic to application does not recover information lost by a removal or define how to rebase the operation.
+
+## Experimental evidence
+
+These links pin the `counterKind` experiment to a specific revision in a fork.
+They document investigations, not dependencies of the MVP or APIs available on this branch.
+
+- [Counter implementation](https://github.com/CraigMacomber/FluidFramework/blob/fad383c2426235023d664b7a261aa7c301ef16a2/packages/dds/tree/src/feature-libraries/counter-field/counterField.ts): Compare `counterRebaser`, the encoded change, and `counterChangeHandler.intoDelta` to trace the need for `before`.
+- [Counter proof of concept](https://github.com/CraigMacomber/FluidFramework/blob/fad383c2426235023d664b7a261aa7c301ef16a2/packages/dds/tree/docs/counter-field-kind-poc.md#adding-the-next-kind-extension-checklist): Checklist for extending field kinds, including schema, accessor lifetime, codecs, temporary storage, and format compatibility.
+  The arithmetic is simple; integration is not.
+- [Index design investigation](https://github.com/CraigMacomber/FluidFramework/blob/fad383c2426235023d664b7a261aa7c301ef16a2/packages/dds/tree/docs/array-location-field-design.md): Rationale, worked examples, and limits of the proposed models.
+- [Projection tests](https://github.com/CraigMacomber/FluidFramework/blob/fad383c2426235023d664b7a261aa7c301ef16a2/packages/dds/tree/src/test/feature-libraries/sequence-field/indexProjection.spec.ts): Reproduce the convergence and inversion counterexamples with the sequence change machinery.
+- [Contextual arithmetic tests](https://github.com/CraigMacomber/FluidFramework/blob/fad383c2426235023d664b7a261aa7c301ef16a2/packages/dds/tree/src/test/feature-libraries/sequence-field/contextualIndex.spec.ts): Compare the common-coordinate model with an independent calculation and see where later edits break its assumptions.
 
 ## Historical Decisions
 
-### Rejected Parallel Array Design
+### Why store locations as ordinary data?
 
-One idea for tracking positions in an array was to store a dummy array for each range, and apply the same edits to it.
-Markers in the dummy array could represent the range.
-This does not handle deletes and thus the design was rejected.
+The MVP uses application-level editing APIs to update positions explicitly.
+This let applications start using ranges without waiting for native persisted references.
+It also lets us improve constraints, field kinds, and bulk edits incrementally for other use cases.
+The cost is that all writers must cooperate, and the MVP rejects edits when it cannot establish that the stored positions are still valid.
 
-### Focus on Option 1 (app does edits to maintain locations)
+For in-memory locations, holding a `TreeNode` or tracking an `ArrayPlaceAnchor` is often enough.
+Persisted locations must also work across clients and reloads.
+The alternatives have different costs:
 
-The choice to focus on this approach is motivated by the ability to have a quickly deliverable MVP,
-following by incremental delivery of improvements through which also benefit other scenarios.
+- **Path and revision:** Rebase a path from the revision where it was recorded.
+  This can work for short-lived locations in Presence when enough history is available.
+  A persisted range can outlive that history.
+- **Node identifier and index:** Look up a marked node by ID.
+  This adds storage and index maintenance and does not identify arbitrary places between items, especially in an empty array.
+- **Parallel array:** Mirror content edits in a dummy array per range and use markers for endpoints.
+  A deletion can remove the markers when the range should instead survive and shrink.
+- **Native persisted locations:** SharedTree could maintain locations directly or resolve stored paths lazily.
+  Clients must agree on the results, including when processing changes on branches without a forest.
+  Keeping all locations available for updates or retaining enough history for synchronous lookup could undermine incremental summaries and future partial checkout.
+  Restricting where references can be stored and what they can target might help, at the cost of a more complex model.
 
-When compared option 3 (true native location/reference support) also avoids complicating possible future partial checkout support,
-and generally avoids a lot of unknowns and complexity and thus reduces risk for the project.
-Doing option 2 as additional work in the future is still an option:
-doing option 1 first mostly front loads useful features we would want anyway even if doing option 3 later,
-so its not wasting a lot or work nor incurring a large support burden.
+Revisit native support if application usage and performance measurements justify it.
+Requirements for partial checkout, schema restrictions, and persisted indexes may then clarify which trade-offs are practical.
