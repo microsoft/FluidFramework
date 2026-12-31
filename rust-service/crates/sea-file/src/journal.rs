@@ -457,6 +457,34 @@ fn sync_parent(path: &Path) -> Result<(), std::io::Error> {
     File::open(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?.sync_all()
 }
 
+/// Reads one frame at the current position, requiring a complete header.
+/// Only an intact length pair extending past the limit denotes a short payload.
+fn read_frame(
+    source: &mut impl Read,
+    offset: u64,
+    limit: u64,
+) -> Result<Option<(Vec<u8>, u64)>, FileStorageError> {
+    let mut header = [0; FRAME_HEADER];
+    source.read_exact(&mut header)?;
+    let length = u64::from_be_bytes(header[..8].try_into().unwrap());
+    let inverse = u64::from_be_bytes(header[8..16].try_into().unwrap());
+    if inverse != !length {
+        return Err(FileStorageError::Corrupt("frame length"));
+    }
+    let end = frame_end(offset, length).ok_or(FileStorageError::Corrupt("frame overflow"))?;
+    if end > limit {
+        return Ok(None);
+    }
+    let length =
+        usize::try_from(length).map_err(|_| FileStorageError::Corrupt("frame overflow"))?;
+    let mut payload = vec![0; length];
+    source.read_exact(&mut payload)?;
+    if checksum(&payload) != header[16..] {
+        return Err(FileStorageError::Corrupt("frame checksum"));
+    }
+    Ok(Some((payload, end)))
+}
+
 /// Reads only frames at or after a trusted boundary; durable recovery tolerates a short final frame.
 fn recover_tail(
     source: &mut (impl Read + Seek),
@@ -470,29 +498,10 @@ fn recover_tail(
     source.seek(SeekFrom::Start(start))?;
     let mut cursor = start;
     let mut records = Vec::new();
-    while cursor < length {
-        if length - cursor < FRAME_HEADER as u64 {
+    while length - cursor >= FRAME_HEADER as u64 {
+        let Some((payload, end)) = read_frame(source, cursor, length)? else {
             break;
-        }
-        let mut header = [0; FRAME_HEADER];
-        source.read_exact(&mut header)?;
-        let payload_length = u64::from_be_bytes(header[..8].try_into().unwrap());
-        let inverse = u64::from_be_bytes(header[8..16].try_into().unwrap());
-        if inverse != !payload_length {
-            return Err(FileStorageError::Corrupt("frame length"));
-        }
-        let end =
-            frame_end(cursor, payload_length).ok_or(FileStorageError::Corrupt("frame overflow"))?;
-        if end > length {
-            break;
-        }
-        let payload_length = usize::try_from(payload_length)
-            .map_err(|_| FileStorageError::Corrupt("frame overflow"))?;
-        let mut payload = vec![0; payload_length];
-        source.read_exact(&mut payload)?;
-        if checksum(&payload) != header[16..48] {
-            return Err(FileStorageError::Corrupt("frame checksum"));
-        }
+        };
         records.push(payload);
         cursor = end;
     }
@@ -504,19 +513,14 @@ fn recover_tail(
 
 /// Fetches and verifies exactly one historical frame through an independent read cursor.
 pub(crate) fn read_record(source: &mut File, offset: u64) -> Result<Vec<u8>, FileStorageError> {
+    if offset < RECORD_START {
+        return Err(FileStorageError::Corrupt("journal recovery boundary"));
+    }
     source.seek(SeekFrom::Start(offset))?;
-    let mut header = [0; FRAME_HEADER];
-    source.read_exact(&mut header)?;
-    let length = u64::from_be_bytes(header[..8].try_into().unwrap());
-    let end = frame_end(offset, length).ok_or(FileStorageError::Corrupt("frame overflow"))?;
-    if end > source.metadata()?.len() {
-        return Err(FileStorageError::Corrupt("addressed frame length"));
-    }
-    let (mut records, boundary) = recover_tail(source, offset, end, false)?;
-    if boundary != end || records.len() != 1 {
-        return Err(FileStorageError::Corrupt("addressed frame"));
-    }
-    Ok(records.remove(0))
+    let length = source.metadata()?.len();
+    read_frame(source, offset, length)?
+        .map(|(payload, _)| payload)
+        .ok_or(FileStorageError::Corrupt("addressed frame length"))
 }
 
 #[cfg(test)]
@@ -546,6 +550,38 @@ mod tests {
         writer.write_all(&0_u64.to_be_bytes()).unwrap();
         assert_eq!(read_prefix::<9>(&mut reader, 8).unwrap(), None);
         drop((journal, reader, writer));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn addressed_reads_reject_incomplete_or_damaged_frames() {
+        let root = std::env::temp_dir().join(format!("sea-addressed-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("document.sea");
+        let (mut journal, _) = Journal::open(&path, true, false).unwrap();
+        journal.append(b"record").unwrap();
+        drop(journal);
+        let bytes = fs::read(&path).unwrap();
+        let mut reader = File::open(&path).unwrap();
+        assert!(matches!(
+            read_record(&mut reader, 0),
+            Err(FileStorageError::Corrupt(_))
+        ));
+        for index in [MAGIC.len() + 8, bytes.len() - 1] {
+            let mut damaged = bytes.clone();
+            damaged[index] ^= 1;
+            fs::write(&path, damaged).unwrap();
+            assert!(matches!(
+                read_record(&mut reader, RECORD_START),
+                Err(FileStorageError::Corrupt(_))
+            ));
+        }
+        fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(matches!(
+            read_record(&mut reader, RECORD_START),
+            Err(FileStorageError::Corrupt(_))
+        ));
+        drop(reader);
         fs::remove_dir_all(root).unwrap();
     }
 
