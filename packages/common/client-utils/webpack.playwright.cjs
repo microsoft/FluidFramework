@@ -9,9 +9,15 @@ const webpack = require("webpack");
 module.exports = {
 	mode: "development",
 	devtool: "inline-source-map",
-	entry: "./lib/test/playwright/browserHash.js",
+	entry: {
+		browserHash: "./lib/test/playwright/browserHash.js",
+		base64Encoding: {
+			import: "./lib/base64Encoding.js",
+			library: { name: "base64Encoding", type: "window" },
+		},
+	},
 	output: {
-		filename: "browserHash.bundle.js",
+		filename: "[name].bundle.js",
 		path: path.resolve(__dirname, "lib/test/playwright"),
 	},
 	plugins: [

@@ -20,7 +20,7 @@ export {
 } from "./bufferNode.js";
 export { gitHashFile, hashFile } from "./hashFileNode.js";
 
-export { fromBase64ToUtf8, fromUtf8ToBase64, toUtf8 } from "./base64EncodingNode.js";
+export { fromBase64ToUtf8, fromUtf8ToBase64, toUtf8 } from "./base64Encoding.js";
 export {
 	AnyUint8ArrayToArrayBuffer,
 	ArrayBufferLikeToArrayBuffer,
