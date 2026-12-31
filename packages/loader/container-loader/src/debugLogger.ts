@@ -37,15 +37,29 @@ class DebugLogger implements ITelemetryBaseLogger {
 	 * @param event - the event to send
 	 */
 	public send(event: ITelemetryBaseEvent): void {
+		const isError = event.category === "error";
+		const index = event.eventName.lastIndexOf(eventNamespaceSeparator);
+		const prefix = index > 0 ? event.eventName.slice(0, index) : undefined;
+
+		// Errors are always output, but other events are only output when their debug namespace is enabled.
+		// Skip formatting events that would not be output.
+		// The namespace check matches the one made by the logger `extend` creates below, which uses ":" as its delimiter.
+		if (
+			!isError &&
+			!(prefix === undefined
+				? this.debug.enabled
+				: registerDebug.enabled(`${this.debug.namespace}:${prefix}`))
+		) {
+			return;
+		}
+
 		const newEvent: ITelemetryBaseProperties = { ...event };
-		const isError = newEvent.category === "error";
 		let logger = isError ? this.debugErr : this.debug;
 
 		// Use debug's coloring schema for base of the event
-		const index = event.eventName.lastIndexOf(eventNamespaceSeparator);
 		const name = event.eventName.slice(Math.max(0, index + 1));
-		if (index > 0) {
-			logger = logger.extend(event.eventName.slice(0, index));
+		if (prefix !== undefined) {
+			logger = logger.extend(prefix);
 		}
 		newEvent.eventName = undefined;
 
@@ -113,7 +127,9 @@ export function mixinDebugLogger(
 
 	return createMultiSinkLogger({
 		namespace,
-		loggers: [baseLogger, new DebugLogger(debug, debugErr)],
+		loggers: [baseLogger],
+		// DebugLogger only reads events while they are sent, which lets the base logger take the event rather than copy it.
+		readonlyLoggers: [new DebugLogger(debug, debugErr)],
 		properties,
 		tryInheritProperties: true,
 	});
