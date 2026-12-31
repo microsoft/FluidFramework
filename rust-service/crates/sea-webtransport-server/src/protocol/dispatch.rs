@@ -6,8 +6,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use sea_core::{
-    BlobTreeBodyItem, BlobTreeIdKind, EventPosition, MonitoredStreamItem, MonitoredStreamStatus,
-    SessionSnapshot,
+    BlobTreeBodyItem, EventPosition, MonitoredStreamItem, MonitoredStreamStatus, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation as ArchiveSnapshotParticipation},
     session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
     storage::LoadStart,
@@ -263,10 +262,7 @@ where
                 .await
                 .map_err(error_response)?,
         };
-        let BlobTreeIdKind::Blob(id) = id.kind() else {
-            return Err(invalid("blob store returned a node"));
-        };
-        Ok(protocol::Response::BlobStored { id: *id.as_bytes() })
+        Ok(protocol::Response::ContentStored { id })
     }
 
     /// Forwards both identities for validation by the receiving session.
@@ -360,13 +356,12 @@ where
             protocol::Request::PutBlob { payload } => {
                 self.store_blob(Bytes::from(payload).into()).await
             }
-            protocol::Request::PutNode { node } => {
-                let id = self.session.put_node(node).await.map_err(error_response)?;
-                let BlobTreeIdKind::Node(id) = id.kind() else {
-                    return Err(invalid("node store returned a blob"));
-                };
-                Ok(protocol::Response::NodeStored { id: *id.as_bytes() })
-            }
+            protocol::Request::PutNode { node } => self
+                .session
+                .put_node(node)
+                .await
+                .map(|id| protocol::Response::ContentStored { id })
+                .map_err(error_response),
             protocol::Request::PutNodes(nodes) => self
                 .session
                 .put_nodes(nodes)
@@ -704,7 +699,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let Some(SeaContentResponse::Message(protocol::Response::BlobStored { id })) =
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id })) =
             uploaded.next().await
         else {
             panic!("blob missing");
@@ -714,7 +709,7 @@ mod tests {
                 reference: None,
                 event: protocol::Event {
                     payload: Vec::new(),
-                    blob_tree: Some(sea_core::BlobTreeId::from(id)),
+                    blob_tree: Some(id),
                 },
             })
             .await
@@ -727,7 +722,7 @@ mod tests {
                     fence,
                     expected_parent: None,
                     at_event: position,
-                    root: sea_core::BlobTreeId::from(id),
+                    root: id,
                 })
                 .await,
             protocol::Response::Snapshot(Some(_))
@@ -746,7 +741,7 @@ mod tests {
             })
             .await
             .expect("blob upload response");
-        let SeaContentResponse::Message(protocol::Response::BlobStored { id }) = dispatcher
+        let SeaContentResponse::Message(protocol::Response::ContentStored { id }) = dispatcher
             .content_request(protocol::Request::PutBlob {
                 payload: b"content-2".to_vec(),
             })
@@ -761,12 +756,12 @@ mod tests {
         assert!(matches!(
             stored.next().await,
             Some(SeaContentResponse::Message(
-                protocol::Response::BlobStored { .. }
+                protocol::Response::ContentStored { .. }
             ))
         ));
         let mut fetched = dispatcher
             .content_request(protocol::Request::GetBlobTrees {
-                roots: vec![sea_core::BlobTreeId::from(id)],
+                roots: vec![id],
                 hint: protocol::LoadingHint::default(),
             })
             .await
@@ -783,7 +778,7 @@ mod tests {
         else {
             panic!("blob fetch should return bytes");
         };
-        assert_eq!(fetched_id, sea_core::BlobTreeId::from(id));
+        assert_eq!(fetched_id, id);
         assert_eq!(payload, b"content-2");
         assert!(fetched.next().await.is_none());
 
@@ -886,12 +881,11 @@ mod tests {
             })
             .await
             .unwrap();
-        let Some(SeaContentResponse::Message(protocol::Response::BlobStored { id })) =
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id: root })) =
             uploaded.next().await
         else {
             panic!("blob missing");
         };
-        let root = sea_core::BlobTreeId::from(id);
         let mut expected_parent = None;
         for (_, position) in positions {
             assert_eq!(
@@ -935,7 +929,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let Some(SeaContentResponse::Message(protocol::Response::BlobStored { id })) =
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id })) =
             uploaded.next().await
         else {
             panic!("blob missing");
@@ -945,10 +939,7 @@ mod tests {
                 sea_core::BlobTreeId::from([0; 32]),
                 "snapshot tree is unavailable",
             ),
-            (
-                sea_core::BlobTreeId::from(id),
-                "snapshot event is unavailable",
-            ),
+            (id, "snapshot event is unavailable"),
         ] {
             assert_eq!(
                 dispatcher
@@ -978,30 +969,30 @@ mod tests {
         let sequencer = sequencer().await;
         let dispatcher =
             SessionDispatcher::new(Arc::new(sequencer.open_session(None).await.unwrap()));
-        let Some(SeaContentResponse::Message(protocol::Response::BlobStored { id })) = dispatcher
-            .content_request(protocol::Request::PutBlob {
-                payload: b"leaf".to_vec(),
-            })
-            .await
-            .unwrap()
-            .next()
-            .await
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id: leaf })) =
+            dispatcher
+                .content_request(protocol::Request::PutBlob {
+                    payload: b"leaf".to_vec(),
+                })
+                .await
+                .unwrap()
+                .next()
+                .await
         else {
             panic!("missing leaf")
         };
-        let leaf = sea_core::BlobTreeId::from(id);
-        let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
-            .content_request(protocol::Request::PutNode {
-                node: sea_core::BlobTreeNode::new(vec![leaf; 2]),
-            })
-            .await
-            .unwrap()
-            .next()
-            .await
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id: root })) =
+            dispatcher
+                .content_request(protocol::Request::PutNode {
+                    node: sea_core::BlobTreeNode::new(vec![leaf; 2]),
+                })
+                .await
+                .unwrap()
+                .next()
+                .await
         else {
             panic!("missing node")
         };
-        let root = sea_core::BlobTreeId::from(id);
         for (max_extra_items, expected) in [(0, 1), (1, 2)] {
             let responses: Vec<_> = dispatcher
                 .content_request(protocol::Request::GetBlobTrees {
@@ -1070,7 +1061,7 @@ mod tests {
         let mut previous = None;
         let mut selected = None;
         for bytes in [b"first".to_vec(), b"second".to_vec()] {
-            let Some(SeaContentResponse::Message(protocol::Response::BlobStored { id })) =
+            let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id: root })) =
                 dispatcher
                     .content_request(protocol::Request::PutBlob {
                         payload: bytes.clone(),
@@ -1082,7 +1073,6 @@ mod tests {
             else {
                 panic!("missing root")
             };
-            let root = sea_core::BlobTreeId::from(id);
             let protocol::Response::EventCommitted { position } = dispatcher
                 .author_request(protocol::Request::Submit {
                     reference: None,
@@ -1173,30 +1163,30 @@ mod tests {
         let sequencer = sequencer().await;
         let dispatcher =
             SessionDispatcher::new(Arc::new(sequencer.open_session(None).await.unwrap()));
-        let Some(SeaContentResponse::Message(protocol::Response::BlobStored { id })) = dispatcher
-            .content_request(protocol::Request::PutBlob {
-                payload: vec![0; protocol::LOAD_CONTENT_MAX_ITEM_BYTES],
-            })
-            .await
-            .unwrap()
-            .next()
-            .await
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id: leaf })) =
+            dispatcher
+                .content_request(protocol::Request::PutBlob {
+                    payload: vec![0; protocol::LOAD_CONTENT_MAX_ITEM_BYTES],
+                })
+                .await
+                .unwrap()
+                .next()
+                .await
         else {
             panic!("missing leaf")
         };
-        let leaf = sea_core::BlobTreeId::from(id);
-        let Some(SeaContentResponse::Message(protocol::Response::NodeStored { id })) = dispatcher
-            .content_request(protocol::Request::PutNode {
-                node: sea_core::BlobTreeNode::new(vec![leaf]),
-            })
-            .await
-            .unwrap()
-            .next()
-            .await
+        let Some(SeaContentResponse::Message(protocol::Response::ContentStored { id: root })) =
+            dispatcher
+                .content_request(protocol::Request::PutNode {
+                    node: sea_core::BlobTreeNode::new(vec![leaf]),
+                })
+                .await
+                .unwrap()
+                .next()
+                .await
         else {
             panic!("missing node")
         };
-        let root = sea_core::BlobTreeId::from(id);
         let mut coordination = dispatcher
             .snapshot_stream(protocol::Request::OpenSnapshotStream {
                 authority: Vec::new(),

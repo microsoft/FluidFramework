@@ -26,7 +26,7 @@ macro_rules! message_kinds {
     ($( $(#[$doc:meta])* $kind:ident = $byte:literal, )*) => {
         /// Explicit wire identity of every Sea network message.
         ///
-        /// Retired lookup kinds 7, 9, 132, and 134 remain reserved.
+        /// Retired kinds 7, 9, 132, 133, and 134 remain reserved.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         #[repr(u8)]
         pub enum MessageKind {
@@ -35,7 +35,7 @@ macro_rules! message_kinds {
 
         impl MessageKind {
             /// Every assigned message kind in numeric order.
-            pub const ALL: [Self; 39] = [$(Self::$kind),*];
+            pub const ALL: [Self; 38] = [$(Self::$kind),*];
         }
 
         impl TryFrom<u8> for MessageKind {
@@ -98,10 +98,8 @@ message_kinds! {
     Acknowledged = 128,
     /// Event-commit response.
     EventCommitted = 129,
-    /// Blob-publication response.
-    BlobStored = 131,
-    /// Node-publication response.
-    NodeStored = 133,
+    /// Blob or node publication response.
+    ContentStored = 131,
     /// Snapshot lookup or publication response.
     Snapshot = 135,
     /// Recovery snapshot item.
@@ -219,8 +217,7 @@ impl MessageKind {
                     | Kind::BlobTree
                     | Kind::GetSnapshot
                     | Kind::LatestSnapshot
-                    | Kind::BlobStored
-                    | Kind::NodeStored
+                    | Kind::ContentStored
                     | Kind::Snapshot
                     | Kind::LoadEvent
                     | Kind::LoadEventWithoutBlob
@@ -1012,18 +1009,11 @@ pub mod payload {
         pub payload: Vec<u8>,
     }
 
-    /// Immutable blob identity payload.
+    /// Immutable blob or node identity payload.
     #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-    pub struct BlobId {
-        /// Domain-separated blob identity.
-        pub id: [u8; 32],
-    }
-
-    /// Immutable node identity payload.
-    #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-    pub struct NodeId {
-        /// Domain-separated node identity.
-        pub id: [u8; 32],
+    pub struct ContentId {
+        /// Identity of the stored representation.
+        pub id: BlobTreeId,
     }
 
     /// Snapshot publication identity payload.
@@ -1218,15 +1208,10 @@ pub enum Response {
         /// Stable event position.
         position: u64,
     },
-    /// Published blob identity.
-    BlobStored {
-        /// Domain-separated identity.
-        id: [u8; 32],
-    },
-    /// Published node identity.
-    NodeStored {
-        /// Domain-separated identity.
-        id: [u8; 32],
+    /// Published blob or node identity.
+    ContentStored {
+        /// Identity of the stored representation.
+        id: BlobTreeId,
     },
     /// Empty payload means complete. Otherwise a canonical nonempty sequence names misses.
     NodesUploaded(UploadOutcome),
@@ -1390,8 +1375,7 @@ impl Response {
             Self::SnapshotCoordination { .. } => MessageKind::SnapshotCoordination,
             Self::ResponseComplete => MessageKind::ResponseComplete,
             Self::EventCommitted { .. } => MessageKind::EventCommitted,
-            Self::BlobStored { .. } => MessageKind::BlobStored,
-            Self::NodeStored { .. } => MessageKind::NodeStored,
+            Self::ContentStored { .. } => MessageKind::ContentStored,
             Self::NodesUploaded(_) => MessageKind::NodesUploaded,
             Self::BlobTree { .. } => MessageKind::BlobTree,
             Self::LoadContentComplete => MessageKind::LoadContentComplete,
@@ -1860,8 +1844,8 @@ pub fn encode_response_frame(
             },
             limits,
         ),
-        Response::BlobStored { id } => {
-            encode_typed_payload(role, response.kind(), &wire::BlobId { id: *id }, limits)
+        Response::ContentStored { id } => {
+            encode_typed_payload(role, response.kind(), &wire::ContentId { id: *id }, limits)
         }
         Response::BlobTree { id, payload } => encode_typed_payload(
             role,
@@ -1898,9 +1882,6 @@ pub fn encode_response_frame(
                 }
             };
             encode_network_frame(&NetworkFrame { kind, payload }, limits)
-        }
-        Response::NodeStored { id } => {
-            encode_typed_payload(role, response.kind(), &wire::NodeId { id: *id }, limits)
         }
         Response::Snapshot(snapshot) => encode_typed_payload(
             role,
@@ -2024,9 +2005,9 @@ pub fn decode_response_network_frame(
                 position: value.position,
             }
         }
-        MessageKind::BlobStored => {
-            let value: wire::BlobId = decode_typed_payload(frame)?;
-            Response::BlobStored { id: value.id }
+        MessageKind::ContentStored => {
+            let value: wire::ContentId = decode_typed_payload(frame)?;
+            Response::ContentStored { id: value.id }
         }
         MessageKind::BlobTree => {
             let value: wire::BlobTree = decode_typed_payload(frame)?;
@@ -2048,10 +2029,6 @@ pub fn decode_response_network_frame(
                 [] => UploadOutcome::Complete,
                 [first, rest @ ..] => UploadOutcome::Missing(*first, rest.to_vec()),
             })
-        }
-        MessageKind::NodeStored => {
-            let value: wire::NodeId = decode_typed_payload(frame)?;
-            Response::NodeStored { id: value.id }
         }
         MessageKind::Snapshot => {
             let value: wire::OptionalSnapshot = decode_typed_payload(frame)?;
@@ -2470,8 +2447,7 @@ mod tests {
             (30, Kind::PutNodes),
             (128, Kind::Acknowledged),
             (129, Kind::EventCommitted),
-            (131, Kind::BlobStored),
-            (133, Kind::NodeStored),
+            (131, Kind::ContentStored),
             (135, Kind::Snapshot),
             (136, Kind::LoadSnapshot),
             (137, Kind::LoadEvent),
@@ -2965,7 +2941,12 @@ mod tests {
                 },
             ),
             (StreamRole::Author, Response::EventCommitted { position: 2 }),
-            (StreamRole::Content, Response::BlobStored { id: [3; 32] }),
+            (
+                StreamRole::Content,
+                Response::ContentStored {
+                    id: BlobTreeId::from([3; 32]),
+                },
+            ),
             (
                 StreamRole::Content,
                 Response::BlobTree {
@@ -2988,7 +2969,12 @@ mod tests {
                     message: "content unavailable".to_owned(),
                 },
             ),
-            (StreamRole::Content, Response::NodeStored { id: [4; 32] }),
+            (
+                StreamRole::Content,
+                Response::ContentStored {
+                    id: BlobTreeId::from([0x84; 32]),
+                },
+            ),
             (
                 StreamRole::Snapshot,
                 Response::Snapshot(Some(snapshot.clone())),

@@ -956,7 +956,7 @@ mod tests {
             second_snapshots.next().await,
             Some(protocol::Response::SnapshotCoordination { fence: None, .. })
         ));
-        let crate::SeaContentResponse::Message(protocol::Response::BlobStored {
+        let crate::SeaContentResponse::Message(protocol::Response::ContentStored {
             id: snapshot_root,
         }) = first_connection
             .content_request(protocol::Request::PutBlob {
@@ -975,7 +975,7 @@ mod tests {
                 reference: None,
                 event: protocol::Event {
                     payload: b"initialization".to_vec(),
-                    blob_tree: Some(sea_core::BlobTreeId::from(snapshot_root)),
+                    blob_tree: Some(snapshot_root),
                 },
             })
             .await
@@ -988,7 +988,7 @@ mod tests {
                     fence: Some(first_fence),
                     expected_parent: None,
                     at_event: position,
-                    root: sea_core::BlobTreeId::from(snapshot_root),
+                    root: snapshot_root,
                 })
                 .await,
             protocol::Response::Error {
@@ -1039,7 +1039,7 @@ mod tests {
                     fence: Some(first_fence),
                     expected_parent: None,
                     at_event: position,
-                    root: sea_core::BlobTreeId::from(snapshot_root),
+                    root: snapshot_root,
                 })
                 .await,
             protocol::Response::Error {
@@ -1351,7 +1351,7 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            let Some(crate::SeaContentResponse::Message(protocol::Response::BlobStored {
+            let Some(crate::SeaContentResponse::Message(protocol::Response::ContentStored {
                 id: root,
             })) = replacement
                 .content_request(protocol::Request::PutBlob {
@@ -1406,7 +1406,7 @@ mod tests {
                 fence: None,
                 expected_parent: None,
                 at_event: position,
-                root: sea_core::BlobTreeId::from(root),
+                root,
             };
             assert!(matches!(
                 old_snapshot.snapshot_request(publication.clone()).await,

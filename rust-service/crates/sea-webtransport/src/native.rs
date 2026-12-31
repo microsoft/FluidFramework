@@ -15,9 +15,9 @@ use futures_util::{
     stream,
 };
 use sea_core::{
-    ArchiveEventStream, BlobId, BlobTreeId, BlobTreeIdKind, BlobTreeNode, BlobTreeNodeId,
-    ClassifiedError, ErrorKind, EventPosition, MonitoredStreamItem, MonitoredStreamProgress,
-    MonitoredStreamStatus, SessionSnapshot,
+    ArchiveEventStream, BlobTreeId, BlobTreeIdKind, BlobTreeNode, BlobTreeNodeId, ClassifiedError,
+    ErrorKind, EventPosition, MonitoredStreamItem, MonitoredStreamProgress, MonitoredStreamStatus,
+    SessionSnapshot,
     archive::{
         CommittedEvent, EventSubmission, SessionCommittedEvent, SessionId, SessionStream,
         SnapshotParticipation,
@@ -968,7 +968,7 @@ where
             })
             .await?
         {
-            protocol::Response::BlobStored { id } => stored_id(BlobId::from_bytes(&id)),
+            protocol::Response::ContentStored { id } => Ok(id),
             response => Err(response_error(response)),
         }
     }
@@ -978,7 +978,7 @@ where
             .one_content_response(protocol::Request::PutNode { node })
             .await?
         {
-            protocol::Response::NodeStored { id } => stored_id(BlobTreeNodeId::from_bytes(&id)),
+            protocol::Response::ContentStored { id } => Ok(id),
             response => Err(response_error(response)),
         }
     }
@@ -1324,18 +1324,6 @@ fn blob_tree_from_response(
     }
 }
 
-/// Rejects an acknowledgment that identifies the other kind of content.
-fn stored_id(
-    id: Result<impl Into<BlobTreeId>, sea_core::BlobTreeError>,
-) -> Result<BlobTreeId, SeaClientError> {
-    id.map(Into::into).map_err(|error| {
-        SeaClientError::new(SeaClientErrorReason::Service(
-            protocol::ErrorKind::Corrupt,
-            error.to_string(),
-        ))
-    })
-}
-
 fn response_error(response: protocol::Response) -> SeaClientError {
     match response {
         protocol::Response::Error { kind, message } => {
@@ -1349,6 +1337,7 @@ fn response_error(response: protocol::Response) -> SeaClientError {
 mod tests {
     use super::*;
     use crate::protocol::{Response, StreamRole};
+    use sea_core::BlobId;
     use std::collections::VecDeque;
 
     fn blob_response(value: u8) -> Response {
@@ -2045,40 +2034,6 @@ mod tests {
                 client.content_permits.available_permits(),
                 CONTENT_CONCURRENCY
             );
-        }
-    }
-
-    #[tokio::test]
-    async fn acknowledgment_identifying_the_other_kind_is_corrupt() {
-        let blob = *BlobId::for_bytes(b"stored").as_bytes();
-        let node = *BlobTreeNode::default().id().as_bytes();
-        for response in [
-            Response::BlobStored { id: node },
-            Response::NodeStored { id: blob },
-        ] {
-            let (sender, incoming) = mpsc::unbounded_channel();
-            for response in [
-                &Response::Acknowledged,
-                &response,
-                &Response::ResponseComplete,
-            ] {
-                reply(&sender, StreamRole::Content, response);
-            }
-            let (client, _events) = opening_client_with_streams(
-                None,
-                vec![OpeningStream {
-                    incoming,
-                    cancelled: None,
-                    received: None,
-                }],
-            )
-            .await;
-            let result = if matches!(response, Response::BlobStored { .. }) {
-                client.put_blob(Bytes::from_static(b"stored")).await
-            } else {
-                client.put_node(BlobTreeNode::default()).await
-            };
-            assert_eq!(result.unwrap_err().kind(), ErrorKind::Corrupt);
         }
     }
 
