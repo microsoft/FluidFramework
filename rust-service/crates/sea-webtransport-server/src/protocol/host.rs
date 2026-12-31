@@ -1488,6 +1488,57 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn connection_loss_releases_signals_and_nomination_before_author_grace() {
+        let host = memory_host();
+        let grace = Duration::from_secs(30);
+        let first = host.connect(LivenessPolicy {
+            reconnect_grace: grace,
+            ..LivenessPolicy::default()
+        });
+        let second = host.connect(LivenessPolicy::default());
+        let (authority, document, _events) = open_test_session(&first, Vec::new()).await;
+        let (other, _, _peer_events) = open_test_session(&second, document.clone()).await;
+        let opening = protocol::signals::OpenSignals {
+            version: protocol::PROTOCOL_VERSION,
+            document,
+            member: protocol::signals::Member {
+                id: b"member".to_vec(),
+                metadata: Vec::new(),
+            },
+            datagrams: false,
+        };
+        let _signals = first.open_signals(opening.clone()).await.unwrap();
+        let register = |authority| protocol::Request::OpenSnapshotStream {
+            authority,
+            participation: protocol::SnapshotParticipation::SeaSelected,
+        };
+        let mut incumbent = first.snapshot_stream(register(authority)).await.unwrap();
+        let mut successor = second.snapshot_stream(register(other)).await.unwrap();
+        assert!(matches!(
+            incumbent.next().await,
+            Some(protocol::Response::SnapshotCoordination { fence: Some(_), .. })
+        ));
+        assert!(matches!(
+            successor.next().await,
+            Some(protocol::Response::SnapshotCoordination { fence: None, .. })
+        ));
+        let started = tokio::time::Instant::now();
+        let mut closing = first.connection_closed(true);
+        tokio::select! {
+            () = &mut closing => panic!("author cleanup finished before election"),
+            update = successor.next() => assert!(matches!(
+                update,
+                Some(protocol::Response::SnapshotCoordination { fence: Some(_), .. })
+            )),
+        }
+        second.open_signals(opening).await.unwrap();
+        assert!(started.elapsed() < grace);
+        closing.await;
+        assert!(started.elapsed() >= grace);
+        second.connection_closed(false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn closing_bound_authority_revokes_its_token_without_reconnect_grace() {
         for request in [
             protocol::Request::Close,

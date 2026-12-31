@@ -674,6 +674,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn buffering_a_truncated_reader_reports_failure_instead_of_partial_content() {
+        let content = SeaContentResponse::Blob {
+            id: [0; 32],
+            body: sea_core::BlobBody::Reader {
+                length: 4,
+                reader: Box::pin(&b"abc"[..]),
+            },
+        };
+        assert!(matches!(
+            content.into_buffered().await,
+            protocol::Response::Error {
+                kind: protocol::ErrorKind::Unavailable,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
     async fn closing_old_snapshot_stream_preserves_replacement() {
         let sequencer = sequencer().await;
         let session = sequencer.open_session(None).await.unwrap();

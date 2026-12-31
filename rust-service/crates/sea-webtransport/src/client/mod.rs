@@ -1444,7 +1444,15 @@ mod tests {
 
     #[tokio::test]
     async fn batch_limit_uses_the_smaller_opening_ceiling() {
-        for (client, server) in [(512, 1024), (1024, 512)] {
+        let smaller_batch = protocol::Limits {
+            max_frame_bytes: 512,
+            max_blob_frame_bytes: 4096,
+        };
+        let smaller_blob = protocol::Limits {
+            max_frame_bytes: 1024,
+            max_blob_frame_bytes: 2048,
+        };
+        for (client, server) in [(smaller_batch, smaller_blob), (smaller_blob, smaller_batch)] {
             let opened = protocol::encode_response_frame(
                 StreamRole::Event,
                 &Response::EventStreamOpened {
@@ -1453,7 +1461,7 @@ mod tests {
                     document: vec![8; 8],
                     authority: vec![9; 32],
                 },
-                protocol::Limits::uniform(server),
+                server,
             )
             .unwrap();
             let client = Client::new(
@@ -1461,7 +1469,7 @@ mod tests {
                     chunks: vec![opened],
                     cancelled: None,
                 },
-                protocol::Limits::uniform(client),
+                client,
             );
             let stream = client
                 .open_event_stream(Request::OpenEventStream {
@@ -1473,7 +1481,8 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert_eq!(stream.limits, protocol::Limits::uniform(512));
+            assert_eq!(stream.limits.max_frame_bytes, 512);
+            assert_eq!(stream.limits.max_blob_frame_bytes, 2048);
         }
     }
 

@@ -2147,6 +2147,46 @@ mod tests {
     };
 
     #[test]
+    fn both_opening_directions_reject_inconsistent_peer_limits() {
+        for limits in [
+            Limits::uniform(super::MIN_FRAME_BYTES - 1),
+            Limits {
+                max_frame_bytes: 512,
+                max_blob_frame_bytes: 511,
+            },
+            #[cfg(target_pointer_width = "64")]
+            Limits {
+                max_frame_bytes: 512,
+                max_blob_frame_bytes: u32::MAX as usize + 1,
+            },
+        ] {
+            // Bypass the local encoder: neither peer can assume the sender validated its offer.
+            let opening = NetworkFrame {
+                kind: MessageKind::OpenContentStream,
+                payload: postcard::to_allocvec(&(vec![1_u8; 32], limits)).unwrap(),
+            };
+            assert!(matches!(
+                decode_request_frame(StreamRole::Content, &opening),
+                Err(ProtocolError::InvalidLimits)
+            ));
+            let opened = NetworkFrame {
+                kind: MessageKind::EventStreamOpened,
+                payload: postcard::to_allocvec(&super::payload::EventStreamOpened {
+                    limits,
+                    session: 1,
+                    document: vec![2],
+                    authority: vec![1; 32],
+                })
+                .unwrap(),
+            };
+            assert!(matches!(
+                decode_response_network_frame(StreamRole::Event, &opened),
+                Err(ProtocolError::InvalidLimits)
+            ));
+        }
+    }
+
+    #[test]
     fn streamed_upload_validates_both_lengths_and_leaves_complete_frames_alone() {
         let mut wire = encode_request_frame(
             StreamRole::Content,

@@ -2067,12 +2067,48 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn batch_deadline_stops_after_three_bisections_even_with_multiple_nodes_left() {
+        let mut peers = Vec::new();
+        let mut streams = Vec::new();
+        for _ in 0..5 {
+            let (sender, incoming) = mpsc::unbounded_channel();
+            reply(&sender, StreamRole::Content, &Response::Acknowledged);
+            peers.push(sender);
+            streams.push(OpeningStream {
+                incoming,
+                cancelled: None,
+                received: None,
+            });
+        }
+        let (client, _events) = opening_client_with_streams(None, streams).await;
+        // The first branch still contains two distinct nodes at the retry limit.
+        let batch = (0..16)
+            .map(|byte| BlobTreeNode::new(vec![BlobId::for_bytes(&[byte]).into()]))
+            .collect();
+        assert!(
+            client
+                .put_nodes(batch)
+                .await
+                .unwrap_err()
+                .request_timed_out()
+        );
+        assert!(peers[..4].iter().all(mpsc::UnboundedSender::is_closed));
+        assert!(
+            !peers[4].is_closed(),
+            "a fourth split opened another stream"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn batch_deadline_splits_only_immutable_multi_node_uploads() {
         use sea_core::node_batch::UploadOutcome;
-        let supplied = BlobTreeId::from(BlobTreeNode::default().id());
+        let external = BlobTreeId::from(BlobId::for_bytes(b"external"));
+        let child = BlobTreeNode::new(vec![external]);
+        let supplied = BlobTreeId::from(child.id());
         for suffix in [
             None,
             Some(UploadOutcome::Complete),
+            Some(UploadOutcome::Missing(external, vec![])),
             Some(UploadOutcome::Missing(supplied, vec![])),
         ] {
             let (stalled, incoming) = mpsc::unbounded_channel();
@@ -2082,11 +2118,18 @@ mod tests {
                 cancelled: None,
                 received: None,
             }];
-            let mut batch = vec![BlobTreeNode::default()];
+            let mut batch = vec![child.clone()];
             if let Some(outcome) = suffix.clone() {
                 let (sender, incoming) = mpsc::unbounded_channel();
                 reply(&sender, StreamRole::Content, &Response::Acknowledged);
-                for response in [UploadOutcome::Complete, outcome] {
+                // Only the first half references the external child. Reversing the halves
+                // would turn this valid request for repair into a foreign dependency.
+                let responses = if outcome == UploadOutcome::Missing(external, vec![]) {
+                    vec![outcome]
+                } else {
+                    vec![UploadOutcome::Complete, outcome]
+                };
+                for response in responses {
                     reply(
                         &sender,
                         StreamRole::Content,
@@ -2108,6 +2151,9 @@ mod tests {
                 None => assert!(result.unwrap_err().request_timed_out()),
                 Some(UploadOutcome::Complete) => {
                     assert_eq!(result.unwrap(), UploadOutcome::Complete);
+                }
+                Some(missing @ UploadOutcome::Missing(id, _)) if id == external => {
+                    assert_eq!(result.unwrap(), missing);
                 }
                 Some(UploadOutcome::Missing(..)) => assert!(matches!(
                     result.unwrap_err().reason(),
@@ -2192,6 +2238,41 @@ mod tests {
         );
         drop(submit);
         assert!(client.author_stream.try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_different_hint_leaves_the_opening_load_for_a_matching_caller() {
+        let (sender, incoming) = mpsc::unbounded_channel();
+        reply(&sender, StreamRole::Content, &Response::Acknowledged);
+        reply(&sender, StreamRole::Content, &Response::Snapshot(None));
+        reply(&sender, StreamRole::Content, &Response::ResponseComplete);
+        let (client, events) = opening_client_with_streams(
+            None,
+            vec![OpeningStream {
+                incoming,
+                cancelled: None,
+                received: None,
+            }],
+        )
+        .await;
+        let hint = sea_core::BlobTreeHint::default();
+        let mut different = hint;
+        different.blob_child_prefix ^= 1;
+        reply(
+            &events,
+            StreamRole::Event,
+            &Response::LoadSnapshot(protocol::Snapshot {
+                root: BlobTreeId::from([3; 32]),
+                at_event: 5,
+            }),
+        );
+        let other = client
+            .load(LoadStart::LatestSnapshot, different)
+            .await
+            .unwrap();
+        assert!(other.snapshot.is_none());
+        let matching = client.load(LoadStart::LatestSnapshot, hint).await.unwrap();
+        assert_eq!(matching.snapshot.unwrap().at_event, EventPosition::new(5));
     }
 
     #[tokio::test]

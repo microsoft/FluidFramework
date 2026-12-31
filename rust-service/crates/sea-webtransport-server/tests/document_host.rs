@@ -110,8 +110,15 @@ async fn direct_sessions_preserve_typed_capabilities_and_errors_across_backends(
     exercise(StorageSetup::memory()).await;
     let root = std::env::temp_dir().join(format!("sea-typed-host-{}", std::process::id()));
     assert!(!root.exists());
-    exercise(StorageSetup::buffered(root.join("buffered"))).await;
+    let (buffered_id, _) = exercise(StorageSetup::buffered(root.join("buffered"))).await;
     let (durable_id, position) = exercise(StorageSetup::durable(root.join("durable"))).await;
+    // Reopening through the same recipe alone would hide an extra namespace suffix.
+    let buffered = sea_file::FileStorage::open(root.join("buffered")).unwrap();
+    assert!(buffered.open_view(&buffered_id).await.unwrap().is_some());
+    drop(buffered);
+    let durable = sea_file::DurableStorage::open(root.join("durable")).unwrap();
+    assert!(durable.open_view(&durable_id).await.unwrap().is_some());
+    drop(durable);
     let reopened = DocumentHost::new(
         StorageSetup::durable(root.join("durable")),
         SessionSetup::default(),
