@@ -247,6 +247,7 @@ export {
   IdentifySchemaWithHashOptions,
   ImplicitAllowedTypesAlpha,
   IncrementalEncodingPolicy,
+  IndependentTreeHistoryOptions,
   IndependentViewOptions,
   IndependentViewTelemetryOptions,
   InitializeOptions,
