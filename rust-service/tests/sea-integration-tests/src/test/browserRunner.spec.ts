@@ -30,6 +30,11 @@ interface BrowserClient {
 
 describe("Chromium runner lifecycle", function () {
 	this.timeout(20_000);
+	// Mocha starts afterEach on timeout without waiting for withChromium to clean up.
+	// Allow startup, one socket connection, one command, and termination/profile removal.
+	const startupTimeoutMilliseconds = 30_000;
+	const commandTimeoutMilliseconds = 5_000;
+	const browserTimeout = startupTimeoutMilliseconds + 2 * commandTimeoutMilliseconds + 10_000;
 	let profileRoot: string;
 	let browserPid: number | undefined;
 
@@ -74,10 +79,10 @@ describe("Chromium runner lifecycle", function () {
 					await client.send("Runtime.evaluate", { expression: "6 * 7", returnByValue: true })
 				).result.value;
 			},
-			{ profileRoot },
+			{ profileRoot, startupTimeoutMilliseconds, commandTimeoutMilliseconds },
 		);
 		assert.equal(result, 42);
-	});
+	}).timeout(browserTimeout);
 
 	it("cleans up when the scenario throws", async () => {
 		await assert.rejects(
@@ -87,11 +92,11 @@ describe("Chromium runner lifecycle", function () {
 					await captureBrowserPid();
 					throw new Error("scenario failed");
 				},
-				{ profileRoot },
+				{ profileRoot, startupTimeoutMilliseconds, commandTimeoutMilliseconds },
 			),
 			/scenario failed/,
 		);
-	});
+	}).timeout(browserTimeout);
 
 	it("removes the profile when Chromium cannot start", async () => {
 		await assert.rejects(
@@ -114,11 +119,11 @@ describe("Chromium runner lifecycle", function () {
 						awaitPromise: true,
 					});
 				},
-				{ profileRoot, commandTimeoutMilliseconds: 500 },
+				{ profileRoot, startupTimeoutMilliseconds, commandTimeoutMilliseconds: 500 },
 			),
 			/timed out awaiting CDP Runtime.evaluate/,
 		);
-	});
+	}).timeout(browserTimeout);
 
 	for (const ignoreTermination of [false, true]) {
 		it(
@@ -190,9 +195,9 @@ setInterval(() => {}, 1000);
 				client.close();
 				await rejected;
 			},
-			{ profileRoot },
+			{ profileRoot, startupTimeoutMilliseconds, commandTimeoutMilliseconds },
 		);
-	});
+	}).timeout(browserTimeout);
 
 	it("rejects pending CDP commands when Chromium exits", async () => {
 		await withChromium(
@@ -210,10 +215,13 @@ setInterval(() => {}, 1000);
 				process.kill(browserPid, "SIGTERM");
 				await rejected;
 			},
-			{ profileRoot },
+			{ profileRoot, startupTimeoutMilliseconds, commandTimeoutMilliseconds },
 		);
-	});
+	}).timeout(browserTimeout);
 
+	// The profiling runner also enables instrumentation, navigates, and collects the profile.
+	// Its 2s fixture deadline gives each of the 12 sequential CDP waits up to 9s.
+	const runnerTimeout = startupTimeoutMilliseconds + 12 * 9_000 + 10_000;
 	it("the integration runner cleans up when writing a CPU profile fails", async () => {
 		const pagePath = join(profileRoot, "index.html");
 		await writeFile(
@@ -232,10 +240,11 @@ setInterval(() => {}, 1000);
 						"__fixtureResult",
 					],
 					{
-						timeout: 15_000,
+						timeout: runnerTimeout,
 						env: {
 							...process.env,
 							TMPDIR: profileRoot,
+							BENCHMARK_BROWSER_TIMEOUT_MS: "2000",
 							BENCHMARK_CPU_PROFILE_PATH: profileRoot,
 						},
 					},
@@ -250,5 +259,5 @@ setInterval(() => {}, 1000);
 		} finally {
 			await rm(pagePath);
 		}
-	});
+	}).timeout(runnerTimeout + 5_000);
 });
