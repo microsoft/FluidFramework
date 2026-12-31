@@ -5,7 +5,7 @@
 
 import { assert, oob } from "@fluidframework/core-utils/internal";
 
-import { defineLazyCachedProperty, hasSome, type Mutable } from "../../util/index.js";
+import { defineLazyCachedProperty, getOrCreate, hasSome } from "../../util/index.js";
 
 import {
 	type ChangeRebaser,
@@ -292,7 +292,10 @@ export function rebaseBranch<TChange, TEditor extends ChangeFamilyEditor = Chang
 	// For each source commit, rebase backwards over the inverses of any commits already rebased, and then
 	// rebase forwards over the rest of the commits up to the new base before advancing the new base.
 	let newHead = newBase;
-	const revInfos = getRevInfoFromTaggedChanges([...targetRebasePath, ...sourcePath]);
+	// A commit tagged B can contain A+B; rebasing needs both revisions and their rollback targets.
+	const revInfos = [...targetRebasePath, ...sourcePath].flatMap((change) =>
+		changeRebaser.getRevisionInfos(change),
+	);
 	// Note that the `revisionMetadata` gets updated as `revInfos` gets updated.
 	const revisionMetadata = revisionMetadataSourceFromInfo(revInfos);
 	let editsToCompose: TaggedChange<TChange>[] = [...targetRebasePath];
@@ -311,9 +314,9 @@ export function rebaseBranch<TChange, TEditor extends ChangeFamilyEditor = Chang
 			sourceCommits.push(newHead);
 			editsToCompose.push(tagChange(change, c.revision));
 		}
-		revInfos.push({ revision: c.revision });
+		revInfos.push(...changeRebaser.getRevisionInfos(c));
 		editsToCompose.unshift(rollback);
-		revInfos.unshift({ revision: rollback.revision, rollbackOf: rollback.rollbackOf });
+		revInfos.unshift(...changeRebaser.getRevisionInfos(rollback));
 	}
 
 	return defineLazyCachedProperty(
@@ -443,7 +446,9 @@ export function rebaseChangeOverChanges<TChange>(
 	ignoreNoChangeViolation?: boolean,
 ): TChange {
 	const revisionMetadata = revisionMetadataSourceFromInfo(
-		getRevInfoFromTaggedChanges([...changesToRebaseOver, changeToRebase]),
+		[...changesToRebaseOver, changeToRebase].flatMap((change) =>
+			changeRebaser.getRevisionInfos(change),
+		),
 	);
 
 	let result = changeToRebase;
@@ -456,30 +461,12 @@ export function rebaseChangeOverChanges<TChange>(
 	return result.change;
 }
 
-// TODO: Deduplicate
-function getRevInfoFromTaggedChanges(changes: TaggedChange<unknown>[]): RevisionInfo[] {
-	const revInfos: RevisionInfo[] = [];
-	for (const taggedChange of changes) {
-		revInfos.push(...revisionInfoFromTaggedChange(taggedChange));
-	}
-
-	return revInfos;
-}
-
-// TODO: Deduplicate
-function revisionInfoFromTaggedChange(taggedChange: TaggedChange<unknown>): RevisionInfo[] {
-	const revInfos: RevisionInfo[] = [];
-	if (taggedChange.revision !== undefined) {
-		const info: Mutable<RevisionInfo> = { revision: taggedChange.revision };
-		if (taggedChange.rollbackOf !== undefined) {
-			info.rollbackOf = taggedChange.rollbackOf;
-		}
-		revInfos.push(info);
-	}
-	return revInfos;
-}
-
-function rollbackFromCommit<TChange>(
+/**
+ * Returns a cached rollback or creates one with a distinct inverse revision for each constituent.
+ * @param mintRevisionTag - Creates the outer rollback revision and any additional constituent rollback revisions.
+ * @param cache - Whether to cache newly computed rollbacks.
+ */
+export function rollbackFromCommit<TChange>(
 	changeRebaser: ChangeRebaser<TChange>,
 	commit: GraphCommit<TChange>,
 	mintRevisionTag: () => RevisionTag,
@@ -490,8 +477,12 @@ function rollbackFromCommit<TChange>(
 		return cachedRollback;
 	}
 	const tag = mintRevisionTag();
+	// Keep the outer rollback tag consistent with the metadata for the commit's own revision.
+	const inverseRevisions = new Map<RevisionTag, RevisionTag>([[commit.revision, tag]]);
 	const rollback = tagRollbackInverse(
-		changeRebaser.invert(commit, true, tag),
+		changeRebaser.invert(commit, true, tag, (originalRevision) =>
+			getOrCreate(inverseRevisions, originalRevision, mintRevisionTag),
+		),
 		tag,
 		commit.revision,
 	);
@@ -675,6 +666,14 @@ export function replaceChange<TChange>(
 	const output = { ...commit, change };
 	Rollback.set(output, undefined);
 	return output;
+}
+
+/**
+ * Discards the cached rollback after a commit's change or revision is replaced in place.
+ * @param commit - The commit whose rollback must be recomputed.
+ */
+export function invalidateRollbackCache(commit: GraphCommit<unknown>): void {
+	Rollback.set(commit, undefined);
 }
 
 /** Associates rollback data with commits */

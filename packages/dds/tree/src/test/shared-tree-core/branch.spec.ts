@@ -394,6 +394,7 @@ describe("Branches", () => {
 			};
 			const branch = new SharedTreeBranch(initCommit, defaultChangeFamily, mintRevisionTag, {
 				trimmedCommitCount: 0,
+				compactedCommitCount: 0,
 			});
 			branch.trimmer = trimmer;
 			const received: RevisionTag[][] = [];
@@ -479,6 +480,7 @@ describe("Branches", () => {
 
 		const branch = new SharedTreeBranch(initCommit, defaultChangeFamily, mintRevisionTag, {
 			trimmedCommitCount: 0,
+			compactedCommitCount: 0,
 		});
 		// Initialize the cached count so history checks exercise incremental updates.
 		assertHistory(branch);

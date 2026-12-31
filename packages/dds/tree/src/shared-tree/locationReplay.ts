@@ -12,7 +12,7 @@ import {
 	type DeltaRoot,
 	type DetachedFieldIndex,
 	type ChangeRebaser,
-	type TaggedChange,
+	type GraphCommit,
 	type FieldKey,
 	type RevisionTag,
 	type UpPath,
@@ -24,6 +24,7 @@ import {
 	tagChange,
 	applyDelta,
 	rootField,
+	rollbackFromCommit,
 	visitDelta,
 } from "../core/index.js";
 import { intoDelta } from "../feature-libraries/index.js";
@@ -183,21 +184,22 @@ export class LocationReplay {
  * Rolls back a commit's repair-root bookkeeping without reconstructing a forest.
  * Call in reverse history order. Rollback inversion, unlike ordinary undo,
  * also destroys content built by the original change.
+ * @param mintRevisionTag - Allocates inverse revision IDs for all constituents of a composed commit.
  */
 export function rewindDetachedRoots(
 	index: DetachedFieldIndex,
-	commit: TaggedChange<SharedTreeChange>,
+	commit: GraphCommit<SharedTreeChange>,
 	rebaser: ChangeRebaser<SharedTreeChange>,
-	rollbackRevision: RevisionTag,
+	mintRevisionTag: () => RevisionTag,
 ): void {
-	const inverse = rebaser.invert(commit, true, rollbackRevision);
-	for (const change of inverse.changes) {
+	const rollback = rollbackFromCommit(rebaser, commit, mintRevisionTag);
+	for (const change of rollback.change.changes) {
 		if (change.type === "data") {
-			const delta = intoDelta(tagChange(change.innerChange, rollbackRevision));
+			const delta = intoDelta(tagChange(change.innerChange, rollback.revision));
 			try {
 				applyDelta(
 					delta,
-					rollbackRevision,
+					rollback.revision,
 					{
 						acquireVisitor: () => createAnnouncedVisitor({}),
 					},

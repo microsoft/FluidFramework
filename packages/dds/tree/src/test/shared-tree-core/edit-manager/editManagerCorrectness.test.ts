@@ -15,11 +15,7 @@ import {
 	type GraphCommit,
 	type RevisionTag,
 } from "../../../core/index.js";
-import type {
-	Commit,
-	EditManager,
-	SharedTreeBranch,
-} from "../../../shared-tree-core/index.js";
+import type { SharedTreeBranch } from "../../../shared-tree-core/index.js";
 import { brand, makeArray } from "../../../util/index.js";
 import type { TestChangeFamily } from "../../testChange.js";
 import { NoOpChangeRebaser, TestChange } from "../../testChange.js";
@@ -27,7 +23,11 @@ import { mintRevisionTag } from "../../utils.js";
 
 import { buildScenario, runUnitTestScenario } from "./editManagerScenario.js";
 import {
+	applyBranchCommit,
+	applyLocalCommit,
 	checkChangeList,
+	peerCommit,
+	sequencePeerCommits,
 	testChangeEditManagerFactory,
 	type TestEditManager,
 } from "./editManagerTestUtils.js";
@@ -35,14 +35,6 @@ import {
 const localSessionId: SessionId = "0" as SessionId;
 const peer1: SessionId = "1" as SessionId;
 const peer2: SessionId = "2" as SessionId;
-
-/**
- * A {@link Commit} that is also usable as a {@link GraphCommit}.
- * @remarks
- * {@link Commit} declares `customMetadata` optionally, but these commits are handed to
- * `addSequencedChanges`, which requires the `GraphCommit` shape where the property is always present.
- */
-type SequencedTestCommit = GraphCommit<TestChange> & { readonly sessionId: SessionId };
 
 export function testCorrectness(): void {
 	describe("Rebasing Correctness", () => {
@@ -1153,42 +1145,6 @@ export function testCorrectness(): void {
 	});
 
 	describe("History Retention", () => {
-		/**
-		 * Sequences `count` commits, each building on the last.
-		 * @param manager - The edit manager to sequence commits on.
-		 * @param count - The number of commits to sequence.
-		 * @param startSequenceNumber - the sequence number of the first commit to sequence.
-		 * @param startIntention - the intention of the first commit to sequence.
-		 * @param sessionId - The session ID of the peer sequencing the commits. Defaults to `peer1`.
-		 */
-		function sequencePeerCommits(
-			manager: EditManager<ChangeFamilyEditor, TestChange>,
-			count: number,
-			startSequenceNumber: number,
-			startIntention: number,
-			sessionId: SessionId = peer1,
-		): void {
-			for (let i = 0; i < count; i += 1) {
-				const intention = startIntention + i;
-				manager.addSequencedChanges(
-					[
-						{
-							change: TestChange.mint(
-								makeArray(intention - 1, (j) => j + 1),
-								[intention],
-							),
-							revision: mintRevisionTag(),
-							customMetadata: undefined,
-						},
-					],
-					sessionId,
-					brand(startSequenceNumber + i),
-					brand(startSequenceNumber + i - 1),
-					"main",
-				);
-			}
-		}
-
 		function maxCountFromPolicy(policy: boolean | number): number {
 			if (policy === false) {
 				return 0;
@@ -1514,50 +1470,6 @@ export function testCorrectness(): void {
 			}
 		});
 	});
-}
-
-function applyLocalCommit(
-	manager: EditManager<ChangeFamilyEditor, TestChange>,
-	inputContext: readonly number[] = [],
-	intention: number | number[] = [],
-): SequencedTestCommit {
-	return applyBranchCommit(manager.getLocalBranch("main"), inputContext, intention);
-}
-
-function applyBranchCommit(
-	branch: SharedTreeBranch<ChangeFamilyEditor, TestChange, TestChangeFamily>,
-	inputContext: readonly number[] = [],
-	intention: number | number[] = [],
-): SequencedTestCommit {
-	const revision = mintRevisionTag();
-	branch.apply(
-		{
-			change: TestChange.mint(inputContext, intention),
-			revision,
-		},
-		CommitKind.Default,
-		undefined,
-	);
-	const commit = branch.getHead();
-	return {
-		change: commit.change,
-		revision: commit.revision,
-		sessionId: localSessionId,
-		customMetadata: commit.customMetadata,
-	};
-}
-
-function peerCommit(
-	peer: typeof peer1 | typeof peer2 = peer1,
-	inputContext: readonly number[] = [],
-	intention: number | number[] = [],
-): SequencedTestCommit {
-	return {
-		change: TestChange.mint(inputContext, intention),
-		revision: mintRevisionTag(),
-		sessionId: peer,
-		customMetadata: undefined,
-	};
 }
 
 function trackTrimmed(

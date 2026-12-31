@@ -44,7 +44,7 @@ function createBranch(trimState?: BranchTrimState): DefaultBranch {
 		},
 		defaultChangeFamily,
 		mintRevisionTag,
-		trimState ?? { trimmedCommitCount: 0 },
+		trimState ?? { trimmedCommitCount: 0, compactedCommitCount: 0 },
 	);
 }
 
@@ -74,7 +74,7 @@ describe("Branch commit counts", () => {
 	});
 
 	it("shares trim accounting across cached, unread, and newly created forks", () => {
-		const trimState = { trimmedCommitCount: 0 };
+		const trimState = { trimmedCommitCount: 0, compactedCommitCount: 0 };
 		const branch = createBranch(trimState);
 		edit(branch);
 		edit(branch);
@@ -108,8 +108,49 @@ describe("Branch commit counts", () => {
 		assert.equal(newFork.getCommitCount(), 1);
 	});
 
+	it("shares compaction accounting across cached, unread, and newly created forks", () => {
+		// Example: compact A <-- B <-- C to A <-- BC, then trim both; a fork's local D remains.
+		// Setup
+		const trimState = { trimmedCommitCount: 2, compactedCommitCount: 3 };
+		const branch = createBranch(trimState);
+		edit(branch);
+		const firstCommit = branch.getHead();
+		edit(branch);
+		edit(branch);
+		const survivor = branch.getHead() as Mutable<GraphCommit<DefaultChangeset>>;
+		const cachedFork = branch.fork();
+		const unreadFork = branch.fork();
+		assert.equal(branch.getCommitCount(), 3);
+		assert.equal(cachedFork.getCommitCount(), 3);
+		edit(cachedFork);
+		assert.equal(cachedFork.getCommitCount(), 4);
+
+		// Act: absorb B into C and account for the removed commit once.
+		survivor.parent = firstCommit;
+		trimState.compactedCommitCount++;
+
+		// Verify: cached, unread, and new forks observe compaction without losing their local edits.
+		assert.equal(branch.getCommitCount(), 2);
+		assert.equal(cachedFork.getCommitCount(), 3);
+		assert.equal(unreadFork.getCommitCount(), 2);
+		const newFork = branch.fork();
+		assert.equal(newFork.getCommitCount(), 2);
+		edit(newFork);
+		assert.equal(newFork.getCommitCount(), 3);
+
+		// Act: trim the remaining shared commits.
+		delete survivor.parent;
+		trimState.trimmedCommitCount += 2;
+
+		// Verify: only each fork's local edit remains.
+		assert.equal(branch.getCommitCount(), 0);
+		assert.equal(cachedFork.getCommitCount(), 1);
+		assert.equal(unreadFork.getCommitCount(), 0);
+		assert.equal(newFork.getCommitCount(), 1);
+	});
+
 	it("counts branches created after earlier trims", () => {
-		const trimState = { trimmedCommitCount: 10 };
+		const trimState = { trimmedCommitCount: 10, compactedCommitCount: 0 };
 		const branch = createBranch(trimState);
 		edit(branch);
 		edit(branch);

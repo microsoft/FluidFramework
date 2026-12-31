@@ -18,15 +18,18 @@ import {
 	type ChangeFamily,
 	type ChangeFamilyEditor,
 	CommitKind,
+	type CustomMetadataTree,
 	type GraphCommit,
 	type RevisionTag,
 	findAncestor,
 	findCommonAncestor,
+	invalidateRollbackCache,
 	mintCommit,
 	type RebaseStatsWithDuration,
 	tagChange,
 } from "../core/index.js";
 import { type Mutable, brand, getOrCreate, mapIterable } from "../util/index.js";
+import type { CompactionPairs } from "./compactionTypes.js";
 
 import {
 	SharedTreeBranch,
@@ -79,7 +82,7 @@ export class EditManager<
 	TChangeProcessingContext = never,
 > {
 	readonly #trimmer = createEmitter<BranchTrimmingEvents>();
-	readonly #trimState = { trimmedCommitCount: 0 };
+	readonly #trimState = { trimmedCommitCount: 0, compactedCommitCount: 0 };
 
 	readonly #sharedBranches = new Map<
 		BranchId,
@@ -421,7 +424,14 @@ export class EditManager<
 		const trimmedCommits = getPathFromBase(newTrunkBase, this.#trunkBase) as Mutable<
 			GraphCommit<TChangeset>
 		>[];
-		const trimmedRevisions = trimmedCommits.map((c) => c.revision);
+		const trimmedRevisions = [
+			...new Set(
+				trimmedCommits.flatMap((commit) => [
+					commit.revision,
+					...this.changeFamily.rebaser.getRevisionInfos(commit).map((info) => info.revision),
+				]),
+			),
+		];
 
 		// The minimum sequence number informs us that all peer branches are at least caught up to the tail commit,
 		// so rebase them accordingly. This is necessary to prevent peer branches from referencing any evicted commits.
@@ -461,7 +471,7 @@ export class EditManager<
 		delete newTrunkBase.parent;
 		newTrunkBase.wasTrimmed = true;
 		this.#trunkBase = newTrunkBase;
-		this.#trimState.trimmedCommitCount += trimmedRevisions.length;
+		this.#trimState.trimmedCommitCount += trimmedCommits.length;
 
 		this.#trimmer.emit("ancestryTrimmed", trimmedRevisions);
 	}
@@ -474,6 +484,70 @@ export class EditManager<
 		}
 
 		return this.#minimumSequenceNumber === minimumPossibleSequenceNumber;
+	}
+
+	/**
+	 * Compacts eligible adjacent pairs in order, keeping each target commit.
+	 *
+	 * @remarks
+	 * Trims history first and rebases internal peers before composing each eligible pair.
+	 * If composition throws, changes already made are not undone.
+	 *
+	 * @param pairs - Candidate `[current, target]` pairs. An empty list does nothing.
+	 * @returns The number of pairs compacted; ineligible pairs are skipped.
+	 * @throws If composition fails.
+	 */
+	public compactHistory(pairs: CompactionPairs<TChangeset>): number {
+		if (pairs.length === 0) {
+			return 0;
+		}
+		this.#trimHistory();
+		const mainBranch = this.#getSharedBranch("main");
+		const retained = new Set(this.getTrunkCommits("main"));
+		const bound = minSequenceId(
+			this.#getUpperTrimmingBoundForMinimumSequenceNumber(),
+			this.#getUpperTrimmingBoundForLocalForks(),
+		);
+		let compacted = 0;
+		for (const [current, target] of pairs) {
+			if (!this.#isCompactionPairEligible(current, target, retained, bound)) {
+				continue;
+			}
+			for (const branch of this.#sharedBranches.values()) {
+				branch.rebasePeers(target);
+			}
+			mainBranch.compactTrunkCommits(
+				target as GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
+			);
+			// Count each successful pair even if a later composition throws.
+			this.#trimState.compactedCommitCount++;
+			retained.delete(current);
+			compacted++;
+		}
+		return compacted;
+	}
+
+	/**
+	 * Checks that both commits are retained and adjacent, and the target is within `bound`.
+	 *
+	 * @param current - Older commit to absorb into `target`.
+	 * @param target - Newer commit to keep.
+	 * @param retained - Commits still in main history.
+	 * @param bound - Latest allowed sequence ID for the target.
+	 */
+	#isCompactionPairEligible(
+		current: GraphCommit<TChangeset>,
+		target: GraphCommit<TChangeset>,
+		retained: ReadonlySet<GraphCommit<TChangeset>>,
+		bound: SequenceId,
+	): boolean {
+		const mainBranch = this.#getSharedBranch("main");
+		return (
+			retained.has(current) &&
+			retained.has(target) &&
+			target.parent === current &&
+			sequenceIdComparator(mainBranch.getCommitSequenceId(target.revision), bound) <= 0
+		);
 	}
 
 	public getSummaryData(): SummaryData<TChangeset> {
@@ -808,9 +882,8 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	public readonly localBranch: SharedTreeBranch<TEditor, TChangeset, TChangeProcessingContext>;
 
 	/**
-	 * Branches are maintained to represent the local change list that the issuing client had
-	 * at the time of submitting the latest known edit on the branch.
-	 * This means the head commit of each branch is always in its original (non-rebased) form.
+	 * Tracks remote clients' edits and the trunk history used to interpret later submissions.
+	 * Trimming and compaction can rebase these branches forward, so their heads need not remain the clients' last authored commits.
 	 */
 	readonly #peerLocalBranches: Map<
 		SessionId,
@@ -1018,7 +1091,9 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 	}
 
 	public trimHistory(newBase: GraphCommit<TChangeset>, sequenceId: SequenceId): void {
-		this.#rebasePeers(newBase);
+		this.rebasePeers(newBase);
+		// The metadata for the new trunk base revision must be deleted before modifying it.
+		this.#commitMetadata.delete(newBase.revision);
 
 		this.sequenceIdToCommit.editRange(
 			minimumPossibleSequenceId,
@@ -1050,13 +1125,47 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		);
 	}
 
-	#rebasePeers(commit: GraphCommit<TChangeset>): void {
+	/**
+	 * Rebases internal peers before changing trunk ancestry, without removing sequencing metadata.
+	 */
+	public rebasePeers(commit: GraphCommit<TChangeset>): void {
 		for (const [, branch] of this.#peerLocalBranches) {
 			branch.rebaseOnto(this.trunk, commit);
 		}
+	}
 
-		// The metadata for new trunk base revision needs to be deleted before modifying it.
-		this.#commitMetadata.delete(commit.revision);
+	/**
+	 * Combines `target` with its parent, removing the parent from the graph and indexes.
+	 * Keeps the target's object, revision, and sequence ID.
+	 * Metadata is combined in commit order.
+	 * @remarks
+	 * Invalidates the survivor's cached rollback. Does not notify checkouts.
+	 */
+	public compactTrunkCommits(
+		target: GraphCommit<TChangeset> & { readonly parent: GraphCommit<TChangeset> },
+	): void {
+		const parent = target.parent;
+		assert(!parent.wasTrimmed, "Trunk commits cannot be composed away");
+		const parentSequencingMetadata = this.#commitMetadata.get(parent.revision);
+		assert(
+			parentSequencingMetadata !== undefined,
+			"Only sequenced trunk commits can be composed",
+		);
+
+		// Compose before changing anything; if it throws, the pair is left untouched
+		const composedChange = this.changeFamily.rebaser.compose([parent, target]);
+
+		const composed = target as Mutable<GraphCommit<TChangeset>>;
+		composed.change = composedChange;
+		invalidateRollbackCache(composed); // target stays on the trunk, so its stale entry would never be collected
+		invalidateRollbackCache(parent); // no longer on the trunk; drop its entry now
+		composed.customMetadata = composeCustomMetadata(
+			parent.customMetadata,
+			target.customMetadata,
+		);
+		composed.parent = parent.parent;
+		this.sequenceIdToCommit.delete(parentSequencingMetadata.sequenceId);
+		this.#commitMetadata.delete(parent.revision);
 	}
 
 	public getLocalCommits(): readonly GraphCommit<TChangeset>[] {
@@ -1334,3 +1443,26 @@ type OnSequenceCommit<TChangeset> = (
 	sequenceId: SequenceId,
 	prevSequenceId: SequenceId,
 ) => void;
+
+/**
+ * Combines metadata in commit order, without flattening authored or synthetic subtrees.
+ */
+function composeCustomMetadata(
+	before: CustomMetadataTree | undefined,
+	after: CustomMetadataTree | undefined,
+): CustomMetadataTree | undefined {
+	if (before === undefined) {
+		return after;
+	}
+	if (after === undefined) {
+		return before;
+	}
+	return {
+		metadata: undefined,
+		children: [...metadataGroupMembers(before), ...metadataGroupMembers(after)],
+	};
+}
+
+function metadataGroupMembers(tree: CustomMetadataTree): readonly CustomMetadataTree[] {
+	return tree.metadata === undefined ? tree.children : [tree];
+}

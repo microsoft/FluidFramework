@@ -174,6 +174,55 @@ describe("rewindDetachedRoots", () => {
 			.map(({ id }) => JSON.stringify([id.major, id.minor]))
 			.sort();
 
+	it("rewinds a composed commit and permits forward replay of all constituent revisions", () => {
+		// Example: A inserts a value and B deletes another; rollback must undo both revision namespaces.
+		// Setup
+		const view = getView(new TreeViewConfiguration({ schema: Document }));
+		view.initialize({ left: ["a", "b"], right: ["x", "y"] });
+		const checkout = view.checkout;
+		const rebaser = checkout.mainBranch.changeFamily.rebaser;
+		const base = checkout.mainBranch.getHead();
+		const before = identities(checkout.removedRoots);
+		view.root.left.insertAt(1, "new");
+		const first = checkout.mainBranch.getHead();
+		view.root.right.removeAt(0);
+		const second = checkout.mainBranch.getHead();
+		const commit = {
+			...second,
+			parent: base,
+			change: rebaser.compose([first, second]),
+		};
+		const after = identities(checkout.removedRoots);
+		const rewound = checkout.removedRoots.clone();
+
+		try {
+			// Act
+			rewindDetachedRoots(rewound, commit, rebaser, mintRevisionTag);
+
+			// Verify
+			assert.deepEqual(identities(rewound), before);
+			for (const change of commit.change.changes) {
+				assert(change.type === "data");
+				const delta = intoDelta(tagChange(change.innerChange, commit.revision));
+				try {
+					applyDelta(
+						delta,
+						commit.revision,
+						{ acquireVisitor: () => createAnnouncedVisitor({}) },
+						rewound,
+					);
+				} finally {
+					for (const { trees } of [...(delta.build ?? []), ...(delta.refreshers ?? [])]) {
+						trees.referenceRemoved();
+					}
+				}
+			}
+			assert.deepEqual(identities(rewound), after);
+		} finally {
+			view.dispose();
+		}
+	});
+
 	for (const operation of [
 		"insert",
 		"remove",
@@ -238,7 +287,7 @@ describe("rewindDetachedRoots", () => {
 				rewound,
 				commit,
 				checkout.mainBranch.changeFamily.rebaser,
-				mintRevisionTag(),
+				mintRevisionTag,
 			);
 			assert.deepEqual(identities(rewound), before);
 			for (const change of commit.change.changes) {

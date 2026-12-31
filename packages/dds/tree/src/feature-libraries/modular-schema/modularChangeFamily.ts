@@ -35,6 +35,7 @@ import {
 	type NormalizedUpPath,
 	type ProcessChangeFn,
 	type RevisionMetadataSource,
+	type RevisionInfo,
 	type RevisionReplacer,
 	type RevisionTag,
 	type TaggedChange,
@@ -87,6 +88,7 @@ import {
 	normalizeFieldId,
 	normalizeNodeId,
 	normalizeNodeLocation,
+	revisionInfoFromTaggedChange,
 } from "./modularChangeUtils.js";
 import { rebaseModularChange } from "./rebase.js";
 
@@ -150,8 +152,15 @@ export class ModularChangeFamily
 		change: TaggedChange<ModularChangeset>,
 		isRollback: boolean,
 		revisionForInvert: RevisionTag,
+		getInverseRevision?: (originalRevision: RevisionTag) => RevisionTag,
 	): ModularChangeset {
-		return invertModularChange(change, isRollback, revisionForInvert, this.fieldKinds);
+		return invertModularChange(
+			change,
+			isRollback,
+			revisionForInvert,
+			this.fieldKinds,
+			getInverseRevision,
+		);
 	}
 
 	public rebase(
@@ -178,6 +187,10 @@ export class ModularChangeFamily
 			aggregated.add(revInfo.revision);
 		}
 		return aggregated;
+	}
+
+	public getRevisionInfos(change: TaggedChange<ModularChangeset>): readonly RevisionInfo[] {
+		return revisionInfoFromTaggedChange(change);
 	}
 
 	public ensureCompatibility(change: ModularChangeset): ModularChangeset {
