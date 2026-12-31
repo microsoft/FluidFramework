@@ -960,6 +960,153 @@ describe("Routerlicious", () => {
 				});
 			});
 
+			describe("document creation response ordering", () => {
+				let sessionCache: TestCache;
+				let signToken: Sinon.SinonStub;
+				let cacheSet: Sinon.SinonSpy;
+
+				beforeEach(() => {
+					sessionCache = new TestCache();
+					signToken = Sinon.stub(defaultTenantManager, "signToken").resolves(
+						"creation-token",
+					);
+					cacheSet = Sinon.spy(sessionCache, "set");
+					app = alfredApp.create(
+						defaultProvider,
+						defaultTenantManager,
+						new Map(),
+						new Map(),
+						new TestCache(),
+						defaultStorage,
+						defaultAppTenants,
+						defaultDeltaService,
+						defaultProducer,
+						defaultDocumentRepository,
+						defaultDocumentDeleteService,
+						new StartupCheck(),
+						undefined,
+						undefined,
+						defaultCollaborationSessionEventEmitter,
+						undefined,
+						undefined,
+						undefined,
+						undefined,
+						sessionCache,
+					);
+					supertest = request(app);
+				});
+
+				afterEach(() => {
+					Sinon.restore();
+				});
+
+				for (const options of [
+					{ generateToken: true, enableDiscovery: false },
+					{ generateToken: false, enableDiscovery: true },
+					{ generateToken: true, enableDiscovery: true },
+				]) {
+					it(`does not generate response side effects when storage fails with ${JSON.stringify(
+						options,
+					)}`, async () => {
+						const cachedSession = JSON.stringify(document1.session);
+						const cacheKey = SessionHelper.generateCacheKey(
+							appTenant1.id,
+							document1._id,
+						);
+						await sessionCache.set(cacheKey, cachedSession);
+						cacheSet.resetHistory();
+						Sinon.stub(defaultStorage, "createDocument").rejects(
+							new NetworkError(503, "Document creation failed"),
+						);
+
+						await supertest
+							.post(`/documents/${appTenant1.id}`)
+							.set("Authorization", tenantToken1)
+							.send({ id: document1._id, ...options })
+							.expect(503);
+
+						Sinon.assert.notCalled(signToken);
+						Sinon.assert.notCalled(cacheSet);
+						assert.strictEqual(await sessionCache.get(cacheKey), cachedSession);
+					});
+				}
+
+				for (const options of [
+					{ generateToken: false, enableDiscovery: false },
+					{ generateToken: true, enableDiscovery: false },
+					{ generateToken: false, enableDiscovery: true },
+					{ generateToken: true, enableDiscovery: true },
+				]) {
+					it(`preserves the response after storage succeeds with ${JSON.stringify(
+						options,
+					)}`, async () => {
+						let creationCompleted = false;
+						Sinon.stub(defaultStorage, "createDocument").callsFake(async () => {
+							await new Promise<void>((resolve) => setImmediate(resolve));
+							creationCompleted = true;
+							return {
+								existing: false,
+								value: {
+									...document1,
+									version: "0.1",
+									createTime: Date.now(),
+									scribe: "",
+									deli: "",
+								},
+							};
+						});
+						signToken.callsFake(async () => {
+							assert.ok(creationCompleted, "Token generation must wait for storage");
+							return "creation-token";
+						});
+						const setSessionInCache = SessionHelper.setGetSessionResultInCache;
+						Sinon.stub(SessionHelper, "setGetSessionResultInCache").callsFake(
+							async (...args) => {
+								assert.ok(
+									creationCompleted,
+									"Session caching must wait for storage",
+								);
+								await setSessionInCache(...args);
+							},
+						);
+						const response = await supertest
+							.post(`/documents/${appTenant1.id}`)
+							.set("Authorization", tenantToken1)
+							.send({ id: document1._id, ...options })
+							.expect(201);
+						const session = {
+							...document1.session,
+							isSessionAlive: false,
+							isSessionActive: false,
+						};
+						if (options.generateToken || options.enableDiscovery) {
+							assert.deepStrictEqual(response.body, {
+								id: document1._id,
+								...(options.generateToken ? { token: "creation-token" } : {}),
+								...(options.enableDiscovery ? { session } : {}),
+							});
+						} else {
+							assert.strictEqual(response.body, document1._id);
+						}
+						assert.strictEqual(signToken.callCount, options.generateToken ? 1 : 0);
+						assert.strictEqual(cacheSet.callCount, options.enableDiscovery ? 1 : 0);
+						if (options.enableDiscovery) {
+							assert.deepStrictEqual(
+								JSON.parse(
+									await sessionCache.get(
+										SessionHelper.generateCacheKey(
+											appTenant1.id,
+											document1._id,
+										),
+									),
+								),
+								session,
+							);
+						}
+					});
+				}
+			});
+
 			describe("session and discovery", () => {
 				let spyGetSession;
 

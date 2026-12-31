@@ -388,33 +388,27 @@ export function create(
 			// TODO: remove condition once old drivers are phased out and all clients can handle object response
 			const clientAcceptsObjectResponse = enableDiscovery === true || generateToken === true;
 			if (clientAcceptsObjectResponse) {
-				const generateResponseBodyP = generateCreateDocumentResponseBody(
-					request,
-					tenantManager,
-					id,
-					tenantId,
-					generateToken,
-					enableDiscovery,
-					{
-						externalOrdererUrl: documentUrls.documentOrdererUrl,
-						externalHistorianUrl: documentUrls.documentHistorianUrl,
-						externalDeltaStreamUrl: documentUrls.documentDeltaStreamUrl,
-						messageBrokerId,
-					},
-					isEphemeral,
-					redisCacheForGetSession,
-					ephemeralDocumentTTLSec,
-					sessionCacheTTLSec,
-				);
-				return handleResponse(
-					Promise.all([createP, generateResponseBodyP]).then(
-						([, responseBody]) => responseBody,
+				const generateResponseBodyP = createP.then(() =>
+					generateCreateDocumentResponseBody(
+						request,
+						tenantManager,
+						id,
+						tenantId,
+						generateToken,
+						enableDiscovery,
+						{
+							externalOrdererUrl: documentUrls.documentOrdererUrl,
+							externalHistorianUrl: documentUrls.documentHistorianUrl,
+							externalDeltaStreamUrl: documentUrls.documentDeltaStreamUrl,
+							messageBrokerId,
+						},
+						isEphemeral,
+						redisCacheForGetSession,
+						ephemeralDocumentTTLSec,
+						sessionCacheTTLSec,
 					),
-					response,
-					undefined,
-					undefined,
-					201,
 				);
+				return handleResponse(generateResponseBodyP, response, undefined, undefined, 201);
 			} else {
 				return handleResponse(
 					createP.then(() => id),
