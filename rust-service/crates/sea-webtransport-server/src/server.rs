@@ -71,8 +71,9 @@ pub enum ShutdownMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShutdownDisposition {
     /// Every owned connection completed before the deadline.
+    /// The listener also completed its storage flush successfully.
     Drained,
-    /// One or more owned connections remained and were cancelled.
+    /// The listener cancelled remaining connections or its storage flush timed out.
     Cancelled,
 }
 
@@ -1671,7 +1672,7 @@ mod tests {
     use std::sync::{Mutex, atomic::AtomicBool};
     use wtransport::ClientConfig;
 
-    /// Records lifecycle callbacks for connections that never open Sea streams.
+    /// Records lifecycle callbacks and can reject an upload before reading its body.
     #[derive(Default)]
     struct AdmissionService {
         /// Reconnect-grace arguments in callback order.
@@ -1736,6 +1737,16 @@ mod tests {
 
         async fn open_content_stream(&self, _request: protocol::Request) -> protocol::Response {
             unreachable!("admission tests do not open Sea streams")
+        }
+
+        async fn upload_blob(
+            &self,
+            _body: sea_core::BlobBody,
+        ) -> Result<crate::SeaContentStream, protocol::Response> {
+            Err(protocol::Response::Error {
+                kind: protocol::ErrorKind::Rejected,
+                message: "upload refused".into(),
+            })
         }
 
         async fn content_request(
@@ -3357,6 +3368,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejected_streamed_upload_drains_only_its_remaining_body() {
+        let role = protocol::StreamRole::Content;
+        let limits = protocol::Limits::default();
+        let frame = protocol::encode_request_frame(
+            role,
+            &protocol::Request::PutBlob {
+                payload: vec![42; 300_000],
+            },
+            limits,
+        )
+        .unwrap();
+        let next = protocol::encode_request_frame(role, &protocol::Request::LatestSnapshot, limits)
+            .unwrap();
+        let (requests, receive) = tokio::sync::mpsc::unbounded_channel();
+        let mut receive = TestReceive(receive);
+        let mut decoder = protocol::NetworkFrameDecoder::new(limits);
+        decoder.push(&frame[..1024]);
+        let upload = decoder.take_blob_upload(256 * 1024).unwrap().unwrap();
+        for chunk in frame[1024..].chunks(8192) {
+            requests.send(chunk.to_vec()).unwrap();
+        }
+        requests.send(next).unwrap();
+        drop(requests);
+        let budget = Duration::from_secs(1);
+        let mut responses =
+            receive_upload(&mut receive, &AdmissionService::default(), upload, budget)
+                .await
+                .unwrap();
+        assert!(matches!(
+            responses.next().await,
+            Some(crate::SeaContentResponse::Message(
+                protocol::Response::Error {
+                    kind: protocol::ErrorKind::Rejected,
+                    ..
+                }
+            ))
+        ));
+        let frame = read_next_network_frame(&mut receive, &mut decoder, budget)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            protocol::decode_request_frame(role, &frame).unwrap(),
+            protocol::Request::LatestSnapshot
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_upload_still_requires_a_complete_body_before_reuse() {
+        for truncated in [true, false] {
+            let (requests, receive) = tokio::sync::mpsc::unbounded_channel();
+            if truncated {
+                drop(requests);
+            }
+            let result = receive_upload(
+                &mut TestReceive(receive),
+                &AdmissionService::default(),
+                protocol::BlobUpload {
+                    length: 300_000,
+                    prefix: vec![1],
+                    frame_bytes: 300_008,
+                },
+                Duration::from_secs(1),
+            )
+            .await;
+            if truncated {
+                assert!(matches!(result, Err(WebTransportError::Disconnected)));
+            } else {
+                assert!(matches!(result, Err(WebTransportError::Timeout)));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_an_unretrievable_suffix_before_dispatch() {
+        let request = protocol::Request::PutNodes(vec![
+            sea_core::BlobTreeNode::default(),
+            sea_core::BlobTreeNode::new(vec![sea_core::BlobTreeId::from([0; 32]); 3]),
+        ]);
+        let wire = protocol::encode_request_frame(
+            protocol::StreamRole::Content,
+            &request,
+            protocol::Limits::default(),
+        )
+        .unwrap();
+        let (_stop, stopped) = watch::channel(false);
+        let mut send = TestSend {
+            writes: Arc::default(),
+            responses: None,
+            stopped,
+            fail: Arc::default(),
+            finished: Arc::default(),
+        };
+        // The complete request fits, but the second node's typed demand frame does not.
+        // The admission probe panics if any prefix reaches content_request.
+        let result = dispatch_content(
+            &mut send,
+            &AdmissionService::default(),
+            request,
+            protocol::Limits::uniform(wire.len()),
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(WebTransportError::SeaProtocol(
+                protocol::ProtocolError::FrameTooLarge
+            ))
+        ));
+    }
+
+    #[tokio::test]
     async fn server_rejects_nodes_that_fit_only_the_publication_frame() {
         use sea_core::{
             BlobTreeNode, SeaArchive as _, SeaArchiveExt as _, storage::SeaStorage as _,
@@ -3766,18 +3888,33 @@ mod tests {
         for fail in [false, true] {
             let (mut server, _, _) = admission_fixture();
             server.service = Arc::new(FlushService { fail });
-            server
-                .shutdown_handle()
-                .shutdown(ShutdownMode::Drain {
-                    timeout: Duration::from_secs(1),
-                })
+            let mode = ShutdownMode::Drain {
+                timeout: Duration::from_secs(1),
+            };
+            server.shutdown_handle().shutdown(mode).unwrap();
+            check_flush_result(server.serve_until_shutdown().await, fail);
+            #[cfg(feature = "websocket-stream")]
+            {
+                let socket = crate::WebSocketServer::bind(
+                    "127.0.0.1:0".parse().unwrap(),
+                    Arc::new(FlushService { fail }),
+                    TransportConfig::default(),
+                    vec!["http://localhost".into()],
+                )
+                .await
                 .unwrap();
-            let result = server.serve_until_shutdown().await;
-            if fail {
-                assert!(matches!(result, Err(WebTransportError::StorageShutdown(_))));
-            } else {
-                assert_eq!(result.unwrap().disposition, ShutdownDisposition::Cancelled);
+                socket.shutdown_handle().shutdown(mode).unwrap();
+                check_flush_result(socket.serve_until_shutdown().await, fail);
             }
+        }
+    }
+
+    /// Neither listener can report persistence solely because no connection remains.
+    fn check_flush_result(result: Result<ShutdownOutcome, WebTransportError>, fail: bool) {
+        if fail {
+            assert!(matches!(result, Err(WebTransportError::StorageShutdown(_))));
+        } else {
+            assert_eq!(result.unwrap().disposition, ShutdownDisposition::Cancelled);
         }
     }
 

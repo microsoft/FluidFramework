@@ -8,9 +8,12 @@
 | --- | --- | --- |
 | `run_view_conformance` | Exclusive opening, complete-tree publication, compatible handles after publication and reopening, distinct equal appends, snapshots, ordered bounded/live reads. | Memory and both file modes. |
 | `run_snapshot_archive_conformance` | Exact/inclusive lookup, publication order, compatible handles, sparse bounds. | Memory and both file modes. |
-| `run_session_conformance` | Explicit initialization and initial-state snapshot, conditional publication, distinct equal submissions, ordered replay, snapshot-plus-live loading, independent close. | Sequencer, compression, encryption. |
+| `run_session_conformance` | Explicit initialization, snapshot identity on publication, load and exact retry, distinct equal submissions, ordered replay, snapshot-plus-live loading, independent close. | Sequencer, compression, encryption. |
 
-Foreign-handle and unavailable-dependency rejection, backend-specific future bounds, resource lifetimes, runtime ownership, cancellation settlement, reconciliation failures, publisher fencing, ambiguity, corruption, and durability require implementation-local tests.
+The optional PostgreSQL and Azure service tests also invoke all three suites.
+
+`run_view_conformance` checks that a missing direct blob or node child is identified without publishing its parent and that repair permits retry.
+Foreign handles, damaged published trees, backend-specific future bounds, resource lifetimes, runtime ownership, cancellation settlement, reconciliation failures, publisher fencing, ambiguity, corruption, and durability require implementation-local tests.
 Do not infer those properties from the memory backend or a conformance-suite pass.
 
 Factories must be fresh for each invocation, and the session suite requires two fresh memberships sharing an empty document.

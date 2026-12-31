@@ -33,6 +33,7 @@ Each submission encrypts independently with a fresh nonce and is admitted under 
 Equal plaintext submissions are distinct events; the wrapper performs no committed-event lookup or ciphertext reuse.
 Author operations are serialized across wrapper clones.
 Append admission reserves FIFO order on first poll, so a later caller cannot overtake an already-waiting submission when the gate is released.
+Cancelling a waiter before it acquires the gate consumes no nonce and does not revoke authority.
 This also preserves ordering when an outer policy decorator hands off concurrent submissions.
 An admitted append that fails or is cancelled leaves the wrapper terminal; a later append cannot bypass that state even when the inner session never received the cancelled request.
 Close, or the next attempted append, drives inner closure and its durable departure barrier.
@@ -49,6 +50,7 @@ The body APIs deliberately use their materializing compatibility defaults over d
 No plaintext body is returned before authentication completes, and raw inner ciphertext bodies are not forwarded.
 
 Membership metadata, ordered nodes, event metadata, and snapshot metadata pass through unchanged so the server can validate membership, ordering, and reachability.
+Node batches preserve the inner frame limit and report missing children by stored identity.
 For compression plus encryption, wrap an `EncryptionSession` in `CompressionSession` so compression processes plaintext first.
 Snapshot identities and publisher participation/fences pass through unchanged, and loads decrypt the direct live suffix.
 Blob identities and handles identify stored ciphertext; node references remain in that stored identity space.

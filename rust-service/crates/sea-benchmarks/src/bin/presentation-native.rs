@@ -863,8 +863,15 @@ mod tests {
         }
         assert_eq!(state.acknowledged, 4);
         assert_eq!(state.acknowledged_in_window, 2);
-        assert_eq!(state.acknowledgment_epoch_micros.len(), 4);
-        assert_eq!(state.acknowledgment_latencies.len(), 2);
+        let last = end.checked_sub(Duration::from_nanos(1)).unwrap();
+        assert_eq!(
+            state.acknowledgment_epoch_micros,
+            [start, warm_end, last, end].map(|time| clock.at(time))
+        );
+        assert_eq!(
+            state.acknowledgment_latencies,
+            vec![1000.0, last.duration_since(start).as_secs_f64() * 1000.0]
+        );
     }
 
     #[test]
@@ -901,6 +908,9 @@ mod tests {
         assert!(!state.drained());
         state.shed[1] = true;
         assert!(state.drained());
+        state.observed[0] = 0;
+        assert!(!state.drained());
+        state.observed[0] = 1;
         state.acknowledged = 0;
         assert!(!state.drained());
     }

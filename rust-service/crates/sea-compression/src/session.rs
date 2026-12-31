@@ -305,7 +305,7 @@ mod tests {
         let raw = runtime.open_session(None).await.unwrap();
         let wrapped = CompressionSession::new(raw.clone());
         let root = wrapped
-            .put_blob(Bytes::from_static(b"snapshot"))
+            .put_blob_body(Bytes::from_static(b"snapshot").into())
             .await
             .unwrap();
         let submission = EventSubmission {
@@ -354,8 +354,20 @@ mod tests {
         assert_eq!(content.id(), root);
         assert!(matches!(content, BlobTreeItem::Blob { bytes, .. } if bytes == b"snapshot"[..]));
         assert!(loaded.content.next().await.is_none());
+        let mut bodies = wrapped
+            .load_bodies(LoadStart::LatestSnapshot, BlobTreeHint::default())
+            .await
+            .unwrap();
+        let sea_core::BlobTreeBodyItem::Blob { id, body } =
+            bodies.content.next().await.unwrap().unwrap()
+        else {
+            panic!("expected snapshot leaf")
+        };
+        assert_eq!(BlobTreeId::from(id), root);
+        assert_eq!(body.collect().await.unwrap(), b"snapshot"[..]);
         let second = wrapped.submit(submission.clone()).await.unwrap();
         let suffix = next_event(&mut loaded.events).await;
+        assert_eq!(next_event(&mut bodies.events).await, suffix);
         assert_eq!(suffix.committed.position, second);
         assert_eq!(suffix.committed.event, submission.event);
         assert_eq!(loaded.events.progress().previous, Some(second));
@@ -375,6 +387,23 @@ mod tests {
         );
         wrapped.close().await.unwrap();
         assert!(raw.submit(submission).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn node_batch_preserves_inner_frame_limit_and_external_miss() {
+        use sea_core::{factory::SessionFactory, node_batch::UploadOutcome};
+        let factory = sea_sequencer::factory::LocalSessionFactory::new(new_runtime().await)
+            .with_node_frame_limit(1024);
+        let wrapped = CompressionSession::new(factory.open_session(None).await.unwrap().session);
+        let missing = BlobTreeId::from(BlobId::for_bytes(b"absent"));
+        assert_eq!(wrapped.node_frame_limit(), 1024);
+        assert_eq!(
+            wrapped
+                .put_nodes(vec![BlobTreeNode::new(vec![missing])])
+                .await
+                .unwrap(),
+            UploadOutcome::Missing(missing, Vec::new())
+        );
     }
 
     #[tokio::test]

@@ -9,6 +9,8 @@ The client does not log credentials or accept them in endpoint URLs.
 HTTPS is required except for a localhost emulator.
 Microsoft Entra token authentication is not implemented.
 The implementation uses a small signed REST client rather than an SDK retry pipeline so uncertain appends are never automatically repeated.
+An append that loses its response or receives a server error reports `Ambiguous`, not a safe retry.
+Document IDs are the 16 bytes of a UUID. Only a missing manifest (`BlobNotFound`) means the document is unknown.
 
 ## Persistence and ownership
 

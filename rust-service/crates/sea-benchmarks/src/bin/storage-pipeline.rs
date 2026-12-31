@@ -270,6 +270,11 @@ mod tests {
                     .unwrap();
                 assert_eq!(result["verified_deliveries"], 257);
                 assert_eq!(result["verified_order"], true);
+                let elapsed = result["seconds"].as_f64().unwrap();
+                let admission = result["admission_seconds"].as_f64().unwrap();
+                let drain = result["final_drain_seconds"].as_f64().unwrap();
+                assert!(elapsed + f64::EPSILON >= admission + drain);
+                assert_eq!(result["operations_per_second"], json!(257.0 / elapsed));
             }
         }
     }

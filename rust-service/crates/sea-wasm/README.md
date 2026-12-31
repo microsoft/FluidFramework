@@ -32,7 +32,9 @@ The [neutral wrapper](../../packages/sea-typescript/README.md) copies and frees 
 Streamed nodes expose `kind: "node"` and `children`. `SeaTreeId.node` constructs a node identity.
 `getBlobTrees`, `load`, and the session options accept a numeric child prefix and extra-item budget.
 Single-blob and single-node reads are convenience adapters over the core content stream, not separate wire operations.
-Handles from incompatible implementations are rejected rather than converted into availability claims.
+Unlike `putNode`, the generated `getBlobTrees` takes ownership of each root object.
+Pass separate objects for repeated roots. The TypeScript wrapper creates these objects for you.
+Equal typed identities can be reused across sessions, but the receiving service checks availability in its own document.
 
 Opening options contain reference and compression settings, not a caller-selected session identity.
 `SeaSession.sessionId` exposes the allocated document-scoped `u64` as eight big-endian bytes, matching delivered event identities without JavaScript number precision loss.
@@ -75,3 +77,4 @@ The [development guide](../../DEVELOPMENT.md) defines the workspace validation g
 Generated memory and browser tests cover signal routing, unchanged archive history, concurrent-read rejection, and closing a pending read.
 The [raw generated-binding tests](../../tests/sea-integration-tests/src/test/wasmBindings.spec.ts) bypass TypeScript wrapper guards to check Rust-owned input rejection, concurrent event reads, and signal cleanup on session close.
 They run with the integration harness's Mocha suite after generating the memory bundle.
+These raw binding checks isolate terminal author errors and synchronous batch copying from TypeScript validation.

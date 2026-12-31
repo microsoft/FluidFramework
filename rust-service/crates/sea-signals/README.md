@@ -28,6 +28,7 @@ Successful submission means local admission, not acknowledgment by recipients.
 Delivery has no ordering relationship with document operations.
 The current local relay processes messages in admission order, but applications must not rely on that for best-effort messages across transports.
 Close or drop removes membership and wakes a pending receive; no archive authority is affected.
+After close, receives end without draining queued messages. Reliable overflow reports `Lagged` instead of delivering a stale backlog.
 Applications own current-state repair and notification semantics.
 
 ## Validation

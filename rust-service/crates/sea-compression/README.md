@@ -19,6 +19,7 @@ Loads preserve the selected snapshot identities and decode the live suffix; read
 Content identities refer to the encoded stored bytes, not plaintext hashes.
 The body APIs deliberately use their materializing compatibility defaults over these decoded reads and loads, never raw inner bodies.
 Node references, snapshot publication, publisher participation/fences, and revocation pass through unchanged.
+Node batches preserve the inner frame limit and report missing children by stored identity.
 Deterministic encoding does not deduplicate submissions; each submit is a new event.
 Dropping a forwarded coordination stream revokes its underlying registration.
 

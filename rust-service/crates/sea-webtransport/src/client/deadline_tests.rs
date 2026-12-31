@@ -25,6 +25,8 @@ const BUDGET: Duration = Duration::from_secs(5);
 struct Calls {
     /// Exact outbound frames, used to reject automatic retries.
     writes: Mutex<Vec<Vec<u8>>>,
+    /// Wakes a peer that must not acknowledge a request before it is sent.
+    written: tokio::sync::Notify,
     /// Whether cleanup explicitly cancelled the stream.
     cancelled: AtomicBool,
     /// Holds writes pending after recording their potentially admitted bytes.
@@ -55,6 +57,7 @@ impl BidirectionalStream for ProbeStream {
 
     async fn send(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
         self.calls.writes.lock().unwrap().push(bytes.to_vec());
+        self.calls.written.notify_one();
         while self.calls.stall_send.load(Ordering::Relaxed) {
             self.calls.send_ready.notified().await;
         }
@@ -96,6 +99,10 @@ struct ProbeTransport {
     stall_open: bool,
     /// Configured duration, including extreme values in clock-range tests.
     budget: Duration,
+    /// Records attempted datagrams independently of stream writes.
+    datagrams: AtomicUsize,
+    /// Admission, pre-admission fallback, or a transport error with uncertain delivery.
+    admission: Option<bool>,
 }
 
 #[async_trait]
@@ -105,6 +112,15 @@ impl ClientTransport for ProbeTransport {
 
     fn operation_timeout(&self) -> Option<Duration> {
         Some(self.budget)
+    }
+
+    fn supports_datagrams(&self) -> bool {
+        true
+    }
+
+    async fn send_datagram(&self, _bytes: &[u8]) -> Result<bool, Self::Error> {
+        self.datagrams.fetch_add(1, Ordering::Relaxed);
+        self.admission.ok_or(crate::WebTransportError::Disconnected)
     }
 
     async fn open_bidirectional(&self) -> Result<Self::Stream, Self::Error> {
@@ -139,6 +155,8 @@ fn probe() -> (
                 })),
                 stall_open: false,
                 budget: BUDGET,
+                datagrams: AtomicUsize::new(0),
+                admission: Some(false),
             },
             state,
             protocol::Limits::default(),
@@ -752,6 +770,55 @@ async fn interleaved_snapshot_notifications_cannot_extend_publication_budget() {
         Err(ClientErrorReason::AmbiguousTimeout)
     ));
     assert!(calls.cancelled.load(Ordering::Relaxed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn signal_pump_falls_back_only_on_explicit_nonadmission() {
+    use sea_core::signals::{SeaSignalService as _, SeaSignals as _};
+
+    for (best_effort, admission, reliable) in [
+        (false, Some(true), true),
+        (true, Some(false), true),
+        (true, Some(true), false),
+        (true, None, false),
+    ] {
+        let (mut client, peer, calls) = probe();
+        client.transport.admission = admission;
+        let client = Arc::new(client);
+        let opening = signal_opening();
+        let service = crate::signals::SignalService::new(client.clone(), opening.document.into());
+        let ack = frame(StreamRole::Signal, &Response::Acknowledged);
+        peer.send(ack.clone()).unwrap();
+        peer.send(frame(
+            StreamRole::Signal,
+            &Response::SignalEvent(protocol::signals::Event::Members(vec![])),
+        ))
+        .unwrap();
+        let signals = service.open_signals(opening.member.into()).await.unwrap();
+        calls.written.notified().await;
+        let submission = protocol::signals::Submission {
+            target: None,
+            payload: vec![42],
+            best_effort,
+        };
+        let sending = signals.send_signal(submission.into());
+        tokio::pin!(sending);
+        if reliable {
+            tokio::select! {
+                result = &mut sending => panic!("signal settled without a receipt: {result:?}"),
+                () = calls.written.notified() => peer.send(ack).unwrap(),
+            }
+        }
+        assert_eq!(sending.await.is_ok(), admission.is_some());
+        assert_eq!(
+            client.transport.datagrams.load(Ordering::Relaxed),
+            usize::from(best_effort)
+        );
+        assert_eq!(
+            calls.writes.lock().unwrap().len(),
+            1 + usize::from(reliable)
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -46,8 +46,7 @@ Dropping the body stops further reads, but a dispatched blocking operation can r
 The async byte-returning operation collects through this same body path.
 Existing synchronous operations remain synchronous and require caller-provided execution isolation.
 
-Publication removes its temporary file after ordinary failures when possible.
-If a staging path already exists, publication fails without removing another attempt's file.
+Publication removes only its own temporary file after ordinary failures when possible.
 An interrupted process can leave a temporary file, which the store does not currently collect.
 
 ## Limits

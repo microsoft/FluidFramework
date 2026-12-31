@@ -350,6 +350,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cache_observations_reject_a_live_subscription() {
+        use sea_core::SeaArchive as _;
+
+        let storage = MemoryStorage::new();
+        let (_, view) = storage.create_view().await.unwrap();
+        let sequencer = LocalSequencer::<MemoryStorage>::recover_with_live_cache(view)
+            .await
+            .unwrap();
+        let session = sequencer.open_session(None).await.unwrap();
+        let mut events = session.read(None, None);
+        events.next().await.unwrap().unwrap();
+        assert_eq!(
+            cache_stats(std::slice::from_ref(&sequencer)),
+            Err("zero-subscription churn retained live cache ownership".into())
+        );
+        drop(events);
+        assert!(cache_stats(std::slice::from_ref(&sequencer)).is_ok());
+        session.close().await.unwrap();
+        sequencer.shutdown().await.unwrap();
+        storage.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn finite_replay_rejects_wrong_identity_payload_kind_and_additional_history() {
         let storage = MemoryStorage::new();
         for altered_payload in [false, true] {

@@ -89,6 +89,50 @@ describe("Generated Rust binding ownership", () => {
 		}
 	});
 
+	it("raw submit closes the author on invalid tree conversion", async () => {
+		const { open } = await fixture();
+		const session = await open();
+		const malformed = { kind: "blob", bytes: new Uint8Array() };
+		// @ts-expect-error Exercise invalid JavaScript input without a TypeScript wrapper.
+		await assert.rejects(session.submit(undefined, new Uint8Array(), malformed), {
+			kind: "Rejected",
+		});
+		await assert.rejects(session.submit(undefined, new Uint8Array(), undefined), {
+			kind: "Rejected",
+		});
+	});
+
+	it("raw batch copies only the validated child extent even if a getter grows it", async () => {
+		const { open } = await fixture();
+		const session = await open();
+		const leaf = await session.putBlob(new Uint8Array([1]));
+		const root = session.nodeId([leaf]);
+		try {
+			const children = [leaf];
+			Object.defineProperty(children, 0, {
+				get() {
+					children.push(leaf);
+					return leaf;
+				},
+			});
+			const pending = session.putNodes([children]);
+			assert.equal(children.length, 2);
+			assert.deepEqual(await pending, []);
+			const stored: Generated.SeaTreeId[] = await session.getNode(root);
+			try {
+				assert.deepEqual(
+					stored.map((child) => child.bytes),
+					[leaf.bytes],
+				);
+			} finally {
+				for (const child of stored) child.free();
+			}
+		} finally {
+			root.free();
+			leaf.free();
+		}
+	});
+
 	it("rejects malformed raw node inputs before publishing content", async () => {
 		const { open } = await fixture();
 		const session = await open();

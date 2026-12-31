@@ -33,18 +33,16 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
         root,
         at_event: initialization,
     };
-    first
+    let published = first
         .publish_snapshot(None, None, initial)
         .await
         .expect("initial application snapshot");
+    assert_eq!(published, initial);
     let mut loaded = second
         .load(LoadStart::LatestSnapshot, sea_core::BlobTreeHint::default())
         .await
         .expect("load");
-    assert_eq!(
-        loaded.snapshot.as_ref().expect("snapshot").at_event,
-        initialization
-    );
+    assert_eq!(loaded.snapshot, Some(initial));
     assert_eq!(loaded.events.progress().previous, Some(initialization));
     let mut request = EventSubmission {
         reference: Some(initialization),
@@ -84,10 +82,11 @@ pub async fn run_session_conformance<Session: SeaSession>(first: &Session, secon
         );
     }
     assert!(next_data(&mut bounded).await.is_none());
-    first
+    let retried = first
         .publish_snapshot(None, None, initial)
         .await
         .expect("exact retry after publication");
+    assert_eq!(retried, initial);
     first.close().await.expect("close first membership");
     request.reference = Some(position);
     let final_position = second
@@ -443,6 +442,8 @@ pub async fn run_snapshot_archive_conformance<Storage: SeaStorage>(storage: &Sto
         .await
         .expect("exact lookup")
         .expect("snapshot");
+    assert_eq!(exact.at_event.id(), events[0].id());
+    assert_eq!(exact.root.id(), root.id());
     components
         .blobs
         .ensure_available(&exact.root)

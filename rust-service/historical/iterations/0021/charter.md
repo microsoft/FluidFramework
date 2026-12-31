@@ -28,6 +28,8 @@ The coordinator owns shared records, root guides and integration. Wave 2 indepen
 
 No member excluded. Estimate 80-120 boundaries and several hours plus checks, not a cutoff. Repair all localized documentation and test gaps; no redesign or behavior change authorized.
 
+During review the user authorized one exception: [preserve remote release tracking across cancelled reopen](../../decisions/0033-remote-release-tracking.md).
+
 ## Shared Validation
 
 Use [canonical gates](../../../DEVELOPMENT.md#canonical-rust-checks) by changed surface, including documentation and policy, focused tests, affected suites and direct dependents. Run extended validation for affected consumer boundaries. No additional gates or retained machine artifacts.

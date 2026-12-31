@@ -63,6 +63,54 @@ impl Drop for LoadReceiver {
     }
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn consumption_returns_exact_channel_credit_but_terminal_markers_do_not() {
+    for content in [false, true] {
+        let (sender, messages) = mpsc::channel(2);
+        let (control, mut commands) = mpsc::unbounded_channel();
+        let (abort, _registration) = AbortHandle::new_pair();
+        let mut receiver = LoadReceiver {
+            received: messages,
+            control,
+            content,
+            _pump: Arc::new(LoadPump(abort)),
+        };
+        let item = if content {
+            Response::BlobTree {
+                id: sea_core::BlobTreeId::from([0; 32]),
+                payload: vec![7; 79],
+            }
+        } else {
+            Response::StreamProgress {
+                previous: None,
+                latest_known: None,
+                status: protocol::StreamStatus::AwaitingNewItems,
+            }
+        };
+        sender.try_send(item.clone()).unwrap();
+        assert_eq!(receiver.next().await, Some(item));
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            Request::LoadCredit {
+                content,
+                bytes: protocol::LOAD_MESSAGE_OVERHEAD + if content { 79 } else { 0 },
+            }
+        );
+        let terminal = if content {
+            Response::LoadContentComplete
+        } else {
+            Response::Error {
+                kind: protocol::ErrorKind::Unavailable,
+                message: "disconnected".into(),
+            }
+        };
+        sender.try_send(terminal.clone()).unwrap();
+        assert_eq!(receiver.next().await, Some(terminal));
+        assert!(commands.try_recv().is_err());
+    }
+}
+
 /// Starts receiving immediately, before later author or snapshot handshakes.
 pub(super) fn split_load<Stream>(mut stream: EventStream<Stream>) -> (LoadReceiver, LoadReceiver)
 where

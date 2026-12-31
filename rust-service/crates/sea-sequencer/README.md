@@ -7,6 +7,7 @@ The `sea_core::session` traits define content/history, author, and snapshot-coor
 
 Move a view into `session::LocalSequencer::<Storage>::recover`, then call `open_session` for each author connection.
 Recovery restores internal checkpoint state and replays only the bounded suffix after its applied position.
+It rejects a checkpoint whose applied position exceeds the archive head.
 It rejects malformed envelopes and invalid references.
 Active authority and publisher selection are runtime-local.
 `announce_membership` optionally publishes immutable public member metadata in the same archive order as application events.
@@ -230,6 +231,7 @@ Before admitting another batch or lifecycle event, 256 applied entries trigger p
 With batches limited to 256 entries, at most 511 event entries follow the last sequencer checkpoint.
 Reservation publication captures the same exact applied prefix and does not invent an event position.
 Publication failure or cancellation stops mutation until reopening; failures cannot silently extend the tail.
+On cache-enabled openings this also terminates cached delivery and pressure observation with `RecoveryRequired`, without waiting for another operation.
 Recovery appends terminal departures for restored outstanding announcements before returning fresh authority, using the same cadence during those departures.
 
 Internal metadata publication is independent of application snapshots and publisher nomination.

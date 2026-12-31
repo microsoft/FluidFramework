@@ -439,6 +439,82 @@ fn body_operations_forward_without_bypassing_live_reader_admission() {
 }
 
 #[test]
+fn batch_permit_covers_duplicates_through_source_cancellation() {
+    let mut source = TestSession::new();
+    source.pending_batch = true;
+    let policy = TestPolicy::new(2, 64);
+    let session = PolicySession::new(PassThroughSession::new(source.clone()), policy.clone());
+    assert_eq!(session.node_frame_limit(), source.node_frame_limit());
+    assert_eq!(
+        ready(session.put_nodes(Vec::new())).unwrap(),
+        crate::node_batch::UploadOutcome::Complete
+    );
+    assert_eq!(policy.acquisitions.load(Ordering::SeqCst), 0);
+    let node = BlobTreeNode::new(vec![TestSession::snapshot().root]);
+    assert!(matches!(
+        ready(session.put_nodes(vec![node.clone(); 3])),
+        Err(PolicyError::Policy(Refused))
+    ));
+    assert!(source.calls.lock().unwrap().is_empty());
+    let mut batch = session.put_nodes(vec![node; 2]);
+    pending(&mut batch, &Arc::default());
+    assert_eq!(*source.calls.lock().unwrap(), ["put_nodes"]);
+    assert_eq!(policy.capacity.lock().unwrap().bytes, 64);
+    assert!(matches!(
+        ready(session.put_blob(Bytes::from_static(b"payload"))),
+        Err(PolicyError::Policy(Refused))
+    ));
+    drop(batch);
+    assert_eq!(source.observation.drops.load(Ordering::SeqCst), 1);
+    assert_eq!(policy.capacity.lock().unwrap().requests, 0);
+    assert_eq!(policy.capacity.lock().unwrap().bytes, 0);
+}
+
+#[test]
+fn streamed_permit_precedes_input_and_preserves_read_and_source_errors() {
+    use crate::{BlobBody, BlobUploadError};
+
+    let source = TestSession::new();
+    let policy = TestPolicy::new(2, 7);
+    let session = PolicySession::new(source.clone(), policy.clone());
+    let (_sender, reader) = tokio::io::duplex(1);
+    assert!(matches!(
+        ready(session.put_blob_body(BlobBody::Reader {
+            length: 8,
+            reader: Box::pin(reader),
+        })),
+        Err(BlobUploadError::Source(PolicyError::Policy(Refused)))
+    ));
+    let (sender, reader) = tokio::io::duplex(1);
+    let mut upload = session.put_blob_body(BlobBody::Reader {
+        length: 7,
+        reader: Box::pin(reader),
+    });
+    pending(&mut upload, &Arc::default());
+    assert_eq!(policy.capacity.lock().unwrap().bytes, 7);
+    drop(sender);
+    let error = ready(upload).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    assert!(
+        matches!(error, BlobUploadError::Read(e) if e.kind() == std::io::ErrorKind::UnexpectedEof)
+    );
+    assert!(source.calls.lock().unwrap().is_empty());
+    assert_eq!(policy.capacity.lock().unwrap().bytes, 0);
+    let error = ready(session.put_blob_body(BlobBody::Reader {
+        length: 7,
+        reader: Box::pin(&b"payload-extra"[..]),
+    }))
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Ambiguous);
+    let BlobUploadError::Source(error) = error else {
+        panic!("expected a publication failure");
+    };
+    source_error::<()>(Err(error), &source.error);
+    assert_eq!(*source.calls.lock().unwrap(), ["put_blob"]);
+    assert_eq!(policy.capacity.lock().unwrap().requests, 0);
+}
+
+#[test]
 fn bounded_wait_ownership_is_acquired_before_suspension_and_released_on_drop() {
     for (requests, bytes) in [(1, 100), (100, 7)] {
         let source = TestSession::new();

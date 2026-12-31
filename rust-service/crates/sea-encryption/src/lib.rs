@@ -453,11 +453,27 @@ mod tests {
             PayloadContext::Record,
         )
         .unwrap_err();
+        assert_eq!(missing_historical.kind(), ErrorKind::Unavailable);
         assert!(matches!(
             missing_historical,
             EncryptionError::KeyUnavailable {
                 key_id: Some(FIRST_ID)
             }
+        ));
+        let mut changed = encoded.to_vec();
+        let start = MAGIC.len() + 3;
+        changed[start..start + KEY_ID_LENGTH].copy_from_slice(SECOND_ID.as_bytes());
+        let changed = Bytes::from(changed);
+        let keys = TestKeys::new();
+        assert!(matches!(
+            decrypt_payload::<MemoryStorageError, _>(&keys, &changed, PayloadContext::Record),
+            Err(EncryptionError::KeyUnavailable {
+                key_id: Some(SECOND_ID)
+            })
+        ));
+        assert!(matches!(
+            decrypt_payload::<MemoryStorageError, _>(&keys, &changed, PayloadContext::Blob),
+            Err(EncryptionError::CorruptEnvelope)
         ));
     }
 

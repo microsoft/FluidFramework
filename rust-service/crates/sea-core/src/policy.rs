@@ -58,8 +58,9 @@ pub trait DocumentPolicy: SessionBounds {
     ///
     /// Acquisition must reject synchronously if the document's independent request or byte limit
     /// is exhausted. Drop releases the charge on cancellation, refusal, or entry into the source.
-    /// For batches and incoming bodies retain the charge through completion or cancellation:
+    /// For nonempty node batches and reader-backed bodies retain the charge through completion or cancellation:
     /// storage admission for one node or chunk does not account for the remaining input.
+    /// Resident bodies follow ordinary blob admission. Empty batches need no permit.
     type Permit: SessionBounds;
     /// Bounded ownership of one live reader, including a pending source load.
     ///

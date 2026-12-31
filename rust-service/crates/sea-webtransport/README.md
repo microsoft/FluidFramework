@@ -43,7 +43,9 @@ It also reports the next exact read size, validating the header before requestin
 Encoded-length accounting belongs to the same codec; WebSocket adapters share the record header and maximum size from the WebSocket envelope module.
 An excessive length fails before the remaining frame is read; invalid kinds, roles, or bodies terminate the owning connection without admitting later requests.
 Earlier accepted submissions remain committed and recoverable through the session's terminal departure.
-Each reusable stream completes one request before starting the next; bounded content responses end with `ResponseComplete`.
+The shared client completes each request on a reusable stream before starting the next.
+The server also accepts [pipelined author submissions](../sea-webtransport-server/README.md#bounded-author-admission) from peers that send them.
+Bounded content responses end with `ResponseComplete`.
 Content-stream EOF without that marker is a failed response, not a successful truncated read.
 Snapshot coordination and signal notifications are identified by kind and do not complete requests.
 Cancelling a response wait makes the affected exchange stream unusable, preventing a stale reply from completing a later request.
@@ -154,7 +156,7 @@ Remote upstream sessions therefore remain a materialization boundary, including 
 Concurrent submissions reserve their author-stream FIFO turn on first poll, including when the native executor's cooperative budget is exhausted.
 `SessionClient::open` accepts a configured transport and session parameters; `NativeSeaClient::connect` additionally configures SHA-256 certificate pinning.
 Opening also starts snapshot/replay/live delivery.
-Consume it with the first matching `load`: `LatestSnapshot` when opening without a reference, or `ReplayAtLeastAllAfter(reference)` when opening with one.
+Consume it with the first `load` that uses the opening hint and matching start: `LatestSnapshot` when opening without a reference, or `ReplayAtLeastAllAfter(reference)` when opening with one.
 Read that load's returned events to drain the opening stream.
 Other loads and direct `read` calls use separate content streams; they do not drain the opening stream.
 `publish_snapshot` sends the supplied identities in one `PublishSnapshot` request on the registered snapshot stream.
@@ -189,7 +191,8 @@ These are I/O deadlines, not limits on caller-side queueing or mutex acquisition
 Timeout attempts to cancel both directions of the affected stream and prevents reuse, even if cancellation fails.
 Append, membership-append, and snapshot-publication timeouts report `Ambiguous`, because the peer might have committed without a received acknowledgement or might still commit later.
 Cancellation is not rollback.
-No operation is automatically retried; callers must reconcile uncertain outcomes before deciding what to submit next.
+These mutations are never automatically retried; callers must reconcile uncertain outcomes before deciding what to submit next.
+Only immutable multi-node uploads support the bounded deadline retries described above.
 The server still enforces its own independent deadlines.
 Browser transports retain their existing timeout policy; custom native transports opt in through `ClientTransport::operation_timeout`.
 

@@ -336,6 +336,15 @@ mod tests {
     }
 
     #[test]
+    fn incremental_identity_includes_every_chunk_in_order() {
+        let mut hasher = BlobHasher::default();
+        for chunk in [b"first".as_slice(), b"", b"last"] {
+            hasher.update(chunk);
+        }
+        assert_eq!(hasher.finish(), BlobId::for_bytes(b"firstlast"));
+    }
+
+    #[test]
     fn content_identities_require_exactly_32_bytes() {
         assert_eq!(
             BlobId::from_bytes(&[0; 31]),

@@ -316,6 +316,112 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn batch_sizing_and_publication_use_the_wrapped_session_limit() {
+        use sea_core::{factory::SessionFactory as _, node_batch};
+        use sea_sequencer::factory::LocalSessionFactory;
+
+        let (_, view) = MemoryStorage::new().create_view().await.unwrap();
+        let sequencer = LocalSequencer::<MemoryStorage>::recover(view)
+            .await
+            .unwrap();
+        let opened = LocalSessionFactory::new(sequencer)
+            .with_node_frame_limit(80)
+            .open_session(None)
+            .await
+            .unwrap();
+        let session = SessionAdapter::new(opened.session);
+        let leaf = session.put_blob(Bytes::from_static(b"leaf")).await.unwrap();
+        let child = BlobTreeNode::new(vec![leaf]);
+        let parent = BlobTreeNode::new(vec![leaf, leaf]);
+        let (count, _) = node_batch::fitting_prefix([1, 2], session.node_frame_limit()).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            session.put_nodes(vec![child]).await.unwrap(),
+            node_batch::UploadOutcome::Complete
+        );
+        assert!(session.put_nodes(vec![parent]).await.is_err());
+        session.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn body_load_keeps_the_selected_root_hint_and_event_suffix() {
+        use sea_core::{BlobTreeBodyItem, MonitoredStreamItem, MonitoredStreamStatus};
+
+        let session = SessionAdapter::new(local_session().await);
+        let bytes = Bytes::from_static(b"state");
+        let leaf = session.put_blob(bytes.clone()).await.unwrap();
+        let root = session
+            .put_node(BlobTreeNode::new(vec![leaf]))
+            .await
+            .unwrap();
+        let _registration = session
+            .coordinate_snapshots(SnapshotParticipation::ClientSelected)
+            .await
+            .unwrap();
+        let submission = EventSubmission {
+            reference: None,
+            event: Event {
+                payload: Bytes::new(),
+                blob_tree: None,
+            },
+        };
+        let first = session.submit(submission.clone()).await.unwrap();
+        let selected = SessionSnapshot {
+            root,
+            at_event: first,
+        };
+        session
+            .publish_snapshot(None, None, selected)
+            .await
+            .unwrap();
+        let second = session.submit(submission).await.unwrap();
+        session
+            .publish_snapshot(
+                Some(first),
+                None,
+                SessionSnapshot {
+                    root: leaf,
+                    at_event: second,
+                },
+            )
+            .await
+            .unwrap();
+        let hint = BlobTreeHint {
+            blob_child_prefix: 1,
+            max_extra_items: 1,
+        };
+        let mut load = session
+            .load_bodies(LoadStart::ReplayAtLeastAllAfter(first), hint)
+            .await
+            .unwrap();
+        assert_eq!(load.snapshot, Some(selected));
+        let mut positions = Vec::new();
+        loop {
+            match load.events.next().await.unwrap().unwrap() {
+                MonitoredStreamItem::Item(event) => positions.push(event.committed.position),
+                MonitoredStreamItem::Progress(progress)
+                    if progress.status == MonitoredStreamStatus::AwaitingNewItems =>
+                {
+                    break;
+                }
+                MonitoredStreamItem::Progress(_) => {}
+            }
+        }
+        assert_eq!(positions, [second]);
+        drop(load.events);
+        for mut content in [load.content, session.open_blob_trees(vec![root], hint)] {
+            assert_eq!(content.next().await.unwrap().unwrap().id(), root);
+            let BlobTreeBodyItem::Blob { id, body } = content.next().await.unwrap().unwrap() else {
+                panic!("expected hinted leaf");
+            };
+            assert_eq!(BlobTreeId::from(id), leaf);
+            drop(content);
+            assert_eq!(body.collect().await.unwrap(), bytes);
+        }
+        session.close().await.unwrap();
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn body_upload_preserves_input_errors_and_checks_membership_before_reading() {

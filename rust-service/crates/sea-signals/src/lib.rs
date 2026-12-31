@@ -389,6 +389,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn service_broadcast_shares_admitted_payload_and_close_preempts_queued_data() {
+        use sea_core::signals::SeaSignalService;
+
+        let room = SignalRoom::new(SignalLimits::default()).unwrap();
+        let service = LocalSignalService::new(room.clone());
+        let sender = connect(&room, "sender").await;
+        let peer = service
+            .open_signals(SignalMember {
+                id: Bytes::from_static(b"peer"),
+                metadata: Bytes::new(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            peer.next_signal().await.unwrap(),
+            Some(SignalEvent::Members(_))
+        ));
+        assert!(matches!(
+            sender.next_signal().await.unwrap(),
+            Some(SignalEvent::Joined(_))
+        ));
+        sender
+            .send_signal(message(None, SignalDelivery::Reliable))
+            .await
+            .unwrap();
+        let Some(SignalEvent::Message(sent)) = sender.next_signal().await.unwrap() else {
+            panic!("missing broadcast echo")
+        };
+        let Some(SignalEvent::Message(received)) = peer.next_signal().await.unwrap() else {
+            panic!("missing broadcast delivery")
+        };
+        assert_eq!(
+            sent.submission.payload.as_ptr(),
+            received.submission.payload.as_ptr()
+        );
+        sender
+            .send_signal(message(Some("peer"), SignalDelivery::Reliable))
+            .await
+            .unwrap();
+        peer.close_signals().await.unwrap();
+        peer.close_signals().await.unwrap();
+        assert_eq!(peer.next_signal().await, Ok(None));
+        assert_eq!(
+            sender.next_signal().await.unwrap(),
+            Some(SignalEvent::Left(Bytes::from_static(b"peer")))
+        );
+        assert_eq!(
+            sender.receiver.lock().await.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        );
+    }
+
+    #[tokio::test]
     async fn initial_snapshot_and_live_join_preserve_public_descriptors() {
         let room = SignalRoom::new(SignalLimits::default()).unwrap();
         let first_member = SignalMember {
