@@ -1,10 +1,11 @@
 # Measurement Evidence
 
-These dated datasets support the [project overview](../PROJECT_OVERVIEW.md), not a performance claim about the current checkout.
-The overview records the tested revisions, workloads, environment, and comparison limits.
+These dated datasets support the [project overview](../PROJECT_OVERVIEW.md) and individual reports, not a performance claim about the current checkout.
+The overview and reports record the tested revisions, workloads, environment, and comparison limits.
 
 | Dataset | Purpose |
 | --- | --- |
+| [Client bundle sizes](client-bundles-20261231.csv) | Per-asset webpack measurements for the [SharedTree client bundle size report](../../CLIENT_BUNDLE_SIZE_REPORT.md). |
 | [Durable author admission](durable-admission-20260929/README.md) | Matched durable streamed/acknowledgement-paced measurements, a memory control, and separate queue/batch diagnostics after removing completion-gated admission. |
 | [Current overview refresh](overview-refresh-20260924/README.md) | Current source, Sea test, stress, browser, capacity, summary, cold-load, and persisted-size measurements; unchanged dependency and Tinylicious test inventories are identified explicitly. |
 | [Previous complete overview refresh](overview-refresh-20260923/README.md) | Previous source, dependency, test, stress, browser, capacity, summary, cold-load, and persisted-size measurements. |

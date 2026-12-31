@@ -30,6 +30,7 @@ Those are dated project records; the guides below describe the current code.
 | Run Fluid and SharedTree integration tests | [Integration harness](tests/sea-integration-tests/README.md) |
 | Run browser transport tests | [Browser harness](tests/webtransport-browser/README.md) |
 | Measure performance | [Benchmark harness](crates/sea-benchmarks/README.md) and [collection scripts](scripts/README.md) |
+| Compare client download sizes | [SharedTree client bundle size report](CLIENT_BUNDLE_SIZE_REPORT.md) |
 
 ## Understand the System
 
@@ -42,6 +43,8 @@ Those are dated project records; the guides below describe the current code.
 
 [Sea at scale](SEA_AT_SCALE.md) proposes a multi-hop gateway and document-worker deployment, with Azure as one infrastructure example and a distinction between existing capabilities and new work.
 It is an architectural proposal, not a current deployment guarantee.
+
+[Native application support](NATIVE_APPLICATION_SUPPORT.md) compares embedding JavaScript, sharing a Rust SharedTree kernel with browser clients, and porting the Fluid runtime behind `ServiceClient`.
 
 The completed [protocol simplification plan](historical/NETWORK_PROTOCOL_PLAN.md) records the implemented metadata and framing changes.
 The [performance opportunities report](PERFORMANCE_OPPORTUNITIES_REPORT.md#evidence-gated-wire-size-opportunities) retains measurement triggers for possible follow-up size optimizations.

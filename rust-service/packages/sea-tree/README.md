@@ -4,6 +4,9 @@ Use this package to host a SharedTree kernel directly on the Sea service without
 It depends on SharedTree, the ID compressor, and the transport-neutral client contracts in [sea-driver](../sea-driver/README.md).
 The supplied client must support `openDirectSession` and `loadDirectSnapshot`, as `SeaSessionDriverClient` does.
 
+See the [client bundle size report](../../CLIENT_BUNDLE_SIZE_REPORT.md) for the JavaScript savings from direct hosting and the WebAssembly cost of each transport compared with Tinylicious and conventional Fluid clients.
+The [native application proposal](../../NATIVE_APPLICATION_SUPPORT.md) explains how a future Rust client could collaborate with this TypeScript host without a JavaScript engine.
+
 ## Entry Point
 
 All exports are `@internal`; there is no supported public API yet.
