@@ -4,11 +4,12 @@
  */
 
 import type { ICreateCommitParams, IRef } from "@fluidframework/gitresources";
-import type {
-	IWholeFlatSummary,
-	IWholeSummaryPayload,
-	IWriteSummaryResponse,
-	WholeSummaryTreeEntry,
+import {
+	NetworkError,
+	type IWholeFlatSummary,
+	type IWholeSummaryPayload,
+	type IWriteSummaryResponse,
+	type WholeSummaryTreeEntry,
 } from "@fluidframework/server-services-client";
 import { StageTrace } from "@fluidframework/server-services-core";
 import { Lumberjack } from "@fluidframework/server-services-telemetry";
@@ -253,6 +254,7 @@ async function createOrUpdateRef(
 	documentRef: IRef | undefined,
 	commitSha: string,
 	options: IWholeSummaryOptions,
+	isInitial: boolean,
 ): Promise<IRef> {
 	if (documentRef) {
 		// Ref already exists, so update it to reference the new commit.
@@ -287,8 +289,8 @@ async function createOrUpdateRef(
 			{
 				ref: `refs/heads/${options.documentId}`,
 				sha: commitSha,
-				// Bypass internal check for ref existance if possible, because we already know the ref does not exist.
-				force: true,
+				// Initial publication must also exclude another request that passed the existence check.
+				force: !isInitial,
 			},
 			{ enabled: options.externalStorageEnabled },
 		);
@@ -316,6 +318,9 @@ export async function writeContainerSummary(
 		featureFlags.optimizeForInitialSummary && isInitial === true
 			? undefined
 			: await getDocRef(options);
+	if (isInitial && documentRef) {
+		throw new NetworkError(409, "Document already exists.");
+	}
 	stageTrace?.stampStage(WriteSummaryTraceStage.DocRefRetrieved);
 	const isNewDocument = !documentRef && payload.sequenceNumber === 0;
 	const useLowIoWrite =
@@ -347,7 +352,7 @@ export async function writeContainerSummary(
 	stageTrace?.stampStage(WriteSummaryTraceStage.CreatedNewSummaryVersion);
 
 	// Create or update the document ref to reference the new commit.
-	await createOrUpdateRef(documentRef, versionId, options);
+	await createOrUpdateRef(documentRef, versionId, options, isInitial);
 	stageTrace?.stampStage(WriteSummaryTraceStage.CreatedOrUpdatedDocRef);
 
 	const fullSummaryTree = convertFullGitTreeToFullSummaryTree(fullGitTree);

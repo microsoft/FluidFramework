@@ -26,6 +26,34 @@ import * as conversions from "./isomorphicgitConversions";
 import { type IRepositoryManagerBaseOptions, RepositoryManagerBase } from "./repositoryManagerBase";
 import { RepositoryManagerFactoryBase } from "./repositoryManagerFactoryBase";
 
+/**
+ * Preserves Git's ref validation while making its final write an exclusive file creation.
+ * The existence check in `writeRef` alone does not prevent concurrent creators.
+ */
+function createExclusiveWriteView(fs: IFileSystemManager): IFileSystemManager {
+	const backing = fs.promises;
+	return {
+		promises: {
+			readFile: (...args) => backing.readFile(...args),
+			readdir: (...args) => backing.readdir(...args),
+			stat: (...args) => backing.stat(...args),
+			lstat: (...args) => backing.lstat(...args),
+			readlink: (...args) => backing.readlink(...args),
+			writeFile: (path, data, options) =>
+				backing.writeFile(path, data, {
+					...(typeof options === "string" ? { encoding: options } : options),
+					flag: "wx",
+				}),
+			unlink: (...args) => backing.unlink(...args),
+			mkdir: (...args) => backing.mkdir(...args),
+			rmdir: (...args) => backing.rmdir(...args),
+			symlink: (...args) => backing.symlink(...args),
+			chmod: (...args) => backing.chmod(...args),
+			rm: (...args) => backing.rm(...args),
+		},
+	};
+}
+
 export class IsomorphicGitRepositoryManager extends RepositoryManagerBase {
 	constructor(
 		private readonly fileSystemManager: IFileSystemManager,
@@ -323,13 +351,27 @@ export class IsomorphicGitRepositoryManager extends RepositoryManagerBase {
 		externalWriterConfig?: IExternalWriterConfig,
 	): Promise<resources.IRef> {
 		helpers.validateGitSha(createRefParams.sha);
-		await isomorphicGit.writeRef({
-			fs: this.fileSystemManager,
-			gitdir: this.directory,
-			ref: createRefParams.ref,
-			value: createRefParams.sha,
-			force: createRefParams.force,
-		});
+		try {
+			await isomorphicGit.writeRef({
+				fs: createRefParams.force
+					? this.fileSystemManager
+					: createExclusiveWriteView(this.fileSystemManager),
+				gitdir: this.directory,
+				ref: createRefParams.ref,
+				value: createRefParams.sha,
+				force: createRefParams.force,
+			});
+		} catch (error) {
+			if (
+				typeof error === "object" &&
+				error !== null &&
+				"code" in error &&
+				(error.code === "AlreadyExistsError" || error.code === "EEXIST")
+			) {
+				throw new NetworkError(409, "Document reference already exists.");
+			}
+			throw error;
+		}
 		return conversions.refToIRef(createRefParams.sha, createRefParams.ref);
 	}
 

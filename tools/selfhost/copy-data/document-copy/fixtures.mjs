@@ -100,8 +100,8 @@ export function fixture({ tenants = 1, documents = 4, latencyMs = 0, keyLatencyM
 			if (parts.includes("refs")) return Response.json({ object: { sha: claims.documentId } });
 			if (parts.includes("summaries")) return Response.json(summary());
 			if (options.method === "POST") {
-				assert.equal(claims.documentId ?? "", "");
 				const body = JSON.parse(options.body);
+				assert.equal(claims.documentId, body.id);
 				const id = `${claims.tenantId}/${body.id}`;
 				assert.equal(state.created.has(id), false, "A document must never be created twice");
 				state.created.set(id, body);

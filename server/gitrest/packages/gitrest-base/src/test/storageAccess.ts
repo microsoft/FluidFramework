@@ -38,30 +38,31 @@ export type StorageAccessCallCounts = { [K in keyof IFileSystemPromises]?: numbe
  * ```
  */
 
+// Non-forced initial ref creation also checks packed refs and candidate ref paths.
 const initialWriteStorageAccessBaselinePerformance: StorageAccessCallCounts = {
-	readFile: 23,
+	readFile: 24,
 	writeFile: 79,
 	mkdir: 56,
-	stat: 46,
+	stat: 52,
 };
 const initialWriteStorageAccessBaselinePerformanceLowIo: StorageAccessCallCounts = {
-	readFile: 9,
+	readFile: 10,
 	writeFile: 9,
 	mkdir: 21,
-	stat: 11,
+	stat: 17,
 };
 
 const fullTestStorageAccessBaselinePerformance: StorageAccessCallCounts = {
-	readFile: 259,
+	readFile: 260,
 	writeFile: 115,
 	mkdir: 71,
-	stat: 92,
+	stat: 98,
 };
 const fullTestStorageAccessBaselinePerformanceLowIo: StorageAccessCallCounts = {
-	readFile: 62,
+	readFile: 63,
 	writeFile: 20,
 	mkdir: 26,
-	stat: 18,
+	stat: 24,
 };
 
 function assertBaselineMaintained(

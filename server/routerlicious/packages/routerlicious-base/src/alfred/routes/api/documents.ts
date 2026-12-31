@@ -281,6 +281,7 @@ export function create(
 
 	/**
 	 * Creates a new document with initial summary.
+	 * A caller-selected ID requires a token scoped to that ID.
 	 */
 	router.post(
 		"/:tenantId",
@@ -297,14 +298,38 @@ export function create(
 			createDocTenantThrottleOptions,
 			isHttpUsageCountingEnabled,
 		),
-		verifyStorageToken(tenantManager, config, [ScopeType.DocRead, ScopeType.DocWrite], {
-			requireDocumentId: false,
-			ensureSingleUseToken: true,
-			singleUseTokenCache,
-			enableTokenCache: enableJwtTokenCache,
-			tokenCache: singleUseTokenCache,
-			revokedTokenChecker,
-		}),
+		(request, response, next) => {
+			const requestedId: unknown = request.body.id;
+			const hasRequestedId =
+				!enforceServerGeneratedDocumentId &&
+				requestedId !== undefined &&
+				requestedId !== "";
+			if (
+				hasRequestedId &&
+				(typeof requestedId !== "string" ||
+					/[/:\\]/.test(requestedId) ||
+					requestedId === "." ||
+					requestedId === "..")
+			) {
+				return handleResponse(
+					Promise.reject(new NetworkError(400, "Invalid document id.")),
+					response,
+				);
+			}
+			return verifyStorageToken(
+				tenantManager,
+				config,
+				[ScopeType.DocRead, ScopeType.DocWrite],
+				{
+					requireDocumentId: hasRequestedId,
+					ensureSingleUseToken: true,
+					singleUseTokenCache,
+					enableTokenCache: enableJwtTokenCache,
+					tokenCache: singleUseTokenCache,
+					revokedTokenChecker,
+				},
+			)(request, response, next);
+		},
 		denyListMiddleware(denyList, true /* skipDocumentCheck */),
 		// eslint-disable-next-line @typescript-eslint/no-misused-promises
 		async (request, response, next) => {

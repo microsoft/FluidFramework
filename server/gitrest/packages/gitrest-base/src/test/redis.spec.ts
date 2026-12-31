@@ -62,6 +62,17 @@ testFileSystems.forEach((fileSystem) => {
 			assert.deepStrictEqual(await redis.keysByPrefix("foo"), ["foo", "foo1"]);
 			assert.strictEqual(await redis.delAll("foo"), true);
 		});
+		it("exclusive writes select one creator without replacing its value", async () => {
+			const values = ["first", "second"];
+			const created = await Promise.all(
+				values.map(async (value) => redis.setIfNotExists("exclusive", value)),
+			);
+			assert.strictEqual(created.filter(Boolean).length, 1);
+			const winner = values[created.indexOf(true)];
+			assert.strictEqual(await redis.get("exclusive"), winner);
+			assert.strictEqual(await redis.setIfNotExists("exclusive", "replacement"), false);
+			assert.strictEqual(await redis.get("exclusive"), winner);
+		});
 		it("single key CRD operations should succeed with client invalidation", async () => {
 			redisClientConnectionManager.invalidateRedisClient();
 			await assert.doesNotReject(async () => await redis.set("foo", "bar"));

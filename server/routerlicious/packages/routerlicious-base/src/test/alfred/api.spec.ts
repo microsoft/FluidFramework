@@ -443,6 +443,124 @@ describe("Routerlicious", () => {
 					supertest = request(app);
 				});
 
+				describe("creation ID authorization", () => {
+					const requestedId = "new-document";
+					let createDocumentStub: Sinon.SinonStub;
+					const authorization = (documentId: string) =>
+						`Basic ${generateToken(appTenant1.id, documentId, appTenant1.key, scopes)}`;
+
+					beforeEach(() => {
+						createDocumentStub = Sinon.stub(defaultStorage, "createDocument").resolves({
+							existing: false,
+							value: {
+								...document1,
+								documentId: requestedId,
+								createTime: Date.now(),
+								version: "0.1",
+								deli: "",
+								scribe: "",
+							},
+						});
+					});
+
+					afterEach(() => {
+						createDocumentStub.restore();
+					});
+
+					for (const tokenDocumentId of ["", "another-document"]) {
+						it(`rejects a caller-selected ID with token documentId '${tokenDocumentId}'`, async () => {
+							await supertest
+								.post(`/documents/${appTenant1.id}`)
+								.set("Authorization", authorization(tokenDocumentId))
+								.send({
+									id: requestedId,
+									generateToken: true,
+									enableDiscovery: true,
+								})
+								.expect(403);
+							assert(createDocumentStub.notCalled);
+						});
+					}
+
+					it("accepts a caller-selected ID with a matching document-scoped token", async () => {
+						const response = await supertest
+							.post(`/documents/${appTenant1.id}`)
+							.set("Authorization", authorization(requestedId))
+							.send({ id: requestedId })
+							.expect(201);
+						assert.strictEqual(response.body, requestedId);
+						assert(createDocumentStub.calledOnceWith(appTenant1.id, requestedId));
+					});
+
+					for (const id of [undefined, ""]) {
+						it(`generates an ID with a creation token when the requested ID is '${id}'`, async () => {
+							const response = await supertest
+								.post(`/documents/${appTenant1.id}`)
+								.set("Authorization", authorization(""))
+								.send(id === undefined ? {} : { id })
+								.expect(201);
+							assert.strictEqual(typeof response.body, "string");
+							assert.notStrictEqual(response.body, "");
+							assert(createDocumentStub.calledOnceWith(appTenant1.id, response.body));
+						});
+					}
+
+					for (const id of [
+						null,
+						1,
+						false,
+						[],
+						{},
+						".",
+						"..",
+						"folder/document",
+						"folder\\document",
+						"tenant:document",
+					]) {
+						it(`rejects invalid caller-selected ID '${JSON.stringify(
+							id,
+						)}' before storage`, async () => {
+							await supertest
+								.post(`/documents/${appTenant1.id}`)
+								.set("Authorization", authorization(requestedId))
+								.send({ id })
+								.expect(400);
+							assert(createDocumentStub.notCalled);
+						});
+					}
+
+					it("ignores the supplied ID when server-generated IDs are enforced", async () => {
+						const provider = new nconf.Provider({}).defaults({
+							...defaultProvider.get(),
+							alfred: {
+								...defaultProvider.get("alfred"),
+								enforceServerGeneratedDocumentId: true,
+							},
+						});
+						const enforcedApp = alfredApp.create(
+							provider,
+							defaultTenantManager,
+							new Map(),
+							new Map(),
+							new TestCache(),
+							defaultStorage,
+							defaultAppTenants,
+							defaultDeltaService,
+							defaultProducer,
+							defaultDocumentRepository,
+							defaultDocumentDeleteService,
+							new StartupCheck(),
+						);
+						const response = await request(enforcedApp)
+							.post(`/documents/${appTenant1.id}`)
+							.set("Authorization", authorization(""))
+							.send({ id: "ignored:document" })
+							.expect(201);
+						assert.notStrictEqual(response.body, "ignored:document");
+						assert(createDocumentStub.calledOnceWith(appTenant1.id, response.body));
+					});
+				});
+
 				describe("/api/v1", () => {
 					it("/api/v1/tenants/:tenantid/accesstoken", async () => {
 						const body = {

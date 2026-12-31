@@ -441,7 +441,7 @@ export async function copyDocument({
 				try {
 					const response = await requestJson(
 						`${selfHostEndpoint.replace(/\/$/, "")}/documents/${encodeURIComponent(selfHostTenantId)}`,
-						() => selfHostAuthorization(selfHostTenantId, undefined, selfHostKey),
+						() => selfHostAuthorization(selfHostTenantId, documentId, selfHostKey),
 						"self-host",
 						fetchImplementation,
 						{

@@ -192,6 +192,9 @@ export class DocumentStorage implements IDocumentStorage {
 				lumberjackProperties,
 			);
 			try {
+				if (await this.documentRepository.exists({ tenantId, documentId })) {
+					throw new NetworkError(409, "Document already exists.");
+				}
 				const storageName = await this.storageNameAssigner?.assign(tenantId, documentId);
 				const storageNameAssignerEnabled = !!this.storageNameAssigner;
 				lumberjackProperties.storageName = storageName;

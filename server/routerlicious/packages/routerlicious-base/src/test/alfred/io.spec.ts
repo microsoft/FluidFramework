@@ -49,6 +49,7 @@ describe("Routerlicious", () => {
 			const mongoManager = new MongoManager(testDbFactory);
 			const globalDbEnabled = false;
 			const testDocumentRepository = new TestNotImplementedDocumentRepository();
+			Sinon.stub(testDocumentRepository, "exists").resolves(false);
 			const stub = Sinon.stub(testDocumentRepository, "findOneOrCreate");
 			stub.callsFake(async (filter: any, value: any, option: any) => {
 				return { value, existing: false };
