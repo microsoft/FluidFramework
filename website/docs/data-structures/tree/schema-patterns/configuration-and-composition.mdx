@@ -244,3 +244,5 @@ Dependency updates alone should not enable incompatible writes, and every suppor
 ## Composition of independently authored schemas
 
 Ordinary factory calls suffice when the application can supply child schemas without dependencies on the final composed type set.
+If independent libraries need references to that final set, follow [Composing Schema Libraries](./composing-schema-libraries.mdx).
+Its standalone walkthrough covers mutually recursive, encapsulated components and using existing nested content without requiring a configurable factory.

@@ -301,6 +301,8 @@ Returning a child node also exposes that child's public API.
 ### Package a vertical component
 
 Keep a component's schema, domain operations, construction, and configuration together behind a module boundary; a separate package is optional.
+If independently authored components need to contain each other, follow the [mutually recursive, encapsulated component walkthrough](./composing-schema-libraries.mdx#mutually-recursive-encapsulated-components).
+It shows public construction, logical child access, editing, and observation without exporting stored fields.
 Component utilities are not required for the standalone boundary shown here.
 
 ## Adapt to existing interfaces and layers
