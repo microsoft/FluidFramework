@@ -41,7 +41,7 @@ The library documents how the application can opt into the upgrade.
 
 The RGB-capable release retains the existing text and string-color operations and adds this member:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":210,"end":213} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":207,"end":210} */}
 
 {/* prettier-ignore-start */}
 
@@ -68,7 +68,7 @@ In the [executable walkthrough](https://github.com/microsoft/FluidFramework/blob
 `RgbColor`, the stored fields, and the token remain private; the public policy selects that upgrade.
 Both the policy type and its factory are named `StagedSchemaUpgradePolicy` and come from `@fluidframework/tree/alpha`:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":268,"end":273} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":265,"end":270} */}
 
 {/* prettier-ignore-start */}
 
@@ -89,7 +89,7 @@ export const rgbUpgradePolicy: StagedSchemaUpgradePolicy =
 The application imports `RgbTextItem` and `rgbUpgradePolicy` from the library.
 When its rollout is ready, it uses that policy in one shared configuration for both new and existing documents:
 
-{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":276,"end":282} */}
+{/* markdown-magic:begin {"transform":"include-code","path":"../../../../../packages/dds/tree/src/test/schemaErasure.integration.ts","language":"typescript","start":273,"end":279} */}
 
 {/* prettier-ignore-start */}
 

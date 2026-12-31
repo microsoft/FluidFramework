@@ -1447,7 +1447,6 @@ describe("ModularChangeFamily", () => {
 				assert.deepEqual(queries, [{ id: a1, count }]);
 				assert.equal(updated.refreshers?.size, 1);
 				assert.equal(updated.refreshers.get([aMajor, brand(1)]), chunk);
-				chunk.referenceRemoved();
 			});
 		}
 

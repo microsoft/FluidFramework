@@ -99,9 +99,6 @@ describe("ChunkSequenceStorage", () => {
 		const different = make(2);
 		assertChunkedDataEqual(root, equal);
 		assert.throws(() => assertChunkedDataEqual(root, different), /not structurally equal/);
-		root.referenceRemoved();
-		equal.referenceRemoved();
-		different.referenceRemoved();
 	});
 
 	it("counts packed chunks inside groups and fields without counting sequences as basic chunks", () => {
@@ -174,13 +171,8 @@ describe("ChunkSequenceStorage", () => {
 			assert.deepEqual(ends, [1, 3, 4]);
 			assert.deepEqual(valuesOf(removed), [2]);
 			editor.free();
-			root.referenceRemoved();
 			if (shared) {
 				assert.deepEqual(child.values, [1, 2]);
-				child.referenceRemoved();
-			}
-			for (const chunk of removed) {
-				chunk.referenceRemoved();
 			}
 		});
 	}
@@ -198,7 +190,7 @@ describe("ChunkSequenceStorage", () => {
 			const cursor = wrapper.getEditCursor(parentEditor.acquireChild(0));
 			const field = cursor.getFieldEditor?.();
 			assert(field !== undefined);
-			const removed = field.splice(0, 2, [packed(1), packed(2, 3)]);
+			field.splice(0, 2, [packed(1), packed(2, 3)]);
 			assert.equal(childSequence.index, childEnds);
 			assert.deepEqual(childEnds, [1, 3]);
 			assert.equal(locateNodeInChunks(wrapper.subChunks, 1).indexOfChunk, 1);
@@ -215,13 +207,9 @@ describe("ChunkSequenceStorage", () => {
 			);
 			scope.close();
 			cursor.release();
-			for (const chunk of removed) {
-				chunk.referenceRemoved();
-			}
 		});
 		assert.equal(parent.index, ends);
 		assert.deepEqual(ends, [3, 4]);
-		parent.dispose();
 	});
 
 	it("rejects overlapping speculative edits before creating another copy", () => {
@@ -238,8 +226,6 @@ describe("ChunkSequenceStorage", () => {
 			assert(first.chunk.isUnreferenced());
 			assert.equal(parent.chunks[0], child);
 		});
-		parent.dispose();
-		child.referenceRemoved();
 	});
 
 	it("publishes suffix offsets immediately after splices and contained growth", () => {
@@ -376,8 +362,6 @@ describe("ChunkSequenceStorage", () => {
 		assert.equal(sequence.length, 2);
 		assert.deepEqual(valuesOf(chunks), [1, 2]);
 		scope.close();
-		root.referenceRemoved();
-		sequence.dispose();
 	});
 
 	it("rejects further reads and edits after a field edit fails", () => {
@@ -449,7 +433,6 @@ describe("ChunkSequenceStorage", () => {
 		scope.close();
 		assertBalanced(root.fields.get(EmptyKey) ?? []);
 		assert.deepEqual(valuesOf(root.fields.get(EmptyKey) ?? []), [1]);
-		root.referenceRemoved();
 	});
 
 	it("editing a long indexed field leaves its clone unchanged", () => {
@@ -479,11 +462,8 @@ describe("ChunkSequenceStorage", () => {
 			edit.splice({ start: at, end: at }, [numericBasicChunk(-step)]);
 			model.splice(at, 0, -step);
 			if (step % 2 === 0) {
-				const removed = edit.splice({ start: at - 1, end: at + 1 }, []);
+				edit.splice({ start: at - 1, end: at + 1 }, []);
 				model.splice(at - 1, 2);
-				for (const chunk of removed) {
-					chunk.referenceRemoved();
-				}
 			}
 			const chunks = root.fields.get(EmptyKey);
 			assert(chunks !== undefined);
@@ -492,8 +472,6 @@ describe("ChunkSequenceStorage", () => {
 			assert.deepEqual(valuesOf(clone.fields.get(EmptyKey) ?? []), snapshot);
 		}
 		edit.free();
-		root.referenceRemoved();
-		clone.referenceRemoved();
 	});
 
 	it("splits a long field without walking through every node", () => {
@@ -927,7 +905,6 @@ describe("ChunkSequenceStorage", () => {
 		assert.deepEqual(valuesOf(parent.fields.get(EmptyKey) ?? []), [1, 2, 3]);
 		original.dispose();
 		assert(child.isUnreferenced());
-		fork.dispose();
 	});
 
 	it("keeps stable ancestor lengths readable between descendant edits", () => {
@@ -987,7 +964,6 @@ describe("ChunkSequenceStorage", () => {
 				field.close();
 			});
 		});
-		sequence.dispose();
 	});
 
 	it("requires child scopes to close before their owner can move or be shared", () => {
@@ -1069,7 +1045,6 @@ describe("ChunkSequenceStorage", () => {
 			assert.deepEqual(valuesOf(parent.chunks), [1, 2, 3, 4]);
 			removed[0].referenceRemoved();
 		});
-		parent.dispose();
 	});
 
 	for (const { name, create } of [
@@ -1131,8 +1106,6 @@ describe("ChunkSequenceStorage", () => {
 		assert.deepEqual(left.values, [1]);
 		assert.equal(left.isShared(), false);
 		assert(right.isUnreferenced());
-		left.referenceRemoved();
-		sequence.dispose();
 	});
 
 	it("preserves the accumulator buffer through long in-place coalescing", () => {
@@ -1154,7 +1127,6 @@ describe("ChunkSequenceStorage", () => {
 			buffer,
 			Array.from({ length: 200 }, (_, index) => index),
 		);
-		sequence.dispose();
 	});
 
 	it("keeps indexed split, move, and coalesce operations consistent with an array model", () => {
@@ -1184,10 +1156,6 @@ describe("ChunkSequenceStorage", () => {
 						const at = random.integer(0, model.length);
 						editor.splice(splitFieldAtIndex(editor, at, compressor), 0, removed);
 						model.splice(at, 0, ...moved);
-					} else {
-						for (const chunk of removed) {
-							chunk.referenceRemoved();
-						}
 					}
 				}
 				coalesceUniformChunks(editor, defaultChunkPolicy);
@@ -1195,7 +1163,6 @@ describe("ChunkSequenceStorage", () => {
 				assert.deepEqual(valuesOf(sequence.chunks), model);
 			}
 		});
-		sequence.dispose();
 	});
 
 	it("locates nodes across empty chunks and unequal chunk lengths", () => {
@@ -1221,7 +1188,6 @@ describe("ChunkSequenceStorage", () => {
 			assert.deepEqual(sequence.locateNode(index), expected);
 			assert.deepEqual(locateNodeInChunks(sequence.chunks, index), expected);
 		}
-		sequence.dispose();
 	});
 
 	it("rejects invalid node indices with and without allocated offsets", () => {
@@ -1254,7 +1220,6 @@ describe("ChunkSequenceStorage", () => {
 					validateAssertionError(outOfBounds),
 				);
 			}
-			sequence.dispose();
 		}
 	});
 
@@ -1285,7 +1250,6 @@ describe("ChunkSequenceStorage", () => {
 				});
 				assert(probes <= Math.ceil(Math.log2(count)) + 2);
 			}
-			sequence.dispose();
 		}
 	});
 
@@ -1296,8 +1260,5 @@ describe("ChunkSequenceStorage", () => {
 		chunks.push(packed(2, 3));
 		assert.equal(getFieldLength(chunks), 3);
 		assert.equal(locateNodeInChunks(chunks, 2).indexWithinChunk, 1);
-		for (const chunk of chunks) {
-			chunk.referenceRemoved();
-		}
 	});
 });

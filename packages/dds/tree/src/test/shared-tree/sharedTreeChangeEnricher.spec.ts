@@ -197,9 +197,6 @@ describe("SharedTreeChangeEnricher", () => {
 			],
 		);
 		assert.equal(refreshersAdded(), 1);
-		for (const refresher of change.innerChange.refreshers?.values() ?? []) {
-			refresher.referenceRemoved();
-		}
 	});
 
 	it("does not ignore missing required content", () => {
@@ -288,9 +285,6 @@ describe("SharedTreeChangeEnricher", () => {
 					[2],
 					[3],
 				]);
-				for (const refresher of change.innerChange.refreshers?.values() ?? []) {
-					refresher.referenceRemoved();
-				}
 			});
 		}
 	}

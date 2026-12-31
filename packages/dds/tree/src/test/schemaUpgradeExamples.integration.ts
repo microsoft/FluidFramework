@@ -60,7 +60,6 @@ function readFutureRgbDocument(): void {
 	const color = consumerView.root.color;
 	assert(color instanceof RgbColor);
 	assert.equal(color.r, 255);
-	consumerView.dispose();
 }
 // #endregion
 
@@ -71,7 +70,6 @@ function rejectPrematureRgbWrite(): void {
 	assert.throws(() => {
 		view.root.color = new RgbColor({ r: 255, g: 0, b: 0 });
 	});
-	view.dispose();
 }
 // #endregion
 
@@ -90,7 +88,6 @@ function readFutureOptionalDocument(): void {
 	const consumerView = tree.viewWith(new TreeViewConfiguration({ schema: Item }));
 	assert(consumerView.compatibility.canView);
 	assert.equal(consumerView.root.description, undefined);
-	consumerView.dispose();
 }
 // #endregion
 
@@ -109,7 +106,6 @@ describe("Schema upgrade documentation walkthrough", () => {
 			} else {
 				assert.throws(write);
 			}
-			view.dispose();
 		});
 	}
 
@@ -131,7 +127,6 @@ describe("Schema upgrade documentation walkthrough", () => {
 			} else {
 				assert.throws(write);
 			}
-			view.dispose();
 		});
 	}
 
@@ -149,7 +144,6 @@ describe("Schema upgrade documentation walkthrough", () => {
 		assert(disabled.root.notes[0].color instanceof RgbColor);
 		disabled.root.notes[0].color = new RgbColor({ r: 0, g: 255, b: 0 });
 		assert.equal(disabled.root.notes[0].color.g, 255);
-		disabled.dispose();
 	});
 
 	it("cleanup code upgrades an original board without losing string content", () => {
@@ -166,12 +160,10 @@ describe("Schema upgrade documentation walkthrough", () => {
 		const staged = tree.viewWith(createBoardConfiguration([]));
 		assert(staged.compatibility.canView);
 		assert(staged.root.notes[0].color instanceof RgbColor);
-		staged.dispose();
 	});
 
 	it("reports an unexpectedly uninitialized existing board", () => {
 		const view = createIndependentTreeView(createBoardConfiguration([]));
 		assert.throws(() => prepareExistingBoard(view), /already be initialized/);
-		view.dispose();
 	});
 });

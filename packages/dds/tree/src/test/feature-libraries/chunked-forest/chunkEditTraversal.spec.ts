@@ -95,10 +95,8 @@ describe("chunkEditTraversal", () => {
 			for (const chunk of [...replaced, ...removed]) {
 				assert.equal(chunk.isShared(), false);
 				assert.equal(chunk.isUnreferenced(), false);
-				chunk.referenceRemoved();
 			}
 			cursor.free();
-			parent.referenceRemoved();
 		});
 
 		it("normalizes inside shared nested sequences without losing the owning slots", () => {
@@ -115,7 +113,7 @@ describe("chunkEditTraversal", () => {
 			editor.enterField(EmptyKey);
 			editor.enterNode(2);
 			editor.enterField(valueKey);
-			const outgoing = editor.splice({ start: 0, end: 1 }, [numericBasicChunk(99)]);
+			editor.splice({ start: 0, end: 1 }, [numericBasicChunk(99)]);
 			const editedSequence = root.fields.get(EmptyKey)?.[0];
 			assert(editedSequence instanceof SequenceChunk);
 			assert.notEqual(editedSequence, sequence);
@@ -139,11 +137,6 @@ describe("chunkEditTraversal", () => {
 			assert.equal(editor.value, 3);
 			editor.free();
 			assert.deepEqual(original.values, [1, 2, 3]);
-			for (const chunk of outgoing) {
-				chunk.referenceRemoved();
-			}
-			root.referenceRemoved();
-			snapshot.referenceRemoved();
 		});
 
 		it("normalizes the requested node after a preceding chunk", () => {
@@ -187,7 +180,6 @@ describe("chunkEditTraversal", () => {
 			reader.enterField(valueKey);
 			reader.enterNode(0);
 			assert.equal(reader.value, 1);
-			root.referenceRemoved();
 		});
 
 		it("requires an exclusive root and borrows its reference", () => {
@@ -207,7 +199,6 @@ describe("chunkEditTraversal", () => {
 				() => editor.enterField(EmptyKey),
 				validateAssertionError("Cursor has been freed"),
 			);
-			root.referenceRemoved();
 		});
 
 		it("makes shared descendants exclusive before editing and restores traversal after conversion", () => {
@@ -240,7 +231,7 @@ describe("chunkEditTraversal", () => {
 			assert.notEqual(exclusive, original);
 			assert.equal(exclusive.isShared(), false);
 			// Check exclusivity before any mutation, including sharing revealed only by cloning the parent.
-			const outgoing = editor.splice({ start: 0, end: 1 }, [
+			editor.splice({ start: 0, end: 1 }, [
 				new UniformChunk(numberShape.withTopLevelLength(1), [99]),
 			]);
 			assert.equal(parent.fields.get(EmptyKey)?.[0], exclusive);
@@ -256,7 +247,7 @@ describe("chunkEditTraversal", () => {
 			);
 			editor.exitField();
 			editor.enterField(valueKey);
-			const removed: TreeChunk[] = editor.splice({ start: 0, end: 1 }, []);
+			editor.splice({ start: 0, end: 1 }, []);
 			assert.equal(editor.getFieldLength(), 0);
 			editor.exitField();
 			editor.enterField(addedKey);
@@ -277,11 +268,6 @@ describe("chunkEditTraversal", () => {
 			editor.exitField();
 			editor.free();
 			assert.deepEqual(original.values, [1, 2, 3]);
-			for (const chunk of [...outgoing, ...removed]) {
-				chunk.referenceRemoved();
-			}
-			root.referenceRemoved();
-			snapshot.referenceRemoved();
 		});
 	});
 
@@ -318,7 +304,6 @@ describe("chunkEditTraversal", () => {
 						incoming.referenceRemoved();
 					}
 					assert.equal(emptyChild.isUnreferenced(), true);
-					root.referenceRemoved();
 				}
 			});
 		}
@@ -344,9 +329,6 @@ describe("chunkEditTraversal", () => {
 			assert.equal(empty.isUnreferenced(), true);
 			assert.equal(root.fields.has(EmptyKey), false);
 			editor.free();
-			original.referenceRemoved();
-			replacement.referenceRemoved();
-			root.referenceRemoved();
 		});
 
 		it("replaces a shared BasicChunk without cloning it or touching its child references", () => {
@@ -368,7 +350,6 @@ describe("chunkEditTraversal", () => {
 			original.referenceRemoved();
 			original.referenceRemoved();
 			assert.equal(child.isUnreferenced(), true);
-			root.referenceRemoved();
 		});
 
 		it("finalizes generic field edits after a format-specific splice declines", () => {
@@ -398,9 +379,7 @@ describe("chunkEditTraversal", () => {
 			assert.equal(parent.fields.has(EmptyKey), false);
 			assert.equal(cursor.getFieldLength(), 0);
 			assert.equal(incoming.isUnreferenced(), false);
-			incoming.referenceRemoved();
 			cursor.release();
-			parent.referenceRemoved();
 		});
 
 		it("preserves uniform storage when generic replacement descends through shared sequences", () => {
@@ -435,9 +414,6 @@ describe("chunkEditTraversal", () => {
 			assert.deepEqual(incoming.values, [2]);
 			assert.equal(editor.getFieldLength(), 5);
 			editor.free();
-			incoming.referenceRemoved();
-			parent.referenceRemoved();
-			snapshot.referenceRemoved();
 		});
 
 		// A non-uniform representation opts into root edits using the same API as every other editable chunk.
@@ -515,16 +491,11 @@ describe("chunkEditTraversal", () => {
 					if (shared) {
 						assert.equal(child.value, 1);
 						assert.equal(attempted.isUnreferenced(), !accepts);
-						child.referenceRemoved();
 					}
 					const reader = removed[0].cursor();
 					reader.enterNode(0);
 					assert.equal(reader.value, 1);
 					editor.free();
-					for (const chunk of removed) {
-						chunk.referenceRemoved();
-					}
-					parent.referenceRemoved();
 				});
 			}
 		}
@@ -552,9 +523,7 @@ describe("chunkEditTraversal", () => {
 				validateAssertionError("Only the root node is stored inline"),
 			);
 			assert.deepEqual(child.values, [1]);
-			incoming.referenceRemoved();
 			cursor.release();
-			parent.referenceRemoved();
 		});
 
 		for (const shared of [false, true]) {
@@ -589,11 +558,8 @@ describe("chunkEditTraversal", () => {
 				if (shared) {
 					assert.deepEqual(child.values, [1, 2, 3]);
 					assert.equal(child.isShared(), false);
-					child.referenceRemoved();
 				}
-				incoming.referenceRemoved();
 				cursor.release();
-				parent.referenceRemoved();
 			});
 		}
 
@@ -620,11 +586,7 @@ describe("chunkEditTraversal", () => {
 			assert.equal(reader.value, "replacement");
 			assert(removed[0] instanceof UniformChunk);
 			assert.deepEqual(removed[0].values, [2]);
-			for (const chunk of removed) {
-				chunk.referenceRemoved();
-			}
 			cursor.release();
-			parent.referenceRemoved();
 		});
 
 		it("preserves its length through replacements and declines length-changing root edits", () => {
@@ -648,11 +610,7 @@ describe("chunkEditTraversal", () => {
 			assert.equal(root.topLevelLength, 2);
 			assert.equal(editor.getFieldLength(), 2);
 			assert.equal(root.subChunks[0], incoming);
-			for (const chunk of outgoing) {
-				chunk.referenceRemoved();
-			}
 			editor.release();
-			root.referenceRemoved();
 		});
 	});
 
@@ -774,10 +732,6 @@ describe("chunkEditTraversal", () => {
 					if (shared) {
 						assert.equal(uniform.isShared(), false);
 						assert.deepEqual(valuesFromChunks([uniform]), values);
-						uniform.referenceRemoved();
-					}
-					for (const chunk of chunks) {
-						chunk.referenceRemoved();
 					}
 				});
 			}
@@ -797,9 +751,6 @@ describe("chunkEditTraversal", () => {
 			assert.equal(result.isShared(), false);
 			assert.equal(uniform.isUnreferenced(), true);
 			assert.deepEqual(valuesFromChunks(chunks), values);
-			for (const chunk of chunks) {
-				chunk.referenceRemoved();
-			}
 		});
 
 		it("normalizes a shared SequenceChunk without replacing a sibling", () => {

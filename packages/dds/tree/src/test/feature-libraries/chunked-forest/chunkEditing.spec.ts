@@ -55,10 +55,6 @@ describe("chunkEditing", () => {
 			}
 			const readOnly = new WrapperChunk(basic);
 			assert.equal(isEditableChunk(readOnly), false);
-			readOnly.referenceRemoved();
-			for (const chunk of chunks) {
-				chunk.referenceRemoved();
-			}
 		});
 	});
 
@@ -71,9 +67,6 @@ describe("chunkEditing", () => {
 				new SequenceChunk([numericBasicChunk(4), new SequenceChunk([numericBasicChunk(5)])]),
 			];
 			assert.equal(getFieldLength(chunks), 6);
-			for (const chunk of chunks) {
-				chunk.referenceRemoved();
-			}
 		});
 	});
 

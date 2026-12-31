@@ -129,7 +129,6 @@ describe("treeViewAlpha", () => {
 			assert(result.canView);
 			assert.equal(result.view.root, 5);
 			assert.equal(provider.peekNextMessage(), undefined);
-			result.view.dispose();
 		});
 
 		it("returns an editable view after a required upgrade", () => {
@@ -141,7 +140,6 @@ describe("treeViewAlpha", () => {
 			assert.equal(result.view.root, 5);
 			result.view.root = "new type";
 			assert.equal(result.view.root, "new type");
-			result.view.dispose();
 		});
 
 		it("returns both diagnostic lists without retaining an incompatible view", () => {
@@ -160,7 +158,7 @@ describe("treeViewAlpha", () => {
 					upgrade: upgrade.incompatibilities,
 				},
 			});
-			tree.viewWith(unionConfig).dispose();
+			tree.viewWith(unionConfig);
 		});
 
 		it("rejects an uninitialized required root without retaining a view", () => {
@@ -169,7 +167,7 @@ describe("treeViewAlpha", () => {
 				() => TreeViewAlpha.openExisting(tree, numberConfig),
 				validateUsageError(/initializ/i),
 			);
-			TreeViewAlpha.initializeNew(tree, numberConfig, 5).dispose();
+			TreeViewAlpha.initializeNew(tree, numberConfig, 5);
 		});
 
 		it("does not install a schema when loading an uninitialized optional root", () => {
@@ -178,7 +176,7 @@ describe("treeViewAlpha", () => {
 				() => TreeViewAlpha.openExisting(tree, optionalConfig),
 				validateUsageError(/initializ/i),
 			);
-			TreeViewAlpha.initializeNew(tree, optionalConfig, undefined).dispose();
+			TreeViewAlpha.initializeNew(tree, optionalConfig, undefined);
 		});
 
 		it("opens an initialized optional root with no content", () => {
@@ -187,7 +185,6 @@ describe("treeViewAlpha", () => {
 			const result = TreeViewAlpha.openExisting(tree, optionalConfig);
 			assert(result.canView);
 			assert.equal(result.view.root, undefined);
-			result.view.dispose();
 		});
 	});
 
@@ -199,7 +196,6 @@ describe("treeViewAlpha", () => {
 			assert.equal(view.root.title, "Draft");
 			view.root = { title: "Published" };
 			assert.equal(view.root.title, "Published");
-			view.dispose();
 		});
 
 		it("rejects invalid initial content with a usage error and permits retry", () => {
@@ -211,7 +207,6 @@ describe("treeViewAlpha", () => {
 			);
 			const view = TreeViewAlpha.initializeNew(tree, noteConfig, { title: "Retry" });
 			assert.equal(view.root.title, "Retry");
-			view.dispose();
 		});
 
 		it("does not commit metadata for invalid content and permits retry with new metadata", () => {
@@ -287,7 +282,7 @@ describe("treeViewAlpha", () => {
 			assert.equal(provider.peekNextMessage(), undefined);
 			assert.deepEqual(tree.exportSimpleSchema(), before);
 			assert.equal(tree.exportVerbose(), 5);
-			tree.viewWith(numberConfig).dispose();
+			tree.viewWith(numberConfig);
 		});
 
 		it("rejects an already-initialized document even when its schema is incompatible", () => {
@@ -299,7 +294,6 @@ describe("treeViewAlpha", () => {
 			);
 			const view = tree.viewWith(unionConfig);
 			assert.equal(view.root, "existing");
-			view.dispose();
 		});
 	});
 
@@ -560,7 +554,6 @@ describe("view creation compatibility", () => {
 			const result = openWithoutWriting(empty);
 			assert(result.canView);
 			assert.equal(result.view.root, undefined);
-			result.view.dispose();
 		});
 
 		it("does not offer a second initialization for an empty set of allowed types", () => {
@@ -583,7 +576,6 @@ describe("view creation compatibility", () => {
 			view.root = { title: "Final" };
 			assert(view.root instanceof Note);
 			assert.equal(view.root.title, "Final");
-			view.dispose();
 		});
 
 		// Both schemas describe the same node type. Hiding a field from the view must not erase it from storage.
@@ -595,7 +587,6 @@ describe("view creation compatibility", () => {
 			seedTree(tree, new TreeViewConfiguration({ schema: Stored }), { extra: 7 });
 			const result = openWithoutWriting(new TreeViewConfiguration({ schema: Viewed }));
 			assert(result.canView);
-			result.view.dispose();
 		});
 
 		// An explicit upgrade on a second tree proves that skipping the upgrade is observable.
@@ -616,12 +607,10 @@ describe("view creation compatibility", () => {
 			const manual = control.viewWith(config);
 			manual.upgradeSchema();
 			assert.notDeepEqual(control.exportSimpleSchema(), tree.exportSimpleSchema());
-			manual.dispose();
 
 			// Open the original with the same policy and verify that it skips the upgrade.
 			const result = openWithoutWriting(config);
 			assert(result.canView);
-			result.view.dispose();
 		});
 
 		// An unused node definition blocks an upgrade but does not prevent the view from reading the root.
@@ -647,7 +636,6 @@ describe("view creation compatibility", () => {
 			// Open with that same configuration without touching the stored definition.
 			const result = openWithoutWriting(numberConfig);
 			assert(result.canView);
-			result.view.dispose();
 		});
 	});
 
@@ -670,7 +658,6 @@ describe("view creation compatibility", () => {
 			assert(result.canView);
 			const { view } = result;
 			assert.equal(view.root, 42);
-			view.dispose();
 		});
 
 		it("does not write on a second open", () => {
@@ -684,8 +671,6 @@ describe("view creation compatibility", () => {
 			// The second open must reuse the upgraded schema without another edit.
 			const nextResult = openWithoutWriting(unionConfig);
 			assert(nextResult.canView);
-			const next = nextResult.view;
-			next.dispose();
 		});
 
 		// Compare each automatic upgrade with an explicit upgrade from the same stored schema and policy.
@@ -725,8 +710,6 @@ describe("view creation compatibility", () => {
 				assert(result.canView);
 				assert.deepEqual(tree.exportSimpleSchema(), control.exportSimpleSchema());
 				assert.equal(result.view.root, manual.root);
-				result.view.dispose();
-				manual.dispose();
 			});
 		}
 	});
@@ -743,7 +726,6 @@ describe("view creation compatibility", () => {
 				return Tree.runTransaction.rollback;
 			});
 			assert.equal(view.root, undefined);
-			view.dispose();
 		});
 
 		it("indexes a ready view by a selected field", () => {
@@ -761,8 +743,6 @@ describe("view creation compatibility", () => {
 			assert.equal(index.get("Draft"), view.root);
 			view.root.title = "Updated";
 			assert.equal(index.get("Updated"), view.root);
-			index.dispose();
-			view.dispose();
 		});
 
 		it("updates the index when the document root is cleared and set", () => {
@@ -784,8 +764,6 @@ describe("view creation compatibility", () => {
 			const next = new Note({ title: "Next" });
 			view.root = next;
 			assert.equal(index.get("Next"), next);
-			index.dispose();
-			view.dispose();
 		});
 
 		it("indexes identifiers on the view returned by initialization", () => {
@@ -797,8 +775,6 @@ describe("view creation compatibility", () => {
 			);
 			const index = createIdentifierIndex(view);
 			assert.equal(index.get(view.root.id), view.root);
-			index.dispose();
-			view.dispose();
 		});
 	});
 
@@ -826,7 +802,6 @@ describe("view creation compatibility", () => {
 				}),
 			);
 			other.upgradeSchema();
-			other.dispose();
 
 			// Only now read the diagnostics: they must still describe the original schema.
 			assert.deepEqual(result.incompatibilities.view, view.incompatibilities);
@@ -856,7 +831,6 @@ describe("view creation compatibility", () => {
 		// Reopen with the original schema to verify that the failed open released its view.
 		const original = tree.viewWith(numberConfig);
 		assert.equal(original.root, 5);
-		original.dispose();
 	});
 
 	it("preserves the original exception when an upgrade breaks the checkout", () => {
@@ -879,7 +853,7 @@ describe("view creation compatibility", () => {
 		// The simulated upgrade failed before changing the tree, so it is safe for this test to clear the error.
 		// Only one view can be open at a time: opening another confirms that the failed open disposed its view.
 		breaker.clearError();
-		tree.viewWith(numberConfig).dispose();
+		tree.viewWith(numberConfig);
 	});
 
 	it("releases the view without masking a failure during the initialization edit", () => {
@@ -924,7 +898,6 @@ describe("view creation compatibility", () => {
 		assert(reopenedResult.canView);
 		const reopened = reopenedResult.view;
 		assert.equal(reopened.root.title, "Remote");
-		reopened.dispose();
 	});
 });
 
