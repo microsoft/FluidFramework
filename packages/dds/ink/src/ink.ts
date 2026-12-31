@@ -18,6 +18,7 @@ import type {
 } from "@fluidframework/runtime-definitions/internal";
 import {
 	type IFluidSerializer,
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	SharedObject,
 	createSingleBlobSummary,
 } from "@fluidframework/shared-object-base/internal";
@@ -107,6 +108,7 @@ const snapshotFileName = "header";
  * @sealed
  * @internal
  */
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 export class Ink extends SharedObject<IInkEvents> implements IInk {
 	/**
 	 * Create a new Ink.
@@ -129,7 +131,7 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 	/**
 	 * The current ink snapshot.
 	 */
-	private inkData: InkData = new InkData();
+	#inkData: InkData = new InkData();
 
 	/**
 	 * Create a new Ink.
@@ -140,9 +142,6 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 		super(id, runtime, attributes, "fluid_ink_");
 	}
 
-	/**
-	 * {@inheritDoc IInk.createStroke}
-	 */
 	public createStroke(pen: IPen): IInkStroke {
 		const createStrokeOperation: ICreateStrokeOperation = {
 			id: uuid(),
@@ -151,12 +150,9 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 			type: "createStroke",
 		};
 		this.submitLocalMessage(createStrokeOperation, undefined);
-		return this.executeCreateStrokeOperation(createStrokeOperation);
+		return this.#executeCreateStrokeOperation(createStrokeOperation);
 	}
 
-	/**
-	 * {@inheritDoc IInk.appendPointToStroke}
-	 */
 	public appendPointToStroke(point: IInkPoint, id: string): IInkStroke {
 		const stylusOperation: IStylusOperation = {
 			id,
@@ -164,49 +160,34 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 			type: "stylus",
 		};
 		this.submitLocalMessage(stylusOperation, undefined);
-		return this.executeStylusOperation(stylusOperation);
+		return this.#executeStylusOperation(stylusOperation);
 	}
 
-	/**
-	 * {@inheritDoc IInk.clear}
-	 */
 	public clear(): void {
 		const clearOperation: IClearOperation = {
 			time: Date.now(),
 			type: "clear",
 		};
 		this.submitLocalMessage(clearOperation, undefined);
-		this.executeClearOperation(clearOperation);
+		this.#executeClearOperation(clearOperation);
 	}
 
-	/**
-	 * {@inheritDoc IInk.getStrokes}
-	 */
 	public getStrokes(): IInkStroke[] {
-		return this.inkData.getStrokes();
+		return this.#inkData.getStrokes();
 	}
 
-	/**
-	 * {@inheritDoc IInk.getStroke}
-	 */
 	public getStroke(key: string): IInkStroke {
-		return this.inkData.getStroke(key);
+		return this.#inkData.getStroke(key);
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObject.summarizeCore}
-	 */
 	protected summarizeCore(serializer: IFluidSerializer): ISummaryTreeWithStats {
-		const blobContent = JSON.stringify(this.inkData.getSerializable());
+		const blobContent = JSON.stringify(this.#inkData.getSerializable());
 		return createSingleBlobSummary(snapshotFileName, blobContent);
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObject.loadCore}
-	 */
 	protected async loadCore(storage: IChannelStorageService): Promise<void> {
 		const content = await readAndParse<ISerializableInk>(storage, snapshotFileName);
-		this.inkData = new InkData(content);
+		this.#inkData = new InkData(content);
 	}
 
 	protected override processMessagesCore(messagesCollection: IRuntimeMessageCollection): void {
@@ -234,15 +215,15 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 			const operation = messageContent.contents as IInkOperation;
 			switch (operation.type) {
 				case "clear": {
-					this.executeClearOperation(operation);
+					this.#executeClearOperation(operation);
 					break;
 				}
 				case "createStroke": {
-					this.executeCreateStrokeOperation(operation);
+					this.#executeCreateStrokeOperation(operation);
 					break;
 				}
 				case "stylus": {
-					this.executeStylusOperation(operation);
+					this.#executeStylusOperation(operation);
 					break;
 				}
 				default: {
@@ -252,9 +233,6 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 		}
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObject.onDisconnect}
-	 */
 	protected onDisconnect(): void {
 		return;
 	}
@@ -263,8 +241,8 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 	 * Update the model for a clear operation.
 	 * @param operation - The operation object
 	 */
-	private executeClearOperation(operation: IClearOperation): void {
-		this.inkData.clear();
+	#executeClearOperation(operation: IClearOperation): void {
+		this.#inkData.clear();
 		this.emit("clear", operation);
 	}
 
@@ -273,13 +251,13 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 	 * @param operation - The operation object
 	 * @returns The stroke that was created
 	 */
-	private executeCreateStrokeOperation(operation: ICreateStrokeOperation): IInkStroke {
+	#executeCreateStrokeOperation(operation: ICreateStrokeOperation): IInkStroke {
 		const stroke: IInkStroke = {
 			id: operation.id,
 			points: [],
 			pen: operation.pen,
 		};
-		this.inkData.addStroke(stroke);
+		this.#inkData.addStroke(stroke);
 		this.emit("createStroke", operation);
 		return stroke;
 	}
@@ -289,7 +267,7 @@ export class Ink extends SharedObject<IInkEvents> implements IInk {
 	 * @param operation - The operation object
 	 * @returns The stroke that was updated
 	 */
-	private executeStylusOperation(operation: IStylusOperation): IInkStroke {
+	#executeStylusOperation(operation: IStylusOperation): IInkStroke {
 		// Need to make sure the stroke is still there (hasn't been cleared) before appending the down/move/up.
 		const stroke = this.getStroke(operation.id);
 		if (stroke !== undefined) {

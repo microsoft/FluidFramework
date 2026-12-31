@@ -28,7 +28,7 @@ export class VectorUndoProvider {
 	// redo stacks.
 	private currentGroup?: MergeTreeDeltaRevertible[];
 	private currentOp?: MergeTreeDeltaType;
-	private currentRemoveTrackingGroup?: TrackingGroup;
+	#currentRemoveTrackingGroup?: TrackingGroup;
 
 	constructor(
 		private readonly manager: IUndoConsumer,
@@ -62,7 +62,7 @@ export class VectorUndoProvider {
 				//		so the new segment takes them over. there is no efficient look-up for this.
 				//		the tracking group provides one.
 				const trackingGroup = (removeTrackingGroup =
-					this.currentRemoveTrackingGroup ?? new TrackingGroup());
+					this.#currentRemoveTrackingGroup ?? new TrackingGroup());
 				for (const d of deltaArgs.deltaSegments)
 					d.segment.trackingCollection.link(trackingGroup);
 			}
@@ -71,7 +71,7 @@ export class VectorUndoProvider {
 				case MergeTreeDeltaType.REMOVE:
 				case MergeTreeDeltaType.INSERT: {
 					if (this.currentOp !== deltaArgs.operation) {
-						this.pushRevertible(revertibles, removeTrackingGroup);
+						this.#pushRevertible(revertibles, removeTrackingGroup);
 					}
 					break;
 				}
@@ -86,12 +86,12 @@ export class VectorUndoProvider {
 			// field.
 			if (this.currentGroup !== undefined) {
 				this.currentOp ??= deltaArgs.operation;
-				this.currentRemoveTrackingGroup ??= removeTrackingGroup;
+				this.#currentRemoveTrackingGroup ??= removeTrackingGroup;
 			}
 		}
 	}
 
-	private pushRevertible(
+	#pushRevertible(
 		revertibles: MergeTreeDeltaRevertible[],
 		removedTrackingGroup: ITrackingGroup | undefined,
 	): {
@@ -125,7 +125,7 @@ export class VectorUndoProvider {
 				} finally {
 					this.currentOp = undefined;
 					this.currentGroup = undefined;
-					this.currentRemoveTrackingGroup = undefined;
+					this.#currentRemoveTrackingGroup = undefined;
 				}
 			},
 			discard: (): void => {

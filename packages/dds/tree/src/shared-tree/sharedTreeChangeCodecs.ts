@@ -76,7 +76,7 @@ export const SharedTreeChangeFormatVersion = strictEnum("SharedTreeChangeFormatV
 	/**
 	 * Introduced prior to 2.0 and used beyond.
 	 * Reading capability must be maintained for backwards compatibility.
-	 * Writing capability needs to be maintained so long as {@link lowestMinVersionForCollab} is less than 2.2.0.
+	 * Writing capability needs to be maintained so long as {@link oldestSupportedClientVersionFloor} is less than 2.2.0.
 	 */
 	v3: 3,
 	/**
@@ -93,6 +93,7 @@ export const SharedTreeChangeFormatVersion = strictEnum("SharedTreeChangeFormatV
 	 * Adds support for "no change" constraints.
 	 */
 	v5: 5,
+	vDetachedRoots: "detached-roots|v0.1",
 });
 export type SharedTreeChangeFormatVersion = Values<typeof SharedTreeChangeFormatVersion>;
 
@@ -124,6 +125,12 @@ export const dependenciesForChangeFormat = new Map<
 		SharedTreeChangeFormatVersion.v5,
 		{
 			modularChange: ModularChangeFormatVersion.v5,
+		},
+	],
+	[
+		SharedTreeChangeFormatVersion.vDetachedRoots,
+		{
+			modularChange: ModularChangeFormatVersion.vDetachedRoots,
 		},
 	],
 ]);
@@ -209,7 +216,7 @@ function makeSharedTreeChangeCodec(
 						changes.push({
 							schema: schemaChangeCodec.encode(decodedChange.innerChange),
 						});
-						updatedSchema = decodedChange.innerChange.schema.new;
+						updatedSchema = decodedChange.innerChange.output;
 					}
 				}
 				return changes;

@@ -12,6 +12,8 @@ import type * as ts54Types from "typescript-5.4";
 import type * as ts59Types from "typescript-5.9";
 import type * as ts60Types from "typescript-6.0";
 
+import type { BuildContext } from "../../buildContext.js";
+import type { BuildPackage } from "../../buildGraph.js";
 import type { TscUtil } from "../../tscUtils.js";
 import {
 	getResolvedTsConfig,
@@ -135,6 +137,20 @@ export class TscTask extends LeafTask {
 	private _sourceStats: (Stats | BigIntStats)[] | undefined;
 	private _tscUtils: TscUtil | undefined;
 
+	constructor(
+		node: BuildPackage,
+		command: string,
+		context: BuildContext,
+		taskName: string | undefined,
+		isTemp = false,
+	) {
+		super(node, command, context, taskName, isTemp);
+		if (!this.isDisabled) {
+			// Reject unsupported modes before cache hits or forced execution can bypass parsing.
+			this.getTscUtils().parseCommandLine(command);
+		}
+	}
+
 	private getTscUtils(): TscUtil {
 		if (this._tscUtils) {
 			return this._tscUtils;
@@ -143,72 +159,20 @@ export class TscTask extends LeafTask {
 		return this._tscUtils;
 	}
 
-	protected get executionCommand(): string {
-		const parsedCommandLine = this.parsedCommandLine;
-		if (parsedCommandLine?.options.build) {
-			// https://github.com/microsoft/TypeScript/issues/57780
-			// `tsc -b` by design doesn't rebuild if dependent packages changed
-			// but not a referenced project. Just force it if we detected the change and
-			// invoke the build.
-			// `--force` is not fully supported, due to workaround in createTscUtil, so this may not actually work.
-			return `${this.command} --force`;
-		}
-		return this.command;
-	}
 	protected get isIncremental(): boolean {
 		const config = this.readTsConfig();
 		return config?.options.incremental ?? false;
 	}
 
 	protected async checkLeafIsUpToDate(): Promise<boolean> {
-		const parsedCommandLine = this.parsedCommandLine;
-		if (parsedCommandLine?.options.build) {
-			return this.checkReferencesIsUpToDate(
-				parsedCommandLine.fileNames.length === 0 ? ["."] : parsedCommandLine.fileNames,
-				new Set(),
-			);
-		}
-		// Check is Up to date without project references
 		return this.checkTscIsUpToDate();
 	}
 
-	private async checkReferencesIsUpToDate(
-		checkDir: string[],
-		checkedProjects: Set<string>,
-	): Promise<boolean> {
-		for (const dir of checkDir) {
-			if (checkedProjects.has(dir)) {
-				continue;
-			}
-			checkedProjects.add(dir);
-			const tempTscTask = new TscTask(
-				this.node,
-				`tsc -p ${dir}`,
-				this.context,
-				undefined,
-				true,
-			);
-			if (!(await tempTscTask.checkTscIsUpToDate(checkedProjects))) {
-				this.traceTrigger(`project reference ${dir} is not up to date`);
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private async checkTscIsUpToDate(checkedProjects?: Set<string>): Promise<boolean> {
+	private async checkTscIsUpToDate(): Promise<boolean> {
 		const config = this.readTsConfig();
 		if (!config) {
 			this.traceTrigger("unable to read ts config");
 			return false;
-		}
-
-		// Only check project reference if we are in build mode
-		if (checkedProjects && config.projectReferences) {
-			const referencePaths = config.projectReferences.map((p) => p.path);
-			if (!(await this.checkReferencesIsUpToDate(referencePaths, checkedProjects))) {
-				return false;
-			}
 		}
 
 		if (config.fileNames.length === 0) {

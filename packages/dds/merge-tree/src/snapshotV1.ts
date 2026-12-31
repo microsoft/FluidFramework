@@ -11,6 +11,7 @@ import type {
 	ISummaryTreeWithStats,
 	AttributionKey,
 } from "@fluidframework/runtime-definitions/internal";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 import type { IFluidSerializer } from "@fluidframework/shared-object-base/internal";
 import {
@@ -50,7 +51,7 @@ export class SnapshotV1 {
 
 	private readonly header: MergeTreeHeaderMetadata;
 	private readonly segments: JsonSegmentSpecs[];
-	private readonly segmentLengths: number[];
+	readonly #segmentLengths: number[];
 	private readonly attributionCollections: IAttributionCollection<AttributionKey>[];
 	private readonly logger: TelemetryLoggerExt;
 	private readonly chunkSize: number;
@@ -75,7 +76,7 @@ export class SnapshotV1 {
 		};
 
 		this.segments = [];
-		this.segmentLengths = [];
+		this.#segmentLengths = [];
 		this.attributionCollections = [];
 	}
 
@@ -138,7 +139,7 @@ export class SnapshotV1 {
 		do {
 			const chunk = this.getSeqLengthSegs(
 				this.segments,
-				this.segmentLengths,
+				this.#segmentLengths,
 				this.attributionCollections,
 				this.chunkSize,
 				this.header.totalSegmentCount,
@@ -170,6 +171,7 @@ export class SnapshotV1 {
 			]);
 		}
 
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		const builder = new SummaryTreeBuilder();
 		builder.addBlob(
 			SnapshotLegacy.header,
@@ -205,7 +207,7 @@ export class SnapshotV1 {
 		): void => {
 			segmentsAfterCombine += 1;
 			this.segments.push(json);
-			this.segmentLengths.push(length);
+			this.#segmentLengths.push(length);
 			if (attribution) {
 				this.attributionCollections.push(attribution);
 			}

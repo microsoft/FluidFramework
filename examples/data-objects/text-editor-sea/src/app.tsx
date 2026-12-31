@@ -10,6 +10,7 @@ import {
 } from "@fluid-example/example-utils";
 import {
 	FormattedMainView,
+	FormattedTextDefault,
 	QuillMainView as PlainQuillView,
 	// TODO: These imports use /internal entrypoints because the underlying APIs
 	// haven't been promoted to public yet. Update to public entrypoints as the
@@ -44,8 +45,6 @@ import {
 	PlainText,
 	type TreeViewAlpha,
 } from "@fluidframework/tree/alpha";
-// eslint-disable-next-line import-x/no-internal-modules -- TODO: migrate to `FormattedText` with explicit parameterization.
-import { FormattedTextDefault } from "@fluidframework/tree/internal";
 // eslint-disable-next-line import-x/no-internal-modules, import-x/no-unassigned-import
 import "quill/dist/quill.snow.css";
 import { type CSSProperties, type FC, useCallback, useEffect, useMemo, useState } from "react";

@@ -92,20 +92,27 @@ function assertHasClientId(
  * @internal
  */
 export class RemoteMessageProcessor {
-	private batchInProgress: boolean = false;
+	#batchInProgress: boolean = false;
+	readonly #opSplitter: OpSplitter;
+	readonly #opDecompressor: OpDecompressor;
+	readonly #opGroupingManager: OpGroupingManager;
 
 	constructor(
-		private readonly opSplitter: OpSplitter,
-		private readonly opDecompressor: OpDecompressor,
-		private readonly opGroupingManager: OpGroupingManager,
-	) {}
+		opSplitter: OpSplitter,
+		opDecompressor: OpDecompressor,
+		opGroupingManager: OpGroupingManager,
+	) {
+		this.#opSplitter = opSplitter;
+		this.#opDecompressor = opDecompressor;
+		this.#opGroupingManager = opGroupingManager;
+	}
 
 	public get partialMessages(): ReadonlyMap<string, string[]> {
-		return this.opSplitter.chunks;
+		return this.#opSplitter.chunks;
 	}
 
 	public clearPartialMessagesFor(clientId: string): void {
-		this.opSplitter.clearPartialChunks(clientId);
+		this.#opSplitter.clearPartialChunks(clientId);
 	}
 
 	/**
@@ -137,7 +144,7 @@ export class RemoteMessageProcessor {
 		const clientId = message.clientId;
 
 		if (isChunkedMessage(message)) {
-			const chunkProcessingResult = this.opSplitter.processChunk(message);
+			const chunkProcessingResult = this.#opSplitter.processChunk(message);
 			// Only continue further if current chunk is the final chunk
 			if (!chunkProcessingResult.isFinalChunk) {
 				return undefined;
@@ -146,12 +153,12 @@ export class RemoteMessageProcessor {
 			message = chunkProcessingResult.message;
 		}
 
-		if (this.opDecompressor.isCompressedMessage(message)) {
-			this.opDecompressor.decompressAndStore(message);
+		if (this.#opDecompressor.isCompressedMessage(message)) {
+			this.#opDecompressor.decompressAndStore(message);
 		}
 
-		if (this.opDecompressor.currentlyUnrolling) {
-			message = this.opDecompressor.unroll(message);
+		if (this.#opDecompressor.currentlyUnrolling) {
+			message = this.#opDecompressor.unroll(message);
 			// Need to unpack after unrolling if not a groupedBatch
 			if (!isGroupedBatch(message)) {
 				unpack(message);
@@ -160,9 +167,9 @@ export class RemoteMessageProcessor {
 
 		if (isGroupedBatch(message)) {
 			// We should be awaiting a new batch (batchInProgress false)
-			assert(!this.batchInProgress, 0x9d3 /* Grouped batch interrupting another batch */);
+			assert(!this.#batchInProgress, 0x9d3 /* Grouped batch interrupting another batch */);
 			const batchId = asBatchMetadata(message.metadata)?.batchId;
-			const groupedMessages = this.opGroupingManager
+			const groupedMessages = this.#opGroupingManager
 				.ungroupOp(message)
 				.map((innerMessage) => unpack(innerMessage));
 
@@ -183,7 +190,7 @@ export class RemoteMessageProcessor {
 		// Do a final unpack of runtime messages in case the message was not grouped, compressed, or chunked
 		unpackRuntimeMessage(message, logLegacyCase);
 
-		return this.getResultBasedOnBatchMetadata(
+		return this.#getResultBasedOnBatchMetadata(
 			message as InboundSequencedContainerRuntimeMessage & { clientId: string },
 		);
 	}
@@ -192,17 +199,17 @@ export class RemoteMessageProcessor {
 	 * Now that the message has been "unwrapped" as to any virtualization (grouping, compression, chunking),
 	 * inspect the batch metadata flag and determine what kind of result to return.
 	 */
-	private getResultBasedOnBatchMetadata(
+	#getResultBasedOnBatchMetadata(
 		message: InboundSequencedContainerRuntimeMessage & { clientId: string },
 	): InboundMessageResult {
 		const batchMetadataFlag = asBatchMetadata(message.metadata)?.batch;
-		if (!this.batchInProgress) {
+		if (!this.#batchInProgress) {
 			// We are waiting for a new batch
 			assert(batchMetadataFlag !== false, 0x9d5 /* Unexpected batch end marker */);
 
 			// Start of a new multi-message batch
 			if (batchMetadataFlag === true) {
-				this.batchInProgress = true;
+				this.#batchInProgress = true;
 				return {
 					type: "batchStartingMessage",
 					batchStart: {
@@ -233,7 +240,7 @@ export class RemoteMessageProcessor {
 
 		// Clear batchInProgress state if the batch is ending
 		if (batchMetadataFlag === false) {
-			this.batchInProgress = false;
+			this.#batchInProgress = false;
 		}
 
 		return {

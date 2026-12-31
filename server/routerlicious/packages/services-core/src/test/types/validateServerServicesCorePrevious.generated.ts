@@ -250,6 +250,7 @@ declare type old_as_current_for_Class_TokenRevocationError = requireAssignableTo
  * typeValidation.broken:
  * "Class_TokenRevocationError": {"backCompat": false}
  */
+// @ts-expect-error compatibility expected to be broken
 declare type current_as_old_for_Class_TokenRevocationError = requireAssignableTo<TypeOnly<current.TokenRevocationError>, TypeOnly<old.TokenRevocationError>>
 
 /*
@@ -268,6 +269,7 @@ declare type old_as_current_for_Class_TokenRevokedError = requireAssignableTo<Ty
  * typeValidation.broken:
  * "Class_TokenRevokedError": {"backCompat": false}
  */
+// @ts-expect-error compatibility expected to be broken
 declare type current_as_old_for_Class_TokenRevokedError = requireAssignableTo<TypeOnly<current.TokenRevokedError>, TypeOnly<old.TokenRevokedError>>
 
 /*
@@ -385,6 +387,7 @@ declare type current_as_old_for_ClassStatics_ThrottlingError = requireAssignable
  * typeValidation.broken:
  * "ClassStatics_TokenRevocationError": {"backCompat": false}
  */
+// @ts-expect-error compatibility expected to be broken
 declare type current_as_old_for_ClassStatics_TokenRevocationError = requireAssignableTo<TypeOnly<typeof current.TokenRevocationError>, TypeOnly<typeof old.TokenRevocationError>>
 
 /*
@@ -394,6 +397,7 @@ declare type current_as_old_for_ClassStatics_TokenRevocationError = requireAssig
  * typeValidation.broken:
  * "ClassStatics_TokenRevokedError": {"backCompat": false}
  */
+// @ts-expect-error compatibility expected to be broken
 declare type current_as_old_for_ClassStatics_TokenRevokedError = requireAssignableTo<TypeOnly<typeof current.TokenRevokedError>, TypeOnly<typeof old.TokenRevokedError>>
 
 /*

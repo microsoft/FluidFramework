@@ -1,6 +1,6 @@
 {
 	"name": "@fluidframework/build-tools",
-	"version": "0.68.0",
+	"version": "0.70.0",
 	"description": "Fluid Build tools",
 	"homepage": "https://fluidframework.com",
 	"repository": {
@@ -51,7 +51,6 @@
 		"@fluid-tools/version-tools": "workspace:~",
 		"@manypkg/get-packages": "^2.2.2",
 		"async": "^3.2.6",
-		"date-fns": "^3.6.0",
 		"debug": "^4.4.3",
 		"detect-indent": "^6.1.0",
 		"find-up": "^7.0.0",

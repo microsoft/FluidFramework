@@ -440,6 +440,37 @@
 							"isAbstract": true
 						},
 						{
+							"kind": "Method",
+							"canonicalReference": "test-suite-a!TestAbstractClass.getDefaultLabel:member(1)",
+							"docComment": "/**\n * Returns the default label for this class.\n *\n * @example\n * A subclass can call this static method without creating an instance:\n * ```typescript\n * const label = TestClass.getDefaultLabel();\n * ```\n */\n",
+							"excerptTokens": [
+								{
+									"kind": "Content",
+									"text": "static getDefaultLabel(): "
+								},
+								{
+									"kind": "Content",
+									"text": "string"
+								},
+								{
+									"kind": "Content",
+									"text": ";"
+								}
+							],
+							"isStatic": true,
+							"returnTypeTokenRange": {
+								"startIndex": 1,
+								"endIndex": 2
+							},
+							"releaseTag": "Public",
+							"isProtected": false,
+							"overloadIndex": 1,
+							"parameters": [],
+							"isOptional": false,
+							"isAbstract": false,
+							"name": "getDefaultLabel"
+						},
+						{
 							"kind": "Property",
 							"canonicalReference": "test-suite-a!TestAbstractClass#protectedProperty:member",
 							"docComment": "/**\n * A test protected property.\n */\n",

@@ -76,7 +76,7 @@
 		"@fluidframework/build-tools": "^0.65.0",
 		"@fluidframework/eslint-config-fluid": "^9.0.0",
 		"@fluidframework/server-services-client-previous": "npm:@fluidframework/server-services-client@7.0.0",
-		"@microsoft/api-extractor": "^7.58.1",
+		"@microsoft/api-extractor": "^7.60.1",
 		"@types/debug": "^4.1.5",
 		"@types/jsrsasign": "^10.5.12",
 		"@types/mocha": "^10.0.1",
@@ -92,7 +92,20 @@
 		"typescript": "~5.1.6"
 	},
 	"typeValidation": {
-		"broken": {},
+		"broken": {
+			"Class_NetworkError": {
+				"backCompat": false
+			},
+			"ClassStatics_NetworkError": {
+				"backCompat": false
+			},
+			"Enum_InternalErrorCode": {
+				"backCompat": false
+			},
+			"Interface_INetworkErrorDetails": {
+				"backCompat": false
+			}
+		},
 		"entrypoint": "public"
 	}
 }

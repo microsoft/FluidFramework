@@ -25,7 +25,7 @@ import {
 export class Sessions {
 	// A range-queryable store of all sessions. A btree is used as it solves the predecessor problem for any given UUID, allowing
 	// us to quickly find the session that may have produced it.
-	private readonly uuidSpace = new BTree<NumericUuid, Session>(undefined, compareBigints);
+	readonly #uuidSpace = new BTree<NumericUuid, Session>(undefined, compareBigints);
 	// A fast lookup table from session ID to the session object, used to avoid accessing the slower btree
 	private readonly sessionCache = new Map<SessionId, Session>();
 
@@ -35,10 +35,10 @@ export class Sessions {
 			for (const [numeric, session] of sessions) {
 				this.sessionCache.set(stableIdFromNumericUuid(numeric) as SessionId, session);
 			}
-			this.uuidSpace = new BTree(sessions, compareBigints);
+			this.#uuidSpace = new BTree(sessions, compareBigints);
 			if (
 				this.sessionCache.size !== sessions.length ||
-				sessions.length !== this.uuidSpace.size
+				sessions.length !== this.#uuidSpace.size
 			) {
 				throw new Error("Cannot resume existing session.");
 			}
@@ -56,7 +56,7 @@ export class Sessions {
 		}
 		const session = new Session(sessionId);
 		assert(
-			this.uuidSpace.set(session.sessionUuid, session),
+			this.#uuidSpace.set(session.sessionUuid, session),
 			0x760 /* Duplicate session in map. */,
 		);
 		this.sessionCache.set(sessionId, session);
@@ -71,7 +71,7 @@ export class Sessions {
 		query: StableId,
 	): [cluster: IdCluster, alignedLocal: LocalCompressedId] | undefined {
 		const numericStable = numericUuidFromStableId(query);
-		const possibleMatch = this.uuidSpace.getPairOrNextLower(numericStable);
+		const possibleMatch = this.#uuidSpace.getPairOrNextLower(numericStable);
 		if (possibleMatch === undefined) {
 			return undefined;
 		}
@@ -96,7 +96,7 @@ export class Sessions {
 		);
 		const clusterMaxNumeric = offsetNumericUuid(clusterBaseNumeric, capacity - 1);
 		let closestMatch: [NumericUuid, Session] | undefined =
-			this.uuidSpace.getPairOrNextLower(clusterMaxNumeric);
+			this.#uuidSpace.getPairOrNextLower(clusterMaxNumeric);
 		// Find the first session that is not the owner of this new cluster.
 		// Once we have that, check to see if its cluster chain overlaps with the new cluster.
 		// Consider the following diagram of UUID space:
@@ -109,7 +109,7 @@ export class Sessions {
 		// have detected that it collided with A (or the other way around, depending on ordering).
 		// eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- using ?. could change behavior
 		while (closestMatch !== undefined && closestMatch[1] === owningSession) {
-			closestMatch = this.uuidSpace.nextLowerPair(closestMatch[0]);
+			closestMatch = this.#uuidSpace.nextLowerPair(closestMatch[0]);
 		}
 		if (closestMatch === undefined) {
 			return false;

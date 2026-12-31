@@ -19,6 +19,7 @@ import type {
 import { Deferred } from "@fluidframework/core-utils/internal";
 import { SummaryType } from "@fluidframework/driver-definitions";
 import {
+	DriverErrorTypes,
 	type IDocumentMessage,
 	type ISummaryAck,
 	type ISummaryNack,
@@ -31,6 +32,7 @@ import { MockLogger, mixinMonitoringContext } from "@fluidframework/telemetry-ut
 import { MockDeltaManager } from "@fluidframework/test-runtime-utils/internal";
 import sinon from "sinon";
 
+import { opSize } from "../../opProperties.js";
 import {
 	type IGeneratedSummaryStats,
 	type ISummarizeHeuristicData,
@@ -279,6 +281,16 @@ describe("Runtime", () => {
 					refSequenceNumber: 0,
 					summaryTime: Date.now(),
 				});
+				// Model the accounting listener owned by Summarizer, installed before RunningSummarizer.
+				mockRuntime.on("op", (op, runtimeMessage) => {
+					heuristicData.lastOpSequenceNumber = op.sequenceNumber;
+					if (runtimeMessage === true) {
+						heuristicData.numRuntimeOps++;
+					} else {
+						heuristicData.numNonRuntimeOps++;
+					}
+					heuristicData.totalOpsSize += opSize(op);
+				});
 				summarizer = await RunningSummarizer.start(
 					mockLogger,
 					summaryCollection.createWatcher(summarizerClientId),
@@ -331,6 +343,102 @@ describe("Runtime", () => {
 					mockDeltaManager,
 					mockLogger.toTelemetryLogger(),
 				);
+			});
+
+			describe("Incremental summary validation", () => {
+				for (const { missingStartupOps, nackFirstAttempt } of [
+					{ missingStartupOps: false, nackFirstAttempt: false },
+					{ missingStartupOps: true, nackFirstAttempt: false },
+					{ missingStartupOps: true, nackFirstAttempt: true },
+				]) {
+					it(`validates injected violation stats (missing startup ops: ${missingStartupOps}, nack first attempt: ${nackFirstAttempt})`, async () => {
+						if (missingStartupOps) {
+							// Advance before the RunningSummarizer's op listener is installed.
+							lastRefSeq = 1;
+							mockDeltaManager.lastSequenceNumber = lastRefSeq;
+						}
+						await startRunningSummarizer(true, async () => {
+							const result = await successfulSubmitSummary();
+							assert(result.stage === "submit");
+							return {
+								...result,
+								summaryStats: {
+									...emptySummaryStats,
+									// Inject stats to test the diagnostic, rather than inducing a handle-reuse bug.
+									summarizedDataStoreCount: heuristicData.opsSinceLastSummary + 1,
+								},
+							};
+						});
+						// Inject uncertainty to exercise SummaryGenerator's diagnostic guard.
+						heuristicData.hasMissingOpData = missingStartupOps;
+						assert.equal(heuristicData.hasMissingOpData, missingStartupOps);
+						let first = summarizer.summarizeOnDemand({ reason: "test" });
+						const firstSubmit = await first.summarySubmitted;
+						assert(firstSubmit.success);
+						if (missingStartupOps) {
+							mockLogger.assertMatchNone([
+								{ eventName: "Running:IncrementalSummaryViolation" },
+							]);
+						} else {
+							mockLogger.assertMatchAny([
+								{ eventName: "Running:IncrementalSummaryViolation" },
+							]);
+						}
+						assert.equal(
+							heuristicData.hasMissingOpData,
+							missingStartupOps,
+							"submission alone must not clear uncertainty",
+						);
+						if (nackFirstAttempt) {
+							await emitNack();
+							const nack = await first.receivedSummaryAckOrNack;
+							assert.equal(nack.success, false);
+							assert.equal(
+								heuristicData.hasMissingOpData,
+								true,
+								"nack must preserve uncertainty",
+							);
+							const countsAfterNack =
+								heuristicData.numRuntimeOps + heuristicData.numNonRuntimeOps;
+							mockLogger.clear();
+
+							first = summarizer.summarizeOnDemand({ reason: "retry after nack" });
+							const retrySubmit = await first.summarySubmitted;
+							assert(retrySubmit.success);
+							assert.equal(
+								heuristicData.opsSinceLastSummary,
+								countsAfterNack,
+								"retry must retain unacknowledged counts",
+							);
+							assert.equal(
+								heuristicData.hasMissingOpData,
+								true,
+								"retry submission must preserve uncertainty",
+							);
+							mockLogger.assertMatchNone([
+								{ eventName: "Running:IncrementalSummaryViolation" },
+							]);
+						}
+
+						// Ops arriving while waiting for the ack must survive the counter reset.
+						await emitNextOp();
+						await emitAck();
+						const firstAck = await first.receivedSummaryAckOrNack;
+						assert(firstAck.success);
+						assert.equal(heuristicData.hasMissingOpData, false);
+						assert.equal(heuristicData.numRuntimeOps, 1);
+						mockLogger.clear();
+
+						const second = summarizer.summarizeOnDemand({ reason: "test after ack" });
+						const secondSubmit = await second.summarySubmitted;
+						assert(secondSubmit.success);
+						mockLogger.assertMatchAny([{ eventName: "Running:IncrementalSummaryViolation" }]);
+						await emitAck();
+						const secondAck = await second.receivedSummaryAckOrNack;
+						assert(secondAck.success);
+						summarizer.dispose();
+					});
+				}
 			});
 
 			describe("Summary Schedule", () => {
@@ -1177,6 +1285,43 @@ describe("Runtime", () => {
 					);
 				});
 
+				it("returns submission, broadcast, and NACK from the final on-demand attempt", async () => {
+					const results = summarizer.summarizeOnDemand({ reason, retryOnFailure: true });
+					assertRunCounts(1, 0);
+					const firstClientSequenceNumber = lastClientSeq;
+					const firstSummarySequenceNumber = lastSummarySeq;
+					await emitNack(0);
+					assertRunCounts(2, 0);
+					const finalClientSequenceNumber = lastClientSeq;
+					const finalSummarySequenceNumber = lastSummarySeq;
+					assert.notStrictEqual(finalClientSequenceNumber, firstClientSequenceNumber);
+					assert.notStrictEqual(finalSummarySequenceNumber, firstSummarySequenceNumber);
+					await emitNack();
+
+					const [submitted, broadcast, acknowledgement] = await Promise.all([
+						results.summarySubmitted,
+						results.summaryOpBroadcasted,
+						results.receivedSummaryAckOrNack,
+					]);
+					assert(submitted.success && submitted.data.stage === "submit");
+					assert.strictEqual(submitted.data.clientSequenceNumber, finalClientSequenceNumber);
+					assert(broadcast.success);
+					assert.strictEqual(
+						broadcast.data.summarizeOp.clientSequenceNumber,
+						finalClientSequenceNumber,
+					);
+					assert.strictEqual(
+						broadcast.data.summarizeOp.sequenceNumber,
+						finalSummarySequenceNumber,
+					);
+					assert(!acknowledgement.success && acknowledgement.data !== undefined);
+					assert.strictEqual(
+						acknowledgement.data.summaryNackOp.contents.summaryProposal.summarySequenceNumber,
+						finalSummarySequenceNumber,
+					);
+					assertRunCounts(2, 0, undefined, 1);
+				});
+
 				it("Should fail an on-demand summary if stopping", async () => {
 					summarizer.waitStop(true).catch(() => {});
 					const fullTree = true;
@@ -1501,6 +1646,60 @@ describe("Runtime", () => {
 			});
 
 			describe("Summary Start", () => {
+				it("marks external-ack counts unreliable until an own summary is acknowledged", async () => {
+					// An external proposal covers seq 1. Its ack arrives while startup is waiting.
+					lastRefSeq = 1;
+					emitBroadcast();
+					const startP = startRunningSummarizer(true, async () => {
+						const result = await successfulSubmitSummary();
+						assert(result.stage === "submit");
+						return {
+							...result,
+							summaryStats: {
+								...emptySummaryStats,
+								summarizedDataStoreCount: heuristicData.opsSinceLastSummary + 1,
+							},
+						};
+					});
+					await flushPromises();
+					await emitNextOp();
+					await emitAck();
+					await startP;
+					assert.equal(heuristicData.lastSuccessfulSummary.refSequenceNumber, 1);
+					assert.equal(heuristicData.hasMissingOpData, true);
+					mockLogger.clear();
+
+					const first = summarizer.summarizeOnDemand({ reason: "after external ack" });
+					const firstSubmit = await first.summarySubmitted;
+					assert(firstSubmit.success);
+					mockLogger.assertMatchNone([{ eventName: "Running:IncrementalSummaryViolation" }]);
+					assert.equal(
+						heuristicData.hasMissingOpData,
+						true,
+						"submission must not restore validation",
+					);
+					await emitNextOp();
+					await emitAck();
+					const firstAck = await first.receivedSummaryAckOrNack;
+					assert(firstAck.success);
+					assert.equal(heuristicData.hasMissingOpData, false);
+					assert.equal(
+						heuristicData.numRuntimeOps,
+						1,
+						"retain ops received after the attempt snapshot",
+					);
+					mockLogger.clear();
+
+					const second = summarizer.summarizeOnDemand({ reason: "reliable baseline" });
+					const secondSubmit = await second.summarySubmitted;
+					assert(secondSubmit.success);
+					mockLogger.assertMatchAny([{ eventName: "Running:IncrementalSummaryViolation" }]);
+					await emitAck();
+					const secondAck = await second.receivedSummaryAckOrNack;
+					assert(secondAck.success);
+					summarizer.dispose();
+				});
+
 				it("Should summarize immediately if summary ack is missing at startup", async () => {
 					assertRunCounts(0, 0);
 					// Simulate as summary op was in op stream.
@@ -1658,6 +1857,101 @@ describe("Runtime", () => {
 			});
 
 			describe("Summarize events", () => {
+				describe("Failure telemetry categories", () => {
+					for (const retryOnFailure of [false, true]) {
+						for (const failure of ["disconnect", "offline", "error", "lateCancellation"]) {
+							it(`preserves ${failure} classification (retryOnFailure: ${retryOnFailure})`, async () => {
+								const cancellation = new Deferred<"summarizerClientDisconnected">();
+								const token = {
+									cancelled: false,
+									waitCancelled: cancellation.promise,
+								};
+								const cancel = (): void => {
+									token.cancelled = true;
+									cancellation.resolve("summarizerClientDisconnected");
+								};
+								await startRunningSummarizer(
+									true,
+									failure === "offline"
+										? async () => ({
+												stage: "base",
+												referenceSequenceNumber: lastRefSeq,
+												minimumSequenceNumber: 0,
+												error: Object.assign(new RetriableSummaryError("offline"), {
+													errorType: DriverErrorTypes.offlineError,
+												}),
+											})
+										: successfulSubmitSummary,
+									token,
+								);
+								// The generator has already classified the attempt before this event.
+								summarizer.on("summarize", () => {
+									if (failure === "lateCancellation") {
+										cancel();
+									}
+								});
+								const results = summarizer.summarizeOnDemand({
+									reason: "telemetry",
+									retryOnFailure,
+								});
+								if (failure === "disconnect") {
+									await flushPromises();
+									assertRunCounts(1, 0);
+									cancel();
+								} else if (failure !== "offline") {
+									await emitNack();
+								}
+								const result = await results.receivedSummaryAckOrNack;
+								assert.equal(result.success, false);
+								await flushPromises();
+								const category =
+									failure === "disconnect" || failure === "offline" ? "generic" : "error";
+								mockLogger.assertMatch([
+									{ eventName: "Running:Summarize_cancel", category },
+									{ eventName: "Running:SummarizeFailed", category },
+								]);
+								assert.equal(stopCall, retryOnFailure ? 1 : 0);
+								summarizer.dispose();
+							});
+						}
+					}
+
+					it("uses the final retry's classification instead of an earlier failure", async () => {
+						await startRunningSummarizer(true, async () => ({
+							stage: "base",
+							referenceSequenceNumber: lastRefSeq,
+							minimumSequenceNumber: 0,
+							error: Object.assign(new RetriableSummaryError("submit failed", 0), {
+								errorType:
+									runCount === defaultMaxAttemptsForSubmitFailures
+										? DriverErrorTypes.offlineError
+										: "testError",
+							}),
+						}));
+						const results = summarizer.summarizeOnDemand({
+							reason: "final retry telemetry",
+							retryOnFailure: true,
+						});
+						const result = await results.receivedSummaryAckOrNack;
+						assert.equal(result.success, false);
+						await flushPromises();
+						assertRunCounts(defaultMaxAttemptsForSubmitFailures, 0, undefined, 1);
+						mockLogger.assertMatch(
+							[
+								{ eventName: "Running:Summarize_cancel", category: "error" },
+								{ eventName: "Running:SummarizeFailed", category: "generic" },
+							],
+							undefined /* message */,
+							false /* inlineDetailsProp */,
+							false /* clearEventsAfterCheck */,
+						);
+						mockLogger.assertMatchNone([
+							{ eventName: "Running:SummarizeFailed", category: "error" },
+						]);
+						summarizer.dispose();
+					});
+				});
+
 				/**
 				 * Helper function that creates a promise that would resolve when "summarize" event is emitted.
 				 */

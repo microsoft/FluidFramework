@@ -76,7 +76,7 @@ async function createPair(): Promise<SharedTreeBenchmarkPair> {
 	const containerSchema = benchmarkContainerSchema(dataStructure);
 	const runtimeFactory = createDOProviderContainerRuntimeFactory({
 		schema: containerSchema,
-		minVersionForCollaboration: "2.0.0",
+		oldestSupportedClient: "2.0.0",
 		runtimeOptionOverrides: {
 			summaryOptions: { summaryConfigOverrides: { state: "disabled" } },
 		},

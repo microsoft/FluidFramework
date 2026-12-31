@@ -12,6 +12,7 @@ import type {
 	ITelemetryContext,
 	OldestSupportedClientVersion,
 } from "@fluidframework/runtime-definitions/internal";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import type { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 
 import type { IJsonCodec } from "../../codec/index.js";
@@ -70,7 +71,7 @@ export class SchemaSummarizer
 	extends VersionedSummarizer<SchemaSummaryFormatVersion>
 	implements Summarizable
 {
-	private schemaIndexLastChangedSeq: number | undefined;
+	#schemaIndexLastChangedSeq: number | undefined;
 
 	public constructor(
 		private readonly schema: MutableTreeStoredSchema,
@@ -87,7 +88,7 @@ export class SchemaSummarizer
 		this.schema.events.on("afterSchemaChange", () => {
 			// Invalidate the cache, as we need to regenerate the blob if the schema changes
 			// We are assuming that schema changes from remote ops are valid, as we are in a summarization context.
-			this.schemaIndexLastChangedSeq = collabWindow.getCurrentSeq();
+			this.#schemaIndexLastChangedSeq = collabWindow.getCurrentSeq();
 		});
 	}
 
@@ -97,14 +98,15 @@ export class SchemaSummarizer
 		trackState?: boolean;
 		telemetryContext?: ITelemetryContext;
 		incrementalSummaryContext?: IExperimentalIncrementalSummaryContext;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		builder: SummaryTreeBuilder;
 	}): void {
 		const { builder, incrementalSummaryContext, stringify, fullTree = false } = props;
 		if (
 			!fullTree &&
 			incrementalSummaryContext !== undefined &&
-			this.schemaIndexLastChangedSeq !== undefined &&
-			incrementalSummaryContext.latestSummarySequenceNumber >= this.schemaIndexLastChangedSeq
+			this.#schemaIndexLastChangedSeq !== undefined &&
+			incrementalSummaryContext.latestSummarySequenceNumber >= this.#schemaIndexLastChangedSeq
 		) {
 			builder.addHandle(
 				schemaStringKey,
@@ -134,6 +136,6 @@ export class SchemaSummarizer
 		// Currently no Fluid handles are used, so just use JSON.parse.
 		const decoded = this.codec.decode(JSON.parse(schemaString));
 		this.schema.apply(decoded);
-		this.schemaIndexLastChangedSeq = 0;
+		this.#schemaIndexLastChangedSeq = 0;
 	}
 }

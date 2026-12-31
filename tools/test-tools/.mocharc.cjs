@@ -6,7 +6,6 @@
 "use strict";
 
 const config = {
-	"exit": true,
 	"recursive": true,
 	"unhandled-rejections": "strict",
 	"forbid-only": true,

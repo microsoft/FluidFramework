@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import {
 	createIdCompressor,
+	SerializationVersion,
 	serializeIdCompressor,
 } from "@fluidframework/id-compressor/internal";
 import {
@@ -36,6 +37,10 @@ class State extends sf.object("State", {
 	right: sf.types([Items], { custom: { [incrementalSummaryHint]: true } }),
 }) {}
 const configuration = new TreeViewConfigurationAlpha({ schema: State });
+const shouldEncodeIncrementally = incrementalEncodingPolicyForAllowedTypes({
+	root: configuration.root,
+	definitions: configuration.definitions,
+});
 type Summary = ReturnType<DirectSharedTreeClient["tree"]["kernel"]["getSummary"]>;
 type SummaryContext = Parameters<DirectSharedTreeClient["tree"]["kernel"]["getSummary"]>[0];
 
@@ -128,7 +133,7 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 			document === undefined,
 			{
 				summaryIdleMs: 60_000,
-				shouldEncodeIncrementally: incrementalEncodingPolicyForAllowedTypes(configuration),
+				shouldEncodeIncrementally,
 			},
 		);
 		clients.push(host);
@@ -474,7 +479,7 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 	for (const version of [2, 3]) {
 		it(`loads version ${version} summaries and establishes a new full baseline before reusing chunks`, async () => {
 			const writer = await open();
-			const compressor = createIdCompressor();
+			const compressor = createIdCompressor(SerializationVersion.V3);
 			let sequenceNumber = -1;
 			// Replay through the previous host's configuration, not just a relabeled new snapshot.
 			const legacy = createDirectSharedTree({
@@ -483,8 +488,7 @@ describe("DirectSharedTreeClient incremental summaries", () => {
 					? {
 							treeEncodeType: TreeCompressionStrategy.CompressedIncremental,
 							minVersionForCollab: FluidClientVersion.v2_74,
-							shouldEncodeIncrementally:
-								incrementalEncodingPolicyForAllowedTypes(configuration),
+							shouldEncodeIncrementally,
 						}
 					: {}),
 				idCompressor: compressor,

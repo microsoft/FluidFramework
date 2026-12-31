@@ -11,22 +11,22 @@ import { assert } from "@fluidframework/core-utils/internal";
  */
 export class MapWithExpiration<TKey = any, TValue = any> extends Map<TKey, TValue> {
 	/** Timestamps (as epoch ms numbers) of when each key was last refreshed */
-	private readonly lastRefreshedTimes = new Map<TKey, number>();
+	readonly #lastRefreshedTimes = new Map<TKey, number>();
 
 	constructor(private readonly expiryMs: number) {
 		super();
 	}
 
-	private refresh(key: TKey): void {
-		this.lastRefreshedTimes.set(key, Date.now());
+	#refresh(key: TKey): void {
+		this.#lastRefreshedTimes.set(key, Date.now());
 	}
 
 	/**
 	 * Returns true if the key is present and expired, false if it's not expired, and undefined if it's not found
 	 * If cleanUp is passed as true, then delete any expired entry before returning.
 	 */
-	private checkExpiry(key: TKey, cleanUp: boolean = false): boolean | undefined {
-		const refreshTime = this.lastRefreshedTimes.get(key);
+	#checkExpiry(key: TKey, cleanUp: boolean = false): boolean | undefined {
+		const refreshTime = this.#lastRefreshedTimes.get(key);
 		assert(
 			(refreshTime !== undefined) === super.has(key),
 			0x50c /* freshness map out of sync */,
@@ -42,39 +42,39 @@ export class MapWithExpiration<TKey = any, TValue = any> extends Map<TKey, TValu
 		return expired;
 	}
 
-	private clearExpiredEntries(): void {
+	#clearExpiredEntries(): void {
 		// forEach clears out any expired entries
 		this.forEach(() => {});
 	}
 
 	get size(): number {
-		this.clearExpiredEntries();
+		this.#clearExpiredEntries();
 		return super.size;
 	}
 
 	has(key: TKey): boolean {
-		this.checkExpiry(key, true /* cleanUp */);
+		this.#checkExpiry(key, true /* cleanUp */);
 		return super.has(key);
 	}
 
 	get(key: TKey): TValue | undefined {
-		this.checkExpiry(key, true /* cleanUp */);
+		this.#checkExpiry(key, true /* cleanUp */);
 		return super.get(key);
 	}
 
 	set(key: TKey, value: TValue): this {
 		// Sliding window expiration policy (on write)
-		this.refresh(key);
+		this.#refresh(key);
 		return super.set(key, value);
 	}
 
 	delete(key: TKey): boolean {
-		this.lastRefreshedTimes.delete(key);
+		this.#lastRefreshedTimes.delete(key);
 		return super.delete(key);
 	}
 
 	clear(): void {
-		this.lastRefreshedTimes.clear();
+		this.#lastRefreshedTimes.clear();
 		super.clear();
 	}
 
@@ -85,7 +85,7 @@ export class MapWithExpiration<TKey = any, TValue = any> extends Map<TKey, TValu
 		const expiredKeys: TKey[] = [];
 		super.forEach(
 			(v, k, m) => {
-				if (this.checkExpiry(k) === true) {
+				if (this.#checkExpiry(k) === true) {
 					expiredKeys.push(k);
 				} else {
 					callbackfn.bind(thisArg)(v, k, m);
@@ -101,24 +101,24 @@ export class MapWithExpiration<TKey = any, TValue = any> extends Map<TKey, TValu
 	}
 
 	entries(): IterableIterator<[TKey, TValue]> {
-		this.clearExpiredEntries();
+		this.#clearExpiredEntries();
 		return super.entries();
 	}
 	keys(): IterableIterator<TKey> {
-		this.clearExpiredEntries();
+		this.#clearExpiredEntries();
 		return super.keys();
 	}
 	values(): IterableIterator<TValue> {
-		this.clearExpiredEntries();
+		this.#clearExpiredEntries();
 		return super.values();
 	}
 	[Symbol.iterator](): IterableIterator<[TKey, TValue]> {
-		this.clearExpiredEntries();
+		this.#clearExpiredEntries();
 		return super[Symbol.iterator]();
 	}
 
 	valueOf(): ReturnType<typeof Map.valueOf> {
-		this.clearExpiredEntries();
+		this.#clearExpiredEntries();
 		return super.valueOf();
 	}
 }

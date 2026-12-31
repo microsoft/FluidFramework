@@ -32,7 +32,7 @@ import {
 	flexTreeSlot,
 } from "./flexTreeTypes.js";
 import { LazyEntity } from "./lazyEntity.js";
-import { makeField } from "./lazyField.js";
+import { getCachedField, makeField } from "./lazyField.js";
 import { currentObserver } from "./observer.js";
 
 /**
@@ -76,7 +76,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 	// Using JS private here prevents it from showing up as a enumerable own property, or conflicting with struct fields.
 	readonly #removeDeleteCallback: () => void;
 
-	private readonly storedSchema: TreeNodeStoredSchema;
+	readonly #storedSchema: TreeNodeStoredSchema;
 
 	public constructor(
 		context: Context,
@@ -86,7 +86,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		anchor: Anchor,
 	) {
 		super(context, cursor, anchor);
-		this.storedSchema =
+		this.#storedSchema =
 			context.schema.nodeSchema.get(this.type) ?? fail(0xb14 /* missing schema */);
 		assert(cursor.mode === CursorLocationType.Nodes, 0x783 /* must be in nodes mode */);
 		anchorNode.slots.set(flexTreeSlot, this);
@@ -126,7 +126,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 					const key: FieldKey = cursor.getFieldKey();
 					const pair: [FieldKey, FlexTreeField] = [
 						key,
-						makeField(this.context, this.storedSchema.getFieldSchema(key).kind, cursor),
+						makeField(this.context, this.#storedSchema.getFieldSchema(key).kind, cursor),
 					];
 					return pair;
 				}).values();
@@ -136,19 +136,25 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 	public tryGetField(fieldKey: FieldKey): FlexTreeField | undefined {
 		currentObserver?.observeNodeField(this, fieldKey);
 
-		const schema = this.storedSchema.getFieldSchema(fieldKey);
+		const schema = this.#storedSchema.getFieldSchema(fieldKey);
 		return inCursorField(this.cursor, fieldKey, (cursor) => {
 			if (cursor.getFieldLength() === 0) {
 				return undefined;
 			}
-			return makeField(this.context, schema.kind, cursor);
+			return getCachedField(this, fieldKey) ?? makeField(this.context, schema.kind, cursor);
 		});
 	}
 
 	public getBoxed(key: FieldKey): FlexTreeField {
 		currentObserver?.observeNodeField(this, key);
 
-		const fieldSchema = this.storedSchema.getFieldSchema(key);
+		this.ensureValidForAccess();
+		const cached = getCachedField(this, key);
+		if (cached !== undefined) {
+			return cached;
+		}
+
+		const fieldSchema = this.#storedSchema.getFieldSchema(key);
 		return inCursorField(this.cursor, key, (cursor) => {
 			return makeField(this.context, fieldSchema.kind, cursor);
 		});
@@ -158,7 +164,7 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 		return mapCursorFields(this.cursor, (cursor) =>
 			makeField(
 				this.context,
-				this.storedSchema.getFieldSchema(cursor.getFieldKey()).kind,
+				this.#storedSchema.getFieldSchema(cursor.getFieldKey()).kind,
 				cursor,
 			),
 		).values();
@@ -167,11 +173,24 @@ export class LazyTreeNode extends LazyEntity<Anchor> implements HydratedFlexTree
 	public get parentField(): { readonly parent: FlexTreeField; readonly index: number } {
 		currentObserver?.observeParentOf(this);
 
-		const cursor = this.cursor;
+		this.ensureValidForAccess();
 		const index = this.anchorNode.parentIndex;
-		assert(cursor.fieldIndex === index, 0x786 /* mismatched indexes */);
 		const key = this.anchorNode.parentField;
+		const parent = this.anchorNode.parent?.slots.get(flexTreeSlot);
+		if (parent !== undefined) {
+			assert(
+				parent.context === this.context,
+				0xd96 /* Parent context must match child context */,
+			);
+			assert(parent instanceof LazyTreeNode, 0xd97 /* Expected a lazy parent node */);
+			const cached = getCachedField(parent, key);
+			if (cached !== undefined) {
+				return { parent: cached, index };
+			}
+		}
 
+		const cursor = this.cursor;
+		assert(cursor.fieldIndex === index, 0x786 /* mismatched indexes */);
 		cursor.exitNode();
 		assert(key === cursor.getFieldKey(), 0x787 /* mismatched keys */);
 		let fieldSchema: FieldKindIdentifier;

@@ -12,6 +12,7 @@ import {
 	createIdCompressor,
 	createSessionId,
 	deserializeIdCompressor,
+	SerializationVersion,
 	serializeIdCompressor,
 	type IIdCompressor,
 	type IdCreationRange,
@@ -316,8 +317,12 @@ export class DirectSharedTreeClient {
 			}
 			const compressor =
 				metadata === undefined
-					? createIdCompressor()
-					: deserializeIdCompressor(metadata.compressor, createSessionId());
+					? createIdCompressor(SerializationVersion.V3)
+					: deserializeIdCompressor(
+							metadata.compressor,
+							createSessionId(),
+							SerializationVersion.V3,
+						);
 			host = new DirectSharedTreeClient(
 				client,
 				documentId,

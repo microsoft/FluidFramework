@@ -26,6 +26,7 @@ import {
 	type TreeNodeSchema,
 } from "./treeNodeSchema.js";
 import { schemaAsTreeNodeValid } from "./treeNodeValid.js";
+import { unknownSchema, type AllowedTypesAlpha } from "./unknownSchema.js";
 
 /**
  * Schema for types allowed in some location in a tree (like a field, map entry or array).
@@ -131,7 +132,7 @@ export interface AnnotatedAllowedTypes<T = readonly AnnotatedAllowedType[]>
 	 * See {@link evaluateLazySchema} the implications of evaluating lazy schema references.
 	 *
 	 * It is recommend to work in terms of {@link TreeNodeSchema}
-	 * rather than identifiers where possible since its more type safe and it is possible that two schema with the same identifier exist.
+	 * rather than identifiers where possible since its more type safe and it is possible that two schemas with the same identifier exist.
 	 */
 	evaluateIdentifiers(): ReadonlySet<string>;
 }
@@ -188,6 +189,19 @@ export class AnnotatedAllowedTypesInternal<
 	public readonly unannotatedTypes: UnannotateAllowedTypesList<T>;
 
 	/**
+	 * Whether any allowed-type entry has a staged schema upgrade.
+	 * @remarks
+	 * Does not evaluate lazy references or inspect staging within the referenced schemas.
+	 */
+	public readonly hasStagedTypes: boolean;
+
+	/**
+	 * Whether this location tolerates undeclared stored types.
+	 * The marker is excluded from all concrete-schema enumerations.
+	 */
+	public readonly allowsUnknownTypes: boolean;
+
+	/**
 	 * True if and only if there is at least one lazy schema reference in the types arrays.
 	 */
 	private readonly isLazy: boolean;
@@ -201,9 +215,14 @@ export class AnnotatedAllowedTypesInternal<
 	private constructor(
 		public readonly types: T,
 		public readonly metadata: AllowedTypesMetadata = {},
+		allowsUnknownTypes = false,
 	) {
 		super();
+		this.allowsUnknownTypes = allowsUnknownTypes;
 		this.unannotatedTypes = types.map((type) => type.type) as typeof this.unannotatedTypes;
+		this.hasStagedTypes = types.some(
+			(type) => type.metadata.stagedSchemaUpgrade !== undefined,
+		);
 
 		// Since the array has been copied, mutations to it will not be handled correctly so freeze it.
 		// Support for such mutations could be added at a later date by making more things lazy.
@@ -229,6 +248,7 @@ export class AnnotatedAllowedTypesInternal<
 							type: evaluateLazySchema(type.type),
 						})),
 						this.metadata,
+						this.allowsUnknownTypes,
 					)
 				: (proxy as AllowedTypesFullInternalEvaluated);
 			return {
@@ -348,27 +368,42 @@ export class AnnotatedAllowedTypesInternal<
 	public static create<const T extends readonly AnnotatedAllowedType[]>(
 		types: T,
 		metadata: AllowedTypesMetadata = {},
+		allowsUnknownTypes = false,
 	): AnnotatedAllowedTypesInternal<Readonly<T>> & AllowedTypesFull<Readonly<T>> {
-		const result = new AnnotatedAllowedTypesInternal(types, metadata);
+		const result = new AnnotatedAllowedTypesInternal(types, metadata, allowsUnknownTypes);
 		return result as typeof result & UnannotateAllowedTypesList<T>;
 	}
 
-	public static createUnannotated<const T extends AllowedTypes>(
+	public static createUnannotated<const T extends AllowedTypesAlpha>(
 		types: T,
 		metadata: AllowedTypesMetadata = {},
-	): AnnotatedAllowedTypesInternal & Readonly<T> {
+	): AllowedTypesFullInternal {
 		Object.freeze(types);
-		const annotatedTypes: AnnotatedAllowedType[] = types.map(normalizeToAnnotatedAllowedType);
-		const result = AnnotatedAllowedTypesInternal.create(annotatedTypes, metadata);
-		return result as typeof result & T;
+		const annotatedTypes = types
+			.filter((type): type is LazyItem<TreeNodeSchema> => type !== unknownSchema)
+			.map(normalizeToAnnotatedAllowedType);
+		const result = AnnotatedAllowedTypesInternal.create(
+			annotatedTypes,
+			metadata,
+			types.includes(unknownSchema),
+		);
+		return result;
 	}
 
 	public static createMixed<
 		const T extends readonly (AnnotatedAllowedType | LazyItem<TreeNodeSchema>)[],
-	>(types: T, metadata: AllowedTypesMetadata = {}): AllowedTypesFullFromMixed<T> {
+	>(
+		types: T,
+		metadata: AllowedTypesMetadata = {},
+		allowsUnknownTypes = false,
+	): AllowedTypesFullFromMixed<T> {
 		Object.freeze(types);
-		const annotatedTypes: AnnotatedAllowedType[] = types.map(normalizeToAnnotatedAllowedType);
-		const result = AnnotatedAllowedTypesInternal.create(annotatedTypes, metadata);
+		const annotatedTypes = types.map(normalizeToAnnotatedAllowedType);
+		const result = AnnotatedAllowedTypesInternal.create(
+			annotatedTypes,
+			metadata,
+			allowsUnknownTypes,
+		);
 		return result as AllowedTypesFullFromMixed<T>;
 	}
 }
@@ -450,7 +485,7 @@ export class SchemaUpgrade {
  *
  * Implicitly treats a single type as an array of one type.
  *
- * Arrays of schema can be used to specify multiple types are allowed, which result in unions of those types in the Tree APIs.
+ * Arrays of schemas can be used to specify multiple types are allowed, which result in unions of those types in the Tree APIs.
  *
  * When saved into variables, avoid type-erasing the details, as doing so loses the compile time schema awareness of APIs derived from the types.
  *
@@ -544,11 +579,7 @@ export function normalizeAllowedTypesInternal(
 	return getOrCreate(cachedNormalize, type, () => {
 		const inputArray = isReadonlyArray(type) ? type : [type];
 		Object.freeze(inputArray);
-		const annotatedTypes: AnnotatedAllowedType[] = inputArray.map(
-			normalizeToAnnotatedAllowedType,
-		);
-
-		return AnnotatedAllowedTypesInternal.create(annotatedTypes);
+		return AnnotatedAllowedTypesInternal.createUnannotated(inputArray);
 	});
 }
 
@@ -600,7 +631,7 @@ export function checkForUninitializedSchema(
  * Indicates that the provided schema is the "most derived" version in its class hierarchy.
  *
  * @param oneTimeInitialize - If true this runs {@link TreeNodeValid.oneTimeInitialize} which does even more initialization and validation.
- * `oneTimeInitialize` can't safely be run until all transitively referenced schema are defined, so which cases can safely use it are more limited.
+ * `oneTimeInitialize` can't safely be run until all transitively referenced schemas are defined, so which cases can safely use it are more limited.
  * When legal for the caller to set this to true, it is preferred, but it is often not safe due to possible forward references.
  * @remarks
  * See {@link MostDerivedData} and {@link SchemaFactory} for details on what a "most derived" schema is and why it matters.
@@ -620,7 +651,7 @@ export function markSchemaMostDerived(
 	schema: TreeNodeSchema,
 	oneTimeInitialize = false,
 ): void {
-	// Leaf schema are not classes, and thus do not need to be marked as most derived.
+	// Leaf schemas are not classes, and thus do not need to be marked as most derived.
 	if (schema.kind === NodeKind.Leaf) {
 		return;
 	}
@@ -653,7 +684,7 @@ export type TreeNodeFromImplicitAllowedTypes<
  * When a schema is used to describe data which is an input into an API, the API is {@link https://en.wikipedia.org/wiki/Type_variance | contravariant} over the schema.
  * (See also {@link https://www.typescriptlang.org/docs/handbook/2/generics.html#variance-annotations | TypeScript Variance Annotations}).
  *
- * Since these schema are expressed using TypeScript types, it is possible for the user of the API to provide non-exact values of these types which has implications that depended on the variance.
+ * Since these schemas are expressed using TypeScript types, it is possible for the user of the API to provide non-exact values of these types which has implications that depended on the variance.
  *
  * Consider a field with schema type of `A | B` (where A and B are types of schema).
  *

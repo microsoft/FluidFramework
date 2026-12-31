@@ -19,6 +19,7 @@ import type {
 } from "@fluidframework/runtime-definitions/internal";
 import type { IFluidSerializer } from "@fluidframework/shared-object-base/internal";
 import {
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	SharedObject,
 	createSingleBlobSummary,
 } from "@fluidframework/shared-object-base/internal";
@@ -122,10 +123,10 @@ interface IConsensusRegisterCollectionInternalEvents {
 
 /**
  * {@inheritDoc IConsensusRegisterCollection}
- * @deprecated Use {@link IConsensusRegisterCollection} for typing and {@link ConsensusRegisterCollectionFactory} to create instances. This implementation class will be removed in a future release.
- * @legacy @beta
+ * @internal
  */
 export class ConsensusRegisterCollection<T>
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	extends SharedObject<IConsensusRegisterCollectionEvents>
 	implements IConsensusRegisterCollection<T>
 {
@@ -160,7 +161,7 @@ export class ConsensusRegisterCollection<T>
 		}
 
 		if (!this.isAttached()) {
-			this.processInboundWrite(key, value, 0, 0, true);
+			this.#processInboundWrite(key, value, 0, 0, true);
 			return true;
 		}
 
@@ -224,7 +225,7 @@ export class ConsensusRegisterCollection<T>
 	 */
 	public read(key: string, readPolicy: ReadPolicy = ReadPolicy.Atomic): T | undefined {
 		if (readPolicy === ReadPolicy.Atomic) {
-			return this.readAtomic(key);
+			return this.#readAtomic(key);
 		}
 
 		const versions = this.readVersions(key);
@@ -255,9 +256,6 @@ export class ConsensusRegisterCollection<T>
 		return createSingleBlobSummary(snapshotFileName, this.stringify(dataObj, serializer));
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObject.loadCore}
-	 */
 	protected async loadCore(storage: IChannelStorageService): Promise<void> {
 		const blob = await storage.readBlob(snapshotFileName);
 		const header = bufferToString(blob, "utf8");
@@ -308,7 +306,7 @@ export class ConsensusRegisterCollection<T>
 					const value = incomingOpMatchesPlainFormat<T>(op)
 						? op.value.value
 						: (this.parse(op.serializedValue, this.serializer) as T);
-					const isWinner = this.processInboundWrite(
+					const isWinner = this.#processInboundWrite(
 						op.key,
 						value,
 						refSeqWhenCreated,
@@ -336,7 +334,7 @@ export class ConsensusRegisterCollection<T>
 		}
 	}
 
-	private readAtomic(key: string): T | undefined {
+	#readAtomic(key: string): T | undefined {
 		const data = this.data.get(key);
 		return data?.atomic.value.value;
 	}
@@ -349,7 +347,7 @@ export class ConsensusRegisterCollection<T>
 	 * @param sequenceNumber - Sequence Number of this write op
 	 * @param local - Did this write originate on this client
 	 */
-	private processInboundWrite(
+	#processInboundWrite(
 		key: string,
 		value: T,
 		refSeq: number,

@@ -17,6 +17,7 @@ import type {
 	AttributionKey,
 	ISummaryTreeWithStats,
 } from "@fluidframework/runtime-definitions/internal";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 
 import { OpStreamAttributor, type IAttributor } from "./attributor.js";
@@ -31,7 +32,7 @@ export class RuntimeAttributor implements IRuntimeAttributor {
 
 	public get(key: AttributionKey): AttributionInfo {
 		assert(
-			this.opAttributor !== undefined,
+			this.#opAttributor !== undefined,
 			0x509 /* RuntimeAttributor must be initialized before getAttributionInfo can be called */,
 		);
 
@@ -48,7 +49,7 @@ export class RuntimeAttributor implements IRuntimeAttributor {
 			throw new Error("Attribution of local keys is not yet supported.");
 		}
 
-		return this.opAttributor.getAttributionInfo(key.seq);
+		return this.#opAttributor.getAttributionInfo(key.seq);
 	}
 
 	public has(key: AttributionKey): boolean {
@@ -60,15 +61,15 @@ export class RuntimeAttributor implements IRuntimeAttributor {
 			return false;
 		}
 
-		return this.opAttributor?.tryGetAttributionInfo(key.seq) !== undefined;
+		return this.#opAttributor?.tryGetAttributionInfo(key.seq) !== undefined;
 	}
 
-	private encoder: Encoder<IAttributor, string> = {
+	#encoder: Encoder<IAttributor, string> = {
 		encode: unreachableCase,
 		decode: unreachableCase,
 	};
 
-	private opAttributor: IAttributor | undefined;
+	#opAttributor: IAttributor | undefined;
 	public isEnabled = true;
 
 	public async initialize(
@@ -77,7 +78,7 @@ export class RuntimeAttributor implements IRuntimeAttributor {
 		baseSnapshotForAttributorTree: ISnapshotTree | undefined,
 		readBlob: (id: string) => Promise<ArrayBufferLike>,
 	): Promise<void> {
-		this.encoder = chain(
+		this.#encoder = chain(
 			new AttributorSerializer(
 				(entries) => new OpStreamAttributor(deltaManager, quorum, entries),
 				deltaEncoder,
@@ -86,7 +87,7 @@ export class RuntimeAttributor implements IRuntimeAttributor {
 		);
 
 		if (baseSnapshotForAttributorTree === undefined) {
-			this.opAttributor = new OpStreamAttributor(deltaManager, quorum);
+			this.#opAttributor = new OpStreamAttributor(deltaManager, quorum);
 		} else {
 			const id: string | undefined = baseSnapshotForAttributorTree.blobs[opBlobName];
 			assert(
@@ -95,17 +96,18 @@ export class RuntimeAttributor implements IRuntimeAttributor {
 			);
 			const blobContents = await readBlob(id);
 			const attributorSnapshot = bufferToString(blobContents, "utf8");
-			this.opAttributor = this.encoder.decode(attributorSnapshot);
+			this.#opAttributor = this.#encoder.decode(attributorSnapshot);
 		}
 	}
 
 	public summarizeOpAttributor(): ISummaryTreeWithStats {
 		assert(
-			this.opAttributor !== undefined,
+			this.#opAttributor !== undefined,
 			0xa1d /* RuntimeAttributor should be initialized before summarization */,
 		);
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		const builder = new SummaryTreeBuilder();
-		builder.addBlob(opBlobName, this.encoder.encode(this.opAttributor));
+		builder.addBlob(opBlobName, this.#encoder.encode(this.#opAttributor));
 		return builder.getSummaryTree();
 	}
 }

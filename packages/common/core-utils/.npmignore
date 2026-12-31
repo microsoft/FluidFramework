@@ -2,6 +2,6 @@ nyc
 *.log
 **/*.tsbuildinfo
 src/test
-dist/test
+dist
 lib/test
 **/_api-extractor-temp/**

@@ -54,10 +54,7 @@ export interface IOutboxConfig {
 export interface IOutboxParameters {
 	readonly shouldSend: () => boolean;
 	readonly pendingStateManager: PendingStateManager;
-	readonly submitBatchFn:
-		| ((batch: IBatchMessage[], referenceSequenceNumber?: number) => number)
-		| undefined;
-	readonly legacySendBatchFn: (batch: OutboundBatch) => number;
+	readonly submitBatchFn: (batch: IBatchMessage[], referenceSequenceNumber?: number) => number;
 	readonly config: IOutboxConfig;
 	readonly compressor: OpCompressor;
 	readonly splitter: OpSplitter;
@@ -194,11 +191,11 @@ export const estimateSocketSize = (batch: OutboundBatch): number => {
  * to support slight variation in semantics for each batch (e.g. support for rebasing or grouping).
  */
 export class Outbox {
-	private readonly logger: TelemetryLoggerExt;
-	private readonly mainBatch: BatchManager;
-	private readonly blobAttachBatch: BatchManager;
-	private batchRebasesToReport = 5;
-	private rebasing = false;
+	readonly #logger: TelemetryLoggerExt;
+	readonly #mainBatch: BatchManager;
+	readonly #blobAttachBatch: BatchManager;
+	#batchRebasesToReport = 5;
+	#rebasing = false;
 
 	/**
 	 * Track the number of ops which were detected to have a mismatched
@@ -206,26 +203,28 @@ export class Outbox {
 	 *
 	 * This should be removed as part of ADO:2322
 	 */
-	private readonly maxMismatchedOpsToReport = 3;
-	private mismatchedOpsReported = 0;
+	readonly #maxMismatchedOpsToReport = 3;
+	#mismatchedOpsReported = 0;
+	readonly #params: IOutboxParameters;
 
-	constructor(private readonly params: IOutboxParameters) {
-		this.logger = createChildLogger({ logger: params.logger, namespace: "Outbox" });
+	constructor(params: IOutboxParameters) {
+		this.#params = params;
+		this.#logger = createChildLogger({ logger: params.logger, namespace: "Outbox" });
 
-		this.mainBatch = new BatchManager({ disableGroupedBatching: false });
-		this.blobAttachBatch = new BatchManager({ disableGroupedBatching: true });
+		this.#mainBatch = new BatchManager({ disableGroupedBatching: false });
+		this.#blobAttachBatch = new BatchManager({ disableGroupedBatching: true });
 	}
 
 	public get messageCount(): number {
-		return this.mainBatch.length + this.blobAttachBatch.length;
+		return this.#mainBatch.length + this.#blobAttachBatch.length;
 	}
 
 	public get mainBatchMessageCount(): number {
-		return this.mainBatch.length;
+		return this.#mainBatch.length;
 	}
 
 	public get blobAttachBatchMessageCount(): number {
-		return this.blobAttachBatch.length;
+		return this.#blobAttachBatch.length;
 	}
 
 	public get isEmpty(): boolean {
@@ -233,7 +232,9 @@ export class Outbox {
 	}
 
 	public containsUserChanges(): boolean {
-		return this.mainBatch.containsUserChanges() || this.blobAttachBatch.containsUserChanges();
+		return (
+			this.#mainBatch.containsUserChanges() || this.#blobAttachBatch.containsUserChanges()
+		);
 	}
 
 	/**
@@ -247,15 +248,15 @@ export class Outbox {
 	 * last message processed by the ContainerRuntime. In the absence of op reentrancy, this
 	 * pair will remain stable during a single JS turn during which the batch is being built up.
 	 */
-	private outboxSequenceNumberCoherencyCheck(): void {
-		const mainBatchSeqNums = this.mainBatch.sequenceNumbers;
-		const blobAttachSeqNums = this.blobAttachBatch.sequenceNumbers;
+	#outboxSequenceNumberCoherencyCheck(): void {
+		const mainBatchSeqNums = this.#mainBatch.sequenceNumbers;
+		const blobAttachSeqNums = this.#blobAttachBatch.sequenceNumbers;
 		assert(
 			sequenceNumbersMatch(mainBatchSeqNums, blobAttachSeqNums),
 			0x58d /* Reference sequence numbers from both batches must be in sync */,
 		);
 
-		const currentSequenceNumbers = this.params.getCurrentSequenceNumbers();
+		const currentSequenceNumbers = this.#params.getCurrentSequenceNumbers();
 
 		if (
 			sequenceNumbersMatch(mainBatchSeqNums, currentSequenceNumbers) &&
@@ -268,7 +269,7 @@ export class Outbox {
 		// Reference and/or Client sequence number will be advancing while processing this batch,
 		// so we can't use this check to detect wrongdoing. But we will still log via telemetry.
 		// This is rare, and the reentrancy will be handled during Flush.
-		const expectedDueToReentrancy = this.isContextReentrant();
+		const expectedDueToReentrancy = this.#isContextReentrant();
 
 		const errorWrapper = new Lazy(() =>
 			getLongStack(() =>
@@ -278,8 +279,8 @@ export class Outbox {
 				),
 			),
 		);
-		if (++this.mismatchedOpsReported <= this.maxMismatchedOpsToReport) {
-			this.logger.sendTelemetryEvent(
+		if (++this.#mismatchedOpsReported <= this.#maxMismatchedOpsToReport) {
+			this.#logger.sendTelemetryEvent(
 				{
 					// Only log error if this is truly unexpected
 					category: expectedDueToReentrancy ? "generic" : "error",
@@ -307,25 +308,22 @@ export class Outbox {
 	}
 
 	public submit(message: LocalBatchMessage): void {
-		this.outboxSequenceNumberCoherencyCheck();
+		this.#outboxSequenceNumberCoherencyCheck();
 
-		this.addMessageToBatchManager(this.mainBatch, message);
+		this.#addMessageToBatchManager(this.#mainBatch, message);
 	}
 
 	public submitBlobAttach(message: LocalBatchMessage): void {
-		this.outboxSequenceNumberCoherencyCheck();
+		this.#outboxSequenceNumberCoherencyCheck();
 
-		this.addMessageToBatchManager(this.blobAttachBatch, message);
+		this.#addMessageToBatchManager(this.#blobAttachBatch, message);
 	}
 
-	private addMessageToBatchManager(
-		batchManager: BatchManager,
-		message: LocalBatchMessage,
-	): void {
+	#addMessageToBatchManager(batchManager: BatchManager, message: LocalBatchMessage): void {
 		batchManager.push(
 			message,
-			this.isContextReentrant(),
-			this.params.getCurrentSequenceNumbers().clientSequenceNumber,
+			this.#isContextReentrant(),
+			this.#params.getCurrentSequenceNumbers().clientSequenceNumber,
 		);
 	}
 
@@ -339,8 +337,8 @@ export class Outbox {
 	public flush(resubmitInfo?: BatchResubmitInfo): void {
 		// We have nothing to flush if all batchManagers are empty, and we we're not needing to resubmit an empty batch placeholder
 		if (
-			this.blobAttachBatch.empty &&
-			this.mainBatch.empty &&
+			this.#blobAttachBatch.empty &&
+			this.#mainBatch.empty &&
 			resubmitInfo?.batchId === undefined
 		) {
 			// Note that it's possible that there are unfinalized ranges in the ID Compressor,
@@ -349,14 +347,14 @@ export class Outbox {
 		}
 
 		assert(
-			!this.isContextReentrant(),
+			!this.#isContextReentrant(),
 			0xb7b /* Flushing must not happen while incoming changes are being processed */,
 		);
-		this.flushAll(resubmitInfo);
+		this.#flushAll(resubmitInfo);
 	}
 
-	private flushAll(resubmitInfo?: BatchResubmitInfo): void {
-		const allBatchesEmpty = this.blobAttachBatch.empty && this.mainBatch.empty;
+	#flushAll(resubmitInfo?: BatchResubmitInfo): void {
+		const allBatchesEmpty = this.#blobAttachBatch.empty && this.#mainBatch.empty;
 		if (allBatchesEmpty) {
 			// If we're resubmitting with a batchId and all batches are empty, we need to flush an empty batch.
 			// Note that we currently resubmit one batch at a time, so on resubmit, 1 of the 2 batches will *always* be empty.
@@ -364,37 +362,34 @@ export class Outbox {
 			// by the rest of the system, including remote clients.
 			// In some cases we *must* resubmit the empty batch (to match up with a non-empty version tracked locally by a container fork), so we do it always.
 			if (resubmitInfo?.batchId !== undefined) {
-				this.flushEmptyBatch(resubmitInfo.batchId, resubmitInfo.staged);
+				this.#flushEmptyBatch(resubmitInfo.batchId, resubmitInfo.staged);
 			}
 			return;
 		}
 
-		this.flushInternal(this.blobAttachBatch, resubmitInfo);
-		this.flushInternal(this.mainBatch, resubmitInfo);
+		this.#flushInternal(this.#blobAttachBatch, resubmitInfo);
+		this.#flushInternal(this.#mainBatch, resubmitInfo);
 	}
 
-	private flushEmptyBatch(
-		resubmittingBatchId: BatchId,
-		resubmittingStagedBatch: boolean,
-	): void {
+	#flushEmptyBatch(resubmittingBatchId: BatchId, resubmittingStagedBatch: boolean): void {
 		const referenceSequenceNumber =
-			this.params.getCurrentSequenceNumbers().referenceSequenceNumber;
+			this.#params.getCurrentSequenceNumbers().referenceSequenceNumber;
 		assert(
 			referenceSequenceNumber !== undefined,
 			0xa01 /* reference sequence number should be defined */,
 		);
 		const { outboundBatch, placeholderMessage } =
-			this.params.groupingManager.createEmptyGroupedBatch(
+			this.#params.groupingManager.createEmptyGroupedBatch(
 				resubmittingBatchId,
 				referenceSequenceNumber,
 			);
 		let clientSequenceNumber: number | undefined;
-		if (this.params.shouldSend() && !resubmittingStagedBatch) {
-			clientSequenceNumber = this.sendBatch(outboundBatch);
+		if (this.#params.shouldSend() && !resubmittingStagedBatch) {
+			clientSequenceNumber = this.#sendBatch(outboundBatch);
 		}
 
 		// Push the empty batch placeholder to the PendingStateManager
-		this.params.pendingStateManager.onFlushEmptyBatch(
+		this.#params.pendingStateManager.onFlushEmptyBatch(
 			placeholderMessage,
 			clientSequenceNumber,
 			resubmittingStagedBatch,
@@ -402,7 +397,7 @@ export class Outbox {
 		return;
 	}
 
-	private flushInternal(
+	#flushInternal(
 		batchManager: BatchManager,
 		resubmitInfo?: BatchResubmitInfo, // undefined if not resubmitting
 	): void {
@@ -421,13 +416,13 @@ export class Outbox {
 
 		const groupingEnabled =
 			!batchManager.options.disableGroupedBatching &&
-			this.params.groupingManager.groupedBatchingEnabled();
+			this.#params.groupingManager.groupedBatchingEnabled();
 		if (rawBatch.hasReentrantOps === true) {
 			assert(
 				resubmitInfo === undefined,
 				0xcf2 /* Re-submitting a batch with reentrant ops is not supported */,
 			);
-			assert(!this.rebasing, 0x6fa /* A rebased batch should never have reentrant ops */);
+			assert(!this.#rebasing, 0x6fa /* A rebased batch should never have reentrant ops */);
 			// Rebase the current batch (resubmit the ops one-by-one) and then reinvoke flushInternal.
 			// If a batch contains reentrant ops (ops created as a result from processing another op)
 			// it needs to be rebased so that we can ensure consistent reference sequence numbers
@@ -435,14 +430,14 @@ export class Outbox {
 			// Note: Since this is happening in the same turn the ops were originally created with,
 			// and they haven't gone to PendingStateManager yet, we can just let them respect
 			// ContainerRuntime.inStagingMode.  So we do not plumb local 'staged' variable through here.
-			this.rebase(rawBatch, batchManager);
+			this.#rebase(rawBatch, batchManager);
 			return;
 		}
 
 		// Did we disconnect? (i.e. is shouldSend false?)
 		// If so, do nothing, as pending state manager will resubmit it correctly on reconnect.
 		// Because flush() is a task that executes async (on clean stack), we can get here in disconnected state.
-		const shouldSendNow = this.params.shouldSend() && !staged;
+		const shouldSendNow = this.#params.shouldSend() && !staged;
 		let clientSequenceNumber: number | undefined;
 		if (shouldSendNow) {
 			// Generate ID Allocation op just-in-time, after rebase (if any), and before addBatchMetadata,
@@ -450,14 +445,14 @@ export class Outbox {
 			// This ensures the refSeq is correct (matching the rest of the batch) and that
 			// ID ranges aren't lost during rebase (since reSubmit drops IdAllocation ops).
 			// Only generate for non-staged batches — ID alloc ops are always non-staged.
-			const idAllocMsg = this.params.generateIdAllocationOp();
+			const idAllocMsg = this.#params.generateIdAllocationOp();
 			if (idAllocMsg !== undefined) {
 				rawBatch = { ...rawBatch, messages: [idAllocMsg, ...rawBatch.messages] };
 			}
 			addBatchMetadata(rawBatch, resubmitInfo?.batchId);
-			const virtualizedBatch = this.virtualizeBatch(rawBatch, groupingEnabled);
+			const virtualizedBatch = this.#virtualizeBatch(rawBatch, groupingEnabled);
 
-			clientSequenceNumber = this.sendBatch(virtualizedBatch);
+			clientSequenceNumber = this.#sendBatch(virtualizedBatch);
 			assert(
 				clientSequenceNumber === undefined || clientSequenceNumber >= 0,
 				0x9d2 /* unexpected negative clientSequenceNumber (empty batch should yield undefined) */,
@@ -466,7 +461,7 @@ export class Outbox {
 			addBatchMetadata(rawBatch, resubmitInfo?.batchId);
 		}
 
-		this.params.pendingStateManager.onFlushBatch(
+		this.#params.pendingStateManager.onFlushBatch(
 			rawBatch.messages,
 			clientSequenceNumber,
 			staged,
@@ -479,13 +474,13 @@ export class Outbox {
 	 *
 	 * @param rawBatch - the batch to be rebased
 	 */
-	private rebase(rawBatch: LocalBatch, batchManager: BatchManager): void {
-		assert(!this.rebasing, 0x6fb /* Reentrancy */);
+	#rebase(rawBatch: LocalBatch, batchManager: BatchManager): void {
+		assert(!this.#rebasing, 0x6fb /* Reentrancy */);
 
-		this.rebasing = true;
+		this.#rebasing = true;
 		const squash = false;
 		for (const message of rawBatch.messages) {
-			this.params.reSubmit(
+			this.#params.reSubmit(
 				{
 					runtimeOp: message.runtimeOp,
 					localOpMetadata: message.localOpMetadata,
@@ -495,8 +490,8 @@ export class Outbox {
 			);
 		}
 
-		if (this.batchRebasesToReport > 0) {
-			this.logger.sendTelemetryEvent(
+		if (this.#batchRebasesToReport > 0) {
+			this.#logger.sendTelemetryEvent(
 				{
 					eventName: "BatchRebase",
 					length: rawBatch.messages.length,
@@ -504,15 +499,15 @@ export class Outbox {
 				},
 				new UsageError("BatchRebase"),
 			);
-			this.batchRebasesToReport--;
+			this.#batchRebasesToReport--;
 		}
 
-		this.flushInternal(batchManager);
-		this.rebasing = false;
+		this.#flushInternal(batchManager);
+		this.#rebasing = false;
 	}
 
-	private isContextReentrant(): boolean {
-		return this.params.opReentrancy() && !this.rebasing;
+	#isContextReentrant(): boolean {
+		return this.#params.opReentrancy() && !this.#rebasing;
 	}
 
 	/**
@@ -528,12 +523,12 @@ export class Outbox {
 	 * - (C) A compressed singleton batch
 	 * - (D) A singleton batch containing the last chunk.
 	 */
-	private virtualizeBatch(localBatch: LocalBatch, groupingEnabled: boolean): OutboundBatch {
+	#virtualizeBatch(localBatch: LocalBatch, groupingEnabled: boolean): OutboundBatch {
 		// Shallow copy the local batch, updating the messages to be outbound messages
 		const originalBatch = localBatchToOutboundBatch(localBatch);
 
 		const originalOrGroupedBatch = groupingEnabled
-			? this.params.groupingManager.groupBatch(originalBatch)
+			? this.#params.groupingManager.groupBatch(originalBatch)
 			: originalBatch;
 
 		if (originalOrGroupedBatch.messages.length !== 1) {
@@ -546,25 +541,24 @@ export class Outbox {
 		const singletonBatch = originalOrGroupedBatch as OutboundSingletonBatch;
 
 		if (
-			this.params.config.compressionOptions.minimumBatchSizeInBytes >
-				singletonBatch.contentSizeInBytes ||
-			this.params.submitBatchFn === undefined
+			this.#params.config.compressionOptions.minimumBatchSizeInBytes >
+			singletonBatch.contentSizeInBytes
 		) {
-			// Nothing to do if compression is disabled, unnecessary or unsupported.
+			// Nothing to do if compression is disabled or unnecessary.
 			return singletonBatch;
 		}
 
-		const compressedBatch = this.params.compressor.compressBatch(singletonBatch);
+		const compressedBatch = this.#params.compressor.compressBatch(singletonBatch);
 
-		if (this.params.splitter.isBatchChunkingEnabled) {
-			return compressedBatch.contentSizeInBytes <= this.params.splitter.chunkSizeInBytes
+		if (this.#params.splitter.isBatchChunkingEnabled) {
+			return compressedBatch.contentSizeInBytes <= this.#params.splitter.chunkSizeInBytes
 				? compressedBatch
-				: this.params.splitter.splitSingletonBatchMessage(compressedBatch);
+				: this.#params.splitter.splitSingletonBatchMessage(compressedBatch);
 		}
 
 		// We want to distinguish this "BatchTooLarge" case from the generic "BatchTooLarge" case in sendBatch
-		if (compressedBatch.contentSizeInBytes >= this.params.config.maxBatchSizeInBytes) {
-			throw this.makeBatchTooLargeError(compressedBatch, "CompressionInsufficient", {
+		if (compressedBatch.contentSizeInBytes >= this.#params.config.maxBatchSizeInBytes) {
+			throw this.#makeBatchTooLargeError(compressedBatch, "CompressionInsufficient", {
 				uncompressedSizeInBytes: singletonBatch.contentSizeInBytes,
 			});
 		}
@@ -578,39 +572,27 @@ export class Outbox {
 	 * @param batch - batch to be sent
 	 * @returns the clientSequenceNumber of the start of the batch, or undefined if nothing was sent
 	 */
-	private sendBatch(batch: OutboundBatch): number | undefined {
+	#sendBatch(batch: OutboundBatch): number | undefined {
 		const length = batch.messages.length;
 		if (length === 0) {
 			return undefined; // Nothing submitted
 		}
 
 		const socketSize = estimateSocketSize(batch);
-		if (socketSize >= this.params.config.maxBatchSizeInBytes) {
-			throw this.makeBatchTooLargeError(batch, "CannotSend");
+		if (socketSize >= this.#params.config.maxBatchSizeInBytes) {
+			throw this.#makeBatchTooLargeError(batch, "CannotSend");
 		}
 
-		let clientSequenceNumber: number;
-		if (this.params.submitBatchFn === undefined) {
-			// Legacy path - supporting old loader versions. Can be removed only when LTS moves above
-			// version that has support for batches (submitBatchFn)
-			assert(
-				batch.messages[0].compression === undefined,
-				0x5a6 /* Compression should not have happened if the loader does not support it */,
-			);
-
-			clientSequenceNumber = this.params.legacySendBatchFn(batch);
-		} else {
-			assert(batch.referenceSequenceNumber !== undefined, 0x58e /* Batch must not be empty */);
-			clientSequenceNumber = this.params.submitBatchFn(
-				batch.messages.map<IBatchMessage>((message) => ({
-					contents: message.contents,
-					metadata: message.metadata,
-					compression: message.compression,
-					referenceSequenceNumber: message.referenceSequenceNumber,
-				})),
-				batch.referenceSequenceNumber,
-			);
-		}
+		assert(batch.referenceSequenceNumber !== undefined, 0x58e /* Batch must not be empty */);
+		let clientSequenceNumber = this.#params.submitBatchFn(
+			batch.messages.map<IBatchMessage>((message) => ({
+				contents: message.contents,
+				metadata: message.metadata,
+				compression: message.compression,
+				referenceSequenceNumber: message.referenceSequenceNumber,
+			})),
+			batch.referenceSequenceNumber,
+		);
 
 		// Convert from clientSequenceNumber of last message in the batch to clientSequenceNumber of first message.
 		clientSequenceNumber -= length - 1;
@@ -618,7 +600,7 @@ export class Outbox {
 		return clientSequenceNumber;
 	}
 
-	private makeBatchTooLargeError(
+	#makeBatchTooLargeError(
 		batch: OutboundBatch,
 		codepath: string,
 		moreDetails?: ITelemetryBaseProperties,
@@ -632,11 +614,11 @@ export class Outbox {
 					opCount: batch.messages.length,
 					contentSizeInBytes: batch.contentSizeInBytes,
 					socketSize: estimateSocketSize(batch),
-					maxBatchSizeInBytes: this.params.config.maxBatchSizeInBytes,
-					groupedBatchingEnabled: this.params.groupingManager.groupedBatchingEnabled(),
-					compressionOptions: JSON.stringify(this.params.config.compressionOptions),
-					chunkingEnabled: this.params.splitter.isBatchChunkingEnabled,
-					chunkSizeInBytes: this.params.splitter.chunkSizeInBytes,
+					maxBatchSizeInBytes: this.#params.config.maxBatchSizeInBytes,
+					groupedBatchingEnabled: this.#params.groupingManager.groupedBatchingEnabled(),
+					compressionOptions: JSON.stringify(this.#params.config.compressionOptions),
+					chunkingEnabled: this.#params.splitter.isBatchChunkingEnabled,
+					chunkSizeInBytes: this.#params.splitter.chunkSizeInBytes,
 					...moreDetails,
 				},
 			},
@@ -652,10 +634,10 @@ export class Outbox {
 	} {
 		// This variable is declared with a specific type so that we have a standard import of the IBatchCheckpoint type.
 		// When the type is inferred, the generated .d.ts uses a dynamic import which doesn't resolve.
-		const mainBatch: IBatchCheckpoint = this.mainBatch.checkpoint();
+		const mainBatch: IBatchCheckpoint = this.#mainBatch.checkpoint();
 		return {
 			mainBatch,
-			blobAttachBatch: this.blobAttachBatch.checkpoint(),
+			blobAttachBatch: this.#blobAttachBatch.checkpoint(),
 		};
 	}
 }

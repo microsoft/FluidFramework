@@ -3,16 +3,12 @@
  * Licensed under the MIT License.
  */
 
-import type { TreeNodeSchemaIdentifier } from "../../core/index.js";
 import type {
 	FlexTreeContext,
 	FlexTreeHydratedContext,
 } from "../../feature-libraries/index.js";
-import { brand } from "../../util/index.js";
 
-import type { AllowedTypesFullEvaluated } from "./allowedTypes.js";
 import type { TreeNodeSchema } from "./treeNodeSchema.js";
-import { walkAllowedTypes } from "./walkSchema.js";
 
 /**
  * Additional information about a collection of {@link TreeNode}s.
@@ -28,35 +24,27 @@ import { walkAllowedTypes } from "./walkSchema.js";
  * This design is the same as {@link FlexTreeContext} with its base type and {@link FlexTreeHydratedContext} extending it.
  */
 export class Context {
-	public static schemaMapFromRootSchema(
-		rootSchema: AllowedTypesFullEvaluated,
-	): ReadonlyMap<TreeNodeSchemaIdentifier, TreeNodeSchema> {
-		const schema: Map<TreeNodeSchemaIdentifier, TreeNodeSchema> = new Map();
-		walkAllowedTypes(rootSchema, {
-			node(nodeSchema) {
-				schema.set(brand(nodeSchema.identifier), nodeSchema);
-			},
-		});
-		return schema;
-	}
-
 	/**
 	 * Builds the context.
 	 * @remarks
-	 * Since this walks the schema, it must not be invoked during schema declaration or schema forward references could fail to be resolved.
+	 * Accepts precomputed lookup data without walking or initializing schema.
 	 */
 	public constructor(
 		public readonly flexContext: FlexTreeContext,
 		/**
-		 * All schema which could transitively be used under the associated node.
+		 * Runtime schemas used to create {@link TreeNode} instances from stored data.
+		 *
 		 * @remarks
-		 * While generally {@link TreeNodeSchema} are referenced as objects and thus do not need to be looked up by identifier,
-		 * there are a few cases (mainly constructing new TreeNodes from existing tree data) where such a lookup is useful.
-		 * Having this map in the context addresses this use-case.
-		 * @privateRemarks
-		 * This design mirrors how {@link FlexTreeSchema} are accessed off the {@link FlexTreeContext}, making the migration away from them simpler.
+		 * Schemas are looked up by identifier, including generated schemas for types missing from
+		 * the application's view schema.
+		 * These runtime definitions do not change compatibility checks or the stored schema.
+		 * The map contains no document state, so it can be shared across roots and contexts.
 		 */
-		public readonly schema: ReadonlyMap<TreeNodeSchemaIdentifier, TreeNodeSchema>,
+		public readonly schema: ReadonlyMap<string, TreeNodeSchema>,
+		/**
+		 * Schemas declared by the application, excluding generated runtime definitions.
+		 */
+		public readonly knownSchema: ReadonlyMap<string, TreeNodeSchema> = schema,
 	) {}
 }
 
@@ -67,8 +55,9 @@ export class Context {
 export class HydratedContext extends Context {
 	public constructor(
 		public override readonly flexContext: FlexTreeHydratedContext,
-		schema: ReadonlyMap<TreeNodeSchemaIdentifier, TreeNodeSchema>,
+		schema: ReadonlyMap<string, TreeNodeSchema>,
+		knownSchema: ReadonlyMap<string, TreeNodeSchema> = schema,
 	) {
-		super(flexContext, schema);
+		super(flexContext, schema, knownSchema);
 	}
 }

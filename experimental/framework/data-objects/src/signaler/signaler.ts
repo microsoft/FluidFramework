@@ -119,26 +119,26 @@ class InternalSignaler extends TypedEventEmitter<IErrorEvent> implements ISignal
 		});
 	}
 
-	private getSignalerSignalName(signalName: string): string {
+	#getSignalerSignalName(signalName: string): string {
 		return this.signalerId ? `${signalName}${this.signalerId}` : signalName;
 	}
 
 	// ISignaler methods
 
 	public onSignal<T>(signalName: string, listener: SignalListener<T>): ISignaler {
-		const signalerSignalName = this.getSignalerSignalName(signalName);
+		const signalerSignalName = this.#getSignalerSignalName(signalName);
 		this.emitter.on(signalerSignalName, listener);
 		return this;
 	}
 
 	public offSignal<T>(signalName: string, listener: SignalListener<T>): ISignaler {
-		const signalerSignalName = this.getSignalerSignalName(signalName);
+		const signalerSignalName = this.#getSignalerSignalName(signalName);
 		this.emitter.off(signalerSignalName, listener);
 		return this;
 	}
 
 	public submitSignal<T>(signalName: string, payload?: Jsonable<T>): void {
-		const signalerSignalName = this.getSignalerSignalName(signalName);
+		const signalerSignalName = this.#getSignalerSignalName(signalName);
 		if (this.signaler.connected) {
 			this.signaler.submitSignal(signalerSignalName, payload);
 		}
@@ -153,10 +153,10 @@ class SignalerClass
 	extends DataObject<{ Events: IErrorEvent }>
 	implements EventEmitter, ISignaler
 {
-	private _signaler: InternalSignaler | undefined;
+	#signaler: InternalSignaler | undefined;
 	private get signaler(): InternalSignaler {
-		assert(this._signaler !== undefined, 0x24b /* "internal signaler should be defined" */);
-		return this._signaler;
+		assert(this.#signaler !== undefined, 0x24b /* "internal signaler should be defined" */);
+		return this.#signaler;
 	}
 
 	public static readonly Name = "@fluid-example/signaler";
@@ -167,7 +167,7 @@ class SignalerClass
 	});
 
 	protected async hasInitialized(): Promise<void> {
-		this._signaler = new InternalSignaler(this.runtime);
+		this.#signaler = new InternalSignaler(this.runtime);
 		this.signaler.on("error", (error) => {
 			this.emit("error", error);
 		});

@@ -23,13 +23,13 @@ export class DefaultResubmitMachine<TChange> implements ResubmitMachine<TChange>
 	/**
 	 * Maps from revision of submitted commit to the pending change for that commit.
 	 */
-	private readonly pendingChanges: Map<RevisionTag, PendingChange<TChange>> = new Map();
+	readonly #pendingChanges: Map<RevisionTag, PendingChange<TChange>> = new Map();
 
 	/**
 	 * The current enrichment version for in-flight commits.
 	 * Incremented when a peer commit is sequenced.
 	 */
-	private currentEnrichment: number = 0;
+	#currentEnrichment: number = 0;
 
 	public constructor(
 		/**
@@ -44,24 +44,24 @@ export class DefaultResubmitMachine<TChange> implements ResubmitMachine<TChange>
 	) {}
 
 	public onCommitSubmitted(commit: GraphCommit<TChange>): void {
-		this.pendingChanges.set(commit.revision, {
+		this.#pendingChanges.set(commit.revision, {
 			commit,
-			lastEnrichment: this.currentEnrichment,
+			lastEnrichment: this.#currentEnrichment,
 		});
 	}
 
 	public onCommitRollback(commit: GraphCommit<TChange>): void {
-		this.pendingChanges.delete(commit.revision);
+		this.#pendingChanges.delete(commit.revision);
 	}
 
-	private updateEnrichments(
+	#updateEnrichments(
 		revision: RevisionTag,
 		getLocalCommits: () => readonly GraphCommit<TChange>[],
 	): void {
-		const pendingChange = this.pendingChanges.get(revision);
+		const pendingChange = this.#pendingChanges.get(revision);
 		if (
 			pendingChange === undefined ||
-			pendingChange.lastEnrichment === this.currentEnrichment
+			pendingChange.lastEnrichment === this.#currentEnrichment
 		) {
 			// The first commit to resubmit has a valid enrichment, so all pending commits must be valid.
 			return;
@@ -74,12 +74,12 @@ export class DefaultResubmitMachine<TChange> implements ResubmitMachine<TChange>
 			readonly newCommit: GraphCommit<TChange>;
 		}[] = [];
 		for (const newCommit of newCommits) {
-			const pending = this.getPendingChange(newCommit.revision);
+			const pending = this.#getPendingChange(newCommit.revision);
 			assert(
 				pending !== undefined,
 				0xbda /* there must be an inflight commit for each resubmit commit */,
 			);
-			const isStale = pending.lastEnrichment < this.currentEnrichment;
+			const isStale = pending.lastEnrichment < this.#currentEnrichment;
 			if (isStale) {
 				staleChanges.push({ pending, newCommit });
 			} else {
@@ -106,7 +106,7 @@ export class DefaultResubmitMachine<TChange> implements ResubmitMachine<TChange>
 			assert(enrichedChange !== undefined, 0xcc4 /* Missing enriched commit. */);
 			const enrichedCommit = { ...newCommit, change: enrichedChange };
 			pending.commit = enrichedCommit;
-			pending.lastEnrichment = this.currentEnrichment;
+			pending.lastEnrichment = this.#currentEnrichment;
 		}
 	}
 
@@ -114,14 +114,14 @@ export class DefaultResubmitMachine<TChange> implements ResubmitMachine<TChange>
 		revision: RevisionTag,
 		getLocalCommitsSince: () => readonly GraphCommit<TChange>[],
 	): GraphCommit<TChange> | undefined {
-		this.updateEnrichments(revision, getLocalCommitsSince);
-		const pendingChange = this.pendingChanges.get(revision);
+		this.#updateEnrichments(revision, getLocalCommitsSince);
+		const pendingChange = this.#pendingChanges.get(revision);
 		return pendingChange?.commit;
 	}
 
-	private getPendingChange(revision: RevisionTag): PendingChange<TChange> {
+	#getPendingChange(revision: RevisionTag): PendingChange<TChange> {
 		return (
-			this.pendingChanges.get(revision) ??
+			this.#pendingChanges.get(revision) ??
 			fail(0xc7a /* No pending change stored for this revision */)
 		);
 	}
@@ -130,10 +130,10 @@ export class DefaultResubmitMachine<TChange> implements ResubmitMachine<TChange>
 		// We no longer need to track enrichment for the commit with this revision.
 		// Note that we may have a commit for this revision even if this is not a local change,
 		// as this client and another peer may have merged the same commit from a shared branch.
-		this.pendingChanges.delete(revision);
+		this.#pendingChanges.delete(revision);
 		if (!isLocal) {
 			// A peer commit has been sequenced, invalidating the enrichment of our in-flight commits.
-			this.currentEnrichment++;
+			this.#currentEnrichment++;
 		}
 	}
 }

@@ -7,10 +7,10 @@ argument-hint: 'worktree, fixed checkpoint base, scope, and review depth'
 # Independent Checkpoint Review
 
 Use this workflow for a change set relative to a fixed checkpoint-start commit.
-For ordinary interactive branch reviews use the [review skill](../../../.claude/skills/review/SKILL.md).
+For ordinary interactive branch reviews use the [review skill](../review/SKILL.md).
 For a general design assessment without a comparison, use the relevant domain guidance instead.
 This skill supplies checkpoint orchestration, not a second review methodology.
-The coordinator and reviewer must read [shared review criteria](../../../.claude/skills/review/review-criteria.md).
+The coordinator and reviewer must read [shared review criteria](../review/review-criteria.md).
 Do not invoke the interactive review workflow's mode prompt, branch-base resolver, or nested review swarm for a checkpoint whose base and depth are already supplied.
 
 ## 1. Establish The Review Input

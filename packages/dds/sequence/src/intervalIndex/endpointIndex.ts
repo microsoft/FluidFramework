@@ -29,26 +29,26 @@ export interface IEndpointIndex extends SequenceIntervalIndex {
 }
 
 export class EndpointIndex implements IEndpointIndex {
-	private readonly endIntervals = new SequenceIntervalEndSet();
+	readonly #endIntervals = new SequenceIntervalEndSet();
 
 	constructor(private readonly sequence: ISharedSegmentSequence<any>) {}
 
 	public previousInterval(pos: number): SequenceInterval | undefined {
 		const transientInterval = createTransientIntervalFromSequence(pos, pos, this.sequence);
-		return this.endIntervals.lastAtOrBefore(transientInterval);
+		return this.#endIntervals.lastAtOrBefore(transientInterval);
 	}
 
 	public nextInterval(pos: number): SequenceInterval | undefined {
 		const transientInterval = createTransientIntervalFromSequence(pos, pos, this.sequence);
-		return this.endIntervals.firstAtOrAfter(transientInterval);
+		return this.#endIntervals.firstAtOrAfter(transientInterval);
 	}
 
 	public add(interval: SequenceInterval): void {
-		this.endIntervals.addOrUpdate(interval);
+		this.#endIntervals.addOrUpdate(interval);
 	}
 
 	public remove(interval: SequenceInterval): void {
-		this.endIntervals.remove(interval);
+		this.#endIntervals.remove(interval);
 	}
 }
 

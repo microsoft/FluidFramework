@@ -16,7 +16,10 @@ import {
 	type ILoaderProps,
 } from "@fluidframework/container-loader/internal";
 import type { LocalResolver } from "@fluidframework/local-driver/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 import {
 	ITestFluidObject,
 	getRequiredPendingLocalState,
@@ -25,6 +28,20 @@ import {
 import { createLoader } from "./utils.js";
 
 describe("PendingLocalStateStore End-to-End Tests", () => {
+	const containers = new Set<IContainer>();
+	const servers = new Set<ILocalDeltaConnectionServer>();
+
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		for (const server of servers) {
+			await server.close();
+		}
+		servers.clear();
+	});
+
 	/**
 	 * Helper function to initialize a container with test data
 	 */
@@ -36,6 +53,7 @@ describe("PendingLocalStateStore End-to-End Tests", () => {
 		loaderProps: ILoaderProps;
 	}> => {
 		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+		servers.add(deltaConnectionServer);
 		const { urlResolver, codeDetails, codeLoader, loaderProps } = createLoader({
 			deltaConnectionServer,
 		});
@@ -44,6 +62,7 @@ describe("PendingLocalStateStore End-to-End Tests", () => {
 			codeDetails,
 			...loaderProps,
 		});
+		containers.add(container);
 
 		const testFluidObject = (await container.getEntryPoint()) as ITestFluidObject;
 		assert(
@@ -108,6 +127,7 @@ describe("PendingLocalStateStore End-to-End Tests", () => {
 				request: { url },
 				pendingLocalState: storedState,
 			});
+			containers.add(frozenContainer);
 
 			const restoredTestObj = (await frozenContainer.getEntryPoint()) as ITestFluidObject;
 			assert(
@@ -192,6 +212,7 @@ describe("PendingLocalStateStore End-to-End Tests", () => {
 				request: { url },
 				pendingLocalState: restoredState,
 			});
+			containers.add(restoredContainer);
 
 			const restoredTestObj = (await restoredContainer.getEntryPoint()) as ITestFluidObject;
 			assert(

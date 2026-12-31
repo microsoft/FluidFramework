@@ -18,6 +18,7 @@ import type {
 import {
 	createIdCompressor,
 	type IIdCompressor,
+	SerializationVersion,
 } from "@fluidframework/id-compressor/internal";
 import type {
 	ISummaryTreeWithStats,
@@ -108,7 +109,7 @@ export function createTree<TIndexes extends readonly Summarizable[]>(options: {
 		indexes,
 		enrichmentConfig,
 		codecOptions,
-		idCompressor = createIdCompressor(),
+		idCompressor = createIdCompressor(SerializationVersion.V3),
 		isAttached = false,
 		submitLocalMessage = () => {},
 	} = options;
@@ -153,7 +154,7 @@ export function createTreeSharedObject<TIndexes extends readonly Summarizable[]>
 	enrichmentConfig?: EnrichmentConfig<DefaultChangeset>,
 ): TestSharedTreeCore {
 	return new TestSharedTreeCore(
-		new MockFluidDataStoreRuntime({ idCompressor: createIdCompressor() }),
+		new MockFluidDataStoreRuntime(),
 		undefined,
 		indexes,
 		undefined,
@@ -323,6 +324,7 @@ export class TestSharedTreeCore extends SharedObject {
 		this.transaction = new SquashingTransactionStack(
 			this.getLocalBranch(),
 			this.kernel.mintRevisionTag,
+			undefined,
 		);
 	}
 

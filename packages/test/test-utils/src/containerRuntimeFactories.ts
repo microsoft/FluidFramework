@@ -80,6 +80,16 @@ export interface ContainerRuntimeFactoryWithDefaultDataStoreProps {
 	 * {@link https://github.com/microsoft/FluidFramework/issues/27851} is completed.
 	 */
 	readonly minVersionForCollab?: OldestSupportedClientVersion;
+
+	/**
+	 * Oldest Fluid Framework client version that must be able to process documents written by the runtime.
+	 *
+	 * @remarks
+	 * The factory uses this setting to select compatible runtime features and write formats for the test.
+	 * If this property is absent, the factory accepts {@link ContainerRuntimeFactoryWithDefaultDataStoreProps.minVersionForCollab} for compatibility with older test configurations.
+	 * If neither property supplies a version, the factory uses {@link defaultTestOldestSupportedClient}, currently `"2.0.0"`.
+	 */
+	readonly oldestSupportedClient?: OldestSupportedClientVersion;
 }
 
 /**
@@ -96,9 +106,6 @@ export class ContainerRuntimeFactoryWithDefaultDataStore
 {
 	public static readonly defaultDataStoreId = defaultDataStoreId;
 
-	/**
-	 * {@inheritDoc @fluidframework/runtime-definitions#IProvideFluidDataStoreRegistry.IFluidDataStoreRegistry}
-	 */
 	public get IFluidDataStoreRegistry(): IFluidDataStoreRegistry {
 		return this.registry;
 	}
@@ -126,9 +133,9 @@ export class ContainerRuntimeFactoryWithDefaultDataStore
 	private readonly provideEntryPoint: (runtime: IContainerRuntime) => Promise<FluidObject>;
 
 	/**
-	 * {@inheritDoc ContainerRuntimeFactoryWithDefaultDataStoreProps.minVersionForCollab}
+	 * {@inheritDoc ContainerRuntimeFactoryWithDefaultDataStoreProps.oldestSupportedClient}
 	 */
-	private readonly minVersionForCollab: OldestSupportedClientVersion;
+	private readonly oldestSupportedClient: OldestSupportedClientVersion;
 
 	public constructor(props: ContainerRuntimeFactoryWithDefaultDataStoreProps) {
 		super();
@@ -155,7 +162,10 @@ export class ContainerRuntimeFactoryWithDefaultDataStore
 		this.provideEntryPoint = props.provideEntryPoint ?? getDefaultFluidObject;
 		this.requestHandlers = [getDefaultObject];
 		this.registry = new FluidDataStoreRegistry(this.registryEntries);
-		this.minVersionForCollab = props.minVersionForCollab ?? defaultTestOldestSupportedClient;
+		this.oldestSupportedClient =
+			props.oldestSupportedClient ??
+			props.minVersionForCollab ??
+			defaultTestOldestSupportedClient;
 	}
 
 	public async instantiateFirstTime(runtime: IContainerRuntime): Promise<void> {
@@ -180,7 +190,7 @@ export class ContainerRuntimeFactoryWithDefaultDataStore
 			// eslint-disable-next-line import-x/no-deprecated
 			requestHandler: buildRuntimeRequestHandler(...this.requestHandlers),
 			provideEntryPoint: this.provideEntryPoint,
-			oldestSupportedClient: this.minVersionForCollab,
+			oldestSupportedClient: this.oldestSupportedClient,
 		});
 	}
 

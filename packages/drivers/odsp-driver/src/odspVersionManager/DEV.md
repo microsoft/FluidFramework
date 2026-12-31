@@ -171,16 +171,10 @@ the target when version order tracks sequence order, which an early-stop newest-
 
 ### What is cached, and what is re-fetched?
 
-Resolved sequence numbers are memoized; the version list is not. A sealed version's sequence number never
-changes, so once resolved it is reused for the manager's lifetime rather than re-fetched. The version
-list, by contrast, changes as new versions are cut, so it is **re-enumerated on every query**. This
-mirrors how Page History (`host-page-history`) works: its `PageHistoryVersionManager` pulls the ODSP
-version list fresh on each navigation (`refreshVersions()`), caching only the expensive loaded *content* —
-not the list. Page History's `#getOdspVersions` likewise dedups and drops the tip (`slice(1)`), the same
-two rules applied here.
-
-The manager is short-lived — the point-in-time document service factory creates one per load and calls
-`findBaseForSeq` once, then drops it — so the memoization caches never grow large and need no eviction.
+The document service factory keeps each sealed version's resolved sequence number and epoch in memory, separately for each file.
+Each point-in-time load creates a new manager and epoch tracker but reuses this metadata for the lifetime of the factory.
+The manager fetches the version list on every query, skips the mutable tip, and checks the chosen base against the current live epoch.
+It does not cache the version list, the live epoch, or an unsuccessful metadata lookup.
 
 - **Re-resolving a sequence number across calls?** Each version's number is memoized, so a later query
   reuses it rather than re-fetching. `M-CACHE-01`
@@ -281,6 +275,7 @@ The ODSP `x-fluid-epoch` header identifies the file's binary lineage. It is read
 helper — deliberately **not** `epochTracker.fetch`, whose whole job is to pin the first epoch and reject
 a divergent one, which would make comparing two epochs impossible — and the response body is consumed and
 discarded, keeping only the header.
+Both raw epoch requests send `X-CLP-Compliant-App: true` when the live resolved URL identifies the host as compliant, just as the tracked version requests do.
 
 - **The live document's epoch?** From the unversioned live snapshot endpoint (`blobs=0`), never a
   versioned URL. `F-EPOCH-01`

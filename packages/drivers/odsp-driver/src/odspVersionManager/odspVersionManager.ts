@@ -54,6 +54,10 @@ export type BaseForSeq =
 			/** A recoverable version with `sequenceNumber <= target` was found. */
 			readonly kind: "found";
 			readonly base: ResolvedVersion;
+			/** Number of sealed version candidates examined before selecting the base. */
+			readonly versionsProbed: number;
+			/** Number of candidate sequence numbers that required an uncached ODSP fetch. */
+			readonly sequenceNumberFetchCount: number;
 	  }
 	| {
 			/**
@@ -63,6 +67,10 @@ export type BaseForSeq =
 			readonly kind: "noBaseVersion";
 			/** The oldest sequence number that was resolved while searching, if any. */
 			readonly oldestResolvedSeq?: number;
+			/** Number of sealed version candidates examined before exhausting retained history. */
+			readonly versionsProbed: number;
+			/** Number of candidate sequence numbers that required an uncached ODSP fetch. */
+			readonly sequenceNumberFetchCount: number;
 	  };
 
 /**
@@ -82,6 +90,12 @@ export interface IOdspVersionManager {
 	findBaseForSeq(target: number): Promise<BaseForSeq>;
 }
 
+/** Metadata for sealed versions of one ODSP file. */
+export class SealedVersionCache {
+	public readonly sequenceNumbers = new PromiseCache<string, number>();
+	public readonly epochs = new PromiseCache<string, string | undefined>();
+}
+
 /**
  * Default {@link IOdspVersionManager}. Caches resolved sequence numbers (which never change); the version
  * list is re-enumerated on each query rather than cached, since new versions are cut over time. The
@@ -91,14 +105,10 @@ export interface IOdspVersionManager {
 // Exported only so the same-package tests can construct it with a fake IOdspFileVersionFetcher.
 // Deliberately kept out of the folder barrel and the package public index, so it is not public API.
 export class OdspVersionManager implements IOdspVersionManager {
-	// Sealed versions' sequence numbers, memoized so each is resolved at most once per manager instance
-	// (a sealed version's number is fixed once the version exists).
-	private readonly seqCache = new PromiseCache<string, number>();
-	// Sealed versions' ODSP epochs, memoized like their sequence numbers. The live document's epoch is NOT
-	// cached — it can change (restore/reupload), so validateLineageEpoch always reads it fresh.
-	private readonly epochCache = new PromiseCache<string, string | undefined>();
-
-	public constructor(private readonly fetcher: IOdspFileVersionFetcher) {}
+	public constructor(
+		private readonly fetcher: IOdspFileVersionFetcher,
+		private readonly cache = new SealedVersionCache(),
+	) {}
 
 	public async findBaseForSeq(target: number): Promise<BaseForSeq> {
 		// Re-enumerate the list each call (it changes as new versions are cut).
@@ -111,8 +121,13 @@ export class OdspVersionManager implements IOdspVersionManager {
 		const candidates = versions.slice(1);
 
 		let oldestResolvedSeq: number | undefined;
+		let versionsProbed = 0;
+		let sequenceNumberFetchCount = 0;
 		for (const version of candidates) {
-			const sequenceNumber = await this.resolveSeq(version.versionId);
+			versionsProbed++;
+			const sequenceNumber = await this.resolveSeq(version.versionId, () => {
+				sequenceNumberFetchCount++;
+			});
 			oldestResolvedSeq =
 				oldestResolvedSeq === undefined
 					? sequenceNumber
@@ -121,10 +136,15 @@ export class OdspVersionManager implements IOdspVersionManager {
 				const base = { ...version, sequenceNumber };
 				// Confirm the chosen base shares the live document's lineage before handing it back
 				await this.validateLineageEpoch(base);
-				return { kind: "found", base };
+				return { kind: "found", base, versionsProbed, sequenceNumberFetchCount };
 			}
 		}
-		return { kind: "noBaseVersion", oldestResolvedSeq };
+		return {
+			kind: "noBaseVersion",
+			oldestResolvedSeq,
+			versionsProbed,
+			sequenceNumberFetchCount,
+		};
 	}
 
 	private async validateLineageEpoch(base: ResolvedVersion): Promise<void> {
@@ -159,6 +179,7 @@ export class OdspVersionManager implements IOdspVersionManager {
 					driverVersion,
 					serverEpoch: liveEpoch,
 					clientEpoch: baseEpoch,
+					versionMarkAvailabilityOutcome: "lineageMismatch",
 				},
 			);
 		}
@@ -181,20 +202,26 @@ export class OdspVersionManager implements IOdspVersionManager {
 		);
 	}
 
-	private async resolveSeq(versionId: string): Promise<number> {
+	private async resolveSeq(versionId: string, onCacheMiss?: () => void): Promise<number> {
 		// Cached indefinitely (a sealed version's number is fixed); concurrent calls coalesce and a failed
 		// resolution is evicted so a later call retries.
-		return this.seqCache.addOrGet(versionId, async () =>
-			this.fetcher.resolveSequenceNumber(versionId),
-		);
+		return this.cache.sequenceNumbers.addOrGet(versionId, async () => {
+			onCacheMiss?.();
+			return this.fetcher.resolveSequenceNumber(versionId);
+		});
 	}
 
 	private async resolveVersionEpoch(versionId: string): Promise<string | undefined> {
 		// Cached like resolveSeq (a sealed version's epoch is fixed). The live document's epoch is read
 		// fresh instead (see validateLineageEpoch).
-		return this.epochCache.addOrGet(versionId, async () =>
-			this.fetcher.getRecoverableVersionEpoch(versionId),
-		);
+		return this.cache.epochs.addOrGet(versionId, async () => {
+			const epoch = await this.fetcher.getRecoverableVersionEpoch(versionId);
+			if (epoch === undefined) {
+				// Fail this load, but let a later load retry the missing header.
+				this.cache.epochs.remove(versionId);
+			}
+			return epoch;
+		});
 	}
 }
 
@@ -203,6 +230,7 @@ export class OdspVersionManager implements IOdspVersionManager {
  */
 export function createOdspVersionManager(
 	props: OdspFileVersionFetcherProps,
+	cache?: SealedVersionCache,
 ): IOdspVersionManager {
-	return new OdspVersionManager(createOdspFileVersionFetcher(props));
+	return new OdspVersionManager(createOdspFileVersionFetcher(props), cache);
 }

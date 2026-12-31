@@ -29,8 +29,8 @@ export interface StringInterner {
  * retrieve the string.
  */
 export class MutableStringInterner implements StringInterner {
-	private readonly stringToInternedIdMap = new Map<string, InternedStringId>();
-	private readonly internedStrings: string[] = [];
+	readonly #stringToInternedIdMap = new Map<string, InternedStringId>();
+	readonly #internedStrings: string[] = [];
 
 	/**
 	 * @param inputStrings - A list of strings to intern in the order given. Can be used to rehydrate from a previous
@@ -47,11 +47,11 @@ export class MutableStringInterner implements StringInterner {
 	 * @param input - The string to get the associated intern ID for.
 	 */
 	public getOrCreateInternedId(input: string): InternedStringId {
-		return this.getInternedId(input) ?? this.createNewId(input);
+		return this.getInternedId(input) ?? this.#createNewId(input);
 	}
 
 	public getInternedId(input: string): InternedStringId | undefined {
-		return this.stringToInternedIdMap.get(input);
+		return this.#stringToInternedIdMap.get(input);
 	}
 
 	/**
@@ -60,7 +60,7 @@ export class MutableStringInterner implements StringInterner {
 	 * used as inputs to calls of `getInternId`.
 	 */
 	public getString(internId: number): string {
-		const result = this.internedStrings[internId];
+		const result = this.#internedStrings[internId];
 		if (result === undefined) {
 			throw new UsageError(`No string associated with ${internId}.`);
 		}
@@ -72,7 +72,7 @@ export class MutableStringInterner implements StringInterner {
 	 * each string.
 	 */
 	public getSerializable(): readonly string[] {
-		return this.internedStrings;
+		return this.#internedStrings;
 	}
 
 	/**
@@ -80,10 +80,10 @@ export class MutableStringInterner implements StringInterner {
 	 *
 	 * @remarks Assumes (without validation) that the input doesn't already have an interned id.
 	 */
-	private createNewId(input: string): InternedStringId {
-		const internedId = this.stringToInternedIdMap.size as InternedStringId;
-		this.stringToInternedIdMap.set(input, internedId);
-		this.internedStrings.push(input);
+	#createNewId(input: string): InternedStringId {
+		const internedId = this.#stringToInternedIdMap.size as InternedStringId;
+		this.#stringToInternedIdMap.set(input, internedId);
+		this.#internedStrings.push(input);
 		return internedId;
 	}
 }

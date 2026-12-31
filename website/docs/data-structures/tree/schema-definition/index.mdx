@@ -11,6 +11,9 @@ It also has three methods for specifying internal nodes; `object()`, `array()`, 
 Use the members of the class to build a schema.
 See [defining a schema](../../../start/tree-start.mdx#defining-a-schema) for an example.
 
+For guidance on organizing schemas across modules and packages, see [Schema Patterns](../schema-patterns/index.mdx).
+It covers inferred and exported types, encapsulated models, consumer-supplied schemas, and recursive composition.
+
 :::note
 Once you have documents using your schema, see [Schema Evolution](../schema-evolution/index.mdx) for guidance on safely updating your schema over time.
 :::
@@ -57,6 +60,43 @@ class Note extends sf.object("Note", {
 ```
 
 For the remainder of this article, we use the inline style.
+
+### Fields and allowed types
+
+Each property in an object schema is a field.
+The explicit way to define a field is `SchemaFactoryBeta.required()` or `SchemaFactoryBeta.optional()`: the first argument is the node type or set of node types allowed in the field, and the second argument contains options that apply to the field itself.
+
+```typescript
+import { SchemaFactoryBeta } from "@fluidframework/tree/beta";
+
+const sf = new SchemaFactoryBeta("example");
+
+class Content extends sf.object("Content", {
+    value: sf.string,
+}) {}
+
+class Container extends sf.object("Container", {
+    content: sf.required(Content),
+    flexibleContent: sf.required([Content, sf.string]),
+}) {}
+```
+
+When a required field has no field-level options, passing the allowed type or allowed-types array directly is syntactic sugar for calling `required()`:
+
+```typescript
+class Container extends sf.object("Container", {
+    // These declarations are equivalent.
+    explicitContent: sf.required(Content),
+    shorthandContent: Content,
+}) {}
+```
+
+Use the explicit `required()` or `optional()` form when the field has additional configuration.
+Use `requiredRecursive()` or `optionalRecursive()` for an explicitly configured field that
+contains a recursive allowed type.
+
+To accept stored types that your view does not declare, use the alpha `SchemaFactoryAlpha.unknown` symbol with the alpha field or collection helpers.
+See [Unknown Type Support](../schema-evolution/unknown-types.mdx) for examples and write restrictions.
 
 You can add fields, properties, and methods like any TypeScript class.
 For example, the `Note` class can have the following `updateText` method.

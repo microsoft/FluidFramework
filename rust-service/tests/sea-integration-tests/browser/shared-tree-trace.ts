@@ -391,7 +391,7 @@ async function run(): Promise<Record<string, unknown>> {
 	);
 	const runtimeFactory = createDOProviderContainerRuntimeFactory({
 		schema: containerSchema,
-		minVersionForCollaboration: "2.0.0",
+		oldestSupportedClient: "2.0.0",
 		runtimeOptionOverrides: {
 			summaryOptions: {
 				summaryConfigOverrides: { state: "disabled" },

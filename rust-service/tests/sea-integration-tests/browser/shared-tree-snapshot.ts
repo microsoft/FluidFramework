@@ -289,7 +289,10 @@ async function directDocument(seed: boolean, id: string) {
 			blobLoading: boolean("prefetchBlobs") ? "eager" : "lazy",
 			summaryIdleMs: 3_600_000,
 			summaryMaxOperations: Number.MAX_SAFE_INTEGER,
-			shouldEncodeIncrementally: incrementalEncodingPolicyForAllowedTypes(configuration),
+			shouldEncodeIncrementally: incrementalEncodingPolicyForAllowedTypes({
+				root: configuration.root,
+				definitions: configuration.definitions,
+			}),
 		},
 	);
 	const view = host.tree.viewWith(configuration);
@@ -348,7 +351,7 @@ async function fluidDocument(seed: boolean, id: string) {
 	const codeDetails = { package: "snapshot-benchmark", config: {} };
 	const runtimeFactory = createDOProviderContainerRuntimeFactory({
 		schema,
-		minVersionForCollaboration: "2.74.0",
+		oldestSupportedClient: "2.74.0",
 		runtimeOptionOverrides: {
 			summaryOptions: { summaryConfigOverrides: { state: "disabled" } },
 		},

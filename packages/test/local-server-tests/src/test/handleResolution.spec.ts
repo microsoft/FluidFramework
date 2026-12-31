@@ -13,10 +13,12 @@ import {
 import type { FluidObject, IFluidHandle } from "@fluidframework/core-interfaces";
 import { LocalResolver } from "@fluidframework/local-driver/internal";
 import type { IContainerRuntimeBase } from "@fluidframework/runtime-definitions/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 import {
 	LoaderContainerTracker,
-	getContainerEntryPointBackCompat,
 	waitForContainerConnection,
 	type ITestFluidObject,
 } from "@fluidframework/test-utils/internal";
@@ -54,17 +56,27 @@ describe("Multi-level handle access", () => {
 	const documentId = "objectVisibilityTest";
 	const documentLoadUrl = `https://localhost/${documentId}`;
 	const urlResolver = new LocalResolver();
+	let loaderContainerTracker: LoaderContainerTracker;
+	let deltaConnectionServer: ILocalDeltaConnectionServer;
+
+	beforeEach(() => {
+		loaderContainerTracker = new LoaderContainerTracker();
+		deltaConnectionServer = LocalDeltaConnectionServer.create();
+	});
+
+	afterEach(async () => {
+		loaderContainerTracker.reset();
+		await deltaConnectionServer.close();
+	});
 
 	it("validates that handles in a non-root data store and its dependencies resolve correctly when a detached container attaches", async () => {
-		const loaderContainerTracker = new LoaderContainerTracker();
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
-
 		const loader = createLoader({
 			deltaConnectionServer,
 		});
 		const container1 = await createDetachedContainer(loader);
+		loaderContainerTracker.addContainer(container1);
 
-		const dataObject1 = await getContainerEntryPointBackCompat<ITestFluidObject>(container1);
+		const dataObject1 = (await container1.getEntryPoint()) as ITestFluidObject;
 		const containerRuntime1 = dataObject1.context.containerRuntime;
 
 		const dataObject2 = await createNonRootDataObject(containerRuntime1);
@@ -88,7 +100,6 @@ describe("Multi-level handle access", () => {
 		// Attach the container.
 		await container1.attach(urlResolver.createCreateNewRequest(documentId));
 		await waitForContainerConnection(container1);
-		loaderContainerTracker.addContainer(container1);
 		await loaderContainerTracker.ensureSynchronized();
 
 		// Validate that the data objects are visible from root after attach.
@@ -112,7 +123,7 @@ describe("Multi-level handle access", () => {
 		loaderContainerTracker.addContainer(container2);
 		await loaderContainerTracker.ensureSynchronized();
 
-		const dataObject1C2 = await getContainerEntryPointBackCompat<ITestFluidObject>(container2);
+		const dataObject1C2 = (await container2.getEntryPoint()) as ITestFluidObject;
 		const dataObject2C2 = await getAndValidateDataObject(dataObject1C2, "dataObject2");
 		const dataObject3C2 = await getAndValidateDataObject(dataObject2C2, "dataObject3");
 
@@ -142,20 +153,16 @@ describe("Multi-level handle access", () => {
 	});
 
 	it("validates that handles in a non-root data store and its dependencies resolve correctly when initial container is attached", async () => {
-		const loaderContainerTracker = new LoaderContainerTracker();
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
-
 		const loader = createLoader({
 			deltaConnectionServer,
 		});
 
 		const container1 = await createDetachedContainer(loader);
+		loaderContainerTracker.addContainer(container1);
 		await container1.attach(urlResolver.createCreateNewRequest(documentId));
 
 		await waitForContainerConnection(container1);
-		loaderContainerTracker.addContainer(container1);
-
-		const dataObject1 = await getContainerEntryPointBackCompat<ITestFluidObject>(container1);
+		const dataObject1 = (await container1.getEntryPoint()) as ITestFluidObject;
 		const containerRuntime1 = dataObject1.context.containerRuntime;
 
 		const dataObject2 = await createNonRootDataObject(containerRuntime1);
@@ -188,7 +195,7 @@ describe("Multi-level handle access", () => {
 		loaderContainerTracker.addContainer(container2);
 		await loaderContainerTracker.ensureSynchronized();
 
-		const dataObject1C2 = await getContainerEntryPointBackCompat<ITestFluidObject>(container2);
+		const dataObject1C2 = (await container2.getEntryPoint()) as ITestFluidObject;
 		const dataObject2C2 = await getAndValidateDataObject(dataObject1C2, "dataObject2");
 		const dataObject3C2 = await getAndValidateDataObject(dataObject2C2, "dataObject3");
 
@@ -217,16 +224,13 @@ describe("Multi-level handle access", () => {
 	});
 
 	it("validates that handles in a non-root data store and its dependencies resolve correctly after container close and rehydrate", async () => {
-		const loaderContainerTracker = new LoaderContainerTracker();
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
-
 		const loader = createLoader({
 			deltaConnectionServer,
 		});
 		const container1 = await createDetachedContainer(loader);
 		loaderContainerTracker.addContainer(container1);
 
-		const dataObject1 = await getContainerEntryPointBackCompat<ITestFluidObject>(container1);
+		const dataObject1 = (await container1.getEntryPoint()) as ITestFluidObject;
 		const containerRuntime1 = dataObject1.context.containerRuntime;
 
 		const dataObject2 = await createNonRootDataObject(containerRuntime1);
@@ -258,11 +262,11 @@ describe("Multi-level handle access", () => {
 			...loader2.loaderProps,
 			serializedState: snapshot,
 		});
+		loaderContainerTracker.addContainer(container2);
 		await container2.attach(urlResolver.createCreateNewRequest(documentId));
 		await waitForContainerConnection(container2);
-		loaderContainerTracker.addContainer(container2);
 
-		const dataObjectC2 = await getContainerEntryPointBackCompat<ITestFluidObject>(container2);
+		const dataObjectC2 = (await container2.getEntryPoint()) as ITestFluidObject;
 		const dataObject2C2 = await getAndValidateDataObject(dataObjectC2, "dataObject2");
 		const dataObject3C2 = await getAndValidateDataObject(dataObject2C2, "dataObject3");
 

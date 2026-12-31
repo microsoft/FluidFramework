@@ -5,6 +5,7 @@
 
 import { strict as assert } from "assert";
 
+import type { IContainer } from "@fluidframework/container-definitions/internal";
 import {
 	asLegacyAlpha,
 	createDetachedContainer,
@@ -16,7 +17,10 @@ import type {
 	IFluidDataStoreContext,
 	IFluidDataStoreFactory,
 } from "@fluidframework/runtime-definitions/internal";
-import { LocalDeltaConnectionServer } from "@fluidframework/server-local-server";
+import {
+	LocalDeltaConnectionServer,
+	type ILocalDeltaConnectionServer,
+} from "@fluidframework/server-local-server";
 import { TestFluidObjectFactory } from "@fluidframework/test-utils/internal";
 import type { ITestFluidObject } from "@fluidframework/test-utils/internal";
 
@@ -87,9 +91,22 @@ class ReactingMapFactory implements IFluidDataStoreFactory {
 }
 
 describe("Submit during stashed-op apply (end-to-end)", () => {
-	it("rejects load when a valueChanged listener does a cross-map edit during apply", async () => {
-		const deltaConnectionServer = LocalDeltaConnectionServer.create();
+	let deltaConnectionServer: ILocalDeltaConnectionServer;
+	const containers = new Set<IContainer>();
 
+	beforeEach(() => {
+		deltaConnectionServer = LocalDeltaConnectionServer.create();
+	});
+
+	afterEach(async () => {
+		for (const container of containers) {
+			container.dispose();
+		}
+		containers.clear();
+		await deltaConnectionServer.close();
+	});
+
+	it("rejects load when a valueChanged listener does a cross-map edit during apply", async () => {
 		// 1. Create the container with two named SharedMaps, attach, write,
 		//    disconnect, write offline, capture pending local state.
 		const goodFactory = new TestFluidObjectFactory(
@@ -111,6 +128,7 @@ describe("Submit during stashed-op apply (end-to-end)", () => {
 		const container = asLegacyAlpha(
 			await createDetachedContainer({ codeDetails, ...goodLoaderProps }),
 		);
+		containers.add(container);
 
 		const initialObject = (await container.getEntryPoint()) as ITestFluidObject;
 		const primary = await initialObject.getSharedObject<ISharedMap>("primary");

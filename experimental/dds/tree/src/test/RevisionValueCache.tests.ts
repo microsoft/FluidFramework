@@ -42,6 +42,50 @@ describe('RevisionValueCache', () => {
 		expect(closestEntry(cache, 3)).to.equal(2);
 	});
 
+	it('refreshes an exact hit with an undefined value, but not a nearest-prior hit', () => {
+		const cache = new RevisionValueCache<number | undefined>(2, 10);
+		cache.cacheValue(1, undefined);
+		cache.cacheValue(3, 3);
+		expect(cache.getClosestEntry(1)).to.deep.equal([1, undefined]);
+		expect(cache.getClosestEntry(4)).to.deep.equal([3, 3]);
+		cache.cacheValue(5, 5);
+		expect(cache.getClosestEntry(3)).to.deep.equal([1, undefined]);
+	});
+
+	it('refreshes an exact hit in the middle of the recency ring', () => {
+		const cache = new RevisionValueCache<number>(3, 10);
+		cache.cacheValue(1, 1);
+		cache.cacheValue(2, 2);
+		cache.cacheValue(3, 3);
+		expect(cache.getClosestEntry(2)).to.deep.equal([2, 2]);
+		cache.cacheValue(4, 4);
+		expect(cache.getClosestEntry(1)).to.equal(undefined);
+		cache.cacheValue(5, 5);
+		expect(cache.getClosestEntry(3)).to.deep.equal([2, 2]);
+		expect(cache.getClosestEntry(4)).to.deep.equal([4, 4]);
+		expect(cache.getClosestEntry(5)).to.deep.equal([5, 5]);
+	});
+
+	it('preserves the unbounded cache when capacity is zero', () => {
+		const cache = new RevisionValueCache<number>(0, 10);
+		cache.cacheValue(1, 1);
+		cache.cacheValue(2, 2);
+		expect(cache.getClosestEntry(1)).to.deep.equal([1, 1]);
+	});
+
+	it('promotes an evictable revision without retaining a stale value or eviction slot', () => {
+		const cache = new RevisionValueCache<number>(2, 10);
+		cache.cacheValue(1, 1);
+		cache.cacheRetainedValue(1, 11);
+		expect(cache.getClosestEntry(1)).to.deep.equal([1, 11]);
+		cache.cacheValue(2, 2);
+		cache.cacheValue(3, 3);
+		expect(cache.getClosestEntry(2)).to.deep.equal([2, 2]);
+		cache.cacheValue(4, 4);
+		expect(cache.getClosestEntry(3)).to.deep.equal([2, 2]);
+		expect(cache.getClosestEntry(1)).to.deep.equal([1, 11]);
+	});
+
 	it('evicts entries when full', () => {
 		const size = 3;
 		const cache = new RevisionValueCache<DummyValue>(size, size * 3 /* ensure all entries are outside of window */, [

@@ -144,12 +144,12 @@ class FluidAppInsightsLogger implements ITelemetryBaseLogger {
 	 * The ApplicationInsights instance MUST be initialized with client.loadAppInsights()
 	 * or else logging will not occur.
 	 */
-	private readonly baseLoggingClient: ApplicationInsights;
-	private readonly config: FluidAppInsightsLoggerConfig;
+	readonly #baseLoggingClient: ApplicationInsights;
+	readonly #config: FluidAppInsightsLoggerConfig;
 	public constructor(client: ApplicationInsights, config?: FluidAppInsightsLoggerConfig) {
-		this.baseLoggingClient = client;
+		this.#baseLoggingClient = client;
 		// Deep copy config to prevent issues if user mutates the object they passed in
-		this.config = config
+		this.#config = config
 			? structuredClone(config)
 			: {
 					filtering: {
@@ -158,10 +158,10 @@ class FluidAppInsightsLogger implements ITelemetryBaseLogger {
 					},
 				};
 
-		if (this.config.filtering.filters) {
-			this.validateFilters(this.config.filtering.filters);
+		if (this.#config.filtering.filters) {
+			this.#validateFilters(this.#config.filtering.filters);
 			// Sort filters by longest namespace first.
-			this.config.filtering.filters.sort((a, b) => {
+			this.#config.filtering.filters.sort((a, b) => {
 				const namespaceALength =
 					"namespacePattern" in a && a.namespacePattern !== undefined
 						? a.namespacePattern.length
@@ -181,22 +181,22 @@ class FluidAppInsightsLogger implements ITelemetryBaseLogger {
 	 * determine whether an event should be sent or not.
 	 */
 	public send(event: ITelemetryBaseEvent): void {
-		if (this.shouldSendEvent(event)) {
-			this.baseLoggingClient.trackEvent({
+		if (this.#shouldSendEvent(event)) {
+			this.#baseLoggingClient.trackEvent({
 				name: event.eventName,
 				properties: event,
 			});
 		}
 	}
 
-	private shouldSendEvent(event: ITelemetryBaseEvent): boolean {
+	#shouldSendEvent(event: ITelemetryBaseEvent): boolean {
 		// No events should be sent by default in "inclusive" mode, and all events should be
 		// sent by default in "exclusive" mode.
-		let shouldSendEvent = this.config.filtering.mode === "inclusive" ? false : true;
-		if (this.doesEventMatchFilter(event)) {
+		let shouldSendEvent = this.#config.filtering.mode === "inclusive" ? false : true;
+		if (this.#doesEventMatchFilter(event)) {
 			// If the event does match a filter, in "inclusive" filter mode that means it should
 			// be sent (included). In "exclusive" mode the opposite is true.
-			shouldSendEvent = this.config.filtering.mode === "inclusive" ? true : false;
+			shouldSendEvent = this.#config.filtering.mode === "inclusive" ? true : false;
 		}
 		return shouldSendEvent;
 	}
@@ -217,8 +217,8 @@ class FluidAppInsightsLogger implements ITelemetryBaseLogger {
 	 *
 	 * @returns `true` if the event matches any filter, otherwise `false`.
 	 */
-	private doesEventMatchFilter(event: ITelemetryBaseEvent): boolean {
-		for (const filter of this.config.filtering.filters ?? []) {
+	#doesEventMatchFilter(event: ITelemetryBaseEvent): boolean {
+		for (const filter of this.#config.filtering.filters ?? []) {
 			if ("namespacePattern" in filter && filter.namespacePattern !== undefined) {
 				if (event.eventName.startsWith(filter.namespacePattern)) {
 					// Found matching namespace pattern, since filters are ordered in most specific first,
@@ -285,7 +285,7 @@ class FluidAppInsightsLogger implements ITelemetryBaseLogger {
 	 *
 	 * @throws An Error if there are two filters with duplicate namespace patterns or a filter with a pattern exception that is not a child of the parent pattern.
 	 */
-	private validateFilters(filters: TelemetryFilter[]): void {
+	#validateFilters(filters: TelemetryFilter[]): void {
 		const uniqueFilterNamespaces = new Set<string>();
 
 		for (const filter of filters) {

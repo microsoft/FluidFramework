@@ -8,6 +8,12 @@ Multiple chunk formats will be used to optimize for different cases.
 Chunks are copy-on-write, but optimized to be mutated in place when a chunk only has a single user (detected using reference counting).
 This allows for efficient cloning of forests, without major performance overheads for non-cloning scenarios.
 
+For grouping limits of at least three, sequence groups have equal leaf depth and are at least half full.
+Small structural edits replace the affected owning path, splitting overflowing groups and merging or redistributing an underfull group with a neighbor.
+Edits spanning subtrees split and join the boundary paths while retaining whole unaffected subtrees.
+Sequence chunks keep fixed lengths: replacement chunks publish updated lengths and offsets before the edited field becomes readable.
+The field's outermost groups can split or collapse as its height changes.
+
 ## Status
 
 Working, but not fully optimized.

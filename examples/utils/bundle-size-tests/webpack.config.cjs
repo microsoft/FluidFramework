@@ -3,55 +3,68 @@
  * Licensed under the MIT License.
  */
 
+const { mkdirSync, writeFileSync } = require("node:fs");
 const path = require("path");
 const { BundleComparisonPlugin } = require("@mixer/webpack-bundle-compare/dist/plugin");
 const { BundleAnalyzerPlugin } = require("webpack-bundle-analyzer");
 const DuplicatePackageCheckerPlugin = require("@cerner/duplicate-package-checker-webpack-plugin");
-const {
-	isInternalVersionScheme,
-	fromInternalScheme,
-	toInternalScheme,
-} = require("@fluid-tools/version-tools");
-
-// We need to replace the version string in the bundled code (in the packageVersion.ts files); otherwise the bundle we build in CI for PRs will have the
-// updated version string, which will not match the one in the main bundle. This will cause the bundle comparison to be
-// incorrect.
 const pkg = require("./package.json");
 
-// An array of webpack module rules. We build the list of rules dynamically depending on the version scheme used by the
-// package.
-const webpackModuleRules = [];
+class CompactStatsPlugin {
+	constructor(filename) {
+		this.filename = filename;
+	}
 
-// Read the version from an environment variable, if set. The version in the package.json file will be used otherwise.
-const verString = process.env.SETVERSION_VERSION ?? pkg.version;
+	apply(compiler) {
+		compiler.hooks.done.tap("CompactStatsPlugin", (stats) => {
+			const statsJson = stats.toJson({
+				all: false,
+				chunks: true,
+				chunkModules: true,
+				entrypoints: true,
+				ids: true,
+				modules: true,
+				nestedModules: true,
+			});
+			const compactModules = (modules = []) =>
+				modules.map((module) => ({
+					name: module.name,
+					chunks: module.chunks,
+					modules: compactModules(module.modules),
+				}));
+			const compactStats = {
+				entrypoints: Object.fromEntries(
+					Object.entries(statsJson.entrypoints ?? {}).map(([name, entrypoint]) => [
+						name,
+						{ chunks: entrypoint.chunks },
+					]),
+				),
+				modules: compactModules(statsJson.modules),
+			};
 
-// If the version is a Fluid internal version, then we want to replace the version string in the bundled code. Otherwise
-// we leave the versions as-is.
-if (isInternalVersionScheme(verString, true, true)) {
-	const [publicVer, { major, minor, patch }] = fromInternalScheme(verString, true, true);
-	const versionToReplace = new RegExp(verString, "g");
-	const internalVersionNoPrerelease = [major, minor, patch].join(".");
-	const newVersion = toInternalScheme(publicVer, internalVersionNoPrerelease).version;
-
-	// This rule replaces the version string in the bundled code.
-	webpackModuleRules.push({
-		test: /packageVersion\.js$/,
-		loader: "string-replace-loader",
-		options: {
-			search: versionToReplace,
-			replace: newVersion,
-			// If true, webpack will fail if the search string is not found in the file. Since we have some files that
-			// don't have the version numbers, we need to set this to false.
-			strict: false,
-		},
-	});
-	console.warn(
-		`The version string '${verString}' is a Fluid internal version string. The version string in the bundled code will be replaced with '${newVersion}'.`,
-	);
+			mkdirSync(path.dirname(this.filename), { recursive: true });
+			writeFileSync(this.filename, JSON.stringify(compactStats));
+		});
+	}
 }
 
-// Always use these module rules
-webpackModuleRules.push(
+// Azure stamps PR versions (e.g. 3.16.0-435650) but not the baseline (3.16.0).
+// Normalize the version in these tests by removing the build number, so it doesn't affect the size comparison.
+const versionToReplace = process.env.SETVERSION_VERSION ?? pkg.version;
+const newVersion = versionToReplace.replace(/-\d+$/, "");
+
+const webpackModuleRules = [
+	{
+		test: /packageVersion\.js$/,
+		exclude: /node_modules/,
+		loader: "string-replace-loader",
+		options: {
+			search: JSON.stringify(versionToReplace),
+			replace: JSON.stringify(newVersion),
+			// Some packageVersion.js files do not contain the stamped version.
+			strict: false,
+		},
+	},
 	{
 		test: /\.tsx?$/,
 		use: "ts-loader",
@@ -62,9 +75,24 @@ webpackModuleRules.push(
 		use: [require.resolve("source-map-loader")],
 		enforce: "pre",
 	},
+];
+
+const forestProviderModuleRules = webpackModuleRules.map((rule) =>
+	rule.use === "ts-loader"
+		? {
+				...rule,
+				use: {
+					loader: "ts-loader",
+					options: {
+						onlyCompileBundledFiles: true,
+					},
+				},
+			}
+		: rule,
 );
 
-module.exports = {
+const bundleAnalysisConfig = {
+	name: "bundle-analysis",
 	entry: {
 		aqueduct: "./src/aqueduct",
 		azureClient: "./src/azureClient",
@@ -144,3 +172,31 @@ module.exports = {
 	// which provides more fine grained details than BundleAnalyzerPlugin, so its nice for manual investigations.
 	devtool: "source-map",
 };
+
+// These full emitted-package probes make the analyzer's raw stats exceed Node's maximum string
+// length when included in the main compilation. Build them separately and retain only the module
+// reachability data needed by forestProviderBundles.spec.ts.
+const forestProviderProbeConfig = {
+	name: "forest-provider-probes",
+	entry: {
+		sharedTreeDefault: "./src/sharedTree",
+		sharedTreeExpensiveDebugForest: "./src/sharedTreeExpensiveDebugForest",
+		sharedTreeOptimizedForest: "./src/sharedTreeOptimizedForest",
+		sharedTreeReferenceForest: "./src/sharedTreeReferenceForest",
+	},
+	mode: "production",
+	module: {
+		rules: forestProviderModuleRules,
+	},
+	resolve: bundleAnalysisConfig.resolve,
+	output: {
+		path: path.resolve(__dirname, "build/forest-provider-probes"),
+		library: "bundle",
+	},
+	node: false,
+	plugins: [
+		new CompactStatsPlugin(path.resolve(__dirname, "build/forest-provider-probes/stats.json")),
+	],
+};
+
+module.exports = [bundleAnalysisConfig, forestProviderProbeConfig];

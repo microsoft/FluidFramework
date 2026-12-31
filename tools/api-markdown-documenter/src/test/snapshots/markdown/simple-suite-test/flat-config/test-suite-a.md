@@ -326,11 +326,29 @@ export interface TestInterfaceExtendingOtherInterfaces extends TestInterface, Te
 
 Here are some remarks about the interface
 
+### Events
+
+| Property | Inherited From | Modifiers | Type | Description |
+| - | - | - | - | - |
+| [testClassEventProperty](docs/test-suite-a#testinterface-testclasseventproperty-propertysignature) | [TestInterface](docs/test-suite-a#testinterface-interface) | `readonly` | () => void | Test interface event property |
+
+### Properties
+
+| Property | Inherited From | Modifiers | Default Value | Type | Description |
+| - | - | - | - | - | - |
+| [getterProperty](docs/test-suite-a#testinterface-getterproperty-property) | [TestInterface](docs/test-suite-a#testinterface-interface) | `readonly` | | boolean | A test getter-only interface property. |
+| [propertyWithBadInheritDocTarget](docs/test-suite-a#testinterface-propertywithbadinheritdoctarget-propertysignature) | [TestInterface](docs/test-suite-a#testinterface-interface) | | | boolean | |
+| [setterProperty](docs/test-suite-a#testinterface-setterproperty-property) | [TestInterface](docs/test-suite-a#testinterface-interface) | | | boolean | A test property with a getter and a setter. |
+| [testInterfaceProperty](docs/test-suite-a#testinterface-testinterfaceproperty-propertysignature) | [TestInterface](docs/test-suite-a#testinterface-interface) | | | number | Test interface property |
+| [testOptionalInterfaceProperty](docs/test-suite-a#testinterface-testoptionalinterfaceproperty-propertysignature) | [TestInterface](docs/test-suite-a#testinterface-interface) | `optional` | 0 | number | Test optional property |
+| [testProperty](docs/test-suite-a#testinterfacewithtypeparameter-testproperty-propertysignature) | [TestInterfaceWithTypeParameter](docs/test-suite-a#testinterfacewithtypeparameter-interface) | | | number | A test interface property using generic type parameter |
+
 ### Methods
 
-| Method | Return Type | Description |
-| - | - | - |
-| [testMethod(input)](docs/test-suite-a#testinterfaceextendingotherinterfaces-testmethod-methodsignature) | number | Test interface method accepting a string and returning a number. |
+| Method | Inherited From | Return Type | Description |
+| - | - | - | - |
+| [testInterfaceMethod()](docs/test-suite-a#testinterface-testinterfacemethod-methodsignature) | [TestInterface](docs/test-suite-a#testinterface-interface) | void | Test interface method |
+| [testMethod(input)](docs/test-suite-a#testinterfaceextendingotherinterfaces-testmethod-methodsignature) | | number | Test interface method accepting a string and returning a number. |
 
 ### Method Details
 
@@ -492,6 +510,12 @@ export declare abstract class TestAbstractClass
 | - | - |
 | [(constructor)(privateProperty, protectedProperty)](docs/test-suite-a#testabstractclass-_constructor_-constructor) | This is a _{@customTag constructor}_. |
 
+### Static Methods
+
+| Method | Return Type | Description |
+| - | - | - |
+| [getDefaultLabel()](docs/test-suite-a#testabstractclass-getdefaultlabel-method) | string | Returns the default label for this class. |
+
 ### Properties
 
 | Property | Modifiers | Type | Description |
@@ -555,6 +579,28 @@ protected readonly protectedProperty: TestEnum;
 **Type**: [TestEnum](docs/test-suite-a#testenum-enum)
 
 ### Method Details
+
+<h4 id="testabstractclass-getdefaultlabel-method">getDefaultLabel</h4>
+
+Returns the default label for this class.
+
+<h5 id="getdefaultlabel-signature">Signature</h5>
+
+```typescript
+static getDefaultLabel(): string;
+```
+
+<h5 id="getdefaultlabel-example">Example</h5>
+
+A subclass can call this static method without creating an instance:
+
+```typescript
+const label = TestClass.getDefaultLabel();
+```
+
+<h5 id="getdefaultlabel-returns">Returns</h5>
+
+**Return type**: string
 
 <h4 id="testabstractclass-publicabstractmethod-method">publicAbstractMethod</h4>
 
@@ -637,9 +683,10 @@ Here are some remarks about the class
 
 ### Static Methods
 
-| Method | Return Type | Description |
-| - | - | - |
-| [testClassStaticMethod(foo)](docs/test-suite-a#testclass-testclassstaticmethod-method) | string | Test class static method |
+| Method | Inherited From | Return Type | Description |
+| - | - | - | - |
+| [getDefaultLabel()](docs/test-suite-a#testabstractclass-getdefaultlabel-method) | [TestAbstractClass](docs/test-suite-a#testabstractclass-class) | string | Returns the default label for this class. |
+| [testClassStaticMethod(foo)](docs/test-suite-a#testclass-testclassstaticmethod-method) | | string | Test class static method |
 
 ### Events
 
@@ -649,19 +696,21 @@ Here are some remarks about the class
 
 ### Properties
 
-| Property | Modifiers | Type | Description |
-| - | - | - | - |
-| [abstractPropertyGetter](docs/test-suite-a#testclass-abstractpropertygetter-property) | `readonly` | [TestMappedType](docs/test-suite-a#testmappedtype-typealias) | <p>A test abstract getter property.</p><p>@escapedTag</p> |
-| [testClassGetterProperty](docs/test-suite-a#testclass-testclassgetterproperty-property) | `virtual` | number | Test class property with both a getter and a setter. |
-| [testClassProperty](docs/test-suite-a#testclass-testclassproperty-property) | `readonly` | TTypeParameterB | Test class property |
+| Property | Inherited From | Modifiers | Type | Description |
+| - | - | - | - | - |
+| [abstractPropertyGetter](docs/test-suite-a#testclass-abstractpropertygetter-property) | | `readonly` | [TestMappedType](docs/test-suite-a#testmappedtype-typealias) | <p>A test abstract getter property.</p><p>@escapedTag</p> |
+| [protectedProperty](docs/test-suite-a#testabstractclass-protectedproperty-property) | [TestAbstractClass](docs/test-suite-a#testabstractclass-class) | `protected`, `readonly` | [TestEnum](docs/test-suite-a#testenum-enum) | A test protected property. |
+| [testClassGetterProperty](docs/test-suite-a#testclass-testclassgetterproperty-property) | | `virtual` | number | Test class property with both a getter and a setter. |
+| [testClassProperty](docs/test-suite-a#testclass-testclassproperty-property) | | `readonly` | TTypeParameterB | Test class property |
 
 ### Methods
 
-| Method | Modifiers | Return Type | Description |
-| - | - | - | - |
-| [publicAbstractMethod()](docs/test-suite-a#testclass-publicabstractmethod-method) | | void | A test public abstract method. |
-| [testClassMethod(input)](docs/test-suite-a#testclass-testclassmethod-method) | `sealed` | TTypeParameterA | Test class method |
-| [virtualMethod()](docs/test-suite-a#testclass-virtualmethod-method) | | number | Overrides [virtualMethod()](docs/test-suite-a#testabstractclass-virtualmethod-method). |
+| Method | Inherited From | Modifiers | Return Type | Description |
+| - | - | - | - | - |
+| [publicAbstractMethod()](docs/test-suite-a#testclass-publicabstractmethod-method) | | | void | A test public abstract method. |
+| [sealedMethod()](docs/test-suite-a#testabstractclass-sealedmethod-method) | [TestAbstractClass](docs/test-suite-a#testabstractclass-class) | `protected`, `sealed` | string | A test `@sealed` method. |
+| [testClassMethod(input)](docs/test-suite-a#testclass-testclassmethod-method) | | `sealed` | TTypeParameterA | Test class method |
+| [virtualMethod()](docs/test-suite-a#testclass-virtualmethod-method) | | | number | Overrides [virtualMethod()](docs/test-suite-a#testabstractclass-virtualmethod-method). |
 
 ### Constructor Details
 
@@ -722,6 +771,8 @@ get abstractPropertyGetter(): TestMappedType;
 
 **Type**: [TestMappedType](docs/test-suite-a#testmappedtype-typealias)
 
+**Overrides**: [TestAbstractClass.abstractPropertyGetter](docs/test-suite-a#testabstractclass-abstractpropertygetter-property)
+
 <h4 id="testclass-testclassgetterproperty-property">testClassGetterProperty</h4>
 
 Test class property with both a getter and a setter.
@@ -780,6 +831,8 @@ A test public abstract method.
 ```typescript
 publicAbstractMethod(): void;
 ```
+
+**Overrides**: [TestAbstractClass.publicAbstractMethod()](docs/test-suite-a#testabstractclass-publicabstractmethod-method)
 
 <h4 id="testclass-testclassmethod-method">testClassMethod</h4>
 
@@ -844,6 +897,8 @@ Overrides [virtualMethod()](docs/test-suite-a#testabstractclass-virtualmethod-me
 /** @override */
 protected virtualMethod(): number;
 ```
+
+**Overrides**: [TestAbstractClass.virtualMethod()](docs/test-suite-a#testabstractclass-virtualmethod-method)
 
 <h5 id="virtualmethod-returns">Returns</h5>
 

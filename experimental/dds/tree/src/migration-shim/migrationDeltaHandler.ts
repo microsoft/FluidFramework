@@ -21,8 +21,8 @@ import { attributesMatch, isBarrierOp, isStampedOp } from './utils.js';
  * TODO: After the MSN of the barrier op, it needs to process v2 ops without needing to check for the v2 stamp.
  */
 export class MigrationShimDeltaHandler implements IShimDeltaHandler {
-	private legacyTreeHandler?: IDeltaHandler;
-	private newTreeHandler?: IDeltaHandler;
+	#legacyTreeHandler?: IDeltaHandler;
+	#newTreeHandler?: IDeltaHandler;
 	public constructor(
 		// Maybe it would be better to pass in a different interface?
 		public readonly processMigrateOp: (
@@ -35,11 +35,11 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 	) {}
 	// Introduction of invariant, we always expect an old handler.
 	public hasTreeDeltaHandler(): boolean {
-		return this.legacyTreeHandler !== undefined;
+		return this.#legacyTreeHandler !== undefined;
 	}
 
 	private get treeDeltaHandler(): IDeltaHandler {
-		const handler = this.newTreeHandler ?? this.legacyTreeHandler;
+		const handler = this.#newTreeHandler ?? this.#legacyTreeHandler;
 		assert(handler !== undefined, 0x7e2 /* No handler to process op */);
 		return handler;
 	}
@@ -54,17 +54,17 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 	}
 
 	public isPreAttachState(): boolean {
-		const preAttach = this.legacyTreeHandler === undefined && this.newTreeHandler === undefined;
+		const preAttach = this.#legacyTreeHandler === undefined && this.#newTreeHandler === undefined;
 		assert(!preAttach || !this.attached, 0x82a /* Should not be attached in preAttach state */);
 		return preAttach;
 	}
 
 	public isUsingOldV1(): boolean {
-		return this.legacyTreeHandler !== undefined && this.newTreeHandler === undefined;
+		return this.#legacyTreeHandler !== undefined && this.#newTreeHandler === undefined;
 	}
 
 	public isUsingNewV2(): boolean {
-		const isUsingV2 = this.legacyTreeHandler !== undefined && this.newTreeHandler !== undefined;
+		const isUsingV2 = this.#legacyTreeHandler !== undefined && this.#newTreeHandler !== undefined;
 		assert(!isUsingV2 || this.attached, 0x82b /* Should be attached if in v2 state */);
 		return isUsingV2;
 	}
@@ -73,11 +73,11 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 	public attachTreeDeltaHandler(treeDeltaHandler: IDeltaHandler): void {
 		assert(!this.isUsingNewV2(), 0x7e3 /* Can't swap tree handlers more than once! */);
 		if (this.isPreAttachState()) {
-			this.legacyTreeHandler = treeDeltaHandler;
+			this.#legacyTreeHandler = treeDeltaHandler;
 			return;
 		}
 		assert(this.isUsingOldV1(), 0x7e4 /* Can only swap handlers after the old handler is loaded */);
-		this.newTreeHandler = treeDeltaHandler;
+		this.#newTreeHandler = treeDeltaHandler;
 		assert(this.isUsingNewV2(), 0x7e5 /* Should be using new handler after swap */);
 	}
 
@@ -89,7 +89,7 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 		}
 
 		const contents = message.contents as IOpContents;
-		if (this.isInV1StateAndIsBarrierOp(contents)) {
+		if (this.#isInV1StateAndIsBarrierOp(contents)) {
 			this.processMigrateOp(message, local, localOpMetadata);
 			return;
 		}
@@ -121,7 +121,7 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 
 	public reSubmit(contents: unknown, localOpMetadata: unknown): void {
 		const opContents = contents as IOpContents;
-		if (this.isInV1StateAndIsBarrierOp(opContents)) {
+		if (this.#isInV1StateAndIsBarrierOp(opContents)) {
 			this.submitLocalMessage(opContents);
 			return;
 		}
@@ -134,7 +134,7 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 
 	public applyStashedOp(contents: unknown): void {
 		const opContents = contents as IOpContents;
-		if (this.isInV1StateAndIsBarrierOp(opContents)) {
+		if (this.#isInV1StateAndIsBarrierOp(opContents)) {
 			this.submitLocalMessage(opContents);
 			return;
 		}
@@ -154,7 +154,7 @@ export class MigrationShimDeltaHandler implements IShimDeltaHandler {
 		return this.treeDeltaHandler.rollback?.(contents, localOpMetadata);
 	}
 
-	private isInV1StateAndIsBarrierOp(contents: IOpContents): boolean {
+	#isInV1StateAndIsBarrierOp(contents: IOpContents): boolean {
 		return this.isUsingOldV1() && isBarrierOp(contents);
 	}
 

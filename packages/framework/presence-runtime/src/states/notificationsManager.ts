@@ -86,10 +86,9 @@ class NotificationsManagerImpl<
 	};
 
 	// Workaround for types
-	private readonly notificationsInternal =
-		createEmitter<NotificationSubscriberSignatures<T>>();
+	readonly #notificationsInternal = createEmitter<NotificationSubscriberSignatures<T>>();
 
-	public readonly notifications: NotificationListenable<T> = this.notificationsInternal;
+	public readonly notifications: NotificationListenable<T> = this.#notificationsInternal;
 
 	public constructor(
 		private readonly key: Key,
@@ -109,7 +108,7 @@ class NotificationsManagerImpl<
 			// typescript appears to ignore that with Partial<>. Good to be defensive
 			// against callers sending `undefined` anyway.
 			if (value !== undefined) {
-				this.notificationsInternal.on(name, value);
+				this.#notificationsInternal.on(name, value);
 			}
 		}
 	}
@@ -126,13 +125,13 @@ class NotificationsManagerImpl<
 		const postUpdateActions: PostUpdateAction[] = [];
 		const value = revealOpaqueJson(updateValue.value);
 		const eventName = value.name as keyof Listeners<NotificationSubscriberSignatures<T>>;
-		if (this.notificationsInternal.hasListeners(eventName)) {
+		if (this.#notificationsInternal.hasListeners(eventName)) {
 			// Without schema validation, we don't know that the args are the correct type.
 			// For now we assume the user is sending the correct types and there is no corruption along the way.
 			const args = [attendee, ...value.args] as Parameters<
 				NotificationSubscriberSignatures<T>[typeof eventName]
 			>;
-			postUpdateActions.push(() => this.notificationsInternal.emit(eventName, ...args));
+			postUpdateActions.push(() => this.#notificationsInternal.emit(eventName, ...args));
 		} else {
 			postUpdateActions.push(() =>
 				this.events.emit("unattendedNotification", value.name, attendee, ...value.args),

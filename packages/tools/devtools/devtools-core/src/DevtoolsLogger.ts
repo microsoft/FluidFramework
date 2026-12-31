@@ -66,26 +66,26 @@ class DevtoolsLogger implements IDevtoolsLogger {
 	 * Base telemetry logger provided by the consumer.
 	 * All messages sent to the Devtools logger will be forwarded to this.
 	 */
-	private readonly baseLogger: ITelemetryBaseLogger | undefined;
+	readonly #baseLogger: ITelemetryBaseLogger | undefined;
 
 	/**
 	 * Accumulated data for Telemetry logs.
 	 */
-	private readonly _telemetryLog: ITimestampedTelemetryEvent[];
+	readonly #telemetryLog: ITimestampedTelemetryEvent[];
 
 	/**
 	 * Message logging options used by the logger.
 	 */
-	private readonly messageLoggingOptions: MessageLoggingOptions = {
+	readonly #messageLoggingOptions: MessageLoggingOptions = {
 		context: `FluidDevtoolsLogger`,
 	};
 
 	/**
 	 * Handlers for inbound messages related to the logger.
 	 */
-	private readonly inboundMessageHandlers: InboundHandlers = {
+	readonly #inboundMessageHandlers: InboundHandlers = {
 		[GetTelemetryHistory.MessageType]: async (untypedMessage) => {
-			this.postLogHistory();
+			this.#postLogHistory();
 			return true;
 		},
 	};
@@ -93,13 +93,11 @@ class DevtoolsLogger implements IDevtoolsLogger {
 	/**
 	 * Event handler for messages coming from the window (globalThis).
 	 */
-	private readonly windowMessageHandler = (
-		event: MessageEvent<Partial<IDevtoolsMessage>>,
-	): void => {
+	readonly #windowMessageHandler = (event: MessageEvent<Partial<IDevtoolsMessage>>): void => {
 		handleIncomingWindowMessage(
 			event,
-			this.inboundMessageHandlers,
-			this.messageLoggingOptions,
+			this.#inboundMessageHandlers,
+			this.#messageLoggingOptions,
 		);
 	};
 
@@ -107,11 +105,11 @@ class DevtoolsLogger implements IDevtoolsLogger {
 	 * Posts a {@link TelemetryHistory.Message} to the window (globalThis) containing the complete history of
 	 * telemetry events.
 	 */
-	private readonly postLogHistory = (): void => {
+	readonly #postLogHistory = (): void => {
 		postMessagesToWindow(
-			this.messageLoggingOptions,
+			this.#messageLoggingOptions,
 			TelemetryHistory.createMessage({
-				contents: this._telemetryLog,
+				contents: this.#telemetryLog,
 			}),
 		);
 	};
@@ -119,12 +117,12 @@ class DevtoolsLogger implements IDevtoolsLogger {
 	// #endregion
 
 	public constructor(baseLogger?: ITelemetryBaseLogger) {
-		this.baseLogger = baseLogger;
+		this.#baseLogger = baseLogger;
 
-		this._telemetryLog = [];
+		this.#telemetryLog = [];
 
 		// Register listener for inbound messages from the window (globalThis)
-		globalThis.addEventListener?.("message", this.windowMessageHandler);
+		globalThis.addEventListener?.("message", this.#windowMessageHandler);
 	}
 
 	/**
@@ -134,7 +132,7 @@ class DevtoolsLogger implements IDevtoolsLogger {
 	 */
 	public send(event: ITelemetryBaseEvent, logLevel: LogLevel): void {
 		// Forward event to base logger
-		this.baseLogger?.send(event, logLevel);
+		this.#baseLogger?.send(event, logLevel);
 
 		try {
 			const newEvent: ITimestampedTelemetryEvent = {
@@ -143,7 +141,7 @@ class DevtoolsLogger implements IDevtoolsLogger {
 			};
 
 			// insert log into the beginning of the array to show the latest log first
-			this._telemetryLog.unshift(newEvent);
+			this.#telemetryLog.unshift(newEvent);
 
 			// set log option to be undefined to avoid sending the log message to window console; these were too noisy
 			postMessagesToWindow(

@@ -20,6 +20,7 @@ import type {
 } from "@fluidframework/runtime-definitions/internal";
 import type { IFluidSerializer } from "@fluidframework/shared-object-base/internal";
 import {
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	SharedObject,
 	createSingleBlobSummary,
 } from "@fluidframework/shared-object-base/internal";
@@ -101,12 +102,13 @@ const snapshotFileName = "header";
  * {@inheritDoc PactMap}
  */
 export class PactMapClass<T = unknown>
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementations still use this base class.
 	extends SharedObject<IPactMapEvents>
 	implements IPactMap<T>
 {
 	private readonly values = new Map<string, Pact<T>>();
 
-	private readonly incomingOp: EventEmitter = new EventEmitter();
+	readonly #incomingOp: EventEmitter = new EventEmitter();
 
 	/**
 	 * Constructs a new PactMap. If the object is non-local an id and service interfaces will
@@ -122,22 +124,16 @@ export class PactMapClass<T = unknown>
 	) {
 		super(id, runtime, attributes, "fluid_pactMap_");
 
-		this.incomingOp.on("set", this.handleIncomingSet);
-		this.incomingOp.on("accept", this.handleIncomingAccept);
+		this.#incomingOp.on("set", this.#handleIncomingSet);
+		this.#incomingOp.on("accept", this.#handleIncomingAccept);
 
-		this.runtime.getQuorum().on("removeMember", this.handleQuorumRemoveMember);
+		this.runtime.getQuorum().on("removeMember", this.#handleQuorumRemoveMember);
 	}
 
-	/**
-	 * {@inheritDoc IPactMap.get}
-	 */
 	public get(key: string): T | undefined {
 		return this.values.get(key)?.accepted?.value;
 	}
 
-	/**
-	 * {@inheritDoc IPactMap.getWithDetails}
-	 */
 	public getWithDetails(key: string): IAcceptedPact<T> | undefined {
 		// Note: We return type `IAcceptedPact` instead of `IAcceptedPactInternal` since we may want to diverge
 		// the interfaces in the future.
@@ -151,23 +147,14 @@ export class PactMapClass<T = unknown>
 		};
 	}
 
-	/**
-	 * {@inheritDoc IPactMap.isPending}
-	 */
 	public isPending(key: string): boolean {
 		return this.values.get(key)?.pending !== undefined;
 	}
 
-	/**
-	 * {@inheritDoc IPactMap.getPending}
-	 */
 	public getPending(key: string): T | undefined {
 		return this.values.get(key)?.pending?.value;
 	}
 
-	/**
-	 * {@inheritDoc IPactMap.set}
-	 */
 	public set(key: string, value: T | undefined): void {
 		const currentValue = this.values.get(key);
 		// Early-exit if we can't submit a valid proposal (there's already a pending proposal)
@@ -181,7 +168,7 @@ export class PactMapClass<T = unknown>
 			// takes effect.  This more closely resembles the pattern in the attached state, where the ack will not
 			// be received synchronously.
 			queueMicrotask(() => {
-				this.handleIncomingSet(key, value, 0 /* refSeq */, 0 /* setSequenceNumber */);
+				this.#handleIncomingSet(key, value, 0 /* refSeq */, 0 /* setSequenceNumber */);
 			});
 			return;
 		}
@@ -196,9 +183,6 @@ export class PactMapClass<T = unknown>
 		this.submitLocalMessage(setOp);
 	}
 
-	/**
-	 * {@inheritDoc IPactMap.delete}
-	 */
 	public delete(key: string): void {
 		const currentValue = this.values.get(key);
 		// Early-exit if:
@@ -222,12 +206,12 @@ export class PactMapClass<T = unknown>
 	 * join later, they are not added to the list of signoffs).
 	 * @returns The list of clientIds for clients who must sign off to accept the incoming pending value
 	 */
-	private getSignoffClients(): string[] {
+	#getSignoffClients(): string[] {
 		// If detached, we don't need anyone to sign off.  Otherwise, we need all currently connected clients.
 		return this.isAttached() ? [...this.runtime.getQuorum().getMembers().keys()] : [];
 	}
 
-	private readonly handleIncomingSet = (
+	readonly #handleIncomingSet = (
 		key: string,
 		value: T | undefined,
 		refSeq: number,
@@ -248,7 +232,7 @@ export class PactMapClass<T = unknown>
 
 		// We expect signoffs from all connected clients at the time the set was sequenced (including the client who
 		// sent the set).
-		const expectedSignoffs = this.getSignoffClients();
+		const expectedSignoffs = this.#getSignoffClients();
 
 		const newPact: Pact<T> = {
 			accepted,
@@ -283,7 +267,7 @@ export class PactMapClass<T = unknown>
 		}
 	};
 
-	private readonly handleIncomingAccept = (
+	readonly #handleIncomingAccept = (
 		key: string,
 		clientId: string,
 		sequenceNumber: number,
@@ -313,7 +297,7 @@ export class PactMapClass<T = unknown>
 		}
 	};
 
-	private readonly handleQuorumRemoveMember = (clientId: string): void => {
+	readonly #handleQuorumRemoveMember = (clientId: string): void => {
 		for (const [key, { pending }] of this.values) {
 			if (pending !== undefined) {
 				pending.expectedSignoffs = pending.expectedSignoffs.filter(
@@ -347,9 +331,6 @@ export class PactMapClass<T = unknown>
 		return createSingleBlobSummary(snapshotFileName, JSON.stringify(allEntries));
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObject.loadCore}
-	 */
 	protected async loadCore(storage: IChannelStorageService): Promise<void> {
 		const content = await readAndParse<[string, Pact<T>][]>(storage, snapshotFileName);
 		for (const [key, value] of content) {
@@ -357,19 +338,10 @@ export class PactMapClass<T = unknown>
 		}
 	}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObjectCore.initializeLocalCore}
-	 */
 	protected initializeLocalCore(): void {}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObjectCore.onDisconnect}
-	 */
 	protected onDisconnect(): void {}
 
-	/**
-	 * {@inheritDoc @fluidframework/shared-object-base#SharedObjectCore.reSubmitCore}
-	 */
 	protected reSubmitCore(content: unknown, localOpMetadata: unknown): void {
 		const pactMapOp = content as IPactMapOperation<T>;
 
@@ -407,7 +379,7 @@ export class PactMapClass<T = unknown>
 
 			switch (op.type) {
 				case "set": {
-					this.incomingOp.emit(
+					this.#incomingOp.emit(
 						"set",
 						op.key,
 						op.value,
@@ -418,7 +390,7 @@ export class PactMapClass<T = unknown>
 				}
 
 				case "accept": {
-					this.incomingOp.emit(
+					this.#incomingOp.emit(
 						"accept",
 						op.key,
 						messageEnvelope.clientId,

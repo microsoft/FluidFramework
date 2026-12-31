@@ -20,24 +20,24 @@ export class DefaultAtomIdAliasAllocator implements AtomIdAliasAllocator {
 	/**
 	 * Mapping from original revision tag to the offset that should be applied to local IDs from that revision.
 	 */
-	private readonly offsets: Map<
+	readonly #offsets: Map<
 		RevisionTag | undefined,
 		{ readonly offset: number; readonly originalMaxLocalId: ChangesetLocalId }
 	> = new Map();
 
-	private readonly allocator: IdAllocator = idAllocatorFromMaxId();
+	readonly #allocator: IdAllocator = idAllocatorFromMaxId();
 
 	public reserve(
 		originalRevision: RevisionTag | undefined,
 		originalMaxLocalId: ChangesetLocalId,
 	): void {
-		const current = this.offsets.get(originalRevision);
+		const current = this.#offsets.get(originalRevision);
 		if (current === undefined) {
 			const offset =
 				originalMaxLocalId < 0
-					? this.allocator.getMaxId()
-					: this.allocator.allocate(originalMaxLocalId + 1);
-			this.offsets.set(originalRevision, { offset, originalMaxLocalId });
+					? this.#allocator.getMaxId()
+					: this.#allocator.allocate(originalMaxLocalId + 1);
+			this.#offsets.set(originalRevision, { offset, originalMaxLocalId });
 		} else {
 			assert(
 				originalMaxLocalId === current.originalMaxLocalId,
@@ -50,7 +50,7 @@ export class DefaultAtomIdAliasAllocator implements AtomIdAliasAllocator {
 		originalRevision: RevisionTag | undefined,
 		originalLocalId: ChangesetLocalId,
 	): ChangesetLocalId {
-		const current = this.offsets.get(originalRevision);
+		const current = this.#offsets.get(originalRevision);
 		if (current === undefined) {
 			fail(0xd40 /* No alias reserved for the given revision */);
 		}
@@ -62,10 +62,10 @@ export class DefaultAtomIdAliasAllocator implements AtomIdAliasAllocator {
 	}
 
 	public getMaxId = (): ChangesetLocalId => {
-		return brand(this.allocator.getMaxId());
+		return brand(this.#allocator.getMaxId());
 	};
 
 	public allocate = (count?: number): ChangesetLocalId => {
-		return brand(this.allocator.allocate(count));
+		return brand(this.#allocator.allocate(count));
 	};
 }

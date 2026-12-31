@@ -8,19 +8,27 @@ import { strict as assert } from "node:assert";
 import type { IChannel } from "@fluidframework/datastore-definitions/internal";
 import { SummaryType } from "@fluidframework/driver-definitions";
 import type { SessionId } from "@fluidframework/id-compressor";
-import { createIdCompressor } from "@fluidframework/id-compressor/internal";
-import { MockFluidDataStoreRuntime } from "@fluidframework/test-runtime-utils/internal";
+import {
+	createIdCompressor,
+	SerializationVersion,
+} from "@fluidframework/id-compressor/internal";
+import {
+	MockFluidDataStoreRuntime,
+	MockSharedObjectServices,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import { FluidClientVersion, type CodecWriteOptions } from "../../../codec/index.js";
 import {
 	type ChangesetLocalId,
 	type FieldKey,
 	type JsonableTree,
+	type MutableTreeStoredSchema,
 	mapCursorField,
 	RevisionTagCodec,
 	rootFieldKey,
 	type TaggedChange,
 	type TreeNodeSchemaIdentifier,
+	type TreeStoredSchema,
 	TreeStoredSchemaRepository,
 } from "../../../core/index.js";
 import { FormatValidatorBasic } from "../../../external-utilities/index.js";
@@ -37,7 +45,7 @@ import { ChunkedForest } from "../../../feature-libraries/chunked-forest/chunked
 // eslint-disable-next-line import-x/no-internal-modules
 import { decode } from "../../../feature-libraries/chunked-forest/codec/chunkDecoding.js";
 import type {
-	EncodedFieldBatchV1OrV2,
+	EncodedFieldBatchAnyVersion,
 	// eslint-disable-next-line import-x/no-internal-modules
 } from "../../../feature-libraries/chunked-forest/index.js";
 import {
@@ -51,6 +59,8 @@ import {
 	DefaultChangeFamily,
 	DefaultEditBuilder,
 	ForestSummarizer,
+	SchemaSummarizer,
+	schemaCodecBuilder,
 	type ModularChangeset,
 	TreeCompressionStrategy,
 	buildChunkedForest,
@@ -83,7 +93,6 @@ import { jsonSequenceRootSchema } from "../../sequenceRootUtils.js";
 import {
 	MockTreeCheckout,
 	checkoutWithContent,
-	forestWithContent,
 	getView,
 	makeTestFieldBatchContexts,
 	mintRevisionTag,
@@ -96,8 +105,17 @@ const options: CodecWriteOptions = {
 };
 
 const fieldBatchCodec = fieldBatchCodecBuilder.build(options);
+function createSchemaSummarizer(schema: MutableTreeStoredSchema): SchemaSummarizer {
+	return new SchemaSummarizer(
+		schema,
+		{ getCurrentSeq: () => 0 },
+		schemaCodecBuilder.build(options),
+		options.minVersionForCollab,
+	);
+}
+
 const sessionId = "beefbeef-beef-4000-8000-000000000001" as SessionId;
-const idCompressor = createIdCompressor(sessionId);
+const idCompressor = createIdCompressor(sessionId, SerializationVersion.V3);
 const revisionTagCodec = new RevisionTagCodec(idCompressor);
 
 const { encode: context, decode: decodeContext } = makeTestFieldBatchContexts({
@@ -140,10 +158,14 @@ describe("End to end chunked encoding", () => {
 			Number.POSITIVE_INFINITY,
 			defaultChunkPolicy.uniformChunkNodeCount,
 			defaultChunkPolicy.uniformChunkNodeCountDynamicTargetMax,
-			(type: TreeNodeSchemaIdentifier, shapes: Map<TreeNodeSchemaIdentifier, ShapeInfo>) =>
+			(
+				type: TreeNodeSchemaIdentifier,
+				shapes: Map<TreeNodeSchemaIdentifier, ShapeInfo>,
+				chunkerSchema: TreeStoredSchema,
+			) =>
 				tryShapeFromNodeSchema(
 					{
-						schema: treeSchema,
+						schema: chunkerSchema,
 						policy: defaultSchemaPolicy,
 						shouldEncodeIncrementally: defaultIncrementalEncodingPolicy,
 						shapes,
@@ -200,6 +222,7 @@ describe("End to end chunked encoding", () => {
 
 		const forestSummarizer = new ForestSummarizer(
 			checkout.forest,
+			createSchemaSummarizer(checkout.storedSchema),
 			context,
 			decodeContext,
 			options,
@@ -210,7 +233,7 @@ describe("End to end chunked encoding", () => {
 		// This function is declared in the test to have access to the original uniform chunk for comparison.
 		function stringify(content: unknown) {
 			const insertedChunk = decode(
-				(content as FormatCommon).fields as EncodedFieldBatchV1OrV2,
+				(content as FormatCommon).fields as EncodedFieldBatchAnyVersion,
 				new IdDecodingContext({
 					idCompressor,
 					originatorId: idCompressor.localSessionId,
@@ -229,13 +252,14 @@ describe("End to end chunked encoding", () => {
 		const chunk = new UniformChunk(numberShape.withTopLevelLength(4), [1, 2, 3, 4]);
 		assert(!chunk.isShared());
 
-		const forest = forestWithContent({
+		const checkout = checkoutWithContent({
 			schema: jsonSequenceRootSchema,
 			initialTree: chunk.cursor(),
 		});
 
 		const forestSummarizer = new ForestSummarizer(
-			forest,
+			checkout.forest,
+			createSchemaSummarizer(checkout.storedSchema),
 			context,
 			decodeContext,
 			options,
@@ -246,7 +270,7 @@ describe("End to end chunked encoding", () => {
 		// This function is declared in the test to have access to the original uniform chunk for comparison.
 		function stringify(content: unknown) {
 			const insertedChunk = decode(
-				(content as FormatCommon).fields as EncodedFieldBatchV1OrV2,
+				(content as FormatCommon).fields as EncodedFieldBatchAnyVersion,
 				new IdDecodingContext({
 					idCompressor,
 					originatorId: idCompressor.localSessionId,
@@ -257,6 +281,38 @@ describe("End to end chunked encoding", () => {
 			return JSON.stringify(content);
 		}
 		forestSummarizer.summarize({ stringify });
+	});
+
+	it("preserves a mixed-case spelling of a known ID in a string field across summary reload", async () => {
+		const compressor = createIdCompressor(sessionId, SerializationVersion.V3);
+		const id = compressor.decompress(compressor.generateCompressedId());
+		const mixedCase = id.replace("beef", "Beef");
+		assert.notEqual(mixedCase, id);
+
+		class RecordWithText extends schemaFactory.object("RecordWithText", {
+			text: SchemaFactory.string,
+		}) {}
+		const config = new TreeViewConfiguration({ schema: RecordWithText });
+		const factory = configuredSharedTree({ forest: ForestTypeOptimized }).getFactory();
+		const tree = factory.create(
+			new MockFluidDataStoreRuntime({ idCompressor: compressor }),
+			"tree",
+		);
+		const view = tree.viewWith(config);
+		view.initialize({ text: mixedCase });
+		const immediate = view.root.text;
+
+		const { summary } = await tree.summarize();
+		const loaded = await factory.load(
+			new MockFluidDataStoreRuntime({ idCompressor: compressor }),
+			"loaded",
+			MockSharedObjectServices.createFromSummary(summary),
+			factory.attributes,
+		);
+		assert.deepEqual(
+			{ immediate, afterReload: loaded.viewWith(config).root.text },
+			{ immediate: mixedCase, afterReload: mixedCase },
+		);
 	});
 
 	describe("identifier field encoding", () => {
@@ -272,6 +328,7 @@ describe("End to end chunked encoding", () => {
 
 			const forestSummarizer = new ForestSummarizer(
 				checkout.forest,
+				createSchemaSummarizer(checkout.storedSchema),
 				encoderContext,
 				decoderContext,
 				options,
@@ -299,6 +356,7 @@ describe("End to end chunked encoding", () => {
 
 			const forestSummarizer = new ForestSummarizer(
 				checkout.forest,
+				createSchemaSummarizer(checkout.storedSchema),
 				encoderContext,
 				decoderContext,
 				options,
@@ -321,6 +379,7 @@ describe("End to end chunked encoding", () => {
 
 			const forestSummarizer = new ForestSummarizer(
 				checkout.forest,
+				createSchemaSummarizer(checkout.storedSchema),
 				encoderContext,
 				decoderContext,
 				options,

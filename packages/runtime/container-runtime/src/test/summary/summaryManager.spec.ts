@@ -372,6 +372,48 @@ describe("Summary Manager", () => {
 	});
 
 	describe("Start Summarizer Delay", () => {
+		for (const delay of ["initial", "throttle"] as const) {
+			it(`Should release the pending ${delay} delay when disposed`, async () => {
+				throttler.delayMs = delay === "throttle" ? 3000 : 0;
+				createSummaryManager({
+					initialDelayMs: 2000,
+					opsToBypassInitialDelay: delay === "throttle" ? 0 : 1000,
+					connected: true,
+				});
+				const timerCount = clock.countTimers();
+				const listenerCount = mockDeltaManager.listenerCount("op");
+				clientElection.electClient(thisClientId);
+				await flushPromises();
+				assertState(SummaryManagerState.Starting, "should wait before creating a summarizer");
+				assert.equal(clock.countTimers(), timerCount + 1, "should own a delay timer");
+				assert.equal(
+					mockDeltaManager.listenerCount("op"),
+					listenerCount + 1,
+					"should listen for ops during the delay",
+				);
+
+				summaryManager.dispose();
+				summaryManager.dispose();
+				assert.equal(clock.countTimers(), timerCount, "disposal should clear the delay timer");
+				assert.equal(
+					mockDeltaManager.listenerCount("op"),
+					listenerCount,
+					"disposal should remove the delay listener",
+				);
+				await flushPromises();
+				assertState(SummaryManagerState.Off, "disposal should settle the pending start");
+				assertRequests(0, "disposal should not create a summarizer");
+
+				// eslint-disable-next-line require-atomic-updates -- This test controls all updates to the mock.
+				mockDeltaManager.lastSequenceNumber = 1000;
+				mockDeltaManager.emit("op", summaryOp);
+				clock.tick(3000);
+				await flushPromises();
+				assertState(SummaryManagerState.Off, "should remain off after ops and the delay");
+				assertRequests(0, "should not create a summarizer after disposal");
+			});
+		}
+
 		it("Should wait for initial delay before first start", async () => {
 			mockDeltaManager.lastSequenceNumber = 999; // 999 < 1000, so do not bypass
 			createSummaryManager({
@@ -379,6 +421,8 @@ describe("Summary Manager", () => {
 				opsToBypassInitialDelay: 1000,
 				connected: true,
 			});
+			const timerCount = clock.countTimers();
+			const listenerCount = mockDeltaManager.listenerCount("op");
 			clientElection.electClient(thisClientId);
 			await flushPromises();
 			assertState(SummaryManagerState.Starting, "should enter starting state immediately");
@@ -388,6 +432,12 @@ describe("Summary Manager", () => {
 			clock.tick(1);
 			await flushPromises();
 			assertRequests(1, "should request summarizer after initial delay");
+			assert.equal(clock.countTimers(), timerCount, "delay expiry should release the timer");
+			assert.equal(
+				mockDeltaManager.listenerCount("op"),
+				listenerCount,
+				"delay expiry should remove the op listener",
+			);
 			completeSummarizerRequest();
 			await flushPromises();
 			assertState(SummaryManagerState.Running, "summarizer should be running");
@@ -459,12 +509,15 @@ describe("Summary Manager", () => {
 				opsToBypassInitialDelay: 1000,
 				connected: true,
 			});
+			const timerCount = clock.countTimers();
+			const listenerCount = mockDeltaManager.listenerCount("op");
 			clientElection.electClient(thisClientId);
 			await flushPromises();
 			assertState(SummaryManagerState.Starting, "should enter starting state immediately");
 			clock.tick(1999);
 			await flushPromises();
 			assertRequests(0, "should not have requested summarizer yet");
+			// eslint-disable-next-line require-atomic-updates -- This test controls all updates to the mock.
 			mockDeltaManager.lastSequenceNumber = 999; // seq < opsToBypass. No bypass.
 			mockDeltaManager.emit("op", summaryOp);
 			clientElection.electClient(thisClientId); // force trigger refresh
@@ -477,6 +530,12 @@ describe("Summary Manager", () => {
 			clientElection.electClient(thisClientId); // force trigger refresh
 			await flushPromises();
 			assertRequests(1, "should request summarizer, bypassing initial delay");
+			assert.equal(clock.countTimers(), timerCount, "op bypass should clear the delay timer");
+			assert.equal(
+				mockDeltaManager.listenerCount("op"),
+				listenerCount,
+				"op bypass should remove the delay listener",
+			);
 			completeSummarizerRequest();
 			await flushPromises();
 			assertState(SummaryManagerState.Running, "summarizer should be running");
@@ -559,6 +618,120 @@ describe("Summary Manager", () => {
 				summarizeEvents.some((event) => event.isLastSummary === true),
 				"Should emit summarize event with isLastSummary=true",
 			);
+		});
+
+		it("Should stop and close a late-created summarizer after parent closure when bypassing initial delay", async () => {
+			createSummaryManager({
+				opsToBypassInitialDelay: 0,
+				connected: true,
+			});
+			clientElection.electClient(thisClientId);
+			await flushPromises();
+			assertRequests(1, "Should have a pending summarizer request");
+
+			// Model a connected clone: run completes only once it receives a stop signal.
+			const run = sinon.stub(summarizer, "run").callsFake(async () => {
+				await summarizer.stopDeferred.promise;
+				return "summarizerClientDisconnected";
+			});
+			const close = sinon.spy(summarizer, "close");
+			try {
+				connectedState.disconnect();
+				assertState(SummaryManagerState.Stopping, "Should record the pending stop");
+
+				completeSummarizerRequest();
+				await flushPromises();
+				sinon.assert.calledOnce(run);
+
+				// Advancing past the manager's stop timeout must not leave the clone orphaned.
+				clock.tick(2 * 60 * 1000);
+				await flushPromises();
+				assert.strictEqual(summarizer.testStopReason, "parentNotConnected");
+				sinon.assert.calledOnce(close);
+				assertState(SummaryManagerState.Off, "Should clean up the late-created summarizer");
+			} finally {
+				// Release the simulated clone even when the regression assertion fails.
+				summarizer.stopDeferred.resolve("parentNotConnected");
+				await flushPromises();
+				run.restore();
+				close.restore();
+			}
+		});
+
+		it("Should stop and close a late-created summarizer after parent closure then disposal when bypassing initial delay", async () => {
+			createSummaryManager({
+				opsToBypassInitialDelay: 0,
+				connected: true,
+			});
+			clientElection.electClient(thisClientId);
+			await flushPromises();
+			assertRequests(1, "Should have a pending summarizer request");
+
+			// Model a connected clone: run completes only once it receives a stop signal.
+			const run = sinon.stub(summarizer, "run").callsFake(async () => {
+				await summarizer.stopDeferred.promise;
+				return "summarizerClientDisconnected";
+			});
+			const close = sinon.spy(summarizer, "close");
+			try {
+				connectedState.disconnect();
+				assertState(SummaryManagerState.Stopping, "Should record the pending stop");
+				summaryManager.dispose();
+
+				completeSummarizerRequest();
+				await flushPromises();
+				sinon.assert.calledOnce(run);
+
+				// Advancing past the manager's stop timeout must not leave the clone orphaned.
+				clock.tick(2 * 60 * 1000);
+				await flushPromises();
+				assert.strictEqual(summarizer.testStopReason, "parentNotConnected");
+				sinon.assert.calledOnce(close);
+				assertState(SummaryManagerState.Off, "Should clean up the late-created summarizer");
+			} finally {
+				// Release the simulated clone even when the regression assertion fails.
+				summarizer.stopDeferred.resolve("parentNotConnected");
+				await flushPromises();
+				run.restore();
+				close.restore();
+			}
+		});
+
+		it("Should stop and close a late-created summarizer after parent disposal when bypassing initial delay", async () => {
+			createSummaryManager({
+				opsToBypassInitialDelay: 0,
+				connected: true,
+			});
+			clientElection.electClient(thisClientId);
+			await flushPromises();
+			assertRequests(1, "Should have a pending summarizer request");
+
+			// Model a connected clone: run completes only once it receives a stop signal.
+			const run = sinon.stub(summarizer, "run").callsFake(async () => {
+				await summarizer.stopDeferred.promise;
+				return "summarizerClientDisconnected";
+			});
+			const close = sinon.spy(summarizer, "close");
+			try {
+				summaryManager.dispose();
+
+				completeSummarizerRequest();
+				await flushPromises();
+				sinon.assert.calledOnce(run);
+
+				// Advancing past the manager's stop timeout must not leave the clone orphaned.
+				clock.tick(2 * 60 * 1000);
+				await flushPromises();
+				assert.strictEqual(summarizer.testStopReason, "parentNotConnected");
+				sinon.assert.calledOnce(close);
+				assertState(SummaryManagerState.Off, "Should clean up the late-created summarizer");
+			} finally {
+				// Release the simulated clone even when the regression assertion fails.
+				summarizer.stopDeferred.resolve("parentNotConnected");
+				await flushPromises();
+				run.restore();
+				close.restore();
+			}
 		});
 
 		it("Should wait for throttler delay before starting summarizer", async () => {

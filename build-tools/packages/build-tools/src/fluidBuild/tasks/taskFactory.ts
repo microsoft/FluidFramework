@@ -6,6 +6,7 @@
 import { getExecutableFromCommand } from "../../common/utils.js";
 import type { BuildContext } from "../buildContext.js";
 import type { BuildPackage } from "../buildGraph.js";
+import { validateDeclarativeTaskPathSeparators } from "../fluidBuildConfig.js";
 import type { TaskFileDependencies } from "../fluidTaskDefinitions.js";
 import { isConcurrentlyCommand, parseConcurrentlyCommand } from "../parseCommands.js";
 import { GroupTask } from "./groupTask.js";
@@ -13,6 +14,7 @@ import { ApiExtractorTask } from "./leaf/apiExtractorTask.js";
 import { BiomeTask } from "./leaf/biomeTasks.js";
 import { DeclarativeLeafTask } from "./leaf/declarativeTask.js";
 import { FlubCheckLayerTask, FlubCheckPolicyTask, FlubListTask } from "./leaf/flubTasks.js";
+import { GenerateEntrypointSourcesTask } from "./leaf/generateEntrypointSourcesTask.js";
 import { GenerateEntrypointsTask } from "./leaf/generateEntrypointsTask.js";
 import { type LeafTask, UnknownLeafTask } from "./leaf/leafTask.js";
 import { EsLintTask } from "./leaf/lintTasks.js";
@@ -52,6 +54,7 @@ const executableToLeafTask: {
 	"flub check layers": FlubCheckLayerTask,
 	"flub check policy": FlubCheckPolicyTask,
 	"flub generate entrypoints": GenerateEntrypointsTask,
+	"flub generate entrypointSources": GenerateEntrypointSourcesTask,
 	"flub generate typetests": TypeValidationTask,
 	"fluid-type-test-generator": TypeValidationTask,
 	"depcruise": DepCruiseTask,
@@ -104,6 +107,7 @@ function getLeafTaskForCommand(
 		declarativeTasks?.[executable];
 
 	if (taskMatch !== undefined) {
+		validateDeclarativeTaskPathSeparators(taskMatch);
 		return new DeclarativeLeafTask(node, command, context, taskName, taskMatch);
 	}
 

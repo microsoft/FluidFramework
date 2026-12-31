@@ -120,20 +120,20 @@ function drawShapes(
  */
 export class InkCanvas {
 	private readonly context: CanvasRenderingContext2D;
-	private readonly localActiveStrokeMap: Map<number, string> = new Map();
+	readonly #localActiveStrokeMap: Map<number, string> = new Map();
 	private readonly currentPen: IPen;
 
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
 		private readonly model: IInk,
 	) {
-		this.model.on("clear", this.redraw.bind(this));
-		this.model.on("stylus", this.handleStylus.bind(this));
+		this.model.on("clear", this.#redraw.bind(this));
+		this.model.on("stylus", this.#handleStylus.bind(this));
 		this.canvas.style.touchAction = "none";
 
 		this.canvas.addEventListener("pointerdown", this.handlePointerDown.bind(this));
-		this.canvas.addEventListener("pointermove", this.handlePointerMove.bind(this));
-		this.canvas.addEventListener("pointerup", this.handlePointerUp.bind(this));
+		this.canvas.addEventListener("pointermove", this.#handlePointerMove.bind(this));
+		this.canvas.addEventListener("pointerup", this.#handlePointerUp.bind(this));
 
 		const context = this.canvas.getContext("2d");
 		if (context === null) {
@@ -154,20 +154,20 @@ export class InkCanvas {
 	}
 
 	public replay(): void {
-		this.clearCanvas();
+		this.#clearCanvas();
 
 		const strokes = this.model.getStrokes();
 
 		// Time of the first operation in stroke 0 is our starting time
 		const startTime = strokes[0].points[0].time;
 		for (const stroke of strokes) {
-			this.animateStroke(stroke, 0, startTime);
+			this.#animateStroke(stroke, 0, startTime);
 		}
 	}
 
 	public clear(): void {
 		this.model.clear();
-		this.redraw();
+		this.#redraw();
 	}
 
 	public sizeCanvasBackingStore(): void {
@@ -180,41 +180,41 @@ export class InkCanvas {
 		this.context.setTransform(1, 0, 0, 1, 0, 0);
 		this.context.scale(scale, scale);
 
-		this.redraw();
+		this.#redraw();
 	}
 
 	private handlePointerDown(evt: PointerEvent): void {
 		// We will accept pen down or mouse left down as the start of a stroke.
 		if (evt.pointerType === "pen" || (evt.pointerType === "mouse" && evt.button === 0)) {
 			const strokeId = this.model.createStroke(this.currentPen).id;
-			this.localActiveStrokeMap.set(evt.pointerId, strokeId);
+			this.#localActiveStrokeMap.set(evt.pointerId, strokeId);
 
-			this.appendPointerEventToStroke(evt);
+			this.#appendPointerEventToStroke(evt);
 
 			evt.preventDefault();
 		}
 	}
 
-	private handlePointerMove(evt: PointerEvent): void {
-		if (this.localActiveStrokeMap.has(evt.pointerId)) {
+	#handlePointerMove(evt: PointerEvent): void {
+		if (this.#localActiveStrokeMap.has(evt.pointerId)) {
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
 			const evts = (evt as any)?.getCoalescedEvents() ?? ([evt] as PointerEvent[]);
 			for (const e of evts) {
 				// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-				this.appendPointerEventToStroke(e);
+				this.#appendPointerEventToStroke(e);
 			}
 		}
 	}
 
-	private handlePointerUp(evt: PointerEvent): void {
-		if (this.localActiveStrokeMap.has(evt.pointerId)) {
-			this.appendPointerEventToStroke(evt);
-			this.localActiveStrokeMap.delete(evt.pointerId);
+	#handlePointerUp(evt: PointerEvent): void {
+		if (this.#localActiveStrokeMap.has(evt.pointerId)) {
+			this.#appendPointerEventToStroke(evt);
+			this.#localActiveStrokeMap.delete(evt.pointerId);
 		}
 	}
 
-	private appendPointerEventToStroke(evt: PointerEvent): void {
-		const strokeId = this.localActiveStrokeMap.get(evt.pointerId);
+	#appendPointerEventToStroke(evt: PointerEvent): void {
+		const strokeId = this.#localActiveStrokeMap.get(evt.pointerId);
 		if (strokeId === undefined) {
 			throw new Error("Unexpected pointer ID trying to append to stroke");
 		}
@@ -227,7 +227,7 @@ export class InkCanvas {
 		this.model.appendPointToStroke(inkPt, strokeId);
 	}
 
-	private animateStroke(stroke: IInkStroke, operationIndex: number, startTime: number): void {
+	#animateStroke(stroke: IInkStroke, operationIndex: number, startTime: number): void {
 		if (operationIndex >= stroke.points.length) {
 			return;
 		}
@@ -239,46 +239,46 @@ export class InkCanvas {
 			operationIndex === 0 ? current.time - startTime : current.time - previous.time;
 
 		setTimeout(() => {
-			this.drawStrokeSegment(stroke.pen, current, previous);
-			this.animateStroke(stroke, operationIndex + 1, startTime);
+			this.#drawStrokeSegment(stroke.pen, current, previous);
+			this.#animateStroke(stroke, operationIndex + 1, startTime);
 		}, time);
 	}
 
 	/**
 	 * Clears the canvas
 	 */
-	private clearCanvas(): void {
+	#clearCanvas(): void {
 		this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
 	}
 
-	private redraw(): void {
-		this.clearCanvas();
+	#redraw(): void {
+		this.#clearCanvas();
 
 		const strokes = this.model.getStrokes();
 		for (const stroke of strokes) {
 			let previous = stroke.points[0];
 			for (const current of stroke.points) {
 				// For the down, current === previous === stroke.operations[0]
-				this.drawStrokeSegment(stroke.pen, current, previous);
+				this.#drawStrokeSegment(stroke.pen, current, previous);
 				previous = current;
 			}
 		}
 	}
 
-	private drawStrokeSegment(pen: IPen, current: IInkPoint, previous: IInkPoint): void {
+	#drawStrokeSegment(pen: IPen, current: IInkPoint, previous: IInkPoint): void {
 		// TODO Consider save/restore context
 		// TODO Consider half-pixel offset
 		this.context.fillStyle = `rgb(${pen.color.r}, ${pen.color.g}, ${pen.color.b})`;
 		drawShapes(this.context, previous, current, pen);
 	}
 
-	private handleStylus(operation: IStylusOperation): void {
+	#handleStylus(operation: IStylusOperation): void {
 		// Render the dirty stroke
 		const dirtyStrokeId = operation.id;
 		const stroke = this.model.getStroke(dirtyStrokeId);
 		// If this is the only point in the stroke, we'll use it for both the start and end of the segment
 		const prevPoint =
 			stroke.points[stroke.points.length - (stroke.points.length >= 2 ? 2 : 1)];
-		this.drawStrokeSegment(stroke.pen, prevPoint, operation.point);
+		this.#drawStrokeSegment(stroke.pen, prevPoint, operation.point);
 	}
 }

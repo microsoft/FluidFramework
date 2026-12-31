@@ -14,7 +14,7 @@ import {
 } from "@fluid-private/test-dds-utils";
 
 import { ForestTypeExpensiveDebug } from "../../../shared-tree/index.js";
-import { SharedTreeTestFactory, validateFuzzTreeConsistency } from "../../utils.js";
+import { validateFuzzTreeConsistency } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -24,6 +24,7 @@ import {
 } from "./fuzzEditGenerators.js";
 import { fuzzReducer } from "./fuzzEditReducers.js";
 import {
+	SharedTreeFuzzTestFactory,
 	createOnCreate,
 	deterministicIdCompressorFactory,
 	failureDirectory,
@@ -46,18 +47,23 @@ describe("Fuzz - move", () => {
 		start: 1,
 		commit: 1,
 		abort: 1,
+		schema: 1,
 	};
 	const generatorFactory = () => takeAsync(opsPerRun, makeOpGenerator(editGeneratorOpWeights));
 
 	const model: DDSFuzzModel<
-		SharedTreeTestFactory,
+		SharedTreeFuzzTestFactory,
 		Operation,
-		DDSFuzzTestState<SharedTreeTestFactory>
+		DDSFuzzTestState<SharedTreeFuzzTestFactory>
 	> = {
 		workloadName: "move",
-		factory: new SharedTreeTestFactory(createOnCreate(populatedInitialState), undefined, {
-			forest: ForestTypeExpensiveDebug,
-		}),
+		factory: SharedTreeFuzzTestFactory.build(
+			createOnCreate(populatedInitialState),
+			undefined,
+			{
+				forest: ForestTypeExpensiveDebug,
+			},
+		),
 		generatorFactory,
 		reducer: fuzzReducer,
 		validateConsistency: validateFuzzTreeConsistency,
@@ -86,8 +92,6 @@ describe("Fuzz - move", () => {
 		},
 		reconnectProbability: 0.1,
 		idCompressorFactory: deterministicIdCompressorFactory(0xdeadbeef),
-		// TODO: AB#31176 tracks failing seeds when trying to synchronize with move edits.
-		skip: [38],
 	};
 	createDDSFuzzSuite(model, options);
 });

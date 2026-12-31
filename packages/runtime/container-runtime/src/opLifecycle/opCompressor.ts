@@ -25,10 +25,10 @@ import { estimateSocketSize } from "./outbox.js";
  * Use opGroupingManager to group a batch into a singleton batch suitable for compression.
  */
 export class OpCompressor {
-	private readonly logger: TelemetryLoggerExt;
+	readonly #logger: TelemetryLoggerExt;
 
 	constructor(logger: ITelemetryBaseLogger) {
-		this.logger = createChildLogger({ logger, namespace: "OpCompressor" });
+		this.#logger = createChildLogger({ logger, namespace: "OpCompressor" });
 	}
 
 	/**
@@ -44,7 +44,7 @@ export class OpCompressor {
 		);
 
 		const compressionStart = Date.now();
-		const contentsAsBuffer = new TextEncoder().encode(this.serializeBatchContents(batch));
+		const contentsAsBuffer = new TextEncoder().encode(this.#serializeBatchContents(batch));
 		const compressedContents = compress(contentsAsBuffer);
 		const compressedContent = Uint8ArrayToString(compressedContents, "base64");
 		const duration = Date.now() - compressionStart;
@@ -65,7 +65,7 @@ export class OpCompressor {
 		};
 
 		if (batch.contentSizeInBytes > 200000) {
-			this.logger.sendPerformanceEvent({
+			this.#logger.sendPerformanceEvent({
 				eventName: "CompressedBatch",
 				duration,
 				sizeBeforeCompression: batch.contentSizeInBytes,
@@ -81,7 +81,7 @@ export class OpCompressor {
 	/**
 	 * Combine the batch's content strings into a single JSON string (a serialized array)
 	 */
-	private serializeBatchContents(batch: OutboundSingletonBatch): string {
+	#serializeBatchContents(batch: OutboundSingletonBatch): string {
 		const [message, ...none] = batch.messages;
 		assert(none.length === 0, 0xb78 /* Batch should only contain a single message */);
 		try {
@@ -92,7 +92,7 @@ export class OpCompressor {
 				// This is how string interpolation signals that
 				// the content size exceeds its capacity
 				const dpe = DataProcessingError.create("Payload too large", "OpCompressor");
-				this.logger.sendErrorEvent(
+				this.#logger.sendErrorEvent(
 					{
 						eventName: "BatchTooLarge",
 						size: batch.contentSizeInBytes,

@@ -9,6 +9,7 @@ import type { IChannelStorageService } from "@fluidframework/datastore-definitio
 import { SummaryType } from "@fluidframework/driver-definitions";
 import type { ISnapshotTree } from "@fluidframework/driver-definitions/internal";
 import type { IExperimentalIncrementalSummaryContext } from "@fluidframework/runtime-definitions/internal";
+// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 import { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 import { LoggingError } from "@fluidframework/telemetry-utils/internal";
 
@@ -23,7 +24,7 @@ import {
 } from "../../util/index.js";
 import type {
 	ChunkReferenceId,
-	EncodedFieldBatchV2,
+	EncodedFieldBatchAnyVersion,
 	IncrementalEncoderDecoder,
 	IncrementalEncodingPolicy,
 	TreeChunk,
@@ -50,7 +51,7 @@ interface ChunkLoadProperties {
 	/**
 	 * The encoded contents of the chunk.
 	 */
-	readonly encodedContents: EncodedFieldBatchV2;
+	readonly encodedContents: EncodedFieldBatchAnyVersion;
 	/**
 	 * The reference ID of this chunk's parent in the summary tree, or `undefined` if this chunk is
 	 * at the top level (directly under the forest summary tree).
@@ -78,7 +79,7 @@ interface ChunkSummaryProperties {
 	 * @remarks
 	 * Storing only the immediate parent (rather than the full path string) keeps every chunk's
 	 * tracking entry correct even when an ancestor is re-encoded and receives a new reference ID.
-	 * The full summary path is computed on demand by {@link ForestIncrementalSummaryBuilder.computeHandlePathInLatestSummary}
+	 * The full summary path is computed on demand by `ForestIncrementalSummaryBuilder.#computeHandlePathInLatestSummary`
 	 * by walking up the parent chain through {@link TrackedSummaryProperties.latestSummaryRefIdMap}.
 	 *
 	 * If a parent chunk is encoded as a handle in the current summary its reference ID is unchanged,
@@ -118,6 +119,7 @@ interface TrackedSummaryProperties {
 	 * The parent summary builder to use to build the incremental summary tree.
 	 * When a chunk is being summarized, it will add its summary to this builder against its reference ID.
 	 */
+	// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 	parentSummaryBuilder: SummaryTreeBuilder;
 	/**
 	 * Serializes content (including {@link (IFluidHandle:interface)}s) for adding to a summary blob.
@@ -126,7 +128,7 @@ interface TrackedSummaryProperties {
 	/**
 	 * Reverse lookup map for the latest summary: maps each chunk's {@link ChunkReferenceId} to its
 	 * {@link ChunkSummaryProperties}.
-	 * Used by {@link ForestIncrementalSummaryBuilder.computeHandlePathInLatestSummary} to traverse
+	 * Used by `ForestIncrementalSummaryBuilder.#computeHandlePathInLatestSummary` to traverse
 	 * the parent chain when generating handle paths.
 	 */
 	readonly latestSummaryRefIdMap: Map<ChunkReferenceId, ChunkSummaryProperties>;
@@ -193,7 +195,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	/**
 	 * The next reference ID to use for a chunk.
 	 */
-	private nextReferenceId: ChunkReferenceId = brand(0);
+	#nextReferenceId: ChunkReferenceId = brand(0);
 
 	/**
 	 * For a given summary sequence number, keeps track of a chunk's properties that will be used to generate
@@ -209,11 +211,8 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 * because the chunk contents are the same. But, it could lead to confusing handle paths in the summary tree and
 	 * may lead to other unexpected behavior. Adequate tests should be added if structural sharing is introduced.
 	 */
-	private readonly chunkTrackingPropertiesMap: NestedMap<
-		number,
-		TreeChunk,
-		ChunkSummaryProperties
-	> = new Map();
+	readonly #chunkTrackingPropertiesMap: NestedMap<number, TreeChunk, ChunkSummaryProperties> =
+		new Map();
 
 	/**
 	 * True when encoding a summary, false otherwise.
@@ -221,12 +220,12 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 * Exposed for testing purposes.
 	 */
 	public get isSummarizing(): boolean {
-		return this.trackedSummaryProperties !== undefined;
+		return this.#trackedSummaryProperties !== undefined;
 	}
 	/**
 	 * The sequence number of the latest summary that was successful.
 	 */
-	private latestSummarySequenceNumber: number = -1;
+	#latestSummarySequenceNumber: number = -1;
 
 	/**
 	 * The current state of the summary being "tracked".
@@ -240,7 +239,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 * Perhaps a better way to clarify this would be to not store this property on this object at all, and have it
 	 * only exist within the scope of the summary encoding (use an encoding specific object to accumulate any stat necessary during encode).
 	 */
-	private trackedSummaryProperties: TrackedSummaryProperties | undefined;
+	#trackedSummaryProperties: TrackedSummaryProperties | undefined;
 
 	/**
 	 * A map of chunk reference IDs to their encoded contents. This is typically used during the loading of the
@@ -250,13 +249,25 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 * A map of chunk reference IDs to their {@link ChunkLoadProperties}.
 	 * This is used during the loading of the forest to track each chunk that is retrieved and decoded.
 	 */
-	private readonly loadedChunksMap: Map<string, ChunkLoadProperties> = new Map();
+	readonly #loadedChunksMap: Map<string, ChunkLoadProperties> = new Map();
 
 	public constructor(
 		private readonly enableIncrementalSummary: boolean,
 		private readonly getChunkAtCursor: (cursor: ITreeCursorSynchronous) => TreeChunk[],
 		public readonly shouldEncodeIncrementally: IncrementalEncodingPolicy,
 		private readonly initialSequenceNumber: number,
+		/**
+		 * Optimizes a decoded chunk before its identity is recorded for incremental summary reuse.
+		 * Consumes one owned reference to the input and returns one owned reference to equivalent content, possibly the same chunk.
+		 * When replacing the input, acquire the output references before releasing the input reference.
+		 * The supplied predicate identifies subtrees not yet rechunked during this load.
+		 * Reuse subtrees for which it returns `false` without traversing them or changing their identities.
+		 * The predicate borrows its chunk argument and is only valid during this call.
+		 */
+		private readonly rechunk: (
+			chunk: TreeChunk,
+			shouldRechunk: (chunk: TreeChunk) => boolean,
+		) => TreeChunk = (chunk) => chunk,
 	) {}
 
 	/**
@@ -305,13 +316,13 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 				const result = results[index];
 				assert(result !== undefined, "Each chunk read must have a result");
 				if (result.status === "rejected") throw result.reason;
-				this.loadedChunksMap.set(chunk.referenceId, {
-					encodedContents: result.value as EncodedFieldBatchV2,
+				this.#loadedChunksMap.set(chunk.referenceId, {
+					encodedContents: result.value as EncodedFieldBatchAnyVersion,
 					parentReferenceId: chunk.parentReferenceId,
 				});
 				const chunkReferenceIdNumber = Number(chunk.referenceId);
-				this.nextReferenceId = brand(
-					Math.max(this.nextReferenceId, chunkReferenceIdNumber + 1),
+				this.#nextReferenceId = brand(
+					Math.max(this.#nextReferenceId, chunkReferenceIdNumber + 1),
 				);
 				for (const [referenceId, tree] of Object.entries(chunk.tree.trees)) {
 					pending.push({
@@ -329,9 +340,9 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 * Asserts that a summary is currently being tracked and that the tracked summary properties are defined.
 	 * @returns The properties of the tracked summary.
 	 */
-	private requireTrackingSummary(): TrackedSummaryProperties {
-		assert(this.trackedSummaryProperties !== undefined, 0xc22 /* Not tracking a summary */);
-		return this.trackedSummaryProperties;
+	#requireTrackingSummary(): TrackedSummaryProperties {
+		assert(this.#trackedSummaryProperties !== undefined, 0xc22 /* Not tracking a summary */);
+		return this.#trackedSummaryProperties;
 	}
 
 	/**
@@ -347,10 +358,11 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 		fullTree: boolean;
 		incrementalSummaryContext: IExperimentalIncrementalSummaryContext | undefined;
 		stringify: SummaryElementStringifier;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		builder: SummaryTreeBuilder;
 	}): ForestIncrementalSummaryBehavior {
 		assert(
-			this.trackedSummaryProperties === undefined,
+			this.#trackedSummaryProperties === undefined,
 			0xc24 /* Already tracking a summary */,
 		);
 
@@ -362,13 +374,13 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 			return ForestIncrementalSummaryBehavior.SingleBlob;
 		}
 
-		this.latestSummarySequenceNumber = incrementalSummaryContext.latestSummarySequenceNumber;
+		this.#latestSummarySequenceNumber = incrementalSummaryContext.latestSummarySequenceNumber;
 
 		// Build a reverse lookup map (referenceId → properties) for the latest summary so that
 		// computeHandlePathInLatestSummary can traverse the parent chain without iterating the whole map.
 		const latestSummaryRefIdMap: Map<ChunkReferenceId, ChunkSummaryProperties> = new Map();
-		const latestTracking = this.chunkTrackingPropertiesMap.get(
-			this.latestSummarySequenceNumber,
+		const latestTracking = this.#chunkTrackingPropertiesMap.get(
+			this.#latestSummarySequenceNumber,
 		);
 		if (latestTracking !== undefined) {
 			for (const properties of latestTracking.values()) {
@@ -376,7 +388,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 			}
 		}
 
-		this.trackedSummaryProperties = {
+		this.#trackedSummaryProperties = {
 			summarySequenceNumber: incrementalSummaryContext.summarySequenceNumber,
 			latestSummaryBasePath: incrementalSummaryContext.summaryPath,
 			chunkSummaryPath: [],
@@ -396,8 +408,8 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 * appeared in the summary where the entry was last written. Walking up the chain from the
 	 * chunk to the root produces the full path that can be used in a summary handle path.
 	 */
-	private computeHandlePathInLatestSummary(chunkProperties: ChunkSummaryProperties): string {
-		const { latestSummaryRefIdMap } = this.requireTrackingSummary();
+	#computeHandlePathInLatestSummary(chunkProperties: ChunkSummaryProperties): string {
+		const { latestSummaryRefIdMap } = this.#requireTrackingSummary();
 		const pathSegments: string[] = [];
 		let current: ChunkSummaryProperties | undefined = chunkProperties;
 		while (current !== undefined) {
@@ -422,10 +434,10 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 	 */
 	public encodeIncrementalField(
 		cursor: ITreeCursorSynchronous,
-		chunkEncoder: (chunk: TreeChunk) => EncodedFieldBatchV2,
+		chunkEncoder: (chunk: TreeChunk) => EncodedFieldBatchAnyVersion,
 	): ChunkReferenceId[] {
 		// Validate that a summary is currently being tracked and that the tracked summary properties are defined.
-		const trackedSummaryProperties = this.requireTrackingSummary();
+		const trackedSummaryProperties = this.#requireTrackingSummary();
 
 		const chunkReferenceIds: ChunkReferenceId[] = [];
 		const chunks = this.getChunkAtCursor(cursor);
@@ -434,8 +446,8 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 			// If it exists and the summary is not a full tree, use the properties to generate a summary handle.
 			// If it does not exist, encode the chunk and generate new properties for it.
 			const previousChunkProperties = tryGetFromNestedMap(
-				this.chunkTrackingPropertiesMap,
-				this.latestSummarySequenceNumber,
+				this.#chunkTrackingPropertiesMap,
+				this.#latestSummarySequenceNumber,
 				chunk,
 			);
 			let chunkReferenceId: ChunkReferenceId;
@@ -446,7 +458,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 				// path is correct even when an ancestor was re-encoded in a prior summary and
 				// received a new referenceId — the stored summaryPath would have been stale in
 				// that case.
-				const handlePath = this.computeHandlePathInLatestSummary(previousChunkProperties);
+				const handlePath = this.#computeHandlePathInLatestSummary(previousChunkProperties);
 				trackedSummaryProperties.parentSummaryBuilder.addHandle(
 					`${chunkReferenceId}`,
 					SummaryType.Tree,
@@ -454,7 +466,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 				);
 			} else {
 				// Generate a new reference ID for the chunk.
-				const newReferenceId: ChunkReferenceId = brand(this.nextReferenceId++);
+				const newReferenceId: ChunkReferenceId = brand(this.#nextReferenceId++);
 				chunkReferenceId = newReferenceId;
 
 				// Add the reference ID of this chunk to the chunk summary path before encoding so
@@ -466,6 +478,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 				// parent's summary tree under its reference ID.
 				// Before encoding the chunk, set the parent summary builder to this chunk's summary builder so that
 				// any incremental chunks in the subtree of this chunk will use that as their parent summary builder.
+				// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 				const chunkSummaryBuilder = new SummaryTreeBuilder();
 				trackedSummaryProperties.parentSummaryBuilder = chunkSummaryBuilder;
 				chunkSummaryBuilder.addBlob(
@@ -494,7 +507,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 					? trackedSummaryProperties.chunkSummaryPath[chunkSummaryPathLength - 1]
 					: undefined;
 			setInNestedMap(
-				this.chunkTrackingPropertiesMap,
+				this.#chunkTrackingPropertiesMap,
 				trackedSummaryProperties.summarySequenceNumber,
 				chunk,
 				{ referenceId: chunkReferenceId, parentReferenceId },
@@ -520,6 +533,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 		incrementalSummaryContext: IExperimentalIncrementalSummaryContext | undefined;
 		forestSummaryRootContent: string;
 		forestSummaryRootContentKey: string;
+		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		builder: SummaryTreeBuilder;
 	}): void {
 		const {
@@ -533,7 +547,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 			return;
 		}
 
-		const trackedSummaryProperties = this.requireTrackingSummary();
+		const trackedSummaryProperties = this.#requireTrackingSummary();
 
 		builder.addBlob(forestSummaryRootContentKey, forestSummaryRootContent);
 
@@ -541,10 +555,10 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 		// In the current summary, there can be fields that haven't changed since the latest summary and the chunks
 		// in these fields and in any of its children weren't encoded. So, we need get the entries for these chunks
 		// to be able to incrementally summarize them in the next summary.
-		const latestSummaryTrackingMap = this.chunkTrackingPropertiesMap.get(
-			this.latestSummarySequenceNumber,
+		const latestSummaryTrackingMap = this.#chunkTrackingPropertiesMap.get(
+			this.#latestSummarySequenceNumber,
 		);
-		const currentSummaryTrackingMap = this.chunkTrackingPropertiesMap.get(
+		const currentSummaryTrackingMap = this.#chunkTrackingPropertiesMap.get(
 			trackedSummaryProperties.summarySequenceNumber,
 		);
 		if (latestSummaryTrackingMap !== undefined && currentSummaryTrackingMap !== undefined) {
@@ -557,25 +571,30 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 
 		// Delete tracking for summaries that are older than the latest successful summary because they will
 		// never be referenced again for generating summary handles.
-		for (const sequenceNumber of this.chunkTrackingPropertiesMap.keys()) {
-			if (sequenceNumber < this.latestSummarySequenceNumber) {
-				this.chunkTrackingPropertiesMap.delete(sequenceNumber);
+		for (const sequenceNumber of this.#chunkTrackingPropertiesMap.keys()) {
+			if (sequenceNumber < this.#latestSummarySequenceNumber) {
+				this.#chunkTrackingPropertiesMap.delete(sequenceNumber);
 			}
 		}
 
-		this.trackedSummaryProperties = undefined;
+		this.#trackedSummaryProperties = undefined;
 	}
 
 	/**
 	 * {@link IncrementalEncoder.decodeIncrementalChunk}
+	 * The decoder transfers one owned reference, which is consumed by rechunking.
+	 * Returns one owned reference to the resulting chunk and retains a separate reference for summary tracking.
+	 * Tracking the result before rechunking its ancestors lets their callbacks reuse it without traversal.
 	 */
 	public decodeIncrementalChunk(
 		referenceId: ChunkReferenceId,
-		chunkDecoder: (encoded: EncodedFieldBatchV2) => TreeChunk,
+		chunkDecoder: (encoded: EncodedFieldBatchAnyVersion) => TreeChunk,
 	): TreeChunk {
-		const chunkLoadProperties = this.loadedChunksMap.get(`${referenceId}`);
+		const chunkLoadProperties = this.#loadedChunksMap.get(`${referenceId}`);
 		assert(chunkLoadProperties !== undefined, 0xc86 /* Encoded incremental chunk not found */);
-		const chunk = chunkDecoder(chunkLoadProperties.encodedContents);
+		const decoded = chunkDecoder(chunkLoadProperties.encodedContents);
+		const trackedChunks = this.#chunkTrackingPropertiesMap.get(this.initialSequenceNumber);
+		const chunk = this.rechunk(decoded, (candidate) => trackedChunks?.has(candidate) !== true);
 
 		// Account for the reference about to be added in `chunkTrackingPropertiesMap`
 		// to ensure that no other users of this chunk think they have unique ownership.
@@ -584,7 +603,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 		// Track the decoded chunk. This will recreate the tracking state when the summary that this client
 		// is loaded from was generated. This is needed to ensure that incremental summaries work correctly
 		// when a new client starts to summarize.
-		setInNestedMap(this.chunkTrackingPropertiesMap, this.initialSequenceNumber, chunk, {
+		setInNestedMap(this.#chunkTrackingPropertiesMap, this.initialSequenceNumber, chunk, {
 			referenceId,
 			parentReferenceId: chunkLoadProperties.parentReferenceId,
 		});

@@ -15,13 +15,13 @@ import { FluidSerializer } from "./serializer.js";
  * All that is needed is getSerializedRoutes() to get the routes. This strategy could be optimized if needed.
  */
 export class GCHandleVisitor extends FluidSerializer {
-	private readonly visitedHandlePaths: Set<string> = new Set();
+	readonly #visitedHandlePaths: Set<string> = new Set();
 	public getVisitedHandlePaths(): string[] {
-		return [...this.visitedHandlePaths];
+		return [...this.#visitedHandlePaths];
 	}
 
 	protected bindAndEncodeHandle(handle: IFluidHandleInternal): ISerializedHandle {
-		this.visitedHandlePaths.add(handle.absolutePath);
+		this.#visitedHandlePaths.add(handle.absolutePath);
 
 		// Just return a dummy value. The serialization itself is not used.
 		// It's especially important we don't bind since that has side effects that are irrelevant to GC.

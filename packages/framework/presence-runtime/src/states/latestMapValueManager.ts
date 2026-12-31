@@ -69,7 +69,7 @@ interface ValidatableMapValueState<T> {
 }
 
 class ValueMapImpl<T, K extends string> implements StateMap<K, T> {
-	private countDefined: number;
+	#countDefined: number;
 	public constructor(
 		private readonly value: InternalTypes.MapValueState<T, K>,
 		private readonly emitter: IEmitter<
@@ -85,13 +85,13 @@ class ValueMapImpl<T, K extends string> implements StateMap<K, T> {
 	) {
 		// All initial items are expected to be defined.
 		// TODO assert all defined and/or update type.
-		this.countDefined = Object.keys(value.items).length;
+		this.#countDefined = Object.keys(value.items).length;
 	}
 
 	/**
 	 * Note: caller must ensure key exists in this.value.items.
 	 */
-	private updateItem(key: K, value: InternalTypes.ValueOptionalState<T>["value"]): void {
+	#updateItem(key: K, value: InternalTypes.ValueOptionalState<T>["value"]): void {
 		this.value.rev += 1;
 		// Caller is required to ensure key exists.
 		const item = this.value.items[key];
@@ -113,8 +113,8 @@ class ValueMapImpl<T, K extends string> implements StateMap<K, T> {
 		const { items } = this.value;
 		const hasKey = items[key]?.value !== undefined;
 		if (hasKey) {
-			this.countDefined -= 1;
-			this.updateItem(key, undefined);
+			this.#countDefined -= 1;
+			this.#updateItem(key, undefined);
 			this.emitter.emit("localItemRemoved", { key });
 		}
 		return hasKey;
@@ -143,15 +143,15 @@ class ValueMapImpl<T, K extends string> implements StateMap<K, T> {
 	public set(key: K, inValue: JsonSerializable<T>): this {
 		const value = toOpaqueJson<T>(inValue);
 		if (!(key in this.value.items)) {
-			this.countDefined += 1;
+			this.#countDefined += 1;
 			this.value.items[key] = { rev: 0, timestamp: 0, value };
 		}
-		this.updateItem(key, value);
+		this.#updateItem(key, value);
 		this.emitter.emit("localItemUpdated", { key, value: asDeeplyReadonly(inValue) });
 		return this;
 	}
 	public get size(): number {
-		return this.countDefined;
+		return this.#countDefined;
 	}
 	public keys(): FluidIterableIterator<K> {
 		const keys: K[] = [];
@@ -183,6 +183,7 @@ class LatestMapValueManagerImpl<
 {
 	public readonly events = createEmitter<LatestMapEvents<T, Keys, ValueAccessor<T>>>();
 	public readonly controls: OptionalBroadcastControl;
+	readonly #isValidKey: KeySchemaValidator<Keys>;
 
 	public constructor(
 		private readonly key: RegistrationKey,
@@ -194,8 +195,9 @@ class LatestMapValueManagerImpl<
 		public readonly value: InternalTypes.MapValueState<T, Keys>,
 		controlSettings: BroadcastControlSettings | undefined,
 		private readonly validator: StateSchemaValidator<T> | undefined,
-		private readonly isValidKey: KeySchemaValidator<Keys>,
+		isValidKey: KeySchemaValidator<Keys>,
 	) {
+		this.#isValidKey = isValidKey;
 		this.controls = new OptionalBroadcastControl(controlSettings);
 
 		this.local = new ValueMapImpl<T, Keys>(
@@ -243,7 +245,7 @@ class LatestMapValueManagerImpl<
 		}
 		const items = new Map<Keys, LatestData<T, ValueAccessor<T>>>();
 		for (const [key, item] of objectEntries(clientStateMap.items)) {
-			if (this.isValidKey(key) && isValueRequiredState(item)) {
+			if (this.#isValidKey(key) && isValueRequiredState(item)) {
 				items.set(key, {
 					value: createValidatedGetter(item, validator),
 					metadata: { revision: item.rev, timestamp: item.timestamp },
@@ -293,7 +295,7 @@ class LatestMapValueManagerImpl<
 			currentState.items[key] = item;
 
 			// Prepare update events, but only for valid keys.
-			if (!this.isValidKey(key)) {
+			if (!this.#isValidKey(key)) {
 				continue;
 			}
 			const metadata = {

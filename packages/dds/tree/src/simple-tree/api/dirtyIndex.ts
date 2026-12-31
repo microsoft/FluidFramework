@@ -11,20 +11,21 @@ import {
 	type AnnouncedVisitor,
 	type FieldKey,
 	type IEditableForest,
+	rootFieldKey,
 	type UpPath,
 } from "../../core/index.js";
 import type { SchematizingSimpleTreeView } from "../../shared-tree/index.js";
 import { TreeNode, treeNodeFromAnchor } from "../core/index.js";
 import type { ImplicitFieldSchema } from "../fieldSchema.js";
 
-import type { TreeViewAlpha } from "./tree.js";
+import type { TreeViewAlpha } from "./treeViewAlpha.js";
 
 /**
  * The status of a node in a that has been {@link trackDirtyNodes | tracked for changes}.
  * @remarks Nodes can be marked "new", "changed", or "moved", with "new" taking precedence over "changed" and "changed" taking precedence over "moved".
  * * "new": The node was added.
  * * "changed": A direct child was updated, added, removed, or moved (and the node is not "new").
- * * "moved": The node was moved between/within arrays (and the node is not "new" or "changed").
+ * * "moved": The node was moved or removed, including when the document root is cleared or replaced (and the node is not "new" or "changed").
  * @privateRemarks
  * It is unclear how this will handle forward compatibility with other kinds of edits, like moves that are not limited to arrays (attach, detach, swap):
  * this needs to be sorted out before this is stabilized.
@@ -84,10 +85,16 @@ function createDirtyVisitor(forest: IEditableForest, dirty: DirtyTreeMap): Annou
 	let parentField: FieldKey | undefined;
 	let parent: UpPath | undefined;
 
+	// Moving content between detached fields does not change it. Edits to the document root still count.
+	const isDetachedContentField = (): boolean =>
+		parent === undefined && parentField !== rootFieldKey;
+
 	return createAnnouncedVisitor({
 		beforeDetach: (src) => {
-			assert(parent !== undefined, 0xc48 /* Expected node */);
 			assert(parentField !== undefined, 0xc49 /* Expected field */);
+			if (isDetachedContentField()) {
+				return;
+			}
 			for (let parentIndex = src.start; parentIndex < src.end; parentIndex++) {
 				const path: UpPath = {
 					parent,
@@ -101,15 +108,17 @@ function createDirtyVisitor(forest: IEditableForest, dirty: DirtyTreeMap): Annou
 					dirty.set(node, "moved");
 				}
 				// Mark the parent as changed unless it is already marked as new.
-				const parentNode = getNodeAtPath(forest, parent);
+				const parentNode = parent === undefined ? undefined : getNodeAtPath(forest, parent);
 				if (parentNode !== undefined && dirty.get(parentNode) !== "new") {
 					dirty.set(parentNode, "changed");
 				}
 			}
 		},
-		afterAttach: (_, dst) => {
-			assert(parent !== undefined, 0xc4a /* Expected node */);
+		afterAttach: (_, _sourceRange, dst) => {
 			assert(parentField !== undefined, 0xc4b /* Expected field */);
+			if (isDetachedContentField()) {
+				return;
+			}
 			for (let parentIndex = dst.start; parentIndex < dst.end; parentIndex++) {
 				const path: UpPath = {
 					parent,
@@ -122,7 +131,7 @@ function createDirtyVisitor(forest: IEditableForest, dirty: DirtyTreeMap): Annou
 					dirty.set(node, "new");
 				}
 				// Mark the parent as changed unless it is already marked as new.
-				const parentNode = getNodeAtPath(forest, parent);
+				const parentNode = parent === undefined ? undefined : getNodeAtPath(forest, parent);
 				if (parentNode !== undefined && dirty.get(parentNode) !== "new") {
 					dirty.set(parentNode, "changed");
 				}
@@ -158,11 +167,7 @@ function getNodeAtPath(forest: IEditableForest, path: UpPath): TreeNode | undefi
 	const anchor = cursor.buildAnchor();
 	const anchorNode = forest.anchors.locate(anchor);
 	cursor.free();
-	if (anchorNode !== undefined) {
-		const node = treeNodeFromAnchor(anchorNode);
-		if (node instanceof TreeNode) {
-			return node;
-		}
-	}
-	return undefined;
+	const node = anchorNode === undefined ? undefined : treeNodeFromAnchor(anchorNode);
+	forest.forgetAnchor(anchor);
+	return node instanceof TreeNode ? node : undefined;
 }

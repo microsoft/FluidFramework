@@ -128,11 +128,16 @@ Note that this example isn't meant to be taken verbatim as valid code -- it chea
 
 ## Creating a SharedTree
 
-SharedTree follows typical [Fluid DDS conventions](https://fluidframework.com/docs/) and can be constructed with a Fluid runtime instance:
+To create a tree, call `createSharedTree` with your data store runtime.
+The function uses the runtime's registered factory, so the tree keeps that factory's write format and options:
 
 ```typescript
-const tree = SharedTree.create(runtime);
+import { createSharedTree } from "@fluid-experimental/tree";
+
+const tree = createSharedTree(runtime);
 ```
+
+The result has type `ISharedTree`, which describes the instance API that your application can use.
 
 Upon creation, the tree will contain a single node: the [initialTree](./src/InitialTree.ts). All SharedTrees begin with this initial node as their root node, which cannot be deleted or moved. It provides an anchor for new nodes to be inserted underneath it.
 

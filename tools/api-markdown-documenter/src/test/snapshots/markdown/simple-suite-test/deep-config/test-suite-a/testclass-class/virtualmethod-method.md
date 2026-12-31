@@ -11,6 +11,8 @@ Overrides [virtualMethod()](/test-suite-a/testabstractclass-class/virtualmethod-
 protected virtualMethod(): number;
 ```
 
+**Overrides**: [TestAbstractClass.virtualMethod()](/test-suite-a/testabstractclass-class/virtualmethod-method)
+
 <h2 id="virtualmethod-returns">Returns</h2>
 
 **Return type**: number

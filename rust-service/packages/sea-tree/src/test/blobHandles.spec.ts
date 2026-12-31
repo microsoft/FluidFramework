@@ -82,7 +82,10 @@ describe("DirectSharedTreeClient blob handles", () => {
 			{
 				blobLoading: eager ? "eager" : "lazy",
 				summaryIdleMs: 60_000,
-				shouldEncodeIncrementally: incrementalEncodingPolicyForAllowedTypes(configuration),
+				shouldEncodeIncrementally: incrementalEncodingPolicyForAllowedTypes({
+					root: configuration.root,
+					definitions: configuration.definitions,
+				}),
 			},
 		);
 		hosts.push(host);

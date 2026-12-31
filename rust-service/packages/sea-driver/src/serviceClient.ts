@@ -62,7 +62,7 @@ const loadRuntime: ContainerRuntimeLoader = async (parameters) => {
 		registry: parameters.registry,
 		provideEntryPoint: parameters.provideEntryPoint,
 		existing: parameters.existing,
-		minVersionForCollab: parameters.minVersionForCollab,
+		oldestSupportedClient: parameters.oldestSupportedClient,
 		runtimeOptions: {
 			enableRuntimeIdCompressor: "on",
 		},

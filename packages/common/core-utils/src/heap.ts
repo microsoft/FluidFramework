@@ -52,14 +52,14 @@ export interface IHeapNode<T> {
  * @internal
  */
 export class Heap<T> {
-	private L: IHeapNode<T>[];
+	#L: IHeapNode<T>[];
 
 	/**
 	 * Creates an instance of `Heap` with comparer.
 	 * @param comp - A comparer that specify how elements are ordered.
 	 */
 	public constructor(public comp: IComparer<T>) {
-		this.L = [{ value: comp.min, position: 0 }];
+		this.#L = [{ value: comp.min, position: 0 }];
 	}
 
 	/**
@@ -68,7 +68,7 @@ export class Heap<T> {
 	 * @returns Heap node containing the smallest element
 	 */
 	public peek(): IHeapNode<T> | undefined {
-		return this.L[1];
+		return this.#L[1];
 	}
 
 	/**
@@ -77,13 +77,13 @@ export class Heap<T> {
 	 * @returns The smallest value in the heap
 	 */
 	public get(): T | undefined {
-		if (this.L.length === 0) {
+		if (this.#L.length === 0) {
 			return undefined;
 		}
 
-		this.swap(1, this.count());
-		const x = this.L.pop();
-		this.fixdown(1);
+		this.#swap(1, this.count());
+		const x = this.#L.pop();
+		this.#fixdown(1);
 		// eslint-disable-next-line @typescript-eslint/no-non-null-assertion
 		return x!.value;
 	}
@@ -95,9 +95,9 @@ export class Heap<T> {
 	 * @returns The heap node that contains the value
 	 */
 	public add(x: T): IHeapNode<T> {
-		const node = { value: x, position: this.L.length };
-		this.L.push(node);
-		this.fixup(this.count());
+		const node = { value: x, position: this.#L.length };
+		this.#L.push(node);
+		this.#fixup(this.count());
 
 		return node;
 	}
@@ -107,10 +107,10 @@ export class Heap<T> {
 	 */
 	public update(node: IHeapNode<T>): void {
 		const k = node.position;
-		if (this.isGreaterThanParent(k)) {
-			this.fixup(k);
+		if (this.#isGreaterThanParent(k)) {
+			this.#fixup(k);
 		} else {
-			this.fixdown(k);
+			this.#fixdown(k);
 		}
 	}
 
@@ -122,12 +122,12 @@ export class Heap<T> {
 	public remove(node: IHeapNode<T>): void {
 		// Move the node we want to remove to the end of the array
 		const position = node.position;
-		this.swap(node.position, this.L.length - 1);
-		this.L.splice(-1);
+		this.#swap(node.position, this.#L.length - 1);
+		this.#L.splice(-1);
 
 		// Update the swapped node assuming we didn't remove the end of the list
-		if (position !== this.L.length) {
-			this.update(this.L[position]);
+		if (position !== this.#L.length) {
+			this.update(this.#L[position]);
 		}
 	}
 
@@ -137,46 +137,46 @@ export class Heap<T> {
 	 * @returns The number of elements in the Heap.
 	 */
 	public count(): number {
-		return this.L.length - 1;
+		return this.#L.length - 1;
 	}
 
-	private fixup(pos: number): void {
+	#fixup(pos: number): void {
 		let k = pos;
-		while (this.isGreaterThanParent(k)) {
+		while (this.#isGreaterThanParent(k)) {
 			// eslint-disable-next-line no-bitwise
 			const parent = k >> 1;
-			this.swap(k, parent);
+			this.#swap(k, parent);
 			k = parent;
 		}
 	}
 
-	private isGreaterThanParent(k: number): boolean {
+	#isGreaterThanParent(k: number): boolean {
 		// eslint-disable-next-line no-bitwise
-		return k > 1 && this.comp.compare(this.L[k >> 1].value, this.L[k].value) > 0;
+		return k > 1 && this.comp.compare(this.#L[k >> 1].value, this.#L[k].value) > 0;
 	}
 
-	private fixdown(pos: number): void {
+	#fixdown(pos: number): void {
 		let k = pos;
 		// eslint-disable-next-line no-bitwise
 		while (k << 1 <= this.count()) {
 			// eslint-disable-next-line no-bitwise
 			let j = k << 1;
-			if (j < this.count() && this.comp.compare(this.L[j].value, this.L[j + 1].value) > 0) {
+			if (j < this.count() && this.comp.compare(this.#L[j].value, this.#L[j + 1].value) > 0) {
 				j++;
 			}
-			if (this.comp.compare(this.L[k].value, this.L[j].value) <= 0) {
+			if (this.comp.compare(this.#L[k].value, this.#L[j].value) <= 0) {
 				break;
 			}
-			this.swap(k, j);
+			this.#swap(k, j);
 			k = j;
 		}
 	}
 
-	private swap(k: number, j: number): void {
-		const tmp = this.L[k];
-		this.L[k] = this.L[j];
-		this.L[k].position = k;
-		this.L[j] = tmp;
-		this.L[j].position = j;
+	#swap(k: number, j: number): void {
+		const tmp = this.#L[k];
+		this.#L[k] = this.#L[j];
+		this.#L[k].position = k;
+		this.#L[j] = tmp;
+		this.#L[j].position = j;
 	}
 }

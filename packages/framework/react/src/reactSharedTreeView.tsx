@@ -87,17 +87,17 @@ export function treeDataObjectInternal<TSchema extends ImplicitFieldSchema>(
 		 * @param tree - The ITree instance to view.
 		 * @returns A typed TreeView using the TodoList schema.
 		 */
-		private initializeView(): void {
+		#initializeView(): void {
 			this.#treeView = this.tree.viewWith(this.config);
 		}
 
 		protected override async initializingFirstTime(): Promise<void> {
-			this.initializeView();
+			this.#initializeView();
 			this.treeView.initialize(createInitialTree());
 		}
 
 		protected override async initializingFromExisting(): Promise<void> {
-			this.initializeView();
+			this.#initializeView();
 		}
 	}
 	return createDataObjectKind(SchemaAwareTreeDataObject);
@@ -258,13 +258,7 @@ export function TreeViewComponent<TSchema extends ImplicitFieldSchema>({
 	const root = useViewRoot(view);
 	const upgradeSchema = useCallback((): void => view.upgradeSchema(), [view]);
 
-	// Note: this policy is on the stricter side and ensures that clients will only be able to submit edits when their view schema
-	// supports exactly the same documents as the stored schema.
-	// A realistic production application using this strategy would need to take steps to attempt to open the document using
-	// several different view schemas in order to ensure that their users don't temporarily lose access to documents while
-	// code rollout is in progress.
-	// Alternative policies can be implemented, see "Schema Evolvability" in SharedTree's README for more information.
-	if (!compatibility.isEquivalent) {
+	if (!compatibility.canView) {
 		const Error = errorComponent ?? TreeErrorComponent;
 		return <Error compatibility={compatibility} upgradeSchema={upgradeSchema} />;
 	}

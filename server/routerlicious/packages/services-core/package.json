@@ -69,8 +69,20 @@
 	},
 	"typeValidation": {
 		"broken": {
+			"Class_TokenRevocationError": {
+				"backCompat": false
+			},
+			"Class_TokenRevokedError": {
+				"backCompat": false
+			},
 			"Class_ThrottlingError": {
 				"forwardCompat": false
+			},
+			"ClassStatics_TokenRevocationError": {
+				"backCompat": false
+			},
+			"ClassStatics_TokenRevokedError": {
+				"backCompat": false
 			},
 			"Enum_EncryptionKeyVersion": {
 				"backCompat": false

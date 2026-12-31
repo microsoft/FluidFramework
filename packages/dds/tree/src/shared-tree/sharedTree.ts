@@ -3,7 +3,7 @@
  * Licensed under the MIT License.
  */
 
-import type { ErasedType, IFluidLoadable } from "@fluidframework/core-interfaces/internal";
+import type { IFluidLoadable } from "@fluidframework/core-interfaces/internal";
 import { assert, fail } from "@fluidframework/core-utils/internal";
 import type { IChannelStorageService } from "@fluidframework/datastore-definitions/internal";
 import type { ISummaryTree } from "@fluidframework/driver-definitions";
@@ -32,7 +32,6 @@ import {
 import {
 	type FieldKey,
 	type GraphCommit,
-	type IEditableForest,
 	type JsonableTree,
 	LeafNodeStoredSchema,
 	MapNodeStoredSchema,
@@ -42,9 +41,10 @@ import {
 	type TreeNodeStoredSchema,
 	type TreeStoredSchema,
 	TreeStoredSchemaRepository,
-	type TreeStoredSchemaSubscription,
 	type TreeTypeSet,
 	detachedFieldIndexCodecBuilder,
+	buildDetachedFieldIndexSummaryCodec,
+	supportsGroupedDetaches,
 	makeDetachedFieldIndex,
 	moveToDetachedField,
 } from "../core/index.js";
@@ -55,16 +55,12 @@ import {
 	ForestSummarizer,
 	SchemaSummarizer,
 	TreeCompressionStrategy,
-	buildChunkedForest,
-	buildForest,
-	ComparisonForest,
 	defaultIncrementalEncodingPolicy,
 	defaultSchemaPolicy,
 	fieldBatchCodecBuilder,
 	forestCodecBuilder,
 	jsonableTreeFromFieldCursor,
 	makeMitigatedChangeFamily,
-	makeTreeChunker,
 	type FieldBatchEncodingContext,
 	type IncrementalEncodingPolicy,
 } from "../feature-libraries/index.js";
@@ -94,8 +90,12 @@ import {
 	type VerboseTree,
 	tryStoredSchemaAsArray,
 	type SimpleNodeSchema,
+	type TreeNodeSchema,
+	generateSchemaDefinitions,
 	FieldKind,
 	type ITreeAlpha,
+	// eslint-disable-next-line @typescript-eslint/no-unused-vars -- This is referenced by doc comments.
+	type ViewableTreeAlpha,
 	type SimpleObjectFieldSchema,
 	type SimpleAllowedTypeAttributes,
 	type SchemaType,
@@ -108,6 +108,8 @@ import {
 } from "../util/index.js";
 
 import type { SchematizingSimpleTreeView } from "./schematizingTreeView.js";
+import { buildConfiguredForest, type ForestType } from "./forestType.js";
+import { ForestTypeOptimized } from "./forestTypeOptimized.js";
 import {
 	getCodecTreeForChangeFormat,
 	SharedTreeChangeFormatVersion,
@@ -117,6 +119,7 @@ import { SharedTreeChangeFamily } from "./sharedTreeChangeFamily.js";
 import type { SharedTreeChange } from "./sharedTreeChangeTypes.js";
 import type { SharedTreeEditBuilder } from "./sharedTreeEditBuilder.js";
 import { type TreeCheckout, createTreeCheckout } from "./treeCheckout.js";
+import { createViewableTreeAlpha } from "./viewableTree.js";
 
 /**
  * Copy of data from an {@link ITreePrivate} at some point in time.
@@ -224,7 +227,7 @@ export class SharedTreeKernel
 		return this.checkout.storedSchema;
 	}
 
-	private readonly checkouts: Map<BranchId, TreeCheckout> = new Map();
+	readonly #checkouts: Map<BranchId, TreeCheckout> = new Map();
 
 	/**
 	 * The app-facing API for SharedTree implemented by this Kernel.
@@ -245,9 +248,18 @@ export class SharedTreeKernel
 		idCompressor: IIdCompressor,
 		optionsParam: SharedTreeOptionsInternal,
 	) {
+		const retainHistory = optionsParam.retainHistory;
+		if (
+			retainHistory !== undefined &&
+			typeof retainHistory !== "boolean" &&
+			(!Number.isSafeInteger(retainHistory) || retainHistory < 0)
+		) {
+			throw new UsageError("retainHistory must be a boolean or a nonnegative safe integer");
+		}
 		const options: Required<SharedTreeOptionsInternal> = {
 			...defaultSharedTreeOptions,
 			...optionsParam,
+			retainHistory: retainHistory ?? defaultSharedTreeOptions.retainHistory,
 		};
 		if (lt(options.minVersionForCollab, FluidClientVersion.v2_0)) {
 			throw new UsageError("SharedTree requires minVersionForCollab of at least 2.0.0");
@@ -292,6 +304,7 @@ export class SharedTreeKernel
 		});
 		const forestSummarizer = new ForestSummarizer(
 			forest,
+			schemaSummarizer,
 			encoderContext,
 			decoderContext,
 			options,
@@ -300,11 +313,15 @@ export class SharedTreeKernel
 			options.shouldEncodeIncrementally,
 		);
 		const revisionTagCodec = new RevisionTagCodec(idCompressor);
-		const removedRootsSummarizer = new DetachedFieldIndexSummarizer(
-			removedRoots,
+		const detachedFieldIndexCodec = buildDetachedFieldIndexSummaryCodec({
+			...options,
 			revisionTagCodec,
 			idCompressor,
-			options,
+		});
+		const removedRootsSummarizer = new DetachedFieldIndexSummarizer(
+			removedRoots,
+			detachedFieldIndexCodec,
+			options.minVersionForCollab,
 		);
 		const innerChangeFamily = new SharedTreeChangeFamily(
 			revisionTagCodec,
@@ -357,17 +374,22 @@ export class SharedTreeKernel
 			forest,
 			fieldBatchCodec,
 			removedRoots,
+			allowGroupedDetaches: () =>
+				supportsGroupedDetaches(detachedFieldIndexCodec.writeVersion),
 			chunkCompressionStrategy: options.treeEncodeType,
+			codecOptions: options,
+			getFinalizedCommit: () => this.getTrunkHead(),
 		});
 
 		this.registerSharedBranchForEditing("main", this.checkout);
 		this.registerCheckout("main", this.checkout);
 
 		this.view = {
+			...createViewableTreeAlpha(this.checkout, () => this.exportSimpleSchema()),
+			get storedSchemaVersion() {
+				return schema.schemaVersion;
+			},
 			contentSnapshot: () => this.contentSnapshot(),
-			exportSimpleSchema: () => this.exportSimpleSchema(),
-			exportVerbose: () => this.exportVerbose(),
-			viewWith: this.viewWith.bind(this),
 			viewSharedBranchWith: this.viewBranchWith.bind(this),
 			createSharedBranch: this.createSharedBranch.bind(this),
 			getSharedBranchName: this.getSharedBranchName.bind(this),
@@ -377,7 +399,13 @@ export class SharedTreeKernel
 	}
 
 	private registerCheckout(branchId: BranchId, checkout: TreeCheckout): void {
-		this.checkouts.set(branchId, checkout);
+		if (branchId === "main") {
+			checkout.setLocationRevisionSource(() => ({
+				head: this.getTrunkHead(),
+				isAttached: this.sharedObject.isAttached(),
+			}));
+		}
+		this.#checkouts.set(branchId, checkout);
 	}
 
 	public exportVerbose(): VerboseTree | undefined {
@@ -439,7 +467,7 @@ export class SharedTreeKernel
 	}
 
 	private getCheckout(branchId: BranchId): TreeCheckout {
-		return this.checkouts.get(branchId) ?? this.checkoutBranch(branchId);
+		return this.#checkouts.get(branchId) ?? this.checkoutBranch(branchId);
 	}
 
 	private checkoutBranch(branchId: BranchId): TreeCheckout {
@@ -465,7 +493,7 @@ export class SharedTreeKernel
 	}
 
 	public override didAttach(): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			if (checkout.transaction.size > 0) {
 				// Attaching during a transaction is not currently supported.
 				// At least part of of the system is known to not handle this case correctly - commit enrichment - and there may be others.
@@ -486,7 +514,7 @@ export class SharedTreeKernel
 			>["applyStashedOp"]
 		>
 	): void {
-		for (const checkout of this.checkouts.values()) {
+		for (const checkout of this.#checkouts.values()) {
 			assert(
 				checkout.transaction.size === 0,
 				0x674 /* Unexpected transaction is open while applying stashed ops */,
@@ -596,6 +624,9 @@ export function exportSimpleSchema(
 	storedSchema: TreeStoredSchema,
 ): SimpleTreeSchema<SchemaType.Stored> {
 	return {
+		...(storedSchema.schemaVersion === undefined
+			? {}
+			: { schemaVersion: storedSchema.schemaVersion }),
 		root: exportSimpleFieldSchemaStored(storedSchema.rootFieldSchema),
 		definitions: new Map(
 			[...storedSchema.nodeSchema].map(([key, schema]) => {
@@ -606,9 +637,32 @@ export function exportSimpleSchema(
 }
 
 /**
+ * Reuses application schemas and generates runtime schemas for missing stored types.
+ *
+ * @param storedSchema - The document's stored schema.
+ * @param knownTypes - Validated application definitions, keyed by their schema identifiers.
+ * @returns `knownTypes` if it covers all stored types; otherwise a map containing reused and generated schemas.
+ * @internal
+ */
+export function getRuntimeSchemaDefinitions(
+	storedSchema: TreeStoredSchema,
+	knownTypes: ReadonlyMap<string, TreeNodeSchema>,
+): ReadonlyMap<string, TreeNodeSchema> {
+	let missingDefinitions: Map<string, SimpleNodeSchema<SchemaType.Stored>> | undefined;
+	for (const [id, schema] of storedSchema.nodeSchema) {
+		if (!knownTypes.has(id)) {
+			(missingDefinitions ??= new Map()).set(id, exportSimpleNodeSchemaStored(schema));
+		}
+	}
+	return missingDefinitions === undefined
+		? knownTypes
+		: generateSchemaDefinitions(missingDefinitions, knownTypes);
+}
+
+/**
  * A way to parse schema in the persisted format from {@link extractPersistedSchema}.
  * @remarks
- * This behaves identically to {@link ITreeAlpha.exportSimpleSchema},
+ * This behaves identically to {@link ViewableTreeAlpha.exportSimpleSchema},
  * except that it gets the schema from the caller instead of from an existing tree.
  *
  * This can be useful for inspecting the contents of persisted schema,
@@ -641,6 +695,7 @@ export const changeFormatVersionForEditManager = DependentFormatVersion.fromPair
 	[EditManagerFormatVersion.vSharedBranches, SharedTreeChangeFormatVersion.v4],
 	[EditManagerFormatVersion.v6, SharedTreeChangeFormatVersion.v5],
 	[EditManagerFormatVersion.v7, SharedTreeChangeFormatVersion.v5],
+	[EditManagerFormatVersion.vDetachedRoots, SharedTreeChangeFormatVersion.vDetachedRoots],
 ]);
 
 /**
@@ -658,6 +713,7 @@ export const changeFormatVersionForMessage = DependentFormatVersion.fromPairs<
 	[MessageFormatVersion.vSharedBranches, SharedTreeChangeFormatVersion.v4],
 	[MessageFormatVersion.v6, SharedTreeChangeFormatVersion.v5],
 	[MessageFormatVersion.v7, SharedTreeChangeFormatVersion.v5],
+	[MessageFormatVersion.vDetachedRoots, SharedTreeChangeFormatVersion.vDetachedRoots],
 ]);
 
 function getCodecTreeForEditManagerFormat(
@@ -762,6 +818,12 @@ export interface SharedTreeOptions
 	 */
 	readonly enableSharedBranches?: boolean;
 	/**
+	 * Experimental feature flag to enable the ability to edit detached roots.
+	 * @remarks This feature is not yet complete and should not be used in production.
+	 * @defaultValue `false`
+	 */
+	readonly enableDetachedRootEditing?: boolean;
+	/**
 	 * Returns whether a node / field should be incrementally encoded.
 	 * @remarks
 	 * See {@link IncrementalEncodingPolicy}.
@@ -769,19 +831,27 @@ export interface SharedTreeOptions
 	shouldEncodeIncrementally?: IncrementalEncodingPolicy;
 
 	/**
-	 * When `true`, prevents trunk commits from being trimmed/evicted, even after they fall outside
-	 * the collaboration window.
+	 * Configures the minimum amount of available sequenced edit history this SharedTree instance retains.
 	 *
 	 * @defaultValue `false`
 	 *
 	 * @remarks
+	 * A positive safe integer retains the newest specified number of available main-branch commits.
+	 * Each sequenced commit counts separately, including commits in the same batch.
+	 * Set to `true` to retain all available history, or `false` or `0` to disable extra retention.
+	 * Collaboration and existing branches can require retaining additional commits, so the policy is not a hard cap. There are two other situations that can cause the number of retained commits to temporarily exceed the limit set by the policy:
+	 * - While the container is detached, commits are only trimmed when a summary is generated.
+	 * - When a summary is loaded, no trimming is performed until the client receives information about the current collaboration window from the service.
+	 *
+	 * This policy is local to each SharedTree instance; it is not stored in the document or propagated to other clients.
+	 * Increasing retention cannot recover history that has already been removed.
 	 * By default, SharedTree evicts trunk commits once all peers have acknowledged them (i.e. once they
 	 * are outside the collaboration window), and they are not otherwise retained (e.g. by revertibles or
 	 * local branches), to bound memory usage and document size.
-	 * As long as this flag is enabled, trunk commits are retained - this increases memory usage and document size
+	 * Setting this option to `true` retains all available trunk commits - this increases memory usage and document size
 	 * over time and should be used with care.
 	 */
-	readonly retainHistory?: boolean;
+	readonly retainHistory?: boolean | number;
 
 	/**
 	 * When `true`, validates that commits being submitted for the first time can be applied without errors to a view.
@@ -794,7 +864,7 @@ export interface SharedTreeOptions
 	 *
 	 * @remarks
 	 * This validation is more expensive than {@link SharedTreeOptions.validateRebasedCommitsBeforeResubmission} because it is likely to be performed more often.
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce its performance impact.
 	 */
 	readonly validateCommitsOnFirstSubmission?: boolean;
 
@@ -808,7 +878,7 @@ export interface SharedTreeOptions
 	 * @defaultValue `false`
 	 *
 	 * @remarks
-	 * We recommend {@link ForestOptions.forest|configuring SharedTree} with the {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
+	 * We recommend using the default {@link ForestTypeOptimized|optimized forest implementation} to reduce the performance impact of this validation.
 	 */
 	readonly validateRebasedCommitsBeforeResubmission?: boolean;
 }
@@ -825,6 +895,7 @@ export interface SharedTreeOptionsInternal
 export interface ForestOptions {
 	/**
 	 * The {@link ForestType} indicating which forest type should be created for the SharedTree.
+	 * @defaultValue {@link ForestTypeOptimized}
 	 */
 	readonly forest?: ForestType;
 }
@@ -841,119 +912,10 @@ export interface SharedTreeFormatOptions {
 	treeEncodeType: TreeCompressionStrategy;
 }
 
-/**
- * Used to distinguish between different forest types.
- * @remarks
- * The "Forest" is the internal data structure used to store all the trees (the main tree and any removed ones) for a given view or branch.
- * ForestTypes should all have the same behavior, but may differ in performance and debuggability.
- *
- * Current options are {@link ForestTypeReference}, {@link ForestTypeOptimized} and {@link ForestTypeExpensiveDebug}.
- * @privateRemarks
- * Implement using {@link toForestType}.
- * Consume using {@link buildConfiguredForest}.
- * @sealed @beta
- */
-export interface ForestType extends ErasedType<"ForestType"> {}
-
-/**
- * Reference implementation of forest.
- * @remarks
- * A simple implementation with minimal complexity and moderate debuggability, validation and performance.
- * @privateRemarks
- * The "ObjectForest" forest type.
- * @beta
- */
-export const ForestTypeReference = toForestType(
-	(breaker: Breakable, schema: TreeStoredSchemaSubscription, idCompressor: IIdCompressor) =>
-		buildForest(breaker, schema),
-);
-
-/**
- * Optimized implementation of forest.
- * @remarks
- * A complex optimized forest implementation, which has minimal validation and debuggability to optimize for performance.
- * Uses an internal representation optimized for size designed to scale to larger datasets with reduced overhead.
- * @privateRemarks
- * The "ChunkedForest" forest type.
- * @beta
- */
-export const ForestTypeOptimized = toForestType(
-	(
-		breaker: Breakable,
-		schema: TreeStoredSchemaSubscription,
-		idCompressor: IIdCompressor,
-		shouldEncodeIncrementally: IncrementalEncodingPolicy,
-	) =>
-		buildChunkedForest(
-			makeTreeChunker(schema, defaultSchemaPolicy, shouldEncodeIncrementally),
-			undefined,
-			idCompressor,
-			breaker,
-		),
-);
-
-/**
- * Slow implementation of forest intended only for debugging.
- * @remarks
- * Includes validation with scales poorly.
- * May be asymptotically slower than {@link ForestTypeReference}, and may perform very badly with larger data sizes.
- * @privateRemarks
- * A {@link ComparisonForest} which uses the "ChunkedForest" forest type as its main forest and validates every delta
- * against a reference "ObjectForest" (with expensive asserts enabled for schema validation).
- * This exercises the optimized forest while asserting that its contents stay consistent with the reference implementation.
- * @beta
- */
-export const ForestTypeExpensiveDebug = toForestType(
-	(
-		breaker: Breakable,
-		schema: TreeStoredSchemaSubscription,
-		idCompressor: IIdCompressor,
-		shouldEncodeIncrementally: IncrementalEncodingPolicy,
-	) =>
-		new ComparisonForest(
-			buildChunkedForest(
-				makeTreeChunker(schema, defaultSchemaPolicy, shouldEncodeIncrementally),
-				undefined,
-				idCompressor,
-				breaker,
-			),
-			buildForest(breaker, schema, undefined, true),
-		),
-);
-
-type ForestFactory = (
-	breaker: Breakable,
-	schema: TreeStoredSchemaSubscription,
-	idCompressor: IIdCompressor,
-	shouldEncodeIncrementally: IncrementalEncodingPolicy,
-) => IEditableForest;
-
-function toForestType(factory: ForestFactory): ForestType {
-	return factory as unknown as ForestType;
-}
-
-/**
- * Build and return a forest of the requested type.
- */
-export function buildConfiguredForest(
-	breaker: Breakable,
-	factory: ForestType,
-	schema: TreeStoredSchemaSubscription,
-	idCompressor: IIdCompressor,
-	shouldEncodeIncrementally: IncrementalEncodingPolicy,
-): IEditableForest {
-	return (factory as unknown as ForestFactory)(
-		breaker,
-		schema,
-		idCompressor,
-		shouldEncodeIncrementally,
-	);
-}
-
 export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	jsonValidator: FormatValidatorNoOp,
 	minVersionForCollab: FluidClientVersion.v2_0,
-	forest: ForestTypeReference,
+	forest: ForestTypeOptimized,
 	treeEncodeType: TreeCompressionStrategy.Compressed,
 	shouldEncodeIncrementally: defaultIncrementalEncodingPolicy,
 	enableSharedBranches: false,
@@ -963,6 +925,7 @@ export const defaultSharedTreeOptions: Required<SharedTreeOptionsInternal> = {
 	retainHistory: false,
 	validateCommitsOnFirstSubmission: false,
 	validateRebasedCommitsBeforeResubmission: false,
+	enableDetachedRootEditing: false,
 };
 
 /**

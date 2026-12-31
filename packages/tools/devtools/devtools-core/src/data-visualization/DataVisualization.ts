@@ -17,7 +17,7 @@ import type {
 // eslint-disable-next-line import-x/no-deprecated
 import type { IProvideFluidHandle } from "@fluidframework/core-interfaces/internal";
 import type { ISharedDirectory } from "@fluidframework/map/internal";
-import type { ISharedObject, SharedObject } from "@fluidframework/shared-object-base/internal";
+import type { ISharedObject } from "@fluidframework/shared-object-base/internal";
 
 import type { FluidObjectId } from "../CommonInterfaces.js";
 import { getKeyForFluidObject } from "../FluidObjectKey.js";
@@ -127,7 +127,7 @@ export interface DataVisualizerEvents extends IEvent {
 
 /**
  * Manages {@link VisualizerNode | visualizers} for shared objects reachable by
- * the provided {@link DataVisualizerGraph.rootData}.
+ * the provided root data.
  *
  * @remarks
  *
@@ -151,51 +151,53 @@ export class DataVisualizerGraph
 	 *
 	 * @privateRemarks TODO: Dependency tracking so we don't leak memory.
 	 */
-	private readonly visualizerNodes: Map<FluidObjectId, VisualizerNode>;
+	readonly #visualizerNodes: Map<FluidObjectId, VisualizerNode>;
 
 	/**
 	 * Private {@link VisualizerNode.disposed} tracking.
 	 */
-	private _disposed: boolean;
+	#disposed: boolean;
 
 	/**
 	 * Handler for a visualizer node's "update" event.
 	 * Bubbles up the event to graph subscribers.
 	 */
-	private readonly onVisualUpdateHandler = (visualTree: FluidObjectNode): boolean => {
-		this.emitVisualUpdate(visualTree);
+	readonly #onVisualUpdateHandler = (visualTree: FluidObjectNode): boolean => {
+		this.#emitVisualUpdate(visualTree);
 		return true;
 	};
 
-	public constructor(
-		/**
-		 * {@inheritDoc IContainerDevtools.containerData}
-		 */
-		private readonly rootData: Record<string, IFluidLoadable>,
-
-		/**
-		 * Policy object for visualizing different kinds of shared objects.
-		 */
-		private readonly visualizers: SharedObjectVisualizers,
-	) {
-		super();
-
-		this.visualizerNodes = new Map<FluidObjectId, VisualizerNode>();
-
-		this._disposed = false;
-	}
+	/**
+	 * {@inheritDoc IContainerDevtools.containerData}
+	 */
+	readonly #rootData: Record<string, IFluidLoadable>;
 
 	/**
-	 * {@inheritDoc IDisposable.disposed}
+	 * Policy object for visualizing different kinds of shared objects.
 	 */
+	readonly #visualizers: SharedObjectVisualizers;
+
+	public constructor(
+		rootData: Record<string, IFluidLoadable>,
+		visualizers: SharedObjectVisualizers,
+	) {
+		super();
+		this.#rootData = rootData;
+		this.#visualizers = visualizers;
+
+		this.#visualizerNodes = new Map<FluidObjectId, VisualizerNode>();
+
+		this.#disposed = false;
+	}
+
 	public get disposed(): boolean {
-		return this._disposed;
+		return this.#disposed;
 	}
 
 	/**
 	 * Emits a visual tree update from one of the registered visualizer nodes.
 	 */
-	private emitVisualUpdate(visualTree: FluidObjectNode): void {
+	#emitVisualUpdate(visualTree: FluidObjectNode): void {
 		this.emit("update", visualTree);
 	}
 
@@ -208,7 +210,7 @@ export class DataVisualizerGraph
 
 		// Rendering the root entries amounts to initializing visualizer nodes for each of them, and returning
 		// a list of handle nodes. Consumers can request data for each of these handles as needed.
-		const rootDataEntries = Object.entries(this.rootData);
+		const rootDataEntries = Object.entries(this.#rootData);
 
 		const result: Record<string, RootHandleNode> = {};
 		await Promise.all(
@@ -219,7 +221,7 @@ export class DataVisualizerGraph
 					);
 					result[key] = unknownObjectNode;
 				} else {
-					const fluidObjectId = await this.registerVisualizerForHandle(value.handle);
+					const fluidObjectId = await this.#registerVisualizerForHandle(value.handle);
 					result[key] =
 						fluidObjectId === undefined ? unknownObjectNode : createHandleNode(fluidObjectId);
 				}
@@ -236,7 +238,7 @@ export class DataVisualizerGraph
 		// If we don't have anything registered for the requested Fluid object, return `undefined`.
 		// This could indicate a stale data request from an external consumer, or could indicate a bug,
 		// but this library isn't capable of telling the difference.
-		return this.visualizerNodes.get(fluidObjectId)?.render() ?? undefined;
+		return this.#visualizerNodes.get(fluidObjectId)?.render() ?? undefined;
 	}
 
 	/**
@@ -253,7 +255,7 @@ export class DataVisualizerGraph
 	 * If no object is registered for the provided ID, returns `undefined`.
 	 */
 	public async subscribe(fluidObjectId: FluidObjectId): Promise<FluidObjectNode | undefined> {
-		const visualizerNode = this.visualizerNodes.get(fluidObjectId);
+		const visualizerNode = this.#visualizerNodes.get(fluidObjectId);
 		if (visualizerNode === undefined) {
 			return undefined;
 		}
@@ -271,14 +273,14 @@ export class DataVisualizerGraph
 	 * No-ops if no object is registered for the provided ID.
 	 */
 	public unsubscribe(fluidObjectId: FluidObjectId): void {
-		this.visualizerNodes.get(fluidObjectId)?.unsubscribe();
+		this.#visualizerNodes.get(fluidObjectId)?.unsubscribe();
 	}
 
 	/**
 	 * Adds a visualizer node to the collection for the specified
 	 * {@link VisualizableFluidObject} if one does not already exist.
 	 */
-	private registerVisualizerForVisualizableObject(
+	#registerVisualizerForVisualizableObject(
 		visualizableObject: VisualizableFluidObject,
 	): FluidObjectId {
 		// Store type check results to avoid recomputing
@@ -303,22 +305,22 @@ export class DataVisualizerGraph
 			rootSharedObject = visualizableObject;
 			objectId = getKeyForFluidObject(visualizableObject);
 			visualizationFunction =
-				(this.visualizers[visualizableObject.attributes.type] as VisualizeSharedObject) ??
+				(this.#visualizers[visualizableObject.attributes.type] as VisualizeSharedObject) ??
 				visualizeUnknownSharedObject;
 		}
 
-		if (!this.visualizerNodes.has(objectId)) {
+		if (!this.#visualizerNodes.has(objectId)) {
 			const visualizerNode = new VisualizerNode(
 				rootSharedObject,
 				visualizationFunction,
-				async (handle) => this.registerVisualizerForHandle(handle),
+				async (handle) => this.#registerVisualizerForHandle(handle),
 			);
 
 			// Register event handler so we can bubble up update events
-			visualizerNode.on("update", this.onVisualUpdateHandler);
+			visualizerNode.on("update", this.#onVisualUpdateHandler);
 
 			// Add the visualizer node to our collection
-			this.visualizerNodes.set(objectId, visualizerNode);
+			this.#visualizerNodes.set(objectId, visualizerNode);
 		}
 
 		return objectId;
@@ -335,19 +337,19 @@ export class DataVisualizerGraph
 	 * visual descriptors from it.
 	 * In this case, we return `undefined`.
 	 */
-	private async registerVisualizerForHandle(
+	async #registerVisualizerForHandle(
 		handle: IFluidHandle,
 	): Promise<FluidObjectId | undefined> {
 		const resolvedObject = await handle.get();
 
 		if (isDataObject(resolvedObject) || isTreeDataObject(resolvedObject)) {
-			return this.registerVisualizerForVisualizableObject(resolvedObject);
+			return this.#registerVisualizerForVisualizableObject(resolvedObject);
 		}
 
 		// TODO: is this the right type check for this?
 		const sharedObject = resolvedObject as Partial<ISharedObject>;
 		if (isSharedObject(sharedObject)) {
-			return this.registerVisualizerForVisualizableObject(sharedObject);
+			return this.#registerVisualizerForVisualizableObject(sharedObject);
 		} else {
 			// Unknown data.
 			console.warn(
@@ -357,21 +359,20 @@ export class DataVisualizerGraph
 		}
 	}
 
-	/**
-	 * {@inheritDoc IDisposable.dispose}
-	 */
 	public dispose(): void {
-		if (!this._disposed) {
+		if (!this.#disposed) {
 			// Dispose visualizer nodes.
-			for (const visualizerNode of this.visualizerNodes.values()) {
+			for (const visualizerNode of this.#visualizerNodes.values()) {
 				visualizerNode.dispose();
 			}
-			this.visualizerNodes.clear();
+			this.#visualizerNodes.clear();
 
-			this._disposed = true;
+			this.#disposed = true;
 		}
 	}
 }
+
+type RegisterHandle = (handle: IFluidHandle) => Promise<FluidObjectId | undefined>;
 
 /**
  * Wraps a {@link @fluidframework/shared-object-base#ISharedObject} and encapsulates policy for
@@ -396,9 +397,9 @@ export class VisualizerNode
 	 * Will broadcast an updated visual tree representation of the DDS's data via the
 	 * {@link DataVisualizerEvents | "update"} event.
 	 */
-	private readonly onOpHandler = async (): Promise<boolean> => {
+	readonly #onOpHandler = async (): Promise<boolean> => {
 		try {
-			await this.emitVisualUpdate();
+			await this.#emitVisualUpdate();
 			return true;
 		} catch (error) {
 			console.error(error);
@@ -409,7 +410,7 @@ export class VisualizerNode
 	/**
 	 * Private {@link VisualizerNode.disposed} tracking.
 	 */
-	private _disposed: boolean;
+	#disposed: boolean;
 
 	/**
 	 * Number of consumers currently subscribed to this node's updates (via {@link VisualizerNode.subscribe}).
@@ -418,14 +419,17 @@ export class VisualizerNode
 	 * While this is greater than 0, the node listens to its shared object's "op" event and broadcasts updates.
 	 * The "op" listener is attached when this transitions from 0 to 1, and detached when it transitions from 1 to 0.
 	 */
-	private subscriberCount: number = 0;
+	#subscriberCount: number = 0;
 
 	/**
-	 * Handles the returned promise for {@link onOpHandler}.
+	 * Handles rejections from the asynchronous op handler.
 	 */
-	private readonly syncOpHandler = (): void => {
-		this.onOpHandler().catch((error) => console.error(error));
+	readonly #syncOpHandler = (): void => {
+		this.#onOpHandler().catch((error) => console.error(error));
 	};
+
+	readonly #visualizeSharedObject: VisualizeSharedObject;
+	readonly #registerHandle: RegisterHandle;
 
 	public constructor(
 		/**
@@ -437,7 +441,7 @@ export class VisualizerNode
 		 * Callback for visualizing {@link VisualizerNode.sharedObject}.
 		 * Encapsulates the policies for rendering different kinds of DDSs.
 		 */
-		private readonly visualizeSharedObject: VisualizeSharedObject,
+		visualizeSharedObject: VisualizeSharedObject,
 
 		/**
 		 * Registers some child handle to a Fluid object for future rendering.
@@ -448,20 +452,17 @@ export class VisualizerNode
 		 * Ensures that the consumer of this object's visual tree will be able to request a rendering of the handle's
 		 * corresponding DDS as needed.
 		 */
-		private readonly registerHandle: (
-			handle: IFluidHandle,
-		) => Promise<FluidObjectId | undefined>,
+		registerHandle: RegisterHandle,
 	) {
 		super();
+		this.#registerHandle = registerHandle;
+		this.#visualizeSharedObject = visualizeSharedObject;
 
-		this._disposed = false;
+		this.#disposed = false;
 	}
 
-	/**
-	 * {@inheritDoc IDisposable.disposed}
-	 */
 	public get disposed(): boolean {
-		return this._disposed;
+		return this.#disposed;
 	}
 
 	/**
@@ -473,10 +474,10 @@ export class VisualizerNode
 	 * Each call must be balanced by a corresponding call to {@link VisualizerNode.unsubscribe}.
 	 */
 	public subscribe(): void {
-		if (this.subscriberCount === 0) {
-			this.sharedObject.on?.("op", this.syncOpHandler);
+		if (this.#subscriberCount === 0) {
+			this.sharedObject.on?.("op", this.#syncOpHandler);
 		}
-		this.subscriberCount++;
+		this.#subscriberCount++;
 	}
 
 	/**
@@ -496,12 +497,12 @@ export class VisualizerNode
 	 * disconnection.
 	 */
 	public unsubscribe(): void {
-		if (this.subscriberCount === 0) {
+		if (this.#subscriberCount === 0) {
 			return;
 		}
-		this.subscriberCount--;
-		if (this.subscriberCount === 0) {
-			this.sharedObject.off("op", this.syncOpHandler);
+		this.#subscriberCount--;
+		if (this.#subscriberCount === 0) {
+			this.sharedObject.off("op", this.#syncOpHandler);
 		}
 	}
 
@@ -510,7 +511,7 @@ export class VisualizerNode
 	 * {@link VisualizerNode.sharedObject}'s current state as an
 	 * {@link SharedObjectListenerEvents | "update"} event.
 	 */
-	private async emitVisualUpdate(): Promise<void> {
+	async #emitVisualUpdate(): Promise<void> {
 		try {
 			const visualTree: FluidObjectNode = await this.render();
 			this.emit("update", visualTree);
@@ -531,21 +532,21 @@ export class VisualizerNode
 	 * @returns A visual tree representation of {@link VisualizerNode.sharedObject}.
 	 */
 	public async render(): Promise<FluidObjectNode> {
-		return this.visualizeSharedObject(this.sharedObject, async (data) =>
-			this.renderChildData(data),
+		return this.#visualizeSharedObject(this.sharedObject, async (data) =>
+			this.#renderChildData(data),
 		);
 	}
 
-	private async renderChildData(data: unknown): Promise<VisualChildNode> {
-		return visualizeChildData(data, this.registerHandle);
+	async #renderChildData(data: unknown): Promise<VisualChildNode> {
+		return visualizeChildData(data, this.#registerHandle);
 	}
 
 	public dispose(): void {
-		if (!this._disposed) {
+		if (!this.#disposed) {
 			// Detach the "op" listener if any subscribers are still registered, and reset the count.
-			this.sharedObject.off("op", this.syncOpHandler);
-			this.subscriberCount = 0;
-			this._disposed = true;
+			this.sharedObject.off("op", this.#syncOpHandler);
+			this.#subscriberCount = 0;
+			this.#disposed = true;
 		}
 	}
 }
@@ -616,9 +617,9 @@ export async function visualizeChildData(
  */
 function isSharedObject(value: unknown): value is ISharedObject {
 	return (
-		(value as SharedObject).id !== undefined &&
-		(value as SharedObject).attributes?.type !== undefined &&
-		(value as SharedObject).on !== undefined
+		(value as ISharedObject).id !== undefined &&
+		(value as ISharedObject).attributes?.type !== undefined &&
+		(value as ISharedObject).on !== undefined
 	);
 }
 

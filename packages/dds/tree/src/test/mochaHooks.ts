@@ -6,6 +6,8 @@
 import { emulateProductionBuild } from "@fluidframework/core-utils/internal";
 import { cleanupEphemeralService } from "@fluidframework/local-driver/internal";
 
+import { TestTreeProvider } from "./utils.js";
+
 /*
  * This file has top level mocha hooks which should be applied to all tests in this package.
  * This file should always be loaded when running tests in this package.
@@ -40,3 +42,4 @@ if (emulateProduction) {
 
 // Ensure any use of `startEphemeralService` is cleaned up after each test.
 afterEach(async () => cleanupEphemeralService());
+afterEach(async () => TestTreeProvider.cleanUp());

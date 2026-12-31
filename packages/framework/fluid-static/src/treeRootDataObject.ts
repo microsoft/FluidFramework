@@ -32,7 +32,7 @@ import type {
 import type { SharedObjectKind } from "@fluidframework/shared-object-base/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
-import { defaultRuntimeOptionsForMinVersion } from "./compatibilityConfiguration.js";
+import { defaultRuntimeOptionsForOldestSupportedClient } from "./compatibilityConfiguration.js";
 import type {
 	IRootDataObject,
 	IStaticEntryPoint,
@@ -136,18 +136,18 @@ class TreeContainerRuntimeFactory extends BaseContainerRuntimeFactory {
 	public constructor(
 		treeRootDataObjectFactory: TreeDataObjectFactory<TreeRootDataObject>,
 		config: {
-			minVersionForCollab: OldestSupportedClientVersion;
+			oldestSupportedClient: OldestSupportedClientVersion;
 			runtimeOptions?: Partial<IContainerRuntimeOptions>;
 		},
 	) {
 		super({
 			registryEntries: [treeRootDataObjectFactory.registryEntry],
 			runtimeOptions: {
-				...defaultRuntimeOptionsForMinVersion(config.minVersionForCollab),
+				...defaultRuntimeOptionsForOldestSupportedClient(config.oldestSupportedClient),
 				...config.runtimeOptions,
 			},
 			provideEntryPoint,
-			oldestSupportedClient: config.minVersionForCollab,
+			oldestSupportedClient: config.oldestSupportedClient,
 		});
 		this.#treeRootDataObjectFactory = treeRootDataObjectFactory;
 	}
@@ -236,7 +236,7 @@ export function createTreeContainerRuntimeFactory(props: {
  * The root data object's registry and shared objects are configured based on the provided
  * SharedTree and optionally data store registry.
  *
- * @deprecated 2.116.0. To be removed in 3.10.0. Pass `oldestSupportedClient` instead.
+ * @deprecated 2.116.0. To be removed in 3.20.0. Pass `oldestSupportedClient` instead.
  * See {@link https://github.com/microsoft/FluidFramework/issues/27851} for context.
  *
  * @legacy @beta
@@ -290,9 +290,9 @@ export function createTreeContainerRuntimeFactory(props: {
 		);
 	}
 
-	const minVersionForCollab = oldestSupportedClient ?? minVersionForCollaboration;
+	const resolvedOldestSupportedClient = oldestSupportedClient ?? minVersionForCollaboration;
 	assert(
-		minVersionForCollab !== undefined,
+		resolvedOldestSupportedClient !== undefined,
 		0xd3d /* A supported client version must be defined */,
 	);
 
@@ -303,7 +303,7 @@ export function createTreeContainerRuntimeFactory(props: {
 		new TreeRootDataObjectFactory(sharedObjects, registry),
 		{
 			runtimeOptions: runtimeOptionOverrides,
-			minVersionForCollab,
+			oldestSupportedClient: resolvedOldestSupportedClient,
 		},
 	);
 }

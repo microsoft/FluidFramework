@@ -61,8 +61,8 @@ function assertMessageIsFromAClient(
  */
 class PresenceManager implements Presence, PresenceExtensionInterface {
 	private joined = false;
-	private readonly datastoreManager: PresenceDatastoreManager;
-	private readonly systemWorkspace: SystemWorkspace;
+	readonly #datastoreManager: PresenceDatastoreManager;
+	readonly #systemWorkspace: SystemWorkspace;
 
 	public readonly events = createEmitter<PresenceEvents & AttendeesEvents>();
 
@@ -77,7 +77,7 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 			requestedContent: TSchema,
 			settings?: BroadcastControlSettings,
 		): StatesWorkspace<TSchema, unknown, TSchemaKeys> =>
-			this.datastoreManager.getWorkspace(`s:${workspaceAddress}`, requestedContent, settings),
+			this.#datastoreManager.getWorkspace(`s:${workspaceAddress}`, requestedContent, settings),
 	};
 	public readonly notifications = {
 		getWorkspace: <
@@ -87,7 +87,7 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 			workspaceAddress: WorkspaceAddress,
 			requestedContent: TSchema,
 		): NotificationsWorkspace<TSchema, TSchemaKeys> =>
-			this.datastoreManager.getWorkspace(`n:${workspaceAddress}`, requestedContent),
+			this.#datastoreManager.getWorkspace(`n:${workspaceAddress}`, requestedContent),
 	};
 
 	private readonly mc: MonitoringContext;
@@ -99,21 +99,21 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 		this.mc = createChildMonitoringContext({ logger: runtime.logger, namespace: "Presence" });
 		this.mc.logger.sendTelemetryEvent({ eventName: "PresenceInstantiated" });
 
-		[this.datastoreManager, this.systemWorkspace] = setupSubComponents(
+		[this.#datastoreManager, this.#systemWorkspace] = setupSubComponents(
 			attendeeId,
 			runtime,
 			this.events,
 			this.mc.logger,
 			this,
 		);
-		this.attendees = this.systemWorkspace;
+		this.attendees = this.#systemWorkspace;
 
 		runtime.events.on("disconnected", this.onDisconnected.bind(this));
 
 		const audience = runtime.getAudience();
 		// Listen for self add to Audience to indicate join (with a stable
 		// audience population).
-		audience.on("addMember", this.addClientConnectionId.bind(this));
+		audience.on("addMember", this.#addClientConnectionId.bind(this));
 		audience.on("removeMember", this.removeClientConnectionId.bind(this));
 
 		// Check if already connected (can send signals and complete audience)
@@ -129,36 +129,36 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 			runtime.getJoinedStatus() !== "disconnected" &&
 			audience.getMember(clientId) !== undefined
 		) {
-			this.onJoin(clientId, /* alternateUpdateProvider */ undefined);
+			this.#onJoin(clientId, /* alternateUpdateProvider */ undefined);
 		}
 	}
 
-	private addClientConnectionId(clientConnectionId: ClientConnectionId): void {
+	#addClientConnectionId(clientConnectionId: ClientConnectionId): void {
 		// Check specifically for self join that indicates stable audience
 		// and is preferred trigger for presence join.
 		if (clientConnectionId === this.runtime.getClientId()) {
-			this.onJoin(clientConnectionId, /* alternateUpdateProvider */ undefined);
+			this.#onJoin(clientConnectionId, /* alternateUpdateProvider */ undefined);
 		}
 	}
 
 	private removeClientConnectionId(clientConnectionId: ClientConnectionId): void {
-		this.systemWorkspace.removeClientConnectionId(clientConnectionId);
+		this.#systemWorkspace.removeClientConnectionId(clientConnectionId);
 	}
 
-	private onJoin(
+	#onJoin(
 		clientConnectionId: ClientConnectionId,
 		alternateUpdateProvider: ClientConnectionId | undefined,
 	): void {
 		// System workspace is notified even if already "joined", to handle the
 		// audience -> attendee status updates.
-		this.systemWorkspace.onConnectionAdded(
+		this.#systemWorkspace.onConnectionAdded(
 			clientConnectionId,
 			// audienceOutOfDate - out of date when onJoin is forced by receiving
 			// a signal (which calls with alternateUpdateProvider defined).
 			alternateUpdateProvider !== undefined,
 		);
 		if (!this.joined) {
-			this.datastoreManager.joinSession(clientConnectionId, alternateUpdateProvider);
+			this.#datastoreManager.joinSession(clientConnectionId, alternateUpdateProvider);
 			this.joined = true;
 		}
 	}
@@ -169,7 +169,7 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 		if (currentClientId !== undefined) {
 			this.removeClientConnectionId(currentClientId);
 		}
-		this.datastoreManager.onDisconnected();
+		this.#datastoreManager.onDisconnected();
 	}
 
 	/**
@@ -197,10 +197,10 @@ class PresenceManager implements Presence, PresenceExtensionInterface {
 		if (!local && !this.joined) {
 			const selfClientId = this.runtime.getClientId();
 			assert(selfClientId !== undefined, 0xcbf /* Received signal without clientId */);
-			this.onJoin(selfClientId, /* alternateUpdateProvider */ message.clientId);
+			this.#onJoin(selfClientId, /* alternateUpdateProvider */ message.clientId);
 		}
 
-		this.datastoreManager.processSignal(
+		this.#datastoreManager.processSignal(
 			message,
 			local,
 			/* optional */ addressChain[0] === "?",

@@ -7,9 +7,11 @@ import { strict as assert } from "node:assert";
 
 import { FlushMode } from "@fluidframework/runtime-definitions/internal";
 
+import { currentVersion } from "../../codec/index.js";
 import { rootFieldKey } from "../../core/index.js";
 import { TreeStatus } from "../../feature-libraries/index.js";
-import { TreeViewConfiguration } from "../../simple-tree/index.js";
+import { SchemaFactory, TreeViewConfiguration } from "../../simple-tree/index.js";
+import { configuredSharedTree } from "../../treeFactory.js";
 import { TestAnchor } from "../testAnchor.js";
 import { StringArray, TestTreeProviderLite, createTestUndoRedoStacks } from "../utils.js";
 
@@ -349,6 +351,84 @@ describe("Repair Data", () => {
 			unsubscribe();
 		});
 	});
+
+	/**
+	 * This test exercises a refresher case that demonstrates the need for range-aware handling of composed refreshers.
+	 * See `composeRefreshers` for more information.
+	 */
+	it("restores concurrently edited lists exactly once on a peer that trimmed them", () => {
+		const provider = new TestTreeProviderLite(
+			2,
+			configuredSharedTree({ minVersionForCollab: currentVersion }).getFactory(),
+			undefined,
+			FlushMode.TurnBased,
+		);
+		const config = new TreeViewConfiguration({
+			schema: new SchemaFactory("repair data").array(StringArray),
+			enableSchemaValidation,
+		});
+		const [sender, peer] = provider.trees.map((tree) => tree.kernel.viewWith(config));
+		sender.initialize([["A"], ["B"], ["C"]]);
+		provider.synchronizeMessages();
+
+		const fork = sender.fork();
+		fork.runTransaction(() => {
+			fork.root[0].insertAtEnd("x");
+			fork.root[1].insertAtEnd("y");
+		});
+		const { undoStack, unsubscribe } = createTestUndoRedoStacks(sender.checkout.events);
+		sender.root.removeRange(0, 3);
+		const undoDeletion = undoStack.pop() ?? assert.fail("Expected deletion revertible");
+		provider.synchronizeMessages();
+		advanceCollabWindow(provider, provider.sequenceNumber);
+		assert.equal(peer.checkout.getRemovedRoots().length, 0);
+
+		// Deliver the edits to the detached lists and the undo in one batch so the peer composes their refreshers.
+		sender.merge(fork);
+		undoDeletion.revert();
+		provider.synchronizeMessages();
+
+		const expected = [["A", "x"], ["B", "y"], ["C"]];
+		for (const view of [sender, peer]) {
+			assert.deepEqual(
+				Array.from(view.root, (list) => [...list]),
+				expected,
+			);
+		}
+		unsubscribe();
+	});
+
+	it("is only destroyed in the forest for trimmed commits that have it", () => {
+		const provider = new TestTreeProviderLite(2);
+		const config = new TreeViewConfiguration({ schema: StringArray, enableSchemaValidation });
+		const view1 = provider.trees[0].kernel.viewWith(config);
+		view1.initialize(["A"]);
+		provider.synchronizeMessages();
+		const view2 = provider.trees[1].kernel.viewWith(config);
+
+		const forest = view2.checkout.forest;
+		let visitors = 0;
+		const acquireVisitor = forest.acquireVisitor.bind(forest);
+		forest.acquireVisitor = () => {
+			visitors++;
+			return acquireVisitor();
+		};
+
+		view1.root.removeAt(0);
+		provider.synchronizeMessages();
+		assert.equal(view2.checkout.getRemovedRoots().length, 1);
+
+		const insertCount = 5;
+		for (let index = 0; index < insertCount; index++) {
+			view1.root.insertAtEnd(`${index}`);
+			provider.synchronizeMessages();
+		}
+		assert.deepEqual([...view2.root], ["0", "1", "2", "3", "4"]);
+		assert.equal(view2.checkout.getRemovedRoots().length, 0);
+		// Each applied commit takes one visitor, and destroying the removal's repair data takes one more.
+		// Trimming the other commits, which have no repair data, takes none.
+		assert.equal(visitors, 1 + insertCount + 1);
+	});
 });
 
 function advanceCollabWindow(provider: TestTreeProviderLite, removeSequenceNumber: number) {
@@ -360,6 +440,7 @@ function advanceCollabWindow(provider: TestTreeProviderLite, removeSequenceNumbe
 				parent: undefined,
 				parentField: rootFieldKey,
 				parentIndex: 0,
+				detachedNodeId: undefined,
 			});
 			tree.kernel.getEditor().exitTransaction();
 			provider.synchronizeMessages();

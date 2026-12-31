@@ -16,7 +16,7 @@ Complete these steps to run the example:
 2. From the `FluidFramework` root directory, run `pnpm install`.
 3. From the `FluidFramework` root directory, run `pnpm run build:fast --nolint @fluid-example/text-editor-sea`.
 4. Start the SEA server with its WebSocket listener on port 8081 and allow the `http://localhost:8082` origin.
-5. Run `pnpm exec webpack serve --config webpack.config.cjs --port 8082` from this directory and open <http://localhost:8082> in a web browser.
+5. Run `pnpm exec webpack serve --config webpack.config.mjs --port 8082` from this directory and open <http://localhost:8082> in a web browser.
 
 The app creates a new SEA document when it starts and demonstrates collaboration between the simulated users on that page.
 It writes the SEA document ID to the URL hash.

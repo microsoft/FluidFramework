@@ -12,7 +12,7 @@ import {
 } from "@fluid-private/test-dds-utils";
 
 import { ForestTypeExpensiveDebug } from "../../../shared-tree/index.js";
-import { SharedTreeTestFactory, validateFuzzTreeConsistency } from "../../utils.js";
+import { validateFuzzTreeConsistency } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -21,6 +21,7 @@ import {
 } from "./fuzzEditGenerators.js";
 import { fuzzReducer } from "./fuzzEditReducers.js";
 import {
+	SharedTreeFuzzTestFactory,
 	createOnCreate,
 	deterministicIdCompressorFactory,
 	failureDirectory,
@@ -28,15 +29,19 @@ import {
 } from "./fuzzUtils.js";
 import type { Operation } from "./operationTypes.js";
 
-const runsPerBatch = 20;
+const runsPerBatch = 200;
 const opsPerRun = 50;
 
 const weights: Partial<EditGeneratorOpWeights> = {
-	fieldSelection: { optional: 0, required: 0, sequence: 1, recurse: 1 },
+	fieldSelection: { optional: 1, required: 1, sequence: 1, recurse: 1 },
+	insert: 1,
+	clear: 1,
 	crossFieldMove: 6,
 	start: 1,
 	commit: 5,
 	revertTo: 10,
+	// Crossing a schema change can transmit an inverse schema and hit 0x933.
+	schema: 0,
 };
 
 describe("Fuzz - revertTo", () => {
@@ -44,14 +49,18 @@ describe("Fuzz - revertTo", () => {
 		takeAsync(opsPerRun, makeOpGenerator(weights));
 
 	const model: DDSFuzzModel<
-		SharedTreeTestFactory,
+		SharedTreeFuzzTestFactory,
 		Operation,
-		DDSFuzzTestState<SharedTreeTestFactory>
+		DDSFuzzTestState<SharedTreeFuzzTestFactory>
 	> = {
 		workloadName: "revert to random past revision",
-		factory: new SharedTreeTestFactory(createOnCreate(populatedInitialState), undefined, {
-			forest: ForestTypeExpensiveDebug,
-		}),
+		factory: SharedTreeFuzzTestFactory.build(
+			createOnCreate(populatedInitialState),
+			undefined,
+			{
+				forest: ForestTypeExpensiveDebug,
+			},
+		),
 		generatorFactory,
 		reducer: fuzzReducer,
 		validateConsistency: validateFuzzTreeConsistency,

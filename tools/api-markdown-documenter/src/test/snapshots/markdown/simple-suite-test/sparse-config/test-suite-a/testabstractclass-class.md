@@ -14,6 +14,12 @@ export declare abstract class TestAbstractClass
 | - | - |
 | [(constructor)(privateProperty, protectedProperty)](docs/test-suite-a/testabstractclass-_constructor_-constructor) | This is a _{@customTag constructor}_. |
 
+### Static Methods
+
+| Method | Return Type | Description |
+| - | - | - |
+| [getDefaultLabel()](docs/test-suite-a/testabstractclass-getdefaultlabel-method) | string | Returns the default label for this class. |
+
 ### Properties
 
 | Property | Modifiers | Type | Description |

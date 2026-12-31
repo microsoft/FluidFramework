@@ -50,7 +50,7 @@ export class RuntimeAttributorDataStoreChannel
 		existing: boolean,
 	) {
 		super();
-		this.runtimeAttributor = new RuntimeAttributor();
+		this.#runtimeAttributor = new RuntimeAttributor();
 		this.mc = createChildMonitoringContext({
 			logger: dataStoreContext.baseLogger,
 			namespace: "Attributor",
@@ -69,7 +69,7 @@ export class RuntimeAttributorDataStoreChannel
 			this.deferredAttached.resolve();
 		}
 		this.entryPoint = new FluidObjectHandle<FluidObject>(
-			this.runtimeAttributor,
+			this.#runtimeAttributor,
 			"",
 			dataStoreContext.IFluidHandleContext,
 		);
@@ -88,7 +88,7 @@ export class RuntimeAttributorDataStoreChannel
 		this._disposed = true;
 	}
 
-	private readonly runtimeAttributor: RuntimeAttributor;
+	readonly #runtimeAttributor: RuntimeAttributor;
 	public isEnabled = true;
 	public attachState: AttachState;
 	public visibilityState: VisibilityState;
@@ -104,7 +104,7 @@ export class RuntimeAttributorDataStoreChannel
 		baseSnapshotForAttributorTree: ISnapshotTree | undefined,
 		readBlob: (id: string) => Promise<ArrayBufferLike>,
 	): Promise<void> {
-		await this.runtimeAttributor.initialize(
+		await this.#runtimeAttributor.initialize(
 			deltaManager,
 			quorum,
 			baseSnapshotForAttributorTree,
@@ -128,7 +128,7 @@ export class RuntimeAttributorDataStoreChannel
 	 * {@inheritdoc IFluidDataStoreChannel.getAttachSummary}
 	 */
 	public getAttachSummary(telemetryContext?: ITelemetryContext): ISummaryTreeWithStats {
-		return this.runtimeAttributor.summarizeOpAttributor();
+		return this.#runtimeAttributor.summarizeOpAttributor();
 	}
 
 	/**
@@ -160,7 +160,7 @@ export class RuntimeAttributorDataStoreChannel
 		trackState?: boolean,
 		telemetryContext?: ITelemetryContext,
 	): Promise<ISummaryTreeWithStats> {
-		return this.runtimeAttributor.summarizeOpAttributor();
+		return this.#runtimeAttributor.summarizeOpAttributor();
 	}
 
 	/**

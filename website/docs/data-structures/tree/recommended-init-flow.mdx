@@ -2,31 +2,78 @@
 title: Recommended Init Flow
 ---
 
+import { ApiLink } from "@site/src/components/shortLinks";
+
 # Recommended Init Flow
 
-This guide describes the recommended initialization flow for SharedTree to avoid common pitfalls when creating or loading collaborative sessions.
+This guide describes how to initialize a new SharedTree or load an existing one, apply schema upgrades, and report incompatible application versions.
 
-## Overview
+## Shared configuration and schema-change handling
 
-When working with SharedTree, the most critical rule is to **never initialize after [connecting to the container](../../build/containers.mdx#connecting-to-a-container)**.
+Define one module-level <ApiLink package="fluid-framework" api="TreeViewConfiguration" /> for the application's model and reuse it in both paths.
+For example, given an application schema named `AppData`:
 
-Connecting a new container before initializing it creates a dangerous race condition.
-Other clients can connect to the container and see an uninitialized tree.
-They will think they need to initialize it themselves, so they'll send their own initialization operations.
-When the original client's initialization operation finally gets processed, all other clients' initialization attempts will be rejected and thrown away, potentially causing data loss and inconsistent state.
+```typescript
+import { TreeViewConfiguration, type ITree, type TreeView } from "@fluidframework/tree";
 
-The solution: initialize **before** connecting when creating a new container. Use `compatibility.canInitialize` to validate assumptions and catch bugs early.
+const appTreeConfiguration = new TreeViewConfiguration({ schema: AppData });
+```
 
-## Path 1: Creating a New Container
+Validate that schema's compatibility commitments across releases with <ApiLink package="fluid-framework" api="snapshotSchemaCompatibility" /> tests.
+The shared configuration should reflect the application's [rollout plan](./schema-evolution/index.mdx#staged-rollouts), including any staged-upgrade policy.
+The normal flow can then apply available upgrades without a separate opt-in condition around `upgradeSchema()`.
 
-When creating a new container:
+Another client can upgrade the stored schema while your view is open, so a view that was compatible can become incompatible.
+Subscribe to <ApiLink package="fluid-framework" api="TreeViewEvents.schemaChanged">`schemaChanged`</ApiLink> on each view so your application knows when to check again.
 
-1. Create the container
-2. Create a TreeView with `viewWith()`
-3. **Check that `canInitialize` is `true`**, if not, something is wrong
-4. Initialize the tree with initial data
-5. Call `attach()` to connect the container and get its ID
-6. Save the container ID for future sessions
+The helper below subscribes an `invalidate` callback that you provide.
+When the event fires, invalidate any application state that depends on the view and schedule the [upgrade and compatibility checks](#path-2-loading-an-existing-sharedtree) to run after the callback returns.
+Initialization and local upgrades also raise the event, so if a check is already pending, let it handle the latest change.
+Wait until the checks pass before reading `view.root` again.
+If they fail, report the error instead.
+
+```typescript
+function createView(tree: ITree, invalidate: () => void) {
+	const view = tree.viewWith(appTreeConfiguration);
+	const unsubscribe = view.events.on("schemaChanged", invalidate);
+	return {
+		view,
+		dispose() {
+			unsubscribe();
+			view.dispose();
+		},
+	};
+}
+```
+
+Call the returned `dispose()` when the application no longer needs the view, including when abandoning it after an error.
+The invalidation mechanism must also cancel or ignore pending reevaluation when the view is disposed.
+The two paths below use this helper; the UI-specific scheduling and error presentation are left to the application.
+
+:::note Feature flags and experimental builds
+
+Prefer one shared schema. When you are ready to enable a staged upgrade, roll out an application version that enables it in the shared configuration. No feature flag is needed.
+Use [runtime control, such as a feature flag](./schema-evolution/feature-flag-schema-upgrades.mdx), when the same application version needs to enable the upgrade selectively, for example, for some documents but not others.
+
+If your flags select different schemas, test that documents created or upgraded under each supported configuration can be opened by the other configurations that need to read them.
+
+If an experimental build can upgrade a document so that the released application can no longer open it, consider asking users to opt in before upgrading their documents.
+
+:::
+
+## Path 1: Creating a SharedTree
+
+1. **Create a new SharedTree, keeping it unattached until initialized.**
+   Create it either in a new container or [dynamically in an existing container](../../build/data-modeling.mdx#creating-a-dynamic-object).
+   Initializing before attachment prevents other clients from observing an uninitialized tree.
+2. Create a <ApiLink package="fluid-framework" api="TreeView" /> with <ApiLink package="fluid-framework" api="ViewableTree.viewWith">`viewWith(appTreeConfiguration)`</ApiLink> and subscribe to schema changes as described in the shared setup.
+   Optionally assert that <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canInitialize">`view.compatibility.canInitialize`</ApiLink> is true to catch an unexpected initialization state.
+3. Initialize the tree with its initial data using <ApiLink package="fluid-framework" api="TreeView.initialize">`view.initialize()`</ApiLink>.
+4. **Attach the tree.**
+   For a new container, call <ApiLink package="fluid-framework" api="IFluidContainer.attach">`container.attach()`</ApiLink> to [publish it](../../build/containers.mdx#publishing-a-container), and save the returned container ID.
+   For a dynamic tree in an existing container, [store its handle in an already-shared object](../../build/data-modeling.mdx#using-handles-to-store-and-retrieve-shared-objects).
+
+For a tree created in a new container, the sequence is:
 
 ```mermaid
 sequenceDiagram
@@ -36,9 +83,9 @@ sequenceDiagram
 
     Client->>Container: createContainer()
     Container-->>Client: container created
-    Client->>Container: viewWith(config)
+    Client->>Container: viewWith(appTreeConfiguration)
     Container-->>Client: TreeView
-    Client->>Client: Check canInitialize === true
+    Client->>Client: Subscribe to schemaChanged
     Client->>Container: initialize(data)
     Note over Container: Tree is now initialized
     Client->>Server: attach()
@@ -46,24 +93,45 @@ sequenceDiagram
     Client->>Client: Save containerId
 ```
 
-### Why This Works
+## Path 2: Loading an Existing SharedTree
 
-By initializing **before** connecting (calling `attach()`), this pattern ensures:
+1. **Obtain the existing SharedTree.**
+   Access it from a [loaded container](../../build/containers.mdx#connecting-to-a-container), or [resolve its stored handle](../../build/data-modeling.mdx#using-handles-to-store-and-retrieve-shared-objects).
+2. Create a <ApiLink package="fluid-framework" api="TreeView" /> with <ApiLink package="fluid-framework" api="ViewableTree.viewWith">`viewWith(appTreeConfiguration)`</ApiLink> and subscribe to schema changes as described in the shared setup.
+   Check that <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canInitialize">`view.compatibility.canInitialize`</ApiLink> is false; an unexpectedly uninitialized tree is an error.
+3. **Apply available schema upgrades.**
+   If <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canUpgrade">`canUpgrade`</ApiLink> is true, call <ApiLink package="fluid-framework" api="TreeView.upgradeSchema">`view.upgradeSchema()`</ApiLink>, even if the view can already use the document.
+   For example, a view may be able to read a document before its stored schema permits a new type.
+   If you upgrade only when the view cannot open the document, that type can remain unavailable for writes even after your shared configuration enables it.
+   Applying the upgrade on load lets existing documents use the features your rollout has enabled.
+4. **Check compatibility and use the view.**
+   If <ApiLink package="fluid-framework" api="SchemaCompatibilityStatus.canView">`canView`</ApiLink> is false after upgrading, report an incompatibility error.
+   Accessing <ApiLink package="fluid-framework" api="TreeView.root">`view.root`</ApiLink> in this state throws.
+   Otherwise, read and edit through `view.root`.
 
-- The tree is fully initialized before other clients can connect
-- No race condition where multiple clients try to initialize simultaneously
-- The first client to create the container is the only one that initializes
+When the application follows the recommended rollout practices, incompatibility after applying available upgrades indicates that the application build is too old for the document's schema; ask the user to update the application.
 
-The explicit check for `canInitialize === true` serves as an assertion. If `canInitialize` is `false`, something went wrong during container creation. This check catches bugs early and makes debugging easier.
+Use the same upgrade and compatibility checks when schema changes invalidate either a newly created or loaded view:
 
-## Path 2: Loading an Existing Container
+```typescript
+function prepareExistingView(view: TreeView<typeof AppData>): void {
+	if (view.compatibility.canInitialize) {
+		throw new Error("The existing tree should already be initialized.");
+	}
+	if (view.compatibility.canUpgrade) {
+		view.upgradeSchema();
+	}
+	if (!view.compatibility.canView) {
+		throw new Error(
+			"This application cannot open the document's schema. Update the application.",
+		);
+	}
+}
+```
 
-When loading an existing container:
+Run scheduled reevaluation only after initial setup finishes: a new tree must have been initialized before calling `prepareExistingView`.
 
-1. Load the container using its ID
-2. Create a TreeView with `viewWith()`
-3. **Check that `canInitialize` is `false`**, if not, something is wrong
-4. Use the existing tree (already initialized by whoever created it)
+For a tree obtained by loading a container, the sequence is:
 
 ```mermaid
 sequenceDiagram
@@ -75,84 +143,32 @@ sequenceDiagram
     Server->>Container: Load container
     Container-->>Server: container
     Server-->>Client: container
-    Client->>Container: viewWith(config)
+    Client->>Container: viewWith(appTreeConfiguration)
     Container-->>Client: TreeView
-    Client->>Client: Check canInitialize === false
-    Note over Client: Use existing initialized tree
-```
-
-### Why This Works
-
-The explicit check for `canInitialize === false` serves as an assertion. If `canInitialize` is `true`, the tree wasn't properly initialized before. This check catches bugs early and makes debugging easier.
-
-## Complete Code Example
-
-```typescript
-export class CollaborationFluidClient {
-	public async init(): Promise<TreeView<typeof AppData>> {
-		// Specify the container ID in the page URL, e.g. "www.app.com/#1bf51ce6-7614-4871-9965-d02a4e8c4ad4"
-		// If no ID is present in the URL (e.g. "www.app.com"), then create a new container with a new ID
-    	const containerId = window.location.hash.substring(1);
-
-		if (containerId.length === 0) {
-			// Path 1: Creating a new container
-			const container = await this.createFluidContainer();
-			const view = container.initialObjects.appData.viewWith(AppDataTreeConfiguration);
-
-			if (!view.compatibility.canInitialize) {
-				throw new Error("The tree must be safe to initialize upon creation of the Fluid container");
-			}
-
-			view.initialize(new AppData([]));
-			const fluidContainerId = await container.attach();
-			window.location.hash = fluidContainerId;
-			return view;
-		} else {
-			// Path 2: Loading an existing container
-			const container = await this.loadFluidContainer(containerId);
-			const view = container.initialObjects.appData.viewWith(AppDataTreeConfiguration);
-
-			if (view.compatibility.canInitialize) {
-				throw new Error("The tree should already be initialized if the Fluid container exists");
-			}
-
-			if (view.compatibility.canUpgrade) {
-				// See [Schema Evolution](./schema-evolution/index.mdx) for instructions on how to handle schema changes in production applications.
-			}
-
-			return view;
-		}
-	}
-
-	private async createFluidContainer(): Promise<IFluidContainer<typeof AppSchema>> {
-		const client = this.initClient();
-		const { container } = await client.createContainer(AppSchema, "2.0.0");
-		return container;
-	}
-
-	private async loadFluidContainer(containerId: string): Promise<IFluidContainer<typeof AppSchema>> {
-		const client = this.initClient();
-		const { container } = await client.getContainer(containerId, AppSchema, "2.0.0");
-		return container;
-	}
-
-	private initClient(): TinyliciousClient {
-		return new TinyliciousClient({ connection: { port: 7070 } });
-	}
-}
+    Client->>Client: Subscribe to schemaChanged
+    alt canInitialize is true
+        Note over Client: Report unexpected uninitialized tree and stop
+    else Tree is already initialized
+        opt canUpgrade is true
+            Client->>Container: view.upgradeSchema()
+        end
+        alt canView is false
+            Note over Client: Report incompatibility and stop
+        else View is compatible
+            Note over Client: Read and edit through view.root
+        end
+    end
 ```
 
 ## Key Takeaways
 
-- Use `compatibility.canInitialize` to validate assumptions about container state
-- Always initialize **before** connecting (calling `attach()`) on new containers
-- Treat `canInitialize` as an assertion to catch bugs early
-- The two paths are completely separate:
-  - Creation path: create → view → initialize → connect → save ID
-  - Loading path: load → view → use existing data
+-   Reuse one configuration whose schema compatibility is validated by snapshot tests.
+-   Initialize new trees before attaching them; treat an uninitialized existing tree as an error.
+-   Apply available upgrades and report incompatibility if `canView` remains false.
+-   On schema changes, invalidate affected application state and rerun the upgrade/compatibility checks; release the `schemaChanged` event subscription when disposing the view.
 
 ## See Also
 
-- [SharedTree Quick Start](../../start/tree-start.mdx)
-- [Containers](../../build/containers.mdx)
-- [Schema Evolution](./schema-evolution/index.mdx)
+-   [SharedTree Quick Start](../../start/tree-start.mdx)
+-   [Containers](../../build/containers.mdx)
+-   [Schema Evolution](./schema-evolution/index.mdx)

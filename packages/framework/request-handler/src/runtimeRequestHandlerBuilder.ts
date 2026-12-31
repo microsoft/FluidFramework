@@ -16,12 +16,12 @@ import type { RuntimeRequestHandler } from "./requestHandlers.js";
  */
 class RuntimeRequestHandlerBuilder {
 	// eslint-disable-next-line import-x/no-deprecated
-	private readonly handlers: RuntimeRequestHandler[] = [];
+	readonly #handlers: RuntimeRequestHandler[] = [];
 
 	// eslint-disable-next-line import-x/no-deprecated
 	public pushHandler(...handlers: RuntimeRequestHandler[]): void {
 		if (handlers !== undefined) {
-			this.handlers.push(...handlers);
+			this.#handlers.push(...handlers);
 		}
 	}
 
@@ -30,7 +30,7 @@ class RuntimeRequestHandlerBuilder {
 		runtime: IContainerRuntime,
 	): Promise<IResponse> {
 		const parser = RequestParser.create(request);
-		for (const handler of this.handlers) {
+		for (const handler of this.#handlers) {
 			const response = await handler(parser, runtime);
 			if (response !== undefined) {
 				return response;

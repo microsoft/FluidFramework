@@ -18,7 +18,7 @@ import {
 	createDDSFuzzSuite,
 } from "@fluid-private/test-dds-utils";
 
-import { SharedTreeTestFactory, toJsonableTree, validateTree } from "../../utils.js";
+import { toJsonableTree, validateViewConsistency, validateTree } from "../../utils.js";
 
 import {
 	type EditGeneratorOpWeights,
@@ -34,7 +34,12 @@ import {
 	applyFieldEdit,
 	applySynchronizationOp,
 } from "./fuzzEditReducers.js";
-import { createOnCreate, deterministicIdCompressorFactory } from "./fuzzUtils.js";
+import {
+	SharedTreeFuzzTestFactory,
+	createOnCreate,
+	deterministicIdCompressorFactory,
+	getStaticsForTree,
+} from "./fuzzUtils.js";
 import type { Operation } from "./operationTypes.js";
 
 /**
@@ -51,7 +56,7 @@ const fuzzComposedVsIndividualReducer = combineReducers<Operation, BranchedTreeF
 			case "fieldEdit": {
 				const tree = state.branch;
 				assert(tree !== undefined);
-				applyFieldEdit(tree, edit);
+				applyFieldEdit(tree, edit, getStaticsForTree(state.client.channel));
 				break;
 			}
 			default: {
@@ -76,7 +81,9 @@ const fuzzComposedVsIndividualReducer = combineReducers<Operation, BranchedTreeF
 		return state;
 	},
 	schemaChange: (state, operation) => {
-		return state;
+		assert.fail(
+			"Mid-transaction schema view replacement is not supported by this fuzz harness.",
+		);
 	},
 	constraint: (state, operation) => {
 		applyConstraint(state, operation);
@@ -122,12 +129,12 @@ describe("Fuzz - composed vs individual changes", () => {
 			takeAsync(opsPerRun, makeOpGenerator(composeVsIndividualWeights));
 
 		const model: DDSFuzzModel<
-			SharedTreeTestFactory,
+			SharedTreeFuzzTestFactory,
 			Operation,
-			DDSFuzzTestState<SharedTreeTestFactory>
+			DDSFuzzTestState<SharedTreeFuzzTestFactory>
 		> = {
 			workloadName: "SharedTree",
-			factory: new SharedTreeTestFactory(createOnCreate(undefined)),
+			factory: SharedTreeFuzzTestFactory.build(createOnCreate(undefined)),
 			generatorFactory,
 			reducer: fuzzComposedVsIndividualReducer,
 			validateConsistency: () => {},
@@ -154,8 +161,10 @@ describe("Fuzz - composed vs individual changes", () => {
 			const childTreeView = toJsonableTree(finalState.branch.checkout);
 			finalState.branch.checkout.transaction.commit();
 			const tree = finalState.main ?? assert.fail();
-			tree.checkout.merge(finalState.branch.checkout);
+			tree.checkout.merge(finalState.branch.checkout, /* disposeMerged */ false);
 			validateTree(tree.checkout, childTreeView);
+			validateViewConsistency(tree.checkout, finalState.branch.checkout);
+			finalState.branch.dispose();
 		});
 		createDDSFuzzSuite(model, {
 			defaultTestCount: runsPerBatch,

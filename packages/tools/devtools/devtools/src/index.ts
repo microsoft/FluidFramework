@@ -110,40 +110,30 @@ export interface IDevtools extends IDisposable {
 }
 
 class Devtools implements IDevtools {
-	public constructor(
-		/**
-		 * Handle to the underlying Devtools instance (singleton).
-		 */
-		private readonly _devtools: IDevtoolsBase,
-	) {}
-
 	/**
-	 * {@inheritDoc IDevtools.registerContainerDevtools}
+	 * Handle to the underlying Devtools instance (singleton).
 	 */
+	readonly #devtools: IDevtoolsBase;
+
+	public constructor(devtools: IDevtoolsBase) {
+		this.#devtools = devtools;
+	}
+
 	public registerContainerDevtools(props: ContainerDevtoolsProps): void {
 		const mappedProps = mapContainerProps(props);
-		this._devtools.registerContainerDevtools(mappedProps);
+		this.#devtools.registerContainerDevtools(mappedProps);
 	}
 
-	/**
-	 * {@inheritDoc IDevtools.closeContainerDevtools}
-	 */
 	public closeContainerDevtools(id: string): void {
-		this._devtools.closeContainerDevtools(id);
+		this.#devtools.closeContainerDevtools(id);
 	}
 
-	/**
-	 * {@inheritDoc IDevtools.disposed}
-	 */
 	public get disposed(): boolean {
-		return this._devtools.disposed;
+		return this.#devtools.disposed;
 	}
 
-	/**
-	 * {@inheritDoc IDevtools.dispose}
-	 */
 	public dispose(): void {
-		this._devtools.dispose();
+		this.#devtools.dispose();
 	}
 }
 

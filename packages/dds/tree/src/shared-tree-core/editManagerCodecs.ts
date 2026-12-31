@@ -4,7 +4,7 @@
  */
 
 import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
-import { lowestMinVersionForCollab } from "@fluidframework/runtime-utils/internal";
+import { oldestSupportedClientVersionFloor } from "@fluidframework/runtime-utils/internal";
 
 import {
 	VersionDispatchingCodecBuilder,
@@ -56,7 +56,7 @@ interface EditManagerCodecOptions<TChangeset> extends ICodecOptions {
 export function makeEditManagerCodecBuilder<TChangeset>(): VersionDispatchingCodecBuilder<
 	EditManagerCodecOptions<TChangeset>,
 	SummaryData<TChangeset>,
-	EditManagerEncodingContext,
+	EditManagerEncodingContext<TChangeset>,
 	EditManagerFormatVersion,
 	typeof editManagerCodecName,
 	EditManagerDecodingContext
@@ -64,7 +64,7 @@ export function makeEditManagerCodecBuilder<TChangeset>(): VersionDispatchingCod
 	// See EditManagerFormatVersion and its members for documentation on what changed in each version.
 	const versions: CodecVersion<
 		SummaryData<TChangeset>,
-		EditManagerEncodingContext,
+		EditManagerEncodingContext<TChangeset>,
 		EditManagerFormatVersion,
 		EditManagerCodecOptions<TChangeset>,
 		EditManagerDecodingContext
@@ -72,7 +72,7 @@ export function makeEditManagerCodecBuilder<TChangeset>(): VersionDispatchingCod
 		makeDiscontinuedCodecAndSchema(EditManagerFormatVersion.v1, "2.73.0"),
 		makeDiscontinuedCodecAndSchema(EditManagerFormatVersion.v2, "2.73.0"),
 		{
-			minVersionForCollab: lowestMinVersionForCollab,
+			minVersionForCollab: oldestSupportedClientVersionFloor,
 			formatVersion: EditManagerFormatVersion.v3,
 			codec: (options: EditManagerCodecOptions<TChangeset>) =>
 				makeV1toV4andV6CodecWithVersion(
@@ -132,6 +132,20 @@ export function makeEditManagerCodecBuilder<TChangeset>(): VersionDispatchingCod
 					),
 					options.revisionTagCodec,
 					EditManagerFormatVersion.vSharedBranches,
+				),
+		},
+		{
+			minVersionForCollab: undefined,
+			formatVersion: EditManagerFormatVersion.vDetachedRoots,
+			codec: (options: EditManagerCodecOptions<TChangeset>) =>
+				makeV1toV4andV6CodecWithVersion(
+					options.changeCodecs.resolve(
+						options.dependentChangeFormatVersion.lookup(
+							EditManagerFormatVersion.vDetachedRoots,
+						),
+					),
+					options.revisionTagCodec,
+					EditManagerFormatVersion.vDetachedRoots,
 				),
 		},
 	];

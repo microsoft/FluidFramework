@@ -141,6 +141,158 @@ from<TType, TIn extends Copyable<TType>, TOut extends Copied<TType>>(
     }, thisArg?: any): TOut[];
 ```
 
+#### ✔ PREFER explicit, named types in user-facing APIs
+
+Prefer exported, named types over anonymous types in public API signatures.
+A named type gives developers a clear way to refer to an API's inputs and outputs when declaring variables, writing helper functions, or implementing interfaces.
+It also gives the type a discoverable place for documentation.
+
+For example, avoid declaring an object type directly in a return signature:
+
+**Avoid:**
+
+```typescript
+export function getItem(id: string): {
+	id: string;
+	label: string;
+};
+```
+
+**Prefer:**
+
+```typescript
+export interface Item {
+	readonly id: string;
+	readonly label: string;
+}
+
+export function getItem(id: string): Item;
+```
+
+Apply the same preference to public properties and parameter types, including object types nested within other types.
+This does not require introducing aliases for primitive types or standard type expressions such as `string[]` or `Promise<Item>`.
+
+##### Complex type expressions
+
+Prefer named types for complex type expressions as well, including combinations of unions, intersections, mapped types, or conditional types.
+This applies even when the expression contains no anonymous object types.
+Give meaningful parts of the expression names so developers can understand their purpose without having to interpret how the types are constructed.
+
+For example, name the type describing changes to an item rather than constructing it inline in the function signature:
+
+**Avoid:**
+
+```typescript
+export function updateItems(updates: ReadonlyMap<string, Partial<Omit<Item, "id">>>): void;
+```
+
+**Prefer:**
+
+```typescript
+export type ItemChanges = Partial<Omit<Item, "id">>;
+
+export function updateItems(updates: ReadonlyMap<string, ItemChanges>): void;
+```
+
+For a union containing inline object types, prefer naming both the union and its object members.
+This lets developers refer to the full union or an individual case.
+It also greatly enhances the IntelliSense experience for consumers, as well as the API web documentation.
+
+**Avoid:**
+
+```typescript
+export type ItemState =
+	| {
+			readonly status: "loading";
+			readonly loadedBytes: number;
+	  }
+	| {
+			readonly status: "loaded";
+			readonly item: Item;
+	  }
+	| {
+			readonly status: "failed";
+			readonly message: string;
+	  };
+```
+
+**Prefer:**
+
+```typescript
+export interface ItemLoadingState {
+	readonly status: "loading";
+	readonly loadedBytes: number;
+}
+
+export interface ItemLoadedState {
+	readonly status: "loaded";
+	readonly item: Item;
+}
+
+export interface ItemFailedState {
+	readonly status: "failed";
+	readonly message: string;
+}
+
+export type ItemState = ItemLoadingState | ItemLoadedState | ItemFailedState;
+```
+
+**Or:**
+
+```typescript
+/** @system */
+export interface ItemStateBase<TStatus extends "loading" | "loaded" | "failed"> {
+	/** `status` documentation */
+	readonly status: TStatus;
+}
+
+export interface ItemLoadingState extends ItemStateBase<"loading"> {
+	readonly loadedBytes: number;
+}
+
+export interface ItemLoadedState extends ItemStateBase<"loaded"> {
+	readonly item: Item;
+}
+
+export interface ItemFailedState extends ItemStateBase<"failed"> {
+	readonly message: string;
+}
+
+export type ItemState = ItemLoadingState | ItemLoadedState | ItemFailedState;
+```
+
+##### Exception: input property bags used by a single function or method
+
+An anonymous type is appropriate for a property bag used only to supply arguments to a single function or method.
+
+**Acceptable:**
+
+```typescript
+export function formatText(parameters: {
+	/** `text` documentation */
+	text: string;
+	/** `maxLength` documentation */
+	maxLength?: number;
+	/** `ellipsis` documentation */
+	ellipsis?: string;
+}): string;
+```
+
+If multiple functions or methods share the property-bag contract, prefer a named type.
+Likewise, prefer a named type if the bag is also returned or exposed through a public property.
+For example:
+
+```typescript
+export interface TextFormatOptions {
+	maxLength?: number;
+	ellipsis?: string;
+}
+
+export function formatText(text: string, options: TextFormatOptions): string;
+
+export function formatHeading(text: string, options: TextFormatOptions): string;
+```
+
 #### ✘ AVOID unnecessary use of generics
 
 Generic parameters are one of the most common sources of the "advanced" or "complex" types cautioned against just above.
@@ -515,17 +667,129 @@ Now there is no chance of collision with a predefined user property.
 
 ### Errors
 
-#### ✔ DO limit runtime error checking to non-obvious/hard to diagnose errors
+#### ✔ DO use errors to validate supported API input and usage
 
-Runtime error checking is reserved for non-obvious errors that are difficult to diagnose without runtime assistance.
-You should assume that developers have common sense and do not exploit quirks or intentionally circumvent the type system.
+Use errors to report invalid input or usage by callers of supported, non-internal package APIs.
+Validate these conditions before they can violate internal invariants.
 
-#### ✘ DO NOT use assertions for validating user input
+> [!NOTE]
+> Here, "callers" are application code or code in other packages, not people using a Fluid-powered application.
+> Invalid data entered by a person should normally be represented in application control flow rather than thrown as an exception that escapes the validation layer.
 
-An assertion failure indicates a bug in the Fluid Framework itself, not the user's code.
-User errors should by signaled by throwing an instance of `Error`, `TypeError`, `ReferenceError`, `RangeError`, `AggregateError` or an appropriate subclass (other built-in error types are reserved for language parsing errors).
+Use `UsageError` from `@fluidframework/telemetry-utils/internal` for incorrect user-facing API usage.
+The `validatePrecondition` helper throws a `UsageError` when its condition is false and narrows types when the condition holds.
+Where a standard JavaScript error better matches the API contract, use an appropriate `Error` subclass, such as `TypeError` or `RangeError`.
+Throw error objects, not strings or other values.
 
-- See the [@fluidframework/core-interfaces](../../../packages/common/core-interfaces/src/error.ts) package for some example Error subclasses used frequently across the framework.
+Use an error type that describes the failure, rather than treating every failure as incorrect usage.
+Specialized framework error types include:
+
+- `DataCorruptionError` for definitive evidence that persisted data at rest backing a Fluid container is corrupted and the container cannot be expected to load successfully.
+- `DataProcessingError` for fatal failures while processing incoming data from the Fluid service.
+- `LayerIncompatibilityError` for incompatible Fluid layer versions.
+
+Use these specialized errors only at boundaries that own the corresponding failure classification.
+Relevant Fluid processing call stacks generally classify or wrap errors at designated boundaries.
+
+Before constructing a specialized error directly, check whether the enclosing boundary already performs this conversion.
+Within those boundaries, use assertions for ordinary implementation invariant failures and allow the boundary to classify unexpected errors.
+
+Construct a `DataCorruptionError` directly only when there is definitive evidence of corruption in persisted data backing a Fluid container.
+
+These error types and `validatePrecondition` are defined in [error.ts](../../../packages/utils/telemetry-utils/src/error.ts).
+See [IErrorBase and the framework error categories](../../../packages/common/core-interfaces/src/error.ts) for shared error contracts.
+
+Focus runtime validation on conditions that the type system cannot express and failures that would otherwise be difficult to diagnose.
+Avoid redundant checks for every possible violation of TypeScript types.
+Preserve documented default behavior for supported boundary cases, such as empty inputs, instead of introducing new errors.
+
+#### ✔ DO document supported error contracts with `@throws`
+
+Document errors that are intentionally part of a supported API contract with `@throws`.
+Follow the detailed [`@throws` guidance](./Documentation-Guidelines/Documenting-TypeScript/TSDoc-Guidelines.md#throws) to decide which errors belong in that contract and how to document unsupported inputs, propagated errors, recoverability, and fault isolation.
+
+Assertion failures are implementation bugs, not supported API behavior; do not document them as expected errors.
+
+#### ✘ DO NOT use assertions for validating supported API input
+
+An assertion failure indicates a bug in the Fluid Framework implementation, not incorrect usage by a caller of a supported API.
+Do not use `assert`, `debugAssert`, or `fail` to reject input or usage that callers of a supported, non-internal API can provide.
+Such an API can contain assertions about its implementation, but validate caller input at the API boundary with an appropriate error.
+
+#### ✔ DO use assertions to document and validate internal invariants
+
+> [!NOTE]
+> In this guidance, "internal" includes implementation details within a package and APIs marked `@internal`, even when called across package boundaries.
+> These APIs are not part of the supported user-facing API surface.
+> Use assertions to validate their input requirements and assumptions, just as for package-internal code.
+
+Use [assert](../../../packages/common/core-utils/src/assert.ts) from `@fluidframework/core-utils/internal` when a false condition indicates an implementation bug.
+An assertion documents an assumption in executable code and detects when the assumption stops being true.
+Its `asserts` return type also lets TypeScript narrow types after the check.
+Prefer this to an unchecked type cast or non-null assertion justified only by a comment.
+
+When an assertion validates an input requirement for an internal API, generally document that requirement on the API with `@param` or `@remarks`.
+The assertion checks the requirement, but does not replace the caller-facing documentation.
+If that input originates from a supported user-facing package API, validate end-user input at that boundary with an appropriate error first.
+Use additional comments to explain why an invariant holds when the assertion alone does not make that clear.
+
+For example, avoid relying on a comment and a cast:
+
+```typescript
+// The caller only requests keys that are already cached.
+const value = cachedValues.get(key) as string;
+```
+
+Instead, document the internal helper's input requirement and use an assertion to narrow the result:
+
+```typescript
+import { assert } from "@fluidframework/core-utils/internal";
+
+/**
+ * Reads an existing cached value.
+ *
+ * @param key - Must be present in cachedValues.
+ */
+function readCachedValue(cachedValues: ReadonlyMap<string, string>, key: string): string {
+	const value = cachedValues.get(key);
+	assert(value !== undefined, "The requested key must exist in the cache.");
+	return value;
+}
+```
+
+Use a descriptive string literal for each new assertion message.
+Do not invent numeric or hexadecimal assertion codes or copy a code from another assertion.
+Where [assert tagging](../../../build-tools/packages/build-cli/docs/generate.md#flub-generate-asserttags) is configured for a package, repository tooling replaces these messages with assigned codes.
+Assert tagging does not apply to every package or test, so follow the applicable package conventions and leave existing generated codes unchanged.
+
+Never specifically catch assertion failures in production code.
+Tests that intentionally exercise assertions can validate them with [validateAssertionError](../../../packages/runtime/test-runtime-utils/src/validateAssertionError.ts).
+
+If a production `catch` handles all errors and might receive an assertion failure, rethrow the error so the implementation bug is not hidden.
+Report telemetry as appropriate before rethrowing.
+
+#### ✔ DO account for assertion cost and build configuration
+
+`assert` checks run in all build configurations, including production.
+The condition is evaluated on every call, so consider its runtime cost, especially in frequently executed code.
+Assertions may also introduce bundle-size cost, which should be considered.
+Assert tagging reduces message size, but the assertion call and condition still have nonzero runtime and bundle-size costs.
+Keep assertion checks free of side effects.
+
+For checks needed only for documentation and debugging, especially expensive checks, consider `debugAssert` from `@fluidframework/core-utils/internal`, defined alongside `assert` in the file linked above.
+It accepts a function that returns `true` when the condition holds or a diagnostic message when it fails:
+
+```typescript
+import { debugAssert } from "@fluidframework/core-utils/internal";
+
+debugAssert(() => cachedValues.size <= capacity || "The cache must stay within capacity.");
+```
+
+`debugAssert` can be disabled or removed from production builds, which can reduce runtime cost and bundle size.
+
+> [!WARNING]
+> Do not perform side effects or catch errors in a `debugAssert` callback because doing so can cause behavior to differ between test and production configurations.
+> When in doubt, do not use `debugAssert`.
 
 ### Events
 
@@ -635,8 +899,8 @@ A better option for our example method might look something like:
 ```typescript
 /**
  * Gets the element at the provided index.
- * @param index - The index being queried. Must be on [0, {@link Bar.length}).
- * @throws Throws an error if the provided index is out of range.
+ * @param index - The index being queried. Must be an integer in the range [0, {@link Bar.length}).
+ * @throws A `RangeError` if index is not an integer inside the supported range.
  */
 public getAtIndex(index: number): Foo;
 ```

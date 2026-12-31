@@ -7,8 +7,13 @@ import { strict as assert } from "node:assert";
 
 import type { FormatValidator } from "../../../codec/index.js";
 import { ValueSchema } from "../../../core/index.js";
-// eslint-disable-next-line import-x/no-internal-modules
-import { createSchemaUpgrade, Unchanged } from "../../../simple-tree/core/index.js";
+import { exportSimpleSchema } from "../../../shared-tree/index.js";
+import {
+	createSchemaUpgrade,
+	getTreeNodeSchemaPrivateData,
+	Unchanged,
+	// eslint-disable-next-line import-x/no-internal-modules -- Inspect discovery without adding package APIs.
+} from "../../../simple-tree/core/index.js";
 import {
 	decodeSchemaCompatibilitySnapshot,
 	FieldKind,
@@ -26,6 +31,7 @@ import {
 	type SimpleFieldSchema,
 	createTreeSchema,
 	type SchemaType,
+	toInitialSchema,
 } from "../../../simple-tree/index.js";
 // eslint-disable-next-line import-x/no-internal-modules
 import { transformSimpleSchema } from "../../../simple-tree/toStoredSchema.js";
@@ -82,6 +88,99 @@ function copySimpleTreeSchemaWithoutMetadata(simpleTree: SimpleTreeSchema): Simp
 
 describe("getSimpleSchema", () => {
 	useSnapshotDirectory("get-simple-schema");
+
+	it("reuses recursive graph discovery while returning fresh schema structures", () => {
+		const sf = new SchemaFactoryAlpha("simpleSchemaReuse");
+		class A extends sf.objectRecursive("A", {
+			child: sf.optionalRecursive([() => B]),
+		}) {}
+		class B extends sf.objectRecursive("B", {
+			child: sf.optionalRecursive([() => A]),
+			value: sf.stagedOptional(sf.number),
+		}) {}
+		const expected = transformSimpleSchema(createTreeSchema(A), Unchanged);
+		let reads = 0;
+		for (const node of [A, B]) {
+			const data = getTreeNodeSchemaPrivateData(node);
+			const types = data.childAllowedTypes;
+			Object.defineProperty(data, "childAllowedTypes", {
+				get() {
+					reads++;
+					return types;
+				},
+			});
+		}
+		const first = getSimpleSchema(A);
+		const afterDiscovery = reads;
+		assert(afterDiscovery > 0);
+		const second = getSimpleSchema(A);
+		getSimpleSchema(B);
+		assert.equal(reads, afterDiscovery);
+		assert.deepEqual(first, expected);
+		assert.deepEqual(second, expected);
+		assert.notStrictEqual(first, second);
+		assert.notStrictEqual(first.root, second.root);
+		assert.notStrictEqual(first.definitions, second.definitions);
+		for (const [identifier, node] of first.definitions) {
+			assert.notStrictEqual(node, second.definitions.get(identifier));
+		}
+		assert(first.definitions instanceof Map);
+		first.definitions.clear();
+		assert.deepEqual(getSimpleSchema(A), expected);
+	});
+
+	it("encodes snapshot definitions independently of insertion order and locale", () => {
+		const sf = new SchemaFactoryAlpha("snapshotOrdering");
+		class Lower extends sf.object("a", {}) {}
+		class Upper extends sf.object("Z", {}) {}
+		class Accented extends sf.object("\u00E4", {}) {}
+		const schema = createTreeSchema([Accented, Lower, Upper]);
+		const expectedOrder = [Upper.identifier, Lower.identifier, Accented.identifier];
+		const forward = encodeSchemaCompatibilitySnapshot(schema);
+		const reverse = encodeSchemaCompatibilitySnapshot({
+			root: schema.root,
+			definitions: new Map([...schema.definitions].reverse()),
+		});
+
+		assert.deepEqual(
+			[...decodeSchemaCompatibilitySnapshot(forward, formatValidator).definitions.keys()],
+			expectedOrder,
+		);
+		assert.deepEqual(
+			[...decodeSchemaCompatibilitySnapshot(reverse, formatValidator).definitions.keys()],
+			expectedOrder,
+		);
+		assert.equal(JSON.stringify(forward), JSON.stringify(reverse));
+	});
+
+	it("round trips stored fields renamed to __proto__ through JSON", () => {
+		const sf = new SchemaFactory("prototypeFields");
+		class Renamed extends sf.object("Renamed", {
+			value: sf.required(sf.number, { key: "__proto__" }),
+		}) {}
+		const simpleTree = exportSimpleSchema(toInitialSchema(Renamed));
+		const actual = decodeSchemaCompatibilitySnapshot(
+			JSON.parse(JSON.stringify(encodeSchemaCompatibilitySnapshot(simpleTree))),
+			formatValidator,
+		);
+		const node = actual.definitions.get(Renamed.identifier);
+		assert(node?.kind === NodeKind.Object);
+		assert(node.fields.has("__proto__"));
+		assert.deepEqual(actual, copySimpleTreeSchemaWithoutMetadata(simpleTree));
+	});
+
+	it("round trips __proto__ schema identifiers and allowed types through JSON", () => {
+		const sf = new SchemaFactoryAlpha(undefined);
+		class Prototype extends sf.object("__proto__", { value: sf.number }) {}
+		const simpleTree = getSimpleSchema(Prototype);
+		const actual = decodeSchemaCompatibilitySnapshot(
+			JSON.parse(JSON.stringify(encodeSchemaCompatibilitySnapshot(simpleTree))),
+			formatValidator,
+		);
+		assert(actual.definitions.has(Prototype.identifier));
+		assert(actual.root.simpleAllowedTypes.has(Prototype.identifier));
+		assert.deepEqual(actual, copySimpleTreeSchemaWithoutMetadata(simpleTree));
+	});
 
 	describe("Field Schema", () => {
 		const schemaFactory = new SchemaFactory("test");
@@ -372,7 +471,7 @@ describe("getSimpleSchema", () => {
 							kind: NodeKind.Object,
 							metadata: { custom: undefined, description: undefined },
 							persistedMetadata: undefined,
-							allowUnknownOptionalFields: false,
+							allowUnknownOptionalFields: true,
 							fields: new Map<string, SimpleObjectFieldSchema>([
 								[
 									"foo",
@@ -448,7 +547,7 @@ describe("getSimpleSchema", () => {
 							kind: NodeKind.Object,
 							metadata: { custom: undefined, description: undefined },
 							persistedMetadata: undefined,
-							allowUnknownOptionalFields: false,
+							allowUnknownOptionalFields: true,
 							fields: new Map([
 								[
 									"id",
@@ -512,7 +611,7 @@ describe("getSimpleSchema", () => {
 							kind: NodeKind.Object,
 							metadata: { custom: undefined, description: undefined },
 							persistedMetadata: undefined,
-							allowUnknownOptionalFields: false,
+							allowUnknownOptionalFields: true,
 							fields: new Map([
 								[
 									"foo",
@@ -577,7 +676,7 @@ describe("getSimpleSchema", () => {
 							kind: NodeKind.Object,
 							metadata: { custom: undefined, description: undefined },
 							persistedMetadata: undefined,
-							allowUnknownOptionalFields: false,
+							allowUnknownOptionalFields: true,
 							fields: new Map([
 								[
 									"foo",

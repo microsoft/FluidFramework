@@ -30,7 +30,7 @@ const _global: any = global;
  * run (odsp, r11s, etc) and the name of the current test (while in the context of a particular test running).
  */
 class FluidTestRunLogger implements ITelemetryBufferedLogger {
-	private currentTestName: string | undefined;
+	#currentTestName: string | undefined;
 
 	send(event: ITelemetryBaseEvent, logLevel: LogLevel): void {
 		// TODO: Remove when issue #7061 is resolved.
@@ -39,11 +39,11 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 			return;
 		}
 
-		if (this.currentTestName !== undefined) {
-			event.testName = this.currentTestName;
+		if (this.#currentTestName !== undefined) {
+			event.testName = this.#currentTestName;
 		}
 		event.testVariant = testVariant;
-		this.parentLogger.send(
+		this.#parentLogger.send(
 			{
 				...event,
 				// Setting hostname to pkgName is the behavior we had for a long time, so keeping it just in case.
@@ -55,9 +55,13 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 		);
 	}
 	async flush(): Promise<void> {
-		return this.parentLogger.flush();
+		return this.#parentLogger.flush();
 	}
-	constructor(private readonly parentLogger: ITelemetryBufferedLogger) {}
+	readonly #parentLogger: ITelemetryBufferedLogger;
+
+	constructor(parentLogger: ITelemetryBufferedLogger) {
+		this.#parentLogger = parentLogger;
+	}
 
 	/**
 	 * Sets the test that is currently running.
@@ -65,7 +69,7 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 	 * @param testName - The name of the test that is currently running.
 	 */
 	public setCurrentTest(testName: string): void {
-		this.currentTestName = testName;
+		this.#currentTestName = testName;
 	}
 
 	/**
@@ -74,7 +78,7 @@ class FluidTestRunLogger implements ITelemetryBufferedLogger {
 	 * don't include the name of the last test that ran.
 	 */
 	public clearCurrentTest(): void {
-		this.currentTestName = undefined;
+		this.#currentTestName = undefined;
 	}
 }
 const nullLogger: ITelemetryBufferedLogger = {

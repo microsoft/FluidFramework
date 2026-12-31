@@ -171,6 +171,8 @@ export class GitrestResourcesFactory implements core.IResourcesFactory<GitrestRe
 		);
 		const enableSlimGitInit: boolean = config.get("git:enableSlimGitInit") ?? false;
 		const maxBlobSizeBytes: number | undefined = config.get("git:maxBlobSizeBytes");
+		const enableGitDirectoryDiscoveryReuse: boolean =
+			config.get("git:enableGitDirectoryDiscoveryReuse") ?? false;
 
 		if (gitLibrary === "isomorphic-git") {
 			return new IsomorphicGitManagerFactory(
@@ -182,6 +184,7 @@ export class GitrestResourcesFactory implements core.IResourcesFactory<GitrestRe
 				enableSlimGitInit,
 				apiMetricsSamplingPeriod,
 				maxBlobSizeBytes,
+				enableGitDirectoryDiscoveryReuse,
 			);
 		}
 		throw new Error("Invalid git library name.");

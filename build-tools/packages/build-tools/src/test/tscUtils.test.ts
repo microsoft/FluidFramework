@@ -4,6 +4,7 @@
  */
 
 import { strict as assert } from "node:assert/strict";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, it } from "mocha";
 
@@ -17,6 +18,8 @@ import {
 } from "../fluidBuild/tscUtils.js";
 import { testDataPath } from "./init.js";
 
+const require = createRequire(import.meta.url);
+
 /**
  * The functions under test only read the `options` bag (and, for build info, the config file
  * path). This helper builds a minimal {@link ResolvedTsConfig} for the pure-function tests
@@ -27,6 +30,45 @@ function makeConfig(options: Record<string, unknown>): ResolvedTsConfig {
 }
 
 describe("tscUtils", () => {
+	describe("parseCommandLine", () => {
+		for (const version of ["5.4", "5.9", "6.0"]) {
+			describe(`TypeScript ${version}`, () => {
+				const tscUtils = getTscUtils(
+					path.dirname(require.resolve(`typescript-${version}/package.json`)),
+				);
+
+				for (const command of [
+					"tsc -b",
+					" tsc  --build\tfirst ",
+					"tsc --build first second",
+					"tsc -b --force",
+					"fluid-tsc commonjs -b",
+					"fluid-tsc module --build tsconfig.json",
+				]) {
+					it(`rejects build mode: ${command}`, () => {
+						assert.throws(
+							() => tscUtils.parseCommandLine(command),
+							/TypeScript build mode.*not supported.*--project/,
+						);
+					});
+				}
+
+				it("accepts incremental project compilation", () => {
+					for (const command of [
+						"tsc --project tsconfig.json --incremental",
+						"fluid-tsc commonjs --project tsconfig.cjs.json --incremental",
+						"fluid-tsc module --project tsconfig.esm.json --incremental",
+					]) {
+						const parsed = tscUtils.parseCommandLine(command);
+						assert.ok(parsed);
+						assert.equal(parsed.options.incremental, true);
+						assert.ok(parsed.options.project?.endsWith(".json"));
+					}
+				});
+			});
+		}
+	});
+
 	describe("remapOutFile", () => {
 		it("emits next to the source when no outDir is set", () => {
 			const result = remapOutFile(makeConfig({}), "/pkg/src", "index.tsbuildinfo");

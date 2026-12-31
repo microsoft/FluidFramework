@@ -35,7 +35,7 @@ export class DeltaQueue<T>
 	 * When processing is ongoing, holds a deferred that will resolve once processing stops.
 	 * Undefined when not processing.
 	 */
-	private processingPromise: Promise<{ count: number; duration: number }> | undefined;
+	#processingPromise: Promise<{ count: number; duration: number }> | undefined;
 
 	public get disposed(): boolean {
 		return this.isDisposed;
@@ -53,14 +53,14 @@ export class DeltaQueue<T>
 	}
 
 	public get idle(): boolean {
-		return this.processingPromise === undefined && this.q.length === 0;
+		return this.#processingPromise === undefined && this.q.length === 0;
 	}
 
 	public async waitTillProcessingDone(): Promise<{
 		count: number;
 		duration: number;
 	}> {
-		return this.processingPromise ?? { count: 0, duration: 0 };
+		return this.#processingPromise ?? { count: 0, duration: 0 };
 	}
 
 	/**
@@ -91,7 +91,7 @@ export class DeltaQueue<T>
 		try {
 			this.q.push(task);
 			this.emit("push", task);
-			this.ensureProcessing();
+			this.#ensureProcessing();
 		} catch (error) {
 			this.emit("error", error);
 		}
@@ -107,7 +107,7 @@ export class DeltaQueue<T>
 	public resume(): void {
 		assert(this.pauseCount > 0, 0x0f4 /* "Nonzero pause-count on resume()" */);
 		this.pauseCount--;
-		this.ensureProcessing();
+		this.#ensureProcessing();
 	}
 
 	/**
@@ -115,41 +115,41 @@ export class DeltaQueue<T>
 	 * accidental reentrancy. ensureProcessing can be called safely to start the processing loop if it is
 	 * not already started.
 	 */
-	private ensureProcessing(): void {
-		if (this.anythingToProcess() && this.processingPromise === undefined) {
+	#ensureProcessing(): void {
+		if (this.#anythingToProcess() && this.#processingPromise === undefined) {
 			// Use a resolved promise to start the processing on a separate stack.
-			this.processingPromise = Promise.resolve()
+			this.#processingPromise = Promise.resolve()
 				.then(() => {
-					assert(this.processingPromise !== undefined, 0x37f /* reentrancy? */);
-					const result = this.processDeltas();
-					assert(this.processingPromise !== undefined, 0x380 /* reentrancy? */);
+					assert(this.#processingPromise !== undefined, 0x37f /* reentrancy? */);
+					const result = this.#processDeltas();
+					assert(this.#processingPromise !== undefined, 0x380 /* reentrancy? */);
 					// WARNING: Do not move next line to .finally() clause!
 					// It runs async and creates a race condition where incoming ensureProcessing() call observes
 					// from previous run while previous run is over (but finally clause was not scheduled yet)
-					this.processingPromise = undefined;
+					this.#processingPromise = undefined;
 					return result;
 				})
 				.catch((error: Error) => {
 					this.error = error;
-					this.processingPromise = undefined;
+					this.#processingPromise = undefined;
 					this.emit("error", error);
 					return { count: 0, duration: 0 };
 				});
 			assert(
-				this.processingPromise !== undefined,
+				this.#processingPromise !== undefined,
 				0x381 /* processDeltas() should run async */,
 			);
 		}
 	}
 
-	private anythingToProcess(): boolean {
+	#anythingToProcess(): boolean {
 		return this.q.length > 0 && !this.paused && this.error === undefined;
 	}
 
 	/**
 	 * Executes the delta processing loop until a stop condition is reached.
 	 */
-	private processDeltas(): {
+	#processDeltas(): {
 		count: number;
 		duration: number;
 	} {
@@ -158,7 +158,7 @@ export class DeltaQueue<T>
 
 		// For grouping to work we must process all local messages immediately and in the single turn.
 		// So loop over them until no messages to process, we have become paused, or hit an error.
-		while (this.anythingToProcess()) {
+		while (this.#anythingToProcess()) {
 			// Get the next message in the queue
 			const next = this.q.shift();
 			count++;

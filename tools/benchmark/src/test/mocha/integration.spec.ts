@@ -5,11 +5,22 @@
 
 import { strict as assert } from "node:assert";
 import childProcess from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-import type { CollectedData } from "../../reportTypes.js";
-import { ValueType } from "../../reportTypes.js";
+import {
+	type CollectedData,
+	ValueType,
+	parseReport,
+	type ReportArray,
+	isSuiteNode,
+	isResultError,
+} from "../../reportTypes.js";
 import { benchmarkIt } from "../../mocha/index.js";
 import { argv } from "node:process";
+import { visitSuitesArray } from "../../reporterUtilities.js";
+import { isChildProcess } from "../../Configuration.js";
 
 const sampleResult: CollectedData = [
 	{
@@ -36,17 +47,23 @@ describe("mocha integration", () => {
 		// but enabling colors does seem to work locally, so we enable colors to get consistent results for these tests.
 		const fgrepArgs = options?.testName === undefined ? [] : ["--fgrep", options.testName];
 		const args = [...testArgs, ...fgrepArgs, "--color"];
-		const result = childProcess.spawnSync("mocha", args, {
-			encoding: "utf8",
-			env: { ...process.env, ...options?.env },
-		});
+		const result = childProcess.spawnSync(
+			process.execPath,
+			// eslint-disable-next-line unicorn/prefer-module -- Resolve Mocha's CLI from this CommonJS test module.
+			[require.resolve("mocha/bin/mocha.js"), ...args],
+			{
+				encoding: "utf8",
+				env: { ...process.env, ...options?.env },
+			},
+		);
+		assert.ifError(result.error);
 		assert.equal(result.status, shouldFail ? 1 : 0);
 		return { stdout: result.stdout, stderr: result.stderr };
 	}
 
 	it("correctness", () => {
 		const { stdout } = integrationTest([], false, { testName: "mocha-integration-inner" });
-		assert.match(stdout, /✔.*@Benchmark @Measurement mocha-integration-inner/);
+		assert.match(stdout, /[✔√].*@Benchmark @Measurement mocha-integration-inner/);
 		assert.match(stdout, / 1 passing/);
 	});
 
@@ -89,6 +106,94 @@ describe("mocha integration", () => {
 				assert.match(stderr, /Example Error/);
 			});
 		});
+	}
+
+	for (const hookName of ["before", "beforeEach", "afterEach", "after"] as const) {
+		for (const mode of ["serial", "parallel", "parentProcess"] as const) {
+			it(`reports ${hookName} hook failures in ${mode} mode`, function () {
+				if (mode === "parentProcess") {
+					this.timeout(10_000);
+				}
+				const directory = mkdtempSync(path.join(tmpdir(), "benchmark-hook-"));
+				try {
+					const reportFile = path.join(directory, "report.json");
+					const { stdout, stderr } = integrationTest(
+						[
+							...perfModeArgs,
+							...(mode === "parallel" ? ["--parallel", "--jobs", "2"] : []),
+							...(mode === "parentProcess" ? ["--parentProcess"] : []),
+							"--reporterOptions",
+							`reportFile=${reportFile}`,
+						],
+						true,
+						{
+							testName: `${hookName}-hook-integration-inner`,
+							env: {
+								FLUID_TEST_VERBOSE: "1",
+								FLUID_TEST_PERF_MODE: "1",
+								BENCHMARK_INTEGRATION_HOOK: hookName,
+							},
+						},
+					);
+					assert.match(stdout + stderr, /hook: failing hook.*failed:/);
+					assert.match(stdout + stderr, /Example Hook Error/);
+					if (mode !== "parentProcess") {
+						assert.match(stdout, /hook: failing hook.*Example Hook Error/);
+					}
+					const count =
+						mode === "parentProcess" ||
+						hookName === "before" ||
+						hookName === "beforeEach"
+							? "0 out of 1"
+							: "1 out of 2";
+					assert.match(stdout, new RegExp(`Total +${count}`));
+
+					const report = parseReport(readFileSync(reportFile, "utf8")) as ReportArray;
+					const errors: string[] = [];
+					visitSuitesArray({ content: report }, ({ content }) => {
+						for (const entry of content) {
+							if (!isSuiteNode(entry) && isResultError(entry.data)) {
+								if (mode === "parentProcess") {
+									assert.match(entry.benchmarkName, /hook benchmark/);
+									assert.match(
+										entry.data.error,
+										/^Child process logged errors:\nHook /,
+									);
+									assert.match(entry.data.error, /hook: failing hook/);
+									assert.match(entry.data.error, /Example Hook Error/);
+								} else {
+									assert.match(entry.benchmarkName, /hook: failing hook/);
+								}
+								errors.push(entry.data.error);
+							}
+						}
+					});
+					if (mode === "parentProcess") {
+						assert.equal(errors.length, 1);
+					} else {
+						assert.deepEqual(errors, ["Example Hook Error"]);
+					}
+				} finally {
+					rmSync(directory, { recursive: true, force: true });
+				}
+			});
+		}
+
+		if (process.env.BENCHMARK_INTEGRATION_HOOK === hookName) {
+			describe(`${hookName}-hook-integration-inner`, () => {
+				const hook = { before, beforeEach, afterEach, after }[hookName];
+				hook("failing hook", () => {
+					// Isolate parent-process failures to the child to verify error propagation.
+					if (!argv.includes("--parentProcess") || isChildProcess) {
+						throw new Error("Example Hook Error");
+					}
+				});
+				benchmarkIt({
+					title: "hook benchmark",
+					run: (): CollectedData => sampleResult,
+				});
+			});
+		}
 	}
 
 	// Test run by integration tests above to validate reporting and such.
@@ -154,7 +259,7 @@ describe("mocha integration", () => {
 		// 2. benchmarkIt({ title: "only-integration-excluded" }) — should be skipped
 		// Mocha's exclusive mode (triggered by only: true) skips all non-only tests.
 		const { stdout } = integrationTest(["--integrationOnly", "--no-forbid-only"], false);
-		assert.match(stdout, /✔.*@Benchmark @Measurement only-integration-inner/);
+		assert.match(stdout, /[✔√].*@Benchmark @Measurement only-integration-inner/);
 		assert.match(stdout, / 1 passing/);
 		// The excluded test must not have run (running it throws, which would fail the suite).
 		// But validate it is not in the output anyway:

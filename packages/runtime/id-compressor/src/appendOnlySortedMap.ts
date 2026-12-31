@@ -259,12 +259,12 @@ export class AppendOnlySortedMap<K, V> {
 	 * @returns the range of entries.
 	 */
 	public *getRange(from: K, to: K): IterableIterator<readonly [K, V]> {
-		const keyIndexFrom = this.getKeyIndexOfOrNextHigher(from, this.comparator);
+		const keyIndexFrom = this.#getKeyIndexOfOrNextHigher(from, this.comparator);
 		if (keyIndexFrom === undefined) {
 			return;
 		}
 
-		const keyIndexTo = this.getKeyIndexOfOrNextLower(to, this.comparator);
+		const keyIndexTo = this.#getKeyIndexOfOrNextLower(to, this.comparator);
 		if (keyIndexTo === undefined) {
 			return;
 		}
@@ -278,7 +278,7 @@ export class AppendOnlySortedMap<K, V> {
 		search: T,
 		comparator: (search: T, key: K, value: V) => number,
 	): readonly [K, V] | undefined {
-		const keyIndex = this.getKeyIndexOfOrNextLower(search, comparator);
+		const keyIndex = this.#getKeyIndexOfOrNextLower(search, comparator);
 		if (keyIndex === undefined) {
 			return undefined;
 		}
@@ -286,7 +286,7 @@ export class AppendOnlySortedMap<K, V> {
 		return [this.elements[keyIndex] as K, this.elements[keyIndex + 1] as V];
 	}
 
-	private getKeyIndexOfOrNextLower<T>(
+	#getKeyIndexOfOrNextLower<T>(
 		search: T,
 		comparator: (search: T, key: K, value: V) => number,
 	): number | undefined {
@@ -315,7 +315,7 @@ export class AppendOnlySortedMap<K, V> {
 		search: T,
 		comparator: (search: T, key: K, value: V) => number,
 	): readonly [K, V] | undefined {
-		const keyIndex = this.getKeyIndexOfOrNextHigher(search, comparator);
+		const keyIndex = this.#getKeyIndexOfOrNextHigher(search, comparator);
 		if (keyIndex === undefined) {
 			return undefined;
 		}
@@ -323,7 +323,7 @@ export class AppendOnlySortedMap<K, V> {
 		return [this.elements[keyIndex] as K, this.elements[keyIndex + 1] as V];
 	}
 
-	private getKeyIndexOfOrNextHigher<T>(
+	#getKeyIndexOfOrNextHigher<T>(
 		search: T,
 		comparator: (search: T, key: K, value: V) => number,
 	): number | undefined {

@@ -23,9 +23,9 @@ import { attributesMatch, isStampedOp } from './utils.js';
 export class SharedTreeShimDeltaHandler implements IShimDeltaHandler {
 	public constructor(private readonly attributes: IChannelAttributes) {}
 
-	private _handler?: IDeltaHandler;
+	#handler?: IDeltaHandler;
 	private get handler(): IDeltaHandler {
-		const handler = this._handler;
+		const handler = this.#handler;
 		assert(handler !== undefined, 0x7eb /* No handler to process op */);
 		return handler;
 	}
@@ -40,12 +40,12 @@ export class SharedTreeShimDeltaHandler implements IShimDeltaHandler {
 	}
 
 	public attachTreeDeltaHandler(handler: IDeltaHandler): void {
-		assert(this._handler === undefined, 0x7ec /* Should only be able to connect once! */);
-		this._handler = handler;
+		assert(this.#handler === undefined, 0x7ec /* Should only be able to connect once! */);
+		this.#handler = handler;
 	}
 
 	public hasTreeDeltaHandler(): boolean {
-		return this._handler !== undefined;
+		return this.#handler !== undefined;
 	}
 
 	private process(message: ISequencedDocumentMessage, local: boolean, localOpMetadata: unknown): void {

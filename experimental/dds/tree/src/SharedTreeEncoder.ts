@@ -71,10 +71,13 @@ import {
  * @internal
  */
 export class SharedTreeEncoder_0_1_1 {
-	private readonly treeCompressor = new InterningTreeCompressor<never>();
-	private readonly changeCompressor = new ChangeCompressor(this.treeCompressor);
+	readonly #treeCompressor = new InterningTreeCompressor<never>();
+	readonly #changeCompressor = new ChangeCompressor(this.#treeCompressor);
+	readonly #summarizeHistory: boolean;
 
-	public constructor(private readonly summarizeHistory: boolean) {}
+	public constructor(summarizeHistory: boolean) {
+		this.#summarizeHistory = summarizeHistory;
+	}
 
 	/**
 	 * Encodes an edit op to be sent.
@@ -96,7 +99,7 @@ export class SharedTreeEncoder_0_1_1 {
 		// Ops can contain Fluid's Serializable (for payloads) which allows IFluidHandles.
 		// So replace the handles by encoding before sending:
 		const semiSerialized = fluidSerialize(
-			compressEdit(this.changeCompressor, interner, scopeIdNormalizer(idNormalizer, idRange.sessionId), edit)
+			compressEdit(this.#changeCompressor, interner, scopeIdNormalizer(idNormalizer, idRange.sessionId), edit)
 		);
 
 		return {
@@ -125,7 +128,7 @@ export class SharedTreeEncoder_0_1_1 {
 		const { edit: semiSerializedEdit } = op;
 		const parsedEdit = fluidDeserialize(semiSerializedEdit);
 		return decompressEdit(
-			this.changeCompressor,
+			this.#changeCompressor,
 			interner,
 			scopeIdNormalizer(idNormalizer, op.idRange.sessionId),
 			parsedEdit
@@ -143,9 +146,9 @@ export class SharedTreeEncoder_0_1_1 {
 		interner: StringInterner,
 		serializedIdCompressor: SerializedIdCompressorWithNoSession
 	): SharedTreeSummary {
-		return this.summarizeHistory
-			? this.fullHistorySummarizer(edits, currentView, idNormalizer, interner, serializedIdCompressor)
-			: this.noHistorySummarizer(edits, currentView, idContext, idNormalizer, interner, serializedIdCompressor);
+		return this.#summarizeHistory
+			? this.#fullHistorySummarizer(edits, currentView, idNormalizer, interner, serializedIdCompressor)
+			: this.#noHistorySummarizer(edits, currentView, idContext, idNormalizer, interner, serializedIdCompressor);
 	}
 
 	/**
@@ -172,7 +175,7 @@ export class SharedTreeEncoder_0_1_1 {
 		const sequencedNormalizer = sequencedIdNormalizer(getNodeIdContext(idCompressor));
 		const decompressedTree: ChangeNode | undefined =
 			compressedTree !== undefined
-				? this.treeCompressor.decompress(compressedTree, interner, sequencedNormalizer)
+				? this.#treeCompressor.decompress(compressedTree, interner, sequencedNormalizer)
 				: undefined;
 		const { editChunks, editIds } = editHistory;
 		assertWithMessage(editChunks !== undefined, 'Missing editChunks on 0.1.1 summary.');
@@ -191,7 +194,7 @@ export class SharedTreeEncoder_0_1_1 {
 						},
 						baseHandle: chunk,
 					}
-				: chunk.map((edit) => decompressEdit(this.changeCompressor, interner, sequencedNormalizer, edit)),
+				: chunk.map((edit) => decompressEdit(this.#changeCompressor, interner, sequencedNormalizer, edit)),
 		}));
 		return {
 			currentTree: decompressedTree,
@@ -206,7 +209,7 @@ export class SharedTreeEncoder_0_1_1 {
 	 * Instead, the history returned in the summary will contain a single edit that creates a revision identical to the supplied view.
 	 * Writes summary format 0.1.1 which does not store the currentView for no history summaries.
 	 */
-	private noHistorySummarizer<TChange>(
+	#noHistorySummarizer<TChange>(
 		_edits: EditLog<TChange>,
 		currentView: RevisionView,
 		idContext: NodeIdContext,
@@ -236,7 +239,7 @@ export class SharedTreeEncoder_0_1_1 {
 		);
 		const edit = newEdit(changes);
 		const compressedChanges = edit.changes.map((change) =>
-			this.changeCompressor.compress(change, interner, sequencedIdNormalizer(idNormalizer))
+			this.#changeCompressor.compress(change, interner, sequencedIdNormalizer(idNormalizer))
 		);
 		return {
 			editHistory: {
@@ -253,7 +256,7 @@ export class SharedTreeEncoder_0_1_1 {
 	 * Generates a summary with format version 0.1.1. This will prefer handles over edits in edit chunks where possible,
 	 * and string interning and tree compression will be applied.
 	 */
-	private fullHistorySummarizer(
+	#fullHistorySummarizer(
 		edits: EditLog<ChangeInternal>,
 		currentView: RevisionView,
 		idNormalizer: NodeIdNormalizer<OpSpaceNodeId>,
@@ -261,12 +264,16 @@ export class SharedTreeEncoder_0_1_1 {
 		serializedIdCompressor: SerializedIdCompressorWithNoSession
 	): SharedTreeSummary {
 		const sequencedNormalizer = sequencedIdNormalizer(idNormalizer);
-		const currentTree = this.treeCompressor.compress(getChangeNodeFromView(currentView), interner, sequencedNormalizer);
+		const currentTree = this.#treeCompressor.compress(
+			getChangeNodeFromView(currentView),
+			interner,
+			sequencedNormalizer
+		);
 
 		return {
 			currentTree,
 			editHistory: edits.getEditLogSummary((edit) =>
-				compressEdit(this.changeCompressor, interner, sequencedNormalizer, edit)
+				compressEdit(this.#changeCompressor, interner, sequencedNormalizer, edit)
 			),
 			version: WriteFormat.v0_1_1,
 			internedStrings: interner.getSerializable(),
@@ -279,7 +286,7 @@ export class SharedTreeEncoder_0_1_1 {
 		idNormalizer: ContextualizedNodeIdNormalizer<FinalNodeId>,
 		interner: StringInterner
 	): EditChunkContents_0_1_1 {
-		const compressedEdits = edits.map((edit) => compressEdit(this.changeCompressor, interner, idNormalizer, edit));
+		const compressedEdits = edits.map((edit) => compressEdit(this.#changeCompressor, interner, idNormalizer, edit));
 		return {
 			version: WriteFormat.v0_1_1,
 			edits: compressedEdits,
@@ -295,7 +302,7 @@ export class SharedTreeEncoder_0_1_1 {
 			contents.version === WriteFormat.v0_1_1,
 			`Invalid editChunk to decode: ${contents.version}. Expected 0.1.1.`
 		);
-		return contents.edits.map((edit) => decompressEdit(this.changeCompressor, interner, idNormalizer, edit));
+		return contents.edits.map((edit) => decompressEdit(this.#changeCompressor, interner, idNormalizer, edit));
 	}
 }
 
@@ -304,7 +311,11 @@ export class SharedTreeEncoder_0_1_1 {
  * @internal
  */
 export class SharedTreeEncoder_0_0_2 {
-	public constructor(private readonly summarizeHistory: boolean) {}
+	readonly #summarizeHistory: boolean;
+
+	public constructor(summarizeHistory: boolean) {
+		this.#summarizeHistory = summarizeHistory;
+	}
 
 	/**
 	 * Encodes an edit op to be sent.
@@ -355,9 +366,9 @@ export class SharedTreeEncoder_0_0_2 {
 		currentView: RevisionView,
 		idConverter: NodeIdConverter
 	): SharedTreeSummary_0_0_2 {
-		return this.summarizeHistory
-			? this.fullHistorySummarizer(edits, currentView, idConverter)
-			: this.noHistorySummarizer(edits, currentView, idConverter);
+		return this.#summarizeHistory
+			? this.#fullHistorySummarizer(edits, currentView, idConverter)
+			: this.#noHistorySummarizer(edits, currentView, idConverter);
 	}
 
 	/**
@@ -397,7 +408,7 @@ export class SharedTreeEncoder_0_0_2 {
 	 * Instead, the history returned in the summary will contain a single edit that creates a revision identical to the supplied view.
 	 * @param stable - Generates the single edit with a stable edit ID. False by default, used for testing.
 	 */
-	private noHistorySummarizer<TChange>(
+	#noHistorySummarizer<TChange>(
 		_edits: EditLog<TChange>,
 		currentView: RevisionView,
 		idConverter: NodeIdConverter
@@ -448,7 +459,7 @@ export class SharedTreeEncoder_0_0_2 {
 	/**
 	 * Preserves the full history in the generated summary.
 	 */
-	private fullHistorySummarizer(
+	#fullHistorySummarizer(
 		edits: EditLog<ChangeInternal>,
 		currentView: RevisionView,
 		idConverter: NodeIdConverter

@@ -11,7 +11,10 @@ import type {
 	IChannelFactory,
 } from "@fluidframework/datastore-definitions/internal";
 import type { IIdCompressor } from "@fluidframework/id-compressor";
-import { createIdCompressor } from "@fluidframework/id-compressor/internal";
+import {
+	createIdCompressor,
+	SerializationVersion,
+} from "@fluidframework/id-compressor/internal";
 import { FlushMode } from "@fluidframework/runtime-definitions/internal";
 import {
 	MockContainerRuntimeFactory,
@@ -32,9 +35,11 @@ import { type RevertibleAlpha, RevertibleStatus } from "../../core/index.js";
 import { FormatValidatorBasic } from "../../external-utilities/index.js";
 import {
 	TreeViewConfiguration,
+	SchemaFactory,
+	TreeViewAlpha,
+	type InitializeOptions,
 	type ITree,
 	type TreeBranchHistory,
-	type TreeViewAlpha,
 } from "../../simple-tree/index.js";
 import {
 	configuredSharedTree,
@@ -136,6 +141,82 @@ async function loadFreshClient(
 }
 
 describe("custom commit metadata", () => {
+	describe("Initialization", () => {
+		for (const api of ["initializeNew", "initialize"] as const) {
+			describe(api, () => {
+				function initializeTree(
+					tree: ITree,
+					options: InitializeOptions,
+				): TreeViewAlpha<typeof StringArray> {
+					if (api === "initializeNew") {
+						return TreeViewAlpha.initializeNew(tree, config, ["created"], options);
+					}
+					const view = asAlpha(tree.viewWith(config));
+					view.initialize(["created"], options);
+					return view;
+				}
+
+				it("annotates the single creation commit and replicates it to a peer", () => {
+					const provider = new TestTreeProviderLite(2, makeFactory({ retainHistory: true }));
+					const [tree, peer] = provider.trees;
+					const view = initializeTree(tree, { initialCommitMetadata: { tag: "creation" } });
+					assert.deepEqual([...view.root], ["created"]);
+					assert.equal(view.branchHistory.length, 1);
+					assert.deepEqual(headMetadata(view.branchHistory), { tag: "creation" });
+
+					provider.synchronizeMessages();
+					const remote = TreeViewAlpha.openExisting(peer, config);
+					assert(remote.canView);
+					assert.deepEqual([...remote.view.root], ["created"]);
+					assert.equal(remote.view.branchHistory.length, 1);
+					assert.deepEqual(headMetadata(remote.view.branchHistory), { tag: "creation" });
+
+					view.root.insertAtEnd("later");
+					assert.equal(headMetadata(view.branchHistory), undefined);
+					view.dispose();
+					remote.view.dispose();
+				});
+
+				it("snapshots creation metadata and preserves it in retained history after loading", async () => {
+					const factory = makeFactory({ retainHistory: true });
+					const provider = new TestTreeProviderLite(1, factory);
+					const tree = provider.trees[0];
+					const metadata = { tag: "creation", nested: { count: 1 } };
+					const view = initializeTree(tree, { initialCommitMetadata: metadata });
+					metadata.nested.count = 2;
+					view.root.insertAtEnd("later");
+					provider.synchronizeMessages();
+					view.dispose();
+
+					const loaded = await loadFreshClient(tree, factory, provider.getCompressor(tree));
+					assert.deepEqual(allMetadata(loaded.kernel.checkout.branchHistory), [
+						undefined,
+						{ tag: "creation", nested: { count: 1 } },
+					]);
+				});
+			});
+		}
+
+		it("annotates schema-only initialization of an empty optional root", () => {
+			const provider = new TestTreeProviderLite(2, makeFactory({ retainHistory: true }));
+			const optionalConfig = new TreeViewConfiguration({
+				schema: SchemaFactory.optional(SchemaFactory.number),
+			});
+			const view = TreeViewAlpha.initializeNew(provider.trees[0], optionalConfig, undefined, {
+				initialCommitMetadata: {},
+			});
+			provider.synchronizeMessages();
+
+			const remote = TreeViewAlpha.openExisting(provider.trees[1], optionalConfig);
+			assert(remote.canView);
+			assert.equal(remote.view.root, undefined);
+			assert.equal(remote.view.branchHistory.length, 1);
+			assert.deepEqual(headMetadata(remote.view.branchHistory), {});
+			view.dispose();
+			remote.view.dispose();
+		});
+	});
+
 	describe("Reading", () => {
 		it("is readable on the commit it was attached to, and undefined on other commits", () => {
 			const view = createView();
@@ -657,16 +738,189 @@ describe("custom commit metadata", () => {
 	});
 
 	describe("revertTo", () => {
-		it("attaches metadata to the commit it produces", () => {
+		for (const api of ["revision", "commit metadata"] as const) {
+			it(`attaches metadata to the commit it produces through the ${api} API`, () => {
+				const view = createView();
+				const commit = view.branchHistory.getHead();
+				assert(commit !== undefined);
+
+				view.root.insertAtEnd("a");
+				const options = { customMetadata: { tag: "the-revert" } };
+				if (api === "revision") {
+					view.revertTo(commit.revision, options);
+				} else {
+					assert(commit.revertTo !== undefined);
+					commit.revertTo(options);
+				}
+
+				assert.deepEqual([...view.root], []);
+				assert.deepEqual(headMetadata(view.branchHistory), { tag: "the-revert" });
+			});
+		}
+
+		for (const getter of ["options", "metadata"] as const) {
+			it(`prevents edits from the ${getter} getter when reverting to an ancestor`, () => {
+				const view = createView();
+				view.root.insertAtEnd("A");
+				const commit = view.branchHistory.getHead();
+				assert(commit !== undefined);
+				view.root.insertAtEnd("B");
+				const revertTo = commit.revertTo;
+				assert(revertTo !== undefined);
+				const historyLength = view.branchHistory.length;
+
+				const options =
+					getter === "options"
+						? {
+								get customMetadata() {
+									view.root.insertAtStart("X");
+									return { tag: "the-revert" };
+								},
+							}
+						: {
+								customMetadata: {
+									get tag() {
+										view.root.insertAtStart("X");
+										return "the-revert";
+									},
+								},
+							};
+
+				assert.throws(
+					() => revertTo(options),
+					validateUsageError(
+						/Editing the tree is forbidden during custom metadata evaluation/,
+					),
+				);
+				assert.deepEqual([...view.root], ["A", "B"]);
+				assert.equal(view.branchHistory.length, historyLength);
+				assert.throws(() => revertTo(), validateUsageError(/more than once/));
+
+				assert(commit.revertTo !== undefined);
+				commit.revertTo();
+				assert.deepEqual([...view.root], ["A"]);
+			});
+		}
+	});
+
+	describe("Metadata edit locking", () => {
+		for (const api of [
+			"transaction",
+			"revertible",
+			"cloned revertible",
+			"revision",
+			"commit metadata",
+		] as const) {
+			it(`locks the target checkout during options and metadata getters for the ${api} API`, () => {
+				const originalView = createView();
+				let view = originalView;
+				view.root.insertAtEnd("A");
+				let revertible: RevertibleAlpha | undefined;
+				if (api === "revertible" || api === "cloned revertible") {
+					const { undoStack, unsubscribe } = createTestUndoRedoStacks(view.events);
+					view.root.insertAtEnd("B");
+					revertible = undoStack.pop();
+					assert(revertible !== undefined);
+					unsubscribe();
+					if (api === "cloned revertible") {
+						view = view.fork();
+						revertible = revertible.clone(view);
+					}
+				} else {
+					view.root.insertAtEnd("B");
+				}
+				const commit = view.branchHistory.getHead()?.getParent();
+				assert(commit !== undefined);
+				const historyLength = view.branchHistory.length;
+				const expectLocked = (): void => {
+					assert.equal(commit.revertTo, undefined);
+					if (api === "cloned revertible") {
+						assert(originalView.branchHistory.getHead()?.revertTo !== undefined);
+					}
+					assert.throws(
+						() => view.root.insertAtStart("X"),
+						validateUsageError(
+							"Editing the tree is forbidden during custom metadata evaluation",
+						),
+					);
+					assert.deepEqual([...view.root], ["A", "B"]);
+					assert.equal(view.branchHistory.length, historyLength);
+				};
+
+				let optionsReads = 0;
+				let metadataReads = 0;
+				const options = {
+					get customMetadata() {
+						optionsReads++;
+						expectLocked();
+						return {
+							get tag() {
+								metadataReads++;
+								expectLocked();
+								return "the-operation";
+							},
+						};
+					},
+				};
+				switch (api) {
+					case "transaction": {
+						view.runTransaction(() => view.root.insertAtEnd("C"), options);
+						break;
+					}
+					case "revertible":
+					case "cloned revertible": {
+						assert(revertible !== undefined);
+						revertible.revert(options);
+						break;
+					}
+					case "revision": {
+						view.revertTo(commit.revision, options);
+						break;
+					}
+					case "commit metadata": {
+						assert(commit.revertTo !== undefined);
+						commit.revertTo(options);
+						break;
+					}
+					default: {
+						assert.fail("Unexpected API");
+					}
+				}
+
+				assert.equal(optionsReads, 1);
+				assert.equal(metadataReads, 1);
+				assert.deepEqual([...view.root], api === "transaction" ? ["A", "B", "C"] : ["A"]);
+				assert.deepEqual(headMetadata(view.branchHistory), { tag: "the-operation" });
+				assert(commit.revertTo !== undefined);
+				view.root.insertAtEnd("after");
+			});
+		}
+
+		it("preserves an outer change-event lock after a rejected revert", () => {
 			const view = createView();
-			const revision = view.branchHistory.getHead()?.revision;
-			assert(revision !== undefined);
+			const commit = view.branchHistory.getHead();
+			assert(commit !== undefined);
+			const unsubscribe = view.events.on("changed", () => {
+				assert.throws(
+					() =>
+						view.checkout.revertTo(commit.revision, {
+							customMetadata: { tag: "the-revert" },
+						}),
+					validateUsageError(
+						"Reverting to a revision is forbidden during a change event callback",
+					),
+				);
+				assert.throws(
+					() => view.root.insertAtStart("X"),
+					validateUsageError("Editing the tree is forbidden during a change event callback"),
+				);
+			});
 
-			view.root.insertAtEnd("a");
-			view.revertTo(revision, { customMetadata: { tag: "the-revert" } });
-
-			assert.deepEqual([...view.root], []);
-			assert.deepEqual(headMetadata(view.branchHistory), { tag: "the-revert" });
+			view.root.insertAtEnd("A");
+			unsubscribe();
+			assert.deepEqual([...view.root], ["A"]);
+			view.root.insertAtEnd("B");
+			assert.deepEqual([...view.root], ["A", "B"]);
 		});
 	});
 
@@ -782,7 +1036,7 @@ describe("custom commit metadata", () => {
 			const provider = await TestTreeProvider.create(
 				1,
 				SummarizeType.onDemand,
-				new SharedTreeTestFactory(() => {}, undefined, {
+				SharedTreeTestFactory.build(() => {}, undefined, {
 					minVersionForCollab: FluidClientVersion.v2_117,
 					retainHistory: true,
 				}),
@@ -823,7 +1077,7 @@ describe("custom commit metadata", () => {
 			const provider = await TestTreeProvider.create(
 				2,
 				SummarizeType.disabled,
-				new SharedTreeTestFactory(() => {}, undefined, {
+				SharedTreeTestFactory.build(() => {}, undefined, {
 					minVersionForCollab: FluidClientVersion.v2_117,
 				}),
 			);
@@ -868,7 +1122,7 @@ describe("custom commit metadata", () => {
 				flushMode: FlushMode.TurnBased,
 			});
 			const runtime = new MockFluidDataStoreRuntime({
-				idCompressor: createIdCompressor(),
+				idCompressor: createIdCompressor(SerializationVersion.V3),
 			});
 			const containerRuntime = runtimeFactory.createContainerRuntime(runtime);
 			const tree = makeFactory().create(runtime, "tree");

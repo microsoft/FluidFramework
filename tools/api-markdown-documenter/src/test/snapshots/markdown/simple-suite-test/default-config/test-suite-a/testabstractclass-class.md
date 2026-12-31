@@ -16,6 +16,12 @@ export declare abstract class TestAbstractClass
 | - | - |
 | [(constructor)(privateProperty, protectedProperty)](/test-suite-a/testabstractclass-class#_constructor_-constructor) | This is a _{@customTag constructor}_. |
 
+## Static Methods
+
+| Method | Return Type | Description |
+| - | - | - |
+| [getDefaultLabel()](/test-suite-a/testabstractclass-class#getdefaultlabel-method) | string | Returns the default label for this class. |
+
 ## Properties
 
 | Property | Modifiers | Type | Description |
@@ -79,6 +85,28 @@ protected readonly protectedProperty: TestEnum;
 **Type**: [TestEnum](/test-suite-a/testenum-enum)
 
 ## Method Details
+
+<h3 id="getdefaultlabel-method">getDefaultLabel</h3>
+
+Returns the default label for this class.
+
+<h4 id="getdefaultlabel-signature">Signature</h4>
+
+```typescript
+static getDefaultLabel(): string;
+```
+
+<h4 id="getdefaultlabel-example">Example</h4>
+
+A subclass can call this static method without creating an instance:
+
+```typescript
+const label = TestClass.getDefaultLabel();
+```
+
+<h4 id="getdefaultlabel-returns">Returns</h4>
+
+**Return type**: string
 
 <h3 id="publicabstractmethod-method">publicAbstractMethod</h3>
 

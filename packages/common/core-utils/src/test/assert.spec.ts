@@ -4,6 +4,9 @@
  */
 
 import { strict } from "node:assert";
+// eslint-disable-next-line import-x/no-nodejs-modules -- Package conditions are selected when Node starts.
+import { execFileSync } from "node:child_process";
+import { execPath } from "node:process";
 
 import {
 	appendDebugMessage,
@@ -13,9 +16,24 @@ import {
 	emulateProductionBuild,
 	nonProductionConditionalsIncluded,
 	onAssertionFailure,
-} from "../assert.js";
+	prefixPredicate,
+} from "../index.js";
 
 describe("assert", () => {
+	for (const production of [false, true]) {
+		it(`selects ${production ? "production" : "development"} assertions in an unminified Node consumer`, () => {
+			execFileSync(
+				execPath,
+				[
+					...(production ? ["--conditions=production"] : []),
+					"assertConditions.tool.js",
+					production ? "production" : "development",
+				],
+				{ cwd: import.meta.dirname, env: { ...process.env, NODE_OPTIONS: "" } },
+			);
+		});
+	}
+
 	it("Validate Shortcode Format", () => {
 		// short codes should be hex, and at least 3 chars
 		for (const shortCode of ["0x000", "0x03a", "0x200", "0x4321"]) {
@@ -148,5 +166,11 @@ describe("assert", () => {
 		strict.throws(() => assert(false, "D"));
 
 		strict.deepEqual(log, ["A", "B", "B", "C"]);
+	});
+
+	it("prefixPredicate", () => {
+		strict.equal(prefixPredicate("Prefix", true), true);
+		strict.equal(prefixPredicate("Prefix", "details"), "Prefix: details");
+		strict.equal(prefixPredicate("Prefix", { toString: () => "details" }), "Prefix: details");
 	});
 });
