@@ -2,20 +2,20 @@
 
 ## Evidence Reviewed
 
-<!-- TODO(required): link workstream events, integration friction, contract and test-quality findings, retrospective findings, the relevant skill version or commit, and prior deferred candidates or next-review triggers reconsidered now -->
+Reviewed the quality and coordination instructions at kickoff, the [five workstream reports and integration results](phase-2/integration.md), [retrospective](retrospective.md) and [0020 triggers](../0020/skill-review.md#next-review-triggers).
 
 ## Candidate Skills or Changes
 
-<!-- TODO(required): for each candidate, state its trigger, reusable procedure, expected benefit, and supporting evidence -->
+Workers proposed independent peers, owner-specific wakeups and bypassing wrapper validation. Fresh review found fallback masking even where topical tests existed. The existing discriminating-test requirement covers these cases.
 
 ## Decisions
 
-<!-- TODO(required): mark each current and reconsidered candidate accepted, rejected, or deferred and record why. For accepted lessons, identify the reusable surface: skill, template, validation policy, current development guidance, local instruction, or no change needed because it is already enforced. Record historical observations in rust-service/historical/LEARNINGS.md. -->
+Keep the concrete state-change example in the learning index. Reject a separate skill for these fixtures. Defer autonomous task scheduling changes: coordinator-run tasks do not prove delegate isolation. No conflicting execution evidence, repeated stale handoff or short browser path issue warranted a new rule.
 
 ## Applied Changes
 
-<!-- TODO(required): list skill, template, validation-policy, development-guide, script, or instruction changes and their validation. If an accepted lesson causes no reusable change, state where it is already enforced or why local guidance is sufficient. -->
+Added the [learning observation](../../LEARNINGS.md) and linked its validation. No skill, template, gate or policy change. The package harness already documents the separate Routerlicious install.
 
 ## Next Review Triggers
 
-<!-- TODO(required): identify observations that should cause the coordination process to be reconsidered -->
+Revisit if a later review finds the same masking mechanism despite a controlled alternative, or if tool scheduling or cancellation evidence changes.

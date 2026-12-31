@@ -1,6 +1,6 @@
 # Iteration 0021 Rust Quality Inventory
 
-Status: in progress
+Status: complete
 Source commit: `b8b11f1f60af94c81d5b3f3d3e9ccad75d069f33`
 Review mode: Full reassessment.
 Configured scope: All 18 members, including unchanged code.
@@ -249,4 +249,7 @@ Local tests distinguish implementation decisions; conformance covers shared laws
 
 ## Convergence Assessment
 
-The full reassessment rechecked 218 boundaries, including the remote providers absent from 0020. See the Phase 3 assessment for the stopping decision.
+The full reassessment covered 218 boundaries, including remote providers absent from 0020.
+Of these, 88 needed contract or regression repairs, 128 already had proportionate evidence, and two did not warrant extra tests.
+The four [review findings](phase-2/integration.md#independent-review) are reflected in those dispositions.
+No repair remains deferred. See [Phase 3](phase-3-report.md#convergence-assessment) for revisit triggers.

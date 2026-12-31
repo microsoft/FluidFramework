@@ -3,7 +3,7 @@
 Status: in progress
 Integration branch: `rust-service-iteration-0021`
 Iteration base commit: `9a3ece8b98afb3fd62e9374bc22ae86910b7b69e`
-Integration commit: See the immutable input recorded in the [Phase 3 report](../phase-3-report.md).
+Integration commit: `327c4b6922d8052517bf9914c140d94044173b31` after independent review.
 
 ## Accepted Work
 
@@ -73,4 +73,10 @@ The final formatting, strict Clippy, rustdoc, all-target build and extended gate
 
 ## Artifact Check
 
-All five reports and 218 unique rows accounted for. No active worker commands. Worktree disposition follows independent review and ancestry checks at closeout.
+All five reports and 218 unique rows accounted for. No active worker commands or temporary process tasks remain.
+For each suffix below, the branch was `rust-service-iteration-0021-<suffix>` and the checkout was `/workspaces/FluidFramework-rust-service-iteration-0021-<suffix>`.
+The coordinator checked exact paths, branches, empty tracked and untracked status, and ancestry in `327c4b6922d`.
+Only ignored Cargo targets remained; no required evidence depended on them.
+Normal worktree removal succeeded for foundations `ae6ef1ea888`, remote `8112ee7161c`, sessions `539ca0d4656`, transport `616997b83cc` and consumers `5d4c4edecb0`.
+All five directories and registrations were absent afterward.
+The integration checkout remains required until the final local fast-forward and must then pass the same checks.
