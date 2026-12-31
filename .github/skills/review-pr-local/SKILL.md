@@ -13,7 +13,7 @@ Check out a pull request into an **isolated git worktree** — never disturbing 
 
 - Use Copilot's file-reading and search tools for inspection.
 - Restrict shell commands to `git`, `az`, and `gh`, plus the minimum JSON serialization and targeted temporary-file cleanup required by the documented ADO REST fallback.
-- Use `ask_user` whenever the workflow requires information or approval from the human.
+- Ask the human whenever the workflow requires information or approval.
 - Do not edit source files in either the user's checkout or the review worktree.
 - Do not commit, push, merge, approve, or otherwise change the reviewed branch.
 - Post a review comment only when the human explicitly requests that specific comment, following the approval rules below.
@@ -39,7 +39,7 @@ Detect the platform and extract every identifier from the URL — nothing is har
 | Azure DevOps | `https://<org>.visualstudio.com/<project>/_git/<repo>/pullrequest/<id>` or `https://dev.azure.com/<org>/<project>/_git/<repo>/pullrequest/<id>` | org, project, repo, id |
 | GitHub | `https://github.com/<owner>/<repo>/pull/<number>` | owner, repo, number |
 
-If given a bare number instead of a URL, use `ask_user` to get the full URL (or the platform + identifiers).
+If given a bare number instead of a URL, ask the human for the full URL (or the platform + identifiers).
 
 ## Step 2 — Prerequisites (self-contained)
 
