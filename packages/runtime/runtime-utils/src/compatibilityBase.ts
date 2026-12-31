@@ -158,8 +158,40 @@ export function getConfigForOldestSupportedClientIterable<T>(
 			return [version, value];
 		},
 	);
-	return (selectVersionRoundedDown(oldestSupportedClient, versions) ??
-		fail(0xcb8 /* No config map entry for version */))[1];
+	return (selectVersionRoundedDown(
+		oldestSupportedClient,
+		versions,
+		compareValidatedVersions,
+	) ?? fail(0xcb8 /* No config map entry for version */))[1];
+}
+
+/**
+ * The major, minor and patch numbers of each version which {@link validateOldestSupportedClient} has accepted.
+ * @remarks
+ * Whether a version is valid depends only on the version string,
+ * so caching this avoids reparsing the same few versions every time a configuration is selected.
+ */
+const validatedVersions = new Map<
+	string,
+	readonly [major: number, minor: number, patch: number]
+>();
+
+/**
+ * Compares two versions like semver's `compare`, without reparsing versions which have been validated.
+ * @remarks
+ * Validated versions have no prerelease or build components, so comparing their major, minor and patch numbers is sufficient.
+ */
+function compareValidatedVersions(a: string, b: string): number {
+	const parsedA = validatedVersions.get(a);
+	const parsedB = validatedVersions.get(b);
+	if (parsedA === undefined || parsedB === undefined) {
+		return compare(a, b);
+	}
+	return (
+		Math.sign(parsedA[0] - parsedB[0]) ||
+		Math.sign(parsedA[1] - parsedB[1]) ||
+		Math.sign(parsedA[2] - parsedB[2])
+	);
 }
 
 /**
@@ -271,6 +303,9 @@ export const cleanedPackageVersion = featureVersion(
 export function validateOldestSupportedClient(
 	semanticVersion: string,
 ): asserts semanticVersion is OldestSupportedClientVersion {
+	if (validatedVersions.has(semanticVersion)) {
+		return;
+	}
 	const oldestSupportedClient = semanticVersion as OldestSupportedClientVersion;
 	const {
 		isValidSemver,
@@ -289,6 +324,8 @@ export function validateOldestSupportedClient(
 				`Details: { isValidSemver: ${isValidSemver}, isAtLeastVersionFloor: ${isAtLeastVersionFloor}, isLtePkgVersion: ${isLtePkgVersion}, isValidOldestSupportedClientVersion: ${isValidOldestSupportedClientVersion} }`,
 		);
 	}
+	const parsed = parse(oldestSupportedClient) ?? fail("Valid versions can be parsed");
+	validatedVersions.set(semanticVersion, [parsed.major, parsed.minor, parsed.patch]);
 }
 
 /**

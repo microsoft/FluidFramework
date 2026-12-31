@@ -7,7 +7,4 @@
 
 const getFluidTestMochaConfig = require("@fluid-internal/mocha-test-setup/mocharc-common");
 
-const config = getFluidTestMochaConfig(__dirname);
-// This package has no tests; disable fail-zero so the empty placeholder spec doesn't fail the run.
-config["fail-zero"] = false;
-module.exports = config;
+module.exports = getFluidTestMochaConfig(__dirname);
