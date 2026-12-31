@@ -280,6 +280,9 @@ export {
 	decodeSchemaCompatibilitySnapshot,
 } from "./simpleSchemaCodec.js";
 export {
+	exportStoredSchemaSnapshot,
+	importStoredSchemaSnapshot,
+	checkStoredSchemaCompatibility,
 	exportCompatibilitySchemaSnapshot,
 	importCompatibilitySchemaSnapshot,
 	checkCompatibility,

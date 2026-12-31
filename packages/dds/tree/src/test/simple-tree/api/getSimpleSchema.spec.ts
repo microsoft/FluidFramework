@@ -153,7 +153,7 @@ describe("getSimpleSchema", () => {
 		assert.equal(JSON.stringify(forward), JSON.stringify(reverse));
 	});
 
-	it("round trips stored fields renamed to __proto__ through JSON", () => {
+	it("round trips fields with stored key __proto__ through JSON", () => {
 		const sf = new SchemaFactory("prototypeFields");
 		class Renamed extends sf.object("Renamed", {
 			value: sf.required(sf.number, { key: "__proto__" }),
