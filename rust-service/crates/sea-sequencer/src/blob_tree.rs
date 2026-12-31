@@ -109,14 +109,23 @@ pub(super) fn materialize<E: sea_core::ClassifiedError>(
     }))
 }
 
+/// Traversal budgets and frontier retained between yields, independent of returned bodies.
 struct Traversal<S: SeaStorage> {
+    /// Rechecks membership for each item so closure stops further traversal.
     session: LocalSession<S>,
+    /// Explicit roots first, then selected descendants in breadth-first order.
     pending: VecDeque<BlobTreeId>,
+    /// Includes queued IDs; skipping a child does not mark it as seen.
     seen: BTreeSet<BlobTreeId>,
+    /// Restricts descendant selection, not explicit roots.
     hint: BlobTreeHint,
+    /// Unique descendants admitted to the queue, including those not yet yielded.
     extras: u32,
+    /// Inspected edges, including repeated and skipped children.
     work: usize,
+    /// Items yielded, including explicit roots.
     items: usize,
+    /// Encoded node sizes and declared leaf lengths, even if the caller never reads a body.
     bytes: u64,
 }
 
@@ -156,6 +165,7 @@ mod tests {
         assert!(items.next().await.is_none());
     }
 
+    /// Opens an empty document without the experimental live cache.
     async fn session() -> LocalSession<MemoryStorage> {
         let (_, view) = MemoryStorage::new().create_view().await.unwrap();
         LocalSequencer::recover(view)

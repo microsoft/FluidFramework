@@ -42,8 +42,9 @@ pub struct TransportConfig {
     /// notifications do not restart the budget. Monitored reads use it through their first response.
     /// Idle subscriptions remain pending indefinitely, but an observed incomplete frame must
     /// finish within this duration, even across cancellation of a receive future.
-    /// Expiry cancels the affected stream; append and snapshot-publication timeouts are ambiguous
-    /// and are never retried automatically. Browser transports retain their own timeout policy.
+    /// Expiry prevents reuse even if stream cancellation fails.
+    /// Event append, membership append, and snapshot publication timeouts are ambiguous and never
+    /// retried automatically. Browser transports retain their own timeout policy.
     pub operation_timeout: Duration,
 }
 

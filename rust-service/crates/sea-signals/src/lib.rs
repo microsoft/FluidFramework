@@ -48,7 +48,7 @@ pub enum SignalError {
     /// The connection has ended.
     #[error("signal connection is closed")]
     Closed,
-    /// Reliable delivery failed because this receiver stopped consuming.
+    /// The receiver's queue could not retain a reliable event.
     #[error("signal receiver queue overflowed")]
     Lagged,
 }
@@ -159,7 +159,7 @@ impl SignalRoom {
         }))
     }
 
-    /// Routes an event and recursively removes slow members without awaiting any recipient.
+    /// Routes without waiting for recipients. Removing slow members can overflow other queues with departures.
     fn dispatch(
         members: &mut BTreeMap<Bytes, Participant>,
         event: &SignalEvent,

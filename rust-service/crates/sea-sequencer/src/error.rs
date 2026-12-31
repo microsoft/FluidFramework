@@ -1,14 +1,10 @@
-//! Caller-visible failures from local multi-user sequencing.
-//!
-//! Backend failures retain their original [`sea_core::ErrorKind`]. Rejected input and closed
-//! memberships are definitive caller outcomes; malformed committed envelopes are corruption.
-//! [`SessionError::RecoveryRequired`] is intentionally ambiguous because the runtime could not
-//! establish whether a mutation committed and must not permit another mutation until reopening.
-
 use sea_core::{ClassifiedError, ErrorKind};
 use std::{error::Error, fmt};
 
 /// Failure from local multi-user sequencing or its trusted backend.
+///
+/// Backend failures retain their original [`sea_core::ErrorKind`].
+/// Rejected input and closed memberships are definitive outcomes; malformed committed envelopes are corruption.
 #[derive(Debug)]
 pub enum SessionError<E> {
     /// The trusted backend failed.
@@ -27,7 +23,8 @@ pub enum SessionError<E> {
     Corrupt(&'static str),
     /// This local session has been closed.
     Closed,
-    /// A mutation's commitment could not be reconciled; the runtime must be recovered.
+    /// The runtime could not establish a safe committed prefix.
+    /// Treat the outcome as ambiguous and reopen for recovery before further mutation.
     RecoveryRequired,
 }
 

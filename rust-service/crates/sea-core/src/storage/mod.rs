@@ -1,16 +1,14 @@
 //! Document storage contracts built from independently usable components and exclusive views.
 //!
-//! The storage architecture has three layers:
-//!
-//! 1. [`BlobStore`], [`EventArchive`], and [`SnapshotArchive`] are independently useful storage
-//!    components. Event and snapshot storage share the ordered [`Archive`] contract. Blob and event
+//! 1. [`BlobStore`], [`EventArchive`], and [`SnapshotArchive`] can be used independently.
+//!    Event and snapshot storage share the ordered [`Archive`] contract. Blob and event
 //!    storage also share [`ReferenceableStore`] because their identities are persisted by another
 //!    component; snapshots currently require no such external capability.
 //! 2. [`SeaStorage`] assigns each [`DocumentId`] and creates or reopens one exclusive writable
 //!    instance of each component for it. Its contract supplies cross-component publication and
 //!    recovery guarantees without requiring a distributed transaction.
-//! 3. [`SeaView`] exclusively composes one component of each kind into the reader/writer view of a
-//!    document. Availability-bearing handles enforce the order in which references are published.
+//! 3. [`SeaView`] composes the components of one exclusive opening and uses availability handles
+//!    to enforce publication order.
 //!
 //! [`SeaStorage::create_view`] and [`SeaStorage::open_view`] compose document views directly.
 //! A sequencer can own one view and multiplex it into concurrent client sessions.
@@ -21,18 +19,13 @@
 //!
 //! Component writes are ordered dependencies: complete blob trees precede events that reference
 //! them, and those events precede snapshots that reference their positions. After reopening or
-//! recovery, a storage implementation exposes only a self-consistent event prefix and snapshots
-//! closed over that prefix. Every blob tree referenced by an exposed event or snapshot is
-//! available and valid.
-//! Every snapshot position identifies an event in the exposed prefix.
-//! Corruption within the required prefix fails recovery rather than producing a gap.
+//! recovery, the exposed event prefix is gap-free from the first event and includes every exposed
+//! snapshot's event position. Every tree referenced by an exposed event or snapshot must be
+//! available and valid. Corruption within the required prefix fails recovery rather than producing a gap.
 //!
-//! These storage contracts do not support event or snapshot pruning.
-//! Archives retain every committed entry, and recovered event prefixes start with the first event.
-//! This retention requirement does not strengthen the backend's durability guarantees.
-//!
-//! This law is distinct from [`crate::Durability`]. Durability remains descriptive metadata about
-//! memory, orderly storage, or crash-resistant persistence and is not a runtime policy mechanism.
+//! Archives retain every committed entry; neither events nor snapshots can be pruned.
+//! This requirement does not strengthen [`crate::Durability`], which describes persistence
+//! guarantees rather than enforcing runtime policy.
 //! Buffered acknowledgment may precede operating-system writes.
 //! Use [`SeaStorage::flush`] before orderly reopening and [`SeaStorage::shutdown`] before stopping
 //! a persistence runtime; dropping components is not an asynchronous persistence barrier.
@@ -120,12 +113,10 @@ pub struct CreatedDocument<Blobs: StorageSurface, Events, Snapshots> {
 /// the same [`DocumentId`]. The component traits remain independently useful, but this factory does
 /// not expose alternate sharing or layout policies.
 ///
-/// The factory advertises one durability class for the complete document. More importantly,
-/// [`SeaStorage::open_document`] returns components only after enforcing this module's publication
-/// and recovery law. An implementation must fail opening rather than return components containing
-/// an event gap, an unavailable referenced blob tree, or a snapshot outside the recovered event
-/// prefix. Creation and opening must also fail while another valid exclusive writable opening for
-/// the same document remains owned by components or dependent streams and handles.
+/// One durability class applies to the complete document.
+/// [`SeaStorage::open_document`] must fail if it cannot uphold this module's publication and
+/// recovery law. Creation and opening must also fail while components, streams, or handles
+/// retain another valid exclusive writable opening for the same document.
 ///
 /// An outage, failover, or another backend-defined invalidating event may require a new opening.
 /// Before granting a new opening, the backend must prevent the invalidated opening from
@@ -235,10 +226,8 @@ pub enum LoadStart {
     Beginning,
     /// Selects the newest snapshot at or before this exclusive event cursor.
     ///
-    /// Selects no snapshot when no compatible snapshot exists.
-    /// Loading then streams every event after the selected snapshot, or from the beginning without one.
-    /// The stream's initial progress cursor is `None` or at most this position,
-    /// so every event after this cursor is replayed, possibly along with earlier events.
+    /// The initial stream cursor is at most this position, or `None` if no snapshot qualifies.
+    /// Loading therefore replays every event after the requested cursor and may include earlier events.
     ReplayAtLeastAllAfter(EventPosition),
     /// Selects the newest snapshot, or starts loading at the beginning when none exists.
     LatestSnapshot,
@@ -438,10 +427,8 @@ where
         self.events.head().await
     }
 
-    /// Selects a snapshot using `start`, with handles compatible with this view's stores.
-    ///
-    /// Selection follows [`LoadStart`], returning `None` when no snapshot qualifies, even if the archive contains events.
-    /// [`LoadStart::Beginning`] skips lookup.
+    /// Selects a snapshot with handles compatible with this view's stores, or `None` if no
+    /// snapshot qualifies under [`LoadStart`], even if the archive contains events.
     ///
     /// To reconstruct state through a target position, select with `ReplayAtLeastAllAfter(target)` and use
     /// [`Self::read`] from the returned snapshot's event position (or `None`) through `Some(target)`.
@@ -449,7 +436,7 @@ where
     /// requested position: an older snapshot or `None` means no publication at that position was observed.
     ///
     /// # Errors
-    /// Propagates snapshot archive lookup failures, except when `Beginning` skips lookup.
+    /// Propagates snapshot archive lookup failures. [`LoadStart::Beginning`] skips lookup.
     pub async fn get_snapshot(
         &self,
         start: LoadStart,
@@ -482,18 +469,14 @@ where
         self.snapshots.append(snapshot.clone()).await
     }
 
-    /// Selects a compatible snapshot and starts a live event stream in one operation.
+    /// Combines [`Self::get_snapshot`] and a live [`Self::read`] to avoid a caller round trip.
     ///
-    /// This is the combined fast path for [`Self::get_snapshot`] followed by [`Self::read`],
-    /// avoiding an extra caller round trip to start reading after the selected snapshot.
-    /// The read cursor is the snapshot's event position, or `None` when no snapshot is selected;
-    /// its `stop_after` is `None`, so the stream catches up and then waits for new events.
-    /// Selection semantics follow [`Self::get_snapshot`]; stream behavior and cancellation follow [`Self::read`].
-    /// This method does not capture an event head or an atomic snapshot-and-event read.
-    /// Event initialization and runtime failures are yielded by the stream.
+    /// The stream starts after the selected snapshot, or from the beginning without one.
+    /// This is not an atomic read and does not capture an event head.
+    /// Stream behavior, including cancellation, follows [`Self::read`].
     ///
     /// # Errors
-    /// Returns snapshot selection errors from [`Self::get_snapshot`].
+    /// Returns snapshot selection errors directly. The stream reports event initialization and runtime failures.
     pub async fn load(
         &self,
         start: LoadStart,

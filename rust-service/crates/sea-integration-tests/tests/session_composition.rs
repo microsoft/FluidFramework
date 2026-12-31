@@ -4,17 +4,9 @@
 //! Reconnects rebuild memberships, decorators, and connections over a retained in-memory sequencer;
 //! they do not restart the service or test durable recovery.
 //!
-//! # Reading this test
-//!
-//! Start with the `configurations!` invocation at the bottom: each row is one Cargo test.
-//! `stack!` builds that row's concrete session type; `configurations!` first checks its
-//! network path on a disposable document, then runs every workflow in `SCENARIOS` on fresh documents.
-//! The transport-path probe is separate so its successful submissions cannot seed a scenario's history.
-//!
-//! Expectations retain original plaintext submissions, not copies of received events.
-//! Concurrent receipt positions determine the expected order because either author may win a race.
-//! Progress notifications are not events; `next_event` skips them, while bounded history checks
-//! also consume the stream to completion to catch unexpected extra events.
+//! Start with `configurations!` at the bottom. Each row checks any network hops and membership,
+//! then every workflow in `SCENARIOS` against the concrete session type built by `stack!`.
+//! Each probe and scenario gets a fresh document so earlier submissions cannot seed its history.
 
 use std::{
     panic::AssertUnwindSafe,
@@ -115,12 +107,7 @@ struct HopProbe {
     reject_submissions: AtomicBool,
 }
 
-/// A retained document and the transport hops belonging to one matrix cell.
-///
-/// Each author has its own fixture; peers share only the document and sequencer.
-/// Rebuilding a stack advances `generation` and replaces membership, decorators, and connections.
-/// Endpoint cleanup empties `endpoints`, but deliberately keeps `hops` so later assertions
-/// include traffic from connections that were closed during earlier rounds.
+/// One author's resources in a matrix cell. Peers share only the document and sequencer.
 struct Fixture {
     /// Shared authoritative state, retained across logical reconnects.
     runtime: Arc<LocalSequencer<MemoryStorage>>,
@@ -128,11 +115,11 @@ struct Fixture {
     document: Bytes,
     /// Identifies the author in hop-traffic assertion failures.
     author_label: &'static str,
-    /// Fresh memberships prevent accidental reuse of connection-scoped authority.
+    /// Counts fresh memberships so each rebuild must account for its own transport hops.
     generation: usize,
     /// Endpoints in inner-to-outer construction order.
     endpoints: Vec<Endpoint>,
-    /// Retains receipt evidence even after endpoints are stopped during reconnects.
+    /// Submission counts for every generation, including endpoints stopped during reconnects.
     hops: Vec<Arc<HopProbe>>,
 }
 
@@ -165,7 +152,7 @@ impl Fixture {
         }
     }
 
-    /// Opens a fresh author membership on the retained document.
+    /// Opens a fresh membership to avoid reusing connection-scoped authority on reconnect.
     async fn open(&mut self) -> LocalSession<MemoryStorage> {
         self.generation += 1;
         self.runtime.open_session(None).await.unwrap()
@@ -1014,9 +1001,6 @@ fn collaborative_submission(
 ///
 /// Authority moves from the first author's Sea-selected fence to the peer's client-selected
 /// registration, then back to a new fence after the peer revokes its registration.
-/// The peer starts read-only to test registration replacement as well as publication rights.
-/// Coordination streams may contain intermediate updates, so waits use state predicates
-/// instead of assuming one notification per operation; the enclosing scenario sets the deadline.
 async fn collaborative_snapshot<Session: SeaSession>(
     first: &Session,
     peer: &Session,
@@ -1030,6 +1014,7 @@ async fn collaborative_snapshot<Session: SeaSession>(
         .unwrap();
     let old_fence = selected.next().await.unwrap().unwrap().fence;
     assert!(old_fence.is_some());
+    // Start read-only to test registration replacement as well as publication rights.
     let mut read_only = peer
         .coordinate_snapshots(SnapshotParticipation::ReadOnly)
         .await
@@ -1055,6 +1040,7 @@ async fn collaborative_snapshot<Session: SeaSession>(
     );
     // Dropping the superseded stream must not revoke the peer's new client-selected registration.
     drop(read_only);
+    // Intermediate updates are possible. Wait for each state under the scenario deadline.
     while selected.next().await.unwrap().unwrap().fence.is_some() {}
     assert!(
         first
@@ -1312,15 +1298,12 @@ async fn verify_terminal_rejection<Session: SeaSession>(
     assert!(session.submit(original.clone()).await.is_err());
 }
 
-/// Proves each configured hop is on the submission path, in the expected order, without bypasses.
+/// Checks that rejection at `blocked` stops traversal and ends the submission stream.
+/// Returns the rejected submission for retry on a fresh stack.
 ///
 /// Hop indices follow construction order: zero is nearest storage, the last is nearest the caller.
 /// With three hops, a submission travels 2 -> 1 -> 0.
 /// Blocking hop 1 must increment counters 2 and 1, but leave counter 0 unchanged.
-/// This is the `index >= blocked` term below; recovery requires a fresh stack.
-/// Counts are checked after the awaited response, so receipt evidence needs no sleeps or polling.
-///
-/// The first rejection ends this append stream; even a valid later submission must fail.
 async fn verify_transport_path<Session: SeaSession>(
     fixture: &Fixture,
     session: &Session,
@@ -1345,6 +1328,7 @@ async fn verify_transport_path<Session: SeaSession>(
     probe.reject_submissions.store(true, Ordering::SeqCst);
     let error = session.submit(submission.clone()).await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Rejected);
+    // Awaiting rejection makes the counts observable without sleeps or polling.
     for (index, hop) in fixture.hops.iter().enumerate() {
         assert_eq!(
             hop.submissions.load(Ordering::SeqCst),
@@ -1368,8 +1352,7 @@ async fn verify_transport_path<Session: SeaSession>(
 ///
 /// For example, `[compression, transport, encryption, transport]` means
 /// caller -> compression -> network -> encryption -> network -> local session.
-/// Recursion constructs the rightmost (innermost) layer first; every `transport` starts
-/// a separate server owning the remaining inner stack and returns a client for that server.
+/// Recursion builds the rightmost layer first. Each `transport` adds a server via `Fixture::transport`.
 macro_rules! stack {
     ($fixture:ident, $session:expr;) => { $session };
     ($fixture:ident, $session:expr; compression $(, $rest:ident)*) => {
@@ -1386,10 +1369,7 @@ macro_rules! stack {
 
 /// Generates one named test per configuration, each running the independent scenario table.
 ///
-/// Cargo reports configuration names; scenario failures add their workflow name after cleanup.
-/// Each cell has its own timeout, and panic capture lets endpoint and sequencer cleanup run
-/// before the failure is re-reported. Endpoint drop also aborts tasks during unwinding.
-/// Receipt checks run after cleanup because their probes outlive the stopped endpoints.
+/// Each cell has a timeout. Scenario failures identify the workflow after cleanup.
 macro_rules! configurations {
     ($($name:ident => [$($layer:ident),*]),* $(,)?) => {
         $(
@@ -1447,6 +1427,7 @@ macro_rules! configurations {
                 for scenario in SCENARIOS {
                     let mut fixture = Fixture::new().await;
                     let mut peer_fixture = fixture.peer("peer");
+                    // Catch panics so cleanup runs before reporting the failed scenario.
                     let result = AssertUnwindSafe(timeout(Duration::from_secs(30), async {
                         if matches!(scenario, Scenario::Collaboration | Scenario::CollaborationStress) {
                             let rounds = if matches!(scenario, Scenario::CollaborationStress) { 4 } else { 1 };

@@ -4,11 +4,10 @@
 //! connection/session binding, and protocol cleanup. Typed document hosting remains in
 //! [`crate::host`]; listeners own sockets, TLS, stream I/O, and transport deadlines.
 //! The shared wire definitions remain in [`sea_webtransport::protocol`] for native and WASM clients.
-//!
-//! These protocol components could be extracted into a separate crate if another transport needs
-//! independent reuse. No new crate is required to share this adapter between the current listeners.
-//! Extraction would also define a public boundary for the typed document-host bridge and relocate
-//! the shared liveness configuration and lifecycle error boundary.
+
+// The current listeners share this adapter without a new crate or wire format.
+// If another transport needs independent reuse, extraction would require a public typed-host
+// bridge and a new home for shared liveness configuration and lifecycle errors.
 
 use std::{
     pin::Pin,

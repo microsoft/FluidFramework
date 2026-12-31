@@ -33,6 +33,7 @@ struct Owner {
     connection: Connection,
 }
 
+/// Samples client-side QUIC counters in writer/observer order for each document.
 fn connection_stats(owners: &[Owner]) -> Vec<Value> {
     owners
         .iter()
@@ -72,6 +73,7 @@ impl Responses {
         }
     }
 
+    /// On event streams, replenishes event credit and skips cancelled content but propagates its errors.
     async fn next(&mut self) -> Result<protocol::Response> {
         loop {
             if let Some(frame) = self
@@ -128,7 +130,8 @@ fn encode(role: protocol::StreamRole, request: &protocol::Request) -> Result<Vec
         .map_err(|error| error.to_string())
 }
 
-/// Uses the production client's certificate-pinned connection defaults.
+/// Opens a certificate-pinned connection with production defaults and waits for the live boundary.
+/// An empty document ID requests creation. Returns the owner, event stream, authority, and document ID.
 async fn open(
     configuration: &Configuration,
     document: Vec<u8>,
@@ -211,7 +214,7 @@ async fn open(
     ))
 }
 
-/// Separates transport write completion from acknowledgment; no acknowledgment future is polled here.
+/// Reports whether the write ever returned `Pending` and its full duration, not acknowledgment latency.
 async fn transport_write<T>(future: impl Future<Output = T>) -> (T, bool, Duration) {
     let started = Instant::now();
     let mut pending = false;
@@ -241,10 +244,12 @@ struct Tracking {
 }
 
 impl Tracking {
+    /// Counts unacknowledged requests, including any frame still waiting for transport capacity.
     fn outstanding(&self) -> usize {
         self.common.times.len() - self.common.acknowledged
     }
 
+    /// Rejects excess receipts and non-increasing positions independently of write completion.
     fn receipt(
         &mut self,
         position: u64,
@@ -385,6 +390,7 @@ async fn read(
     }
 }
 
+/// Surfaces task failures without waiting for long-lived readers to finish.
 fn completed_tasks(tasks: &mut JoinSet<Result<()>>) -> Result<()> {
     while let Some(result) = tasks.try_join_next() {
         result.map_err(|error| error.to_string())??;

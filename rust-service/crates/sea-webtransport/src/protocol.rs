@@ -54,7 +54,7 @@ macro_rules! message_kinds {
 message_kinds! {
     /// Event submission request.
     Submit = 3,
-    /// Bounded event-read request.
+    /// Reads history with an optional end position.
     Read = 5,
     /// Blob-publication request.
     PutBlob = 6,
@@ -94,7 +94,7 @@ message_kinds! {
     CancelLoadEvents = 29,
     /// Ordered batch publication.
     PutNodes = 30,
-    /// Request acknowledgement response.
+    /// Successful completion without a return value.
     Acknowledged = 128,
     /// Event-commit response.
     EventCommitted = 129,
@@ -328,7 +328,8 @@ impl Limits {
 pub struct NetworkFrame {
     /// Explicit message kind encoded as one assigned byte.
     pub kind: MessageKind,
-    /// Canonical bytes for node publication; otherwise a kind-specific postcard payload.
+    /// One postcard value except for canonical `PutNode`, counted `PutNodes`,
+    /// and `NodesUploaded` (empty or a canonical node of missing children).
     pub payload: Vec<u8>,
 }
 
@@ -419,12 +420,14 @@ pub fn encode_blob_tree_prefix(
     })
 }
 
-/// A demand response adds a typed identity. Only `PutBlob` already carries the sequence length.
+/// Rejects a single upload if its demand response would exceed the frame limit.
 fn check_retrieval(
     kind: MessageKind,
     frame_bytes: usize,
     limits: Limits,
 ) -> Result<(), ProtocolError> {
+    // A demand response adds a typed identity. Only `PutBlob`, a single postcard byte vector,
+    // already carries the sequence length.
     match kind {
         MessageKind::PutBlob => {
             let payload = frame_bytes - MIN_FRAME_BYTES;
@@ -479,7 +482,7 @@ fn finish_frame(encoded: &mut [u8], kind: MessageKind) -> Result<(), ProtocolErr
     Ok(())
 }
 
-// A blob tree response starts with its identity, whose first byte holds the kind.
+/// Tests eligibility for the blob ceiling. `BlobTree` starts with the identity's kind prefix.
 fn is_blob_frame(kind: MessageKind, payload: &[u8]) -> bool {
     kind == MessageKind::PutBlob
         || (kind == MessageKind::BlobTree
@@ -520,7 +523,7 @@ impl NetworkFrameDecoder {
         self.buffered.extend_from_slice(bytes);
     }
 
-    /// Returns whether bytes from an incomplete frame are buffered.
+    /// Reports any buffered bytes, including complete frames not yet consumed.
     #[must_use]
     pub fn has_partial_frame(&self) -> bool {
         !self.buffered.is_empty()
@@ -598,7 +601,8 @@ impl NetworkFrameDecoder {
         Ok(Some((kind, complete_length)))
     }
 
-    /// Returns the bytes needed to finish the header, then the validated frame, without overreading.
+    /// Returns the bytes needed to finish the header, check the identity prefix if needed,
+    /// then finish the validated frame without overreading.
     /// Returns zero when the first frame is complete, even if later frames are buffered.
     ///
     /// # Errors
@@ -905,7 +909,7 @@ pub mod payload {
     pub struct BlobTree {
         /// Typed immutable content identity.
         pub id: BlobTreeId,
-        /// Raw stored blob bytes or canonical `BlobTreeNode::encode` bytes.
+        /// Blob bytes (possibly decoded by storage decorators) or canonical `BlobTreeNode::encode` bytes.
         pub payload: Vec<u8>,
     }
 
@@ -1217,7 +1221,7 @@ pub enum Response {
     BlobTree {
         /// Typed immutable content identity.
         id: BlobTreeId,
-        /// Raw stored blob bytes or canonical `BlobTreeNode::encode` bytes.
+        /// Blob bytes (possibly decoded by storage decorators) or canonical `BlobTreeNode::encode` bytes.
         payload: Vec<u8>,
     },
     /// Optional recovery content delivery has completed.
@@ -1576,7 +1580,6 @@ pub fn encode_request_frame(
             limits,
         ),
         Request::PutBlob { payload } => {
-            // PutBlob is a single postcard byte vector.
             let frame = encode_typed_payload(role, request.kind(), payload, limits)?;
             check_retrieval(request.kind(), frame.len(), limits)?;
             Ok(frame)

@@ -11,7 +11,6 @@ pub mod factory;
 pub mod monitored_stream;
 pub mod node_batch;
 pub mod policy;
-/// Session contracts above document storage.
 pub mod session;
 pub mod signals;
 pub mod snapshot;

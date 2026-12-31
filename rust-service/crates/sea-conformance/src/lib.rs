@@ -6,7 +6,8 @@ use sea_core::{
     session::SeaSession,
 };
 
-/// Exercises two memberships sharing one runtime, including a real initialization event.
+/// Exercises two fresh memberships sharing one empty document and runtime.
+/// The first submits the initialization event and closes while the second remains active.
 ///
 /// # Panics
 /// Panics when session ordering, conditional publication, replay, or isolated close violates the contract.
@@ -141,9 +142,10 @@ async fn next_data<Item, Error: std::fmt::Debug>(
 
 /// Checks direct-view publication, snapshot policies, bounded replay, live load, and reopening.
 ///
+/// Set a timeout to diagnose a backend that never completes a bounded read or wakes a live reader.
+///
 /// # Panics
-/// Panics when a factory violates storage laws. The caller should bound test duration
-/// to diagnose a backend that never completes a bounded read or never wakes a live reader.
+/// Panics when a factory violates storage laws.
 pub async fn run_view_conformance<Storage: SeaStorage>(storage: &Storage) {
     let (id, view) = storage.create_view().await.expect("create view");
     assert!(

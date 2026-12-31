@@ -111,7 +111,7 @@ pub trait SessionDecorator<Source: SessionFactory, E: ClassifiedError>:
 
     /// Whether construction needs an outgoing-cache observer.
     ///
-    /// The host rejects incompatible setup before initializing storage.
+    /// [`crate::DocumentHost`] rejects incompatible setup before initializing storage.
     fn requires_live_cache(&self) -> bool {
         false
     }
@@ -119,7 +119,6 @@ pub trait SessionDecorator<Source: SessionFactory, E: ClassifiedError>:
     /// Builds the shared document factory without opening a membership.
     ///
     /// Callers must supply an output observer when [`Self::requires_live_cache`] returns true.
-    /// [`crate::DocumentHost`] checks this requirement before opening storage.
     fn decorate(&self, source: Source, context: &DocumentContext<'_, E>) -> Self::Factory;
 }
 

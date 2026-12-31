@@ -46,16 +46,17 @@ where
     }
 }
 
-/// Definitive policy refusal before invoking a source operation.
+/// Refusal before source invocation. An ambiguous observation is retained for diagnostics
+/// but classified as unavailable because the refused operation cannot have committed.
 #[derive(Debug, thiserror::Error)]
 pub enum AdmissionError<E: ClassifiedError> {
-    /// Refused before source invocation.
+    /// A request exceeds a policy limit.
     #[error("{0}")]
     Rejected(&'static str),
-    /// Retains the terminal durable-opening cause, not uncertainty about this refused operation.
+    /// Terminal durable-storage observation failure.
     #[error("admission observation failed before source invocation: {0}")]
     Storage(#[from] FileStorageError),
-    /// Retains the terminal cache cause, not uncertainty about this refused operation.
+    /// Terminal cache observation failure.
     #[error("admission observation failed before source invocation: {0}")]
     Output(#[source] SessionError<E>),
 }
@@ -74,7 +75,8 @@ impl<E: ClassifiedError> ClassifiedError for AdmissionError<E> {
     }
 }
 
-/// Pending input ownership, released before the source takes responsibility.
+/// Reserves a request slot and logical input bytes until source entry.
+/// Nonempty node batches and reader-backed uploads retain both until completion or cancellation.
 pub struct WritePermit {
     /// Retains one bounded waiter slot.
     _request: OwnedSemaphorePermit,

@@ -1,24 +1,19 @@
 //! Multi-user session runtime over one exclusively owned document view.
 //!
-//! [`crate::session::LocalSequencer`] restores a checkpoint and replays its bounded committed suffix,
-//! then multiplexes the view into [`crate::session::LocalSession`] memberships.
-//! Memberships are runtime-local: reopening skips unused reserved identities, closes outstanding
-//! durable announcements, and requires callers to establish fresh sessions.
+//! [`crate::session::LocalSequencer`] restores a checkpoint and replays its bounded committed suffix.
+//! Reopening skips unused reserved identities and closes outstanding announcements.
+//! Callers must open fresh [`crate::session::LocalSession`] memberships.
 //!
 //! A bounded application ring separates admission from persistence; lifecycle barriers drain it.
 //! One runtime mutex serializes membership changes and committed metadata.
-//! Event appends and snapshot publication retain owned backend futures across caller cancellation.
-//! A later operation drives the same future to completion.
-//! A failed bounded reconciliation poisons further mutation with
-//! [`crate::session::SessionError::RecoveryRequired`] until the view is discarded and recovered.
-//! Cancellation of internal checkpoint publication also requires recovery, not retained-future settlement.
+//! After caller cancellation, a later operation drives the retained event append or snapshot publication future to completion.
+//! Failed bounded reconciliation and cancelled internal checkpoint publication instead block mutation
+//! with [`crate::session::SessionError::RecoveryRequired`] until the view is discarded and recovered.
 //!
 //! Default event delivery uses the view's monitored archive streams directly.
 //! Explicit cache-enabled openings use shared, revocable live delivery after storage replay.
-//! Snapshot publisher registration is separate synchronous state: dropping a coordination stream
-//! revokes its lease,
-//! client-selected publishers suppress Sea nomination, and every nomination change receives a new
-//! fence.
+//! Dropping a snapshot coordination stream synchronously revokes its lease.
+//! Client-selected publishers suppress Sea nomination; each nomination change issues a fresh fence.
 
 #[cfg(test)]
 #[path = "fault_tests.rs"]
@@ -461,7 +456,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
     }
 
     /// Revokes local membership, active reads, and publisher authority without writing a departure.
-    /// Used before a local close append and when applying a committed departure.
+    /// Safe to repeat when applying a departure after local close.
     fn remove_member(&mut self, session: &SessionId) {
         if let Some(cache) = &self.live_cache {
             cache.close_session(session);
@@ -666,11 +661,11 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
     /// Recovers with the experimental shared live-read cache enabled for every unbounded read.
     ///
     /// Retention is unbounded until slow subscriptions are dropped or explicitly revoked.
-    /// Finite reads and historical replay remain storage-backed. Unsupported independent
-    /// backend invalidation is rejected rather than silently weakening terminal behavior.
+    /// Finite reads and historical replay remain storage-backed.
     ///
     /// # Errors
-    /// Returns recovery failures or rejects backends without independent invalidation support.
+    /// Returns recovery failures or rejects backends without independent invalidation signals,
+    /// which cached readers need to detect failure without polling storage.
     /// # Panics
     /// Panics if an internal state lock is poisoned.
     pub async fn recover_with_live_cache(
@@ -706,7 +701,7 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
             .map_or_else(Vec::new, live_cache::LiveCache::revocations)
     }
 
-    /// Shares authoritative recovery while preserving cache-disabled construction.
+    /// Restores the applied prefix and closes outstanding memberships before enabling live delivery.
     async fn recover_inner(
         view: View<Storage>,
         enabled: bool,
@@ -876,6 +871,7 @@ impl<Storage: SeaStorage + 'static> LocalSession<Storage> {
     /// Publishes this membership once in archive order, retaining opaque public member metadata.
     /// Close and recovery publish an ordered departure.
     /// Exact retries return the original position; metadata cannot change within a membership.
+    /// As with application appends, failure or cancellation after admission ends append authority.
     ///
     /// # Errors
     /// Returns closed-session, conflicting metadata, storage, or settlement errors.
@@ -900,7 +896,7 @@ impl<Storage: SeaStorage + 'static> LocalSession<Storage> {
         result
     }
 
-    /// Sequences announcement under the same fail-stop authority as application appends.
+    /// Reuses the original position only for an exact metadata retry.
     async fn announce_inner(
         &self,
         runtime: &mut Runtime<Storage>,

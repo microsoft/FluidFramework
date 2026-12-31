@@ -1,15 +1,10 @@
 //! Client-session contracts composed above an exclusive document-storage view.
 //!
-//! The traits separate direct content and history access ([`crate::session::SeaArchive`]),
-//! ordered author submissions ([`crate::session::SeaAuthorSession`]), and
-//! conditional snapshot publication ([`crate::session::SeaSnapshotCoordinator`]).
-//! [`crate::session::SeaSession`] is the convenience bound for implementations that provide
-//! all three facets.
+//! [`SeaSession`] combines content and history access ([`SeaArchive`]), ordered submissions
+//! ([`SeaAuthorSession`]), and conditional snapshot publication ([`SeaSnapshotCoordinator`]).
 //!
-//! Storage supplies ordered archives and availability-bearing handles, but it does not implement
-//! membership, ambiguous-result reconciliation, or publisher
-//! selection. Session implementations own those policies and must keep received identities distinct
-//! from locally resolved [`crate::storage::StorageHandle`] values.
+//! Sessions, not storage, own membership, ambiguous-result reconciliation, and publisher selection.
+//! They must distinguish received identities from locally resolved [`crate::storage::StorageHandle`] values.
 //!
 //! Loads intentionally combine a selected snapshot with a live suffix without claiming an atomic
 //! captured event head. Closing a membership ends that membership's reads and author authority;
@@ -165,22 +160,24 @@ pub trait SeaArchive: crate::SeaService {
 
 /// Ordered append authority and logical membership lifecycle.
 ///
-/// Required contract: accepted submissions form a prefix of the append stream.
+/// Accepted submissions form a prefix of the append stream.
 /// The first append failure terminates that session's append authority, including its clones;
 /// later queued submissions must not commit. Concurrent callers must establish submission order
 /// before calling this API; a transport must preserve its stream's received order.
 /// Ordered first polls establish submission order; an implementation that suspends before
 /// forwarding must retain that order through its own admission waits.
-/// For announced sessions, a durable departure follows all accepted submissions and is final:
-/// no application event from that session may follow it, including after recovery.
-/// A client replays through that departure, counts its accepted application events, and transforms
-/// only the unaccepted suffix for submission under a fresh session. SEA never performs that
-/// application-specific transformation. A lost acknowledgment is not evidence of rejection.
+///
 /// Cancellation after admission also ends authority; close or subsequent runtime work drives
 /// settlement and departure. Cancellation before admission does not establish an accepted request.
+/// A lost acknowledgment is not evidence of rejection.
+///
 /// Clients identify their submissions by session and ordinal among that session's application events.
-/// Replay must cover the accepted prefix, or resume with its known application-event count.
 /// Committed events are identified by their immutable archive positions; equal inputs are distinct submissions.
+/// For announced sessions, a durable departure follows all accepted submissions and is final:
+/// no application event from that session may follow it, including after recovery.
+/// Before resubmitting, replay through that departure to count the session's accepted application
+/// events. Cover the accepted prefix or resume with a known count.
+/// The client, not Sea, transforms only the unaccepted suffix for submission under a fresh session.
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait SeaAuthorSession: SeaArchive {
@@ -194,8 +191,7 @@ pub trait SeaAuthorSession: SeaArchive {
     /// Submits one event with the reference state used to construct its payload.
     /// Session order identifies the preceding local submissions; the reference identifies the
     /// sequenced history known to the author. Replay preserves both pieces of information.
-    /// Each call is a new submission, even when its input equals an earlier submission.
-    /// After failure, replay through the terminal departure before resubmitting the unaccepted suffix.
+    /// Each call is a new submission. See [`SeaAuthorSession`] for recovery after failure.
     /// Storage is never transparently retried. Returned ambiguity requires bounded reconciliation;
     /// cancellation does not establish settlement. Unsafe further mutations must wait or fail.
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error>;

@@ -19,7 +19,7 @@ pub struct LiveCacheStats {
     pub claims: usize,
     /// Settled entries still needed by at least one claim.
     pub entries: usize,
-    /// Exact canonical payload backing allocations retained by those entries.
+    /// Bytes in the exact-sized payload allocations retained by those entries.
     pub payload_bytes: usize,
     /// Allocated entry slots, distinct from payload backing bytes.
     pub entry_capacity: usize,
@@ -30,7 +30,7 @@ pub struct LiveCacheStats {
 /// Thresholds are soft targets supplied by the observer, not admission limits.
 /// Reader-required entries remain retained above either target.
 pub struct LiveCachePressure<E> {
-    /// Upgraded only while registering or sampling, never across a wait.
+    /// Never holds the opening alive across a wait.
     cache: Weak<LiveCache<E>>,
 }
 
@@ -108,7 +108,7 @@ impl<E> LiveCachePressure<E> {
         Ok(removed)
     }
 
-    /// Waits until either retained entries or canonical payload bytes exceeds its target.
+    /// Waits until either the entry count or the payload byte count exceeds its target.
     ///
     /// This does not reserve capacity, shed readers, or block publication.
     /// # Errors
@@ -214,7 +214,7 @@ impl<E> Terminal<E> {
     }
 }
 
-/// One registry-owned subscription; historical subscriptions have no retention cursor.
+/// Registry state shared by historical replay and live delivery.
 struct SubscriptionState<E> {
     /// Membership used only for synchronous lifecycle cleanup.
     session: SessionId,
@@ -365,7 +365,7 @@ impl<E> LiveCache<E> {
         Ok(())
     }
 
-    /// Starts at the recovered frontier without retaining recovered history.
+    /// Creates an empty cache with no claim on history through `head`.
     pub(super) fn new(head: Option<EventPosition>) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
@@ -599,7 +599,6 @@ impl<E: Send + Sync + 'static> Subscription<E> {
     }
 
     /// Returns the next canonical handle and immediately releases this reader's entry claim.
-    /// Ordered lookup avoids rescanning a prefix retained by a stalled sibling.
     pub(super) fn next(&self) -> Result<Option<SessionCommittedEvent>, SessionError<E>> {
         let mut state = self.cache.state.lock().expect("live cache lock");
         if let Some(terminal) = self.terminal() {
@@ -611,6 +610,7 @@ impl<E: Send + Sync + 'static> Subscription<E> {
             .expect("active subscription");
         assert!(claim.attached, "attached subscription");
         let cursor = claim.cursor;
+        // Avoid rescanning a prefix retained by a stalled sibling.
         let index = state
             .entries
             .partition_point(|event| Some(event.committed.position) <= cursor);

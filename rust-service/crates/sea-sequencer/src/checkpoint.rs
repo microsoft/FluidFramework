@@ -53,7 +53,7 @@ impl Checkpoint {
         Ok(bytes.freeze())
     }
 
-    /// Decodes the applied boundary, durable floor, and outstanding memberships.
+    /// Rejects floors and announcements outside the applied boundary, unreserved IDs, and duplicate joins.
     pub(super) fn decode<Error>(mut bytes: Bytes) -> Result<Self, SessionError<Error>> {
         if !bytes.starts_with(MAGIC) {
             return Err(SessionError::Corrupt("checkpoint marker"));

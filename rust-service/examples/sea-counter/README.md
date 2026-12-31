@@ -1,7 +1,8 @@
 # Counter Example
 
-This bounded in-memory example submits `2`, submits `3`, snapshots the value `5`, submits `-1`, and recovers through `SeaArchive::load`.
-The backend creates the document and its exclusive view.
+The in-memory backend creates the document and its exclusive view.
+The counter submits `2` then `3`, saves `5` in a blob-backed snapshot, and submits `-1`.
+`SeaArchive::load` supplies the snapshot and the remaining events for replay.
 Every snapshot references a committed event, including a snapshot of initial application state.
 
 From `rust-service/`, run:
@@ -17,6 +18,6 @@ The executable succeeds only after asserting the recovered value and prints:
 recovered counter: 4
 ```
 
-The example demonstrates ordered submissions, blob-backed snapshots, snapshot-plus-tail recovery, and rejection of counter payloads that are not exactly eight bytes.
-Both snapshot values and event deltas use signed, big-endian 64-bit integers.
-It does not provide persistence, networking, multi-process coordination, or a performance measurement.
+Snapshot values and event deltas are signed, big-endian 64-bit integers.
+Recovery rejects payloads that are not exactly eight bytes.
+This bounded example does not provide persistence, networking, multi-process coordination, or a performance measurement.

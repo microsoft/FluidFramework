@@ -183,7 +183,7 @@ enum LoadMode {
 struct Configuration {
     /// Remote listener URL.
     endpoint: String,
-    /// WebSocket or WebTransport, with the same typed session API.
+    /// WebSocket or WebTransport. Streamed mode requires WebTransport.
     transport: String,
     /// Pinned server certificate in WebTransport's textual digest format.
     certificate_hash: String,
@@ -192,7 +192,7 @@ struct Configuration {
     /// Total operations per second for this process in paced mode.
     #[serde(default)]
     rate: u32,
-    /// Closed-loop mode has no offered-rate target.
+    /// Controls whether rate, acknowledgment, or transport capacity paces each writer.
     #[serde(default)]
     load_mode: LoadMode,
     /// Application bytes per operation.
@@ -219,13 +219,13 @@ struct State {
     acknowledged: usize,
     /// Successful acknowledgments in the half-open measured time window.
     acknowledged_in_window: usize,
-    /// All acknowledgment timestamps for aligned CPU accounting in closed-loop mode.
+    /// All acknowledgment timestamps for aligned CPU accounting in closed-loop and streamed modes.
     acknowledgment_epoch_micros: Vec<u64>,
     /// Submit-to-acknowledgment latency for completions in the measured window.
     acknowledgment_latencies: Vec<f64>,
     /// Explicit service revocation, distinct from corruption or transport loss.
     shed: [bool; 2],
-    /// Measured observer deliveries before the window closes.
+    /// Observer deliveries both submitted and received in the measured window.
     delivered: usize,
     /// Submit-to-observe times, including measured submissions drained afterward.
     latencies: Vec<f64>,
@@ -263,7 +263,8 @@ impl State {
     }
 
     /// Validates one delivery before advancing its recipient or recording observer timing.
-    /// Warmup contributes timestamps, while measured deliveries contribute latency even during drain.
+    /// Observer timestamps include warmup and drain. Only submissions in the measured window
+    /// contribute latency, even if delivered during drain.
     fn observe(
         &mut self,
         recipient: usize,

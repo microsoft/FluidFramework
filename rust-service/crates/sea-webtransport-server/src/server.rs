@@ -210,7 +210,7 @@ pub struct LivenessPolicy {
     pub inactivity_timeout: Duration,
     /// Time an inactive author may remain before its membership is released.
     pub reconnect_grace: Duration,
-    /// Buffered live events allowed before a lagging subscriber is evicted.
+    /// Legacy nonzero lag setting; the built-in host does not use it to evict readers.
     pub max_event_lag: usize,
 }
 
@@ -232,7 +232,7 @@ pub struct TransportConfig {
     pub max_frame_bytes: usize,
     /// Optional larger complete frame ceiling for demand blobs only.
     pub max_blob_frame_bytes: Option<usize>,
-    /// Maximum sessions owned concurrently.
+    /// Maximum concurrent connections per listener, including pending QUIC handshakes.
     pub max_connections: usize,
     /// Maximum bidirectional streams per connection.
     pub max_streams_per_connection: usize,
@@ -409,11 +409,11 @@ impl WebTransportServer {
         }
     }
 
-    /// Serves until an explicit shutdown request.
+    /// Serves until explicit shutdown, discarding the shutdown outcome.
     ///
     /// # Errors
     ///
-    /// Returns a terminal established-connection or task error; failed admissions are local.
+    /// Propagates errors from [`Self::serve_until_shutdown`].
     pub async fn serve(self) -> Result<(), WebTransportError> {
         self.serve_until_shutdown().await.map(|_| ())
     }

@@ -316,11 +316,10 @@ const CONTENT_CONCURRENCY: usize = 4;
 
 /// Typed archive session reusable across native and browser transports and session decorators.
 ///
-/// Opening starts a snapshot/replay/live event stream. The first [`SeaArchive::load`] whose
-/// policy matches [`SessionOpen::reference`] consumes that stream: [`LoadStart::LatestSnapshot`]
-/// without a reference, or [`LoadStart::ReplayAtLeastAllAfter`] with it.
-/// Read the returned events to consume opening delivery. Other loads and [`SeaArchive::read`]
-/// use separate content streams and do not consume the opening stream.
+/// Opening starts snapshot, replay, and live delivery. The first [`SeaArchive::load`] matching
+/// both [`SessionOpen::hint`] and [`SessionOpen::reference`] takes that stream.
+/// Use [`LoadStart::LatestSnapshot`] without a reference or [`LoadStart::ReplayAtLeastAllAfter`] with it.
+/// Read the returned events to drain the stream. Other loads and [`SeaArchive::read`] use separate content streams.
 pub struct SessionClient<Transport: ClientTransport> {
     /// Sequencer-allocated document-scoped identity.
     session: SessionId,
@@ -338,16 +337,22 @@ pub struct SessionClient<Transport: ClientTransport> {
     document: DocumentId,
 }
 
+/// A pool slot can outlive the caller that triggered an opening.
 enum ContentSlot<Stream> {
+    /// Available for a new opening.
     Empty,
+    /// The pool can cancel the handshake even after the caller stops waiting.
     Opening(AbortHandle),
+    /// Ready for a request from any caller.
     Idle(ContentStream<Stream>),
+    /// Reserved until the lease returns or discards the stream.
     Borrowed,
 }
 
 /// Fixed slots share one budget across idle, borrowed, and opening streams.
 struct ContentPoolState<Stream> {
     slots: [ContentSlot<Stream>; CONTENT_CONCURRENCY],
+    /// Opening failures go to the next acquisition, even if the original caller reused a stream.
     errors: VecDeque<SeaClientError>,
     closed: bool,
 }
@@ -390,11 +395,12 @@ impl<Stream> Drop for ContentPool<Stream> {
     }
 }
 
-/// Keeps a slot reserved until an exchange completes or its future is dropped.
+/// Holds a stream exclusively until the exchange completes or the caller drops it.
 struct ContentLease<Stream> {
     stream: Option<ContentStream<Stream>>,
     pool: Arc<ContentPool<Stream>>,
     index: usize,
+    /// Set only after successful completion so cancellation cannot leak a reply to another request.
     reusable: bool,
 }
 
@@ -654,7 +660,6 @@ where
                 if state.closed {
                     return Err(SeaClientError::new(SeaClientErrorReason::Closed));
                 }
-                // An opening can fail after its original caller has already reused a stream.
                 if let Some(error) = state.errors.pop_front() {
                     return Err(error);
                 }
@@ -689,6 +694,7 @@ where
         }
     }
 
+    /// Opens a stream for any waiter without keeping the pool alive.
     fn start_content_opening(
         client: &Arc<Client<Transport>>,
         pool: &Arc<ContentPool<Transport::Stream>>,
@@ -741,8 +747,6 @@ where
             .await
             .map_err(|_| SeaClientError::new(SeaClientErrorReason::Closed))?;
         let mut lease = self.acquire_content_stream().await?;
-        // The exchange owns its stream until completion. Cancellation drops it instead
-        // of returning an unread response to another request.
         let result = lease
             .stream
             .as_mut()
@@ -1288,17 +1292,15 @@ fn session_event_from_wire(
     })
 }
 
-/// Decodes typed content from the authenticated session.
-///
-/// Storage verifies leaf bytes before decorators transform them. A transport hop may sit
-/// above those decorators, so its leaf payload need not hash to its stable stored identity.
-/// Nodes remain canonical and can also be verified here.
+/// Verifies canonical nodes and preserves stored leaf identities from the authenticated session.
 fn blob_tree_from_response(
     response: protocol::Response,
 ) -> Result<sea_core::session::BlobTreeItem, SeaClientError> {
     use sea_core::session::BlobTreeItem;
     match response {
         protocol::Response::BlobTree { id, payload } => match id.kind() {
+            // Storage verifies leaves before decorators transform them, so bytes received
+            // above those decorators need not hash to the stored identity.
             BlobTreeIdKind::Blob(id) => Ok(BlobTreeItem::Blob {
                 id,
                 bytes: Bytes::from(payload),

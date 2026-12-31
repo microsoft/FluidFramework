@@ -4,7 +4,9 @@ This workspace crate provides deterministic fixtures, correctness smoke workload
 
 ## Transport and Source Measurement Tools
 
-`presentation-native` is a benchmark-only, single-core generator for the existing native session client over WebTransport and a local WebSocket adapter.
+`presentation-native` is a benchmark-only, single-core load generator.
+Paced and closed-loop workloads use the native session client over WebTransport or a local WebSocket adapter.
+Streamed workloads send Sea protocol frames directly over WebTransport.
 The [collection harness](../../scripts/README.md) owns server startup, CPU affinity, start synchronization, resource sampling, deadlines, and result retention.
 The worker checks exact payload and per-document order at writer and observer, caps timing records, and checks acknowledgment and active-reader drain before accepting a result.
 Paced mode uses one ordered submission queue per document for both transports and does not introduce a production client API.
@@ -33,14 +35,14 @@ Optional `serverBinary` and `generatorBinary` configuration paths select validat
 Set `"loadMode":"closed-loop"` with `"generator":"native"` and omit `rate`.
 Each writer submits immediately after its previous acknowledgment, with one outstanding operation per document and no paced input backlog.
 Readers reach the live boundary before the worker reports ready and continue consuming independently.
-This measures acknowledgment throughput at the configured document concurrency, not proof of the server's global maximum capacity.
-Network round trips and generator capacity can still limit the result.
+Network round trips and generator capacity can limit acknowledgment throughput at the configured document concurrency.
+The result does not establish maximum server capacity.
 
 `acknowledgedOperationsPerSecond` counts acknowledgments received during the measured window, including writes submitted before that window.
 `writeOperationsPerSecond` is an explicit alias for this write throughput.
 `readOperationsPerSecond` counts validated application-event deliveries to all readers in the same half-open window, including writer echoes and observers but not acknowledgments.
-Each recipient's delivery counts separately, including deliveries to readers that are later shed.
-The count uses receive time, so it includes warmup writes received during measurement and excludes deliveries during warmup or drain.
+Each delivery counts separately per recipient, even if that reader is later shed.
+Receive time determines the window: warmup writes received during measurement count, but deliveries during warmup or drain do not.
 Per-reader `receivedInWindow` counters provide the breakdown; older generators without these counters report read throughput as `null`, not an estimated multiple of write throughput.
 Keep read throughput and shedding alongside write throughput when comparing fanout-limited runs.
 Worker `acknowledgmentLatencyMilliseconds` uses the same completion window.
@@ -64,11 +66,9 @@ See the [runner example](../../scripts/README.md#closed-loop-throughput) for pol
 ### Streamed Throughput
 
 Set `"loadMode":"streamed"`, `"generator":"native"`, and `"transport":"webtransport"`, and omit `rate`.
-The benchmark sends shared Sea protocol frames directly over WebTransport; it does not change the production session client.
-Each writer creates one frame at a time and waits only for transport write capacity before creating the next.
+Each writer creates one frame at a time and waits for transport capacity, not commitment, before creating the next.
 An independent task consumes acknowledgments while two other tasks consume the writer echo and observer events.
-Unlike `closed-loop`, this mode does not wait for commitment before sending another operation.
-It uses the production client's default, certificate-pinned transport configuration without reducing transport windows.
+The benchmark uses the production client's default certificate-pinned transport configuration without changing that client or reducing transport windows.
 
 Transport write completion is not application commitment.
 Transport buffers can hold many operations before a writer suspends, particularly for small payloads.
@@ -94,16 +94,19 @@ Workers report these additional fields:
   Connection entries alternate writer and observer for each document; they do not expose server-side transmit statistics.
 
 Writers finish the last frame started before the deadline.
-All writes, acknowledgments, and non-shed readers must drain within 30 seconds by default; an incomplete drain fails the sample and preserves worker diagnostics.
+All writes, acknowledgments, and non-shed readers must drain within 30 seconds by default.
+An incomplete drain fails the sample and preserves worker diagnostics.
+Do not treat the failed sample's acknowledgment rate as accepted throughput or its undrained suffix as proven data loss.
 For slow durable workloads, you can explicitly set `drainTimeoutSeconds` from 1 through 120.
 An override above 30 also raises the runner's wall-clock guard from 120 to 180 seconds; the measurement interval and integrity checks do not change.
 Record the override when comparing results, and retain earlier failed attempts.
 Task errors identify the document and writer, receipt, echo, or observer role.
 Cleanup retains other completed task failures rather than reporting only the first failure; expected task cancellation during cleanup is not a workload error.
-Do not report that sample's observed acknowledgment rate as an accepted throughput result, or its undrained suffix as proven data loss.
 The parent allows an additional reporting margin without extending the worker's drain budget.
 Use bounded runs: transport flow control is not a total-memory limit, and retained history and timing records still grow.
 See the [streamed runner example](../../scripts/README.md#streamed-throughput).
+
+## Local Checkpoint Without Readers
 
 `checkpoint-no-reader` is a local fixture with 32 documents, no subscriptions during writes, four generator-equivalent shards, serial writes per document, and exact finite replay after measurement.
 It offers 1,000 64-byte operations/s for 3 seconds warmup and 10 seconds measurement, with at most 10 seconds to drain.
@@ -115,10 +118,9 @@ Candidate no-reader allocation observations report exact `LiveCacheStats` fields
 `checkpoint1-pairs.mjs ARTIFACT_DIRECTORY CELL` runs three alternating pairs and stops on a blocking gate; controls require a passed primary summary.
 The cumulative implementation report freezes the comparison source, commands, complete matrix, and unchanged acceptance thresholds.
 
-For factory comparisons, build with `--features checkpoint-live-cache` and select `direct` or `pass-through` using the optional third binary argument or `SEA_SESSION_FACTORY_MODE`.
-Explicit factory modes require the cached build, so both sides use the same 32 cached runtimes.
-The environment variable lets the existing `benchmark-no-reader.mjs` runner select the mode without changing its arguments.
-Both modes instantiate the same generic workload with concrete session types; only opening differs.
+Factory comparisons require `--features checkpoint-live-cache` so both modes use the same 32 cached runtimes.
+Select `direct` or `pass-through` with the optional third binary argument or set `SEA_SESSION_FACTORY_MODE` to keep the `benchmark-no-reader.mjs` arguments unchanged.
+Only opening differs: both modes instantiate the same generic workload with concrete session types.
 The `ready`, `timed-result`, and `result` protocol, including the `liveCache` marker, is unchanged.
 
 ## Local Session Factory Churn
@@ -199,7 +201,10 @@ For a smallest local measurement that does not retain evidence or require an ext
 cargo run -p sea-benchmarks -- measure --backend memory --fixture small-incompressible --records 8 --writers 2 --snapshot-frequency 0 --warmups 0 --repetitions 1
 ```
 
-Help exits successfully. Unknown options, missing values, zero records/writers/repetitions, and options supplied to `smoke` exit unsuccessfully with a diagnostic. A successful measurement emits one JSON line per measured repetition; a successful smoke emits one human-readable summary line. Treat any other standard output shape as a harness failure rather than benchmark evidence.
+Help exits successfully.
+Unknown options, missing values, zero records/writers/repetitions, and options supplied to `smoke` cause a nonzero exit with a diagnostic.
+On success, expect one JSON line per measured repetition or one human-readable summary line for `smoke` on standard output.
+Treat any other result format as a harness failure, not benchmark evidence.
 
 ## Fixtures
 

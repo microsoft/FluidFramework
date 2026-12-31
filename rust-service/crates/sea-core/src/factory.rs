@@ -94,9 +94,8 @@ impl<Source: SessionFactory> SessionFactory for PassThroughFactory<Source> {
 
 /// Forwards all session facets without changing identities, streams, or classified errors.
 ///
-/// Cloning clones only the source; no independent membership or cleanup owner is created.
-/// The desugared `async_trait` signatures return the source future directly, avoiding another
-/// future box and preserving its polling and cancellation boundary.
+/// Cloning this wrapper only clones the source; it adds no membership or cleanup owner.
+/// Returning source futures directly preserves polling and cancellation without another allocation.
 #[derive(Clone)]
 pub struct PassThroughSession<S> {
     /// Capabilities and ownership remain with the underlying session.
@@ -115,6 +114,7 @@ impl<S: SeaSession> SeaService for PassThroughSession<S> {
     type Error = S::Error;
 }
 
+// Use desugared `async_trait` signatures throughout the facets to avoid boxing source futures again.
 impl<S: SeaSession> SeaArchive for PassThroughSession<S> {
     fn read(
         &self,

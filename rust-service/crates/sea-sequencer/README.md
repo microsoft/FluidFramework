@@ -6,19 +6,19 @@ The `sea_core::session` traits define content/history, author, and snapshot-coor
 ## Runtime
 
 Move a view into `session::LocalSequencer::<Storage>::recover`, then call `open_session` for each author connection.
-Recovery restores internal checkpoint state and replays only the bounded suffix after its applied position.
-It rejects a checkpoint whose applied position exceeds the archive head.
-It rejects malformed envelopes and invalid references.
+Recovery restores the [internal checkpoint](#internal-checkpoints) and replays only the bounded suffix after its applied position.
+It rejects checkpoints ahead of the archive head, malformed envelopes, and invalid references.
 Active authority and publisher selection are runtime-local.
+
+`open_session` allocates a document-scoped, nonzero `u64` identity; callers can read it with `session_id()` but cannot choose it.
+Reservations cover up to 256 consecutive values and are checkpointed before any identity in the range is exposed.
+Recovery skips the reservation's unused remainder; identities are never reused, and exhaustion rejects allocation without wrapping.
+Sessions are independent; opening another session does not close an earlier one.
+Sea stores session incarnations, not author identities; applications own attribution in payloads or public membership metadata.
+
 `announce_membership` optionally publishes immutable public member metadata in the same archive order as application events.
 Announced memberships receive a service-authored departure on close, shutdown, or recovery; unannounced memberships produce no control records.
 Recovery closes outstanding announcements before admitting fresh sessions.
-Session identities are document-scoped nonzero `u64` values allocated by `open_session`, not selected by callers.
-Reservations cover up to 256 consecutive values and are checkpointed before any identity in the range is exposed.
-Recovery skips the reservation's unused remainder; identities are never reused, and exhaustion rejects allocation without wrapping.
-The returned session exposes its identity through `session_id()`.
-Sessions are independent; opening another session does not close an earlier one.
-Sea stores session incarnations, not author identities; applications own attribution in payloads or public membership metadata.
 
 `factory::LocalSessionFactory` exposes this allocation boundary through `sea_core::factory::SessionFactory`.
 Constructing or cloning it does not allocate a membership.
@@ -50,18 +50,23 @@ Operations already holding resources and backend streams or availability handles
 
 ## Delivery
 
-Application submissions carry sequencer metadata in the existing private envelope codec.
-Opt-in membership transitions use a distinct persisted envelope and are delivered as `SessionEventKind::Joined` and `SessionEventKind::Left`.
-Application events are delivered as `SessionEventKind::Application`, without a separate operation identity.
+Application events store sequencer metadata in a private envelope and arrive as `SessionEventKind::Application`, without a separate operation identity.
+Opt-in membership transitions use a distinct persisted envelope and arrive as `SessionEventKind::Joined` and `SessionEventKind::Left`.
 Exact announcement retries return the original position; changing metadata is rejected.
 Membership metadata is public control data and is not transformed by payload compression or encryption.
-`read` lazily initializes the view's bounded or live read and preserves its progress and error classification.
-For storage-backed reads, progress observations after initialization delegate to the monitored backend even between reader polls; draining the last known item does not leave a stale backlog status.
+Publisher observations use coalescing watch streams because intermediate publisher states need not all be delivered.
+
+Storage-backed `read` lazily opens a bounded or live monitored stream for gap-free delivery and preserves backend error classification.
+After initialization, progress observations consult the backend even between reader polls; draining the last known item does not leave a stale backlog status.
 Closing a membership terminates its initialized storage-backed reads, including finite reads.
 Cached unbounded reads register at creation, so closure also terminates subscriptions that have not been polled.
-Loads use `LoadStart`, returning an optional `SessionSnapshot` and the live suffix without an atomic captured head.
-`load(start, hint)` also returns a lazy content stream rooted at that snapshot.
-`load_bodies` selects that same snapshot and live suffix once and returns owned leaf sources; `open_blob_trees` also exposes them for demand reads.
+
+### Loading and Content Traversal
+
+`load(start, hint)` and `load_bodies` use `LoadStart` to select an optional `SessionSnapshot` once.
+Both return the snapshot, its lazy content stream, and the live event suffix without an atomic captured head.
+`load_bodies` returns owned leaf sources instead of bytes; `open_blob_trees` also exposes them for demand reads.
+
 Content traversal opens one body at a time, relies on storage to verify node identities, and visits unique typed IDs breadth-first after all explicit roots.
 Ordinary blob reads trust the backend's integrity policy without recomputing blob hashes.
 Declared body lengths count toward traversal's byte budget without reading rejected or omitted payloads.
@@ -74,42 +79,45 @@ Selection precedes deduplication, so a skipped occurrence cannot suppress a late
 The hint can further limit additional unique items without suppressing explicit roots.
 Dropping a content stream cancels its pending traversal without affecting the event stream.
 Already-yielded bodies retain their backend resources independently of the traversal or session; closing the session prevents further traversal admission but does not revoke those bodies.
-Backend monitored streams provide gap-free catch-up and live delivery.
-Publisher observations use coalescing watch streams because intermediate publisher states need not all be delivered.
 
 ### Experimental Shared Live Cache
 
 `LocalSequencer::recover` remains storage-backed.
 `recover_with_live_cache` explicitly opts every unbounded read on that opening into one revocable cache, including direct reads and `load` suffixes.
-This experiment has no lag thresholds or resource policy: a stalled subscriber can retain unbounded history.
+The cache enforces no automatic lag limit or resource policy: a stalled subscriber can retain unbounded history.
 Do not enable it for production workloads.
 Backends without `Archive::observe_invalidation` support are rejected before recovery starts.
 
-Publication occurs at `Runtime::apply`, after the existing backend acknowledgement and successful metadata application.
+Publication occurs at `Runtime::apply`, after backend acknowledgement and successful metadata application.
 Application events, ordered joins and leaves, idle-ready appends, and retained batches use the same path.
 Recovery starts a fresh cache at the recovered frontier without retaining replayed history.
 Finite reads remain storage-backed.
 Unbounded historical reads use finite storage segments without a retention claim, then atomically attach using their last delivered position.
+A reclaimed handoff range causes another finite read from the delivered cursor with a cooperative yield, not a gap, duplicate, or retained historical suffix.
+
 Progress can precede buffered data and never advances that cursor.
 Cached delivery reports a discovered frontier before returning items from that frontier, including after an idle wait.
 It drains that discovered prefix before reporting a newer frontier, so continuing publication cannot starve data with progress updates.
 Historical reads preserve backend `FallenBehind` observations.
 Cached discovery reports `FallenBehind` when more than one unread entry is retained, using entry counts rather than numeric differences between positions.
 After the reported frontier is delivered, the progress snapshot clears `FallenBehind`; it reports `AwaitingNewItems` only after the next empty-cache observation.
-A reclaimed handoff range causes another finite read from the delivered cursor with a cooperative yield, not a gap, duplicate, or retained historical suffix.
 
-Each entry has one exact-sized canonical payload backing allocation shared by returned `Bytes` handles.
-The decoder parses metadata through a temporary shared view of the encoded record and copies only the application payload or membership metadata into that allocation.
-Publication shares this decoded backing without another payload copy; neither cached entries nor returned handles retain the encoded record's backing.
+#### Retention and Revocation
+
+The decoder borrows the encoded record to parse metadata and copies only the application payload or membership metadata into one exact-sized allocation.
+Cached entries and returned `Bytes` handles share that allocation without copying the payload again or retaining the encoded record.
 `live_cache_stats` reports subscription and live-claim counts, retained entry count, exact payload backing bytes, and allocated entry capacity.
 Counts and payload bytes are maintained on ownership changes; snapshots do not scan retained events or subscriptions.
 Payload bytes exclude entry metadata, registry overhead, storage allocations, and downstream handles already returned to callers.
 No claims means no retained entries or entry capacity; returned handles can independently keep their allocation alive.
+
 `read_with_live_cache_revocation` pairs a stream with its neutral `LiveReadRevocation`.
 `live_read_revocations` also exposes capabilities for ordinary direct reads, without requiring a factory or decorator.
 Revocation synchronously removes only that subscription and reports `SessionError::SubscriptionRevoked`; there is no storage fallback or automatic rejoin.
 Drop, membership close, shutdown, and independent backend invalidation remove ownership without another subscriber poll.
 Author authority, sibling subscriptions, and snapshot participation are not revoked by subscription-only revocation.
+
+#### Cache Pressure
 
 `live_cache_pressure()` returns a cloneable, opening-local observer, or `None` when caching is disabled.
 Its `current()` samples the same ownership counts.
@@ -123,11 +131,12 @@ Waits register before sampling and coalesce changes without retaining an event b
 Cancelling a wait removes only its registration.
 Pressure-only notifications are separate from reader readiness, so dequeue does not reschedule sibling readers.
 Progress is cache dequeue, not transport delivery: returned payload handles and in-flight sends are excluded and need separate downstream accounting.
-No session resource policy is enabled by obtaining an observer.
-`revoke_lagging(entries, payload_bytes)` is a narrow optional action: it rechecks the targets and revokes one live subscription with the oldest unread cursor.
+
+`revoke_lagging(entries, payload_bytes)` explicitly rechecks the targets and revokes one live subscription with the oldest unread cursor if either target is exceeded.
 It leaves historical and caught-up readers alone and cannot close author membership or revoke snapshot authority.
 Selection and ownership removal are atomic; notifications occur after releasing the cache lock.
-No action is taken when both targets are met.
+
+#### Synchronization
 
 The cache's short synchronous lock covers publication, delivered cursors, handoff, and reclamation, never I/O.
 Lock order is runtime then cache then subscription terminal state; cache and storage invalidation callbacks never enter the runtime or storage.
@@ -137,7 +146,7 @@ An actively polled cached reader can drive cancelled application batches and alr
 Reader control polling releases its runtime and lifecycle guards before returning pending; a parked read cannot hold either guard until another poll.
 Control-future readiness also notifies the cache, so another cancelled driver cannot take away the reader's wakeup.
 Reads do not start failed-member cleanup or new checkpoint/control I/O; ordinary lifecycle operations retain that responsibility.
-The existing control-I/O runtime serialization and writer-reference floor are unchanged; delivery never gates admission or cleanup.
+Delivery never gates admission or cleanup and does not change control-I/O serialization or the writer-reference floor.
 
 Focused regressions run with `cargo test -p sea-sequencer live_cache_tests`.
 
@@ -215,16 +224,14 @@ Any future compaction must preserve this floor metadata with the snapshot rather
 The Fluid adapter maps the floor into its dense sequence space.
 
 Persisted application/membership encodings are `SEAQ6`/`SEAM5` with fixed-width numeric session identities; earlier envelopes are rejected.
-Wire protocol version 11 carries allocated identities in opening responses; rebuild clients and servers together.
+[WebTransport](../sea-webtransport/README.md) introduced allocated identities in opening responses in protocol version 11; rebuild clients and servers together.
 There is no supported data migration from the experimental earlier formats.
 
 ## Internal Checkpoints
 
 The `SEAC3` checkpoint contains the exact applied position, durable minimum-reference floor, outstanding announcement envelopes, and the inclusive session-allocation reservation.
-The lag-window history is runtime-only: recovery ends outstanding sessions with leave messages and clears the window before admitting fresh sessions.
-The committed floor remains monotonic.
-No historical session or submission set is retained.
-Outstanding announcement state scales with still-outstanding memberships, not total retained history.
+Recovery clears the runtime-only lag window after publishing outstanding departures without lowering the committed floor.
+Announcement state scales with outstanding memberships; the sequencer retains no historical session or submission set.
 Historical reference checks use the storage resolver when a position is outside the recent window.
 
 Before admitting another batch or lifecycle event, 256 applied entries trigger publication.
@@ -232,7 +239,7 @@ With batches limited to 256 entries, at most 511 event entries follow the last s
 Reservation publication captures the same exact applied prefix and does not invent an event position.
 Publication failure or cancellation stops mutation until reopening; failures cannot silently extend the tail.
 On cache-enabled openings this also terminates cached delivery and pressure observation with `RecoveryRequired`, without waiting for another operation.
-Recovery appends terminal departures for restored outstanding announcements before returning fresh authority, using the same cadence during those departures.
+The same checkpoint cadence applies to departures during recovery, before the sequencer grants fresh authority.
 
 Internal metadata publication is independent of application snapshots and publisher nomination.
 File storage maintains fixed-size settled-tail cursors independently of sequencer checkpoints; hash-addressed content and byte-offset events need no reconstructed historical index.
@@ -247,11 +254,11 @@ A client recognizes its own accepted submissions by session and application-even
 Applications may carry their own identifiers in opaque payloads without Sea interpreting them.
 Blob identities in submissions are resolved through the current view before publication; wire identities never fabricate availability handles.
 The sequencer never resubmits an append internally.
-After returned ambiguity it obtains an authoritative head and scans the bounded candidate range.
-This reconciliation applies to singleton appends; ambiguous grouped persistence requires reopening instead of attempting per-entry reordering or replay.
+For an ambiguous singleton append, it obtains an authoritative head and scans the bounded candidate range.
 An exact committed envelope resolves success; a complete settled empty range yields a definitive rejection.
 Under the required prefix contract, rejection terminates the old append stream; recovery and transformed resubmission belong to the caller.
 A failed head or incomplete scan yields `RecoveryRequired` and prevents further mutations or claims of absence.
+Ambiguous grouped persistence requires reopening instead of per-entry reordering or replay.
 
 Event appends and snapshot publication use owned mutation futures retained across caller cancellation.
 Dropping a caller future does not drop that backend future or treat cancellation as settlement.

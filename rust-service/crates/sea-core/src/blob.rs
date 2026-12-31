@@ -107,9 +107,7 @@ impl BlobId {
 pub struct BlobTreeNodeId([u8; CONTENT_ID_BYTES]);
 
 impl BlobTreeNodeId {
-    /// Computes the node identity of the supplied encoded bytes.
-    ///
-    /// Hashes bytes as provided, without validating that they encode a canonical node.
+    /// Computes the node identity without validating that the bytes encode a canonical node.
     #[must_use]
     pub fn for_encoded_bytes(bytes: &[u8]) -> Self {
         Self(domain_hash(NODE_DOMAIN, bytes))
@@ -279,18 +277,13 @@ impl BlobTreeNode {
 }
 
 /// Hashes stored bytes, keeping leaf and node identities distinct by their domain bit.
-///
-/// The domain replaces the most significant bit of the first hash byte.
-/// See [`BlobTreeId::is_node_prefix`] for the inverse.
-///
-/// This gives identities 255 bits of the BLAKE3 output,
-/// in exchange for finding the kind of an identity without storing it separately.
 fn domain_hash(domain: bool, bytes: &[u8]) -> [u8; CONTENT_ID_BYTES] {
     with_domain(domain, blake3::hash(bytes))
 }
 
-/// Replaces the domain bit of a completed hash.
+/// Replaces the high bit of the first hash byte with the kind; see [`BlobTreeId::is_node_prefix`].
 fn with_domain(domain: bool, hash: blake3::Hash) -> [u8; CONTENT_ID_BYTES] {
+    // Keeping 255 bits of BLAKE3 output avoids storing the kind separately.
     let mut bytes = *hash.as_bytes();
     bytes[0] = (bytes[0] & !DOMAIN_BIT) | if domain { DOMAIN_BIT } else { 0 };
     bytes

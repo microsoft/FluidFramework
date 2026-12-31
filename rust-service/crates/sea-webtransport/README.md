@@ -1,8 +1,7 @@
 # Sea WebTransport
 
-This crate owns the bounded, versioned Sea wire protocol, one platform-independent client implementation, and native and browser transport primitives.
-Native and browser builds share framing, ordered exchanges, logical-stream state machines, recovery, and lifecycle behavior.
-They differ only where their environments open connections and read or write bytes.
+This crate owns the bounded, versioned Sea wire protocol and its client.
+Native and browser transports handle connections and byte I/O; the shared client handles framing, ordered exchanges, logical streams, recovery, and session lifecycle.
 
 ## Architecture
 
@@ -13,62 +12,70 @@ One document-bound connection supports five bidirectional logical stream roles:
 | Event | Open the session; return document ID/authority, selected snapshot, catch-up, progress, live events, and independently consumed prefetched content. |
 | Author | Ordered submissions, receipts, and close under session authority. |
 | Snapshot | Coalesced notifications and policy-bound publication. |
-| Content | Ordered history/content/snapshot lookup; finite calls share a pool of at most four concurrent reusable streams, each monitored read owns its stream. |
+| Content | Ordered history, content, and snapshot lookup. Finite calls share a pool; each monitored read owns its stream. |
 | Signal | Independent live membership and messages for an existing document, without archive mutations. |
 
-In protocol version 18, each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
+### Wire Format
+
+Rebuild client and server together for protocol version 18.
+Earlier versions are incompatible: version 17 stored the identity kind in a separate byte and version 14 used named directories.
+
+Each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
 `PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
-For both `PutNode` and `PutBlob`, each peer checks that the corresponding demand response, including its typed identity and length, fits its frame limit before publication.
 `PutNodes` starts with a big-endian `u16` node count.
 Each node has a big-endian `u32` child count followed by that many 32-byte child identities.
 The child count belongs to the batch framing, not the canonical node encoding.
 `NodesUploaded` is empty for completion or carries a canonical node listing missing external children.
-The opening response advertises separate ceilings for ordinary frames and demand blob frames.
-Clients take the smaller peer value for each ceiling and send both values when opening content streams.
-The server also caps both values at its configured limits.
-By default both limits are 4 MiB.
+Other payloads contain exactly one postcard value of the indicated kind, with no trailing bytes.
+Submissions and deliveries without blobs have distinct kinds and omit the blob option tag; both decode into the same event model as blob-bearing messages.
+
+### Frame Limits
+
+The opening response advertises separate ceilings for ordinary frames and demand blob frames, both 4 MiB by default.
+Clients send the smaller of the two peers' values for each ceiling when opening content streams.
+The server independently caps both values at its configured limits.
 Set `TransportConfig::max_blob_frame_bytes` to opt in to larger `PutBlob` and demand `BlobTree` leaf frames, including their framing overhead.
 Nodes, batches, events and unsolicited content retain their existing limits.
+Before publishing a `PutNode` or `PutBlob`, each peer checks that the demand response, including its typed identity and length, fits its frame limit.
 The limit controls wire bytes, not peak memory.
 The server can stream incoming blobs to durable storage; clients still buffer complete download frames.
 
-If a valid root list and its hint do not fit, the session client drops the hint and requests the largest prefix that fits.
-It fails if even one root cannot fit or if the first returned item is not the first requested root.
-Callers track outstanding identities and request any missing content.
-Other payloads use postcard.
-The payload must contain exactly one value of that kind, with no trailing bytes.
-No-blob submissions and deliveries have distinct kinds and omit the blob option tag; both decode into the same event model as blob-bearing messages.
-The decoder accepts fragmentation and coalescing and enforces `max_frame_bytes` before payload decoding.
-It also reports the next exact read size, validating the header before requesting payload bytes, so callers can stop at one frame boundary.
+The decoder accepts fragmented or coalesced input and reports exact read sizes so callers can stop at a frame boundary.
+It checks the declared size against the applicable ceiling before decoding the payload.
+For a `BlobTree` above the ordinary ceiling, the first identity byte distinguishes a blob from a node.
 Encoded-length accounting belongs to the same codec; WebSocket adapters share the record header and maximum size from the WebSocket envelope module.
 An excessive length fails before the remaining frame is read; invalid kinds, roles, or bodies terminate the owning connection without admitting later requests.
 Earlier accepted submissions remain committed and recoverable through the session's terminal departure.
+
+### Ordered Exchanges
+
 The shared client completes each request on a reusable stream before starting the next.
-The server also accepts [pipelined author submissions](../sea-webtransport-server/README.md#bounded-author-admission) from peers that send them.
-Bounded content responses end with `ResponseComplete`.
-Content-stream EOF without that marker is a failed response, not a successful truncated read.
+The server also accepts [pipelined author submissions](../sea-webtransport-server/README.md#bounded-author-admission).
+Content-stream EOF before `ResponseComplete` fails a bounded response.
 Snapshot coordination and signal notifications are identified by kind and do not complete requests.
 Cancelling a response wait makes the affected exchange stream unusable, preventing a stale reply from completing a later request.
-The finite-content pool returns a stream only after explicit response completion.
-If the pool is empty and has capacity, acquisition starts a pool-owned opening while waiting for any available stream.
-A returned stream can satisfy the request without waiting for the new opening.
-The opening continues independently and adds its completed stream to the pool for future use.
-Idle, borrowed, and opening streams together cannot exceed four.
-An opening failure releases its slot and is reported by the next acquisition, even if its original caller has already reused another stream.
-Closing or dropping the pool cancels pending openings and discards idle streams.
-The request is sent only on the selected stream.
-Failure or cancellation drops that stream and releases its admission slot; a subsequent explicit request may open a replacement.
+Out-of-band progress notifications may pass buffered event responses without reordering the events.
+
+The finite-content pool allows four streams total, including idle, borrowed, and opening streams.
+If none is idle and a slot is free, the pool starts opening a stream.
+A caller can use a returned stream while the opening continues for future use.
+An opening failure releases its slot and surfaces on the next acquisition, even if the original caller already acquired another stream.
+Closing or dropping the pool cancels openings and discards idle streams.
+
+Each request goes only to the selected stream, which returns to the pool only after explicit completion.
+Failure or cancellation drops the stream and frees its slot for a later request.
 Only native multi-node uploads retry on a request deadline, bisecting in dependency order up to three times per path.
 This bounds one call to 15 attempts and four passes over the original bytes plus framing.
-Singleton timeouts and service failures propagate without retry. Author submissions remain ordered independently of the content pool.
-Monitored progress responses are out-of-band observations and may cut ahead of buffered event responses without reordering those events.
+Singleton timeouts and service failures propagate without retry.
+Author submissions remain independent of the content pool: concurrent submissions reserve their first-in, first-out turn on first poll, even when the native executor's cooperative budget is exhausted.
+
+### Sessions And Snapshots
 
 Session identities are the sequencer-allocated nonzero `u64` values introduced in protocol version 11.
 Postcard encodes these integers as varints; no alias table or identity reuse is involved.
 The protocol retains signals and the durable monotonic reference floor, with no author identities or correlation IDs.
 Sea identifies session incarnations and orders their events; applications decide who those sessions represent.
 Equal submissions are new events; recovery uses ordered session history through the terminal departure.
-Rebuild client and server together; earlier protocol versions are not compatible.
 Documents use backend-assigned opaque IDs.
 Creation supplies no document ID; the open response returns the ID to retain for subsequent sessions.
 Submissions return committed event positions; durability is a backend property.
@@ -80,7 +87,6 @@ An exact retry at the same position and root succeeds, but a different root at t
 Snapshot lookup selects the newest snapshot at or before its inclusive bound; latest lookup needs no publisher subscription.
 There is no empty initial snapshot: applications with initial state must first commit an event.
 Loads select the latest or bounded snapshot and then replay the retained suffix without promising an atomic captured head.
-The first matching session `load` consumes the snapshot/replay/live stream established at open, avoiding separate snapshot lookup and history-stream handshakes.
 
 ## Blob-tree Prefetch
 
@@ -88,9 +94,12 @@ The first matching session `load` consumes the snapshot/replay/live stream estab
 Explicit roots precede breadth-first descendants; typed identities are deduplicated within the request.
 Version 2 hints encode `blob_child_prefix` and `max_extra_items` as two postcard `u32` values.
 The prefix limits which child positions qualify for blob prefetch at each node, not whether explicit blob roots are returned.
-A nonempty successful request supplies at least one requested root; callers can request remaining roots after truncation.
+
+If a valid root list and hint do not fit, the session client drops the hint and requests the largest prefix that fits.
+For nonempty requests, the client fails if no root fits or the response does not start with the first requested root.
 Empty roots complete without content.
-Completion does not guarantee that the entire reachable tree was transferred.
+Completion does not guarantee delivery of the entire tree; track outstanding identities and request missing content explicitly.
+
 Storage verifies encoded content before compression or encryption decorators decode it.
 A transport above those decorators preserves stored identities while carrying decoded leaves, which need not hash to those identities.
 
@@ -109,8 +118,6 @@ These budgets bound queued delivery, not all transport, decoder, or application 
 Dropping one channel stops its production without cancelling the other; dropping both releases the physical stream.
 Content completion and errors are separate from event catch-up.
 Traversal also applies independent object, byte, and work limits; truncation leaves ordinary explicit fetches available.
-Rebuild both client and server for protocol version 18; version 17 stores the kind of an identity in a separate byte.
-Version 14 used incompatible named directories.
 
 ## Signal Delivery
 
@@ -148,19 +155,21 @@ When the last client-selected stream leaves, Sea deterministically nominates one
 Nomination selects authority; it never requests or schedules snapshot generation.
 See [Decision 0012](../../historical/decisions/0012-fluid-snapshot-election-integration.md).
 
-## Lifecycle And Ownership
-
-`SessionClient<Transport>` implements the session facets for native and browser transports.
-Its body APIs use materializing compatibility defaults over the existing response decoder.
-Remote upstream sessions therefore remain a materialization boundary, including in multi-hop deployments.
-Concurrent submissions reserve their author-stream FIFO turn on first poll, including when the native executor's cooperative budget is exhausted.
-`SessionClient::open` accepts a configured transport and session parameters; `NativeSeaClient::connect` additionally configures SHA-256 certificate pinning.
-Opening also starts snapshot/replay/live delivery.
-Consume it with the first `load` that uses the opening hint and matching start: `LatestSnapshot` when opening without a reference, or `ReplayAtLeastAllAfter(reference)` when opening with one.
-Read that load's returned events to drain the opening stream.
-Other loads and direct `read` calls use separate content streams; they do not drain the opening stream.
 `publish_snapshot` sends the supplied identities in one `PublishSnapshot` request on the registered snapshot stream.
 It does not fetch the root or scan event history first.
+
+## Lifecycle And Ownership
+
+### Opening A Session
+
+`SessionClient<Transport>` implements the session facets for native and browser transports.
+Its body APIs use compatibility defaults that materialize decoded responses, including at remote upstream sessions in multi-hop deployments.
+`SessionClient::open` accepts a configured transport and session parameters; `NativeSeaClient::connect` additionally configures SHA-256 certificate pinning.
+Opening starts snapshot/replay/live delivery.
+The first `load` with the opening hint and matching start reuses that stream, avoiding separate snapshot lookup and history-stream handshakes.
+Use `LatestSnapshot` without an opening reference or `ReplayAtLeastAllAfter(reference)` with one.
+Read the returned events to drain the opening stream.
+Other loads and direct `read` calls use separate content streams; they do not drain the opening stream.
 
 `WebTransportSessionFactory` implements `sea_core::factory::SessionFactory` for one existing `DocumentId`.
 Each `open_session(reference)` makes a fresh connection and returns `OpenedSession { id, session }` with the server-assigned identity and the existing concrete client.
@@ -171,13 +180,16 @@ Both paths preserve the existing client errors and pending-open cancellation beh
 Cloning the factory copies settings, not a connection; dropping it does not close returned sessions.
 Use `sea_core::factory::PassThroughFactory::new(source)` to decorate this boundary without changing session behavior.
 
-Disconnect and reconnect are explicit.
-The generic client's disconnect attempt abandons logical authority and disables future request admission even if physical disconnect fails.
-The physical error is propagated; failure does not restore the old session.
-Recovery requires an explicitly replaced or reconnected transport and a fresh session handshake.
-An author-stream error or cancelled receipt makes that stream terminal before another request can be sent.
-An unexpected receipt kind also makes the author stream terminal; it cannot acknowledge a different operation.
+### Disconnect And Recovery
+
+Explicit disconnect abandons the generic client's logical authority and disables requests even if physical disconnect returns an error.
+The client propagates that error without restoring the session.
+Recovery requires explicitly replacing or reconnecting the transport and opening a fresh session.
+An author-stream error, cancelled receipt, or unexpected receipt kind ends the stream's authority before another request can use it.
 The next request or explicit close cancels the failed transport stream; recovery uses a fresh session and the old session's durable departure barrier.
+
+### Deadlines
+
 Native `TransportConfig::operation_timeout` applies separately to connection establishment, each logical-stream opening, and each finite request.
 Stream opening includes admission, sending the opening frame, and receiving its handshake; snapshot and signal opening also include the initial coordination state and membership snapshot, respectively.
 A finite request has one budget for writing and receiving the matching completion, including all interleaved notifications and content frames.
@@ -195,6 +207,8 @@ These mutations are never automatically retried; callers must reconcile uncertai
 Only immutable multi-node uploads support the bounded deadline retries described above.
 The server still enforces its own independent deadlines.
 Browser transports retain their existing timeout policy; custom native transports opt in through `ClientTransport::operation_timeout`.
+
+### Error Handling
 
 `ClientError<TransportError>` and `SeaClientError` separate their primary typed reason from supplementary errors.
 Use `reason()` to match `ClientErrorReason` or `SeaClientErrorReason`; typed recovery can continue to use `ClassifiedError::kind()`.
@@ -222,6 +236,8 @@ A cleanup deadline is supplementary to the initiating failure; it cannot turn a 
 If the caller drops a future during cleanup, terminal reuse can attempt cleanup again.
 Cancellation-only pump shutdown and drop paths remain best-effort and do not expose a request-result error.
 
+### Resource Ownership
+
 Connection loss releases author membership and snapshot participation according to server liveness policy.
 Server failure handling preserves the listener for unrelated connections; ordinary logical-stream failure does not imply that the whole connection has closed.
 The built-in server binds author, content, and snapshot streams to the session that admitted them.
@@ -234,14 +250,16 @@ Browser reads retain their JavaScript promise across cancelled Rust waiters, sin
 Dropping the final owner of a browser stream cancels both directions and releases their locks; dropping a clone does not cancel remaining owners.
 Failed or cancelled browser establishment closes the partially established connection before fallback.
 Explicit browser disconnect closes the underlying WebTransport session.
-JavaScript-facing session values and their resource ownership belong to `sea-wasm` and `sea-typescript`, not this transport crate.
 
 The native listener, server dispatch, archive routing, connection liveness, measurements, and shutdown policy belong to the separate [`sea-webtransport-server`](../sea-webtransport-server/) crate.
 
 ## Targets And Generated Bindings
 
-The [WASM crate](../sea-wasm/README.md) owns shared session exports and feature-gated stack construction.
-The [TypeScript package](../../packages/sea-typescript/README.md) owns generated artifacts, lazy loaders, and neutral application APIs.
+Two packages own JavaScript-facing sessions and their resources:
+
+- The [WASM crate](../sea-wasm/README.md) owns shared session exports and feature-gated stack construction.
+- The [TypeScript package](../../packages/sea-typescript/README.md) owns generated artifacts, lazy loaders, and neutral application APIs.
+
 This crate is a Rust library on both targets.
 Its separate test-only `browser_lifecycle` cdylib supplies ownership controls for [physical-release browser regressions](../../tests/webtransport-browser/README.md#physical-connection-release).
 Generate the package-owned web and Node artifacts from the repository root with:

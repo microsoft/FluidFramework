@@ -17,9 +17,7 @@ pub struct EventSubmission {
     pub event: Event,
 }
 
-/// A stable event-order value within one archive.
-///
-/// Ordering is meaningful only within that archive.
+/// A stable position ordered only within its archive.
 /// Neither adjacent numeric values nor a particular starting value are required.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EventPosition(u64);

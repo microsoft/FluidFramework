@@ -8,8 +8,6 @@
 //! Older active-member-minimum encodings are rejected rather than interpreted as enforced floors.
 //! Announced membership records use a distinct marker and share the same archive order.
 //! They do not count toward a session's accepted application-event prefix.
-//! Decoding rejects an invalid marker, zero session identity, truncation, unknown position tag, or
-//! trailing bytes as [`crate::session::SessionError::Corrupt`].
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use sea_core::archive::SessionEventKind;
@@ -23,7 +21,7 @@ const MAGIC: &[u8; 5] = b"SEAQ6";
 /// Identifies a service-authored membership envelope around submission-shaped metadata.
 const MEMBERSHIP_MAGIC: &[u8; 5] = b"SEAM5";
 
-/// Encodes an announced membership transition in the same ordered archive as submissions.
+/// Encodes a join or departure; only joins may carry metadata.
 pub(crate) fn encode_membership<Error>(
     session: &SessionId,
     kind: SessionEventKind,
@@ -60,7 +58,9 @@ pub(crate) fn encode_submission<Error>(
     Ok(encoded.freeze())
 }
 
-/// Decodes an application or membership envelope, rejecting malformed or trailing data.
+/// Decodes an application or membership envelope.
+/// Invalid markers, zero session identities, truncation, unknown position tags, and trailing bytes
+/// produce [`SessionError::Corrupt`].
 ///
 /// The returned payload owns exact-sized backing, independent of the encoded record.
 /// Metadata parsing only borrows shared input backing; it does not copy the encoded body.

@@ -50,7 +50,7 @@ struct State {
     origins: Vec<String>,
     /// Development-only opt-in for originless Node clients on loopback sockets.
     allow_originless_loopback: bool,
-    /// Activity counters shared with the QUIC implementation.
+    /// Activity counters for this listener only.
     metrics: Arc<Metrics>,
 }
 

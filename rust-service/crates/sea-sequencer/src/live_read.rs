@@ -247,10 +247,8 @@ impl<Storage: SeaStorage + 'static> Reader<Storage> {
 
 /// Drives accepted work without leaving a reader-owned runtime or lifecycle guard parked on I/O.
 ///
-/// Application drivers remain shared and independently pollable by submitters and barriers.
-/// Controls already installed in `Runtime::pending` are polled once under their original
-/// serialization, then both guards are released before yielding. Failed-member cleanup stays
-/// with ordinary lifecycle operations; a read does not initiate new checkpoint/control I/O.
+/// Submitters and barriers can still poll the shared application driver.
+/// Lifecycle operations own failed-member cleanup; reads start no new checkpoint or control I/O.
 async fn drive_retained<Storage: SeaStorage + 'static>(
     session: &LocalSession<Storage>,
 ) -> Result<(), SessionError<Storage::Error>> {
@@ -270,6 +268,7 @@ async fn drive_retained<Storage: SeaStorage + 'static>(
             drop(session.sequencer.runtime.lock().await);
             continue;
         };
+        // Poll an installed control once under its original serialization, then release both guards.
         let result = {
             let mut settlement = std::pin::pin!(runtime.settle_pending());
             std::future::poll_fn(|context| {
@@ -282,8 +281,7 @@ async fn drive_retained<Storage: SeaStorage + 'static>(
         if let std::task::Poll::Ready(result) = result {
             return result;
         }
-        // The retained backend future owns this task's waker. Do not self-wake and spin,
-        // and do not keep the runtime guard while waiting for that notification.
+        // The retained backend future owns this task's waker. Do not self-wake and spin.
         let mut waiting = true;
         std::future::poll_fn(|_| {
             if std::mem::take(&mut waiting) {

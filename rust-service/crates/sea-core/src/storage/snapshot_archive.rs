@@ -10,13 +10,10 @@ use crate::{BlobTreeId, EventPosition};
 
 use super::{Archive, Snapshot, StorageHandle};
 
-/// An independently useful ordered archive of immutable snapshot publications.
+/// An ordered [`Archive`] of immutable snapshot publications without pruning.
 ///
-/// Snapshot positions are unique and increase with the event history they summarize. The archive
-/// may therefore be read sparsely using any [`EventPosition`] bound, while exact lookup succeeds
-/// only at a position containing a publication.
-/// Like every [`Archive`], snapshot archives do not support pruning.
-/// A snapshot's archive position is the identity of its event handle.
+/// Each snapshot's position is its event handle's identity. Positions are unique and strictly
+/// increasing, but reads may use any [`EventPosition`] bound, even one without a publication.
 /// The initial empty state has no snapshot publication.
 ///
 /// Lookups and reads provide handles compatible with the associated blob and event
@@ -40,8 +37,7 @@ pub trait SnapshotArchive:
 
     /// Returns the snapshot at this exact archive position, or `None` if no publication exists there.
     ///
-    /// Because at most one snapshot occupies a position, callers can use this lookup after an
-    /// ambiguous append outcome to determine which snapshot, if any, occupies that position.
+    /// Use this lookup to reconcile an ambiguous append because each position is unique.
     async fn get_snapshot_at(
         &self,
         position: EventPosition,
@@ -49,7 +45,6 @@ pub trait SnapshotArchive:
 
     /// Returns the newest snapshot within an optional inclusive event-position bound.
     ///
-    /// `Some(position)` selects the newest snapshot at or before that position.
     /// `None` selects the newest available snapshot without an upper bound.
     /// Returns `None` when no publication qualifies.
     async fn latest_at_or_before(

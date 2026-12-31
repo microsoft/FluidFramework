@@ -1,7 +1,6 @@
 # Sea WebTransport Server
 
-This native-only crate owns the deployable Sea WebTransport server library and executable.
-It owns listener and TLS setup, connection and stream dispatch, runtime storage selection, archive routing, measurements, and graceful shutdown.
+This native-only crate provides the Sea WebTransport server library and executable, including TLS setup, listeners, connection and stream dispatch, runtime storage selection, archive routing, measurements, and graceful shutdown.
 It depends on `sea-webtransport` only for shared wire values and framing; the client crate does not depend on this server crate.
 
 Run from `rust-service/`:
@@ -13,7 +12,8 @@ cargo run -p sea-webtransport-server -- \
 
 On startup the process prints `WEBTRANSPORT_URL`, `CERTIFICATE_SHA256`, `STORAGE_MODE`, and `PROTOCOL=sea`.
 Clients connect to the printed `/sea` URL and pin the printed SHA-256 certificate digest.
-It also prints heartbeat, inactivity, reconnect-grace, and legacy live-lag settings.
+The process also reports heartbeat, inactivity, reconnect-grace, and legacy live-lag settings.
+An optional fifth argument specifies a shutdown-marker path for process harnesses.
 
 | Setting | Values | Default |
 | --- | --- | --- |
@@ -24,34 +24,32 @@ It also prints heartbeat, inactivity, reconnect-grace, and legacy live-lag setti
 | `SEA_EXPERIMENTAL_SESSION_FACTORY` | Exactly `true` or `false` | `false` |
 | `SEA_EXPERIMENTAL_RESOURCE_POLICY` | Exactly `true` or `false` | `true` |
 
-Invalid connection or author-window limits fail startup; `MAX_CONNECTIONS` and `AUTHOR_WINDOW` report the effective values.
+Invalid connection limits, author windows, or experimental settings fail startup.
+`MAX_CONNECTIONS` and `AUTHOR_WINDOW` report the effective limits.
 Limits apply independently to QUIC and WebSocket and do not bound total memory or guarantee throughput.
-An optional fifth argument is a shutdown-marker path used by process harnesses.
-Enabled live caching, including the default, prints `EXPERIMENTAL_LIVE_CACHE=true`.
-It configures document recovery for all backend modes and both transports without changing clients.
-`SessionSetup::default()` also enables the cache.
-To restore storage-backed delivery in the executable, set both `SEA_EXPERIMENTAL_LIVE_CACHE=false` and `SEA_EXPERIMENTAL_RESOURCE_POLICY=false`.
-Embedded hosts can use `SessionSetup::default().with_live_cache(false)`.
+
+### Experimental session modes
+
+The executable defaults to live caching with `ReaderShedding` for all storage modes and both listeners, without client changes.
+It reports `EXPERIMENTAL_RESOURCE_POLICY` and `EXPERIMENTAL_SESSION_FACTORY` at startup and prints `EXPERIMENTAL_LIVE_CACHE=true` only when caching is enabled.
+The executable rejects `ReaderShedding` without caching or with pass-through decoration rather than silently disabling output-pressure management.
+Set `SEA_EXPERIMENTAL_RESOURCE_POLICY=false` for direct sessions or to enable these options:
+
+- For storage-backed delivery, set `SEA_EXPERIMENTAL_LIVE_CACHE=false`.
+- For pass-through decoration, set `SEA_EXPERIMENTAL_SESSION_FACTORY=true`.
+  Caching is independent of pass-through; explicitly enable it on both paths for comparisons with direct delivery.
+
+Embedded hosts start with live caching but no decorator (`SessionSetup::default()`).
+Use `.with_live_cache(false)` for storage-backed delivery, `.decorate(ReaderShedding)` for the executable's default policy, or `.decorate(PassThrough)` for pass-through.
 Direct Rust/WASM sequencer construction remains storage-backed unless separately opted in.
-Without the resource policy, this experiment has unbounded stalled-reader retention.
-The default resource policy can shed lagging readers, but does not impose a hard total-memory bound.
-Default-on remains a controlled-use rollout, not a production resource guarantee.
-Transport timeouts do not establish a cache-retention bound for every reader path.
-Invalid activation values fail startup rather than silently selecting a default.
+Pass-through preserves connection-incarnation cleanup and error semantics without adding admission policy, automatic closure, delivery tracking, or resource guarantees.
 
-`SEA_EXPERIMENTAL_SESSION_FACTORY=true` selects pass-through session factories and decoration for both listeners.
-Also set `SEA_EXPERIMENTAL_RESOURCE_POLICY=false` to select this mode.
-The process reports the effective choice as `EXPERIMENTAL_SESSION_FACTORY`.
-`SessionSetup::default().decorate(PassThrough)` selects the same experimental path for embedded hosts.
-This boundary adds no admission policy, automatic closure, delivery tracking, or resource guarantee.
-It retains the existing connection-incarnation cleanup and error semantics.
-Live-cache activation remains independent, so comparisons must explicitly enable caching on both direct and pass-through paths.
+Live caching is a controlled rollout, not a production resource guarantee.
+Without a resource policy, stalled readers can retain unbounded history; transport timeouts do not bound every reader path.
+Even with reader shedding, there is no hard total-memory bound.
 
-The executable defaults to `SEA_EXPERIMENTAL_RESOURCE_POLICY=true`, selecting the bounded policy-decorator path.
-Set it to `false` to opt out.
-Embedded hosts continue to select this policy explicitly with `SessionSetup::default().decorate(ReaderShedding)`; `SessionSetup::default()` alone remains undecorated.
-Resource-policy and pass-through modes are mutually exclusive in the executable.
-The process reports `EXPERIMENTAL_RESOURCE_POLICY` for activation provenance.
+### Reader shedding and write admission
+
 One policy per document permits at most 128 pending writes with 16 MiB of logical input charges and 128 live-reader reservations.
 Write permits cover policy/FIFO waiting, then release before source invocation except for node batches and streamed uploads.
 Streamed uploads reserve the entire declared payload plus 128 bytes through source completion or cancellation.
@@ -60,14 +58,14 @@ Storage admission remains authoritative for individual writes, including writes 
 Live-reader permits cover pending loads and returned unbounded streams and release on observed termination or drop.
 Finite reads and snapshot/control operations remain outside these limits.
 Larger shared payload backing allocations, never-polled caller futures, and transport buffers are excluded.
-The policy requires live caching; disabling the cache also requires explicitly disabling the policy.
-Incompatible settings are rejected rather than silently dropping output-pressure management.
+
 Durable-file writes wait, before source invocation, until both preparation and mutation budgets are at most 127 requests and 8 MiB each.
 Memory and buffered-file backends do not wait for a disk-pressure signal.
 Readiness is advisory; racing writers and larger operations may still receive source admission rejection.
 Terminal observations refuse new operations before source invocation.
 An ambiguous observation cause is retained for diagnostics but classified as unavailable for the refused operation, since that operation cannot have committed.
 Failures after source invocation keep their source classification.
+
 Output targets are 1,024 retained cache entries and 8 MiB canonical payload bytes.
 Above either target, the policy refuses new sessions and live readers but does not pause existing authors.
 One coalesced task per managed document sheds the oldest unread live subscription per turn until targets are met.
@@ -78,8 +76,7 @@ Reader-admission permits and already-dequeued payloads can survive cache revocat
 An in-flight transport write is not interrupted by cache shedding; existing transport frame limits and operation timeouts still apply.
 Policy-rejected application writes make the decorated author terminal across clones; caller/host-driven close and reconciliation remain required.
 Close bypasses pressure waiting and does not cancel already-entered source work.
-The shedding task is not a background close owner, and no total-memory guarantee is added.
-Session setup without a decorator remains direct.
+The shedding task does not close authors.
 
 ### Independent recovery delivery
 
@@ -104,7 +101,8 @@ Set `SEA_MAX_BLOB_FRAME_BYTES` on the server executable or `TransportConfig::max
 The value includes framing and must be at least the ordinary ceiling (4 MiB by default) and at most `u32::MAX`.
 Each content stream uses the smaller peer ceiling for blob uploads and explicit blob downloads.
 Opening a document does not require support for its largest blob.
-An oversized first root fails the request; after delivering that root, the server can end traversal before an oversized item.
+A nonempty `GetBlobTrees` request must return its first root or an explicit error, including when that root is oversized.
+After delivering it, the server can end traversal before an oversized item.
 Clients request outstanding roots again to distinguish a required item that does not fit from omitted prefetch.
 Storage, admission and transport timeouts still apply independently.
 On both transports, incomplete `PutBlob` frames above 256 KiB can stream to durable file storage.
@@ -134,7 +132,6 @@ One operation deadline covers the prefix, body, and final flush.
 Logical content cancellation takes effect between complete frames; a started frame finishes before its terminal marker, retaining live events.
 A body-read error, short read, peer stop, or deadline expiry aborts the physical direction without sending a completion marker.
 On the shared opening stream this can fail both logical channels; an independent demand failure does not close other streams.
-A nonempty root request must return its first root or an explicit error.
 
 The extended browser gate also injects real file truncation after an opening body has started.
 It checks direct `SharedTree` recovery and ordered edit replay on both file modes and both transports.
@@ -247,18 +244,15 @@ Direct callers own session closure; dropping a session does not promise a commit
 They can keep a clone of `DocumentHost` while serving another clone through one shared `SeaProtocolHost`.
 Host shutdown waits for admitted document workers even if their callers cancel, and pending operations cannot create or recover documents after shutdown completes.
 
-The server's [protocol module](src/protocol/mod.rs) owns request dispatch, error conversion, version checks, authority tokens, connection/session binding, and protocol cleanup.
-Concrete storage and session types are erased only at that adapter boundary.
-Signal rooms belong to the protocol adapter; clone one adapter across listeners to share rooms as well as document policies.
+The [protocol module](src/protocol/mod.rs) adapts typed sessions to the shared native and WASM wire format.
+Only this adapter erases concrete storage and session types.
+Clone one adapter across listeners to share signal rooms as well as document policies.
 Listeners retain socket/TLS configuration, stream and datagram I/O, and transport deadlines.
-Shared wire definitions remain in `sea-webtransport::protocol` so native and WASM clients use the same format.
-These protocol components could move to a separate crate if another transport needs independent reuse; no crate or wire-format change is required now.
 
 #### Migration from the combined host
 
-The previous `BuiltInSeaHost` is replaced by `DocumentHost::new(storage, sessions)` followed by `SeaProtocolHost::new(documents)` for network serving.
+Replace `BuiltInSeaHost` and its `new(root, mode)`, `new_with_*`, and `with_storage` constructors with `DocumentHost::new(storage, sessions)` followed by `SeaProtocolHost::new(documents)` for network serving.
 Document-host construction returns the configuration result; protocol adaptation is infallible and does not initialize storage.
-The older `new(root, mode)`, `new_with_*`, and `with_storage` constructor family remains replaced by composable setup.
 Select storage in the application rather than supplying a path that memory storage ignores.
 To preserve existing on-disk namespaces, pass the previous `root.join("documents")` to the file recipe.
 Replace pass-through and policy constructors with the corresponding decorators.
@@ -268,11 +262,10 @@ Applications using the earlier `DocumentPolicyBuilder` injection should instead 
 ## Connection Lifecycle
 
 Each admitted QUIC connection runs in an independently scheduled, server-owned task.
-The connection limit includes pending handshakes, and shutdown cancels and joins remaining tasks before releasing their services.
+Shutdown cancels and joins remaining tasks before releasing their services.
 Completed tasks are not cleaned up a second time when completion races with shutdown.
 Ready response streams spend Tokio's cooperative task budget so cached readers cannot run indefinitely without yielding.
-Author submissions enter the service in receive order and can overlap while awaiting storage, as described in [bounded author admission](#bounded-author-admission).
-Scheduling connections independently does not change session APIs or storage commit semantics.
+Independent scheduling preserves session APIs and the storage commit rules in [bounded author admission](#bounded-author-admission).
 
 The listener requests a 2 MiB UDP socket receive buffer when the existing buffer is smaller.
 The operating system can cap or adjust the effective size; a value below the request produces a startup diagnostic.
@@ -385,7 +378,7 @@ Creation allocates an opaque backend document ID and returns it with session aut
 No caller-name mapping is maintained.
 The executable keeps file namespaces below its data directory's `documents` subdirectory; embedded callers supply exact namespace paths.
 
-A host serializes lazy factory initialization and first document recovery.
+A host serializes lazy factory initialization and first opens across documents.
 Factory initialization, document creation, and recovery run on Tokio blocking workers so slow filesystem synchronization does not stall network polling or operation deadlines.
 Workers retain their initialization locks and cache successful results even if the initiating request is cancelled.
 Cancellation or a client timeout does not roll back creation or stop filesystem work; a created document can remain retained without its ID reaching the caller.
@@ -393,8 +386,7 @@ Pending workers retain the registry until they finish, and runtime shutdown may 
 Concurrent sessions for one document share one recovered runtime and its exclusive view; failed initialization is not cached and can be retried explicitly.
 The registry retains successful runtimes for the host lifetime, with no idle eviction.
 Dropping the host and its connections releases those views; stopping the listener alone does not evict a separately retained host.
-Live replay uses backend monitored streams; the legacy liveness lag setting does not bound this path.
-The registry still serializes first opens across documents.
+The legacy liveness lag setting does not bound live replay, whether cached or backed by monitored storage streams.
 File backends isolate subsequent mutations and historical reads on bounded workers; this does not promise bounded storage latency or constant throughput on virtualized devices.
 Listener drains flush their accepted storage prefix within the drain deadline without stopping a host shared by another listener.
 The binary shuts down the shared protocol adapter after both listeners finish; direct typed-host owners call `DocumentHost::shutdown` themselves.
