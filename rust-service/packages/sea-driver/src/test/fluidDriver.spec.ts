@@ -613,6 +613,78 @@ describe("SeaDriver", () => {
 		}
 	});
 
+	it("keeps historical mappings while a cold reader starts at the snapshot's own floor", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const writer = new SeaSessionDriverClient(service.open, "clientSelected");
+		const reader = new SeaSessionDriverClient(service.open, "readOnly");
+		try {
+			const document = await writer.create();
+			await writer.openSession(document, encoder.encode("writer"));
+			const root = await writer.publishSummary([]);
+			const initial = await writer.publishSnapshotRoot(undefined, undefined, root.digest);
+			const earlier = await writer.submitEvent(encoder.encode("{}"), initial);
+			const floor = await writer.submitEvent(encoder.encode("{}"), earlier);
+			const cut = await writer.submitEvent(encoder.encode("{}"), floor);
+			const suffix = await writer.submitEvent(encoder.encode("{}"), cut);
+			await writer.readProjected();
+			await writer.publishSnapshotRoot(initial, cut, root.digest);
+			assert.deepEqual(writer.positionForSequence(0), initial);
+			assert.deepEqual(writer.positionForSequence(1), earlier);
+			await reader.openSession(document, encoder.encode("reader"));
+			assert.equal(reader.positionForSequence(1), undefined);
+			assert.deepEqual(reader.positionForSequence(2), floor);
+			assert.deepEqual(reader.positionForSequence(3), cut);
+			assert.deepEqual(reader.positionForSequence(4), suffix);
+			const history = await reader.readProjected();
+			assert.deepEqual(
+				history.operations.map((op) => [op.sequenceNumber, op.minimumSequenceNumber]),
+				[[4n, 3n]],
+			);
+		} finally {
+			writer.disconnect();
+			reader.disconnect();
+			await Promise.all([writer.reconnect(), reader.reconnect()]);
+			service.close();
+		}
+	});
+
+	for (const method of ["read", "subscribe"] as const) {
+		it(`projects skipped history before a ${method} cursor and preserves it on reload`, async () => {
+			const service = await createMemoryService({ environment: "node" });
+			const writer = new SeaSessionDriverClient(service.open, "clientSelected");
+			const reader = new SeaSessionDriverClient(service.open, "readOnly");
+			try {
+				const document = await writer.create();
+				await writer.openSession(document, encoder.encode("writer"));
+				const root = await writer.publishSummary([]);
+				const initial = await writer.publishSnapshotRoot(undefined, undefined, root.digest);
+				const first = await writer.submitEvent(encoder.encode("{}"), initial);
+				const second = await writer.submitEvent(encoder.encode("{}"), initial);
+				if (method === "read") {
+					const page = await writer.readProjected(first);
+					assert.deepEqual(
+						page.operations.map((op) => op.sequenceNumber),
+						[2n],
+					);
+				} else {
+					const subscription = await writer.subscribeProjected(first);
+					assert.equal((await subscription.next()).sequenceNumber, 2n);
+					await subscription.cancel();
+				}
+				await writer.readProjected();
+				await writer.publishSnapshotRoot(initial, second, root.digest);
+				await reader.openSession(document, encoder.encode("reader"));
+				assert.deepEqual(reader.positionForSequence(1), first);
+				assert.deepEqual(reader.positionForSequence(2), second);
+			} finally {
+				writer.disconnect();
+				reader.disconnect();
+				await Promise.all([writer.reconnect(), reader.reconnect()]);
+				service.close();
+			}
+		});
+	}
+
 	it("rejects missing and unsupported projection checkpoint formats", async () => {
 		for (const version of [undefined, 99]) {
 			const service = await createMemoryService({ environment: "node" });

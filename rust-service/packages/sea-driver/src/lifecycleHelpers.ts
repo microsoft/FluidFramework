@@ -315,6 +315,8 @@ export function projectOperation(
 	lifecycle: DeltaConnectionLifecycle,
 	operation: ProjectedOperation,
 ): ISequencedDocumentMessage {
+	// Authoritative events already carry their own identity and client sequence number.
+	if (operation.eventType !== undefined) return toSequenced(operation);
 	const isLocal = bytesEqual(operation.session, encoder.encode(lifecycle.clientId));
 	let remoteSequenceNumber = lifecycle.remoteClientSequenceNumber;
 	if (!isLocal) {

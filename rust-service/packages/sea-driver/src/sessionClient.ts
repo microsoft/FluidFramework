@@ -141,6 +141,73 @@ const contentReadBatchSize = 16;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** Only SEA positions need a hash index. Fluid sequences are dense from the first retained entry. */
+class ProjectionIndex {
+	private firstSequence = 1n;
+	private readonly offsets = new Map<bigint, number>();
+	private readonly positions: bigint[] = [];
+	private readonly floors: (number | undefined)[] = [];
+
+	public get nextSequence(): bigint {
+		return this.firstSequence + BigInt(this.positions.length);
+	}
+
+	public position(sequence: bigint): bigint | undefined {
+		return this.positions[Number(sequence - this.firstSequence)];
+	}
+
+	public sequence(position: bigint): bigint | undefined {
+		const offset = this.offsets.get(position);
+		return offset === undefined ? undefined : this.firstSequence + BigInt(offset);
+	}
+
+	/** Replays reuse the original offset. Only the first entry sets the sequence origin. */
+	private ensureOffset(position: bigint, firstSequence: bigint): number {
+		const existing = this.offsets.get(position);
+		if (existing !== undefined) return existing;
+		const last = this.positions.at(-1);
+		if (last !== undefined && position < last)
+			throw new Error("Cannot project SEA positions out of order");
+		const offset = this.positions.length;
+		if (offset === 0) this.firstSequence = firstSequence;
+		this.offsets.set(position, offset);
+		this.positions.push(position);
+		this.floors.push(undefined);
+		return offset;
+	}
+
+	/** Checkpoint validation guarantees contiguous sequences even when the prefix was dropped. */
+	public ensureSequence(position: bigint, firstSequence = 1n): bigint {
+		const offset = this.ensureOffset(position, firstSequence);
+		return this.firstSequence + BigInt(offset);
+	}
+
+	public project(item: SeaEvent): { sequenceNumber: bigint; minimumSequenceNumber: bigint } {
+		const floor =
+			item.minimumReference === undefined
+				? undefined
+				: this.offsets.get(item.minimumReference);
+		if (item.minimumReference !== undefined && floor === undefined) {
+			throw new Error("SEA minimum reference is missing from the retained projection");
+		}
+		const offset = this.ensureOffset(item.position, 1n);
+		this.floors[offset] = floor;
+		return {
+			sequenceNumber: this.firstSequence + BigInt(offset),
+			minimumSequenceNumber: floor === undefined ? 0n : this.firstSequence + BigInt(floor),
+		};
+	}
+
+	public checkpoint(position: bigint): [string, string][] {
+		const end = this.offsets.get(position);
+		if (end === undefined) throw new Error("snapshot position is not projected");
+		const start = this.floors[end] ?? 0;
+		return this.positions
+			.slice(start, end + 1)
+			.map((at, i) => [at.toString(), (this.firstSequence + BigInt(start + i)).toString()]);
+	}
+}
+
 /** Projects neutral SEA sessions into the Fluid driver contract without owning a WASM loader.
  * @internal
  */
@@ -163,17 +230,11 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	/** Announced modes are retained to distinguish read-only audience from writer quorum. */
 	private readonly membershipModes = new Map<string, "read" | "write">();
 	private readonly membershipPositions = new Map<string, { joined: bigint; left?: bigint }>();
-	private readonly minimumReferences = new Map<bigint, bigint | undefined>();
 	private projectionCursor: bigint | undefined;
 	private projectionBase: ProjectionCheckpoint | undefined;
 	private projectionDocument: string | undefined;
 	private direct = false;
-	/** Mapping from opaque SEA positions to Fluid sequence numbers. */
-	private readonly positionSequences = new Map<bigint, bigint>();
-	/** Reverse mapping used by Fluid reference sequence numbers. */
-	private readonly sequencePositions = new Map<bigint, bigint>();
-	/** Next non-initialization Fluid sequence number. */
-	private nextSequence = 1n;
+	private projection = new ProjectionIndex();
 	/** Current document membership, independent of the factory's shared service. */
 	private membership: SessionMembership | undefined;
 
@@ -414,7 +475,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				sameDocument &&
 				purpose === "resume" &&
 				reference !== undefined &&
-				this.positionSequences.has(reference);
+				this.projection.sequence(reference) !== undefined;
 			if (!sameDocument) {
 				this.projectionBase = undefined;
 				this.projectionDocument = bytesKey(document);
@@ -422,13 +483,10 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			this.direct = direct;
 			this.openingReference = reference;
 			if (!resume) {
-				this.positionSequences.clear();
-				this.sequencePositions.clear();
+				this.projection = new ProjectionIndex();
 				this.membershipModes.clear();
 				this.membershipPositions.clear();
-				this.minimumReferences.clear();
 				this.projectionCursor = undefined;
-				this.nextSequence = 1n;
 			}
 			let openingPage: ProjectedReadPage | undefined;
 			if (!direct && !resume) {
@@ -451,9 +509,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				}
 				if (this.projectionBase !== undefined) {
 					for (const [position, sequence] of this.projectionBase.positions) {
-						this.positionSequences.set(BigInt(position), BigInt(sequence));
-						this.sequencePositions.set(BigInt(sequence), BigInt(position));
-						this.nextSequence = BigInt(sequence) + 1n;
+						this.projection.ensureSequence(BigInt(position), BigInt(sequence));
 					}
 					for (const [id, joined, mode] of this.projectionBase.members) {
 						this.membershipModes.set(id, mode);
@@ -950,7 +1006,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					membership,
 				);
 				this.checkPublisher(membership, fence);
-				const proposalSequence = Number(this.sequence(position));
+				const proposalSequence = Number(this.projection.ensureSequence(position));
 				await session.submit(
 					position,
 					encoder.encode(
@@ -1051,9 +1107,9 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			return encodePosition(snapshot.atEvent);
 		}
 		this.checkPublisher(membership, fence);
-		let position = decodePosition(atEvent) ?? this.sequencePositions.get(0n);
+		let position = decodePosition(atEvent) ?? this.projection.position(0n);
 		if (position === undefined) {
-			if (expectedParent !== undefined || this.nextSequence !== 1n) {
+			if (expectedParent !== undefined || this.projection.nextSequence !== 1n) {
 				throw new Error("a snapshot must reference a known application position");
 			}
 			position = await session.submit(
@@ -1062,19 +1118,12 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				{ kind: "node", bytes: root },
 			);
 			this.checkPublisher(membership, fence);
-			this.positionSequences.set(position, 0n);
-			this.sequencePositions.set(0n, position);
+			this.projection.ensureSequence(position, 0n);
 		}
-		const sequence = this.positionSequences.get(position);
-		if (sequence === undefined) throw new Error("snapshot position is not projected");
-		const floor = this.minimumReferences.get(position);
 		const checkpoint: ProjectionCheckpoint = {
 			version: 1,
 			atEvent: position.toString(),
-			positions: [...this.positionSequences]
-				.filter(([at]) => at <= position && (floor === undefined || at >= floor))
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([at, seq]) => [at.toString(), seq.toString()]),
+			positions: this.projection.checkpoint(position),
 			members: [...this.membershipPositions]
 				.filter(
 					([, member]) =>
@@ -1101,7 +1150,30 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Reads until caught up while preserving the continuation position of initialization events. */
 	public async readProjected(after?: Uint8Array): Promise<ProjectedReadPage> {
-		return this.withArchiveSession((session) => this.readProjectedFrom(session, after));
+		return this.withArchiveSession(async (session) => {
+			await this.projectThrough(session, after);
+			return this.readProjectedFrom(session, after);
+		});
+	}
+
+	/** A submission receipt can be ahead of delivery. Assign dense numbers before seeking past it. */
+	private async projectThrough(
+		session: SeaSession,
+		after?: Uint8Array,
+		setup?: SessionMembership,
+	): Promise<void> {
+		if (this.direct || after === undefined) return;
+		const end = this.readStart(decodePosition(after));
+		if (end === undefined || this.projection.sequence(end) !== undefined) return;
+		const start = this.projection.position(this.projection.nextSequence - 1n);
+		await this.readProjectedFrom(
+			session,
+			start === undefined ? undefined : encodePosition(start),
+			setup,
+			{ through: end },
+		);
+		if (this.projection.sequence(end) === undefined)
+			throw new Error("Unknown SEA projection cursor");
 	}
 
 	/** Uses the retained projection to bound delta storage reads. */
@@ -1119,17 +1191,16 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	): Promise<ProjectedReadPage> {
 		if (this.direct) return this.readProjectedFrom(session);
 		const base = this.readStart(undefined);
-		const baseSequence = base === undefined ? 0n : (this.positionSequences.get(base) ?? 0n);
+		const baseSequence = base === undefined ? 0n : (this.projection.sequence(base) ?? 0n);
 		const last = to === undefined ? undefined : BigInt(to) - 1n;
 		if (last !== undefined && last <= baseSequence) return { operations: [] };
 		// For a future interval, project the gap so new events receive dense sequence numbers.
 		const previous = BigInt(from) - 1n;
+		const next = this.projection.nextSequence;
 		const after =
 			previous <= baseSequence
 				? base
-				: this.sequencePositions.get(
-						previous < this.nextSequence ? previous : this.nextSequence - 1n,
-					);
+				: this.projection.position(previous < next ? previous : next - 1n);
 		return this.readProjectedFrom(
 			session,
 			after === undefined ? undefined : encodePosition(after),
@@ -1143,7 +1214,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		session: SeaSession,
 		after?: Uint8Array,
 		setup?: SessionMembership,
-		range?: { from: bigint; last: bigint | undefined },
+		range?: { from: bigint; last: bigint | undefined } | { through: bigint },
 	): Promise<ProjectedReadPage> {
 		setup?.checkActive();
 		if (this.direct && session === this.session) await this.prepareOpeningLoad(session);
@@ -1154,7 +1225,11 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				: undefined;
 		const opening = openingStream !== undefined;
 		const stopAfter =
-			range?.last === undefined ? undefined : this.sequencePositions.get(range.last);
+			range !== undefined && "through" in range
+				? range.through
+				: range?.last === undefined
+					? undefined
+					: this.projection.position(range.last);
 		const stream = openingStream ?? session.read(start, stopAfter);
 		const reader: ProjectedReader = { stream };
 		setup?.subscriptions.add(reader);
@@ -1184,7 +1259,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				if (item?.kind === "event") {
 					const operation = this.project(item);
 					cursor = encodePosition(item.position);
-					if (operation !== undefined) {
+					if (operation !== undefined && (range === undefined || "from" in range)) {
 						if (range === undefined || operation.sequenceNumber >= range.from)
 							operations.push(operation);
 						if (range?.last !== undefined && operation.sequenceNumber >= range.last) break;
@@ -1227,6 +1302,8 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	): Promise<ProjectedOperationSubscription> {
 		const membership = this.membership;
 		if (membership === undefined) throw new Error("SEA session is not open");
+		membership.checkActive();
+		await this.projectThrough(membership.session, after, membership);
 		membership.checkActive();
 		const start = this.readStart(decodePosition(after));
 		if (this.eventStream === undefined || start !== this.eventResumeAfter) {
@@ -1560,7 +1637,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		if (this.direct) throw new Error("direct sessions do not use Fluid sequence mappings");
 		if (!Number.isSafeInteger(sequenceNumber) || sequenceNumber < 0)
 			throw new RangeError(`invalid Fluid sequence number ${sequenceNumber}`);
-		const position = this.sequencePositions.get(BigInt(sequenceNumber));
+		const position = this.projection.position(BigInt(sequenceNumber));
 		return position === undefined ? undefined : encodePosition(position);
 	}
 
@@ -1599,7 +1676,6 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		}
 		if (this.projectionCursor === undefined || item.position > this.projectionCursor)
 			this.projectionCursor = item.position;
-		this.minimumReferences.set(item.position, item.minimumReference);
 		const message = (
 			item.eventType === "left" ? {} : JSON.parse(decoder.decode(item.payload))
 		) as {
@@ -1609,15 +1685,16 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			mode?: "read" | "write";
 		};
 		if (item.eventType === "application" && message.seaFluid === "initialize") {
-			const previous = this.sequencePositions.get(0n);
+			const previous = this.projection.position(0n);
 			if (
 				message.version !== 1 ||
 				item.blobTree?.kind !== "node" ||
-				(previous !== undefined ? previous !== item.position : this.nextSequence !== 1n)
+				(previous !== undefined
+					? previous !== item.position
+					: this.projection.nextSequence !== 1n)
 			)
 				throw new Error("invalid Fluid initialization event");
-			this.positionSequences.set(item.position, 0n);
-			this.sequencePositions.set(0n, item.position);
+			this.projection.ensureSequence(item.position, 0n);
 			return undefined;
 		}
 		const membership = bytesKey(item.session);
@@ -1631,13 +1708,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			if (member !== undefined) member.left = item.position;
 		}
 		const membershipMode = this.membershipModes.get(membership);
-		const minimumSequenceNumber =
-			item.minimumReference === undefined
-				? 0n
-				: this.positionSequences.get(item.minimumReference);
-		if (minimumSequenceNumber === undefined) {
-			throw new Error("SEA minimum reference is missing from the retained projection");
-		}
+		const { sequenceNumber, minimumSequenceNumber } = this.projection.project(item);
 		return {
 			eventType:
 				item.eventType === "application" && message.seaFluid === "summaryAck"
@@ -1646,7 +1717,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			...(membershipMode === undefined ? {} : { membershipMode }),
 			minimumSequenceNumber,
 			position: encodePosition(item.position),
-			sequenceNumber: this.sequence(item.position),
+			sequenceNumber,
 			...(item.minimumReference === undefined
 				? {}
 				: { minimumReference: encodePosition(item.minimumReference) }),
@@ -1655,16 +1726,6 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			...(item.reference === undefined ? {} : { reference: encodePosition(item.reference) }),
 			payload: item.payload,
 		};
-	}
-
-	/** Allocates stable dense sequence numbers within the retained projection. */
-	private sequence(position: bigint): bigint {
-		const existing = this.positionSequences.get(position);
-		if (existing !== undefined) return existing;
-		const sequence = this.nextSequence++;
-		this.positionSequences.set(position, sequence);
-		this.sequencePositions.set(sequence, position);
-		return sequence;
 	}
 }
 

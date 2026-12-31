@@ -300,6 +300,8 @@ The driver places its hexadecimal encoding in the resolved Fluid URL; peers and 
 The initial summary is uploaded as immutable content, referenced by a committed application initialization event, and published as a snapshot at that event.
 Initialization is hidden from Fluid's operation stream and maps to sequence zero.
 Subsequent projected operations, membership records, and summary acknowledgments occupy contiguous Fluid sequence numbers independently of the backend's event positions.
+The driver indexes SEA positions by their offset from the first retained Fluid sequence number and stores each event's minimum reference as an offset.
+It keeps historical mappings for the life of the projection, so memory use still grows with projected history.
 Fresh projected sessions scan the retained snapshot suffix to reconstruct this mapping, so startup cost grows with retained history.
 Delta setup reuses that scan and reads only newer events through the membership announcement before subscribing.
 Storage setup does not open a speculative subscription.
