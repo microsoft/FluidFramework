@@ -182,7 +182,7 @@ impl<Storage: SeaStorage + 'static> Reader<Storage> {
                             return Err(SessionError::Corrupt("incomplete live replay prefix"));
                         }
                         // A missed handoff retries from delivered data, yielding once per attempt.
-                        yield_once().await;
+                        super::yield_once().await;
                     }
                 }
             }
@@ -267,13 +267,7 @@ async fn drive_retained<Storage: SeaStorage + 'static>(
             continue;
         };
         // Poll an installed control once under its original serialization, then release both guards.
-        let result = {
-            let mut settlement = std::pin::pin!(runtime.settle_control());
-            std::future::poll_fn(|context| {
-                std::task::Poll::Ready(std::future::Future::poll(settlement.as_mut(), context))
-            })
-            .await
-        };
+        let result = futures_util::poll!(std::pin::pin!(runtime.settle_control()));
         drop(runtime);
         drop(gate);
         if let std::task::Poll::Ready(result) = result {
@@ -290,19 +284,4 @@ async fn drive_retained<Storage: SeaStorage + 'static>(
         })
         .await;
     }
-}
-
-/// Cooperative retry without requiring a native executor or a per-document task.
-async fn yield_once() {
-    let mut yielded = false;
-    std::future::poll_fn(|context| {
-        if yielded {
-            std::task::Poll::Ready(())
-        } else {
-            yielded = true;
-            context.waker().wake_by_ref();
-            std::task::Poll::Pending
-        }
-    })
-    .await;
 }

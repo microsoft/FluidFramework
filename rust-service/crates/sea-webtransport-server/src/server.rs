@@ -672,7 +672,6 @@ async fn serve_sea_stream_with_datagrams(
     serve_network_stream(send, receive, prefix, service, config, metrics, datagrams).await
 }
 
-#[allow(clippy::too_many_lines)]
 async fn serve_network_stream(
     mut send: impl SendStream,
     mut receive: impl ReceiveStream,
@@ -725,36 +724,31 @@ async fn serve_network_stream(
         }
         _ => service,
     };
-    if matches!(request, protocol::Request::OpenAuthorStream { .. }) {
-        return serve_author_stream(send, receive, service, config, metrics, role, request).await;
-    }
-    if matches!(request, protocol::Request::OpenSnapshotStream { .. }) {
-        return serve_snapshot_stream(send, receive, service, config, metrics, role, request).await;
-    }
-    if matches!(request, protocol::Request::OpenContentStream { .. }) {
-        return serve_content_stream(send, receive, service, config, metrics, role, request).await;
-    }
-    if matches!(request, protocol::Request::OpenEventStream { .. }) {
-        let responses = match service.open_event_stream(request).await {
-            Ok(responses) => responses,
-            Err(response) => {
-                return write_network_response(
-                    &mut send,
-                    role,
-                    &response,
-                    limits,
-                    config.operation_timeout,
-                    metrics,
-                    true,
-                )
+    let response = match request {
+        protocol::Request::OpenAuthorStream { .. } => {
+            return serve_author_stream(send, receive, service, config, metrics, role, request)
                 .await;
+        }
+        protocol::Request::OpenSnapshotStream { .. } => {
+            return serve_snapshot_stream(send, receive, service, config, metrics, role, request)
+                .await;
+        }
+        protocol::Request::OpenContentStream { .. } => {
+            return serve_content_stream(send, receive, service, config, metrics, role, request)
+                .await;
+        }
+        protocol::Request::OpenEventStream { .. } => {
+            match service.open_event_stream(request).await {
+                Ok(responses) => {
+                    return serve_load_streams(send, receive, responses, config, metrics).await;
+                }
+                Err(response) => response,
             }
-        };
-        return serve_load_streams(send, receive, responses, config, metrics).await;
-    }
-    let response = protocol::Response::Error {
-        kind: protocol::ErrorKind::Rejected,
-        message: "request requires an open logical stream".to_owned(),
+        }
+        _ => protocol::Response::Error {
+            kind: protocol::ErrorKind::Rejected,
+            message: "request requires an open logical stream".to_owned(),
+        },
     };
     write_network_response(
         &mut send,
@@ -1416,17 +1410,14 @@ async fn serve_content_stream(
             tokio::pin!(writing);
             if terminal {
                 writing.await?;
-            } else {
-                // Preparation is bounded independently of a stalled network write.
-                let next = std::pin::Pin::new(&mut responses);
-                tokio::select! {
-                    biased;
-                    result = &mut writing => result?,
-                    () = async { let _ = next.peek().await; } => writing.await?,
-                }
-            }
-            if terminal {
                 break;
+            }
+            // Preparation is bounded independently of a stalled network write.
+            let next = std::pin::Pin::new(&mut responses);
+            tokio::select! {
+                biased;
+                result = &mut writing => result?,
+                () = async { let _ = next.peek().await; } => writing.await?,
             }
         }
         write_network_response(

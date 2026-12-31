@@ -144,19 +144,24 @@ where
                     response = stream.next() => response.map_err(SeaClientError::from)?,
                 };
                 let response = response.ok_or_else(|| SeaClientError::new(super::SeaClientErrorReason::UnexpectedResponse))?;
-                if matches!(&response, Response::BlobTree { payload, .. } if payload.len() > protocol::LOAD_CONTENT_MAX_ITEM_BYTES) {
-                    return Err(SeaClientError::new(super::SeaClientErrorReason::UnexpectedResponse));
-                }
-                if let Response::Error { kind, message } = response {
-                    return Err(SeaClientError::new(super::SeaClientErrorReason::Service(kind, message)));
-                }
-                let is_content = matches!(response, Response::BlobTree { .. } | Response::LoadContentComplete | Response::LoadContentError { .. });
-                let terminal = matches!(response, Response::LoadContentComplete | Response::LoadContentError { .. } | Response::Error { .. });
-                let target = if is_content { &content } else { &events };
+                let (target, remaining, terminal) = match response {
+                    Response::Error { kind, message } => {
+                        return Err(SeaClientError::new(super::SeaClientErrorReason::Service(kind, message)));
+                    }
+                    Response::BlobTree { ref payload, .. } => {
+                        if payload.len() > protocol::LOAD_CONTENT_MAX_ITEM_BYTES {
+                            return Err(SeaClientError::new(super::SeaClientErrorReason::UnexpectedResponse));
+                        }
+                        (&content, &mut content_bytes, false)
+                    }
+                    Response::LoadContentComplete | Response::LoadContentError { .. } => {
+                        (&content, &mut content_bytes, true)
+                    }
+                    _ => (&events, &mut event_bytes, false),
+                };
                 if target.is_closed() {
                     continue;
                 }
-                let remaining = if is_content { &mut content_bytes } else { &mut event_bytes };
                 *remaining = remaining.checked_sub(protocol::load_response_bytes(&response))
                     .ok_or_else(|| SeaClientError::new(super::SeaClientErrorReason::UnexpectedResponse))?;
                 if !terminal && target.capacity() <= 1 {

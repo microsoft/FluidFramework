@@ -306,6 +306,13 @@ fn payload(sequence: usize, bytes: usize) -> Bytes {
     Bytes::from(result)
 }
 
+/// Selects a nearest-rank latency from sorted samples, returning `None` for empty windows.
+fn percentile(sorted: &[f64], percent: usize) -> Option<f64> {
+    sorted
+        .get((sorted.len() * percent).div_ceil(100).saturating_sub(1))
+        .copied()
+}
+
 /// Selects creation or opening of an archive before service identity allocation.
 fn session_open(archive: Bytes, create: bool) -> SessionOpen {
     SessionOpen {
@@ -671,28 +678,14 @@ where
         }
     }
     latencies.sort_by(f64::total_cmp);
-    let percentile = |percent: usize| {
-        latencies
-            .get((latencies.len() * percent).div_ceil(100).saturating_sub(1))
-            .copied()
-    };
     acknowledgment_latencies.sort_by(f64::total_cmp);
-    let acknowledgment_percentile = |percent: usize| {
-        acknowledgment_latencies
-            .get(
-                (acknowledgment_latencies.len() * percent)
-                    .div_ceil(100)
-                    .saturating_sub(1),
-            )
-            .copied()
-    };
     for task in tasks {
         task.abort();
     }
     Ok(
-        json!({"type":"result", "sent":sent,"measuredSent":measured_sent,"deliveredInWindow":delivered,"missing":missing,"errors":errors,"pendingAtEnd":pending_at_end,"maxPending":max_pending,"maxScheduleLagMilliseconds":max_lag,"latencyMilliseconds":{"median":percentile(50),"p95":percentile(95),"max":latencies.last()},"acknowledged":acknowledged,"backlog":backlog,"observerDeliveryEpochMicros":observer_delivery_epoch_micros,"measurementClock":clock.report(),
+        json!({"type":"result", "sent":sent,"measuredSent":measured_sent,"deliveredInWindow":delivered,"missing":missing,"errors":errors,"pendingAtEnd":pending_at_end,"maxPending":max_pending,"maxScheduleLagMilliseconds":max_lag,"latencyMilliseconds":{"median":percentile(&latencies, 50),"p95":percentile(&latencies, 95),"max":latencies.last()},"acknowledged":acknowledged,"backlog":backlog,"observerDeliveryEpochMicros":observer_delivery_epoch_micros,"measurementClock":clock.report(),
         "acknowledgedInWindow":acknowledged_in_window,"acknowledgmentEpochMicros":acknowledgment_epoch_micros,
-        "acknowledgmentLatencyMilliseconds":{"median":acknowledgment_percentile(50),"p95":acknowledgment_percentile(95),"max":acknowledgment_latencies.last()},
+        "acknowledgmentLatencyMilliseconds":{"median":percentile(&acknowledgment_latencies, 50),"p95":percentile(&acknowledgment_latencies, 95),"max":acknowledgment_latencies.last()},
         "maxInFlight":max_in_flight,"documentCount":states.len(),"readerOutcomes":reader_outcomes,"shedMissing":shed_missing}),
     )
 }

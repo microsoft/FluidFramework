@@ -252,9 +252,10 @@ impl Journal for PostgresJournal {
         }
         let count =
             i64::try_from(records.len()).map_err(|_| Error::rejected("PostgreSQL batch count"))?;
-        if self.record_count.checked_add(count).is_none() {
-            return Err(Error::rejected("PostgreSQL record ordinal exhausted"));
-        }
+        let next_count = self
+            .record_count
+            .checked_add(count)
+            .ok_or_else(|| Error::rejected("PostgreSQL record ordinal exhausted"))?;
         let payloads: Vec<_> = records.iter().map(Bytes::as_ref).collect();
         let rows = self.client()?.query_typed(
             "WITH next AS (
@@ -274,7 +275,7 @@ impl Journal for PostgresJournal {
             ));
         }
         let mut locations = Vec::with_capacity(rows.len());
-        for (expected, row) in (self.record_count + 1..=self.record_count + count).zip(rows) {
+        for (expected, row) in (self.record_count + 1..=next_count).zip(rows) {
             let ordinal: i64 = row.get(0);
             if ordinal != expected {
                 return Err(Error::new(
@@ -287,7 +288,7 @@ impl Journal for PostgresJournal {
                     .map_err(|_| Error::new(ErrorKind::Ambiguous, "PostgreSQL record ordinal"))?,
             );
         }
-        self.record_count += count;
+        self.record_count = next_count;
         Ok(locations)
     }
     async fn read(&mut self, location: u64) -> Result<Bytes> {

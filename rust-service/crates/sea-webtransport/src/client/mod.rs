@@ -333,7 +333,6 @@ where
             )));
         };
         self.state.set_authority(authority.clone())?;
-        responses.stream.end_request();
         Ok(EventStream {
             limits: self.limits.intersect(limits),
             session,
@@ -835,20 +834,21 @@ where
             request,
             Request::Submit { .. } | Request::AnnounceMembership { .. }
         );
-        let mut result = self.exchange(request).await;
-        if matches!(&result, Ok(response) if !matches!(response, Response::Error { .. })) {
-            self.stream.end_request();
-            self.terminal = false;
-        } else if result.is_err() {
-            result = self.stream.cancel_on_error(result).await;
-        } else if let Err(cleanup) = self.stream.cancel().await {
-            result = result.and_then(|response| {
-                Err(
-                    ClientError::new(ClientErrorReason::UnexpectedResponse(response))
-                        .with_additional_error(cleanup),
-                )
-            });
-        }
+        let result = match self.exchange(request).await {
+            Err(error) => self.stream.cancel_on_error(Err(error)).await,
+            Ok(response @ Response::Error { .. }) => match self.stream.cancel().await {
+                Ok(()) => Ok(response),
+                Err(cleanup) => Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
+                    response,
+                ))
+                .with_additional_error(cleanup)),
+            },
+            Ok(response) => {
+                self.stream.end_request();
+                self.terminal = false;
+                Ok(response)
+            }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if appending {
             return result.map_err(ClientError::ambiguous_timeout);
@@ -910,19 +910,7 @@ where
         if self.terminal {
             return self.stream.cancel().await;
         }
-        self.state.check_connected()?;
-
-        let request = Request::Close;
-        let outgoing = protocol::encode_request_frame(StreamRole::Author, &request, self.limits)?;
-        self.stream.begin_request();
-        self.stream.send(&outgoing).await?;
-        let frame = self
-            .stream
-            .receive()
-            .await?
-            .ok_or(ClientError::new(ClientErrorReason::ResponseEnded))?;
-
-        let response = protocol::decode_response_network_frame(StreamRole::Author, &frame)?;
+        let response = self.exchange(Request::Close).await?;
         if response != Response::Acknowledged {
             return Err(ClientError::new(ClientErrorReason::UnexpectedResponse(
                 response,
@@ -996,13 +984,13 @@ where
         let frame = self.stream.receive().await?;
         if let Some(frame) = frame {
             let response = protocol::decode_response_network_frame(self.role, &frame)?;
-            if self.subscription {
+            let complete = response == Response::ResponseComplete;
+            if self.subscription || complete {
                 self.stream.end_request();
             }
-            if response != Response::ResponseComplete {
+            if !complete {
                 return Ok(Some(response));
             }
-            self.stream.end_request();
         } else if self.role == StreamRole::Content {
             self.ended = true;
             return Err(ClientError::new(ClientErrorReason::ResponseEnded));

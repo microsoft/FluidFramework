@@ -73,7 +73,7 @@ impl<E> LiveCachePressure<E> {
         payload_bytes: usize,
     ) -> Result<bool, SessionError<E>> {
         let cache = self.cache.upgrade().ok_or(SessionError::Closed)?;
-        let removed = {
+        {
             let mut state = cache.state.lock().expect("live cache lock");
             if let Some(terminal) = &state.terminal {
                 return Err(terminal.error());
@@ -87,25 +87,20 @@ impl<E> LiveCachePressure<E> {
                 .filter(|(_, claim)| claim.attached && claim.cursor < state.head)
                 .min_by_key(|(_, claim)| claim.cursor)
                 .map(|(id, _)| *id);
-            if let Some(id) = selected {
-                let claim = state
-                    .subscriptions
-                    .remove(&id)
-                    .expect("selected live claim");
-                *claim.terminal.lock().expect("subscription terminal lock") =
-                    Some(Terminal::Revoked);
-                state.claims -= 1;
-                state.reclaim();
-                true
-            } else {
-                false
-            }
-        };
-        if removed {
-            cache.notify_pressure();
-            cache.notify();
+            let Some(id) = selected else {
+                return Ok(false);
+            };
+            let claim = state
+                .subscriptions
+                .remove(&id)
+                .expect("selected live claim");
+            *claim.terminal.lock().expect("subscription terminal lock") = Some(Terminal::Revoked);
+            state.claims -= 1;
+            state.reclaim();
         }
-        Ok(removed)
+        cache.notify_pressure();
+        cache.notify();
+        Ok(true)
     }
 
     /// Waits until either the entry count or the payload byte count exceeds its target.
@@ -614,20 +609,18 @@ impl<E: Send + Sync + 'static> Subscription<E> {
         let index = state
             .entries
             .partition_point(|event| Some(event.committed.position) <= cursor);
-        let event = state.entries.get(index).cloned();
-        if let Some(event) = &event {
-            state
-                .subscriptions
-                .get_mut(&self.id)
-                .expect("active subscription")
-                .cursor = Some(event.committed.position);
-            state.reclaim();
-        }
+        let Some(event) = state.entries.get(index).cloned() else {
+            return Ok(None);
+        };
+        state
+            .subscriptions
+            .get_mut(&self.id)
+            .expect("active subscription")
+            .cursor = Some(event.committed.position);
+        state.reclaim();
         drop(state);
-        if event.is_some() {
-            self.cache.notify_pressure();
-        }
-        Ok(event)
+        self.cache.notify_pressure();
+        Ok(Some(event))
     }
 }
 

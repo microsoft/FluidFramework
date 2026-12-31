@@ -273,23 +273,17 @@ impl<Store: Archive<Position = EventPosition, Error = MemoryStorageError> + 'sta
             .await
             .map_err(FaultError::Backend)?;
         match failure {
-            Failure::GateAfter => self.faults.release.notified().await,
+            Failure::GateAfter => {
+                self.faults.release.notified().await;
+                return Ok(result);
+            }
             Failure::FailHead => self.faults.fail_head.store(true, Ordering::SeqCst),
             Failure::FailRead => self.faults.fail_read.store(true, Ordering::SeqCst),
             Failure::FailLookup => self.faults.fail_lookup.store(true, Ordering::SeqCst),
-            _ => {}
+            Failure::AmbiguousCommitted => {}
+            _ => return Ok(result),
         }
-        if matches!(
-            failure,
-            Failure::AmbiguousCommitted
-                | Failure::FailHead
-                | Failure::FailRead
-                | Failure::FailLookup
-        ) {
-            Err(FaultError::Injected(ErrorKind::Ambiguous))
-        } else {
-            Ok(result)
-        }
+        Err(FaultError::Injected(ErrorKind::Ambiguous))
     }
 
     /// Stops at a real append failure; grouped ambiguity reports errors for the committed prefix.

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    ops::Bound,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -217,9 +218,7 @@ impl<J: Journal> State<J> {
                     return output;
                 }
             };
-            if (group.len() == MAX_BATCH_RECORDS || bytes + encoded.len() + 4 > MAX_BATCH_BYTES)
-                && !group.is_empty()
-            {
+            if group.len() == MAX_BATCH_RECORDS || bytes + encoded.len() + 4 > MAX_BATCH_BYTES {
                 if !self.flush_group(&mut group, &mut output).await {
                     return output;
                 }
@@ -309,13 +308,8 @@ impl<J: Journal> State<J> {
     /// Fetches a bounded page of indexed events, including sparse physical journal locations.
     pub(crate) async fn event_page(
         &mut self,
-        after: Option<EventPosition>,
-        stop: Option<EventPosition>,
+        bounds: (Bound<EventPosition>, Bound<EventPosition>),
     ) -> Result<Vec<CommittedEvent>> {
-        let bounds = (
-            after.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded),
-            stop.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Included),
-        );
         let mut bytes = 0;
         let indexed: Vec<_> = self
             .index

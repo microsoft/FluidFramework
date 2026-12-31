@@ -321,6 +321,15 @@ impl AzureJournal {
         Ok(())
     }
 
+    /// Uses the current append position for the active segment and the manifest for sealed ones.
+    fn segment_length(&self, index: usize) -> u64 {
+        if index + 1 == self.segments.len() {
+            self.length
+        } else {
+            self.segments[index].sealed
+        }
+    }
+
     /// Fetches a bounded segment and verifies its sealed boundary when applicable.
     async fn read_segment(&self, index: usize) -> Result<Bytes> {
         let response = self
@@ -338,12 +347,7 @@ impl AzureJournal {
             usize::try_from(SEGMENT_BYTES).expect("segment bound"),
         )
         .await?;
-        let expected = if index + 1 == self.segments.len() {
-            self.length
-        } else {
-            self.segments[index].sealed
-        };
-        if bytes.len() as u64 != expected {
+        if bytes.len() as u64 != self.segment_length(index) {
             return Err(Error::corrupt("Azure segment boundary mismatch"));
         }
         Ok(bytes)
@@ -476,14 +480,15 @@ impl Journal for AzureJournal {
             .ok_or_else(|| Error::new(ErrorKind::Ambiguous, "Azure append returned no location"))
     }
     async fn append_batch(&mut self, records: Vec<Bytes>) -> Result<Vec<u64>> {
-        let size = sea_remote::batch_size(&records)? as u64;
+        let capacity = sea_remote::batch_size(&records)?;
         if records.is_empty() {
             return Ok(Vec::new());
         }
+        let size = capacity as u64;
         if self.blocks >= self.segment_blocks || self.length + size > SEGMENT_BYTES {
             self.rollover().await?;
         }
-        let mut frame = BytesMut::with_capacity(usize::try_from(size).expect("bounded group"));
+        let mut frame = BytesMut::with_capacity(capacity);
         let base = (self.segments.len() as u64 - 1) * LOCATION_STRIDE + self.length;
         let mut locations = Vec::with_capacity(records.len());
         for record in records {
@@ -596,12 +601,8 @@ impl Journal for AzureJournal {
                 boundary = next;
                 end += 1;
             }
-            let extent = if index + 1 == self.segments.len() {
-                self.length
-            } else {
-                self.segments[index].sealed
-            };
-            if boundary - index as u64 * LOCATION_STRIDE > extent {
+            let segment_end = boundary - index as u64 * LOCATION_STRIDE;
+            if segment_end > self.segment_length(index) {
                 return Err(Error::corrupt("Azure page exceeds segment boundary"));
             }
             let response = self
@@ -612,11 +613,7 @@ impl Journal for AzureJournal {
                     &[],
                     Headers::from([(
                         "range".into(),
-                        format!(
-                            "bytes={}-{}",
-                            first % LOCATION_STRIDE,
-                            boundary - index as u64 * LOCATION_STRIDE - 1
-                        ),
+                        format!("bytes={}-{}", first % LOCATION_STRIDE, segment_end - 1),
                     )]),
                     Bytes::new(),
                 )
@@ -647,12 +644,9 @@ impl Journal for AzureJournal {
         Ok(output)
     }
     async fn scan(&mut self, after: Option<u64>) -> Result<Vec<(u64, Bytes)>> {
-        let mut index = usize::try_from(after.map_or(0, |p| p / LOCATION_STRIDE))
+        let start = usize::try_from(after.map_or(0, |p| p / LOCATION_STRIDE))
             .map_err(|_| Error::corrupt("Azure scan index"))?;
-        loop {
-            if index >= self.segments.len() {
-                return Ok(Vec::new());
-            }
+        for index in start..self.segments.len() {
             let bytes = self.read_segment(index).await?;
             let mut offset = 0;
             let mut page = Vec::new();
@@ -675,8 +669,8 @@ impl Journal for AzureJournal {
             if !page.is_empty() {
                 return Ok(page);
             }
-            index += 1;
         }
+        Ok(Vec::new())
     }
     async fn close(&mut self) -> Result<()> {
         if let Some(heartbeat) = self.heartbeat.take() {

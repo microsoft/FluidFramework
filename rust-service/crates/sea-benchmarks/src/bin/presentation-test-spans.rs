@@ -24,8 +24,8 @@ fn test_attributes(attributes: &[Attribute]) -> bool {
 impl<'syntax> Visit<'syntax> for TestSpans {
     fn visit_item_mod(&mut self, item: &'syntax syn::ItemMod) {
         if test_attributes(&item.attrs) {
-            self.0
-                .push((item.span().start().line, item.span().end().line));
+            let span = item.span();
+            self.0.push((span.start().line, span.end().line));
         } else {
             syn::visit::visit_item_mod(self, item);
         }
@@ -33,8 +33,8 @@ impl<'syntax> Visit<'syntax> for TestSpans {
 
     fn visit_item_fn(&mut self, item: &'syntax syn::ItemFn) {
         if test_attributes(&item.attrs) {
-            self.0
-                .push((item.span().start().line, item.span().end().line));
+            let span = item.span();
+            self.0.push((span.start().line, span.end().line));
         } else {
             syn::visit::visit_item_fn(self, item);
         }

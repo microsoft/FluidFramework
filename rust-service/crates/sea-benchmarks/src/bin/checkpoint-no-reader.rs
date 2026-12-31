@@ -312,17 +312,15 @@ fn display(error: impl std::fmt::Display) -> String {
 /// Chooses concrete factory and session types before entering the common paced workload.
 async fn run_factory_mode<Storage: SeaStorage + 'static>(
     storage: Storage,
-    mode: &str,
+    pass_through: bool,
 ) -> Result<(), String> {
-    match mode {
-        "direct" => exercise(storage, LocalSessionFactory::new).await,
-        "pass-through" => {
-            exercise(storage, |sequencer| {
-                PassThroughFactory::new(LocalSessionFactory::new(sequencer))
-            })
-            .await
-        }
-        _ => Err("unknown factory mode".into()),
+    if pass_through {
+        exercise(storage, |sequencer| {
+            PassThroughFactory::new(LocalSessionFactory::new(sequencer))
+        })
+        .await
+    } else {
+        exercise(storage, LocalSessionFactory::new).await
     }
 }
 
@@ -347,25 +345,26 @@ async fn main() -> Result<(), String> {
     if mode.is_some() && !cfg!(feature = "checkpoint-live-cache") {
         return Err("explicit factory comparisons require --features checkpoint-live-cache".into());
     }
-    let mode = mode.as_deref().unwrap_or("direct");
-    if !matches!(mode, "direct" | "pass-through") {
-        return Err("unknown factory mode".into());
-    }
+    let pass_through = match mode.as_deref() {
+        None | Some("direct") => false,
+        Some("pass-through") => true,
+        _ => return Err("unknown factory mode".into()),
+    };
     let path = Path::new(directory);
     std::fs::create_dir(path).map_err(display)?;
     match backend.as_str() {
-        "memory" => run_factory_mode(MemoryStorage::new(), mode).await,
+        "memory" => run_factory_mode(MemoryStorage::new(), pass_through).await,
         "buffered-file" => {
             run_factory_mode(
                 sea_file::buffered::FileStorage::open(path).map_err(display)?,
-                mode,
+                pass_through,
             )
             .await
         }
         "durable-file" => {
             run_factory_mode(
                 sea_file::durable::DurableStorage::open(path).map_err(display)?,
-                mode,
+                pass_through,
             )
             .await
         }

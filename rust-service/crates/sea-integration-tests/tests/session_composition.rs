@@ -510,8 +510,10 @@ async fn verify_network_factory_facets(
     let departure = next_event(&mut events).await;
     assert_eq!(departure.session_id, first.id);
     assert_eq!(departure.kind, SessionEventKind::Left);
-    let mut parent = snapshot.at_event;
-    for at_event in [joined, departure.committed.position] {
+    for (parent, at_event) in [
+        (snapshot.at_event, joined),
+        (joined, departure.committed.position),
+    ] {
         let publication = SessionSnapshot {
             at_event,
             ..snapshot
@@ -524,7 +526,6 @@ async fn verify_network_factory_facets(
                 .unwrap(),
             publication
         );
-        parent = at_event;
     }
     let position = second
         .session
@@ -1261,10 +1262,11 @@ async fn collaborate<Session, Build>(
     let peer = build(peer_fixture).await;
     verify_history(&peer, &history).await;
     drop(load_peer(&peer, &history, snapshots.last()).await);
-    let mut submission = history.last().unwrap().submission.clone();
-    submission.reference = Some(history.last().unwrap().position);
+    let last = history.last().unwrap();
+    let mut submission = last.submission.clone();
+    submission.reference = Some(last.position);
     let position = peer.submit(submission.clone()).await.unwrap();
-    assert!(position > history.last().unwrap().position);
+    assert!(position > last.position);
     let expected = ExpectedEvent {
         position,
 

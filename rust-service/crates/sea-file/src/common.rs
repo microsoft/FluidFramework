@@ -6,7 +6,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::Arc,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 use tokio::sync::Semaphore;
 
@@ -242,29 +242,21 @@ impl<Item: Send + 'static> Stream for BlockingRead<Item> {
                 Ok((source, result))
             })));
         }
-        match reader.job.as_mut().unwrap().as_mut().poll(context) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(result) => {
-                reader.job = None;
-                match result {
-                    Ok((source, result)) => {
-                        reader.progress = source.progress();
-                        reader.finished = matches!(result, Poll::Ready(None));
-                        reader.source = Some(source);
-                        if result.is_pending()
-                            && reader
-                                .wake
-                                .notified
-                                .swap(false, std::sync::atomic::Ordering::AcqRel)
-                        {
-                            context.waker().wake_by_ref();
-                        }
-                        result
-                    }
-                    Err(error) => Poll::Ready(Some(Err(error))),
-                }
-            }
+        let result = ready!(reader.job.as_mut().unwrap().as_mut().poll(context));
+        reader.job = None;
+        let (source, result) = result?;
+        reader.progress = source.progress();
+        reader.finished = matches!(result, Poll::Ready(None));
+        reader.source = Some(source);
+        if result.is_pending()
+            && reader
+                .wake
+                .notified
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            context.waker().wake_by_ref();
         }
+        result
     }
 }
 

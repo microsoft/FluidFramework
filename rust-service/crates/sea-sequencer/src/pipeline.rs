@@ -60,7 +60,7 @@ pub(super) struct Pipeline<Storage: SeaStorage> {
 }
 
 impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
-    /// Checks quiescence while the caller excludes admission through the lifecycle gate.
+    /// Checks queued and in-flight work. Quiescence requires excluding new admissions.
     pub(super) fn is_empty(&self) -> bool {
         self.queue.lock().expect("pipeline queue lock").outstanding == 0
     }
@@ -100,7 +100,6 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
             .len()
             .saturating_add(session.as_bytes().len())
             .saturating_add(128);
-        let mut input = Some(submission);
         let receiver;
         let mut guard;
         loop {
@@ -124,14 +123,14 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
                     "submission exceeds pipeline byte limit",
                 ));
             }
-            if self.queue.lock().expect("pipeline queue lock").outstanding == 0 {
+            if self.is_empty() {
                 guard = AppendGuard(Some(failed));
                 match self
                     .start_idle(
                         runtime,
                         &mut state,
                         session,
-                        retain_submission(input.take().expect("unadmitted input")),
+                        retain_submission(submission),
                         bytes,
                     )
                     .await
@@ -146,35 +145,31 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
                 }
                 break;
             }
-            let admitted = {
+            {
                 let mut queue = self.queue.lock().expect("pipeline queue lock");
                 if queue.outstanding < ENTRY_LIMIT && bytes <= BYTE_LIMIT - queue.charged_bytes {
                     let (completion, pending) = oneshot::channel();
                     queue.outstanding += 1;
                     queue.charged_bytes += bytes;
                     queue.entries.push_back(Entry {
-                        session: session.clone(),
-                        submission: retain_submission(input.take().expect("unadmitted input")),
+                        session,
+                        submission: retain_submission(submission),
                         bytes,
                         completion,
                     });
-                    Some(pending)
-                } else {
-                    None
+                    drop(queue);
+                    if let Some(cache) = &state.live_cache {
+                        cache.notify();
+                    }
+                    drop(state);
+                    drop(admission);
+                    receiver = pending;
+                    guard = AppendGuard(Some(failed));
+                    break;
                 }
-            };
-            if admitted.is_some()
-                && let Some(cache) = &state.live_cache
-            {
-                cache.notify();
             }
             drop(state);
             drop(admission);
-            if let Some(pending) = admitted {
-                receiver = pending;
-                guard = AppendGuard(Some(failed));
-                break;
-            }
             self.drive(runtime).await;
         }
         drop(membership_admission);
@@ -197,19 +192,7 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
                     }
                     return result;
                 }
-                Either::Right(_) => {
-                    let mut yielded = false;
-                    std::future::poll_fn(|context| {
-                        if yielded {
-                            std::task::Poll::Ready(())
-                        } else {
-                            yielded = true;
-                            context.waker().wake_by_ref();
-                            std::task::Poll::Pending
-                        }
-                    })
-                    .await;
-                }
+                Either::Right(_) => super::yield_once().await,
             }
         }
     }
@@ -243,10 +226,7 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
         let input = event.clone();
         let mut future: MutationFuture<Storage::Error> =
             Box::pin(async move { append_once::<Storage>(&view, input).await });
-        if let std::task::Poll::Ready(result) =
-            std::future::poll_fn(|context| std::task::Poll::Ready(future.as_mut().poll(context)))
-                .await
-        {
+        if let std::task::Poll::Ready(result) = futures_util::poll!(future.as_mut()) {
             return Either::Left(apply_result(state, event, result));
         }
         let (completion, receiver) = oneshot::channel();
@@ -280,7 +260,7 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
     pub(super) async fn drain(&self, runtime: &Arc<Mutex<Runtime<Storage>>>) {
         loop {
             self.drive(runtime).await;
-            if self.queue.lock().expect("pipeline queue lock").outstanding == 0 {
+            if self.is_empty() {
                 break;
             }
         }

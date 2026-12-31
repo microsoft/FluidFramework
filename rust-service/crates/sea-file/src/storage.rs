@@ -2183,10 +2183,6 @@ impl ArchiveCursor for SnapshotCursor {
 }
 
 /// Creates a lazy read retaining the opening, with notifications registered under the published-state lock.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the bounded lazy-read state machine together"
-)]
 fn read<Cursor: ArchiveCursor>(
     opening: Arc<Opening>,
     after: Option<EventPosition>,
@@ -2202,7 +2198,6 @@ fn read<Cursor: ArchiveCursor>(
     let observation = Arc::new(Mutex::new(initial));
     let observed = observation.clone();
     let mut previous = after;
-    let mut initialized = false;
     let mut finished = false;
     let mut reported = None;
     let empty = matches!((after, stop), (Some(after), Some(stop)) if after >= stop);
@@ -2219,16 +2214,12 @@ fn read<Cursor: ArchiveCursor>(
             }
         };
         waker.register(context.waker());
-        let head = Cursor::head(&state);
-        if !initialized {
-            if !empty
-                && (after.is_some_and(|bound| Some(bound) > head)
-                    || stop.is_some_and(|bound| Some(bound) > head))
-            {
+        if reported.is_none() {
+            let head = Cursor::head(&state);
+            if !empty && (after > head || stop > head) {
                 finished = true;
                 return Poll::Ready(Some(Err(FileStorageError::InvalidPosition)));
             }
-            initialized = true;
             state.readers.retain(|reader| reader.strong_count() != 0);
             state.readers.push(Arc::downgrade(&waker));
         }
@@ -2259,11 +2250,9 @@ fn read<Cursor: ArchiveCursor>(
         };
         let progress = observe(latest, next.as_ref().map(Cursor::position), previous, empty);
         *observed.lock().expect("reader observation lock") = progress.clone();
-        if reported.is_none() {
-            reported = Some(progress.clone());
-            return Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress))));
-        }
-        if let Some(candidate) = next {
+        if reported.is_some()
+            && let Some(candidate) = next
+        {
             let position = Cursor::position(&candidate);
             let item = match cursor.deliver(&opening, &state, candidate) {
                 Ok(item) => item,
@@ -2284,7 +2273,7 @@ fn read<Cursor: ArchiveCursor>(
             reported = Some(progress.clone());
             return Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress))));
         }
-        if stop.is_some() || empty {
+        if stop.is_some() {
             finished = true;
             Poll::Ready(None)
         } else {

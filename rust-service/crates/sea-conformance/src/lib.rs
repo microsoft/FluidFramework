@@ -314,7 +314,7 @@ async fn check_tree_publication<Storage: SeaStorage>(view: &View<Storage>) -> Bl
         .put_blob(Bytes::from_static(b"missing"))
         .await
         .unwrap();
-    for node in [incomplete, parent.clone(), parent] {
+    for node in [&incomplete, &parent, &parent] {
         assert!(
             matches!(view.blobs().publish_node(node.clone()).await.unwrap(),
             NodePublication::Stored(handle) if handle.id() == BlobTreeId::from(node.id()))

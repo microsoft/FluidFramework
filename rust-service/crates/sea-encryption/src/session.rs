@@ -163,15 +163,13 @@ impl<Session: SeaAuthorSession, Keys: KeyProvider + Clone + 'static, Nonces: Non
 {
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
         let mut terminal = self.begin_append().await?;
-        let result = self
+        let position = self
             .inner
             .announce_membership(metadata)
             .await
-            .map_err(EncryptionError::Store);
-        if result.is_ok() {
-            *terminal = false;
-        }
-        result
+            .map_err(EncryptionError::Store)?;
+        *terminal = false;
+        Ok(position)
     }
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error> {
         let mut terminal = self.begin_append().await?;

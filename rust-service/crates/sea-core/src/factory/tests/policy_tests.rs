@@ -245,10 +245,10 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
     let mut refused = session.read(Some(EventPosition::new(7)), None);
     assert_eq!(refused.progress().previous, Some(EventPosition::new(7)));
     assert!(matches!(
-        ready(Box::pin(refused.next())),
+        ready(refused.next()),
         Some(Err(PolicyError::Policy(Refused)))
     ));
-    assert!(ready(Box::pin(refused.next())).is_none());
+    assert!(ready(refused.next()).is_none());
     assert!(matches!(
         ready(session.load(LoadStart::LatestSnapshot, BlobTreeHint::default())),
         Err(PolicyError::Policy(Refused))
@@ -281,13 +281,10 @@ fn reader_refusal_covers_load_but_not_bounded_history_or_snapshot_lookup() {
     assert_eq!(*source.load_hint.lock().unwrap(), hint);
     let snapshot = loaded.snapshot.unwrap();
     assert_eq!(
-        ready(Box::pin(loaded.content.next()))
-            .unwrap()
-            .unwrap()
-            .id(),
+        ready(loaded.content.next()).unwrap().unwrap().id(),
         snapshot.root
     );
-    assert!(ready(Box::pin(loaded.content.next())).is_none());
+    assert!(ready(loaded.content.next()).is_none());
     assert_eq!(snapshot, TestSession::snapshot());
     assert_eq!(
         loaded.events.progress().status,
@@ -312,7 +309,7 @@ fn reader_permits_cover_pending_loads_owned_streams_and_cancellation() {
     ));
     let mut refused = session.read(Some(EventPosition::new(7)), None);
     assert!(matches!(
-        ready(Box::pin(refused.next())),
+        ready(refused.next()),
         Some(Err(PolicyError::Policy(Refused)))
     ));
     assert_eq!(*source.calls.lock().unwrap(), ["load"]);
@@ -402,7 +399,7 @@ fn body_operations_forward_without_bypassing_live_reader_admission() {
         vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
         BlobTreeHint::default(),
     );
-    assert!(ready(Box::pin(content.next())).unwrap().is_err());
+    assert!(ready(content.next()).unwrap().is_err());
     assert_eq!(
         source.calls.lock().unwrap().last(),
         Some(&"open_blob_trees")
@@ -681,26 +678,26 @@ fn all_facets_preserve_source_errors_and_control_bypasses_pressure() {
     assert_eq!(policy.capacity.lock().unwrap().requests, 0);
     policy.blocked.store(true, Ordering::SeqCst);
     source_error(
-        ready(Box::pin(
+        ready(
             session
                 .get_blob_trees(
                     vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
                     BlobTreeHint::default(),
                 )
                 .next(),
-        ))
+        )
         .unwrap(),
         &source.error,
     );
     source_error(
-        ready(Box::pin(
+        ready(
             session
                 .get_blob_trees(
                     vec![BlobTreeId::from(BlobTreeNodeId::for_encoded_bytes(b"node"))],
                     BlobTreeHint::default(),
                 )
                 .next(),
-        ))
+        )
         .unwrap(),
         &source.error,
     );
@@ -791,13 +788,13 @@ fn stream_maps_progress_and_classified_failure_then_immediately_releases_source(
     assert_eq!(policy.readers.load(Ordering::SeqCst), 1);
     assert_eq!(stream.progress(), progress);
     assert!(
-        matches!(ready(Box::pin(stream.next())), Some(Ok(MonitoredStreamItem::Progress(value))) if value == progress)
+        matches!(ready(stream.next()), Some(Ok(MonitoredStreamItem::Progress(value))) if value == progress)
     );
-    source_error(ready(Box::pin(stream.next())).unwrap(), &source.error);
+    source_error(ready(stream.next()).unwrap(), &source.error);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     assert_eq!(policy.readers.load(Ordering::SeqCst), 0);
     assert_eq!(stream.progress(), progress);
-    assert!(ready(Box::pin(stream.next())).is_none());
+    assert!(ready(stream.next()).is_none());
 }
 
 #[test]
@@ -820,14 +817,14 @@ fn stream_end_releases_source_and_reader_permit_and_preserves_final_progress() {
     let mut stream = session.read(Some(EventPosition::new(7)), None);
     assert_eq!(policy.readers.load(Ordering::SeqCst), 1);
     assert!(
-        matches!(ready(Box::pin(stream.next())), Some(Ok(MonitoredStreamItem::Progress(value))) if value == progress)
+        matches!(ready(stream.next()), Some(Ok(MonitoredStreamItem::Progress(value))) if value == progress)
     );
     assert_eq!(drops.load(Ordering::SeqCst), 0);
-    assert!(ready(Box::pin(stream.next())).is_none());
+    assert!(ready(stream.next()).is_none());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     assert_eq!(policy.readers.load(Ordering::SeqCst), 0);
     progress.status = MonitoredStreamStatus::AwaitingNewItems;
     assert_eq!(stream.progress(), progress);
-    assert!(ready(Box::pin(stream.next())).is_none());
+    assert!(ready(stream.next()).is_none());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
 }

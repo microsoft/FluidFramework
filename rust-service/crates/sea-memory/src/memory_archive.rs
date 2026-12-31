@@ -78,42 +78,37 @@ struct MemoryRead<Item> {
     stop_after: Option<EventPosition>,
     /// Notification registered under the same lock used by append.
     waker: Arc<AtomicWaker>,
-    /// Bounds have been checked against an authoritative initialization head.
-    initialized: bool,
     /// Terminal completion or failure has been returned.
     finished: bool,
     /// Empty ranges complete without validating future bounds or waiting.
     empty: bool,
-    /// Last emitted observation prevents repeated progress-only delivery.
+    /// First progress delivery completes initialization; later observations suppress duplicates.
     reported: Option<MonitoredStreamProgress<EventPosition>>,
 }
 
 impl<Item> MemoryRead<Item> {
-    /// Computes a coherent observation without advancing the delivered cursor.
+    /// Observes a validated range without advancing the delivered cursor.
     fn observe(&self, data: &ArchiveData<Item>) -> MonitoredStreamProgress<EventPosition> {
         let mut latest_known = self.previous;
-        let mut status = MonitoredStreamStatus::StreamingBacklog;
-        if self.initialized {
-            let upper = self.stop_after.map_or(Unbounded, Included);
-            if !self.empty {
-                latest_known = latest_known.max(
-                    data.entries
-                        .range((Unbounded, upper))
-                        .next_back()
-                        .map(|(position, _)| *position),
-                );
-            }
-            status = if latest_known == self.previous {
-                MonitoredStreamStatus::AwaitingNewItems
-            } else {
-                let lower = self.previous.map_or(Unbounded, Excluded);
-                if data.entries.range((lower, upper)).take(2).count() > 1 {
-                    MonitoredStreamStatus::FallenBehind
-                } else {
-                    MonitoredStreamStatus::StreamingBacklog
-                }
-            };
+        let upper = self.stop_after.map_or(Unbounded, Included);
+        if !self.empty {
+            latest_known = latest_known.max(
+                data.entries
+                    .range((Unbounded, upper))
+                    .next_back()
+                    .map(|(position, _)| *position),
+            );
         }
+        let status = if latest_known == self.previous {
+            MonitoredStreamStatus::AwaitingNewItems
+        } else {
+            let lower = self.previous.map_or(Unbounded, Excluded);
+            if data.entries.range((lower, upper)).take(2).count() > 1 {
+                MonitoredStreamStatus::FallenBehind
+            } else {
+                MonitoredStreamStatus::StreamingBacklog
+            }
+        };
         MonitoredStreamProgress {
             previous: self.previous,
             latest_known,
@@ -132,23 +127,15 @@ impl<Item: Clone + Unpin> Stream for MemoryRead<Item> {
         }
         let mut data = this.data.lock().expect("archive lock");
         this.waker.register(context.waker());
-        if !this.initialized {
+        if this.reported.is_none() {
             let head = data.head();
-            if !this.empty
-                && (this.previous.is_some_and(|bound| Some(bound) > head)
-                    || this.stop_after.is_some_and(|bound| Some(bound) > head))
-            {
+            if !this.empty && (this.previous > head || this.stop_after > head) {
                 this.finished = true;
                 return Poll::Ready(Some(Err(MemoryStorageError::InvalidPosition)));
             }
-            this.initialized = true;
             data.readers.retain(|reader| reader.strong_count() != 0);
             data.readers.push(Arc::downgrade(&this.waker));
-            let progress = this.observe(&data);
-            this.reported = Some(progress.clone());
-            return Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress))));
-        }
-        if !this.empty {
+        } else if !this.empty {
             let lower = this.previous.map_or(Unbounded, Excluded);
             let upper = this.stop_after.map_or(Unbounded, Included);
             if let Some((position, item)) = data.entries.range((lower, upper)).next() {
@@ -161,7 +148,7 @@ impl<Item: Clone + Unpin> Stream for MemoryRead<Item> {
             this.reported = Some(progress.clone());
             return Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress))));
         }
-        if this.empty || this.stop_after.is_some() {
+        if this.stop_after.is_some() {
             this.finished = true;
             Poll::Ready(None)
         } else {
@@ -176,7 +163,15 @@ impl<Item: Clone + Unpin> MonitoredStream for MemoryRead<Item> {
     type Error = MemoryStorageError;
 
     fn progress(&self) -> MonitoredStreamProgress<Self::Position> {
-        self.observe(&self.data.lock().expect("archive lock"))
+        let data = self.data.lock().expect("archive lock");
+        if self.reported.is_none() {
+            return MonitoredStreamProgress {
+                previous: self.previous,
+                latest_known: self.previous,
+                status: MonitoredStreamStatus::StreamingBacklog,
+            };
+        }
+        self.observe(&data)
     }
 }
 
@@ -192,7 +187,6 @@ pub(crate) fn read<Item: Clone + Send + Unpin + 'static>(
         previous: after,
         stop_after,
         waker: Arc::new(AtomicWaker::new()),
-        initialized: false,
         finished: false,
         empty: matches!((after, stop_after), (Some(after), Some(stop)) if after >= stop),
         reported: None,

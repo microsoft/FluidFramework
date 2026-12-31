@@ -72,8 +72,7 @@ async fn recover(session: &CounterSession) -> Result<i64, &'static str> {
         .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
         .await
         .expect("load");
-    let mut value = 0_i64;
-    if let Some(snapshot) = load.snapshot {
+    let mut value = if let Some(snapshot) = load.snapshot {
         let BlobTreeIdKind::Blob(root) = snapshot.root.kind() else {
             panic!("counter snapshot root must be a blob");
         };
@@ -87,11 +86,13 @@ async fn recover(session: &CounterSession) -> Result<i64, &'static str> {
             panic!("counter snapshot content must be a blob");
         };
         assert_eq!(id, root);
-        value = decode_counter_value(
+        decode_counter_value(
             bytes.as_ref(),
             "counter snapshot must contain exactly 8 bytes",
-        )?;
-    }
+        )?
+    } else {
+        0
+    };
     let mut events = load.events;
     while let Some(item) = events.next().await {
         match item.expect("load item") {

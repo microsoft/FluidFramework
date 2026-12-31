@@ -312,7 +312,7 @@ mod tests {
     };
 
     use futures_core::Stream;
-    use futures_util::{StreamExt, task::noop_waker};
+    use futures_util::{FutureExt, StreamExt, task::noop_waker};
 
     use super::*;
     use crate::{
@@ -690,14 +690,10 @@ mod tests {
     }
 
     /// Polls a fixture operation known to complete without an executor.
-    fn ready<T>(mut future: SessionFuture<'_, T>) -> T {
-        match future
-            .as_mut()
-            .poll(&mut Context::from_waker(&noop_waker()))
-        {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("fixture unexpectedly suspended"),
-        }
+    fn ready<T>(future: impl Future<Output = T>) -> T {
+        future
+            .now_or_never()
+            .expect("fixture unexpectedly suspended")
     }
 
     /// Checks object safety for the session factory.
@@ -798,14 +794,14 @@ mod tests {
             &source.error,
         );
         assert_error(
-            ready(Box::pin(
+            ready(
                 session
                     .get_blob_trees(
                         vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
                         BlobTreeHint::default(),
                     )
                     .next(),
-            ))
+            )
             .unwrap(),
             &source.error,
         );
@@ -814,14 +810,14 @@ mod tests {
             &source.error,
         );
         assert_error(
-            ready(Box::pin(
+            ready(
                 session
                     .get_blob_trees(
                         vec![BlobTreeId::from(BlobTreeNodeId::for_encoded_bytes(b"node"))],
                         BlobTreeHint::default(),
                     )
                     .next(),
-            ))
+            )
             .unwrap(),
             &source.error,
         );
@@ -901,9 +897,9 @@ mod tests {
                 let mut loaded = ready(session.load(LoadStart::LatestSnapshot, hint)).unwrap();
                 assert_eq!(*source.load_hint.lock().unwrap(), hint);
                 let snapshot = loaded.snapshot.unwrap();
-                let content = ready(Box::pin(loaded.content.next())).unwrap().unwrap();
+                let content = ready(loaded.content.next()).unwrap().unwrap();
                 assert_eq!(content.id(), snapshot.root);
-                assert!(ready(Box::pin(loaded.content.next())).is_none());
+                assert!(ready(loaded.content.next()).is_none());
                 assert_eq!(snapshot, TestSession::snapshot());
                 loaded.events
             } else {
@@ -934,23 +930,23 @@ mod tests {
             &["load_bodies", "load", "read"]
         );
         assert_eq!(std::ptr::from_ref(&*loaded.events).cast::<()>(), address);
-        let item = ready(Box::pin(loaded.content.next())).unwrap().unwrap();
+        let item = ready(loaded.content.next()).unwrap().unwrap();
         assert_eq!(item.id(), loaded.snapshot.unwrap().root);
         let crate::BlobTreeBodyItem::Blob { body, .. } = item else {
             panic!("expected blob");
         };
-        assert_eq!(ready(Box::pin(body.collect())).unwrap(), b"state"[..]);
+        assert_eq!(ready(body.collect()).unwrap(), b"state"[..]);
         drop(loaded.events);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
         assert_error(
-            ready(Box::pin(
+            ready(
                 session
                     .open_blob_trees(
                         vec![BlobTreeId::from(BlobId::for_bytes(b"payload"))],
                         BlobTreeHint::default(),
                     )
                     .next(),
-            ))
+            )
             .unwrap(),
             &source.error,
         );

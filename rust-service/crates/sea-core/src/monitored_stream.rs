@@ -128,9 +128,10 @@ where
         context: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
         let this = self.get_mut();
-        match this.inner.as_mut().poll_next(context) {
+        let result = this.inner.as_mut().poll_next(context);
+        match &result {
             std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Item(item)))) => {
-                if let Some(position) = (this.position_of)(&item) {
+                if let Some(position) = (this.position_of)(item) {
                     if this
                         .progress
                         .latest_known
@@ -146,14 +147,13 @@ where
                         this.progress.status = MonitoredStreamStatus::StreamingBacklog;
                     }
                 }
-                std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Item(item))))
             }
             std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress)))) => {
                 this.progress = progress.clone();
-                std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress))))
             }
-            other => other,
+            _ => {}
         }
+        result
     }
 }
 
@@ -249,20 +249,15 @@ where
         self: Pin<&mut Self>,
         context: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
+        use MonitoredStreamItem::{Item, Progress};
+
         let this = self.get_mut();
-        match this.inner.as_mut().poll_next(context) {
-            std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Item(item)))) => {
-                std::task::Poll::Ready(Some((this.map_data)(item).map(MonitoredStreamItem::Item)))
-            }
-            std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress)))) => {
-                std::task::Poll::Ready(Some(Ok(MonitoredStreamItem::Progress(progress))))
-            }
-            std::task::Poll::Ready(Some(Err(error))) => {
-                std::task::Poll::Ready(Some(Err((this.map_error)(error))))
-            }
-            std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
-            std::task::Poll::Pending => std::task::Poll::Pending,
-        }
+        let next = std::task::ready!(this.inner.as_mut().poll_next(context));
+        std::task::Poll::Ready(next.map(|result| match result {
+            Ok(Item(item)) => (this.map_data)(item).map(Item),
+            Ok(Progress(progress)) => Ok(Progress(progress)),
+            Err(error) => Err((this.map_error)(error)),
+        }))
     }
 }
 

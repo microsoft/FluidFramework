@@ -1,6 +1,6 @@
 //! Benchmark-only pipelined Sea author traffic over independently owned QUIC directions.
 
-use super::{Configuration, State, payload, subscription_was_shed};
+use super::{Configuration, State, payload, percentile, subscription_was_shed};
 use bytes::Bytes;
 use futures_util::TryFutureExt as _;
 use sea_benchmarks::measurement::MeasurementClock;
@@ -634,15 +634,6 @@ pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
         }
     }
     ack_latencies.sort_by(f64::total_cmp);
-    let percentile = |percent: usize| {
-        ack_latencies
-            .get(
-                (ack_latencies.len() * percent)
-                    .div_ceil(100)
-                    .saturating_sub(1),
-            )
-            .copied()
-    };
     let transport_stats = connection_stats(&connection_owners);
     drop((send_owners, connection_owners));
     Ok(
@@ -652,7 +643,7 @@ pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
         "outstandingAtEnd":outstanding_at_end,"outstandingBytesAtEnd":outstanding_bytes_at_end,"drainSeconds":drain_seconds,
         "pendingTransportWriteCalls":pending_write_calls,"pendingTransportWriteSeconds":pending_write_seconds,
         "acknowledgmentEpochMicros":ack_times,"observerDeliveryEpochMicros":delivery_times,
-        "acknowledgmentLatencyMilliseconds":{"median":percentile(50),"p95":percentile(95),"max":ack_latencies.last()},
+        "acknowledgmentLatencyMilliseconds":{"median":percentile(&ack_latencies, 50),"p95":percentile(&ack_latencies, 95),"max":ack_latencies.last()},
         "measurementClock":clock.report(),"backlog":backlog,"transportStats":transport_stats,
         "documentOutcomes":document_outcomes}),
     )

@@ -228,13 +228,8 @@ async fn next<J: Journal>(
             .next()
             .map(|(p, root)| Entry::Snapshot(*p, *root))
     } else {
-        cursor.buffered.extend(
-            state
-                .event_page(cursor.after, cursor.stop)
-                .await?
-                .into_iter()
-                .map(Entry::Event),
-        );
+        let page = state.event_page(bounds).await?;
+        cursor.buffered.extend(page.into_iter().map(Entry::Event));
         cursor.buffered.pop_front()
     };
     if let Some(item) = item {

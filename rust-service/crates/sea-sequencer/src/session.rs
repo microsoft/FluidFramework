@@ -64,6 +64,21 @@ use tokio::sync::{Mutex, RwLockWriteGuard, watch};
 use crate::codec::{decode_committed, encode_membership, encode_submission};
 pub use crate::error::SessionError;
 
+/// Cooperative retry without requiring a native executor or a per-document task.
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|context| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
 /// An experimental live stream paired with its subscription-only revocation capability.
 pub type RevocableLiveRead<E> = (
     ArchiveStream<SessionCommittedEvent, EventPosition, SessionError<E>>,
@@ -406,8 +421,6 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         if committed.minimum_reference < self.minimum_reference
             || committed.minimum_reference > committed.reference
             || committed.minimum_reference > self.applied_through
-            || (committed.kind == SessionEventKind::Application
-                && committed.reference < self.minimum_reference)
         {
             return Err(SessionError::Corrupt("invalid minimum reference floor"));
         }
@@ -470,6 +483,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
     }
 
     /// Retains and settles one service-authored membership mutation.
+    /// For departures, the caller has already removed the member's reference contribution.
     async fn append_membership(
         &mut self,
         session: &SessionId,
@@ -480,9 +494,8 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         let reference = self.applied_through;
         let minimum = self
             .members
-            .iter()
-            .filter(|(identity, _)| kind != SessionEventKind::Left || *identity != session)
-            .map(|(_, member)| member.declared_reference)
+            .values()
+            .map(|member| member.declared_reference)
             .min()
             .unwrap_or(reference);
         let minimum = self.proposed_minimum(minimum, reference);

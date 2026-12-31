@@ -73,7 +73,7 @@ impl KeyProvider for BenchmarkKey {
 }
 
 /// Validated command-line inputs for one benchmark workload.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct Config {
     /// Backend composition to exercise.
     backend: Backend,
@@ -177,7 +177,7 @@ fn parse_command(arguments: &[String]) -> Result<BenchmarkCommand, String> {
 
 /// Runs bounded correctness workloads across every supported backend.
 async fn smoke() -> Result<(), String> {
-    let concurrent = Config {
+    let mut config = Config {
         backend: Backend::Memory,
         fixture: FixtureKind::SmallIncompressible,
         seed: DEFAULT_SEED,
@@ -187,21 +187,20 @@ async fn smoke() -> Result<(), String> {
         repetitions: 1,
         warmups: 0,
     };
-    run_backend(&concurrent).await?;
+    run_backend(&config).await?;
 
-    let mut snapshot = concurrent.clone();
-    snapshot.writers = 1;
-    snapshot.snapshot_frequency = Some(16);
-    run_backend(&snapshot).await?;
-    snapshot.backend = Backend::File;
-    run_backend(&snapshot).await?;
+    config.writers = 1;
+    config.snapshot_frequency = Some(16);
+    for backend in [Backend::Memory, Backend::File] {
+        config.backend = backend;
+        run_backend(&config).await?;
+    }
 
-    let mut integrated = snapshot.clone();
-    integrated.records = 8;
-    integrated.snapshot_frequency = Some(4);
+    config.records = 8;
+    config.snapshot_frequency = Some(4);
     for backend in [Backend::Compression, Backend::Encryption] {
-        integrated.backend = backend;
-        run_backend(&integrated).await?;
+        config.backend = backend;
+        run_backend(&config).await?;
     }
     println!(
         "correctness smoke passed: memory writers=2; memory,file snapshot-frequency=16 records=32; Wave 3 adapters snapshot-frequency=4 records=8"

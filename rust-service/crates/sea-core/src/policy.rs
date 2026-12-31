@@ -429,20 +429,11 @@ impl<S, P, G> Stream for PolicyStream<S, P, G> {
         };
         let result = source.as_mut().poll_next(context);
         this.progress = source.progress();
-        match result {
-            Poll::Ready(Some(Err(error))) => {
-                this.source = None;
-                this.reader_permit = None;
-                Poll::Ready(Some(Err(PolicyError::Source(error))))
-            }
-            Poll::Ready(None) => {
-                this.source = None;
-                this.reader_permit = None;
-                Poll::Ready(None)
-            }
-            Poll::Ready(Some(Ok(item))) => Poll::Ready(Some(Ok(item))),
-            Poll::Pending => Poll::Pending,
+        if let Poll::Ready(None | Some(Err(_))) = result {
+            this.source = None;
+            this.reader_permit = None;
         }
+        result.map_err(PolicyError::Source)
     }
 }
 
@@ -648,7 +639,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaAuthorSession for PolicySession<S, P> 
         let (mut admission, _) = self.admit_write(WriteRequest::Submit(&submission)).await?;
         admission.terminate_on_drop = true;
         let mut source = self.source.submit(submission);
-        let result = poll_fn(|context| {
+        let position = poll_fn(|context| {
             let result = source.as_mut().poll(context);
             if result.is_pending() {
                 admission.release_turn();
@@ -656,11 +647,9 @@ impl<S: SeaSession, P: DocumentPolicy> SeaAuthorSession for PolicySession<S, P> 
             result
         })
         .await
-        .map_err(PolicyError::Source);
-        if result.is_ok() {
-            admission.terminate_on_drop = false;
-        }
-        result
+        .map_err(PolicyError::Source)?;
+        admission.terminate_on_drop = false;
+        Ok(position)
     }
 
     async fn close(&self) -> Result<(), Self::Error> {

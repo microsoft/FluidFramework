@@ -285,13 +285,12 @@ where
         .ok_or(EncryptionError::KeyUnavailable {
             key_id: Some(key_id),
         })?;
-    let nonce_end = nonce_start + NONCE_LENGTH;
     let ciphertext_end = envelope.len() - TAG_LENGTH;
     let mut plaintext = envelope[HEADER_LENGTH..ciphertext_end].to_vec();
     let cipher = Aes256GcmSiv::new((&key.0).into());
     cipher
         .decrypt_in_place_detached(
-            Nonce::from_slice(&envelope[nonce_start..nonce_end]),
+            Nonce::from_slice(&envelope[nonce_start..HEADER_LENGTH]),
             &envelope[..HEADER_LENGTH],
             &mut plaintext,
             Tag::from_slice(&envelope[ciphertext_end..]),
