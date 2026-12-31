@@ -3209,6 +3209,27 @@ describe("TableFactory unit tests", () => {
 			unsubscribe();
 		});
 
+		it("redo restores a column and cell inserted in the same transaction", () => {
+			const { view, undoStack, redoStack, unsubscribe } = makeUndoRedoView();
+			view.initialize(Table.create({ columns: [], rows: [{ id: "row-0", cells: {} }] }));
+			const table = view.root;
+
+			view.runTransaction(() => {
+				table.insertColumns([{ id: "column-0", props: {} }]);
+				table.setCell("row-0", "column-0", { value: "Hello" });
+			});
+			assert.equal(table.columns.length, 1);
+
+			popAndRevert(undoStack);
+			assert.equal(table.columns.length, 0);
+
+			popAndRevert(redoStack);
+			assert.equal(table.columns.length, 1);
+			assert.equal(table.getCell({ row: "row-0", column: "column-0" })?.value, "Hello");
+
+			unsubscribe();
+		});
+
 		it("redo restores a row insertion that was undone", () => {
 			const { view, undoStack, redoStack, unsubscribe } = makeUndoRedoView();
 			view.initialize(Table.create({ columns: [], rows: [] }));
