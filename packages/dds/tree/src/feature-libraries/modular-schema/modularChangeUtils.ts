@@ -556,6 +556,66 @@ function validateAttach(
 }
 
 /** Reports how much of the requested prefix is covered by one chunk or by a gap between chunks. */
+/**
+ * A nested transaction may constrain a node built by the outer transaction. In the squashed
+ * change, its existence depends on the first pre-existing ancestor it is attached under.
+ */
+export function moveConstraintsToInputAncestors(
+	change: ModularChangeset,
+	nodes: ChangeAtomIdBTree<NodeChangeset>,
+): void {
+	if (change.builds === undefined || change.rootNodes.nodeChanges.size === 0) {
+		return;
+	}
+	for (const [key, { nodeExistsConstraint }] of change.nodeChanges.entries()) {
+		if (nodeExistsConstraint === undefined) {
+			continue;
+		}
+		const id = makeChangeAtomId(key[1], key[0]);
+		const target = getInputConstraintTarget(change, id);
+		if (target !== undefined && areEqualChangeAtomIds(id, target)) {
+			continue;
+		}
+		const { nodeExistsConstraint: _, ...rest } = nodeChangeFromId(
+			nodes,
+			change.nodeAliases,
+			id,
+		);
+		nodes.set(key, rest);
+		if (target !== undefined) {
+			const ancestor = nodeChangeFromId(nodes, change.nodeAliases, target);
+			setInChangeAtomIdMap(nodes, target, { ...ancestor, nodeExistsConstraint });
+		}
+	}
+}
+
+function getInputConstraintTarget(change: ModularChangeset, id: NodeId): NodeId | undefined {
+	let target = id;
+	// A build may itself be attached under another build. Bound the walk in case of moves between them.
+	for (let i = 0; i < change.rootNodes.nodeChanges.size; i++) {
+		let parent = getNodeParent(change, target);
+		while (parent.field?.nodeId !== undefined) {
+			parent = getNodeParent(change, parent.field.nodeId);
+		}
+		if (
+			parent.root === undefined ||
+			!hasChunkForIdRange(change.builds, parent.root, 1).value
+		) {
+			break;
+		}
+		const attachId = firstAttachIdFromDetachId(change.rootNodes, parent.root, 1).value;
+		const field = getFirstFieldForAttach(change, attachId, 1).value;
+		if (field === undefined) {
+			break;
+		}
+		if (field.nodeId === undefined) {
+			return undefined; // The document root field is always present.
+		}
+		target = field.nodeId;
+	}
+	return target;
+}
+
 export function hasChunkForIdRange(
 	chunks: ChangeAtomIdBTree<TreeChunk> | undefined,
 	id: ChangeAtomId,
