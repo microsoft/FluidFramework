@@ -1054,9 +1054,6 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		for (const [, branch] of this.#peerLocalBranches) {
 			branch.rebaseOnto(this.trunk, commit);
 		}
-
-		// The metadata for new trunk base revision needs to be deleted before modifying it.
-		this.#commitMetadata.delete(commit.revision);
 	}
 
 	public getLocalCommits(): readonly GraphCommit<TChangeset>[] {
@@ -1186,11 +1183,18 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 		);
 
 		let parentHead: GraphCommit<TChangeset>;
+		let summaryBaseRevision = trunkBaseRevision;
 		if (this.parentBranch === undefined) {
 			const oldestCommitInCollabWindow =
 				this.getClosestTrunkCommit(minSeqNumberToSummarize)[1];
 			// Path construction is exclusive, so we need to use the parent of the oldest commit in the window if it exists
 			parentHead = oldestCommitInCollabWindow.parent ?? oldestCommitInCollabWindow;
+			// A local fork can retain more history than the summary. Peer branches must be
+			// based on the serialized trunk or its implicit root, not on that local prefix.
+			if (parentHead.revision !== trunkBaseRevision) {
+				this.#rebasePeers(parentHead);
+				summaryBaseRevision = parentHead.revision;
+			}
 		} else {
 			parentHead = this.parentBranch.trunk.getHead();
 		}
@@ -1230,7 +1234,7 @@ class SharedBranch<TEditor extends ChangeFamilyEditor, TChangeset, TChangeProces
 					fail(0xad6 /* Expected branch to be based on trunk */);
 
 				const base =
-					ancestor.revision === trunkBaseRevision ? rootRevision : ancestor.revision;
+					ancestor.revision === summaryBaseRevision ? rootRevision : ancestor.revision;
 				return [
 					sessionId,
 					{
