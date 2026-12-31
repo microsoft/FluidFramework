@@ -47,6 +47,23 @@ export function validateGitSha(sha: unknown): void {
 	}
 }
 
+const gitRefPrefix = "refs/";
+
+/**
+ * Rejects Git ref names that are not under `refs/` or that contain empty, `.`, or `..` path segments.
+ * Keep in sync with validateGitRef in historian-base services/restGitService.ts.
+ */
+export function validateGitRef(ref: unknown): void {
+	if (
+		typeof ref !== "string" ||
+		!ref.startsWith(gitRefPrefix) ||
+		ref.includes("\\") ||
+		ref.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+	) {
+		throw new NetworkError(400, "Invalid Git ref.");
+	}
+}
+
 /**
  * Validates that the input encoding is valid
  */

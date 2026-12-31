@@ -347,6 +347,40 @@ describe("isomorphic-git manager", () => {
 		);
 	});
 
+	describe("ref name validation", () => {
+		const canonicalSha = "0123456789abcdef0123456789abcdef01234567";
+		const invalidRefs = [
+			"",
+			"main",
+			"heads/main",
+			"refs/",
+			"/refs/heads/main",
+			"refs/heads/./main",
+			"refs/heads/../main",
+			"refs/heads/..",
+			"refs/heads\\main",
+		];
+
+		for (const ref of invalidRefs) {
+			it(`rejects ref operations with invalid ref ${JSON.stringify(ref)}`, async () => {
+				const repoManager = await repoManagerFactory.create(repoManagerParams);
+				await repoManager.createRef({ ref: "refs/heads/main", sha: canonicalSha });
+				const invalidRefError = { name: "NetworkError", code: 400 };
+
+				await assert.rejects(
+					repoManager.createRef({ ref, sha: canonicalSha }),
+					invalidRefError,
+				);
+				await assert.rejects(
+					repoManager.patchRef(ref, { sha: canonicalSha, force: true }),
+					invalidRefError,
+				);
+				await assert.rejects(repoManager.getRef(ref), invalidRefError);
+				await assert.rejects(repoManager.deleteRef(ref), invalidRefError);
+			});
+		}
+	});
+
 	describe("ref SHA validation", () => {
 		const canonicalSha = "0123456789abcdef0123456789abcdef01234567";
 

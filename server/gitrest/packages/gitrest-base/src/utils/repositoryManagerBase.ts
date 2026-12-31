@@ -14,7 +14,7 @@ import {
 	GitRestLumberEventName,
 	GitRestRepositoryApiCategory,
 } from "./gitrestTelemetryDefinitions";
-import { sizeof } from "./helpers";
+import { sizeof, validateGitRef } from "./helpers";
 
 export interface IRepositoryManagerBaseOptions {
 	/**
@@ -164,6 +164,7 @@ export abstract class RepositoryManagerBase implements IRepositoryManager {
 		refId: string,
 		externalWriterConfig?: IExternalWriterConfig,
 	): Promise<git.IRef> {
+		validateGitRef(refId);
 		return executeApiWithMetric(
 			async () => this.getRefCore(refId, externalWriterConfig),
 			GitRestLumberEventName.RepositoryManager,
@@ -239,6 +240,7 @@ export abstract class RepositoryManagerBase implements IRepositoryManager {
 		createRefParams: git.ICreateRefParams & { force?: boolean },
 		externalWriterConfig?: IExternalWriterConfig,
 	): Promise<git.IRef> {
+		validateGitRef(createRefParams?.ref);
 		return executeApiWithMetric(
 			async () => this.createRefCore(createRefParams, externalWriterConfig),
 			GitRestLumberEventName.RepositoryManager,
@@ -254,6 +256,7 @@ export abstract class RepositoryManagerBase implements IRepositoryManager {
 		patchRefParams: git.IPatchRefParams,
 		externalWriterConfig?: IExternalWriterConfig,
 	): Promise<git.IRef> {
+		validateGitRef(refId);
 		return executeApiWithMetric(
 			async () => this.patchRefCore(refId, patchRefParams, externalWriterConfig),
 			GitRestLumberEventName.RepositoryManager,
@@ -268,6 +271,7 @@ export abstract class RepositoryManagerBase implements IRepositoryManager {
 	}
 
 	public async deleteRef(refId: string): Promise<void> {
+		validateGitRef(refId);
 		return executeApiWithMetric(
 			async () => this.deleteRefCore(refId),
 			GitRestLumberEventName.RepositoryManager,
