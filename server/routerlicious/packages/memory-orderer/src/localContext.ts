@@ -9,6 +9,7 @@ import type {
 	ILogger,
 	IQueuedMessage,
 } from "@fluidframework/server-services-core";
+import { Lumberjack } from "@fluidframework/server-services-telemetry";
 
 /**
  * @internal
@@ -21,7 +22,14 @@ export class LocalContext implements IContext {
 	}
 
 	public error(error: any, errorData: IContextErrorData) {
-		return;
+		const message = `Local lambda error (restart requested: ${errorData.restart}): ${
+			error instanceof Error ? error.message : String(error)
+		}`;
+		if (this.log !== undefined) {
+			this.log.error(message, { ...errorData, error });
+		} else {
+			Lumberjack.error(message, errorData, error);
+		}
 	}
 
 	public pause(offset: number, reason?: any) {

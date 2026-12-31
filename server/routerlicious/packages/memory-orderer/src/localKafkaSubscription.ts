@@ -42,18 +42,17 @@ export class LocalKafkaSubscription extends EventEmitter {
 	}
 
 	public async process() {
-		if (
-			this.queue.length <= this.queueOffset ||
-			this.processing ||
-			this.retryTimer !== undefined ||
-			this.closed
+		while (
+			this.queue.length > this.queueOffset &&
+			!this.processing &&
+			this.retryTimer === undefined &&
+			!this.closed
 		) {
-			return;
-		}
+			const message = this.queue.get(this.queueOffset);
+			if (message === undefined) {
+				return;
+			}
 
-		const message = this.queue.get(this.queueOffset);
-
-		if (message !== undefined) {
 			try {
 				this.processing = true;
 
@@ -79,9 +78,6 @@ export class LocalKafkaSubscription extends EventEmitter {
 				this.processing = false;
 			}
 		}
-
-		// Process the next one
-		this.process().catch((e) => this.handleProcessError(e));
 	}
 
 	private handleProcessError(error: unknown) {

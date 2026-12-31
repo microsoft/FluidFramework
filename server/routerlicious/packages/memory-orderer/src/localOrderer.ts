@@ -41,6 +41,7 @@ import {
 import { getLumberBaseProperties, Lumberjack } from "@fluidframework/server-services-telemetry";
 import { merge } from "lodash";
 
+import { DeltaPersistence } from "./deltaPersistence";
 import type { ILocalOrdererSetup } from "./interfaces";
 import { LocalContext } from "./localContext";
 import { LocalKafka } from "./localKafka";
@@ -49,10 +50,15 @@ import { LocalOrdererConnection } from "./localOrdererConnection";
 import { LocalOrdererSetup } from "./localOrdererSetup";
 import { type IPubSub, type ISubscriber, PubSub, WebSocketSubscriber } from "./pubsub";
 
+// Per-orderer state kept outside the class, so that its declaration is unchanged.
+const deltaPersistenceByOrderer = new WeakMap<LocalOrderer, DeltaPersistence>();
+const closeByOrderer = new WeakMap<LocalOrderer, Promise<void>>();
+
+// Matches the default Deli state, which sequences the first op at 1, and the scribe lambda factory's default.
 const DefaultScribe: IScribe = {
 	lastClientSummaryHead: undefined,
 	logOffset: -1,
-	minimumSequenceNumber: -1,
+	minimumSequenceNumber: 0,
 	protocolState: {
 		members: [],
 		minimumSequenceNumber: 0,
@@ -60,7 +66,7 @@ const DefaultScribe: IScribe = {
 		sequenceNumber: 0,
 		values: [],
 	},
-	sequenceNumber: -1,
+	sequenceNumber: 0,
 	lastSummarySequenceNumber: 0,
 	validParentSummaries: undefined,
 	isCorrupt: false,
@@ -251,11 +257,61 @@ export class LocalOrderer implements IOrderer {
 	}
 
 	public async close() {
-		await this.closeKafkas();
-		this.closeLambdas();
+		// Sequencing stops first. Ops already sequenced then get a bounded time to be persisted before
+		// the remaining resources are released. Every step runs even if an earlier one fails.
+		// Rejects if any step fails, or if ops sequenced by this orderer were not confirmed as persisted.
+		// Later calls return the result of the first.
+		let closeP = closeByOrderer.get(this);
+		if (closeP === undefined) {
+			const persistence = deltaPersistenceByOrderer.get(this);
+			const errors: unknown[] = [];
+			const attempt = async (step: () => Promise<void> | void): Promise<void> => {
+				try {
+					await step();
+				} catch (error) {
+					errors.push(error);
+				}
+			};
+			closeP = (async () => {
+				await attempt(async () => this.rawDeltasKafka.close());
+				await attempt(() => {
+					// Detached first, so that a deli whose close throws is not closed again below.
+					const deli = this.deliLambda;
+					this.deliLambda = undefined;
+					deli?.close();
+				});
+				await attempt(async () => persistence?.drain());
+				await attempt(async () => this.closeKafkas(errors));
+				await attempt(() => this.closeLambdas(errors));
+				await attempt(() => {
+					const unpersisted = persistence?.close();
+					if (unpersisted !== undefined) {
+						throw unpersisted;
+					}
+				});
+				if (errors.length === 1) {
+					throw errors[0];
+				}
+				if (errors.length > 1) {
+					const details = errors
+						.map((error) => (error instanceof Error ? error.message : String(error)))
+						.join("; ");
+					throw Object.assign(
+						new Error(`Errors occurred while closing the local orderer: ${details}`),
+						{ errors },
+					);
+				}
+			})();
+			closeByOrderer.set(this, closeP);
+		}
+		return closeP;
 	}
 
 	public hasPendingWork(): boolean {
+		if (deltaPersistenceByOrderer.get(this)?.hasPendingWork() === true) {
+			return true;
+		}
+
 		if (this.broadcasterLambda?.lambda) {
 			return (this.broadcasterLambda.lambda as BroadcasterLambda).hasPendingWork();
 		}
@@ -270,14 +326,24 @@ export class LocalOrderer implements IOrderer {
 	}
 
 	private setupLambdas() {
+		const persistence = new DeltaPersistence(
+			this.tenantId,
+			this.documentId,
+			this.scriptoriumContext.log,
+		);
+		deltaPersistenceByOrderer.set(this, persistence);
+
 		this.scriptoriumLambda = new LocalLambdaController(
 			this.deltasKafka,
 			this.setup,
 			this.scriptoriumContext,
 			async (lambdaSetup, context) => {
 				const deltasCollection = await lambdaSetup.deltaCollectionP();
-				return new ScriptoriumLambda(deltasCollection, context, undefined, async () =>
-					Promise.resolve(),
+				return new ScriptoriumLambda(
+					persistence.wrapCollection(deltasCollection),
+					context,
+					undefined,
+					async () => Promise.resolve(),
 				);
 			},
 		);
@@ -334,7 +400,7 @@ export class LocalOrderer implements IOrderer {
 					lastCheckpoint,
 					trackingCheckpointManager,
 					undefined,
-					this.deltasKafka,
+					persistence.trackProducer(this.deltasKafka),
 					undefined,
 					this.rawDeltasKafka,
 					this.serviceConfiguration,
@@ -512,34 +578,41 @@ export class LocalOrderer implements IOrderer {
 		}
 	}
 
-	private async closeKafkas() {
-		await Promise.all([this.rawDeltasKafka.close(), this.deltasKafka.close()]);
+	private async closeKafkas(errors: unknown[]): Promise<void> {
+		// Closes both queues, adding any failures to errors.
+		const results = await Promise.allSettled([
+			this.rawDeltasKafka.close(),
+			this.deltasKafka.close(),
+		]);
+		for (const result of results) {
+			if (result.status === "rejected") {
+				errors.push(result.reason);
+			}
+		}
 	}
 
-	private closeLambdas() {
-		if (this.deliLambda) {
-			this.deliLambda.close();
-			this.deliLambda = undefined;
-		}
+	private closeLambdas(errors: unknown[]): void {
+		// Closes every lambda, adding any failures to errors. Each lambda is detached before it is
+		// closed, so a lambda whose close throws neither stops the others from closing nor is closed again.
+		const lambdas = [
+			this.deliLambda,
+			this.scriptoriumLambda,
+			this.scribeLambda,
+			this.broadcasterLambda,
+			this.moiraLambda,
+		];
+		this.deliLambda = undefined;
+		this.scriptoriumLambda = undefined;
+		this.scribeLambda = undefined;
+		this.broadcasterLambda = undefined;
+		this.moiraLambda = undefined;
 
-		if (this.scriptoriumLambda) {
-			this.scriptoriumLambda.close();
-			this.scriptoriumLambda = undefined;
-		}
-
-		if (this.scribeLambda) {
-			this.scribeLambda.close();
-			this.scribeLambda = undefined;
-		}
-
-		if (this.broadcasterLambda) {
-			this.broadcasterLambda.close();
-			this.broadcasterLambda = undefined;
-		}
-
-		if (this.moiraLambda) {
-			this.moiraLambda.close();
-			this.moiraLambda = undefined;
+		for (const lambda of lambdas) {
+			try {
+				lambda?.close();
+			} catch (error) {
+				errors.push(error);
+			}
 		}
 	}
 

@@ -68,6 +68,11 @@ export class LocalLambdaController<T = ILocalOrdererSetup>
 			// In the event a lambda fails to start, retry it
 			this.context.error(ex, { restart: true });
 
+			// Closed while starting, or by the error handler: nothing should restart the lambda.
+			if (this.state === "closed") {
+				return;
+			}
+
 			this.startTimer = setTimeout(() => {
 				this.start().catch((err) => {
 					Lumberjack.error("Error starting local lambda controller", undefined, err);
