@@ -58,6 +58,19 @@ The [inventory](../quality-inventory.md) maps each decision to its promise and e
 
 Stored identities cross the publication, transform and transport boundaries. Frame limits, cancellation and dependency validation must be checked at each distinct owner; a successful round trip does not establish each decision.
 
+## Independent Review
+
+A fresh read-only reviewer inspected the integrated snapshot `4eae090a068` against kickoff across all 18 members, sampling assertions rather than replaying the entire audit.
+It confirmed the scope of the release fix but identified four insufficient checks.
+
+- Remote `8112ee7161c`: holding a release pending did not prove failed flush or failed reopen. Both now check the exact error and provider open count, including retry after the failed reopen.
+- Consumers `5d4c4edecb0`: an immediately successful memory flush could mask a missing call. The pipeline test now controls completion and failure independently of shutdown.
+- Transport `616997b83cc`: clone disposal and EOF did not prove pending promise retention. The WASM example drops a waiter; the browser verifies both queued chunks arrive in order.
+- Coordinator: a demand fallback could return identical content if the initial hint were lost. Opening before publication distinguishes the original stream from a later successful snapshot lookup.
+
+All three follow-up commits merged without conflict. Both focused cancellation tests, all three pipeline tests, the WASM example check and the two explicit Mocha binding cases passed.
+The final formatting, strict Clippy, rustdoc, all-target build and extended gates passed again, including 636 native tests and Chromium's `pending-receive` evidence.
+
 ## Artifact Check
 
 All five reports and 218 unique rows accounted for. No active worker commands. Worktree disposition follows independent review and ancestry checks at closeout.

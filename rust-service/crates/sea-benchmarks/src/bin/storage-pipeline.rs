@@ -242,6 +242,86 @@ fn display_error(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_core::storage::{CreatedDocument, DocumentId, StorageComponents};
+    use sea_memory::MemoryStorageError;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// Gates only the measured flush, so shutdown cannot stand in for a skipped drain.
+    struct ControlledStorage {
+        /// Supplies real document components for submission and replay.
+        memory: MemoryStorage,
+        /// Hands the test control of the pending flush result.
+        flushes: mpsc::UnboundedSender<oneshot::Sender<Result<(), MemoryStorageError>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl SeaStorage for ControlledStorage {
+        type Error = MemoryStorageError;
+        type Blobs = <MemoryStorage as SeaStorage>::Blobs;
+        type Events = <MemoryStorage as SeaStorage>::Events;
+        type Snapshots = <MemoryStorage as SeaStorage>::Snapshots;
+
+        fn durability(&self) -> sea_core::Durability {
+            self.memory.durability()
+        }
+
+        async fn create_document(
+            &self,
+        ) -> Result<CreatedDocument<Self::Blobs, Self::Events, Self::Snapshots>, Self::Error>
+        {
+            self.memory.create_document().await
+        }
+
+        async fn open_document(
+            &self,
+            id: &DocumentId,
+        ) -> Result<
+            Option<StorageComponents<Self::Blobs, Self::Events, Self::Snapshots>>,
+            Self::Error,
+        > {
+            self.memory.open_document(id).await
+        }
+
+        async fn flush(&self) -> Result<(), Self::Error> {
+            let (settle, result) = oneshot::channel();
+            self.flushes.send(settle).unwrap();
+            result.await.unwrap()
+        }
+
+        async fn shutdown(&self) -> Result<(), Self::Error> {
+            self.memory.shutdown().await
+        }
+    }
+
+    #[tokio::test]
+    async fn measurement_waits_for_final_flush_and_propagates_failure() {
+        for outcome in [Ok(()), Err(MemoryStorageError::InconsistentHistory)] {
+            let (flushes, mut pending) = mpsc::unbounded_channel();
+            let storage = ControlledStorage {
+                memory: MemoryStorage::new(),
+                flushes,
+            };
+            let measurement = exercise(storage, 64, 1, 1);
+            tokio::pin!(measurement);
+            let settle = tokio::select! {
+                result = &mut measurement => panic!("measurement skipped flush: {result:?}"),
+                flush = pending.recv() => flush.expect("expected a final flush"),
+            };
+            let held = Instant::now();
+            assert!(futures_util::poll!(&mut measurement).is_pending());
+            let expected = outcome.as_ref().err().map(ToString::to_string);
+            let held_seconds = held.elapsed().as_secs_f64();
+            settle.send(outcome).unwrap();
+            let result = measurement.await;
+            if let Some(error) = expected {
+                assert_eq!(result, Err(error));
+            } else {
+                let row = result.unwrap();
+                assert!(row["final_drain_seconds"].as_f64().unwrap() >= held_seconds);
+                assert!(row["seconds"].as_f64().unwrap() >= held_seconds);
+            }
+        }
+    }
 
     #[test]
     fn persisted_size_counts_nested_files_not_directory_metadata() {

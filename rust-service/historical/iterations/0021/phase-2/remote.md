@@ -32,6 +32,8 @@ No manifest, lockfile, fixture configuration or generated artifact edits.
 
 ## Validation Evidence
 
+Independent review follow-up: `8112ee7161c` adds failed flush and failed reopen after cancellation. `cargo test -p sea-remote --lib tests::cancelled_reopen` passed both tests.
+
 Coordinator validation at handoff: scoped formatting and `cargo test --locked -p sea-remote -p sea-postgres -p sea-azure --all-features` passed (26 tests), with no Cargo lockfile change.
 See [integration](integration.md) for combined checks and final disposition. The delegate's notes below describe the handoff before validation.
 

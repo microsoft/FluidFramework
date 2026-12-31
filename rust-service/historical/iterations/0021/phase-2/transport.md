@@ -38,6 +38,8 @@ No new files, generated outputs, dependencies or lockfile edits by the worker.
 
 ## Validation Evidence
 
+Independent review follow-up: `616997b83cc` adds a dropped receive waiter in the WASM lifecycle example and two-chunk Chromium probe. The extended gate reported `pending-receive`.
+
 Coordinator validation at handoff: scoped formatting and `cargo test --locked -p sea-webtransport -p sea-webtransport-server --all-features` passed (214 tests), with no Cargo lockfile change.
 See [integration](integration.md) for combined checks and final disposition. The delegate's notes below describe the handoff before validation.
 

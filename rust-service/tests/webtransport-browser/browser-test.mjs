@@ -242,6 +242,23 @@ async function verifyMockLifecycle(bindings, hash) {
 			state.readable.locked && state.writable.locked,
 			"nonfinal clone released shared locks",
 		);
+		clone.dropPendingReceive();
+		const first = Uint8Array.of(11, 12);
+		const second = Uint8Array.of(21, 22);
+		const capacity = state.controller.desiredSize;
+		state.controller.enqueue(first);
+		assert(
+			state.controller.desiredSize === capacity,
+			"the dropped Rust waiter did not leave a JavaScript read pending",
+		);
+		state.controller.enqueue(second);
+		for (const expected of [first, second]) {
+			const chunk = await lifecycleDeadline(clone.receive(), "resumed receive stalled");
+			assert(
+				chunk !== undefined && equalBytes(chunk, expected),
+				"dropping a pending Rust receive lost or repeated a chunk",
+			);
+		}
 		clone.free();
 		clone = undefined;
 		await unlocked(state);
@@ -273,6 +290,7 @@ async function verifyMockLifecycle(bindings, hash) {
 			"datagram-setup-failure",
 			"successful-establishment",
 			"stream-clones",
+			"pending-receive",
 			"finished-stream",
 		];
 	} finally {
@@ -674,6 +692,8 @@ async function run() {
 	assert(equalBytes(blobItem.bytes, blobPayload), "recursive fetch changed leaf bytes");
 	assert((await trees.next()) === undefined, "recursive fetch did not deduplicate roots");
 
+	// A demand load after publication would return the new snapshot, unlike the opening stream.
+	const observer = await open(archive, "browser-before-snapshot", secondReceipt);
 	const notification = snapshotCoordination.next();
 	const snapshot = await first.publishSnapshot(
 		undefined,
@@ -691,6 +711,24 @@ async function run() {
 	const fetched = await first.getSnapshot(snapshot.atEvent);
 	assert(fetched !== undefined, "snapshot lookup failed");
 	assert(equalBytes(fetched.root.bytes, node.bytes), "snapshot root mismatch");
+	try {
+		assert(
+			(await observer.getSnapshot(secondReceipt))?.atEvent === snapshot.atEvent,
+			"observer cannot see the published snapshot on demand",
+		);
+		const opening = await observer.load(secondReceipt, loadingHint);
+		try {
+			assert(
+				(await opening.content.next()) === undefined,
+				"matching loading hint did not reuse the pre-publication opening stream",
+			);
+		} finally {
+			opening.content.cancel();
+			await opening.events.cancel();
+		}
+	} finally {
+		await observer.close();
+	}
 
 	const cancelledNotification = snapshotCoordination.next().then(
 		() => {

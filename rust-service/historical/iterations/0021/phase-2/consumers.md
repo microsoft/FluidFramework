@@ -39,6 +39,8 @@ One uncommitted batch from the kickoff above, relative to `rust-service/`:
 
 ## Validation Evidence
 
+Independent review follow-up: `5d4c4edecb0` adds a pending and failing flush fixture. `cargo test -p sea-benchmarks --bin storage-pipeline` passed all three tests. The coordinator also distinguished opening-hint reuse from demand in Chromium and integrated the raw WASM cases into Mocha.
+
 Coordinator validation at handoff: scoped formatting and `cargo test --locked -p sea-wasm -p sea-integration-tests -p sea-benchmarks -p sea-counter --all-features` passed (69 tests), with no Cargo lockfile change.
 See [integration](integration.md) for combined checks and final disposition. The delegate's notes below describe the handoff before validation.
 
