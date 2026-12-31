@@ -163,7 +163,6 @@ export class GitrestResourcesFactory implements core.IResourcesFactory<GitrestRe
 			"storageDir",
 		) as IStorageDirectoryConfig;
 		const gitLibrary: string | undefined = config.get("git:lib:name") ?? "isomporphic-git";
-		const repoPerDocEnabled: boolean = config.get("git:repoPerDocEnabled") ?? false;
 		const enableRepositoryManagerMetrics: boolean =
 			config.get("git:enableRepositoryManagerMetrics") ?? false;
 		const apiMetricsSamplingPeriod: number | undefined = config.get(
@@ -179,7 +178,6 @@ export class GitrestResourcesFactory implements core.IResourcesFactory<GitrestRe
 				storageDirectoryConfig,
 				fileSystemManagerFactories,
 				externalStorageManager,
-				repoPerDocEnabled,
 				enableRepositoryManagerMetrics,
 				enableSlimGitInit,
 				apiMetricsSamplingPeriod,

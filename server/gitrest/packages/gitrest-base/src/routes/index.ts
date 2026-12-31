@@ -43,20 +43,16 @@ export function create(
 ): IRoutes {
 	return {
 		git: {
-			blobs: blobs.create(store, fileSystemManagerFactories, repoManagerFactory),
-			commits: commits.create(store, fileSystemManagerFactories, repoManagerFactory),
-			refs: refs.create(store, fileSystemManagerFactories, repoManagerFactory),
-			repos: repos.create(store, repoManagerFactory),
-			tags: tags.create(store, fileSystemManagerFactories, repoManagerFactory),
-			trees: trees.create(store, fileSystemManagerFactories, repoManagerFactory),
+			blobs: blobs.create(fileSystemManagerFactories, repoManagerFactory),
+			commits: commits.create(fileSystemManagerFactories, repoManagerFactory),
+			refs: refs.create(fileSystemManagerFactories, repoManagerFactory),
+			repos: repos.create(repoManagerFactory),
+			tags: tags.create(fileSystemManagerFactories, repoManagerFactory),
+			trees: trees.create(fileSystemManagerFactories, repoManagerFactory),
 		},
 		repository: {
-			commits: repositoryCommits.create(
-				store,
-				fileSystemManagerFactories,
-				repoManagerFactory,
-			),
-			contents: contents.create(store, fileSystemManagerFactories, repoManagerFactory),
+			commits: repositoryCommits.create(fileSystemManagerFactories, repoManagerFactory),
+			contents: contents.create(fileSystemManagerFactories, repoManagerFactory),
 		},
 		summaries: summaries.create(store, fileSystemManagerFactories, repoManagerFactory),
 	};

@@ -382,12 +382,14 @@ export class IsomorphicGitRepositoryManager extends RepositoryManagerBase {
 	}
 }
 
+/**
+ * Creates document repository managers backed by isomorphic-git.
+ */
 export class IsomorphicGitManagerFactory extends RepositoryManagerFactoryBase<void> {
 	constructor(
 		storageDirectoryConfig: IStorageDirectoryConfig,
 		fileSystemManagerFactories: IFileSystemManagerFactories,
 		externalStorageManager: IExternalStorageManager,
-		repoPerDocEnabled: boolean,
 		enableRepositoryManagerMetrics: boolean = false,
 		private readonly enableSlimGitInit: boolean = false,
 		apiMetricsSamplingPeriod?: number,
@@ -398,7 +400,6 @@ export class IsomorphicGitManagerFactory extends RepositoryManagerFactoryBase<vo
 			storageDirectoryConfig,
 			fileSystemManagerFactories,
 			externalStorageManager,
-			repoPerDocEnabled,
 			enableRepositoryManagerMetrics,
 			false /* enforceSynchronous */,
 			apiMetricsSamplingPeriod,

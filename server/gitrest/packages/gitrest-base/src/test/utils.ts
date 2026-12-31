@@ -12,10 +12,8 @@ export type gitLibType = "isomorphic-git";
 export interface IRouteTestMode {
 	name: string;
 	gitLibrary: gitLibType;
-	repoPerDocEnabled: boolean;
 }
 export interface ISummaryTestMode {
-	repoPerDocEnabled: boolean;
 	enableLowIoWrite: boolean;
 	enableOptimizedInitialSummary: boolean;
 	enableSlimGitInit: boolean;
@@ -49,7 +47,6 @@ export const defaultProvider = new nconf.Provider({}).use("memory").defaults({
 		},
 		persistLatestFullSummary: false,
 		persistLatestFullEphemeralSummary: false,
-		repoPerDocEnabled: false,
 		enableRepositoryManagerMetrics: false,
 		apiMetricsSamplingPeriod: 100,
 		enableLowIoWrite: false,

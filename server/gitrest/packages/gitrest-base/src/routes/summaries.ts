@@ -238,19 +238,12 @@ async function deleteSummary(
 	fileSystemManager: IFileSystemManager,
 	repoManagerParams: WholeSummaryCompatibleRepoManagerParams,
 	softDelete: boolean,
-	repoPerDocEnabled: boolean,
 	externalWriterConfig?: IExternalWriterConfig,
 ): Promise<void> {
 	const lumberjackProperties: Record<string, any> = {
 		...getLumberjackBasePropertiesFromRepoManagerParams(repoManagerParams),
-		[BaseGitRestTelemetryProperties.repoPerDocEnabled]: repoPerDocEnabled,
 		[BaseGitRestTelemetryProperties.softDelete]: softDelete,
 	};
-	if (!repoPerDocEnabled) {
-		Lumberjack.error("Repo per doc is not implemented", lumberjackProperties);
-		throw new NetworkError(501, "Not Implemented");
-	}
-
 	const wholeSummaryManager = new GitWholeSummaryManager(
 		repoManagerParams.storageRoutingId.documentId,
 		repoManager,
@@ -273,7 +266,6 @@ export function create(
 	const enableLowIoWrite: "initial" | boolean = store.get("git:enableLowIoWrite") ?? false;
 	const enableOptimizedInitialSummary: boolean =
 		store.get("git:enableOptimizedInitialSummary") ?? false;
-	const repoPerDocEnabled: boolean = store.get("git:repoPerDocEnabled") ?? false;
 	const enforceStrictPersistedFullSummaryReads: boolean =
 		store.get("git:enforceStrictPersistedFullSummaryReads") ?? false;
 
@@ -307,12 +299,7 @@ export function create(
 						...repoManagerParams.fileSystemManagerParams,
 						rootDir: repoManager.path,
 					});
-					await checkSoftDeleted(
-						fsManager,
-						repoManager.path,
-						repoManagerParams,
-						repoPerDocEnabled,
-					);
+					await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 					return getSummary(
 						repoManager,
 						fsManager,
@@ -346,7 +333,6 @@ export function create(
 
 		const lumberjackProperties = {
 			...getLumberjackBasePropertiesFromRepoManagerParams(repoManagerParams),
-			[BaseGitRestTelemetryProperties.repoPerDocEnabled]: repoPerDocEnabled,
 			[BaseGitRestTelemetryProperties.isInitial]: isInitialSummary,
 		};
 		Lumberjack.info("Received request to create a summary", lumberjackProperties);
@@ -365,15 +351,11 @@ export function create(
 		const wholeSummaryPayload: IWholeSummaryPayload = request.body;
 		getGlobalTelemetryContext().bindProperties({ tenantId, documentId }, () => {
 			const resultP = (async () => {
-				// There are possible optimizations we can make throughout the summary write process
-				// if we are using repoPerDoc model and it is the first summary for that document.
-				const optimizeForInitialSummary =
-					enableOptimizedInitialSummary && isInitialSummary && repoPerDocEnabled;
-				// If creating a repo per document, we do not need to check for an existing repo on initial summary write.
+				// Initial summary writes can skip checking whether the document repository exists.
+				const optimizeForInitialSummary = enableOptimizedInitialSummary && isInitialSummary;
 				const repoManager = await getRepoManagerFromWriteAPI(
 					repoManagerFactory,
 					repoManagerParams,
-					repoPerDocEnabled,
 					optimizeForInitialSummary,
 					isInitialSummary,
 				);
@@ -387,12 +369,7 @@ export function create(
 				});
 				// A new document cannot already be soft-deleted.
 				if (!optimizeForInitialSummary) {
-					await checkSoftDeleted(
-						fsManager,
-						repoManager.path,
-						repoManagerParams,
-						repoPerDocEnabled,
-					);
+					await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 				}
 				return createSummary(
 					repoManager,
@@ -447,7 +424,6 @@ export function create(
 						fsManager,
 						repoManagerParams,
 						softDelete,
-						repoPerDocEnabled,
 						getExternalWriterParams(request.query?.config as string | undefined),
 					);
 				})
@@ -459,8 +435,6 @@ export function create(
 								...getLumberjackBasePropertiesFromRepoManagerParams(
 									repoManagerParams,
 								),
-								[BaseGitRestTelemetryProperties.repoPerDocEnabled]:
-									repoPerDocEnabled,
 								[BaseGitRestTelemetryProperties.softDelete]: softDelete,
 							};
 							Lumberjack.info(

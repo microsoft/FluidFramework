@@ -12,9 +12,9 @@ import {
 	IsomorphicGitManagerFactory,
 	MemFsManagerFactory,
 	SystemErrors,
+	sizeof,
 } from "../utils";
 import { NullExternalStorageManager } from "../externalStorageManager";
-import { sizeof } from "../utils";
 
 /**
  * Get a string that cannot be compressed by zlib.
@@ -62,7 +62,6 @@ describe("isomorphic-git manager", () => {
 		{ useRepoOwner: false },
 		{ defaultFileSystemManagerFactory: fsFactory },
 		new NullExternalStorageManager(),
-		true /* repoPerDocEnabled */,
 		false /* enableRepositoryManagerMetrics */,
 		true /* enableSlimGitInit */,
 		undefined /* apiSamplingPeriod */,
@@ -101,7 +100,6 @@ describe("isomorphic-git manager", () => {
 					ephemeralFileSystemManagerFactory: { create: () => fs },
 				},
 				new NullExternalStorageManager(),
-				true,
 				false,
 				true,
 				undefined,
@@ -181,7 +179,7 @@ describe("isomorphic-git manager", () => {
 
 		afterEach(() => sandbox.restore());
 
-		function createFactory(repoPerDocEnabled: boolean, includeEphemeral = true) {
+		function createFactory(includeEphemeral = true) {
 			const durable = new MemFsManagerFactory(fsMaxFileSizeBytes);
 			const ephemeral = new MemFsManagerFactory(fsMaxFileSizeBytes);
 			const durableCreate = sandbox.spy(durable, "create");
@@ -193,7 +191,6 @@ describe("isomorphic-git manager", () => {
 					ephemeralFileSystemManagerFactory: includeEphemeral ? ephemeral : undefined,
 				},
 				new NullExternalStorageManager(),
-				repoPerDocEnabled,
 				false,
 				true,
 				undefined,
@@ -202,83 +199,79 @@ describe("isomorphic-git manager", () => {
 			return { factory, durableCreate, ephemeralCreate };
 		}
 
-		for (const repoPerDocEnabled of [false, true]) {
-			it(`creates and opens isolated EC and DC repositories with per-doc=${repoPerDocEnabled}`, async () => {
-				const { factory, durableCreate, ephemeralCreate } =
-					createFactory(repoPerDocEnabled);
-				const durable = await factory.create(repoManagerParams);
-				const ephemeralParams = {
-					...repoManagerParams,
-					isEphemeralContainer: true,
-					fileSystemManagerParams: { storageName: "storage-account" },
-				};
-				const ephemeral = await factory.create(ephemeralParams);
-				const blob = await ephemeral.createBlob({
-					content: "ephemeral",
-					encoding: "utf-8",
-				});
-				await assert.rejects(durable.getBlob(blob.sha));
-				const reopened = await factory.open(ephemeralParams);
-				assert.strictEqual(
-					(await reopened.getBlob(blob.sha)).content,
-					Buffer.from("ephemeral").toString("base64"),
+		it("creates and opens isolated EC and DC repositories", async () => {
+			const { factory, durableCreate, ephemeralCreate } = createFactory();
+			const durable = await factory.create(repoManagerParams);
+			const ephemeralParams = {
+				...repoManagerParams,
+				isEphemeralContainer: true,
+				fileSystemManagerParams: { storageName: "storage-account" },
+			};
+			const ephemeral = await factory.create(ephemeralParams);
+			const blob = await ephemeral.createBlob({
+				content: "ephemeral",
+				encoding: "utf-8",
+			});
+			await assert.rejects(durable.getBlob(blob.sha));
+			const reopened = await factory.open(ephemeralParams);
+			assert.strictEqual(
+				(await reopened.getBlob(blob.sha)).content,
+				Buffer.from("ephemeral").toString("base64"),
+			);
+			assert.strictEqual(ephemeral.path, "fluid/test");
+			sinon.assert.calledOnce(durableCreate);
+			sinon.assert.calledTwice(ephemeralCreate);
+			await factory.open(repoManagerParams);
+			sinon.assert.calledTwice(durableCreate);
+		});
+
+		for (const operation of ["create", "open"] as const) {
+			it(`rejects ${operation} without an EC filesystem before DC access`, async () => {
+				const { factory, durableCreate } = createFactory(false);
+				await factory.create(repoManagerParams);
+				durableCreate.resetHistory();
+
+				await assert.rejects(
+					factory[operation]({ ...repoManagerParams, isEphemeralContainer: true }),
+					{ name: "NetworkError", code: 503, canRetry: false },
 				);
-				assert.strictEqual(ephemeral.path, repoPerDocEnabled ? "fluid/test" : "test");
-				sinon.assert.calledOnce(durableCreate);
-				sinon.assert.calledTwice(ephemeralCreate);
-				await factory.open(repoManagerParams);
-				sinon.assert.calledTwice(durableCreate);
+
+				sinon.assert.notCalled(durableCreate);
 			});
 
-			for (const operation of ["create", "open"] as const) {
-				it(`rejects ${operation} without an EC filesystem before DC access with per-doc=${repoPerDocEnabled}`, async () => {
-					const { factory, durableCreate } = createFactory(repoPerDocEnabled, false);
-					await factory.create(repoManagerParams);
-					durableCreate.resetHistory();
+			const routingCases: IFileSystemManagerParams[] = [
+				{ physicalContainerName },
+				{ storageLayoutVersion: "v2" },
+				{ storageLifecycleVersion: "generation-1" },
+				{
+					physicalContainerName,
+					storageLayoutVersion: "v2",
+					storageLifecycleVersion: "generation-1",
+				},
+			];
+			for (const routing of routingCases) {
+				it(`rejects mixed EC/DC ${operation} routing ${Object.keys(routing).join(
+					",",
+				)}`, async () => {
+					const { factory, durableCreate, ephemeralCreate } = createFactory();
 
 					await assert.rejects(
-						factory[operation]({ ...repoManagerParams, isEphemeralContainer: true }),
-						{ name: "NetworkError", code: 503, canRetry: false },
+						factory[operation]({
+							...repoManagerParams,
+							isEphemeralContainer: true,
+							fileSystemManagerParams: routing,
+						}),
+						{
+							name: "NetworkError",
+							code: 400,
+							canRetry: false,
+							message: "Ephemeral requests cannot use durable storage routing.",
+						},
 					);
 
 					sinon.assert.notCalled(durableCreate);
+					sinon.assert.notCalled(ephemeralCreate);
 				});
-
-				const routingCases: IFileSystemManagerParams[] = [
-					{ physicalContainerName },
-					{ storageLayoutVersion: "v2" },
-					{ storageLifecycleVersion: "generation-1" },
-					{
-						physicalContainerName,
-						storageLayoutVersion: "v2",
-						storageLifecycleVersion: "generation-1",
-					},
-				];
-				for (const routing of routingCases) {
-					it(`rejects mixed EC/DC ${operation} routing ${Object.keys(routing).join(
-						",",
-					)} with per-doc=${repoPerDocEnabled}`, async () => {
-						const { factory, durableCreate, ephemeralCreate } =
-							createFactory(repoPerDocEnabled);
-
-						await assert.rejects(
-							factory[operation]({
-								...repoManagerParams,
-								isEphemeralContainer: true,
-								fileSystemManagerParams: routing,
-							}),
-							{
-								name: "NetworkError",
-								code: 400,
-								canRetry: false,
-								message: "Ephemeral requests cannot use durable storage routing.",
-							},
-						);
-
-						sinon.assert.notCalled(durableCreate);
-						sinon.assert.notCalled(ephemeralCreate);
-					});
-				}
 			}
 		}
 	});
@@ -301,35 +294,6 @@ describe("isomorphic-git manager", () => {
 		});
 
 		assert.strictEqual(repoManager.path, `${physicalContainerName}/physical-root-test`);
-	});
-
-	it("rejects physical-container routing when repo-per-document mode is disabled", async () => {
-		const repoPerTenantFactory = new IsomorphicGitManagerFactory(
-			{ useRepoOwner: false },
-			{ defaultFileSystemManagerFactory: fsFactory },
-			new NullExternalStorageManager(),
-			false /* repoPerDocEnabled */,
-			false /* enableRepositoryManagerMetrics */,
-			true /* enableSlimGitInit */,
-			undefined /* apiSamplingPeriod */,
-			gitMaxBlobSizeBytes,
-		);
-
-		await assert.rejects(
-			repoPerTenantFactory.create({
-				...repoManagerParams,
-				fileSystemManagerParams: {
-					...repoManagerParams.fileSystemManagerParams,
-					physicalContainerName:
-						"pd2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-					storageLayoutVersion: "v2",
-					storageLifecycleVersion: "generation-1",
-				},
-			}),
-			(error: unknown) =>
-				error instanceof Error &&
-				error.message === "Physical-container routing requires repo-per-document mode.",
-		);
 	});
 
 	it("rejects an invalid physical container supplied directly to the factory", async () => {

@@ -29,20 +29,13 @@ import * as helpers from "./helpers";
 
 type RepoOperationType = "create" | "open";
 
+/**
+ * Creates and opens repositories scoped to a document's storage routing identity.
+ */
 export abstract class RepositoryManagerFactoryBase<TRepo> implements IRepositoryManagerFactory {
 	// Map each mutex to one repo. We don't want to block concurrent requests on the mutex if
 	// the requests are meant for different repos.
 	private readonly mutexes = new Map<string, MutexInterface>();
-	private readonly internalHandler: (
-		params: IRepoManagerParams,
-		onRepoNotExists: (
-			fileSystemManager: IFileSystemManager,
-			repoPath: string,
-			gitdir: string,
-			lumberjackBaseProperties: Record<string, any>,
-		) => Promise<void> | never,
-		repoOperationType: RepoOperationType,
-	) => Promise<IRepositoryManager>;
 	// Cache repositories to allow for reuse
 	protected readonly repositoryCache = new Map<string, TRepo>();
 	protected abstract initGitRepo(
@@ -69,16 +62,11 @@ export abstract class RepositoryManagerFactoryBase<TRepo> implements IRepository
 		private readonly storageDirectoryConfig: IStorageDirectoryConfig,
 		private readonly fileSystemManagerFactories: IFileSystemManagerFactories,
 		private readonly externalStorageManager: IExternalStorageManager,
-		repoPerDocEnabled: boolean,
 		private readonly enableRepositoryManagerMetrics: boolean = false,
 		private readonly enforceSynchronous: boolean = true,
 		private readonly apiMetricsSamplingPeriod?: number,
 		private readonly maxBlobSizeBytes?: number,
-	) {
-		this.internalHandler = repoPerDocEnabled
-			? this.repoPerDocInternalHandler.bind(this)
-			: this.repoPerTenantInternalHandler.bind(this);
-	}
+	) {}
 
 	public async create(params: IRepoManagerParams): Promise<IRepositoryManager> {
 		helpers.validateDocumentStorageProof(params);
@@ -137,7 +125,10 @@ export abstract class RepositoryManagerFactoryBase<TRepo> implements IRepository
 		);
 	}
 
-	private async repoPerDocInternalHandler(
+	/**
+	 * Resolves the document repository and runs the requested create or open action.
+	 */
+	private async internalHandler(
 		params: IRepoManagerParams,
 		onRepoNotExists: (
 			fileSystemManager: IFileSystemManager,
@@ -161,66 +152,6 @@ export abstract class RepositoryManagerFactoryBase<TRepo> implements IRepository
 		);
 		const repoName = `${params.storageRoutingId.tenantId}/${params.storageRoutingId.documentId}`;
 
-		return this.internalHandlerCore(
-			params,
-			repoPath,
-			directoryPath,
-			repoName,
-			onRepoNotExists,
-			repoOperationType,
-		);
-	}
-
-	private async repoPerTenantInternalHandler(
-		params: IRepoManagerParams,
-		onRepoNotExists: (
-			fileSystemManager: IFileSystemManager,
-			repoPath: string,
-			gitdir: string,
-			lumberjackBaseProperties: Record<string, any>,
-		) => Promise<void> | never,
-		repoOperationType: RepoOperationType,
-	): Promise<IRepositoryManager> {
-		if (params.fileSystemManagerParams?.physicalContainerName !== undefined) {
-			throw new NetworkError(
-				400,
-				"Physical-container routing requires repo-per-document mode.",
-			);
-		}
-		const repoPath = helpers.getRepoPath(
-			params.repoName,
-			undefined,
-			this.storageDirectoryConfig.useRepoOwner ? params.repoOwner : undefined,
-		);
-		const directoryPath = helpers.getGitDirectory(
-			repoPath,
-			this.storageDirectoryConfig.baseDir,
-			this.storageDirectoryConfig.suffixPath,
-		);
-
-		return this.internalHandlerCore(
-			params,
-			repoPath,
-			directoryPath,
-			params.repoName,
-			onRepoNotExists,
-			repoOperationType,
-		);
-	}
-
-	private async internalHandlerCore(
-		params: IRepoManagerParams,
-		repoPath: string,
-		directoryPath: string,
-		repoName: string,
-		onRepoNotExists: (
-			fileSystemManager: IFileSystemManager,
-			repoPath: string,
-			gitdir: string,
-			lumberjackBaseProperties: Record<string, any>,
-		) => Promise<void> | never,
-		repoOperationType: RepoOperationType,
-	): Promise<IRepositoryManager> {
 		const lumberjackBaseProperties =
 			helpers.getLumberjackBasePropertiesFromRepoManagerParams(params);
 
@@ -297,8 +228,8 @@ export abstract class RepositoryManagerFactoryBase<TRepo> implements IRepository
 
 		// RepoManagerFactories support 2 types of operations: "create repo" and "open repo". "Open repo"
 		// operations can happen in parallel. But we don't want "create repo" operations to happen concurrently.
-		// In fact, we only want it to happen once. However, under certain situations ("shredded" summaries combined
-		// with repo-per-doc model), it is possible that the RepoManagerFactory receive more than 1 "create repo"
+		// In fact, we only want it to happen once. However, with shredded summaries,
+		// it is possible that the RepoManagerFactory receive more than 1 "create repo"
 		// call. And even though Node.js is single-threaded, due to the async nature of creating a repo and writing
 		// to the filesystem, context switching can cause those "create repo" operations to actually happen
 		// asynchronously. Therefore, we use a mutex per repository to control concurrent "create repo" requests

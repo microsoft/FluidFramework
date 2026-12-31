@@ -6,7 +6,6 @@
 import type { ICreateCommitParams } from "@fluidframework/gitresources";
 import { handleResponse } from "@fluidframework/server-services-shared";
 import { Router } from "express";
-import type nconf from "nconf";
 
 import {
 	checkSoftDeleted,
@@ -18,24 +17,21 @@ import {
 	logAndThrowApiError,
 } from "../../utils";
 
+/**
+ * Creates Git commit routes backed by document repositories.
+ */
 export function create(
-	store: nconf.Provider,
 	fileSystemManagerFactories: IFileSystemManagerFactories,
 	repoManagerFactory: IRepositoryManagerFactory,
 ): Router {
 	const router: Router = Router();
-	const repoPerDocEnabled: boolean = store.get("git:repoPerDocEnabled") ?? false;
 
 	// * https://developer.github.com/v3/git/commits/
 
 	// eslint-disable-next-line @typescript-eslint/no-misused-promises
 	router.post("/repos/:owner/:repo/git/commits", async (request, response, next) => {
 		const repoManagerParams = getRepoManagerParamsFromRequest(request);
-		const resultP = getRepoManagerFromWriteAPI(
-			repoManagerFactory,
-			repoManagerParams,
-			repoPerDocEnabled,
-		)
+		const resultP = getRepoManagerFromWriteAPI(repoManagerFactory, repoManagerParams)
 			.then(async (repoManager) => {
 				const fileSystemManagerFactory = getFilesystemManagerFactory(
 					fileSystemManagerFactories,
@@ -45,12 +41,7 @@ export function create(
 					...repoManagerParams.fileSystemManagerParams,
 					rootDir: repoManager.path,
 				});
-				await checkSoftDeleted(
-					fsManager,
-					repoManager.path,
-					repoManagerParams,
-					repoPerDocEnabled,
-				);
+				await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 				return repoManager.createCommit(request.body as ICreateCommitParams);
 			})
 			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));
@@ -72,12 +63,7 @@ export function create(
 					...repoManagerParams.fileSystemManagerParams,
 					rootDir: repoManager.path,
 				});
-				await checkSoftDeleted(
-					fsManager,
-					repoManager.path,
-					repoManagerParams,
-					repoPerDocEnabled,
-				);
+				await checkSoftDeleted(fsManager, repoManager.path, repoManagerParams);
 				return repoManager.getCommit(request.params.sha);
 			})
 			.catch((error) => logAndThrowApiError(error, request, repoManagerParams));
