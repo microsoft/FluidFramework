@@ -96,7 +96,7 @@ describe("RestGitService Git object SHA validation", () => {
 				const expectedPath =
 					testCase.method === "post"
 						? "/repos/owner/repository/git/refs"
-						: "/repos/owner/repository/git/refs/heads/main";
+						: "/repos/owner/repository/git/refs/heads%2Fmain";
 				sinon.assert.calledOnce(downstream);
 				assert.strictEqual(downstream.firstCall.args[0], expectedPath);
 				assert.deepStrictEqual(
@@ -107,6 +107,62 @@ describe("RestGitService Git object SHA validation", () => {
 				);
 			});
 		}
+	});
+
+	describe("path parameter encoding", () => {
+		for (const [ref, encodedRef] of [
+			["heads/main", "heads%2Fmain"],
+			["heads/%2e%2e/main", "heads%2F%252e%252e%2Fmain"],
+			["heads/main?x=1#y", "heads%2Fmain%3Fx%3D1%23y"],
+		] as const) {
+			it(`encodes ref ${JSON.stringify(ref)} on update`, async () => {
+				const downstream = sandbox.stub(BasicRestWrapper.prototype, "patch").resolves();
+
+				await service.updateRef(ref, { sha: canonicalSha, force: true });
+
+				sinon.assert.calledOnce(downstream);
+				assert.strictEqual(
+					downstream.firstCall.args[0],
+					`/repos/owner/repository/git/refs/${encodedRef}`,
+				);
+			});
+
+			it(`encodes ref ${JSON.stringify(ref)} on delete`, async () => {
+				const downstream = sandbox.stub(BasicRestWrapper.prototype, "delete").resolves();
+
+				await service.deleteRef(ref);
+
+				sinon.assert.calledOnce(downstream);
+				assert.strictEqual(
+					downstream.firstCall.args[0],
+					`/repos/owner/repository/git/refs/${encodedRef}`,
+				);
+			});
+		}
+
+		for (const tag of ["", "heads/main", "%2e%2e/tag", canonicalSha.toUpperCase()]) {
+			it(`rejects noncanonical tag SHA ${JSON.stringify(
+				tag,
+			)} before forwarding`, async () => {
+				const downstream = sandbox.stub(BasicRestWrapper.prototype, "get").resolves();
+
+				await assert.rejects(service.getTag(tag), invalidGitShaError);
+
+				sinon.assert.notCalled(downstream);
+			});
+		}
+
+		it("forwards a canonical tag SHA", async () => {
+			const downstream = sandbox.stub(BasicRestWrapper.prototype, "get").resolves();
+
+			await service.getTag(canonicalSha);
+
+			sinon.assert.calledOnce(downstream);
+			assert.strictEqual(
+				downstream.firstCall.args[0],
+				`/repos/owner/repository/git/tags/${canonicalSha}`,
+			);
+		});
 	});
 
 	for (const testCase of [
