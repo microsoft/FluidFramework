@@ -14,6 +14,7 @@ import type {
 import { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 import { UsageError } from "@fluidframework/telemetry-utils/internal";
 
+import type { FieldKey } from "../core/index.js";
 import { readAndParseSnapshotBlob } from "../util/index.js";
 
 import {
@@ -57,6 +58,7 @@ export abstract class VersionedSummarizer<TVersion extends number> implements Su
 	 * add their summary data.
 	 */
 	protected abstract summarizeInternal(props: {
+		excludedFields?: ReadonlySet<FieldKey>;
 		stringify: SummaryElementStringifier;
 		fullTree?: boolean;
 		trackState?: boolean;
@@ -80,6 +82,7 @@ export abstract class VersionedSummarizer<TVersion extends number> implements Su
 	): Promise<void>;
 
 	public summarize(props: {
+		excludedFields?: ReadonlySet<FieldKey>;
 		stringify: SummaryElementStringifier;
 		fullTree?: boolean;
 		trackState?: boolean;

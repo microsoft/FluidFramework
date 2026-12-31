@@ -14,7 +14,7 @@ import type {
 import type { SummaryTreeBuilder } from "@fluidframework/runtime-utils/internal";
 
 import { FluidClientVersion, type IJsonCodec } from "../codec/index.js";
-import type { DetachedFieldIndex, DetachedFieldSummaryData } from "../core/index.js";
+import type { DetachedFieldIndex, DetachedFieldSummaryData, FieldKey } from "../core/index.js";
 import {
 	type Summarizable,
 	type SummaryElementParser,
@@ -82,6 +82,7 @@ export class DetachedFieldIndexSummarizer
 	}
 
 	protected summarizeInternal(props: {
+		excludedFields?: ReadonlySet<FieldKey>;
 		stringify: SummaryElementStringifier;
 		fullTree?: boolean;
 		trackState?: boolean;
@@ -91,7 +92,9 @@ export class DetachedFieldIndexSummarizer
 		builder: SummaryTreeBuilder;
 	}): void {
 		const { stringify, builder } = props;
-		const data = this.codec.encode(this.detachedFieldIndex.getSummaryData());
+		const data = this.codec.encode(
+			this.detachedFieldIndex.getSummaryData(props.excludedFields),
+		);
 		builder.addBlob(detachedFieldIndexBlobKey, stringify(data));
 	}
 

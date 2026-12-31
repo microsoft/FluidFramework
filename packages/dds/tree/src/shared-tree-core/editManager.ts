@@ -476,24 +476,53 @@ export class EditManager<
 		return this.#minimumSequenceNumber === minimumPossibleSequenceNumber;
 	}
 
+	/** Summary bounds before accounting for shared branch bases. Local forks do not affect these. */
+	#getSummaryBounds(): { collaboration: SequenceId; main: SequenceId } {
+		const collaboration: SequenceId = {
+			sequenceNumber: brand(this.#minimumSequenceNumber + 1),
+		};
+		const historyBound = this.#getUpperTrimmingBoundForHistory();
+		const history =
+			this.#getSharedBranch("main").sequenceIdToCommit.nextHigherKey(historyBound);
+		return { collaboration, main: minSequenceId(collaboration, history ?? collaboration) };
+	}
+
+	/**
+	 * Identifies sequenced revisions retained only by local forks, including revertibles.
+	 * Keep unknown revisions and conservatively retain all repair data when shared branches
+	 * can extend the summarized history.
+	 */
+	public getLocalOnlyRevisionPredicate(): ((revision: RevisionTag) => boolean) | undefined {
+		if (
+			this.#trunkBranches.size === 0 ||
+			this.#sharedBranches.size !== 1 ||
+			this.#historyRetention === true
+		) {
+			return undefined;
+		}
+		const main = this.#getSharedBranch("main");
+		const [first] = main.getClosestTrunkCommit(this.#getSummaryBounds().main);
+		return (revision) => {
+			const id = main.getCommitSequenceId(revision);
+			return (
+				id.sequenceNumber !== minimumPossibleSequenceNumber &&
+				sequenceIdComparator(id, first) < 0
+			);
+		};
+	}
+
 	public getSummaryData(): SummaryData<TChangeset> {
 		// Trimming the trunk before serializing ensures that the trunk data in the summary is as minimal as possible.
 		this.#trimHistory();
 
 		const mainBranch = this.#getSharedBranch("main");
-		const minSeqNumberToSummarize: SequenceId = {
-			sequenceNumber: brand(this.#minimumSequenceNumber + 1),
-		};
-		const historyBound = this.#getUpperTrimmingBoundForHistory();
-		let minBaseSeqId = minSequenceId(
-			minSeqNumberToSummarize,
-			mainBranch.sequenceIdToCommit.nextHigherKey(historyBound) ?? minSeqNumberToSummarize,
-		);
+		const bounds = this.#getSummaryBounds();
+		let minBaseSeqId = bounds.main;
 		const branches = new Map<BranchId, SharedBranchSummaryData<TChangeset>>();
 		for (const [branchId, branch] of this.#sharedBranches) {
 			if (branchId !== "main") {
 				const branchSummary = branch.getSummaryData(
-					minSeqNumberToSummarize,
+					bounds.collaboration,
 					this.#trunkBase.revision,
 				);
 				branches.set(branchId, branchSummary);
