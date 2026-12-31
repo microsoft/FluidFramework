@@ -62,6 +62,25 @@ testFileSystems.forEach((fileSystem) => {
 			assert.deepStrictEqual(await redis.keysByPrefix("foo"), ["foo", "foo1"]);
 			assert.strictEqual(await redis.delAll("foo"), true);
 		});
+		it("keysByPrefix matches special characters literally", async () => {
+			const keyValuePairs = [
+				{ key: "foo", value: "bar" },
+				{ key: "fo", value: "bar" },
+				{ key: "f*", value: "bar" },
+				{ key: "f[o]", value: "bar" },
+				{ key: "f\\o", value: "bar" },
+			];
+			await redis.setMany(keyValuePairs);
+			assert.deepStrictEqual(await redis.keysByPrefix("f*"), ["f*"]);
+			assert.deepStrictEqual(await redis.keysByPrefix("f?o"), []);
+			assert.deepStrictEqual(await redis.keysByPrefix("f[o]"), ["f[o]"]);
+			assert.deepStrictEqual(await redis.keysByPrefix("f\\o"), ["f\\o"]);
+			assert.strictEqual(await redis.delAll("f*"), true);
+			assert.strictEqual(await redis.delAll("f[o]"), true);
+			assert.strictEqual(await redis.get<string>("foo"), "bar");
+			assert.strictEqual(await redis.get<string>("fo"), "bar");
+			assert.strictEqual(await redis.get<string>("f\\o"), "bar");
+		});
 		it("single key CRD operations should succeed with client invalidation", async () => {
 			redisClientConnectionManager.invalidateRedisClient();
 			await assert.doesNotReject(async () => await redis.set("foo", "bar"));
