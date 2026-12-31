@@ -665,6 +665,59 @@ describe("AnchorSet", () => {
 			anchors.generationNumber,
 		);
 	});
+
+	it("anchoredChildren lists the anchored children of a node", () => {
+		const [anchors, anchor1, anchor2, , anchor4] = setup();
+		const node1 = anchors.locate(anchor1) ?? assert.fail();
+		const node2 = anchors.locate(anchor2) ?? assert.fail();
+		const node4 = anchors.locate(anchor4) ?? assert.fail();
+		assert.deepEqual([...node4.anchoredChildren()], [node1]);
+		assert.deepEqual([...(node2.parent ?? assert.fail()).anchoredChildren()], [node2]);
+		assert.deepEqual([...node1.anchoredChildren()], []);
+	});
+
+	for (const [name, indices] of [
+		["dense", Array.from({ length: 40 }, (_, index) => index)],
+		["sparse", Array.from({ length: 40 }, (_, index) => index * 3 + 1)],
+	] as const) {
+		it(`children of a field can be removed in any order (${name} indices)`, () => {
+			const removalOrders: number[][] = [
+				[...indices.keys()].reverse(),
+				[...indices.keys()],
+				[...indices.keys()].map((_, position) =>
+					position % 2 === 0 ? position / 2 : indices.length - 1 - (position - 1) / 2,
+				),
+			];
+			for (const order of removalOrders) {
+				const anchors = new AnchorSet();
+				const parentAnchor = anchors.track(makePath([rootFieldKey, 0]));
+				const parent = anchors.locate(parentAnchor) ?? assert.fail();
+				const children = indices.map((index) =>
+					anchors.track({ parent, parentField: fieldFoo, parentIndex: index }),
+				);
+				const remaining = new Set(order);
+				for (const position of order) {
+					anchors.forget(children[position] ?? assert.fail());
+					remaining.delete(position);
+					assert.deepEqual(
+						[...parent.anchoredChildren()].map((child) => child.parentIndex),
+						[...remaining].sort((a, b) => a - b).map((p) => indices[p]),
+					);
+				}
+				anchors.forget(parentAnchor);
+				assert(anchors.isEmpty());
+			}
+		});
+	}
+
+	it("isUpdating is true while a visitor is in use", () => {
+		const anchors = new AnchorSet();
+		assert.equal(anchors.isUpdating(), false);
+		withVisitor(anchors, () => {
+			assert.equal(anchors.isUpdating(), true);
+		});
+		assert.equal(anchors.isUpdating(), false);
+	});
 });
 
 class UnorderedTestLogger {
