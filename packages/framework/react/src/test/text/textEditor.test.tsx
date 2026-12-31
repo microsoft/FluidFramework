@@ -66,6 +66,21 @@ describe("Plain TextArea view", () => {
 					assert.equal(getTextareaValue(rendered.container), "Hello World");
 				});
 
+				it("includes remote text before the next browser input", async () => {
+					const text = PlainText.Tree.fromString("seed");
+					const rendered = render(<ViewComponent root={toPropTreeNode(text)} />, {
+						reactStrictMode,
+					});
+					try {
+						// A keystroke can arrive in the next task, before a deferred React render.
+						text.insertAt(4, "b");
+						await Promise.resolve();
+						assert.equal(getTextareaValue(rendered.container), "seedb");
+					} finally {
+						rendered.unmount();
+					}
+				});
+
 				it("invalidates view when text is removed", () => {
 					const text = PlainText.Tree.fromString("Hello World");
 					const content = <ViewComponent root={toPropTreeNode(text)} />;
