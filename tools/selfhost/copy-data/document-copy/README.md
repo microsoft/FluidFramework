@@ -3,6 +3,8 @@
 Reads each selected document's latest summary from Azure Fluid Relay and creates
 it through the self-hosted Alfred public API, requesting the same
 document ID.
+The tool signs each creation token for that document ID.
+Alfred requires a matching document-scoped write token when the caller selects the ID.
 
 If the service returns a different document ID, copying fails explicitly and creation is not repeated.
 

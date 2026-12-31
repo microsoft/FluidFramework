@@ -183,7 +183,20 @@ export class RedisFs extends FsPromisesBase {
 		}
 
 		const result = await executeRedisFsApiWithMetric(
-			async () => this.redisFsClient.set(filepathString, data),
+			async () => {
+				if (
+					typeof options === "object" &&
+					options !== null &&
+					(options.flag === "wx" || options.flag === "wx+")
+				) {
+					const created = await this.redisFsClient.setIfNotExists(filepathString, data);
+					if (!created) {
+						throw new RedisFsError(SystemErrors.EEXIST, filepathString);
+					}
+				} else {
+					await this.redisFsClient.set(filepathString, data);
+				}
+			},
 			RedisFsApis.WriteFile,
 			this.redisFsConfig.enableRedisFsMetrics,
 			this.redisFsConfig.redisApiMetricsSamplingPeriod,

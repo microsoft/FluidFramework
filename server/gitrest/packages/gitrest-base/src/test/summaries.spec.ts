@@ -4,8 +4,12 @@
  */
 
 import { strict as assert } from "assert";
+import { Deferred } from "@fluidframework/common-utils";
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { StartupCheck } from "@fluidframework/server-services-shared";
 import request from "supertest";
 import { v4 as uuid } from "uuid";
@@ -28,6 +32,7 @@ import {
 	IRepositoryManager,
 	IsomorphicGitManagerFactory,
 	MemFsManagerFactory,
+	NodeFsManagerFactory,
 	RedisFsManagerFactory,
 	checkSoftDeleted,
 	Constants,
@@ -232,6 +237,121 @@ const getFsManagerFactory = (
 };
 
 const testFileSystems: GitFileSystem[] = ["memfs", "redisfs", "hashmap-redisfs"];
+
+describe("initial summary create-only publication", () => {
+	for (const fileSystem of [...testFileSystems, "nodefs" as const]) {
+		for (const optimizeForInitialSummary of [false, true]) {
+			describe(`${fileSystem}, optimizeForInitialSummary: ${optimizeForInitialSummary}`, () => {
+				let repoManager: IRepositoryManager;
+				let cleanup: () => Promise<void>;
+				let fs: ReturnType<IFileSystemManagerFactory["create"]>;
+				const documentId = "document";
+				const payload = {
+					...sampleInitialSummaryUpload,
+					summaryTime: "2026-01-01T00:00:00.000Z",
+				};
+				const manager = () =>
+					new GitWholeSummaryManager(documentId, repoManager, {}, false, {
+						optimizeForInitialSummary,
+					});
+
+				beforeEach(async () => {
+					let baseDir: string | undefined;
+					if (fileSystem === "nodefs") {
+						const directory = await mkdtemp(join(tmpdir(), "fluid-create-only-"));
+						baseDir = directory.replace(/\\/g, "/");
+						cleanup = async () => rm(directory, { recursive: true, force: true });
+						fs = new NodeFsManagerFactory().create();
+					} else {
+						const { fsManagerFactory, fsCleanup } = getFsManagerFactory(fileSystem);
+						cleanup = fsCleanup;
+						fs = fsManagerFactory.create({ rootDir: "/create-only" });
+					}
+					const factory = new IsomorphicGitManagerFactory(
+						{ useRepoOwner: false, baseDir },
+						{ defaultFileSystemManagerFactory: { create: () => fs } },
+						new NullExternalStorageManager(),
+						true,
+						false,
+						true,
+					);
+					repoManager = await factory.create({
+						repoOwner: "owner",
+						repoName: "tenant",
+						storageRoutingId: { tenantId: "tenant", documentId },
+					});
+				});
+
+				afterEach(async () => {
+					restore();
+					await cleanup();
+				});
+
+				it("rejects initial-summary replay without changing the current version", async () => {
+					await manager().writeSummary(payload, true);
+					const current = await manager().writeSummary(
+						{ ...payload, sequenceNumber: 1, summaryTime: "2026-01-02T00:00:00.000Z" },
+						false,
+					);
+					await assert.rejects(
+						manager().writeSummary(
+							{ ...payload, summaryTime: "2026-01-03T00:00:00.000Z" },
+							true,
+						),
+						{ code: 409 },
+					);
+					assert.strictEqual(
+						(await manager().readSummary(LatestSummaryId)).id,
+						current.writeSummaryResponse.id,
+					);
+				});
+
+				it("publishes exactly one initial summary when both requests pass the existence check", async () => {
+					const ready = new Deferred<void>();
+					let writers = 0;
+					const refPath = `${repoManager.path}/refs/heads/${documentId}`;
+					const stat = fs.promises.stat.bind(fs.promises);
+					// Model separate processes that both observed an absent ref before publication.
+					stub(fs.promises, "stat").callsFake(async (path, ...args) => {
+						if (path === refPath) {
+							throw Object.assign(new Error("Ref not found."), { code: "ENOENT" });
+						}
+						return stat(path, ...args);
+					});
+					const createRef = repoManager.createRef.bind(repoManager);
+					stub(repoManager, "createRef").callsFake(async (...args) => {
+						writers++;
+						if (writers === 2) {
+							ready.resolve();
+						}
+						await ready.promise;
+						return createRef(...args);
+					});
+					const results = await Promise.allSettled([
+						manager().writeSummary({ ...payload, sequenceNumber: 7 }, true),
+						manager().writeSummary(
+							{
+								...payload,
+								sequenceNumber: 7,
+								summaryTime: "2026-01-02T00:00:00.000Z",
+							},
+							true,
+						),
+					]);
+					const succeeded = results.find((result) => result.status === "fulfilled");
+					const failed = results.find((result) => result.status === "rejected");
+					assert(succeeded?.status === "fulfilled");
+					assert(failed?.status === "rejected");
+					assert(isNetworkError(failed.reason) && failed.reason.code === 409);
+					assert.strictEqual(
+						(await manager().readSummary(LatestSummaryId)).id,
+						succeeded.value.writeSummaryResponse.id,
+					);
+				});
+			});
+		}
+	}
+});
 
 describe("directory discovery deletion boundaries", () => {
 	const servers: Server[] = [];

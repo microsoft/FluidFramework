@@ -28,6 +28,11 @@ export interface IRedis {
 	 */
 	set<T>(key: string, value: T, expireAfterSeconds?: number): Promise<void>;
 	/**
+	 * Atomically stores a value only if the key does not exist.
+	 * @returns Whether this call created the key.
+	 */
+	setIfNotExists<T>(key: string, value: T, expireAfterSeconds?: number): Promise<boolean>;
+	/**
 	 * Store the given key/value pairs.
 	 */
 	setMany<T>(
@@ -95,6 +100,18 @@ export class Redis implements IRedis {
 		if (result !== "OK") {
 			throw new Error(result);
 		}
+	}
+
+	/** {@inheritDoc IRedis.setIfNotExists} */
+	public async setIfNotExists<T>(
+		key: string,
+		value: T,
+		expireAfterSeconds: number = this.expireAfterSeconds,
+	): Promise<boolean> {
+		const result = await this.redisClientConnectionManager
+			.getRedisClient()
+			.set(this.getKey(key), JSON.stringify(value), "EX", expireAfterSeconds, "NX");
+		return result === "OK";
 	}
 
 	public async setMany<T>(
@@ -219,6 +236,18 @@ export class HashMapRedis implements IRedis {
 		await this.redisClientConnectionManager
 			.getRedisClient()
 			.hset(this.getMapKey(), this.getMapField(field), JSON.stringify(value));
+	}
+
+	/** {@inheritDoc IRedis.setIfNotExists} */
+	public async setIfNotExists<T>(field: string, value: T): Promise<boolean> {
+		await this.initHashmap();
+		if (this.isFieldRootDirectory(field)) {
+			return false;
+		}
+		const created = await this.redisClientConnectionManager
+			.getRedisClient()
+			.hsetnx(this.getMapKey(), this.getMapField(field), JSON.stringify(value));
+		return created === 1;
 	}
 
 	public async setMany<T>(

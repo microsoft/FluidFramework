@@ -63,6 +63,10 @@ test("copies the latest Azure Fluid Relay summary through the self-host document
 	const createRequest = requests.at(-1);
 	assert.equal(createRequest.url, "https://self-host-alfred.example/documents/self-host");
 	assert.ok(createRequest.options.headers.Authorization.startsWith("Basic "));
+	const creationToken = createRequest.options.headers.Authorization.slice("Basic ".length);
+	const claims = JSON.parse(Buffer.from(creationToken.split(".")[1], "base64url"));
+	assert.equal(claims.tenantId, "self-host");
+	assert.equal(claims.documentId, "azure-fluid-relay-document");
 	const body = JSON.parse(createRequest.options.body);
 	assert.equal(body.id, "azure-fluid-relay-document");
 	assert.equal(body.sequenceNumber, 5);

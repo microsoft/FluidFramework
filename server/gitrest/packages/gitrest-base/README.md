@@ -10,6 +10,11 @@ validation and deletion-marker checks remain uncached.
 Creating or updating a Git reference requires a `sha` value with exactly 40 lowercase hexadecimal characters.
 Noncanonical values are rejected with HTTP 400 by both the routes and the repository manager.
 
+Initial container-summary uploads create a document reference without replacing an existing one.
+A duplicate upload, including a concurrent creation attempt, returns HTTP 409.
+Ordinary subsequent summary uploads continue to update the existing reference.
+Filesystem providers must honor exclusive `writeFile` creation (`flag: "wx"`) so that a prior existence check is not the only protection against concurrent creators.
+
 ## Internal durable-storage operations
 
 Providers initialize new durable ownership in their existing repository factory `create`
