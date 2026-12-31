@@ -569,6 +569,43 @@ async fn cancelled_reopen_preserves_the_release_barrier() {
 }
 
 #[tokio::test]
+async fn cancelled_reopen_reports_release_failure_to_flush_or_reopen() {
+    for flush in [false, true] {
+        let (settle, release) = tokio::sync::oneshot::channel();
+        let service = Arc::new(Mutex::new(Service {
+            release: Some(release),
+            ..Service::default()
+        }));
+        let storage = Storage::new(Provider(service.clone()));
+        let (id, view) = storage.create_view().await.unwrap();
+        drop(view);
+        assert!(storage.open_view(&id).now_or_never().is_none());
+
+        let mut waiter = Box::pin(async {
+            if flush {
+                storage.flush().await
+            } else {
+                storage.open_view(&id).await.map(|_| ())
+            }
+        });
+        assert!(waiter.as_mut().now_or_never().is_none());
+        settle
+            .send(Err(Error::new(ErrorKind::Unavailable, "release failed")))
+            .unwrap();
+        let error = waiter.await.expect_err("release failure was swallowed");
+        assert_eq!(error.kind(), ErrorKind::Unavailable);
+        assert_eq!(error.to_string(), "release failed");
+        assert_eq!(service.lock().unwrap().opens, 1, "unexpected provider open");
+
+        if !flush {
+            let _view = storage.open_view(&id).await.unwrap().unwrap();
+            assert_eq!(service.lock().unwrap().opens, 2);
+            storage.shutdown().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn stream_and_handle_each_retain_the_opening_until_release() {
     let service = Arc::new(Mutex::new(Service::default()));
     let storage = Storage::new(Provider(service.clone()));
