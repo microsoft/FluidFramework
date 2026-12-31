@@ -1,0 +1,37 @@
+{
+	"schemaVersion": 1,
+	"iteration": "0021",
+	"status": "complete",
+	"sourceCommit": "b8b11f1f60af94c81d5b3f3d3e9ccad75d069f33",
+	"createdAt": "2026-12-31T00:49:41.901Z",
+	"activeWorkstreams": [
+		{
+			"name": "foundations",
+			"instructions": "phase-2/instructions/foundations.md",
+			"report": "phase-2/foundations.md"
+		},
+		{
+			"name": "remote",
+			"instructions": "phase-2/instructions/remote.md",
+			"report": "phase-2/remote.md"
+		},
+		{
+			"name": "sessions",
+			"instructions": "phase-2/instructions/sessions.md",
+			"report": "phase-2/sessions.md"
+		},
+		{
+			"name": "transport",
+			"instructions": "phase-2/instructions/transport.md",
+			"report": "phase-2/transport.md"
+		},
+		{
+			"name": "consumers",
+			"instructions": "phase-2/instructions/consumers.md",
+			"report": "phase-2/consumers.md"
+		}
+	],
+	"deferredWorkstreams": [],
+	"nextWorkstreams": [],
+	"iterationType": "quality"
+}

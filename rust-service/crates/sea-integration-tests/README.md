@@ -1,0 +1,44 @@
+# Sea Integration Tests
+
+`sea-conformance` defines reusable laws for individual implementations.
+This test-only crate checks complete stacks without adding cross-crate test dependencies to production crates.
+
+## Session Composition Matrix
+
+The [composition matrix](tests/session_composition.rs) runs each scenario on every configured stack with a fresh in-memory document and a deadline.
+Stacks range from a bare session to duplicate payload wrappers, reversed compression/encryption ordering, multiple real loopback WebTransport hops, and a nine-layer mix.
+
+| Scenario | Coverage |
+| --- | --- |
+| Open/close | Empty-session lifecycle without content or publisher registrations. |
+| Events and snapshots | Blob trees, snapshot publication, bounded replay, and live delivery. |
+| Reconnect | Fresh memberships/connections, retained history, and new snapshot publication. |
+| Collaboration | Concurrent authors, identical ordered delivery, shared content, and publisher coordination. |
+| Collaboration stress | Four collaboration rounds with repeated peer reconnects, 36 round events plus one final reconnected-peer submission, four snapshots, historical snapshot lookup, and catch-up after writes made while the peer is disconnected. |
+
+Transport probes count decoded submissions at each endpoint and inject a rejection at each hop.
+The rejection must reach the caller without commitment or traffic to deeper hops and must terminate that submission stream.
+After removing the rejection and rebuilding the stack, the probe checks one submission at each endpoint and matches live delivery to the receipt and original event.
+Scenarios check endpoint counts for every connection generation, including all three hops of `repeated_stress` after reconnect.
+
+The collaboration scenarios use empty and binary event payloads up to 8 KiB, nested nodes with shared subtrees, and exact plaintext history expectations independent of the returned events.
+Snapshot recovery checks a projection wrapper and a names blob through the same decorators as application leaves, using the returned stored identities.
+They cancel an initialized waiting read while other subscriptions remain active, reject read-only publication and stale fences, check client-selected suppression and renewed Sea selection, and reject wrong parents and conflicting snapshot roots.
+Rejected mutations and exact snapshot-publication retries must leave no extra history entries.
+
+Reconnect rebuilds the entire stack with fresh memberships and connections over the retained sequencer.
+In collaboration scenarios, one author remains connected and keeps writing while the peer reconnects.
+The bounded stress scenario does not exhaustively cover failures: process crashes, packet loss, malformed wire data, key rotation, and performance qualification are outside this matrix.
+A single-session test host supplies connection setup, while production session dispatch and native transport handle the operations.
+Endpoints are shut down after each case and aborted on unwinding.
+
+## Validation
+
+Run from `rust-service/`:
+
+```bash
+cargo test -p sea-integration-tests
+cargo clippy -p sea-integration-tests --all-targets -- -D warnings
+```
+
+The crate is included in the [workspace validation commands](../../DEVELOPMENT.md#canonical-rust-checks).

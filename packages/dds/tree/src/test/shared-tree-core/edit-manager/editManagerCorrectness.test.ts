@@ -1448,6 +1448,51 @@ export function testCorrectness(): void {
 			]);
 		});
 
+		it("loads peer branches based on history retained only by a local fork", () => {
+			const { manager } = testChangeEditManagerFactory({ historyRetention: false });
+			const fork = manager.getLocalBranch("main").fork();
+			sequencePeerCommits(manager, 1, 1, 1, peer1);
+			sequencePeerCommits(manager, 3, 2, 2, peer2);
+			manager.advanceMinimumSequenceNumber(brand(3));
+
+			const summary = manager.getSummaryData();
+			assert.deepEqual(
+				summary.main.trunk.map((commit) => commit.sequenceNumber),
+				[4],
+			);
+			const { manager: loader } = testChangeEditManagerFactory({});
+			loader.loadSummaryData(summary);
+			sequencePeerCommits(loader, 1, 5, 5, peer1);
+			assert.equal(loader.getTrunkCommits("main").length, 2);
+			fork.dispose();
+		});
+
+		it("preserves concurrent peer edits when the summary omits their original base", () => {
+			const { manager } = testChangeEditManagerFactory({ historyRetention: false });
+			const fork = manager.getLocalBranch("main").fork();
+			sequencePeerCommits(manager, 1, 1, 1, peer1);
+			sequencePeerCommits(manager, 3, 2, 2, peer2);
+			manager.addSequencedChanges(
+				[peerCommit(peer1, [1], 5)],
+				peer1,
+				brand(5),
+				brand(1),
+				"main",
+			);
+			manager.advanceMinimumSequenceNumber(brand(3));
+
+			const { manager: loader } = testChangeEditManagerFactory({});
+			loader.loadSummaryData(manager.getSummaryData());
+			const next = peerCommit(peer1, [1, 2, 3, 5], 6);
+			loader.addSequencedChanges([next], peer1, brand(6), brand(3), "main");
+			manager.addSequencedChanges([next], peer1, brand(6), brand(3), "main");
+			assert.deepEqual(
+				loader.getTrunkChanges("main"),
+				manager.getTrunkChanges("main").slice(-3),
+			);
+			fork.dispose();
+		});
+
 		it("summary creation only keep commits required by MSN and the history retention policy", () => {
 			for (const startingPolicy of [true, 3, 2, 1, 0, false] as const) {
 				for (const retainedByFork of [3, 2, 1, 0]) {

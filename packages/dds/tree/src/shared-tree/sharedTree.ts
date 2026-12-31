@@ -6,8 +6,12 @@
 import type { IFluidLoadable } from "@fluidframework/core-interfaces/internal";
 import { assert, fail } from "@fluidframework/core-utils/internal";
 import type { IChannelStorageService } from "@fluidframework/datastore-definitions/internal";
+import type { ISummaryTree } from "@fluidframework/driver-definitions";
 import type { IIdCompressor, StableId } from "@fluidframework/id-compressor";
-import type { OldestSupportedClientVersion } from "@fluidframework/runtime-definitions/internal";
+import type {
+	IExperimentalIncrementalSummaryContext,
+	OldestSupportedClientVersion,
+} from "@fluidframework/runtime-definitions/internal";
 import type {
 	IChannelView,
 	IFluidSerializer,
@@ -67,6 +71,7 @@ import {
 	getCodecTreeForEditManagerFormatWithChange,
 	getCodecTreeForMessageFormatWithChange,
 	makeMessageCodecBuilder,
+	type SequencedSharedTreeMessage,
 	type SharedTreeCoreOptionsInternal,
 	MessageFormatVersion,
 	SharedTreeCore,
@@ -96,7 +101,7 @@ import {
 	type SchemaType,
 } from "../simple-tree/index.js";
 import {
-	type Breakable,
+	Breakable,
 	breakingClass,
 	type JsonCompatible,
 	throwIfBroken,
@@ -120,6 +125,7 @@ import { createViewableTreeAlpha } from "./viewableTree.js";
  * Copy of data from an {@link ITreePrivate} at some point in time.
  * @remarks
  * This is unrelated to Fluids concept of "snapshots".
+ * @internal
  */
 export interface SharedTreeContentSnapshot {
 	/**
@@ -151,6 +157,7 @@ export interface ITreeInternal extends IChannelView, ITreeAlpha {}
  * @remarks
  * This allows access to the tree content using the internal data model used at the storage and "flex" layers,
  * and should only be needed for testing and debugging this package's internals.
+ * @internal
  */
 export interface ITreePrivate extends ITreeInternal {
 	/**
@@ -168,15 +175,43 @@ export interface ITreePrivate extends ITreeInternal {
 	readonly kernel: SharedTreeKernel;
 }
 
+/** Runtime-free lifecycle exposed by a direct SharedTree kernel. @internal */
+export interface DirectSharedTreeKernel {
+	/** Applies canonical messages, including acknowledgments of local commits. */
+	processSequencedMessages(messages: readonly SequencedSharedTreeMessage[]): void;
+	/**
+	 * Captures acknowledged state, optionally reusing content from a confirmed summary.
+	 * @param incrementalSummaryContext - Positions and root-relative path of the current and acknowledged summaries.
+	 * @param fullTree - Disables handles while retaining incremental tracking. Defaults to true without a context.
+	 * @returns The summary to upload; generating it does not acknowledge publication.
+	 */
+	getSummary(
+		incrementalSummaryContext?: IExperimentalIncrementalSummaryContext,
+		fullTree?: boolean,
+	): ISummaryTree;
+	/** Loads a summary into a fresh kernel before creating application views. */
+	loadCore(services: IChannelStorageService): Promise<void>;
+	/** Re-encodes a proven-unaccepted local message after applying intervening history. */
+	reSubmitCore(content: unknown, localOpMetadata: unknown): void;
+}
+
 /**
- * The type SharedTree's kernel's view must implement so what when its merged with the underling SharedObject's API it fully implements the required tree API surface ({@link ITreePrivate }).
+ * The application-facing tree API and runtime-free kernel lifecycle.
+ * @internal
  */
-export type SharedTreeKernelView = Omit<ITreePrivate, keyof (IChannelView & IFluidLoadable)>;
+export type SharedTreeKernelView = Omit<
+	ITreeInternal,
+	keyof (IChannelView & IFluidLoadable)
+> & {
+	contentSnapshot(): unknown;
+	readonly kernel: DirectSharedTreeKernel;
+};
 
 /**
  * SharedTreeCore, configured with a good set of indexes and field kinds which will maintain compatibility over time.
  *
  * TODO: detail compatibility requirements.
+ * @internal
  */
 @breakingClass
 export class SharedTreeKernel
@@ -448,6 +483,15 @@ export class SharedTreeKernel
 		this.checkout.load();
 	}
 
+	/** {@inheritDoc DirectSharedTreeKernel.getSummary} */
+	public getSummary(
+		incrementalSummaryContext?: IExperimentalIncrementalSummaryContext,
+		fullTree = incrementalSummaryContext === undefined,
+	): ISummaryTree {
+		return this.summarizeCore(this.serializer, undefined, incrementalSummaryContext, fullTree)
+			.summary;
+	}
+
 	public override didAttach(): void {
 		for (const checkout of this.#checkouts.values()) {
 			if (checkout.transaction.size > 0) {
@@ -503,6 +547,77 @@ export class SharedTreeKernel
 	}
 
 	public onDisconnect(): void {}
+}
+
+/**
+ * Options for constructing a runtime-free collaborative SharedTree kernel.
+ * @internal
+ */
+export interface DirectSharedTreeOptions extends SharedTreeOptionsInternal {
+	/** ID compressor whose session identifies locally authored commits. */
+	readonly idCompressor: IIdCompressor;
+	/** Receives each encoded SharedTree message for sequencing by the host. */
+	readonly submitLocalMessage: (content: unknown, localOpMetadata?: unknown) => void;
+	/** Stable local identifier used for diagnostics. */
+	readonly id?: string;
+	/** Last canonical sequence number already applied by the host. */
+	readonly lastSequenceNumber?: () => number | undefined;
+	/** Host-owned serialization and resolution of application handles. */
+	readonly serializer?: IFluidSerializer;
+}
+
+/**
+ * Creates a production SharedTree kernel whose sequencing lifecycle is owned by its host.
+ *
+ * @remarks
+ * This internal integration surface does not create a Fluid SharedObject or runtime. The host is
+ * responsible for durably sequencing submitted messages, carrying ID creation ranges, replaying
+ * sequenced messages through the kernel's `processSequencedMessages` method, and persistence.
+ *
+ * @internal
+ */
+export function createDirectSharedTree(
+	options: DirectSharedTreeOptions,
+): SharedTreeKernelView {
+	const {
+		idCompressor,
+		submitLocalMessage,
+		id = "direct-shared-tree",
+		lastSequenceNumber = () => undefined,
+		serializer: suppliedSerializer,
+		...treeOptions
+	} = options;
+	const sharedObject = {
+		attributes: {
+			packageVersion: "direct",
+			snapshotFormatVersion: "direct",
+			type: "DirectSharedTree",
+		},
+		handle: undefined as never,
+		id,
+		isAttached: () => true,
+		get IFluidLoadable() {
+			return this;
+		},
+	} satisfies IChannelView & IFluidLoadable;
+	const serializer: IFluidSerializer = suppliedSerializer ?? {
+		decode: (input) => input,
+		encode: (input) => input,
+		parse: (input) => JSON.parse(input) as unknown,
+		stringify: (input) => JSON.stringify(input),
+	};
+	const kernel = new SharedTreeKernel(
+		new Breakable("DirectSharedTree"),
+		sharedObject,
+		serializer,
+		submitLocalMessage,
+		lastSequenceNumber,
+		lastSequenceNumber() ?? 0,
+		idCompressor,
+		treeOptions,
+	);
+	kernel.didAttach();
+	return kernel.view;
 }
 
 export function exportSimpleSchema(
@@ -768,6 +883,7 @@ export interface SharedTreeOptions
 	readonly validateRebasedCommitsBeforeResubmission?: boolean;
 }
 
+/** @internal */
 export interface SharedTreeOptionsInternal
 	extends SharedTreeOptions,
 		Partial<SharedTreeCoreOptionsInternal> {}

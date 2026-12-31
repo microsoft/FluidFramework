@@ -1,0 +1,88 @@
+revision,webpack,variant,measurement,profile,asset,bytes,gzip9_bytes,brotli11_bytes
+1e8ac5f32d0,5.109.0,direct-ws,Chromium collaboration,repository release,direct-ws/main.js,579088,167385,141845
+1e8ac5f32d0,5.109.0,direct-ws,Chromium collaboration,repository release,direct-ws/320.main.js,24806,6569,5736
+1e8ac5f32d0,5.109.0,direct-ws,Chromium collaboration,repository release,direct-ws/168dac6c9826ca022868.wasm,1214906,254075,184295
+1e8ac5f32d0,5.109.0,direct-ws,Chromium collaboration,repository release,TOTAL,1818800,428029,331876
+1e8ac5f32d0,5.109.0,direct-wt,Chromium collaboration,repository release,direct-wt/main.js,578381,167169,141641
+1e8ac5f32d0,5.109.0,direct-wt,Chromium collaboration,repository release,direct-wt/124.main.js,18467,5356,4727
+1e8ac5f32d0,5.109.0,direct-wt,Chromium collaboration,repository release,direct-wt/025914c7a115e3906ae8.wasm,811063,189802,144281
+1e8ac5f32d0,5.109.0,direct-wt,Chromium collaboration,repository release,TOTAL,1407911,362327,290649
+1e8ac5f32d0,5.109.0,driver-ws,static control,repository release,driver-ws/main.js,76163,21691,19278
+1e8ac5f32d0,5.109.0,driver-ws,static control,repository release,driver-ws/320.main.js,24802,6566,5749
+1e8ac5f32d0,5.109.0,driver-ws,static control,repository release,driver-ws/168dac6c9826ca022868.wasm,1214906,254075,184295
+1e8ac5f32d0,5.109.0,driver-ws,static control,repository release,TOTAL,1315871,282332,209322
+1e8ac5f32d0,5.109.0,driver-wt,static control,repository release,driver-wt/main.js,75457,21343,18943
+1e8ac5f32d0,5.109.0,driver-wt,static control,repository release,driver-wt/124.main.js,18467,5356,4727
+1e8ac5f32d0,5.109.0,driver-wt,static control,repository release,driver-wt/025914c7a115e3906ae8.wasm,811063,189802,144281
+1e8ac5f32d0,5.109.0,driver-wt,static control,repository release,TOTAL,904987,216501,167951
+1e8ac5f32d0,5.109.0,editor,Chromium collaboration,repository release,editor/main.bundle.js,3215888,889539,659517
+1e8ac5f32d0,5.109.0,editor,Chromium collaboration,repository release,editor/966.bundle.js,24819,6576,5740
+1e8ac5f32d0,5.109.0,editor,Chromium collaboration,repository release,editor/168dac6c9826ca022868.wasm,1214906,254075,184295
+1e8ac5f32d0,5.109.0,editor,Chromium collaboration,repository release,TOTAL,4455613,1150190,849552
+1e8ac5f32d0,5.109.0,loader-only,static control,repository release,loader-only/main.js,987858,274719,227876
+1e8ac5f32d0,5.109.0,loader-only,static control,repository release,TOTAL,987858,274719,227876
+1e8ac5f32d0,5.109.0,loader-tiny,Chromium collaboration,repository release,loader-tiny/main.js,1382230,381304,316869
+1e8ac5f32d0,5.109.0,loader-tiny,Chromium collaboration,repository release,TOTAL,1382230,381304,316869
+1e8ac5f32d0,5.109.0,loader-ws,Chromium collaboration,repository release,loader-ws/main.js,1061177,294648,244443
+1e8ac5f32d0,5.109.0,loader-ws,Chromium collaboration,repository release,loader-ws/320.main.js,24806,6569,5736
+1e8ac5f32d0,5.109.0,loader-ws,Chromium collaboration,repository release,loader-ws/168dac6c9826ca022868.wasm,1214906,254075,184295
+1e8ac5f32d0,5.109.0,loader-ws,Chromium collaboration,repository release,TOTAL,2300889,555292,434474
+1e8ac5f32d0,5.109.0,loader-wt,Chromium collaboration,repository release,loader-wt/main.js,1060472,294258,244087
+1e8ac5f32d0,5.109.0,loader-wt,Chromium collaboration,repository release,loader-wt/124.main.js,18467,5356,4727
+1e8ac5f32d0,5.109.0,loader-wt,Chromium collaboration,repository release,loader-wt/025914c7a115e3906ae8.wasm,811063,189802,144281
+1e8ac5f32d0,5.109.0,loader-wt,Chromium collaboration,repository release,TOTAL,1890002,489416,393095
+1e8ac5f32d0,5.109.0,odsp-loader-only,static control,repository release,odsp-loader-only/main.js,1069380,299145,247820
+1e8ac5f32d0,5.109.0,odsp-loader-only,static control,repository release,TOTAL,1069380,299145,247820
+1e8ac5f32d0,5.109.0,odsp-only,static control,repository release,odsp-only/main.js,110674,34490,30654
+1e8ac5f32d0,5.109.0,odsp-only,static control,repository release,TOTAL,110674,34490,30654
+1e8ac5f32d0,5.109.0,r11s-loader-only,static control,repository release,r11s-loader-only/main.js,1088744,303692,251779
+1e8ac5f32d0,5.109.0,r11s-loader-only,static control,repository release,TOTAL,1088744,303692,251779
+1e8ac5f32d0,5.109.0,r11s-only,static control,repository release,r11s-only/main.js,128401,38404,33931
+1e8ac5f32d0,5.109.0,r11s-only,static control,repository release,TOTAL,128401,38404,33931
+1e8ac5f32d0,5.109.0,size-direct-ws,Chromium collaboration,opt-level=s fat LTO 1 CGU,size-direct-ws/main.js,579088,167386,141852
+1e8ac5f32d0,5.109.0,size-direct-ws,Chromium collaboration,opt-level=s fat LTO 1 CGU,size-direct-ws/486.main.js,24806,6572,5742
+1e8ac5f32d0,5.109.0,size-direct-ws,Chromium collaboration,opt-level=s fat LTO 1 CGU,size-direct-ws/ba22f1649d69e1048300.wasm,974486,207167,158392
+1e8ac5f32d0,5.109.0,size-direct-ws,Chromium collaboration,opt-level=s fat LTO 1 CGU,TOTAL,1578380,381125,305986
+1e8ac5f32d0,5.109.0,size-direct-wt,Chromium collaboration,opt-level=s fat LTO 1 CGU,size-direct-wt/main.js,578381,167171,141549
+1e8ac5f32d0,5.109.0,size-direct-wt,Chromium collaboration,opt-level=s fat LTO 1 CGU,size-direct-wt/865.main.js,18469,5358,4731
+1e8ac5f32d0,5.109.0,size-direct-wt,Chromium collaboration,opt-level=s fat LTO 1 CGU,size-direct-wt/ac02793c982f7aec1079.wasm,721671,167705,131962
+1e8ac5f32d0,5.109.0,size-direct-wt,Chromium collaboration,opt-level=s fat LTO 1 CGU,TOTAL,1318521,340234,278242
+1e8ac5f32d0,5.109.0,standard,Chromium collaboration,repository release,standard/main.bundle.js,3863723,1061496,793231
+1e8ac5f32d0,5.109.0,standard,Chromium collaboration,repository release,TOTAL,3863723,1061496,793231
+1e8ac5f32d0,5.109.0,standard-sea,Chromium collaboration,repository release,standard/main.bundle.js,3863723,1061496,793231
+1e8ac5f32d0,5.109.0,standard-sea,Chromium collaboration,repository release,standard/464.bundle.js,6932,2588,2268
+1e8ac5f32d0,5.109.0,standard-sea,Chromium collaboration,repository release,standard/34.bundle.js,18473,5361,4729
+1e8ac5f32d0,5.109.0,standard-sea,Chromium collaboration,repository release,standard/025914c7a115e3906ae8.wasm,811063,189802,144281
+1e8ac5f32d0,5.109.0,standard-sea,Chromium collaboration,repository release,TOTAL,4700191,1259247,944509
+1e8ac5f32d0,5.109.0,tiny,Chromium collaboration,repository release,tiny/main.js,1336816,371500,308547
+1e8ac5f32d0,5.109.0,tiny,Chromium collaboration,repository release,TOTAL,1336816,371500,308547
+1e8ac5f32d0,5.109.0,tiny-client,Chromium collaboration,repository release,tiny-client/main.js,1384943,382374,317579
+1e8ac5f32d0,5.109.0,tiny-client,Chromium collaboration,repository release,TOTAL,1384943,382374,317579
+1e8ac5f32d0,5.109.0,tiny-only,static control,repository release,tiny-only/main.js,479777,135089,114943
+1e8ac5f32d0,5.109.0,tiny-only,static control,repository release,TOTAL,479777,135089,114943
+1e8ac5f32d0,5.109.0,tree-only,static control,repository release,tree-only/main.js,504425,146101,123639
+1e8ac5f32d0,5.109.0,tree-only,static control,repository release,TOTAL,504425,146101,123639
+1e8ac5f32d0,5.109.0,ws,Chromium collaboration,repository release,ws/main.js,1015835,284592,236215
+1e8ac5f32d0,5.109.0,ws,Chromium collaboration,repository release,ws/320.main.js,24806,6569,5736
+1e8ac5f32d0,5.109.0,ws,Chromium collaboration,repository release,ws/168dac6c9826ca022868.wasm,1214906,254075,184295
+1e8ac5f32d0,5.109.0,ws,Chromium collaboration,repository release,TOTAL,2255547,545236,426246
+1e8ac5f32d0,5.109.0,ws-only,static control,repository release,ws-only/main.js,8876,3662,3209
+1e8ac5f32d0,5.109.0,ws-only,static control,repository release,ws-only/320.main.js,24802,6566,5749
+1e8ac5f32d0,5.109.0,ws-only,static control,repository release,ws-only/168dac6c9826ca022868.wasm,1214906,254075,184295
+1e8ac5f32d0,5.109.0,ws-only,static control,repository release,TOTAL,1248584,264303,193253
+1e8ac5f32d0,5.109.0,wt,Chromium collaboration,repository release,wt/main.js,1015130,284226,236022
+1e8ac5f32d0,5.109.0,wt,Chromium collaboration,repository release,wt/124.main.js,18467,5356,4727
+1e8ac5f32d0,5.109.0,wt,Chromium collaboration,repository release,wt/025914c7a115e3906ae8.wasm,811063,189802,144281
+1e8ac5f32d0,5.109.0,wt,Chromium collaboration,repository release,TOTAL,1844660,479384,385030
+1e8ac5f32d0,5.109.0,wt-only,static control,repository release,wt-only/main.js,8170,3393,2940
+1e8ac5f32d0,5.109.0,wt-only,static control,repository release,wt-only/124.main.js,18467,5356,4727
+1e8ac5f32d0,5.109.0,wt-only,static control,repository release,wt-only/025914c7a115e3906ae8.wasm,811063,189802,144281
+1e8ac5f32d0,5.109.0,wt-only,static control,repository release,TOTAL,837700,198551,151948
+1e8ac5f32d0,5.109.0,z-direct-ws,Chromium collaboration,opt-level=z fat LTO 1 CGU,z-direct-ws/main.js,579088,167386,141728
+1e8ac5f32d0,5.109.0,z-direct-ws,Chromium collaboration,opt-level=z fat LTO 1 CGU,z-direct-ws/233.main.js,24806,6567,5733
+1e8ac5f32d0,5.109.0,z-direct-ws,Chromium collaboration,opt-level=z fat LTO 1 CGU,z-direct-ws/d18529f208d25f7737be.wasm,1089656,217884,164068
+1e8ac5f32d0,5.109.0,z-direct-ws,Chromium collaboration,opt-level=z fat LTO 1 CGU,TOTAL,1693550,391837,311529
+1e8ac5f32d0,5.109.0,z-direct-wt,Chromium collaboration,opt-level=z fat LTO 1 CGU,z-direct-wt/main.js,578381,167170,141527
+1e8ac5f32d0,5.109.0,z-direct-wt,Chromium collaboration,opt-level=z fat LTO 1 CGU,z-direct-wt/938.main.js,18469,5356,4739
+1e8ac5f32d0,5.109.0,z-direct-wt,Chromium collaboration,opt-level=z fat LTO 1 CGU,z-direct-wt/6aeffe6143dec0039c12.wasm,821574,176815,137172
+1e8ac5f32d0,5.109.0,z-direct-wt,Chromium collaboration,opt-level=z fat LTO 1 CGU,TOTAL,1418424,349341,283438

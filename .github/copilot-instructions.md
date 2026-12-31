@@ -33,6 +33,11 @@ API report files are **generated artifacts** — never hand-edit them. If they n
 When writing Markdown and documentation comments, prefer line breaks at semantically significant boundaries, such as the end of a sentence or a meaningful clause.
 Do not wrap prose at an arbitrary fixed column unless syntax, established file style, or readability requires it.
 
+## Documentation Style
+
+When writing Markdown and documentation comments, prefer line breaks at semantically significant boundaries, such as the end of a sentence or a meaningful clause.
+Do not wrap prose at an arbitrary fixed column unless syntax, established file style, or readability requires it.
+
 ## Azure DevOps
 
 The ADO project for work items and pipelines is **`internal`** (not `FluidFramework`).
