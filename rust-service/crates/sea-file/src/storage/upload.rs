@@ -15,12 +15,15 @@ use tokio::io::AsyncReadExt as _;
 
 use super::{FileBlobs, FileHandle, FileStorageError, Key, Opening};
 
+/// Bounds the upload buffer and its share of the preparation charge.
 const CHUNK: usize = 64 * 1024;
 
+/// Isolates abandoned stages so recovery need not scan published content.
 const STAGING: &str = ".uploads";
+/// Shared publication name reserved for the ordered mutation worker.
 const PENDING: &str = ".upload.pending";
 
-/// The journal lock excludes active uploads. Do not enumerate the immutable content directory.
+/// Removes abandoned uploads under the journal lock without scanning published content.
 pub(super) fn recover(content: &Path) -> std::io::Result<()> {
     if let Err(error) = fs::remove_file(content.join(PENDING))
         && error.kind() != std::io::ErrorKind::NotFound
@@ -47,12 +50,17 @@ pub(super) fn recover(content: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Retain both the document lock and preparation charge until the last worker finishes.
+/// Retains the document lock and preparation charge until the last worker, including cleanup, finishes.
 struct Stage {
+    /// Receives chunks before synchronization and publication.
     file: fs::File,
+    /// Cleared on removal or rename so deferred cleanup touches only the private stage.
     path: Option<PathBuf>,
+    /// Keeps recovery from racing an active stage.
     owner: Arc<Opening>,
+    /// Accounts for work that can outlive the upload future.
     charge: Arc<crate::pressure::Reservation>,
+    /// Cleanup may be requested outside the staging runtime.
     runtime: tokio::runtime::Handle,
 }
 
@@ -83,10 +91,12 @@ impl Drop for Stage {
 }
 
 impl Stage {
+    /// Creates a private file without taking document mutation order.
     fn create(
         owner: Arc<Opening>,
         charge: Arc<crate::pressure::Reservation>,
     ) -> Result<Self, FileStorageError> {
+        /// Numeric stage names are recognized by recovery.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let directory = owner.path.with_extension("content").join(STAGING);
         fs::create_dir_all(&directory)?;
@@ -101,6 +111,7 @@ impl Stage {
         })
     }
 
+    /// Deduplicates in mutation order and keeps new content hidden until directory sync.
     fn publish(mut self, id: BlobTreeId) -> Result<FileHandle<BlobTreeId>, FileStorageError> {
         let state = self.owner.published()?;
         let path = self.path.as_ref().expect("unpublished stage");
@@ -162,6 +173,7 @@ impl Stage {
 }
 
 impl FileBlobs {
+    /// Stages exactly the declared length without holding a worker while waiting for input.
     pub(super) async fn stage_blob(
         &self,
         mut remaining: u64,

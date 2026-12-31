@@ -39,6 +39,7 @@ where
 /// Compresses event payloads and blob leaves through an individual Sea session.
 #[derive(Clone, Debug)]
 pub struct CompressionSession<S> {
+    /// Session that stores encoded payloads and owns their identities.
     inner: S,
 }
 

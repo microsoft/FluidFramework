@@ -3,24 +3,22 @@
 `sea-content-addressed` stores immutable BLAKE3-addressed blobs and ordered nodes on a local filesystem.
 
 `ContentStore` uses `BlobTreeNode` and the typed blob and node identities from `sea-core`.
-The physical `blobs` and `directories` paths are unchanged.
-The `.sea-format` marker identifies ordered-node stores. Use a fresh root; unmarked older stores are rejected.
-The constructor owns durable namespace creation.
-It synchronizes namespace bindings bottom-up from the canonical root through its filesystem before returning, including newly created ancestor names.
+Use a fresh root: older stores use the same `blobs` and `directories` paths but lack the required `.sea-format` marker for ordered nodes.
+`ContentStore::open` synchronizes namespace bindings bottom-up from the canonical root through its filesystem before returning, including newly created ancestor names.
 On Unix, synchronization stops before an ancestor on a different device; mount configuration remains outside the store's guarantee.
 Initialization propagates creation, metadata, canonicalization, and synchronization failures rather than returning an incompletely initialized store.
 
 ## Blob Store
 
-`ContentStore` implements `sea_core::storage::BlobStore` and `ReferenceableStore` directly over the immutable object engine.
-Use the trait methods to obtain `storage::ContentHandle` availability evidence; the existing synchronous methods remain lower-level identity-based object primitives.
-Trait-based node publication verifies every transitive child before publication.
-Each verification visits a shared subtree once across all child positions.
+Use `sea_core::storage::BlobStore` and `ReferenceableStore` on `ContentStore` to obtain `storage::ContentHandle` evidence of availability.
+The lower-level synchronous methods use identities instead of handles and validate node encoding but not child availability.
+
+Trait methods verify all transitive children before publishing a node and the complete reachable tree when resolving an identity or checking availability.
+Each verification visits shared subtrees once across all child positions.
 The number of stored objects read depends on the reachable tree, not the request size.
-An absent direct dependency of a new node is repairable; missing descendants of published nodes indicate corruption.
-Low-level synchronous node publication validates encoding but not closure.
-Resolution and availability checks use the same policy, visiting shared subtrees once; a stored root with a missing descendant is corrupt rather than absent.
-Private handles record canonical namespace provenance, do not retain writer ownership, and can be revalidated by a reopened compatible store.
+An absent direct dependency of a new node is repairable.
+A missing root resolves as absent, but a missing descendant of a published node indicates corruption.
+Handles record canonical namespace provenance, do not retain writer ownership, and can be revalidated by a reopened compatible store.
 An equal identity from a different namespace does not establish availability.
 
 ## Publication and Verification
@@ -28,6 +26,9 @@ An equal identity from a different namespace does not establish availability.
 Blob and node publication writes a same-directory temporary file, synchronizes it, atomically hard-links it to its identity path without replacing existing content, removes the temporary link, and synchronizes the destination directory before acknowledgement.
 If another publisher or an interrupted attempt already owns a staging name, publication retries with a fresh name and leaves the existing file untouched.
 The format marker follows the same rule, so an abandoned staging file does not block reopening.
+After ordinary failures, publication removes only its own temporary file when possible.
+An interrupted process can leave a temporary file, which the store does not currently collect.
+
 Repeated publication verifies and reuses an existing immutable object only when its bytes match.
 It synchronizes the containing directory before acknowledgement, including when a concurrent publisher installed the object.
 
@@ -45,9 +46,6 @@ An opened body owns its file independently of the store, sends no appended bytes
 Dropping the body stops further reads, but a dispatched blocking operation can retain its resources until completion.
 The async byte-returning operation collects through this same body path.
 Existing synchronous operations remain synchronous and require caller-provided execution isolation.
-
-Publication removes only its own temporary file after ordinary failures when possible.
-An interrupted process can leave a temporary file, which the store does not currently collect.
 
 ## Limits
 

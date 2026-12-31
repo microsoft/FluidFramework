@@ -3,15 +3,7 @@
 `sea-file::buffered::FileStorage` and `sea-file::durable::DurableStorage` implement `sea_core::storage::SeaStorage`.
 Both factories are also re-exported from the crate root.
 `FileStorage::open(root)` or `DurableStorage::open(root)` synchronously creates or opens a namespace; `create_view` allocates a document and `open_view` exclusively recovers one.
-The private `journal` and `atomic_file` modules own framing/recovery and whole-value publication, respectively.
-The `common` module shares preparation budgets, factory delegation, and bounded blocking dispatch.
-The `buffered` and `durable` modules own independent admission and execution policies; shared components retain document identity and published state.
 The former `sea-file-durable` crate and const-generic factory have been retired without changing journal bytes.
-
-Private `RecordArchive<RecordType>` access shares framing and pending-record reads through the `Record` trait.
-Ordinal access and frame-stride arithmetic are available only on `RecordArchive<SnapshotRecord>`, whose records have a fixed encoded width; variable-width event records use length and predecessor information.
-Binary search remains snapshot-specific because publication guarantees that snapshot event positions increase.
-Typed event and snapshot cursors own selection and advancement, leaving the shared stream responsible for bounds, progress, wakeups, and completion without knowledge of record layout.
 
 **Buffered mode is for tests, demonstrations, and comparisons, not production persistence.**
 Success acknowledges bounded process-local admission before OS writes.
@@ -45,11 +37,11 @@ Content is retrieved directly by typed hash; event lookups seek to their byte of
 Latest snapshot lookup reads one frame, and snapshot streams advance a private physical cursor after initial bound selection.
 There is no historical address table to load or rewrite.
 The previously validated prefix is trusted under the durable-prefix integrity model; independent media corruption is outside that model and may be detected only by an affected read.
-Buffered recovery rejects incomplete tails; durable recovery truncates an incomplete final frame and synchronizes the repaired journal.
+Buffered recovery rejects incomplete tails; durable recovery truncates an incomplete final frame.
 Complete corrupt suffix frames or missing required dependencies fail recovery rather than producing gaps.
 An unpublished creation `.pending` file is discarded even if it contains valid frames.
 Durable reopening synchronizes the selected journal and parent directory before exposing records, including complete frames whose acknowledgment was lost.
-This settlement happens once after tail recovery; creation uses its atomic-publication barriers instead.
+This synchronization happens once after tail recovery; creation uses its atomic-publication barriers instead.
 An unchanged validated cursor is reused, while a missing or advanced cursor is atomically published.
 Each journal rejects record types belonging to another storage surface.
 Raw event components treat tree identities as opaque, while the view establishes availability before publication; raw writes with absent dependencies therefore make subsequent recovery fail.
@@ -97,6 +89,7 @@ Dropping a registration removes it synchronously.
 Both modes use an exclusive OS lock on a stable `.lock` sidecar, including across independently opened factories.
 The sidecar is never replaced or removed, so ownership survives replacement of the journal inode.
 Components, their clones, all derived reads, and pending blocking workers retain the same opening; even unpolled or completed streams must be dropped before reopening.
+Completed event and snapshot streams dispatch no further read workers.
 Handles contain private canonical-document provenance but retain no writer ownership.
 After reopening, compatible handles can be revalidated against membership; foreign-document handles are rejected even for equal identities.
 Do not rename, replace, or externally modify files in an active namespace.
@@ -185,7 +178,7 @@ For example, `wait_below(127, 8 * 1024 * 1024)` waits for both stages to be belo
 It does not promise enough capacity for a particular operation or bound waiting callers' payload memory.
 Future decorators must wait before accepting new payload work and retain their own bounded admission.
 Ceilings above the fixed limits are rejected.
-Release notification is registered before sampling, so a racing release or terminal transition cannot leave a waiter asleep.
+Waiters cannot miss a racing release or terminal transition.
 Dropping a wait unregisters it without changing storage admission or accepted work.
 
 Failure returns `Ambiguous`; shutdown or opening drop returns `Rejected`.
@@ -225,9 +218,6 @@ Shutdown timeout can stop waiting, but cannot cancel a syscall or report success
 Successful shutdown waits for accepted workers to settle; separately retained components and streams still own their document locks until dropped.
 Mutation encoding memory is proportional to batch size.
 
-See [`src/storage.rs`](src/storage.rs) for components and localized tests, and [`src/journal.rs`](src/journal.rs) for framing and fault boundaries.
-Shared view and sparse-archive laws come from [`sea-conformance`](../sea-conformance/README.md).
-
 ## Power-Loss Model
 
 Durable mode preserves acknowledged records across power loss under these assumptions:
@@ -242,8 +232,7 @@ Ordinary append plus fsync does not establish durable-prefix integrity by itself
 Event and snapshot mutations append to their existing journal inodes; immutable content uses same-directory atomic publication.
 Batch visibility and uncertain outcomes follow the [persistence model](#persistence-model).
 
-Reopening holds a stable sidecar, truncates structurally incomplete suffix frames, synchronizes the selected journals and directories, and discards unpublished creation files.
-This makes a complete recovered but unacknowledged publication durable before another caller can depend on it.
+Recovery makes complete but unacknowledged publications durable before another caller can depend on them.
 Malformed length complements and complete checksum failures remain errors, not permission to discard records.
 Checksums cannot distinguish acknowledged truncation from an interrupted append or safely repair a full-length torn frame; the assumptions exclude those cases.
 The settled prefix is trusted, so reopening is not a full media-integrity scrub.
@@ -259,14 +248,12 @@ cargo test -p sea-file --all-features
 RUSTDOCFLAGS='-D warnings' cargo doc -p sea-file --all-features --no-deps
 ```
 
-Tests cover framing/corruption, batch visibility and uncertainty, lost acknowledgments, cross-process locks, executor progress during event I/O, and cancellation/panic ownership.
-Completed event and snapshot streams retain their exclusive opening until dropped, without dispatching more read workers.
-Policy tests cover bounded count/byte backpressure, cancelled waiters, durable prefix flush, shutdown wakeups, and hot/cold-document fairness.
-Direct preparation and durable-admission tests check independent request/byte limits, retained cancellation ownership, and capacity release after settlement.
-Paused-worker tests verify resident node/snapshot admission, variable-sized offset reservation, checkpoint ordering, and orderly reopen.
-Atomic-file tests cover every truncated unpublished replacement and complete old/new selection.
-Storage tests cover checkpoint size and historical-file independence, lazy historical corruption detection, byte-offset bounds, and snapshot lookup without sequencer state.
-Read-count regressions cover snapshot lookup and streaming complexity; recovery tests cover journal-type rejection, unchanged cursor reuse, and document-owned checkpoint failures.
-Layout tests check both snapshot root variants, invalid widths, and checked ordinal arithmetic; sparse-range reads check cursor initialization independently of public event positions.
-Seek-instrumented journal recovery never reads bytes before its storage cursor boundary.
-Node tests cover writer-independent deduplication of recent and reopened content, missing-child rejection, failure-state checks, and recovery of nested content.
+Shared view and sparse-archive laws come from [`sea-conformance`](../sea-conformance/README.md).
+For implementation-specific tests, see:
+
+- [`storage`](src/storage.rs): document identity and published state, dependency closure, checkpoint isolation, batch visibility, cancellation and panic handling.
+  Paused workers expose ordering and executor stalls; frame counts check snapshot lookup and streaming costs.
+- [`journal`](src/journal.rs): framing, corruption, lost acknowledgments, and seek tracking to detect recovery reads before the cursor boundary.
+  [`atomic_file`](src/atomic_file.rs) checks old/new selection across truncated replacements, and [`locking`](tests/locking.rs) checks cross-process exclusion.
+- [`buffered`](src/buffered.rs) and [`durable`](src/durable.rs): independent admission and execution policies, including capacity, cancellation, flush, shutdown, and fairness.
+  [`common`](src/common.rs) shares preparation budgets, factory delegation, and bounded blocking dispatch.

@@ -86,8 +86,7 @@ impl PrehashedBlob {
 /// Immutable blobs and nodes retained for the lifetime of their document.
 /// Event payloads are stored separately in the event archive.
 ///
-/// Entries are immutable, never removed, and include every stored node's descendants.
-/// Requiring direct children at publication preserves this closure, so membership proves transitive availability.
+/// Publication requires all direct children, so membership proves transitive availability.
 #[derive(Debug, Default)]
 struct BlobStorageData {
     /// Published leaf values keyed by their content hashes.
@@ -97,7 +96,7 @@ struct BlobStorageData {
 }
 
 impl BlobStorageData {
-    /// Tests whole-tree availability using the [`Self`] closure invariant.
+    /// Tests whole-tree availability without traversing descendants.
     fn contains_tree(&self, id: BlobTreeId) -> bool {
         match id.kind() {
             BlobTreeIdKind::Blob(id) => self.blobs.contains_key(&id),
@@ -182,7 +181,8 @@ impl Document {
     }
 }
 
-/// Snapshot records keep identities, avoiding a document-to-handle ownership cycle.
+/// Snapshot dependencies stored as identities rather than availability handles.
+// Handles retain the document, which would create an ownership cycle.
 #[derive(Clone, Debug)]
 struct StoredSnapshot {
     /// Complete state tree already validated at publication.
@@ -231,10 +231,10 @@ struct DocumentOpening {
     document: Arc<Document>,
 }
 
-/// Stored identity and weak exclusive opening for a document known by the factory.
+/// Registry entry that retains document history but not writer ownership.
 #[derive(Debug)]
 struct DocumentEntry {
-    /// Data persists as long as the factory or a component/handle retains it.
+    /// Shared with components and availability handles across openings.
     document: Arc<Document>,
     /// Does not keep an otherwise unused opening alive.
     opening: Weak<DocumentOpening>,

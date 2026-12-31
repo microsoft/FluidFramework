@@ -1,14 +1,6 @@
-//! Blob capabilities over the immutable content-addressed object engine.
+//! Availability handles for [`ContentStore`], independent of document factories.
 //!
-//! [`ContentStore`] stores immutable objects independently of document factories.
-//! Trait publication returns [`crate::storage::ContentHandle`] evidence scoped to the store's canonical
-//! namespace; equal content identities from another namespace do not establish local availability.
-//!
-//! Node publication verifies every child tree; handle resolution verifies the complete reachable tree.
-//! Each tree verification visits shared subtrees once.
-//! A missing root resolves as absent, while a stored root with a missing descendant
-//! is corruption. Handles retain provenance but no writer lock, so a compatible reopened store can
-//! revalidate them.
+//! See the [crate documentation](crate) for tree verification and missing-dependency rules.
 
 use crate::{ContentStore, StoreError};
 use async_trait::async_trait;
@@ -21,6 +13,7 @@ use sea_core::{
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 /// Evidence scoped to one canonical content namespace; retains no writer lock.
+/// A compatible reopened store can revalidate the handle, but an equal identity in another namespace is insufficient.
 #[derive(Clone, Debug)]
 pub struct ContentHandle {
     /// Stable stored identity.
@@ -54,7 +47,7 @@ impl StorageSurface for ContentStore {
 }
 
 impl ContentStore {
-    /// A concurrent publisher can complete both the child and parent after the miss.
+    /// Reports a repairable child miss only if the parent is still absent.
     async fn after_child_miss(
         &self,
         parent: &BlobTreeNode,
@@ -62,6 +55,7 @@ impl ContentStore {
         synchronize: impl FnOnce(&std::path::Path) -> Result<(), StoreError>,
     ) -> Result<NodePublication<ContentHandle, StoreError>, StoreError> {
         let id = parent.id();
+        // A concurrent publisher can complete both the child and parent after the miss.
         Ok(match self.resolve(BlobTreeId::from(id)).await? {
             Some(handle) => {
                 // A concurrent publisher's link may be visible before its directory sync.

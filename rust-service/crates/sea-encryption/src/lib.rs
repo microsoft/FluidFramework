@@ -102,9 +102,8 @@ pub trait KeyProvider: Send + Sync {
     fn key_for_id(&self, id: &KeyId) -> Option<EncryptionKey>;
 }
 
-/// Supplies a fresh 96-bit nonce for each envelope.
+/// Sources must supply a fresh 96-bit nonce per payload and key, including across wrapper clones.
 ///
-/// Sources must provide a fresh nonce per payload/key, including across wrapper clones.
 /// Deterministic sources are for tests only.
 pub trait NonceSource: Send + Sync {
     /// Generates one nonce or reports that the source is unavailable.
@@ -179,7 +178,7 @@ where
 pub struct EncryptionSession<S, K, N = OsNonceSource> {
     /// Session that stores ciphertext and owns positions and membership.
     inner: S,
-    /// Provider of active write keys and historical keys for decryption.
+    /// Provider of active write keys and historical read keys. Each decryption stream retains a clone.
     keys: K,
     /// Source consulted independently for each encrypted payload.
     nonces: N,

@@ -7,12 +7,13 @@ Neither provider client is a dependency of this crate or of `sea-core`.
 The adapter implements all document storage components over an exclusively owned, ordered record journal.
 Records use the `SEAREM03` ordered-node format and a content checksum.
 Earlier records are incompatible. Use fresh storage rather than mixing formats.
-Recovery validates the complete history and its blob, event, and snapshot dependencies.
+Recovery acquires provider-enforced ownership before scanning so delayed requests from the previous opening cannot extend recovered history.
+It scans all records, including blob payloads, in bounded pages and validates their dependencies.
+It checks ownership again after the scan.
 Nodes must follow their children, events must follow their referenced trees, and each snapshot must follow both its root and its event and advance the snapshot head.
 Resolving a tree checks the stored identities of all reachable nodes and leaves.
 Archive positions are consecutive event ordinals; snapshot positions are sparse event ordinals.
 Blob payloads remain in remote storage, while an opening retains indexes of content identities and event record locations.
-Opening scans all records, including blob payloads, in bounded pages.
 This initial implementation favors verifiable recovery over fast opening of large histories.
 No history or content is pruned.
 Each encoded record, including its four-byte provider length allowance, is limited to 4 MiB; oversized requests fail before publication.
@@ -35,15 +36,15 @@ Keep the Tokio runtime alive through `shutdown` to observe release errors.
 
 Cancellation after starting a journal mutation poisons the opening.
 An uncertain append is never retried, and all later observations fail until reopening.
-Recovery must acquire provider-enforced ownership before scanning, so delayed old requests cannot extend recovered history.
+Authoritative heads and page fetches check provider ownership remotely.
+A failed ownership check invalidates the opening even if the provider later responds.
+Mutations rely on ownership enforced by the provider write itself.
+
 Reads reject nonempty ranges with bounds beyond the head at first poll with `InvalidPosition`.
 Event readers fetch at most 128 records and 4 MiB per page, using recorded lengths to bound retained data.
 Delivery, not prefetch, advances stream progress.
 Known opening failure or shutdown stops delivery even when a page is already buffered.
 Previously validated immutable records can finish delivery before a remotely revoked opening is detected at the next page boundary.
-Recovery checks ownership after scanning, and authoritative heads and page fetches check provider ownership remotely.
-A failed ownership check invalidates the opening even if the provider later responds.
-Mutations rely on ownership enforced by the provider write itself.
 Live readers poll at the end of the known history and retain no background read task.
 Storage errors preserve the common SEA classification and include diagnostic context.
 

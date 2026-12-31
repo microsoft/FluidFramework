@@ -12,14 +12,14 @@
 //! tree identities opaque, while the composed view resolves availability before publication.
 //!
 //! Reads initialize lazily, register wakeups under the published-state lock, and preserve
-//! exclusive-lower and inclusive-upper archive bounds. Event batches run on Tokio blocking workers
-//! that retain the opening after caller cancellation. Their disk I/O does not hold the state lock.
-//! Returned results establish publication.
+//! exclusive-lower and inclusive-upper archive bounds. Event-batch disk I/O does not hold the
+//! state lock. Returned results establish publication.
 //! Factory flush waits for buffered writes but does not synchronize them or provide power-loss safety.
-//! Creation, recovery, mutations, and historical reads use bounded blocking workers.
-//! The synchronous `_blocking` helpers run on those workers, not on the async executor.
-//! Cancellation does not revoke accepted work. No mutation is retried automatically.
+//! Creation, recovery, mutations, and historical reads use bounded Tokio blocking workers.
+//! Cancellation does not revoke accepted work or release its opening. No mutation is retried automatically.
 //! Uncertain writes and failed workers terminate authoritative observations until recovery.
+
+// Run synchronous `_blocking` helpers on the bounded workers, not on the async executor.
 
 pub use crate::journal::FileStorageError;
 mod upload;
@@ -1050,6 +1050,8 @@ impl<'state, RecordType: Record> RecordArchive<'state, RecordType> {
     }
 }
 
+// Only snapshots have a fixed stride. Strictly increasing event positions let us
+// binary-search their ordinals; variable-width events need lengths and predecessor links.
 impl RecordArchive<'_, SnapshotRecord> {
     /// Complete fixed-width frame stride, including common framing.
     const FRAME_SIZE: usize = FRAME_HEADER + SnapshotRecord::ENCODED_SIZE;
@@ -1881,7 +1883,7 @@ impl FileBlobs {
             .map_err(|error| missing_content(error, "missing blob"))?;
         let length = file.metadata()?.len();
         drop(publication);
-        // Reading checks every other length.
+        // Empty files never reach the read-time identity check.
         debug_assert!(
             length != 0 || id == BlobId::for_bytes(b""),
             "stored blob does not match its identity"
@@ -2031,7 +2033,8 @@ impl FileCheckpoint {
     }
 }
 
-/// Archive-specific selection and delivery, independent of stream progress and wakeups.
+/// Selects and advances records without exposing their layout to the shared stream.
+/// The stream owns bounds checks, progress, wakeups, and completion.
 trait ArchiveCursor: Send + 'static {
     /// Public item delivered by this archive.
     type Item: Send + 'static;
@@ -2962,6 +2965,7 @@ mod tests {
         }
     }
 
+    /// Waits for deferred cleanup to release its charge before checking both staging locations.
     async fn check_upload_cleanup(blobs: &FileBlobs) {
         let pressure = blobs.write_pressure().unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), pressure.wait_below(0, 0))

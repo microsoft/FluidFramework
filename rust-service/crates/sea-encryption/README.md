@@ -32,11 +32,11 @@ Injected sources must provide a fresh nonce per payload/key; deterministic sourc
 Each submission encrypts independently with a fresh nonce and is admitted under the current author membership.
 Equal plaintext submissions are distinct events; the wrapper performs no committed-event lookup or ciphertext reuse.
 Author operations are serialized across wrapper clones.
-Append admission reserves FIFO order on first poll, so a later caller cannot overtake an already-waiting submission when the gate is released.
+Append admission reserves first-in, first-out order on first poll, even when an outer policy decorator hands off concurrent submissions.
 Cancelling a waiter before it acquires the gate consumes no nonce and does not revoke authority.
-This also preserves ordering when an outer policy decorator hands off concurrent submissions.
-An admitted append that fails or is cancelled leaves the wrapper terminal; a later append cannot bypass that state even when the inner session never received the cancelled request.
-Close, or the next attempted append, drives inner closure and its durable departure barrier.
+
+After admission, failure or cancellation prevents further appends through any wrapper clone, even if the inner session never received the request.
+Close or the next attempted append drives inner closure and its durable departure barrier.
 The departure record applies to announced memberships.
 Uncertain writes are never blindly resubmitted to storage, and a rejection never triggers a retry.
 Recovery follows the `SeaAuthorSession` contract: replay through the terminal departure to identify the accepted prefix, then transform only the unaccepted suffix for submission under a fresh session.
@@ -53,16 +53,15 @@ Membership metadata, ordered nodes, event metadata, and snapshot metadata pass t
 Node batches preserve the inner frame limit and report missing children by stored identity.
 For compression plus encryption, wrap an `EncryptionSession` in `CompressionSession` so compression processes plaintext first.
 Snapshot identities and publisher participation/fences pass through unchanged, and loads decrypt the direct live suffix.
-Blob identities and handles identify stored ciphertext; node references remain in that stored identity space.
-Reusing a stored node preserves its identity. Encrypting an application names blob again can change every rebuilt ancestor.
 Dropping a forwarded coordination stream revokes its underlying registration.
 
 ## Content identity and deduplication
 
+Blob identities and handles identify stored ciphertext; node references retain those stored identities.
 Uploading the same plaintext twice normally produces different ciphertext and therefore different stored blob identities.
-Rebuilding a tree with a new leaf identity also changes the identities of its ancestors.
+Changing a leaf identity (for example, by encrypting an application names blob again) changes every rebuilt ancestor's identity.
 If you already have a valid reference to unchanged content, reuse it instead of uploading the plaintext again.
-This preserves the stored identity without encryption work or a search for matching content.
+Reusing a stored node or leaf preserves its identity without encryption work or a search for matching content.
 The [optional Fluid subtree reuse plan](../../SUBTREE_REUSE_PLAN.md) describes how the driver could preserve more of these references.
 
 Two other options for blob uploads are independent of that driver work.

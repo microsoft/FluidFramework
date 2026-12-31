@@ -79,7 +79,7 @@ impl DurableWritePressure {
     ///
     /// Ceilings apply separately to each budget, not their sum. This level-triggered wait
     /// does not reserve capacity, enqueue a mutation, or retain a payload/worker.
-    /// Registering precedes checking, so release or termination cannot be missed.
+    /// A racing release or termination cannot be missed.
     /// Cancelling the wait removes only its notification registration.
     /// A caller choosing ceilings at the limits may return while admission is still full.
     ///
@@ -96,6 +96,7 @@ impl DurableWritePressure {
             ));
         }
         loop {
+            // Register before sampling so a change cannot race the transition to waiting.
             let notified = self.preparation.signal.changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();

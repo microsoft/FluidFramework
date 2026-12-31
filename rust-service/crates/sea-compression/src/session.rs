@@ -35,7 +35,7 @@ fn decode<Error: sea_core::ClassifiedError>(
     )
 }
 
-/// Transforms verified stored leaves without reinterpreting their encoded identities.
+/// Decodes leaves without recomputing or verifying their stored identities.
 fn decode_content<E: sea_core::ClassifiedError>(
     source: BlobTreeStream<E>,
 ) -> BlobTreeStream<CompressionError<E>> {

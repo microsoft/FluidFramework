@@ -1,6 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-/// Blob-store availability capabilities for the immutable object engine.
 pub mod storage;
 
 use std::{
@@ -70,9 +69,13 @@ pub enum StoreError {
 /// Durable immutable blob-tree object store.
 #[derive(Debug)]
 pub struct ContentStore {
+    /// Canonical path used to compare handle provenance across reopenings.
     root: PathBuf,
+    /// Namespace for immutable leaf bytes.
     blobs: PathBuf,
+    /// Ordered nodes use the legacy `directories` path.
     nodes: PathBuf,
+    /// Object size limits for both reads and publication.
     config: StoreConfig,
 }
 
@@ -84,7 +87,7 @@ impl ContentStore {
     ///
     /// # Errors
     ///
-    /// Returns an error when namespaces cannot be created or synchronized.
+    /// Returns an error for an incompatible store format or failure to initialize or synchronize the namespace.
     pub fn open(root: impl AsRef<Path>, config: StoreConfig) -> Result<Self, StoreError> {
         Self::open_with_sync(root.as_ref(), config, |directory| {
             File::open(directory)?.sync_all()
@@ -229,6 +232,7 @@ fn sync_namespace(
     Ok(())
 }
 
+/// Durably binds a name to immutable bytes without replacing existing content.
 fn publish(directory: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
     publish_with_sync(directory, name, bytes, sync_directory)
 }
@@ -289,6 +293,7 @@ fn publish_new(
     synchronize(directory)
 }
 
+/// Allows reuse only if the published bytes match exactly, even for the format marker.
 fn verify_existing(path: &Path, expected: &[u8]) -> Result<(), StoreError> {
     let limit = u64::try_from(expected.len())
         .map_err(|_| StoreError::Corrupt("published object exceeds address space"))?;
@@ -302,6 +307,7 @@ fn verify_existing(path: &Path, expected: &[u8]) -> Result<(), StoreError> {
     }
 }
 
+/// Checks the file size before allocating space for the immutable object.
 fn read_bounded(path: &Path, limit: u64) -> Result<Bytes, StoreError> {
     let (mut file, length) = open_bounded(path, limit)?;
     let capacity = usize::try_from(length)
@@ -333,11 +339,13 @@ fn open_bounded(path: &Path, limit: u64) -> Result<(File, u64), StoreError> {
     Ok((file, length))
 }
 
+/// Persists directory entries, which syncing the object file alone does not guarantee.
 fn sync_directory(path: &Path) -> Result<(), StoreError> {
     File::open(path)?.sync_all()?;
     Ok(())
 }
 
+/// Encodes identity bytes as a lowercase filename, preserving leading zeros.
 fn hex(bytes: &[u8]) -> String {
     let mut value = String::with_capacity(bytes.len() * 2);
     for byte in bytes {

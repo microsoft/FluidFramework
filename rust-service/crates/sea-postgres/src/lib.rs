@@ -10,7 +10,7 @@ use sea_remote::{Error, Factory, Journal, Result};
 use tokio::task::JoinHandle;
 use tokio_postgres::{Client, Config, types::Type};
 
-/// PostgreSQL-backed SEA factory; provider dependencies remain opt-in.
+/// Document storage backed by a [`PostgresFactory`].
 pub type PostgresStorage = sea_remote::Storage<PostgresFactory>;
 
 /// Connection configuration for a dedicated SEA database.
@@ -26,10 +26,11 @@ impl PostgresFactory {
         Self { config }
     }
 
-    /// Installs the ordered-node schema only in a fresh database.
+    /// Installs the ordered-node schema idempotently without migrating older tables.
     ///
     /// # Errors
-    /// Returns connection or schema errors; callers must provision a writable database.
+    /// Returns connection or schema errors, including an incompatible archive format.
+    /// Callers must provision a writable database.
     pub async fn initialize(&self) -> Result<()> {
         let mut connection = self.connect().await?;
         let result = connection
@@ -222,6 +223,7 @@ impl Factory for PostgresFactory {
     }
 }
 
+// Typed parameters avoid a separate round trip to prepare each journal query.
 #[async_trait]
 impl Journal for PostgresJournal {
     async fn check(&mut self) -> Result<()> {

@@ -5,7 +5,7 @@ use sea_core::{BlobTreeId, BlobTreeNode, CONTENT_ID_BYTES, Event, EventPosition,
 
 use crate::{Error, Result};
 
-/// Largest encoded record accepted by either provider, including framing owned by this adapter.
+/// Maximum encoded record size, including the adapter's header and checksum but excluding the provider's four-byte framing allowance.
 pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024 - 4;
 /// Version marker prevents interpreting unrelated persisted formats as this journal.
 const MAGIC: &[u8] = b"SEAREM03";

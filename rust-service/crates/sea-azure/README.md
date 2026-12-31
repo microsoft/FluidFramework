@@ -8,7 +8,7 @@ Credentials use Azure Shared Key authentication; obtain the key from your deploy
 The client does not log credentials or accept them in endpoint URLs.
 HTTPS is required except for a localhost emulator.
 Microsoft Entra token authentication is not implemented.
-The implementation uses a small signed REST client rather than an SDK retry pipeline so uncertain appends are never automatically repeated.
+The signed REST client bypasses SDK retry pipelines and never retries mutations automatically.
 An append that loses its response or receives a server error reports `Ambiguous`, not a safe retry.
 Document IDs are the 16 bytes of a UUID. Only a missing manifest (`BlobNotFound`) means the document is unknown.
 
@@ -16,9 +16,9 @@ Document IDs are the 16 bytes of a UUID. Only a missing manifest (`BlobNotFound`
 
 Each document has a checksummed block-blob manifest and a chain of append-blob journal segments.
 Blobs, nodes, events, snapshots, and checkpoints are typed records in that journal.
+One writer orders publication across the document without coordinating leases on separate component stores.
 Opening checks for the `SEAAZR03` manifest marker before acquiring a lease, then rereads and validates the manifest under that lease.
 Older manifests are incompatible. Use fresh storage.
-This keeps document-wide publication ordering under one writer instead of coordinating leases over independently writable component stores.
 The shared [remote adapter](../sea-remote/README.md) implements component semantics and validates record checksums and dependency closure.
 
 Segments roll over at 40,000 append blocks or 64 MiB, whichever comes first.
@@ -31,16 +31,16 @@ The 4 MiB manifest limit bounds the number of segments; exhausting it rejects fu
 Use `with_segment_blocks` to lower the rollover threshold for tests.
 
 A document opening holds 60-second leases on the manifest and active segment.
-A heartbeat renews them every 15 seconds, renewing the manifest first.
+A heartbeat renews both leases every 15 seconds, manifest first.
 Ownership failures are terminal.
-Authoritative observations renew the manifest lease; the heartbeat renews both leases.
+Authoritative observations renew the manifest lease.
 Each append is fenced by its active-segment lease ID and expected byte offset, without redundant lease-renewal requests before each write.
 Rollover still renews both leases before publishing a new active segment.
 A new opener acquires the manifest lease, breaks any previous active-segment lease, and acquires a fresh segment lease before recovering data.
 This fences delayed requests from the old opening, even while its Rust values remain alive.
 Components, streams, and handles retain ownership; orderly shutdown releases it.
 If the process or runtime disappears, leases expire server-side.
-Reads, writes, and release errors are surfaced to callers; no mutation is retried transparently.
+Callers receive read, write, and release errors.
 
 Event replay combines known record extents into bounded range requests within each segment.
 Ranges stop at segment boundaries or 4 MiB, and every returned frame length and record checksum is verified.

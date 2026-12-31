@@ -2,17 +2,16 @@
 
 Optional PostgreSQL document storage for SEA.
 The crate is not a dependency of the default server, file storage, or core APIs.
-Use `PostgresStorage::new(PostgresFactory::new(config))` with a `tokio_postgres::Config`.
+Configure `PostgresFactory::new(config)` with a `tokio_postgres::Config`.
 TLS uses the operating system trust store and validates the server certificate and hostname.
 Set `sslmode=require` for remote deployments; the PostgreSQL default `prefer` permits plaintext fallback.
 
-Call `PostgresFactory::initialize` once before creating documents to install the `sea_documents` and `sea_records` tables in the configured database.
-Use a dedicated database and restrict direct writes to these tables.
+Use a fresh, dedicated database and restrict direct writes to `sea_documents` and `sea_records`.
+Call `PostgresFactory::initialize` to install these tables before passing the factory to `PostgresStorage::new`.
 Initialization is idempotent and can run concurrently.
 The `sea_format_v2` column identifies the ordered-node schema even for empty documents.
 Initialization rejects the older schema without migration.
-Opening also rejects a document table without the format marker, even if initialization was skipped.
-Use a fresh database.
+Opening rejects a document table without the marker even if you skip initialization.
 Document IDs are database-assigned positive 64-bit integers, encoded in big-endian order.
 
 Each active document owns a dedicated PostgreSQL connection with a session advisory lock.
@@ -20,13 +19,11 @@ All journal operations use that connection; there is no connection pool, reconne
 Connection loss invalidates the opening.
 A competing connection cannot acquire the same document lock until PostgreSQL has settled the old connection's work.
 Appends insert one checked record or a bounded group in an autocommit transaction with `synchronous_commit=on`.
-The document row's record count advances in the same SQL statement as the insert.
-All records and the count update roll back together if any insertion in the group fails.
-Typed parameter queries avoid preparing a new statement in a separate round trip for each journal operation.
+One SQL statement inserts the group and advances the document's record count, so any failed insert rolls back both.
+Recovery checks that record ordinals form the complete prefix described by that count.
 Paged replay fetches the requested record ordinals in one query and rejects missing records or length mismatches.
 The held connection lock fences writes without a preceding probe.
 Authoritative heads and new read pages still probe the connection; a local cached head does not establish connection health.
-Recovery checks that record ordinals form the complete prefix described by that count.
 Database roles must not override durability settings or mutate data outside this backend.
 
 Durability depends on PostgreSQL's WAL and storage configuration.

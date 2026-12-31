@@ -23,7 +23,7 @@ use sea_core::{
 impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSource>
     EncryptionSession<Session, Keys, Nonces>
 {
-    /// Decrypts verified stored leaves while retaining encoded identities and nodes.
+    /// Authenticates and decrypts leaves, preserving nodes and stored identities without checking content hashes.
     fn decrypt_content(
         &self,
         source: BlobTreeStream<Session::Error>,
@@ -42,8 +42,7 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
 
     /// Decrypts application events on poll and leaves membership records unchanged.
     ///
-    /// Each stream retains a key-provider clone and forwards delivery progress without reinterpretation,
-    /// including when decryption fails.
+    /// Forwards delivery progress unchanged, even when decryption fails.
     fn decrypt_events(
         &self,
         source: ArchiveStream<SessionCommittedEvent, EventPosition, Session::Error>,
@@ -69,7 +68,7 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
 impl<Session: SeaAuthorSession, Keys: KeyProvider + Clone + 'static, Nonces: NonceSource>
     EncryptionSession<Session, Keys, Nonces>
 {
-    /// Reserves FIFO admission on first poll and leaves authority terminal unless the operation succeeds.
+    /// Reserves first-in, first-out admission on first poll. Cancellation while waiting leaves authority intact.
     ///
     /// Hold the returned guard through preparation and the inner append, then clear the flag only on success.
     /// Leaving the flag set makes cancellation terminal even before the inner session receives a request.

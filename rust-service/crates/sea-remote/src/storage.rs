@@ -31,7 +31,7 @@ pub(crate) struct EventLocation {
     bytes: usize,
 }
 
-/// Recovered indexes; payloads are read from the provider only when requested.
+/// Recovery retains blob and event locations instead of their payloads.
 #[derive(Default)]
 pub(crate) struct Index {
     /// Validated complete trees and their record locations.
@@ -133,7 +133,7 @@ pub(crate) struct State<J> {
     closed: Arc<AtomicBool>,
 }
 
-/// Sets a terminal uncertainty flag if cancellation interrupts a mutation.
+/// Marks the opening ambiguous if publication fails or is cancelled before the index update completes.
 struct Mutation<'a> {
     /// Persists independently of the cancelled future.
     failure: &'a mut Option<Error>,
@@ -174,7 +174,8 @@ impl<J: Journal> State<J> {
         Ok(())
     }
 
-    /// Publishes once, poisoning the opening on failure or cancellation after admission.
+    /// Validates dependencies before publishing once.
+    /// Failure or cancellation poisons the opening only after the journal append starts.
     async fn publish(&mut self, record: Record) -> Result<Option<EventPosition>> {
         self.check_local()?;
         self.index.validate(&record)?;
@@ -183,6 +184,7 @@ impl<J: Journal> State<J> {
 
     /// Appends under the same exclusive lock used for admission.
     async fn publish_validated(&mut self, record: Record) -> Result<Option<EventPosition>> {
+        // Encode before arming the guard so an oversized record does not poison the opening.
         let encoded = record.encode()?;
         let bytes = encoded.len();
         let mut mutation = Mutation {
@@ -424,7 +426,7 @@ struct Tracked<J: Journal> {
     released: watch::Receiver<Option<Result<()>>>,
 }
 
-/// Shared factory lifecycle; no remote provider dependency is included here.
+/// Coordinates document openings and shutdown across storage clones.
 struct Registry<F: Factory> {
     /// Creates and recovers fenced provider journals.
     factory: F,
