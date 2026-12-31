@@ -394,7 +394,12 @@ const UserPanel: FC<{
 						<button
 							type="button"
 							onClick={onRemove}
-							title={`Remove ${label}`}
+							disabled={client.pendingOperationCount !== 0}
+							title={
+								client.pendingOperationCount === 0
+									? `Remove ${label}`
+									: "Wait for pending edits to synchronize before removing this user"
+							}
 							aria-label={`Remove ${label}`}
 						>
 							✕
@@ -513,7 +518,9 @@ export const App: FC<{
 	// in the same render batch (both handlers would see a stale `canRemove === true`).
 	const removeUser = useCallback((user: UserView) => {
 		setUsers((prev) =>
-			prev.length > 1 ? prev.filter((candidate) => candidate !== user) : prev,
+			prev.length > 1 && user.client.pendingOperationCount === 0
+				? prev.filter((candidate) => candidate !== user)
+				: prev,
 		);
 	}, []);
 

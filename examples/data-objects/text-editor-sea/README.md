@@ -43,6 +43,7 @@ The existing view is retained while pending edits are reconciled and rebased.
 Unexpected connection loss triggers automatic reconnect.
 Errors are displayed rather than leaving an apparently connected editor.
 Pending edits exist only in the current tab: do not reload or close it until the pending count reaches zero.
+You cannot remove a user with pending edits. Reconnect that user and wait for synchronization before removing them.
 
 When forwarding the app to a different local port, also forward server port 8081 and add the browser's exact origin to `SEA_WEBSOCKET_ORIGINS`.
 For example, an app opened at `http://localhost:8083` requires that origin even when its remote development server listens on port 8082.

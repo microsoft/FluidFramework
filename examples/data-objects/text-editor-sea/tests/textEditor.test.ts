@@ -193,6 +193,21 @@ test.describe("text editor", () => {
 		await expect(addedUser.locator("textarea")).toHaveValue("Updated after add");
 	});
 
+	test("keeps a disconnected user until their pending edits synchronize", async ({ page }) => {
+		await openNewDocument(page);
+		const writer = userPanel(page, 2);
+		const remove = writer.getByRole("button", { name: "Remove User 2" });
+		await writer.getByRole("button", { name: "Disconnect", exact: true }).click();
+		await expect(remove).toBeEnabled();
+		await writer.locator("textarea").fill("Unsynced edit");
+		await expect(remove).toBeDisabled();
+		await writer.getByRole("button", { name: "Reconnect", exact: true }).click();
+		await expect(remove).toBeEnabled();
+		await remove.click();
+		await expect(userPanel(page, 1).locator("textarea")).toHaveValue("Unsynced edit");
+		await expect(writer).toHaveCount(0);
+	});
+
 	test("loads the hashed document in another page", async ({ page }) => {
 		await openNewDocument(page);
 		const firstPageUser = userPanel(page, 1);
