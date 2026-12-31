@@ -21,7 +21,7 @@ use sea_core::SeaArchiveExt as _;
 use sea_core::{
     ArchiveEventStream, BlobTreeIdKind, Event, MonitoredStreamItem, SessionSnapshot,
     archive::{EventSubmission, SnapshotParticipation},
-    session::{SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator},
+    session::{SeaArchive, SeaAuthorSession, SeaSession},
     storage::{
         BlobStore, EventArchiveStream, LoadStart, SeaStorage, SeaView, Snapshot, StorageHandle,
     },
@@ -284,7 +284,8 @@ async fn run_backend(config: &Config) -> Result<RunMeasurements, String> {
                 .create_view()
                 .await
                 .map_err(display_error)?;
-            run_storage(Arc::new(view), config, elapsed_microseconds(startup)).await?
+            run_storage::<MemoryStorage>(Arc::new(view), config, elapsed_microseconds(startup))
+                .await?
         }
         Backend::File => {
             let directory = unique_directory("measure");
@@ -292,7 +293,8 @@ async fn run_backend(config: &Config) -> Result<RunMeasurements, String> {
             let storage = FileStorage::open(&directory).map_err(display_error)?;
             let (document, view) = storage.create_view().await.map_err(display_error)?;
             let mut measurements =
-                run_storage(Arc::new(view), config, elapsed_microseconds(startup)).await?;
+                run_storage::<FileStorage>(Arc::new(view), config, elapsed_microseconds(startup))
+                    .await?;
             storage.flush().await.map_err(display_error)?;
             measurements.persisted_bytes = Some(directory_bytes(&directory)?);
             let recovery = Instant::now();
@@ -301,7 +303,7 @@ async fn run_backend(config: &Config) -> Result<RunMeasurements, String> {
                 .await
                 .map_err(display_error)?
                 .ok_or("missing document")?;
-            verify_reopened_storage(&reopened, config).await?;
+            verify_reopened_storage::<FileStorage>(&reopened, config).await?;
             measurements.recovery_microseconds = Some(elapsed_microseconds(recovery));
             drop(reopened);
             fs::remove_dir_all(&directory).map_err(display_error)?;
@@ -413,7 +415,7 @@ async fn run_session<S>(
     startup_microseconds: f64,
 ) -> Result<RunMeasurements, String>
 where
-    S: SeaArchive + SeaAuthorSession + SeaSnapshotCoordinator + 'static,
+    S: SeaSession + 'static,
 {
     if sessions.len() != config.writers {
         return Err("session count did not match writer count".to_owned());
@@ -614,20 +616,11 @@ where
 /// Success means every configured append completed, produced exactly one latency sample, and the
 /// finite read contained the exact configured fixture multiset.
 #[allow(clippy::too_many_lines)]
-async fn run_storage<Blobs, Events, Snapshots>(
-    storage: Arc<SeaView<Blobs, Events, Snapshots>>,
+async fn run_storage<S: SeaStorage + 'static>(
+    storage: Arc<BackendView<S>>,
     config: &Config,
     startup_microseconds: f64,
-) -> Result<RunMeasurements, String>
-where
-    Blobs: BlobStore + 'static,
-    Events: sea_core::storage::EventArchive<Error = Blobs::Error> + 'static,
-    Snapshots: sea_core::storage::SnapshotArchive<
-            Error = Blobs::Error,
-            BlobHandle = Blobs::Handle,
-            EventHandle = Events::Handle,
-        > + 'static,
-{
+) -> Result<RunMeasurements, String> {
     let generator = FixtureGenerator::new(config.seed);
     let record_capacity =
         usize::try_from(config.records).map_err(|_| "record count exceeds addressable memory")?;
@@ -727,19 +720,10 @@ where
 }
 
 /// Verifies that the plain file stream preserved records and any requested snapshot.
-async fn verify_reopened_storage<Blobs, Events, Snapshots>(
-    storage: &SeaView<Blobs, Events, Snapshots>,
+async fn verify_reopened_storage<S: SeaStorage>(
+    storage: &BackendView<S>,
     config: &Config,
-) -> Result<(), String>
-where
-    Blobs: BlobStore,
-    Events: sea_core::storage::EventArchive<Error = Blobs::Error>,
-    Snapshots: sea_core::storage::SnapshotArchive<
-            Error = Blobs::Error,
-            BlobHandle = Blobs::Handle,
-            EventHandle = Events::Handle,
-        >,
-{
+) -> Result<(), String> {
     let records =
         collect_storage_events(storage.read(None, storage.head().await.map_err(display_error)?))
             .await?;
@@ -1041,7 +1025,7 @@ fn usage() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_core::EventPosition;
+    use sea_core::{EventPosition, SeaSnapshotCoordinator};
 
     /// One empty record in memory, with one writer, no snapshots, and no warmup.
     const TEST_CONFIG: Config = Config {
@@ -1155,7 +1139,7 @@ mod tests {
             ..TEST_CONFIG
         };
         let (_, storage) = MemoryStorage::new().create_view().await.unwrap();
-        let storage_measurements = run_storage(Arc::new(storage), &config, 0.0)
+        let storage_measurements = run_storage::<MemoryStorage>(Arc::new(storage), &config, 0.0)
             .await
             .expect("concurrent storage workload");
         assert_eq!(storage_measurements.commit_latencies.len(), 8);
@@ -1202,7 +1186,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            verify_reopened_storage(&storage, &config).await,
+            verify_reopened_storage::<MemoryStorage>(&storage, &config).await,
             Err("finite read payloads did not match fixtures".to_owned())
         );
     }
@@ -1324,7 +1308,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                verify_reopened_storage(&storage, &config).await,
+                verify_reopened_storage::<MemoryStorage>(&storage, &config).await,
                 Err(if stale {
                     "reopened file stream did not preserve its latest snapshot"
                 } else {

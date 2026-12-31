@@ -52,7 +52,7 @@ impl ContentStore {
         &self,
         parent: &BlobTreeNode,
         child: BlobTreeId,
-        synchronize: impl FnOnce(&std::path::Path) -> Result<(), StoreError>,
+        synchronize: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
     ) -> Result<NodePublication<ContentHandle, StoreError>, StoreError> {
         let id = parent.id();
         // A concurrent publisher can complete both the child and parent after the miss.
@@ -267,9 +267,7 @@ mod tests {
             store
                 .recheck_parent(&concurrent, child, |directory| {
                     assert_eq!(directory, store.nodes);
-                    Err(StoreError::Io(std::io::Error::other(
-                        "directory sync failed",
-                    )))
+                    Err(std::io::Error::other("directory sync failed"))
                 })
                 .await,
             Err(StoreError::Io(_))

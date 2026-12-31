@@ -74,8 +74,6 @@ struct Reader<J: Journal> {
     latest_observed: Cell<Option<EventPosition>>,
 }
 
-impl<J: Journal> Unpin for Reader<J> {}
-
 impl<J: Journal> Stream for Reader<J> {
     type Item = Result<MonitoredStreamItem<Entry, EventPosition>, Error>;
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {

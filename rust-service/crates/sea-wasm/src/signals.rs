@@ -27,17 +27,13 @@ pub(crate) trait SignalFactory {
     async fn open(&self, member: SignalMember) -> Result<Rc<BindingSignals>, BindingError>;
 }
 
-/// Adapts an existing neutral factory without exposing transport specifics.
-pub(crate) struct FactoryAdapter<Factory>(pub(crate) Factory);
-
 #[async_trait(?Send)]
-impl<Factory: SeaSignalService> SignalFactory for FactoryAdapter<Factory>
+impl<Factory: SeaSignalService> SignalFactory for Factory
 where
     Factory::Connection: 'static,
 {
     async fn open(&self, member: SignalMember) -> Result<Rc<BindingSignals>, BindingError> {
         let connection = self
-            .0
             .open_signals(member)
             .await
             .map_err(BindingError::from_error)?;

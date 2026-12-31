@@ -309,7 +309,7 @@ async fn handle_socket(
         let _active = state.metrics.enter_stream();
         let (send, receive) = websocket_io::split(socket);
         let result = tokio::select! {
-            result = serve_sea_stream(send, receive, Arc::clone(&group.service), &state.config, &state.metrics) => result,
+            result = serve_sea_stream(send, receive, Arc::clone(&group.service), &state.config, &state.metrics, None) => result,
             _ = group_stop.changed() => Ok(()),
             _ = stopped.changed() => Ok(()),
         };

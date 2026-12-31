@@ -360,12 +360,12 @@ impl<E> LiveCache<E> {
         Ok(())
     }
 
-    /// Creates an empty cache with no claim on history through `head`.
-    pub(super) fn new(head: Option<EventPosition>) -> Arc<Self> {
+    /// Creates an empty cache before recovery establishes the frontier.
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
-                head,
-                reclaimed_through: head,
+                head: None,
+                reclaimed_through: None,
                 entries: VecDeque::new(),
                 payload_bytes: 0,
                 subscriptions: BTreeMap::new(),
@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn pressure_wakes_all_waiters_and_cancellation_removes_registration() {
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let subscription = cache.subscribe(SessionId::new(1).unwrap());
         subscription.attach(None).unwrap();
         let pressure = cache.pressure();
@@ -705,7 +705,7 @@ mod tests {
     #[tokio::test]
     async fn pressure_registration_racing_publication_cannot_strand_a_waiter() {
         for _ in 0..32 {
-            let cache = LiveCache::<std::io::Error>::new(None);
+            let cache = LiveCache::<std::io::Error>::new();
             let subscription = cache.subscribe(SessionId::new(1).unwrap());
             subscription.attach(None).unwrap();
             let pressure = cache.pressure();
@@ -726,7 +726,7 @@ mod tests {
 
     #[tokio::test]
     async fn pressure_targets_are_soft_and_dequeue_does_not_wake_sibling_readers() {
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let pressure = cache.pressure();
         let session = SessionId::new(1).unwrap();
         let parked = cache.subscribe(session.clone());
@@ -777,7 +777,7 @@ mod tests {
                 SessionError::StorageInvalidated(failure),
             ),
         ] {
-            let cache = LiveCache::new(None);
+            let cache = LiveCache::new();
             let pressure = cache.pressure();
             let subscription = cache.subscribe(SessionId::new(1).unwrap());
             subscription.attach(None).unwrap();
@@ -796,7 +796,7 @@ mod tests {
             check_accounting(&cache);
             assert_eq!(cache.stats(), LiveCacheStats::default());
         }
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let pressure = cache.pressure();
         let waiting = pressure.wait_above(0, 0);
         tokio::pin!(waiting);
@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn maintained_counts_cover_historical_handoff_and_session_cleanup() {
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let session = SessionId::new(1).unwrap();
         let historical = cache.subscribe(session.clone());
         cache.publish(&event(0, 8));
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn lagged_shedding_rechecks_targets_and_preserves_siblings_and_history() {
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let pressure = cache.pressure();
         let session = SessionId::new(1).unwrap();
         let slow = cache.subscribe(session.clone());
@@ -874,7 +874,7 @@ mod tests {
 
     #[test]
     fn lagged_shedding_selects_the_oldest_unread_cursor_not_registration_order() {
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let pressure = cache.pressure();
         let session = SessionId::new(1).unwrap();
         let newer = cache.subscribe(session.clone());
@@ -921,7 +921,7 @@ mod tests {
     #[test]
     fn advancing_reader_preserves_order_while_a_sibling_retains_the_prefix() {
         for count in [2048_u64, 16384] {
-            let cache = LiveCache::<std::io::Error>::new(None);
+            let cache = LiveCache::<std::io::Error>::new();
             let session = SessionId::new(1).unwrap();
             let parked = cache.subscribe(session.clone());
             let advancing = cache.subscribe(session.clone());
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn publication_and_readers_share_decoded_backing_without_another_payload_copy() {
-        let cache = LiveCache::<std::io::Error>::new(None);
+        let cache = LiveCache::<std::io::Error>::new();
         let session = SessionId::new(1).unwrap();
         let first = cache.subscribe(session.clone());
         let second = cache.subscribe(session.clone());

@@ -163,13 +163,10 @@ impl Factory {
             state.snapshot_end - RecordArchive::<SnapshotRecord>::FRAME_SIZE as u64
         })?;
         let pressure = crate::pressure::DurableWritePressure::new();
-        let preparation =
-            crate::common::PreparationBudget::with_budget(pressure.preparation.clone());
         let durable_executor =
             crate::durable::Executor::with_budget(workers.clone(), pressure.mutations.clone());
         let opening = Arc::new(Opening {
             invalidation: sea_core::storage::InvalidationSource::default(),
-            preparation,
             pressure,
             closed: self.closed.clone(),
             factory_failed: self.failed.clone(),
@@ -395,12 +392,10 @@ impl<Identity: Copy + Send + Sync + 'static> StorageHandle for FileHandle<Identi
 
 /// Shared writer ownership retained by components, reads, and workers, not availability handles.
 struct Opening {
-    /// Observes existing inbound budgets without retaining this opening.
+    /// Bounds content preparation and exposes both inbound budgets without retaining this opening.
     pressure: crate::pressure::DurableWritePressure,
     /// Independent terminal observers; callbacks never acquire storage or runtime locks.
     invalidation: sea_core::storage::InvalidationSource<FileStorageError>,
-    /// Bounds content validation and encoding before mutation admission.
-    preparation: crate::common::PreparationBudget,
     /// Factory lifecycle fence checked before every new mutation.
     closed: Arc<AtomicBool>,
     /// Sticky failure accounting for factory flush and shutdown.
@@ -1313,8 +1308,8 @@ impl BlobStore for FileBlobs {
         self.0.check_admission()?;
         let _preparation = self
             .0
-            .preparation
-            .reserve(payload.len().saturating_mul(3).saturating_add(128))?;
+            .pressure
+            .reserve_preparation(payload.len().saturating_mul(3).saturating_add(128))?;
         if self.0.buffered.is_some() {
             let id = BlobTreeId::from(BlobId::for_bytes(&payload));
             if let Some(handle) = self.resolve(id).await? {
@@ -1344,7 +1339,7 @@ impl BlobStore for FileBlobs {
         self.0.check_admission()?;
         // A conservative charge for the node, its encoding and bookkeeping.
         let charge = node.encoded_len().saturating_mul(3).saturating_add(128);
-        let preparation = self.0.preparation.reserve(charge)?;
+        let preparation = self.0.pressure.reserve_preparation(charge)?;
         let id = node.id();
         let children_pending = self.0.buffered.is_some()
             && self
@@ -2734,7 +2729,13 @@ mod tests {
     async fn cancelled_shutdown_terminates_pressure_before_initialization_drains() {
         let (root, storage, created) = create_test_document(true).await;
         let pressure = created.components.blobs.write_pressure().unwrap();
-        let retained = created.components.blobs.0.preparation.reserve(1).unwrap();
+        let retained = created
+            .components
+            .blobs
+            .0
+            .pressure
+            .reserve_preparation(1)
+            .unwrap();
         let counter = Arc::new(WakeCount(AtomicU64::new(0)));
         let waker = futures_util::task::waker(counter.clone());
         let mut context = std::task::Context::from_waker(&waker);
@@ -2787,7 +2788,7 @@ mod tests {
             let (root, storage, created) = create_test_document(true).await;
             let opening = &created.components.blobs.0;
             let pressure = created.components.blobs.write_pressure().unwrap();
-            let retained = opening.preparation.reserve(1).unwrap();
+            let retained = opening.pressure.reserve_preparation(1).unwrap();
             let waiting = pressure.wait_below(0, 0);
             tokio::pin!(waiting);
             assert!(futures_util::poll!(&mut waiting).is_pending());

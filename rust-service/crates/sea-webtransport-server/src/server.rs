@@ -637,26 +637,15 @@ async fn serve_connection_streams(
                 let datagrams = Some(connection.clone());
                 streams.push(async move {
                     let _active = metrics.enter_stream();
-                    serve_sea_stream_with_datagrams(send, receive, service, &config, &metrics, datagrams).await
+                    serve_sea_stream(send, receive, service, &config, &metrics, datagrams).await
                 });
             }
         }
     }
 }
 
-#[cfg(feature = "websocket-stream")]
-pub(crate) async fn serve_sea_stream(
-    send: impl SendStream,
-    receive: impl ReceiveStream,
-    service: Arc<dyn SeaConnectionService>,
-    config: &TransportConfig,
-    metrics: &Metrics,
-) -> Result<(), WebTransportError> {
-    serve_sea_stream_with_datagrams(send, receive, service, config, metrics, None).await
-}
-
 /// Dispatches a logical stream with an optional independently negotiated datagram path.
-async fn serve_sea_stream_with_datagrams(
+pub(crate) async fn serve_sea_stream(
     send: impl SendStream,
     mut receive: impl ReceiveStream,
     service: Arc<dyn SeaConnectionService>,

@@ -1,16 +1,15 @@
 //! Lazy membership-scoped reads that preserve synchronous backend progress.
 
 use std::{
-    convert::Infallible,
     pin::Pin,
     task::{Context, Poll, ready},
 };
 
-use futures_util::{Stream, stream};
+use futures_util::Stream;
 use sea_core::{
     EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus, SessionCommittedEvent,
-    archive::SessionStream,
+    factory::SessionFuture,
     map_monitored_stream,
     storage::{ArchiveStream, SeaStorage},
 };
@@ -23,13 +22,13 @@ struct Active<E> {
     /// Retains backend progress, including observations made between data polls.
     source: ArchiveStream<SessionCommittedEvent, EventPosition, SessionError<E>>,
     /// Resolves on membership closure and takes precedence over further source delivery.
-    closed: SessionStream<(), Infallible>,
+    closed: SessionFuture<'static, ()>,
 }
 
 /// Owns initialization or backend resources, releasing both permanently at termination.
 enum State<E> {
     /// Defers settlement, membership validation, and backend creation until the first poll.
-    Opening(SessionStream<Active<E>, SessionError<E>>),
+    Opening(SessionFuture<'static, Result<Active<E>, SessionError<E>>>),
     /// Keeps the monitored source accessible without polling for another item.
     Reading(Active<E>),
     /// Prevents another initialization or delivery after close, error, or end.
@@ -52,13 +51,12 @@ impl<E> Stream for StorageRead<E> {
         let this = self.get_mut();
         let terminal = loop {
             match &mut this.state {
-                State::Opening(opening) => match ready!(opening.as_mut().poll_next(context)) {
-                    Some(Ok(active)) => this.state = State::Reading(active),
-                    Some(Err(error)) => break Some(Err(error)),
-                    None => break None,
+                State::Opening(opening) => match ready!(opening.as_mut().poll(context)) {
+                    Ok(active) => this.state = State::Reading(active),
+                    Err(error) => break Some(Err(error)),
                 },
                 State::Reading(active) => {
-                    if active.closed.as_mut().poll_next(context).is_ready() {
+                    if active.closed.as_mut().poll(context).is_ready() {
                         this.progress = active.source.progress();
                         break None;
                     }
@@ -100,7 +98,7 @@ pub(super) fn read<Storage: SeaStorage + 'static>(
     after: Option<EventPosition>,
     stop_after: Option<EventPosition>,
 ) -> ArchiveStream<SessionCommittedEvent, EventPosition, SessionError<Storage::Error>> {
-    let opening = stream::once(async move {
+    let opening = async move {
         let _barrier = session.sequencer.barrier().await;
         let mut runtime = session.sequencer.runtime.lock().await;
         runtime.settle().await?;
@@ -112,15 +110,15 @@ pub(super) fn read<Storage: SeaStorage + 'static>(
                 |record| decode_committed(&record),
                 SessionError::Storage,
             ),
-            closed: Box::pin(stream::once(async move {
+            closed: Box::pin(async move {
                 loop {
                     if *closed.borrow_and_update() || closed.changed().await.is_err() {
-                        return Ok(());
+                        return;
                     }
                 }
-            })),
+            }),
         })
-    });
+    };
     Box::pin(StorageRead {
         state: State::Opening(Box::pin(opening)),
         progress: MonitoredStreamProgress {

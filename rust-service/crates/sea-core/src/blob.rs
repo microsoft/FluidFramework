@@ -80,7 +80,7 @@ impl BlobId {
     /// Computes the identity of the supplied stored bytes.
     #[must_use]
     pub fn for_bytes(bytes: &[u8]) -> Self {
-        Self(domain_hash(BLOB_DOMAIN, bytes))
+        Self(with_domain(BLOB_DOMAIN, blake3::hash(bytes)))
     }
 
     /// Parses one raw identity.
@@ -110,7 +110,7 @@ impl BlobTreeNodeId {
     /// Computes the node identity without validating that the bytes encode a canonical node.
     #[must_use]
     pub fn for_encoded_bytes(bytes: &[u8]) -> Self {
-        Self(domain_hash(NODE_DOMAIN, bytes))
+        Self(with_domain(NODE_DOMAIN, blake3::hash(bytes)))
     }
 
     /// Parses one raw identity.
@@ -274,11 +274,6 @@ impl BlobTreeNode {
             children.iter().copied().map(BlobTreeId).collect(),
         ))
     }
-}
-
-/// Hashes stored bytes, keeping leaf and node identities distinct by their domain bit.
-fn domain_hash(domain: bool, bytes: &[u8]) -> [u8; CONTENT_ID_BYTES] {
-    with_domain(domain, blake3::hash(bytes))
 }
 
 /// Replaces the high bit of the first hash byte with the kind; see [`BlobTreeId::is_node_prefix`].

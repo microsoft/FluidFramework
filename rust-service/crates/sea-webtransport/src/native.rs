@@ -634,12 +634,6 @@ where
         }
     }
 
-    async fn acquire_content_stream(
-        &self,
-    ) -> Result<ContentLease<Transport::Stream>, SeaClientError> {
-        Self::acquire_pool_stream(&self.client, &self.content_pool).await
-    }
-
     /// Acquires through shared ownership so a returned content stream can outlive the call.
     async fn acquire_pool_stream(
         client: &Arc<Client<Transport>>,
@@ -721,13 +715,6 @@ where
         wasm_bindgen_futures::spawn_local(future);
     }
 
-    async fn content_request(
-        &self,
-        request: protocol::Request,
-    ) -> Result<Vec<protocol::Response>, SeaClientError> {
-        self.exchange(&request).await
-    }
-
     /// Retains the caller's immutable request across a finite exchange.
     async fn exchange(
         &self,
@@ -738,7 +725,7 @@ where
             .acquire()
             .await
             .map_err(|_| SeaClientError::new(SeaClientErrorReason::Closed))?;
-        let mut lease = self.acquire_content_stream().await?;
+        let mut lease = Self::acquire_pool_stream(&self.client, &self.content_pool).await?;
         let result = lease
             .stream
             .as_mut()
@@ -753,7 +740,7 @@ where
         &self,
         request: protocol::Request,
     ) -> Result<protocol::Response, SeaClientError> {
-        let mut responses = self.content_request(request).await?;
+        let mut responses = self.exchange(&request).await?;
         if responses.len() != 1 {
             return Err(SeaClientError::new(
                 SeaClientErrorReason::UnexpectedResponse,
@@ -1620,7 +1607,7 @@ mod tests {
         }
         let (client, _events) = opening_client_with_streams(None, streams).await;
         let mut requests: Vec<_> = (0..CONTENT_CONCURRENCY)
-            .map(|_| Box::pin(client.content_request(protocol::Request::LatestSnapshot)))
+            .map(|_| Box::pin(client.exchange(&protocol::Request::LatestSnapshot)))
             .collect();
         for request in &mut requests {
             assert!(request.as_mut().now_or_never().is_none());
@@ -1631,7 +1618,7 @@ mod tests {
         }
         assert_eq!(content_counts(&client), (0, 0, CONTENT_CONCURRENCY));
         assert_eq!(client.content_permits.available_permits(), 0);
-        let mut waiting = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+        let mut waiting = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
         assert!(waiting.as_mut().now_or_never().is_none());
 
         // A later request can complete before the first one; its response stays on its stream.
@@ -1665,8 +1652,8 @@ mod tests {
             reply(&active, StreamRole::Content, &Response::Acknowledged);
             let (client, _events) =
                 opening_client_with_streams(None, vec![first_stream, second_stream]).await;
-            let mut first = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
-            let mut second = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+            let mut first = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
+            let mut second = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
             assert!(first.as_mut().now_or_never().is_none());
             tokio::task::yield_now().await;
             assert!(first.as_mut().now_or_never().is_none());
@@ -1691,8 +1678,10 @@ mod tests {
             }
             tokio::task::yield_now().await;
             assert_eq!(content_counts(&client), (2, 0, 0));
-            let _held = client.acquire_content_stream().await.unwrap();
-            let mut next = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+            let _held = SessionClient::acquire_pool_stream(&client.client, &client.content_pool)
+                .await
+                .unwrap();
+            let mut next = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
             assert!(next.as_mut().now_or_never().is_none());
             reply(&opening, StreamRole::Content, &blob_response(3));
             reply(&opening, StreamRole::Content, &Response::ResponseComplete);
@@ -1721,9 +1710,9 @@ mod tests {
         let (senders, streams) = opening_streams(3);
         reply(&senders[0], StreamRole::Content, &Response::Acknowledged);
         let (client, _events) = opening_client_with_streams(None, streams).await;
-        let mut first = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
-        let mut cancelled = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
-        let mut remaining = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+        let mut first = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
+        let mut cancelled = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
+        let mut remaining = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
         assert!(first.as_mut().now_or_never().is_none());
         tokio::task::yield_now().await;
         assert!(first.as_mut().now_or_never().is_none());
@@ -1768,7 +1757,7 @@ mod tests {
         for close_pool in [false, true] {
             let (sender, stream) = opening_stream();
             let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
-            let mut request = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+            let mut request = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
             assert!(request.as_mut().now_or_never().is_none());
             if close_pool {
                 client.content_permits.close();
@@ -1798,7 +1787,7 @@ mod tests {
         let (senders, streams) = opening_streams(CONTENT_CONCURRENCY);
         let (client, _events) = opening_client_with_streams(None, streams).await;
         let mut requests: Vec<_> = (0..CONTENT_CONCURRENCY)
-            .map(|_| Box::pin(client.content_request(protocol::Request::LatestSnapshot)))
+            .map(|_| Box::pin(client.exchange(&protocol::Request::LatestSnapshot)))
             .collect();
         for request in &mut requests {
             assert!(request.as_mut().now_or_never().is_none());
@@ -1811,7 +1800,7 @@ mod tests {
             CONTENT_CONCURRENCY
         );
         let mut replacements: Vec<_> = (0..CONTENT_CONCURRENCY)
-            .map(|_| Box::pin(client.content_request(protocol::Request::LatestSnapshot)))
+            .map(|_| Box::pin(client.exchange(&protocol::Request::LatestSnapshot)))
             .collect();
         for request in &mut replacements {
             assert!(request.as_mut().now_or_never().is_none());
@@ -1843,11 +1832,11 @@ mod tests {
         reply(&active, StreamRole::Content, &Response::Acknowledged);
         let (client, _events) =
             opening_client_with_streams(None, vec![first_stream, second_stream]).await;
-        let mut first = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+        let mut first = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
         assert!(first.as_mut().now_or_never().is_none());
         tokio::task::yield_now().await;
         assert!(first.as_mut().now_or_never().is_none());
-        let mut second = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+        let mut second = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
         assert!(second.as_mut().now_or_never().is_none());
         tokio::task::yield_now().await;
         for _ in 0..2 {
@@ -1861,7 +1850,7 @@ mod tests {
         assert_eq!(content_counts(&client), (1, 0, 0));
         assert!(
             client
-                .content_request(protocol::Request::LatestSnapshot)
+                .exchange(&protocol::Request::LatestSnapshot)
                 .await
                 .is_err()
         );
@@ -1869,7 +1858,7 @@ mod tests {
         reply(&active, StreamRole::Content, &Response::ResponseComplete);
         assert_eq!(
             client
-                .content_request(protocol::Request::LatestSnapshot)
+                .exchange(&protocol::Request::LatestSnapshot)
                 .await
                 .unwrap(),
             vec![Response::Snapshot(None)],
@@ -1882,7 +1871,7 @@ mod tests {
             let (sender, stream) = opening_stream();
             let (client, _events) = opening_client_with_streams(None, vec![stream]).await;
             let pool = Arc::downgrade(&client.content_pool);
-            let mut request = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+            let mut request = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
             assert!(request.as_mut().now_or_never().is_none());
             tokio::task::yield_now().await;
             drop(request);
@@ -2046,7 +2035,7 @@ mod tests {
                 reply(sender, StreamRole::Content, &Response::Acknowledged);
             }
             let (client, _events) = opening_client_with_streams(None, streams).await;
-            let mut request = Box::pin(client.content_request(protocol::Request::LatestSnapshot));
+            let mut request = Box::pin(client.exchange(&protocol::Request::LatestSnapshot));
             assert!(request.as_mut().now_or_never().is_none());
             tokio::task::yield_now().await;
             assert!(request.as_mut().now_or_never().is_none());
@@ -2071,7 +2060,7 @@ mod tests {
             );
             assert_eq!(
                 client
-                    .content_request(protocol::Request::LatestSnapshot)
+                    .exchange(&protocol::Request::LatestSnapshot)
                     .await
                     .unwrap(),
                 vec![Response::Snapshot(None)]

@@ -24,7 +24,7 @@ use crate::{
 /// Backend-independent document/session operations needed by the transport host.
 #[async_trait]
 trait HostedDocuments: Send + Sync {
-    /// Opens a logical membership through the document registry.
+    /// Converts wire opening intent and returns a dispatcher for the allocated membership.
     async fn open_session(
         &self,
         document: Vec<u8>,
@@ -149,19 +149,6 @@ impl SeaProtocolHost {
     /// Returns a storage lifecycle error rather than claiming successful persistence.
     pub async fn shutdown(&self) -> Result<(), crate::WebTransportError> {
         self.inner.documents.shutdown().await
-    }
-
-    /// Converts wire opening intent and returns a dispatcher for the allocated membership.
-    async fn open_session(
-        &self,
-        document: Vec<u8>,
-        intent: protocol::ArchiveIntent,
-        reference: Option<EventPosition>,
-    ) -> Result<(DocumentId, SessionId, Arc<dyn SeaConnectionService>), protocol::Response> {
-        self.inner
-            .documents
-            .open_session(document, intent, reference)
-            .await
     }
 }
 
@@ -310,6 +297,8 @@ impl SeaConnectionService for HostedConnection {
             }
             let (document, session, service) = self
                 .host
+                .inner
+                .documents
                 .open_session(archive, intent, resume_after.map(EventPosition::new))
                 .await?;
             let authority = new_authority();
@@ -627,6 +616,8 @@ mod tests {
             })
         ));
         let (document, _, session) = host
+            .inner
+            .documents
             .open_session(Vec::new(), protocol::ArchiveIntent::Create, None)
             .await
             .unwrap();
@@ -786,8 +777,10 @@ mod tests {
             ));
             let _ = std::fs::remove_dir_all(&root);
             let host = test_host(&root, mode);
+            let documents = &host.inner.documents;
             assert!(
-                host.open_session(vec![0; 8], protocol::ArchiveIntent::Open, None)
+                documents
+                    .open_session(vec![0; 8], protocol::ArchiveIntent::Open, None)
                     .await
                     .is_err()
             );
@@ -808,21 +801,22 @@ mod tests {
                     })
                 ));
             }
-            let (document, created_id, created) = host
+            let (document, created_id, created) = documents
                 .open_session(Vec::new(), protocol::ArchiveIntent::Create, None)
                 .await
                 .unwrap();
             assert!(!document.as_bytes().is_empty());
             assert!(
-                host.open_session(
-                    document.as_bytes().to_vec(),
-                    protocol::ArchiveIntent::Create,
-                    None
-                )
-                .await
-                .is_err()
+                documents
+                    .open_session(
+                        document.as_bytes().to_vec(),
+                        protocol::ArchiveIntent::Create,
+                        None
+                    )
+                    .await
+                    .is_err()
             );
-            let (opened_id, opened_session_id, opened) = host
+            let (opened_id, opened_session_id, opened) = documents
                 .open_session(
                     document.as_bytes().to_vec(),
                     protocol::ArchiveIntent::Open,
@@ -841,6 +835,8 @@ mod tests {
                 let recovered = test_host(&root, mode);
                 assert!(
                     recovered
+                        .inner
+                        .documents
                         .open_session(
                             document.as_bytes().to_vec(),
                             protocol::ArchiveIntent::Open,

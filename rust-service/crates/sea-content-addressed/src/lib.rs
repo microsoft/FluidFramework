@@ -89,9 +89,7 @@ impl ContentStore {
     ///
     /// Returns an error for an incompatible store format or failure to initialize or synchronize the namespace.
     pub fn open(root: impl AsRef<Path>, config: StoreConfig) -> Result<Self, StoreError> {
-        Self::open_with_sync(root.as_ref(), config, |directory| {
-            File::open(directory)?.sync_all()
-        })
+        Self::open_with_sync(root.as_ref(), config, sync_directory)
     }
 
     /// Opens a namespace with an injectable synchronization boundary for initialization tests.
@@ -242,12 +240,12 @@ fn publish_with_sync(
     directory: &Path,
     name: &str,
     bytes: &[u8],
-    synchronize: impl FnOnce(&Path) -> Result<(), StoreError>,
+    synchronize: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), StoreError> {
     let target = directory.join(name);
     if target.try_exists()? {
         verify_existing(&target, bytes)?;
-        return synchronize(directory);
+        return synchronize(directory).map_err(StoreError::Io);
     }
     let next_path = || {
         directory.join(format!(
@@ -264,7 +262,7 @@ fn publish_new(
     target: &Path,
     mut next_path: impl FnMut() -> PathBuf,
     bytes: &[u8],
-    synchronize: impl FnOnce(&Path) -> Result<(), StoreError>,
+    synchronize: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), StoreError> {
     // The counter restarts in each process. Never claim or remove another attempt's file.
     let (temporary, mut file) = loop {
@@ -290,7 +288,7 @@ fn publish_new(
     let cleanup = fs::remove_file(temporary);
     result?;
     cleanup?;
-    synchronize(directory)
+    synchronize(directory).map_err(StoreError::Io)
 }
 
 /// Allows reuse only if the published bytes match exactly, even for the format marker.
@@ -340,9 +338,8 @@ fn open_bounded(path: &Path, limit: u64) -> Result<(File, u64), StoreError> {
 }
 
 /// Persists directory entries, which syncing the object file alone does not guarantee.
-fn sync_directory(path: &Path) -> Result<(), StoreError> {
-    File::open(path)?.sync_all()?;
-    Ok(())
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    File::open(path)?.sync_all()
 }
 
 /// Encodes identity bytes as a lowercase filename, preserving leading zeros.
@@ -658,7 +655,7 @@ mod tests {
         fs::write(&target, b"existing").unwrap();
         let reject_sync = |path: &Path| {
             assert_eq!(path, root);
-            Err(StoreError::Io(std::io::ErrorKind::PermissionDenied.into()))
+            Err(std::io::ErrorKind::PermissionDenied.into())
         };
         let existing = publish_with_sync(&root, "object", b"existing", reject_sync);
         let racing = publish_new(&root, &target, || staging.clone(), b"existing", reject_sync);

@@ -117,7 +117,7 @@ impl<Item> MemoryRead<Item> {
     }
 }
 
-impl<Item: Clone + Unpin> Stream for MemoryRead<Item> {
+impl<Item: Clone> Stream for MemoryRead<Item> {
     type Item = Result<MonitoredStreamItem<Item, EventPosition>, MemoryStorageError>;
 
     fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -157,7 +157,7 @@ impl<Item: Clone + Unpin> Stream for MemoryRead<Item> {
     }
 }
 
-impl<Item: Clone + Unpin> MonitoredStream for MemoryRead<Item> {
+impl<Item: Clone> MonitoredStream for MemoryRead<Item> {
     type Data = Item;
     type Position = EventPosition;
     type Error = MemoryStorageError;
@@ -177,7 +177,7 @@ impl<Item: Clone + Unpin> MonitoredStream for MemoryRead<Item> {
 
 /// Creates a lazy reader; no state lock or initialization is performed here.
 /// Only archive data is retained, so readers do not prevent a new writable opening.
-pub(crate) fn read<Item: Clone + Send + Unpin + 'static>(
+pub(crate) fn read<Item: Clone + Send + 'static>(
     data: Arc<Mutex<ArchiveData<Item>>>,
     after: Option<EventPosition>,
     stop_after: Option<EventPosition>,

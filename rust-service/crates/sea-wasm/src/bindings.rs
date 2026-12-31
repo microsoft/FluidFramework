@@ -895,9 +895,7 @@ impl SeaMemoryService {
             document,
             session_id,
             options.compression,
-            Rc::new(crate::signals::FactoryAdapter(
-                sea_signals::LocalSignalService::new(room),
-            )),
+            Rc::new(sea_signals::LocalSignalService::new(room)),
         )
     }
 }
@@ -951,7 +949,7 @@ pub async fn open_remote(
     .await
     .map_err(service_error)?;
     let document = session.document().as_bytes().to_vec();
-    let signals = Rc::new(crate::signals::FactoryAdapter(session.signal_service()));
+    let signals = Rc::new(session.signal_service());
     let session_id = session.session_id().clone();
     SeaSession::from_stack(session, document, session_id, options.compression, signals)
 }
@@ -988,7 +986,7 @@ pub async fn open_webtransport(
     .await
     .map_err(service_error)?;
     let document = session.document().as_bytes().to_vec();
-    let signals = Rc::new(crate::signals::FactoryAdapter(session.signal_service()));
+    let signals = Rc::new(session.signal_service());
     let session_id = session.session_id().clone();
     SeaSession::from_stack(session, document, session_id, options.compression, signals)
 }

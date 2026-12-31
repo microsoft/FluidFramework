@@ -9,6 +9,7 @@ use futures_util::{
 use sea_core::{
     ClassifiedError, ErrorKind, Event, EventPosition,
     archive::{EventSubmission, SessionId},
+    factory::SessionFuture,
     storage::{ReferenceableStore, SeaStorage, StorageHandle},
 };
 use tokio::sync::{Mutex, RwLock, oneshot};
@@ -20,12 +21,8 @@ const ENTRY_LIMIT: usize = 256;
 /// Maximum retained input bytes, including identities and envelope overhead.
 const BYTE_LIMIT: usize = 4 * 1024 * 1024;
 
-#[cfg(not(target_arch = "wasm32"))]
 /// Retained work is driven by callers without requiring a spawned executor task.
-type Driver = futures_util::future::BoxFuture<'static, ()>;
-#[cfg(target_arch = "wasm32")]
-/// Browser storage streams need not be transferable between threads.
-type Driver = futures_util::future::LocalBoxFuture<'static, ()>;
+type Driver = SessionFuture<'static, ()>;
 
 /// One admitted input and the caller waiting for its settled result.
 struct Entry<Error> {

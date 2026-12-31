@@ -181,7 +181,11 @@ impl FileBlobs {
     ) -> Result<FileHandle<BlobTreeId>, BlobUploadError<FileStorageError>> {
         use BlobUploadError::Source;
         self.0.check_admission().map_err(Source)?;
-        let charge = self.0.preparation.reserve(CHUNK + 8192).map_err(Source)?;
+        let charge = self
+            .0
+            .pressure
+            .reserve_preparation(CHUNK + 8192)
+            .map_err(Source)?;
         let owner = self.0.clone();
         let mut stage = self
             .0

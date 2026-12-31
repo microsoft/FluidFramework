@@ -577,10 +577,7 @@ async fn next_event<Error: std::fmt::Debug>(
 }
 
 /// Verifies public membership metadata and application payloads through every configured layer.
-async fn verify_membership<Writer: SeaSession, Observer: SeaSession>(
-    writer: &Writer,
-    observer: &Observer,
-) {
+async fn verify_membership<Session: SeaSession>(writer: &Session, observer: &Session) {
     let metadata = Bytes::from_static(b"public membership metadata");
     let joined = writer.announce_membership(metadata.clone()).await.unwrap();
     assert_eq!(

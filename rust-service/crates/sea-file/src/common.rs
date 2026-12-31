@@ -1,4 +1,4 @@
-//! Preparation budgets, factory delegation, and blocking dispatch shared by the execution policies.
+//! Factory delegation and blocking dispatch shared by the execution policies.
 
 use futures_util::Stream;
 use sea_core::{EventPosition, MonitoredStream, MonitoredStreamProgress, storage::ArchiveStream};
@@ -11,49 +11,6 @@ use std::{
 use tokio::sync::Semaphore;
 
 use crate::journal::FileStorageError;
-
-/// Bounds content inputs and encodings before they reach a backend mutation queue.
-pub(crate) struct PreparationBudget {
-    /// Maximum concurrent content preparations per opening.
-    budget: Arc<crate::pressure::Budget>,
-}
-
-impl PreparationBudget {
-    /// Shares the opening's preparation authority with its observation handle.
-    pub(crate) fn with_budget(budget: Arc<crate::pressure::Budget>) -> Self {
-        Self { budget }
-    }
-
-    /// Rejects excess preprocessing before allocating encodings or waiting for metadata reads.
-    /// The returned capacity can be shared with a worker if validation outlives its caller.
-    pub(crate) fn reserve(
-        &self,
-        bytes: usize,
-    ) -> Result<Arc<crate::pressure::Reservation>, FileStorageError> {
-        let bytes = u32::try_from(bytes)
-            .map_err(|_| FileStorageError::Rejected("content preparation exceeds byte limit"))?;
-        let request = self
-            .budget
-            .requests
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| FileStorageError::Rejected("content preparation queue is full"))?;
-        let bytes = self
-            .budget
-            .bytes
-            .clone()
-            .try_acquire_many_owned(bytes)
-            .map_err(|_| FileStorageError::Rejected("content preparation byte budget is full"));
-        match bytes {
-            Ok(bytes) => Ok(Arc::new(self.budget.retain(request, bytes))),
-            Err(error) => {
-                drop(request);
-                self.budget.released();
-                Err(error)
-            }
-        }
-    }
-}
 
 /// Defines a concrete policy factory while sharing namespace and recovery mechanisms.
 macro_rules! file_factory {
@@ -379,30 +336,5 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(workers.available_permits(), 1);
-    }
-
-    #[test]
-    fn preparation_limits_reject_excess_and_retain_worker_owned_charges() {
-        let preparation = crate::pressure::DurableWritePressure::new().preparation;
-        let budget = PreparationBudget::with_budget(preparation);
-        let retained = budget.reserve(16 * 1024 * 1024).unwrap();
-        assert!(matches!(
-            budget.reserve(1),
-            Err(FileStorageError::Rejected(_))
-        ));
-        let worker = retained.clone();
-        drop(retained);
-        assert!(budget.reserve(1).is_err());
-        drop(worker);
-        assert_eq!(budget.budget.bytes.available_permits(), 16 * 1024 * 1024);
-        assert!(budget.reserve(16 * 1024 * 1024 + 1).is_err());
-        assert!(budget.reserve(usize::MAX).is_err());
-        let requests = (0..128)
-            .map(|_| budget.reserve(0).unwrap())
-            .collect::<Vec<_>>();
-        assert!(budget.reserve(0).is_err());
-        drop(requests);
-        assert_eq!(budget.budget.requests.available_permits(), 128);
-        assert!(budget.reserve(1).is_ok());
     }
 }

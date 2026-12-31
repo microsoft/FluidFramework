@@ -51,6 +51,7 @@ use sea_core::{
         EventSubmission, SessionCommittedEvent, SessionEventKind, SessionId, SessionStream,
         SnapshotParticipation,
     },
+    factory::SessionFuture,
     session::{
         SeaArchive, SeaAuthorSession, SeaSnapshotCoordinator, SessionLoad, SnapshotCoordination,
     },
@@ -92,15 +93,8 @@ type View<Storage> = SeaView<
     <Storage as SeaStorage>::Snapshots,
 >;
 
-#[cfg(not(target_arch = "wasm32"))]
 /// An owned mutation remains pollable after cancellation of its caller.
-type MutationFuture<Error> =
-    futures_util::future::BoxFuture<'static, Result<EventPosition, SessionError<Error>>>;
-
-#[cfg(target_arch = "wasm32")]
-/// Browser-owned reconciliation streams need not be `Send`.
-type MutationFuture<Error> =
-    futures_util::future::LocalBoxFuture<'static, Result<EventPosition, SessionError<Error>>>;
+type MutationFuture<Error> = SessionFuture<'static, Result<EventPosition, SessionError<Error>>>;
 
 /// Runtime-owned publisher registration; stream cancellation revokes it synchronously.
 struct Publisher {
@@ -720,7 +714,7 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
         enabled: bool,
     ) -> Result<Arc<Self>, SessionError<Storage::Error>> {
         let view = Arc::new(view);
-        let live_cache = enabled.then(|| live_cache::LiveCache::new(None));
+        let live_cache = enabled.then(live_cache::LiveCache::new);
         let invalidation = if let Some(cache) = &live_cache {
             let weak = Arc::downgrade(cache);
             Some(

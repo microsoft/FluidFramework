@@ -46,7 +46,7 @@ pub struct WritePressure {
 #[derive(Clone)]
 pub struct DurableWritePressure {
     /// Independent preparation admission authority.
-    pub(crate) preparation: Arc<Budget>,
+    preparation: Arc<Budget>,
     /// Independent mutation admission authority.
     pub(crate) mutations: Arc<Budget>,
 }
@@ -58,6 +58,36 @@ impl DurableWritePressure {
         Self {
             preparation: Budget::new(signal.clone()),
             mutations: Budget::new(signal),
+        }
+    }
+
+    /// Rejects excess preprocessing before allocating encodings or waiting for metadata reads.
+    /// The returned capacity can be shared with a worker if validation outlives its caller.
+    pub(crate) fn reserve_preparation(
+        &self,
+        bytes: usize,
+    ) -> Result<Arc<Reservation>, FileStorageError> {
+        let bytes = u32::try_from(bytes)
+            .map_err(|_| FileStorageError::Rejected("content preparation exceeds byte limit"))?;
+        let request = self
+            .preparation
+            .requests
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| FileStorageError::Rejected("content preparation queue is full"))?;
+        let bytes = self
+            .preparation
+            .bytes
+            .clone()
+            .try_acquire_many_owned(bytes)
+            .map_err(|_| FileStorageError::Rejected("content preparation byte budget is full"));
+        match bytes {
+            Ok(bytes) => Ok(Arc::new(self.preparation.retain(request, bytes))),
+            Err(error) => {
+                drop(request);
+                self.preparation.released();
+                Err(error)
+            }
         }
     }
 
@@ -236,6 +266,31 @@ mod tests {
                 .try_acquire_many_owned(u32::try_from(bytes).unwrap())
                 .unwrap(),
         )
+    }
+
+    #[test]
+    fn preparation_limits_reject_excess_and_retain_worker_owned_charges() {
+        let pressure = DurableWritePressure::new();
+        let retained = pressure.reserve_preparation(16 * 1024 * 1024).unwrap();
+        assert!(matches!(
+            pressure.reserve_preparation(1),
+            Err(FileStorageError::Rejected(_))
+        ));
+        let worker = retained.clone();
+        drop(retained);
+        assert!(pressure.reserve_preparation(1).is_err());
+        drop(worker);
+        let budget = &pressure.preparation;
+        assert_eq!(budget.bytes.available_permits(), 16 * 1024 * 1024);
+        assert!(pressure.reserve_preparation(16 * 1024 * 1024 + 1).is_err());
+        assert!(pressure.reserve_preparation(usize::MAX).is_err());
+        let requests = (0..128)
+            .map(|_| pressure.reserve_preparation(0).unwrap())
+            .collect::<Vec<_>>();
+        assert!(pressure.reserve_preparation(0).is_err());
+        drop(requests);
+        assert_eq!(budget.requests.available_permits(), 128);
+        assert!(pressure.reserve_preparation(1).is_ok());
     }
 
     #[tokio::test]
