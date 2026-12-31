@@ -251,7 +251,7 @@ describe("WebSocket compatibility", () => {
 		const encoder = new TextEncoder();
 		const open = async (
 			document: Uint8Array | undefined,
-			_author: string,
+			reference?: bigint,
 		): Promise<SeaSession> => {
 			return openRemote(
 				{
@@ -263,13 +263,13 @@ describe("WebSocket compatibility", () => {
 					timeoutMilliseconds: 1000,
 				},
 				document,
-				{},
+				reference === undefined ? {} : { reference, skipOpeningLoad: true },
 			);
 		};
-		const first = await open(undefined, "first");
+		const first = await open(undefined);
 		let second: SeaSession | undefined;
 		try {
-			second = await open(first.document, "second");
+			second = await open(first.document);
 			const loaded = await second.load();
 			const stream = loaded.events;
 			loaded.content.cancel();
@@ -319,6 +319,26 @@ describe("WebSocket compatibility", () => {
 				coordination.cancel();
 			}
 			assert.equal((await first.getSnapshot())?.atEvent, position);
+			const cursor = await first.submit(position, encoder.encode("seen"));
+			const resumed = await open(first.document, cursor);
+			try {
+				const suffix = resumed.read(cursor);
+				try {
+					const next = await resumed.submit(cursor, encoder.encode("new"));
+					for (;;) {
+						const item = await suffix.next();
+						assert(item);
+						if (item.kind === "event") {
+							assert.equal(item.position, next);
+							break;
+						}
+					}
+				} finally {
+					suffix.cancel();
+				}
+			} finally {
+				await resumed.close();
+			}
 			for (const blobChildPrefix of [0, 1, 2, 0xffff_ffff]) {
 				const content = second.getBlobTrees([root], { blobChildPrefix, maxExtraItems: 2 });
 				try {

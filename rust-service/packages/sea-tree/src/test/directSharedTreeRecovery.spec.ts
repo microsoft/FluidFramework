@@ -218,6 +218,7 @@ describe("DirectSharedTreeClient recovery", () => {
 		writer.view.root.items.insertAtEnd("after snapshot");
 		await writer.host.waitForIdle();
 		let loads = 0;
+		let resumes = 0;
 		const fetchedBlobs = new Set<string>();
 		const reader = await open(writer.host.documentId, {}, async (document, options) => {
 			const session = await service.open(document, options);
@@ -236,7 +237,14 @@ describe("DirectSharedTreeClient recovery", () => {
 					return session.getBlobTrees(roots, hint);
 				},
 				getSnapshot: async () => assert.fail("opening must use the selected snapshot"),
-				read: () => assert.fail("opening and live delivery must reuse the load stream"),
+				read: (after, stopAfter) => {
+					assert.notEqual(after, undefined);
+					assert.equal(after, options.reference);
+					assert.equal(options.skipOpeningLoad, true);
+					assert.equal(stopAfter, undefined);
+					resumes++;
+					return session.read(after);
+				},
 				load: async (required, hint) => {
 					loads++;
 					const loaded = await session.load(required, hint);
@@ -274,7 +282,8 @@ describe("DirectSharedTreeClient recovery", () => {
 		await reader.host.reconnect();
 		await reader.host.waitForIdle();
 		await until(() => writer.view.root.items.length === 4, "loaded peer did not recover");
-		assert.equal(loads, 2, "recovery must reuse its opening stream too");
+		assert.equal(loads, 1, "recovery must not reload the snapshot");
+		assert.equal(resumes, 1, "recovery must reuse its suffix reader for live delivery");
 	});
 
 	for (const offset of [0n, 2n ** 52n]) {

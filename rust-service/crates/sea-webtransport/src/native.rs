@@ -566,6 +566,20 @@ where
         limits: protocol::Limits,
         open: SessionOpen,
     ) -> Result<Self, SeaClientError> {
+        Self::open_with_loading(transport, limits, open, true).await
+    }
+
+    /// Opens membership, optionally omitting speculative snapshot and replay delivery.
+    /// Explicit reads and loads remain available in either mode.
+    ///
+    /// # Errors
+    /// Returns transport, protocol, or service failures without retrying.
+    pub async fn open_with_loading(
+        transport: Transport,
+        limits: protocol::Limits,
+        open: SessionOpen,
+        load: bool,
+    ) -> Result<Self, SeaClientError> {
         let mut client = Client::new(transport, limits);
         let event_stream = client
             .open_event_stream(protocol::Request::OpenEventStream {
@@ -574,20 +588,24 @@ where
                 intent: open.intent,
 
                 resume_after: open.reference.map(EventPosition::get),
-                hint: protocol::LoadingHint::encode(open.hint)?,
+                hint: if load {
+                    protocol::LoadingHint::encode(open.hint)?
+                } else {
+                    protocol::LoadingHint::skip_opening_load()
+                },
             })
             .await?;
         client.limits = event_stream.limits;
         let session = SessionId::new(event_stream.session)
             .map_err(|_| SeaClientError::new(SeaClientErrorReason::UnexpectedResponse))?;
         let document = DocumentId::from_bytes(Bytes::copy_from_slice(event_stream.document()));
-        let streams = split_load(event_stream);
+        let streams = load.then(|| split_load(event_stream));
         let author_stream = client.open_author_stream().await?;
         Ok(Self {
             session,
             document,
             client: Arc::new(client),
-            event_stream: Arc::new(Mutex::new(Some(streams))),
+            event_stream: Arc::new(Mutex::new(streams)),
             author_stream: Mutex::new(Some(author_stream)),
             snapshot_stream: Mutex::new(None),
             content_pool: Arc::new(ContentPool::new()),

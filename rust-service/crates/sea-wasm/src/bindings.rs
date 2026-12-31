@@ -157,6 +157,9 @@ pub struct SeaSessionOptions {
     /// Advisory content selection reused by the opening load.
     #[cfg_attr(not(feature = "webtransport"), allow(dead_code))]
     loading_hint: BlobTreeHint,
+    /// Suppresses speculative remote delivery when the caller will read directly.
+    #[cfg_attr(not(feature = "webtransport"), allow(dead_code))]
+    skip_opening_load: bool,
     /// Opt-in complete frame ceiling for remote demand blobs.
     max_blob_frame_bytes: Option<u32>,
 }
@@ -171,8 +174,10 @@ impl SeaSessionOptions {
         blob_child_prefix: u32,
         max_extra_items: u32,
         max_blob_frame_bytes: Option<u32>,
+        skip_opening_load: Option<bool>,
     ) -> SeaSessionOptions {
         Self {
+            skip_opening_load: skip_opening_load.unwrap_or(false),
             max_blob_frame_bytes,
             reference: reference.map(EventPosition::new),
             compression,
@@ -936,7 +941,7 @@ pub async fn open_remote(
     } else {
         ArchiveIntent::Create
     };
-    let session = SessionClient::open(
+    let session = SessionClient::open_with_loading(
         transport,
         remote_limits(options),
         SessionOpen {
@@ -945,6 +950,7 @@ pub async fn open_remote(
             reference: options.reference,
             hint: options.loading_hint,
         },
+        !options.skip_opening_load,
     )
     .await
     .map_err(service_error)?;
@@ -973,7 +979,7 @@ pub async fn open_webtransport(
     } else {
         ArchiveIntent::Create
     };
-    let session = SessionClient::open(
+    let session = SessionClient::open_with_loading(
         transport,
         remote_limits(options),
         SessionOpen {
@@ -982,6 +988,7 @@ pub async fn open_webtransport(
             reference: options.reference,
             hint: options.loading_hint,
         },
+        !options.skip_opening_load,
     )
     .await
     .map_err(service_error)?;

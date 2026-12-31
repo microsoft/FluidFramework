@@ -170,6 +170,9 @@ The first `load` with the opening hint and matching start reuses that stream, av
 Use `LatestSnapshot` without an opening reference or `ReplayAtLeastAllAfter(reference)` with one.
 Read the returned events to drain the opening stream.
 Other loads and direct `read` calls use separate content streams; they do not drain the opening stream.
+Use `SessionClient::open_with_loading` with `load` set to `false` when only explicit reads are needed.
+It requests an empty opening delivery (loading hint version 3 with an empty payload) and drops the opening stream after receiving membership authority.
+Older servers can ignore the hint and start the normal load. The client does not consume that load.
 
 `WebTransportSessionFactory` implements `sea_core::factory::SessionFactory` for one existing `DocumentId`.
 Each `open_session(reference)` makes a fresh connection and returns `OpenedSession { id, session }` with the server-assigned identity and the existing concrete client.

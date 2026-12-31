@@ -145,6 +145,7 @@ export interface SeaSessionOptions {
     readonly loadingHint?: SeaBlobTreeHint;
     readonly maxBlobFrameBytes?: number;
     readonly reference?: bigint;
+    readonly skipOpeningLoad?: boolean;
 }
 
 // @internal

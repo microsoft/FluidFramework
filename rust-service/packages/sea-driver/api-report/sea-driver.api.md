@@ -196,12 +196,13 @@ export interface SeaDriverClient {
         readonly emptyDirectories?: readonly string[];
     }) | undefined>;
     openDirectSession?(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, prefetchBlobs?: boolean): Promise<void>;
-    openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array): Promise<void>;
+    openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, purpose?: "storage" | "delta" | "resume"): Promise<void>;
     openSignals?(member: SeaSignalMember): Promise<SeaSignals>;
     positionForSequence(sequenceNumber: number): Uint8Array | undefined;
     publishSnapshotRoot(expectedParent: Uint8Array | undefined, atEvent: Uint8Array | undefined, root: Uint8Array): Promise<Uint8Array>;
     publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication>;
     readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
+    readProjectedRange?(from: number, to: number | undefined): Promise<ProjectedReadPage>;
     reconnect(...args: readonly unknown[]): void | Promise<void>;
     resolveSnapshot(publishedRoot: Uint8Array, readSummary: boolean): Promise<{
         readonly summaryRoot: Uint8Array;
@@ -249,12 +250,13 @@ export class SeaSessionDriverClient implements SeaDriverClient {
         emptyDirectories: readonly string[];
     }) | undefined>;
     openDirectSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, prefetchBlobs?: boolean): Promise<void>;
-    openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array): Promise<void>;
+    openSession(document: Uint8Array, session: Uint8Array, resumeAfter?: Uint8Array, purpose?: "storage" | "delta" | "resume"): Promise<void>;
     openSignals(member: SeaSignalMember): Promise<SeaSignals>;
     positionForSequence(sequenceNumber: number): Uint8Array | undefined;
     publishSnapshotRoot(expectedParent: Uint8Array | undefined, atEvent: Uint8Array | undefined, root: Uint8Array): Promise<Uint8Array>;
     publishSummary(entries: readonly SummaryEntry[]): Promise<SummaryPublication>;
     readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
+    readProjectedRange(from: number, to: number | undefined): Promise<ProjectedReadPage>;
     reconnect(..._args: readonly unknown[]): Promise<void>;
     resolveSnapshot(publishedRoot: Uint8Array, readSummary: boolean): ReturnType<SeaDriverClient["resolveSnapshot"]>;
     get sessionId(): Uint8Array | undefined;

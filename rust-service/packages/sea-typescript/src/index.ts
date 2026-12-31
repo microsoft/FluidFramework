@@ -52,6 +52,8 @@ export interface SeaSessionOptions {
 	readonly maxBlobFrameBytes?: number;
 	/** Advisory content selection for the initial load; repeat it when calling load. */
 	readonly loadingHint?: SeaBlobTreeHint;
+	/** Skip speculative remote snapshot and replay delivery when using explicit reads. */
+	readonly skipOpeningLoad?: boolean;
 	/** Latest incorporated event. */
 	readonly reference?: bigint;
 	/** Enables compression only when the loaded bundle supports it. */

@@ -138,6 +138,24 @@ describe("SEA opening content", () => {
 		};
 	}
 
+	it("skips the unused opening load for projected membership and archive reads", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const client = new SeaSessionDriverClient(async (document, options) => {
+			assert.equal(options.skipOpeningLoad, true);
+			return service.open(document, options);
+		}, "readOnly");
+		try {
+			const document = await client.create();
+			await client.openSession(document, new Uint8Array());
+			client.disconnect(client.sessionId);
+			assert.equal(await client.latestSnapshot(), undefined);
+		} finally {
+			client.disconnect();
+			await client.reconnect();
+			service.close();
+		}
+	});
+
 	it("shares only identical target requests, never one extra item across distinct roots", async () => {
 		const test = await fixture({ loadingHint: hint, contentCacheObjects: 0 });
 		try {

@@ -178,6 +178,9 @@ This package has no SharedTree dependency and delegates WebAssembly (WASM) loadi
 For hosts that do not use Fluid sequencing, `openDirectSession` bypasses projection and performs no eager history reads.
 Its read results use native Sea positions.
 `loadDirectSnapshot` consumes the opening snapshot selection and retains the same stream for finite catch-up and live delivery.
+When a direct host retains its state and resumes with a cursor, it requests events strictly after that cursor instead of loading the snapshot again.
+The session factory must forward `skipOpeningLoad` to avoid speculative snapshot and replay traffic on remote connections.
+Older servers may still send an unused opening load.
 Directory traversal uses bounded multi-root requests and cancels each response stream on completion or failure.
 The [integration harness](../../tests/sea-integration-tests/README.md) provides local and WebTransport examples through the neutral package entrypoints.
 
@@ -251,7 +254,8 @@ Proposal submission, wrapper creation, publication and acknowledgment use the or
 Losing the session or its nomination stops the remaining steps; it cannot undo an already committed proposal or snapshot.
 Delta connections preserve pending messages and their original session across explicit recovery; they do not automatically retry or resubmit ambiguous writes.
 `recoverPending()` requires a fresh session and replays the old session through its durable leave.
-It counts and verifies the accepted application prefix against the ordered attempt ledger before returning the unaccepted suffix; a missing join, missing leave, or non-prefix history rejects recovery.
+It verifies the accepted application prefix against the ordered attempt ledger once for the whole pending batch before returning the unaccepted suffix.
+A missing join, missing leave, or non-prefix history rejects recovery.
 The driver checks the Fluid client sequence numbers in opaque payloads; Sea does not interpret them or maintain an operation-ID index.
 `resubmitPending(transform)` invokes an application-owned transformation of that whole suffix.
 The callback supplies fresh-session messages numbered from one, with payloads and reference sequence numbers appropriate after reconciling accepted history.
@@ -293,7 +297,12 @@ The driver places its hexadecimal encoding in the resolved Fluid URL; peers and 
 The initial summary is uploaded as immutable content, referenced by a committed application initialization event, and published as a snapshot at that event.
 Initialization is hidden from Fluid's operation stream and maps to sequence zero.
 Subsequent projected operations, membership records, and summary acknowledgments occupy contiguous Fluid sequence numbers independently of the backend's event positions.
-Each session scans retained history to reconstruct this mapping before opening its live subscription, so startup cost grows with retained history.
+Fresh projected sessions scan the retained snapshot suffix to reconstruct this mapping, so startup cost grows with retained history.
+Delta setup reuses that scan and reads only newer events through the membership announcement before subscribing.
+Storage setup does not open a speculative subscription.
+When a delta connection resumes the same document at a mapped cursor, it keeps the mapping and reads only events after that cursor.
+Delta storage uses known positions to limit reads to the requested Fluid sequence range without reading before the snapshot.
+If the range extends beyond the mapping, the driver projects the missing suffix in order and filters the result.
 Every finite projected history read cancels its stream on completion or failure, including malformed initialization during startup.
 
 Snapshot version handles encode committed event positions.

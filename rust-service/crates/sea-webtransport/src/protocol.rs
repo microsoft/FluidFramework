@@ -671,6 +671,15 @@ struct LoadingHintV2 {
 }
 
 impl LoadingHint {
+    /// Skips both opening channels. Older servers fall back to their default load.
+    #[must_use]
+    pub fn skip_opening_load() -> Self {
+        Self {
+            version: 3,
+            payload: Vec::new(),
+        }
+    }
+
     /// Encodes the current version of core loading preferences.
     ///
     /// # Errors

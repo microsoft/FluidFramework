@@ -231,10 +231,8 @@ class DeltaMembership {
 	}
 }
 
-/** Finite paged stream used by Fluid delta storage reads. */
+/** Finite stream used by Fluid delta storage reads. */
 class ProjectedMessageStream implements IStream<ISequencedDocumentMessage[]> {
-	/** Cursor returned by the latest projected read. */
-	private cursor: Uint8Array | undefined;
 	/** Whether the service reported its final projected page. */
 	private done = false;
 
@@ -250,11 +248,11 @@ class ProjectedMessageStream implements IStream<ISequencedDocumentMessage[]> {
 	public async read(): Promise<
 		{ done: true } | { done: false; value: ISequencedDocumentMessage[] }
 	> {
-		if (this.done) {
+		if (this.done || (this.to !== undefined && this.to <= this.from)) {
 			return { done: true };
 		}
-		const page = await this.client.readProjected(this.cursor);
-		this.cursor = page.cursor;
+		const page = await (this.client.readProjectedRange?.(this.from, this.to) ??
+			this.client.readProjected());
 		this.done = true;
 		const messages = page.operations
 			.filter(
@@ -268,9 +266,7 @@ class ProjectedMessageStream implements IStream<ISequencedDocumentMessage[]> {
 							this.to),
 			)
 			.map(this.project);
-		return messages.length === 0 && this.done
-			? { done: true }
-			: { done: false, value: messages };
+		return messages.length === 0 ? { done: true } : { done: false, value: messages };
 	}
 }
 
@@ -511,7 +507,12 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		membership.checkActive();
 		try {
 			if (!sessionOpened) {
-				await this.client.openSession(this.document, this.session, this.cursor);
+				await this.client.openSession(
+					this.document,
+					this.session,
+					this.cursor,
+					this.opened ? "resume" : "delta",
+				);
 			}
 			const allocated = membership.claimSession(this.client);
 			this.owner.checkActive();
@@ -899,41 +900,38 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		const membership = this.membership;
 		this.recoveredPending = undefined;
 		const resolutions = new Map<number, SubmissionResolution>();
-		if (this.pending.size === 0) return resolutions;
+		const oldSession = this.pending.values().next().value?.session;
+		if (oldSession === undefined) return resolutions;
 		if (this.client.announceMembership === undefined) {
 			throw new Error("terminal-prefix recovery requires authoritative membership");
 		}
-		if (this.pending.values().next().value?.session === this.session)
+		if (bytesEqual(oldSession, this.session))
 			throw new Error("recovery requires a fresh session after the old append stream ends");
 		this.checkSubmitter(membership);
 		const page = await this.client.readProjected();
 		this.checkSubmitter(membership);
-		for (const [sequenceNumber, pending] of this.pending) {
-			if (bytesEqual(pending.session, this.session))
-				throw new Error("cannot submit during pending recovery");
-			const history = page.operations.filter((operation) =>
-				bytesEqual(operation.session, pending.session),
-			);
-			if (history[0]?.eventType !== "joined" || history.at(-1)?.eventType !== "left") {
-				throw new Error("old session has no terminal leave in retained history");
-			}
-			const accepted = history.filter((operation) => operation.eventType === "application");
-			const attempted = this.submitted.filter((attempt) =>
-				bytesEqual(attempt.session, pending.session),
-			);
-			if (
-				accepted.length > attempted.length ||
-				accepted.some(
-					(operation, index) =>
-						operation.localSequenceNumber !== BigInt(attempted[index]?.sequenceNumber ?? -1),
-				)
-			) {
+		// submit blocks fresh work until the entire old session's suffix is resolved.
+		const history = page.operations.filter((operation) =>
+			bytesEqual(operation.session, oldSession),
+		);
+		if (history[0]?.eventType !== "joined" || history.at(-1)?.eventType !== "left") {
+			throw new Error("old session has no terminal leave in retained history");
+		}
+		const attempted = this.submitted.filter((attempt) =>
+			bytesEqual(attempt.session, oldSession),
+		);
+		const accepted = new Map<number, ProjectedOperation>();
+		for (const operation of history) {
+			if (operation.eventType !== "application") continue;
+			const sequence = attempted[accepted.size]?.sequenceNumber;
+			if (sequence === undefined || operation.localSequenceNumber !== BigInt(sequence))
 				throw new Error("retained application events are not the submitted prefix");
-			}
-			const ordinal = attempted.findIndex(
-				(attempt) => attempt.sequenceNumber === pending.message.clientSequenceNumber,
-			);
-			const committed = ordinal < 0 ? undefined : accepted[ordinal];
+			accepted.set(sequence, operation);
+		}
+		for (const [sequenceNumber, pending] of this.pending) {
+			if (!bytesEqual(pending.session, oldSession))
+				throw new Error("cannot submit during pending recovery");
+			const committed = accepted.get(pending.message.clientSequenceNumber);
 			const resolution: SubmissionResolution =
 				committed === undefined
 					? { kind: "notCommitted" }

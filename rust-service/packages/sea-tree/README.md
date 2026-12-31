@@ -38,6 +38,8 @@ Failures in the current connection are still reported.
 
 This is not a Fluid driver or container implementation.
 The host retains the existing tree and application views during reconnect.
+With `SeaSessionDriverClient`, it reads only events after its last applied cursor and keeps that reader for live delivery.
+It does not reload a summary or replay edits already incorporated into the tree.
 It announces author membership, waits for terminal history to establish the old accepted prefix, applies accepted edits exactly once, and asks SharedTree to re-encode only the unaccepted suffix.
 ID-compressor ranges are reset only after that terminal proof.
 Call `disconnect()` to pause transport explicitly and `reconnect()` to resume.

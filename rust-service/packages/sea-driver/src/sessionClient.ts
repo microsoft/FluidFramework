@@ -292,7 +292,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 
 	/** Opens content access without announcing a new Fluid delta membership. */
 	private async openArchiveSession(document: Uint8Array): Promise<SeaSession> {
-		const session = await this.factory(document, {});
+		const session = await this.factory(document, { skipOpeningLoad: true });
 		let stream: SeaStream<SeaLoadResult> | undefined;
 		try {
 			stream = session.read(this.projectionCursor);
@@ -350,7 +350,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 	private async createSession(): Promise<Uint8Array> {
 		this.disconnect();
 		await this.reconnect();
-		const session = await this.factory(undefined, {});
+		const session = await this.factory(undefined, { skipOpeningLoad: true });
 		this.membership = new SessionMembership(session);
 		this.archiveDocument = Uint8Array.from(session.document);
 		this.direct = false;
@@ -362,9 +362,10 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		document: Uint8Array,
 		session: Uint8Array,
 		resumeAfter?: Uint8Array,
+		purpose?: "storage" | "delta" | "resume",
 	): Promise<void> {
 		return this.replaceDocument(document, (id) =>
-			this.replaceSession(id, session, resumeAfter),
+			this.replaceSession(id, session, resumeAfter, false, purpose),
 		);
 	}
 
@@ -392,32 +393,45 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		_session: Uint8Array,
 		resumeAfter?: Uint8Array,
 		direct = false,
+		purpose?: "storage" | "delta" | "resume",
 	): Promise<void> {
 		this.disconnect();
 		await this.reconnect();
 		const reference = decodePosition(resumeAfter);
 		const session = await this.factory(document, {
 			...(reference === undefined ? {} : { reference }),
-			...(direct ? { loadingHint: this.loadingHint } : {}),
+			...(direct && reference === undefined
+				? { loadingHint: this.loadingHint }
+				: { skipOpeningLoad: true }),
 		});
 		this.archiveDocument = Uint8Array.from(session.document);
 		const membership = new SessionMembership(session, Uint8Array.from(session.sessionId));
 		this.membership = membership;
 		try {
-			if (this.projectionDocument !== bytesKey(document) || this.direct !== direct) {
+			const sameDocument =
+				this.projectionDocument === bytesKey(document) && this.direct === direct;
+			const resume =
+				sameDocument &&
+				purpose === "resume" &&
+				reference !== undefined &&
+				this.positionSequences.has(reference);
+			if (!sameDocument) {
 				this.projectionBase = undefined;
 				this.projectionDocument = bytesKey(document);
 			}
 			this.direct = direct;
 			this.openingReference = reference;
-			this.positionSequences.clear();
-			this.sequencePositions.clear();
-			this.membershipModes.clear();
-			this.membershipPositions.clear();
-			this.minimumReferences.clear();
-			this.projectionCursor = undefined;
-			this.nextSequence = 1n;
-			if (!direct) {
+			if (!resume) {
+				this.positionSequences.clear();
+				this.sequencePositions.clear();
+				this.membershipModes.clear();
+				this.membershipPositions.clear();
+				this.minimumReferences.clear();
+				this.projectionCursor = undefined;
+				this.nextSequence = 1n;
+			}
+			let openingPage: ProjectedReadPage | undefined;
+			if (!direct && !resume) {
 				if (this.projectionBase === undefined) {
 					const snapshot = await this.current().getSnapshot(reference);
 					if (snapshot !== undefined) {
@@ -447,10 +461,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					}
 					this.projectionCursor = BigInt(this.projectionBase.atEvent);
 				}
-				await this.readProjectedFrom(this.current());
+				const page = await this.readProjectedFrom(session);
 				const start = this.readStart(reference);
-				this.eventStream = this.current().read(start);
-				this.eventResumeAfter = start;
+				if (purpose === "delta") {
+					openingPage = page;
+				} else if (purpose === undefined) {
+					this.eventStream = session.read(start);
+					this.eventResumeAfter = start;
+				}
 			}
 			await this.registerSnapshots(membership);
 			sessionStatus.set(this, {
@@ -461,7 +479,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					return membership.failure;
 				},
 				lost: membership.lost.promise,
-				readSetup: (after) => this.readProjectedFrom(session, after, membership),
+				readSetup: async (after) => {
+					const prefix = openingPage;
+					openingPage = undefined;
+					if (prefix === undefined) return this.readProjectedFrom(session, after, membership);
+					// Catch up through the announcement without re-reading the opening history.
+					const tail = await this.readProjectedFrom(session, prefix.cursor, membership);
+					return { ...tail, operations: [...prefix.operations, ...tail.operations] };
+				},
 				finishClose: async () => this.awaitClose(membership.closing),
 			});
 		} catch (error) {
@@ -565,7 +590,13 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		if (!this.direct || session !== this.session)
 			throw new Error("opening snapshot requires a live direct session");
 		this.openingLoad ??= (async () => {
-			const loaded = await session.load(this.openingReference, this.loadingHint);
+			if (this.openingReference !== undefined) {
+				// Recovery retains the tree. Transfer this same suffix reader to live delivery.
+				this.eventStream = session.read(this.openingReference);
+				this.eventResumeAfter = this.openingReference;
+				return undefined;
+			}
+			const loaded = await session.load(undefined, this.loadingHint);
 			if (session !== this.session) {
 				loaded.events.cancel();
 				loaded.content.cancel();
@@ -582,7 +613,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 			if (snapshot !== undefined && snapshot.root.kind !== "node")
 				throw new Error("invalid direct snapshot root");
 			this.pendingEventItem = snapshot === undefined ? first : undefined;
-			this.eventResumeAfter = this.openingReference ?? snapshot?.atEvent;
+			this.eventResumeAfter = snapshot?.atEvent;
 			return snapshot === undefined
 				? undefined
 				: {
@@ -1066,11 +1097,46 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		return this.withArchiveSession((session) => this.readProjectedFrom(session, after));
 	}
 
+	/** Uses the retained projection to bound delta storage reads. */
+	public readProjectedRange(from: number, to: number | undefined): Promise<ProjectedReadPage> {
+		if (!Number.isSafeInteger(from) || (to !== undefined && !Number.isSafeInteger(to)))
+			return this.readProjected();
+		return this.withArchiveSession((session) => this.readRange(session, from, to));
+	}
+
+	/** SEA excludes the start and includes the end. Only seek to positions already mapped. */
+	private async readRange(
+		session: SeaSession,
+		from: number,
+		to: number | undefined,
+	): Promise<ProjectedReadPage> {
+		if (this.direct) return this.readProjectedFrom(session);
+		const base = this.readStart(undefined);
+		const baseSequence = base === undefined ? 0n : (this.positionSequences.get(base) ?? 0n);
+		const last = to === undefined ? undefined : BigInt(to) - 1n;
+		if (last !== undefined && last <= baseSequence) return { operations: [] };
+		// For a future interval, project the gap so new events receive dense sequence numbers.
+		const previous = BigInt(from) - 1n;
+		const after =
+			previous <= baseSequence
+				? base
+				: this.sequencePositions.get(
+						previous < this.nextSequence ? previous : this.nextSequence - 1n,
+					);
+		return this.readProjectedFrom(
+			session,
+			after === undefined ? undefined : encodePosition(after),
+			undefined,
+			{ from: BigInt(from), last },
+		);
+	}
+
 	/** Reads through one captured session, including during exclusive projection initialization. */
 	private async readProjectedFrom(
 		session: SeaSession,
 		after?: Uint8Array,
 		setup?: SessionMembership,
+		range?: { from: bigint; last: bigint | undefined },
 	): Promise<ProjectedReadPage> {
 		setup?.checkActive();
 		if (this.direct && session === this.session) await this.prepareOpeningLoad(session);
@@ -1080,7 +1146,9 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 				? this.eventStream
 				: undefined;
 		const opening = openingStream !== undefined;
-		const stream = openingStream ?? session.read(start);
+		const stopAfter =
+			range?.last === undefined ? undefined : this.sequencePositions.get(range.last);
+		const stream = openingStream ?? session.read(start, stopAfter);
 		const reader: ProjectedReader = { stream };
 		setup?.subscriptions.add(reader);
 		const cancel = (): void => {
@@ -1106,13 +1174,14 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 					caughtUpThrough = item.latestKnown ?? -1n;
 					if (announced > caughtUpThrough) caughtUpThrough = announced;
 				}
-				if (
-					item?.kind === "event" &&
-					!(opening && start !== undefined && item.position <= start)
-				) {
+				if (item?.kind === "event") {
 					const operation = this.project(item);
-					if (operation !== undefined) operations.push(operation);
 					cursor = encodePosition(item.position);
+					if (operation !== undefined) {
+						if (range === undefined || operation.sequenceNumber >= range.from)
+							operations.push(operation);
+						if (range?.last !== undefined && operation.sequenceNumber >= range.last) break;
+					}
 				}
 				// Progress can precede buffered events. Drain through its advertised cursor.
 				if (

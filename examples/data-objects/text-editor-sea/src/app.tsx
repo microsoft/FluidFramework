@@ -198,6 +198,8 @@ async function createDirectClient(
 		createDocument,
 		{
 			blobLoading: "eager",
+			// During sustained typing, avoid uploading the same collaboration window every 100 keystrokes.
+			summaryMaxOperations: 512,
 			shouldEncodeIncrementally: incrementalEncodingPolicyForAllowedTypes(
 				new TreeViewConfigurationAlpha({ schema: TextEditorRoot }),
 			),

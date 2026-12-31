@@ -517,7 +517,7 @@ describe("SeaDriver", () => {
 		const service = await createMemoryService({ environment: "node" });
 		const writer = new SeaSessionDriverClient(service.open, "clientSelected");
 		let floor: bigint | undefined;
-		const reads: bigint[] = [];
+		const reads: [bigint, bigint | undefined][] = [];
 		const observer = new SeaSessionDriverClient(async (document, options) => {
 			const session = await service.open(document, options);
 			return {
@@ -527,7 +527,7 @@ describe("SeaDriver", () => {
 						floor !== undefined && after !== undefined && after >= floor,
 						"must not request history before the snapshot",
 					);
-					reads.push(after);
+					reads.push([after, stopAfter]);
 					return session.read(after, stopAfter);
 				},
 			};
@@ -561,6 +561,29 @@ describe("SeaDriver", () => {
 			assert.equal(history.operations[1]?.eventType, "left");
 			assert.equal(history.operations[1]?.membershipMode, "read");
 			assert.deepEqual(observer.positionForSequence(Number(atSequence)), position);
+			const storage = new SeaDeltaStorage(observer);
+			const before = reads.length;
+			assert.deepEqual(await storage.fetchMessages(1, 3).read(), { done: true });
+			assert.deepEqual(await storage.fetchMessages(4, 4).read(), { done: true });
+			assert.equal(reads.length, before);
+			const message = await storage.fetchMessages(4, 5).read();
+			assert.ok(!message.done);
+			assert.deepEqual(
+				message.value.map((op) => op.sequenceNumber),
+				[4],
+			);
+			const end = history.operations[1]?.position;
+			assert.ok(end !== undefined);
+			assert.deepEqual(reads.slice(before), [
+				[Buffer.from(later).readBigUInt64BE(), Buffer.from(end).readBigUInt64BE()],
+			]);
+			const overlap = await storage.fetchMessages(1, 4).read();
+			assert.ok(!overlap.done);
+			assert.deepEqual(
+				overlap.value.map((op) => op.sequenceNumber),
+				[3],
+			);
+			assert.deepEqual(reads.at(-1), [floor, Buffer.from(later).readBigUInt64BE()]);
 			observer.disconnect();
 			await observer.reconnect();
 			await observer.openSession(document, encoder.encode("replacement"), history.cursor);
@@ -568,7 +591,20 @@ describe("SeaDriver", () => {
 				(await observer.readProjected(position)).operations,
 				history.operations,
 			);
-			assert.ok(reads.length >= 4);
+			await writer.openSession(document, encoder.encode("later-writer"));
+			const gap = await writer.submitEvent(encoder.encode("{}"), end);
+			const target = await writer.submitEvent(encoder.encode("{}"), gap);
+			await writer.submitEvent(encoder.encode("{}"), target);
+			const future = await storage.fetchMessages(6, 7).read();
+			assert.ok(!future.done);
+			assert.deepEqual(
+				future.value.map((op) => op.sequenceNumber),
+				[6],
+			);
+			assert.deepEqual(reads.at(-1), [Buffer.from(end).readBigUInt64BE(), undefined]);
+			assert.deepEqual(observer.positionForSequence(5), gap);
+			assert.deepEqual(observer.positionForSequence(6), target);
+			assert.equal(observer.positionForSequence(7), undefined);
 		} finally {
 			writer.disconnect();
 			observer.disconnect();
@@ -1690,7 +1726,7 @@ describe("SeaDriver", () => {
 				return position;
 			};
 			connection.submit(
-				[1, 2, 3].map((sequence) => ({
+				[1, 2, 3, 4].map((sequence) => ({
 					clientSequenceNumber: sequence,
 					referenceSequenceNumber: connection.checkpointSequenceNumber,
 					type: "op",
@@ -1724,12 +1760,27 @@ describe("SeaDriver", () => {
 				};
 			};
 			await assert.rejects(connection.recoverPending(), /submitted prefix/);
+			let inspected = 0;
+			const terminal = await read();
+			adapter.readProjected = async () => ({
+				...terminal,
+				operations: terminal.operations.map((operation) => ({
+					...operation,
+					get session() {
+						inspected++;
+						return operation.session;
+					},
+				})),
+			});
+			const resolutions = await connection.recoverPending();
+			assert.equal(inspected, terminal.operations.length, "inspect each history entry once");
+			assert.equal(resolutions.get(3)?.kind, "notCommitted");
+			assert.equal(resolutions.get(4)?.kind, "notCommitted");
 			adapter.readProjected = read;
-			assert.equal((await connection.recoverPending()).get(3)?.kind, "notCommitted");
 			await connection.resubmitPending((suffix) => {
 				assert.deepEqual(
 					suffix.map((pending) => pending.message.clientSequenceNumber),
-					[3],
+					[3, 4],
 				);
 				return [
 					{
@@ -2835,6 +2886,60 @@ describe("SeaDriver", () => {
 			}
 		});
 	}
+
+	it("projects startup history once and catches up through the new join", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const seed = await service.open(undefined, {});
+		const id = bytesKey(seed.document);
+		const last = await seed.submit(undefined, encoder.encode('{"type":"op"}'));
+		const reads: (bigint | undefined)[] = [];
+		const adapter = new SeaSessionDriverClient(async (document, options) => {
+			assert.equal(options.skipOpeningLoad, true);
+			const session = await service.open(document, options);
+			return {
+				...session,
+				read: (after, stopAfter) => {
+					reads.push(after);
+					return session.read(after, stopAfter);
+				},
+			};
+		}, "readOnly");
+		const owner = new SeaDocumentService(
+			{ type: "fluid", id, url: `fluid://localhost/minimal/${id}`, tokens: {}, endpoints: {} },
+			async () => adapter,
+			{},
+		);
+		try {
+			await owner.connectToStorage();
+			assert.deepEqual(reads, [undefined], "storage should not open a speculative reader");
+			reads.length = 0;
+			const delta = await owner.connectToDeltaStream({
+				details: { capabilities: { interactive: true } },
+				permission: [],
+				scopes: [],
+				user: { id: "writer" },
+				mode: "write",
+			});
+			assert.deepEqual(
+				delta.initialMessages.map((message) => message.type),
+				[MessageType.Operation, MessageType.ClientJoin],
+			);
+			const join = adapter.positionForSequence(2);
+			assert.ok(join !== undefined);
+			assert.deepEqual(reads, [undefined, last, Buffer.from(join).readBigUInt64BE()]);
+			reads.length = 0;
+			await delta.reconnect();
+			assert.equal(reads[0], Buffer.from(join).readBigUInt64BE());
+			assert.ok(!reads.includes(undefined));
+			assert.deepEqual(adapter.positionForSequence(2), join);
+			assert.equal(delta.checkpointSequenceNumber, 4);
+		} finally {
+			owner.dispose();
+			await adapter.reconnect();
+			await seed.close();
+			service.close();
+		}
+	});
 
 	it("read-first document services retain independent memberships and shared writer identities", async () => {
 		const service = await createMemoryService({ environment: "node" });

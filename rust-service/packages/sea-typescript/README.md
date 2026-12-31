@@ -32,6 +32,9 @@ For `[node A, blob B, node C]`, a prefix of `1` skips B and a prefix of `2` incl
 The same rule applies within A and C. A skipped reference remains eligible at another position.
 Use `0xffff_ffff` to include every blob subject to the budget. Explicit roots do not depend on the prefix.
 Pass the same hint as `loadingHint` in session-opening options and to `load` to reuse the remote opening stream without another request.
+If the application already has state through `reference`, open with `{ reference, skipOpeningLoad: true }` and use `read(reference)` to resume after that event.
+This skips the speculative snapshot and replay on supporting servers. Older servers can still send unused opening data.
+Explicit `load` calls remain available and select a snapshot as usual.
 `getBlob` and `getNode` remain single-root convenience adapters over the content-stream primitive.
 
 `announceMembership(metadata)` opts a session into ordered membership records.

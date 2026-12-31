@@ -232,7 +232,12 @@ export class SeaDocumentService extends Events implements IDocumentService {
 	private async ensureStorageSession(client: SeaDriverClient): Promise<void> {
 		await this.owner.run(async () => {
 			if (!this.owner.archiveOpened) {
-				await client.openSession(documentId(this.resolvedUrl), this.storageSession);
+				await client.openSession(
+					documentId(this.resolvedUrl),
+					this.storageSession,
+					undefined,
+					"storage",
+				);
 				this.owner.archiveOpened = true;
 			}
 		});

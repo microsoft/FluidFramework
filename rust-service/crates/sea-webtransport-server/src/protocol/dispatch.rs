@@ -63,6 +63,12 @@ where
         resume_after: Option<u64>,
         hint: protocol::LoadingHint,
     ) -> Result<SeaLoadStreams, protocol::Response> {
+        if hint == protocol::LoadingHint::skip_opening_load() {
+            return Ok(SeaLoadStreams {
+                events: Box::pin(stream::empty()),
+                content: Box::pin(stream::empty()),
+            });
+        }
         let hint = hint.decode().map_err(|error| invalid(&error.to_string()))?;
         let load = self
             .session
@@ -1143,6 +1149,14 @@ mod tests {
             }
         );
         assert!(load.content.next().await.is_none());
+        for reference in [None, Some(position)] {
+            let mut skipped = dispatcher
+                .event_stream(reference, protocol::LoadingHint::skip_opening_load())
+                .await
+                .unwrap();
+            assert!(skipped.content.next().await.is_none());
+            assert!(skipped.events.next().await.is_none());
+        }
     }
 
     #[tokio::test]

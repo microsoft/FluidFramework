@@ -183,11 +183,12 @@ export interface SeaDriverClient {
 	announceMembership?(metadata: Uint8Array): Promise<void>;
 	/** Creates a document and returns the backend-assigned identity used for later opens. */
 	create(): Promise<Uint8Array>;
-	/** Opens one archive-bound author session. */
+	/** Opens one archive-bound author session. Delta setup can reuse the opening projection. */
 	openSession(
 		document: Uint8Array,
 		session: Uint8Array,
 		resumeAfter?: Uint8Array,
+		purpose?: "storage" | "delta" | "resume",
 	): Promise<void>;
 	/**
 	 * Opens without Fluid projection or eager history reads.
@@ -234,6 +235,8 @@ export interface SeaDriverClient {
 	positionForSequence(sequenceNumber: number): Uint8Array | undefined;
 	/** Reads a bounded page of projected operations after an optional cursor. */
 	readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
+	/** Reads the half-open Fluid sequence interval, projecting any missing gap first. */
+	readProjectedRange?(from: number, to: number | undefined): Promise<ProjectedReadPage>;
 	/** Subscribes to projected operations after an optional cursor. */
 	subscribeProjected(
 		after?: Uint8Array,

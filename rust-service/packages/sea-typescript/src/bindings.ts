@@ -62,6 +62,7 @@ export function makeOptions(
 		hint.blobChildPrefix,
 		hint.maxExtraItems,
 		limit,
+		options.skipOpeningLoad,
 	);
 }
 

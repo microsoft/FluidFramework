@@ -25,7 +25,9 @@ Open that URL in another browser or send it to another collaborator to connect d
 ## Summaries and connection recovery
 
 Each user panel shows connection state, pending edits, and the number of summaries that client has published.
-The SEA-nominated client summarizes acknowledged state after 100 application operations or five seconds of inactivity.
+The SEA-nominated client summarizes acknowledged state after 512 application operations or five seconds of inactivity.
+During continuous typing this limits repeated uploads of SharedTree's retained edit history to roughly two per 1,024-operation collaboration window.
+The tradeoff is a longer operation tail when opening a document during an editing burst.
 Reopening a document loads the latest summary and applies newer operations.
 The panel indicates when it loaded a summary.
 Loading does not download operations before that summary.
