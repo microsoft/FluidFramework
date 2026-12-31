@@ -24,7 +24,7 @@ const artifactUrlBase = "https://storage.fluidframework.com/api-extractor-json/l
 const artifacts = {
 	1: `${artifactUrlBase}-v1.tar.gz`,
 	2: `${artifactUrlBase}-v2.tar.gz`,
-	3: `${artifactUrlBase}-v2.tar.gz`, // TODO: set to v3 when the v3 docs are published to storage
+	3: `${artifactUrlBase}-v3.tar.gz`,
 };
 
 const docModelsDirectory = path.resolve(dirname, "..", ".doc-models");
