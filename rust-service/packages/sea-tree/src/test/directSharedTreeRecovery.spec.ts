@@ -713,6 +713,26 @@ describe("DirectSharedTreeClient recovery", () => {
 		assert.equal(replacementClosed, true);
 	});
 
+	it("reconciles the original author after a replacement fails before catch-up", async () => {
+		const writer = await open();
+		const peer = await open(writer.host.documentId);
+		const read = writer.driver.readProjected.bind(writer.driver);
+		let reads = 0;
+		writer.driver.readProjected = async (after) => {
+			if (++reads === 1) throw new Error("Interrupted replacement");
+			return read(after);
+		};
+		writer.driver.holdDelivery();
+		writer.driver.failNext = "after";
+		writer.view.root.items.insertAtEnd("accepted");
+		writer.view.root.items.insertAtEnd("unsent");
+		await writer.host.waitForIdle();
+		await until(() => peer.view.root.items.length === 2, "peer missed recovered edits");
+		assert.equal(reads, 2);
+		assert.deepEqual([...peer.view.root.items], ["accepted", "unsent"]);
+		assert.deepEqual([...writer.view.root.items], [...peer.view.root.items]);
+	});
+
 	for (const failure of ["before", "after"] as const) {
 		it(`automatically recovers ${failure === "before" ? "unaccepted edits" : "lost acknowledgments"} without duplicates`, async () => {
 			const writer = await open();

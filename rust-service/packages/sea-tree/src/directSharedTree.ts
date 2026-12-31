@@ -108,8 +108,8 @@ interface PendingMessage {
 	readonly metadata: unknown;
 	/** Canonical reference captured when the message was encoded. */
 	readonly reference: Uint8Array | undefined;
-	/** Author that attempted this message; absent until dispatch. */
-	session?: Uint8Array;
+	/** Whether the current author attempted this message. */
+	attempted?: boolean;
 }
 
 /** Snapshot state needed in addition to SharedTree's own summary. */
@@ -165,10 +165,9 @@ export class DirectSharedTreeClient {
 
 	/** Mutable lifecycle is private so observers cannot bypass transport fencing. */
 	private state: DirectSharedTreeConnectionState = "connected";
-	/** Current SEA author, distinct from the stable compressor session. */
-	private session: Uint8Array;
-	private readonly localSessions = new Set<string>();
-	private readonly terminalSessions = new Set<string>();
+	/** Keep the old author through recovery until its attempted prefix is reconciled. */
+	private author: string;
+	private authorLeft = false;
 	private readonly pending: PendingMessage[] = [];
 	private readonly listeners = new Set<() => void>();
 	private subscription: ProjectedOperationSubscription | undefined;
@@ -201,8 +200,7 @@ export class DirectSharedTreeClient {
 		metadata?: SnapshotMetadata,
 	) {
 		this.documentId = document;
-		this.session = client.sessionId ?? encoder.encode(compressor.localSessionId);
-		this.localSessions.add(byteKey(this.session));
+		this.author = byteKey(client.sessionId ?? encoder.encode(compressor.localSessionId));
 		this.summaryMaxOperations = options.summaryMaxOperations ?? 100;
 		this.summaryIdleMs = options.summaryIdleMs ?? 5_000;
 		this.eagerBlobs = options.blobLoading === "eager";
@@ -529,7 +527,7 @@ export class DirectSharedTreeClient {
 		const work = async (): Promise<void> => {
 			for (;;) {
 				if (generation !== this.generation || this.connectionState !== "connected") return;
-				const pending = this.pending.find((message) => message.session === undefined);
+				const pending = this.pending.find((message) => !message.attempted);
 				if (pending === undefined) {
 					// Only report after both submission and canonical acknowledgment. The next
 					// local edit will reference this cursor or a later one.
@@ -551,7 +549,7 @@ export class DirectSharedTreeClient {
 								})),
 							);
 				if (generation !== this.generation || this.connectionState !== "connected") return;
-				pending.session = this.session.slice();
+				pending.attempted = true;
 				await this.client.submitEvent(
 					encoder.encode(
 						JSON.stringify({
@@ -568,7 +566,7 @@ export class DirectSharedTreeClient {
 			() => {
 				this.sending = undefined;
 				if (
-					this.pending.some((message) => message.session === undefined) ||
+					this.pending.some((message) => !message.attempted) ||
 					this.progressReference !== undefined
 				)
 					this.sendPending();
@@ -633,19 +631,19 @@ export class DirectSharedTreeClient {
 			// Edits made by change listeners must reference the operation they are observing.
 			this.lastAppliedSequenceNumber = sequenceNumber;
 			this.cursor = operation.position;
-			if (operation.eventType === "left")
-				this.terminalSessions.add(byteKey(operation.session));
+			if (operation.eventType === "left" && byteKey(operation.session) === this.author)
+				this.authorLeft = true;
 			if (operation.eventType === undefined || operation.eventType === "application") {
 				const payload = JSON.parse(
 					decoder.decode(operation.payload),
 				) as DirectSharedTreePayload;
 				this.blobs.registerReferences(payload.blobReferences);
-				const local = this.localSessions.has(byteKey(operation.session));
+				const local = byteKey(operation.session) === this.author;
 				if (!local) this.progress.observe();
 				if (local) {
 					const first = this.pending[0];
 					if (
-						first === undefined ||
+						!first?.attempted ||
 						first.payload.clientSequenceNumber !== payload.clientSequenceNumber
 					) {
 						throw new Error("Direct SharedTree acknowledgment is not the pending prefix");
@@ -727,8 +725,6 @@ export class DirectSharedTreeClient {
 					this.client.disconnect();
 					return;
 				}
-				this.session = this.client.sessionId ?? encoder.encode(this.compressor.localSessionId);
-				this.localSessions.add(byteKey(this.session));
 				await this.client.announceMembership?.(
 					encoder.encode(JSON.stringify({ mode: "write" })),
 				);
@@ -746,13 +742,7 @@ export class DirectSharedTreeClient {
 				this.fail(error);
 				return;
 			}
-			if (
-				this.pending.some(
-					(pending) =>
-						pending.session !== undefined &&
-						!this.terminalSessions.has(byteKey(pending.session)),
-				)
-			) {
+			if (this.pending[0]?.attempted && !this.authorLeft) {
 				await this.retryRecovery(
 					new Error("Old SEA author has not reached its terminal leave"),
 					attempt,
@@ -760,6 +750,10 @@ export class DirectSharedTreeClient {
 				continue;
 			}
 			try {
+				this.author = byteKey(
+					this.client.sessionId ?? encoder.encode(this.compressor.localSessionId),
+				);
+				this.authorLeft = false;
 				const suffix = this.pending.splice(0);
 				toIdCompressorWithCore(this.compressor).resetUnfinalizedCreationRange();
 				for (const pending of suffix) {

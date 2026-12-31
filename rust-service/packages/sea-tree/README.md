@@ -41,6 +41,7 @@ The host retains the existing tree and application views during reconnect.
 With `SeaSessionDriverClient`, it reads only events after its last applied cursor and keeps that reader for live delivery.
 It does not reload a summary or replay edits already incorporated into the tree.
 It announces author membership, waits for terminal history to establish the old accepted prefix, applies accepted edits exactly once, and asks SharedTree to re-encode only the unaccepted suffix.
+The host retains only the author of the current pending prefix and whether it has left, not the history of local or peer memberships.
 ID-compressor ranges are reset only after that terminal proof.
 Call `disconnect()` to pause transport explicitly and `reconnect()` to resume.
 Automatic recovery requires a client that supports authoritative membership, such as `SeaSessionDriverClient`.
