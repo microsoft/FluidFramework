@@ -2,7 +2,10 @@
 //!
 //! Included by the browser lifecycle fixture, not exported by the production crate.
 
-use futures_util::future::{AbortHandle, Abortable};
+use futures_util::{
+    FutureExt as _,
+    future::{AbortHandle, Abortable},
+};
 use js_sys::{Promise, Uint8Array};
 use sea_webtransport::transport::{
     BidirectionalStream, ClientTransport,
@@ -124,6 +127,15 @@ impl LifecycleStream {
     /// Finishes only the send direction.
     pub async fn finish(&mut self) -> Result<(), JsValue> {
         self.stream.finish().await
+    }
+
+    /// Polls a receive once and drops the pending Rust waiter without cancelling the stream.
+    #[wasm_bindgen(js_name = dropPendingReceive)]
+    pub fn drop_pending_receive(&mut self) -> Result<(), JsValue> {
+        if self.stream.receive().now_or_never().is_some() {
+            return Err(JsValue::from_str("expected a pending receive"));
+        }
+        Ok(())
     }
 
     /// Receives bytes, or returns `undefined` after clean receive EOF.

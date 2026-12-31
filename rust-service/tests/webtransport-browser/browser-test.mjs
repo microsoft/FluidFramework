@@ -242,6 +242,23 @@ async function verifyMockLifecycle(bindings, hash) {
 			state.readable.locked && state.writable.locked,
 			"nonfinal clone released shared locks",
 		);
+		clone.dropPendingReceive();
+		const first = Uint8Array.of(11, 12);
+		const second = Uint8Array.of(21, 22);
+		const capacity = state.controller.desiredSize;
+		state.controller.enqueue(first);
+		assert(
+			state.controller.desiredSize === capacity,
+			"the dropped Rust waiter did not leave a JavaScript read pending",
+		);
+		state.controller.enqueue(second);
+		for (const expected of [first, second]) {
+			const chunk = await lifecycleDeadline(clone.receive(), "resumed receive stalled");
+			assert(
+				chunk !== undefined && equalBytes(chunk, expected),
+				"dropping a pending Rust receive lost or repeated a chunk",
+			);
+		}
 		clone.free();
 		clone = undefined;
 		await unlocked(state);
@@ -273,6 +290,7 @@ async function verifyMockLifecycle(bindings, hash) {
 			"datagram-setup-failure",
 			"successful-establishment",
 			"stream-clones",
+			"pending-receive",
 			"finished-stream",
 		];
 	} finally {
