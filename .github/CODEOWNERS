@@ -32,6 +32,12 @@
 #
 # ------------------------------------------------------------------------
 
+# critical build infrastructure and tooling
+/.devcontainer/                                @microsoft/fluid-cr-infra
+/.github/                                      @microsoft/fluid-cr-infra
+/build-tools/                                  @microsoft/fluid-cr-infra
+/tools/pipelines/                              @microsoft/fluid-cr-infra
+
 /.github/CODEOWNERS                            @microsoft/fluid-cr-api
 
 # Changes to these workflows require approval from the Release Approvers team
