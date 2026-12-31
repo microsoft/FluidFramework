@@ -45,6 +45,9 @@ export interface ReadOnlyDetachedFieldIndex {
 	 */
 	toFieldKey(id: ForestRootId): FieldKey;
 
+	/** Returns fields whose entire contents are retained only by local history. */
+	getLocalOnlyFields(isLocalOnly: (revision: RevisionTag) => boolean): ReadonlySet<FieldKey>;
+
 	/**
 	 * Returns the forest field ID and node index for a detached node ID, or undefined if the ID is unknown.
 	 * Use this when the caller expects that the ID might not be registered.
@@ -527,12 +530,36 @@ export class DetachedFieldIndex implements ReadOnlyDetachedFieldIndex {
 	}
 
 	/**
+	 * Exclude a field only when every run in it is retained solely for local use.
+	 * Keeping mixed fields intact preserves the node offsets in the forest and index.
+	 */
+	public getLocalOnlyFields(
+		isLocalOnly: (revision: RevisionTag) => boolean,
+	): ReadonlySet<FieldKey> {
+		const excluded = new Set<FieldKey>();
+		for (const [root, records] of this.fieldToRanges) {
+			if (
+				records.every(
+					({ latestRelevantRevision }) =>
+						latestRelevantRevision !== undefined && isLocalOnly(latestRelevantRevision),
+				)
+			) {
+				excluded.add(this.toFieldKey(root));
+			}
+		}
+		return excluded;
+	}
+
+	/**
 	 * Returns compact summary records without persisting lifetime boundaries.
 	 * Field order is unspecified; ranges within each field are in node-index order.
 	 */
-	public getSummaryData(): DetachedFieldSummaryData {
+	public getSummaryData(excludedFields?: ReadonlySet<FieldKey>): DetachedFieldSummaryData {
 		const fields: DetachedFieldSummary[] = [];
 		for (const [root, records] of this.fieldToRanges) {
+			if (excludedFields?.has(this.toFieldKey(root)) === true) {
+				continue;
+			}
 			const last = records[records.length - 1];
 			assert(last !== undefined, 0xea1 /* Detached field must not be empty */);
 			fields.push({

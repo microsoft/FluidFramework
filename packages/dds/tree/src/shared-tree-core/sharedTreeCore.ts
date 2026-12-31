@@ -32,6 +32,7 @@ import {
 	type ChangeFamily,
 	type ChangeFamilyEditor,
 	CommitKind,
+	type FieldKey,
 	type GraphCommit,
 	replaceChange,
 	type RevisionTag,
@@ -250,6 +251,13 @@ export class SharedTreeCore<
 		}
 	}
 
+	/** Selects local-only detached fields to omit consistently across summary components. */
+	protected getLocalOnlyFields(
+		_isLocalOnly: (revision: RevisionTag) => boolean,
+	): ReadonlySet<FieldKey> | undefined {
+		return undefined;
+	}
+
 	// TODO: SharedObject's merging of the two summary methods into summarizeCore is not what we want here:
 	// We might want to not subclass it, or override/reimplement most of its functionality.
 	protected summarizeInternal(props: {
@@ -265,6 +273,9 @@ export class SharedTreeCore<
 			props;
 		// eslint-disable-next-line import-x/no-deprecated -- Internal implementation use is supported (AB#88250).
 		const summarizableBuilder = new SummaryTreeBuilder();
+		const isLocalOnly = this.editManager.getLocalOnlyRevisionPredicate();
+		const excludedFields =
+			isLocalOnly === undefined ? undefined : this.getLocalOnlyFields(isLocalOnly);
 		// Merge the summaries of all summarizables together under a single ISummaryTree
 		for (const s of this.#summarizables) {
 			// Add the summarizable's path in the summary tree to the incremental summary context's
@@ -279,6 +290,7 @@ export class SharedTreeCore<
 			summarizableBuilder.addWithStats(
 				s.key,
 				s.summarize({
+					excludedFields,
 					stringify,
 					fullTree,
 					telemetryContext,

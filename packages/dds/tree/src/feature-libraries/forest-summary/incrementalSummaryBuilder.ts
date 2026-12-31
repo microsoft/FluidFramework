@@ -17,6 +17,7 @@ import type { ITreeCursorSynchronous } from "../../core/index.js";
 import type { SummaryElementStringifier } from "../../shared-tree-core/index.js";
 import {
 	brand,
+	getOrAddEmptyToMap,
 	setInNestedMap,
 	tryGetFromNestedMap,
 	type JsonCompatible,
@@ -91,6 +92,8 @@ interface ChunkSummaryProperties {
  * The properties of a summary being tracked.
  */
 interface TrackedSummaryProperties {
+	/** Chunks present in this attempt, independent of prior attempts at the same sequence number. */
+	readonly chunks: Map<TreeChunk, ChunkSummaryProperties>;
 	/**
 	 * The sequence number of the summary in progress.
 	 */
@@ -381,6 +384,7 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 		}
 
 		this.#trackedSummaryProperties = {
+			chunks: new Map(),
 			summarySequenceNumber: incrementalSummaryContext.summarySequenceNumber,
 			latestSummaryBasePath: incrementalSummaryContext.summaryPath,
 			chunkSummaryPath: [],
@@ -498,12 +502,10 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 				chunkSummaryPathLength > 0
 					? trackedSummaryProperties.chunkSummaryPath[chunkSummaryPathLength - 1]
 					: undefined;
-			setInNestedMap(
-				this.#chunkTrackingPropertiesMap,
-				trackedSummaryProperties.summarySequenceNumber,
-				chunk,
-				{ referenceId: chunkReferenceId, parentReferenceId },
-			);
+			trackedSummaryProperties.chunks.set(chunk, {
+				referenceId: chunkReferenceId,
+				parentReferenceId,
+			});
 			chunkReferenceIds.push(chunkReferenceId);
 		}
 		return chunkReferenceIds;
@@ -543,23 +545,26 @@ export class ForestIncrementalSummaryBuilder implements IncrementalEncoderDecode
 
 		builder.addBlob(forestSummaryRootContentKey, forestSummaryRootContent);
 
-		// Copy over the entries from the latest summary to the current summary.
-		// In the current summary, there can be fields that haven't changed since the latest summary and the chunks
-		// in these fields and in any of its children weren't encoded. So, we need get the entries for these chunks
-		// to be able to incrementally summarize them in the next summary.
-		const latestSummaryTrackingMap = this.#chunkTrackingPropertiesMap.get(
-			this.#latestSummarySequenceNumber,
-		);
-		const currentSummaryTrackingMap = this.#chunkTrackingPropertiesMap.get(
-			trackedSummaryProperties.summarySequenceNumber,
-		);
-		if (latestSummaryTrackingMap !== undefined && currentSummaryTrackingMap !== undefined) {
-			for (const [chunk, chunkProperties] of latestSummaryTrackingMap.entries()) {
-				if (!currentSummaryTrackingMap.has(chunk)) {
-					currentSummaryTrackingMap.set(chunk, chunkProperties);
+		// Only handles preserve previous reference IDs. Carry forward their descendants,
+		// not omitted repair fields that might reappear later through undo.
+		const { chunks, summarySequenceNumber } = trackedSummaryProperties;
+		const previous = this.#chunkTrackingPropertiesMap.get(this.#latestSummarySequenceNumber);
+		if (previous !== undefined && !trackedSummaryProperties.fullTree && chunks.size > 0) {
+			const children = new Map<ChunkReferenceId, [TreeChunk, ChunkSummaryProperties][]>();
+			for (const entry of previous) {
+				const [chunk, { parentReferenceId }] = entry;
+				if (parentReferenceId !== undefined && !chunks.has(chunk)) {
+					getOrAddEmptyToMap(children, parentReferenceId).push(entry);
+				}
+			}
+			// Map iteration visits newly added entries, so this also covers nested handles.
+			for (const { referenceId } of chunks.values()) {
+				for (const [child, properties] of children.get(referenceId) ?? []) {
+					chunks.set(child, properties);
 				}
 			}
 		}
+		this.#chunkTrackingPropertiesMap.set(summarySequenceNumber, chunks);
 
 		// Delete tracking for summaries that are older than the latest successful summary because they will
 		// never be referenced again for generating summary handles.

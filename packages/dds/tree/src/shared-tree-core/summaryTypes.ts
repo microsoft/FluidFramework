@@ -11,6 +11,8 @@ import type {
 	OldestSupportedClientVersion,
 } from "@fluidframework/runtime-definitions/internal";
 
+import type { FieldKey } from "../core/index.js";
+
 // TODO: Organize this to be adjacent to persisted types.
 /**
  * The storage key for the subtree containing all summarizable indexes in the SharedTree summary.
@@ -54,6 +56,8 @@ export interface Summarizable {
 	 * @param incrementalSummaryContext - See {@link @fluidframework/runtime-definitions#IExperimentalIncrementalSummaryContext}.
 	 */
 	summarize(props: {
+		/** Detached fields to omit from both the forest and its index. */
+		excludedFields?: ReadonlySet<FieldKey>;
 		stringify: SummaryElementStringifier;
 		fullTree?: boolean;
 		trackState?: boolean;

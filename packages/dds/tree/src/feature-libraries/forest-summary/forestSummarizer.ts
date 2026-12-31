@@ -158,6 +158,7 @@ export class ForestSummarizer
 	 * TODO: when perf matters, this should be replaced with a chunked async version using a binary format.
 	 */
 	protected summarizeInternal(props: {
+		excludedFields?: ReadonlySet<FieldKey>;
 		stringify: SummaryElementStringifier;
 		fullTree?: boolean;
 		trackState?: boolean;
@@ -174,6 +175,9 @@ export class ForestSummarizer
 		// TODO: Encode all detached fields in one operation for better performance and compression
 		forEachField(rootCursor, (cursor) => {
 			const key = cursor.getFieldKey();
+			if (props.excludedFields?.has(key) === true) {
+				return;
+			}
 			const innerCursor = this.forest.allocateCursor("getTreeString");
 			assert(
 				this.forest.tryMoveCursorToField({ fieldKey: key, parent: undefined }, innerCursor) ===

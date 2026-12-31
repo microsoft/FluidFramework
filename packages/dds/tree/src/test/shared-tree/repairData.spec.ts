@@ -5,19 +5,143 @@
 
 import { strict as assert } from "node:assert";
 
+import { SummaryType } from "@fluidframework/driver-definitions";
 import { FlushMode } from "@fluidframework/runtime-definitions/internal";
+import {
+	MockContainerRuntimeFactory,
+	MockFluidDataStoreRuntime,
+	MockStorage,
+} from "@fluidframework/test-runtime-utils/internal";
 
 import { currentVersion } from "../../codec/index.js";
 import { rootFieldKey } from "../../core/index.js";
-import { TreeStatus } from "../../feature-libraries/index.js";
+import { TreeCompressionStrategy, TreeStatus } from "../../feature-libraries/index.js";
 import { SchemaFactory, TreeViewConfiguration } from "../../simple-tree/index.js";
 import { configuredSharedTree } from "../../treeFactory.js";
 import { TestAnchor } from "../testAnchor.js";
-import { StringArray, TestTreeProviderLite, createTestUndoRedoStacks } from "../utils.js";
+import {
+	SharedTreeTestFactory,
+	StringArray,
+	TestTreeProviderLite,
+	createTestUndoRedoStacks,
+} from "../utils.js";
 
 const enableSchemaValidation = true;
 
 describe("Repair Data", () => {
+	for (const [retainHistory, expectedRemoved] of [
+		[false, 1],
+		[2, 1],
+		[3, 2],
+		[true, 2],
+	] as const) {
+		it(`summarizes repair data for shared history, not local undo (retainHistory: ${retainHistory})`, async () => {
+			const factory = SharedTreeTestFactory.build(() => {}, undefined, {
+				retainHistory,
+				minVersionForCollab: currentVersion,
+			});
+			const runtimes = new MockContainerRuntimeFactory();
+			const sourceRuntime = new MockFluidDataStoreRuntime();
+			const peerRuntime = new MockFluidDataStoreRuntime();
+			runtimes.createContainerRuntime(sourceRuntime);
+			runtimes.createContainerRuntime(peerRuntime);
+			const source = factory.create(sourceRuntime, "source");
+			source.connect({
+				deltaConnection: sourceRuntime.createDeltaConnection(),
+				objectStorage: new MockStorage(),
+			});
+			const config = new TreeViewConfiguration({ schema: StringArray });
+			const view = source.viewWith(config);
+			view.initialize(["old", "recent", "kept"]);
+			runtimes.processAllMessages();
+			const { undoStack, unsubscribe } = createTestUndoRedoStacks(
+				source.kernel.checkout.events,
+			);
+			view.root.removeAt(0);
+			runtimes.processAllMessages();
+			const undo = undoStack.pop() ?? assert.fail("Expected deletion revertible");
+			unsubscribe();
+			view.root.insertAtEnd("new");
+			runtimes.processAllMessages();
+			view.root.removeAt(0);
+			runtimes.processAllMessages();
+
+			const { summary } = await source.summarize();
+			const peer = await factory.load(
+				peerRuntime,
+				"peer",
+				{
+					deltaConnection: peerRuntime.createDeltaConnection(),
+					objectStorage: MockStorage.createFromSummary(summary),
+				},
+				factory.attributes,
+			);
+			const peerView = peer.viewWith(config);
+			assert.equal(source.kernel.checkout.getRemovedRoots().length, 2);
+			assert.equal(peer.kernel.checkout.getRemovedRoots().length, expectedRemoved);
+			assert.deepEqual([...peerView.root], ["kept", "new"]);
+
+			undo.revert();
+			runtimes.processAllMessages();
+			assert.deepEqual([...view.root], ["old", "kept", "new"]);
+			assert.deepEqual([...peerView.root], [...view.root]);
+		});
+	}
+
+	it("re-encodes an incrementally summarized subtree restored after its repair field was omitted", async () => {
+		const sf = new SchemaFactory("repair");
+		class Entry extends sf.object("Entry", { payload: sf.map(sf.string) }) {}
+		class Root extends sf.object("Root", { entries: sf.array(Entry), version: sf.number }) {}
+		const factory = SharedTreeTestFactory.build(() => {}, undefined, {
+			minVersionForCollab: currentVersion,
+			treeEncodeType: TreeCompressionStrategy.CompressedIncremental,
+			shouldEncodeIncrementally: (_type, key) => key === "payload",
+		});
+		const provider = new TestTreeProviderLite(1, factory);
+		const [tree] = provider.trees;
+		const view = tree.viewWith(new TreeViewConfiguration({ schema: Root }));
+		view.initialize({
+			entries: [{ payload: { x: "removed" } }, { payload: { x: "kept" } }],
+			version: 0,
+		});
+		provider.synchronizeMessages();
+		const { undoStack, unsubscribe } = createTestUndoRedoStacks(tree.kernel.checkout.events);
+		view.root.entries.removeAt(0);
+		const undo = undoStack.pop() ?? assert.fail("Expected deletion revertible");
+		unsubscribe();
+		const summarize = async (latestSummarySequenceNumber: number) => {
+			provider.synchronizeMessages();
+			const { summary } = await tree.summarize(false, true, undefined, {
+				summarySequenceNumber: provider.sequenceNumber,
+				latestSummarySequenceNumber,
+				summaryPath: "",
+			});
+			const indexes = summary.tree.indexes;
+			assert(indexes.type === SummaryType.Tree);
+			const forest = indexes.tree.Forest;
+			assert(forest.type === SummaryType.Tree);
+			return Object.values(forest.tree).filter((entry) => entry.type !== SummaryType.Blob);
+		};
+		const initial = await summarize(-1);
+		assert.equal(initial.length, 2);
+		const initialSequence = provider.sequenceNumber;
+		view.root.version = 1;
+		provider.synchronizeMessages();
+		view.root.version = 2;
+		const omitted = await summarize(initialSequence);
+		const omittedSequence = provider.sequenceNumber;
+		assert.equal(omitted.length, 1);
+		const [kept] = omitted;
+		assert(kept.type === SummaryType.Handle);
+		undo.revert();
+		const restored = await summarize(omittedSequence);
+		assert.equal(restored.length, 2);
+		assert.deepEqual(
+			restored.filter((entry) => entry.type === SummaryType.Handle),
+			[kept],
+		);
+	});
+
 	describe("is destroyed when", () => {
 		it("the collab window progresses far enough", () => {
 			const provider = new TestTreeProviderLite(2);

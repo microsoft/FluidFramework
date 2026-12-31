@@ -552,6 +552,29 @@ describe("expandDetachedFieldRanges", () => {
 		assert.deepEqual(ranges, snapshot);
 	});
 
+	it("only omits whole fields whose ranges all have local-only lifetimes", () => {
+		const index = makeDetachedFieldIndex();
+		const old = mintRevisionTag();
+		const recent = mintRevisionTag();
+		const mixed = index.createRange(makeDetachedNodeId(old, 0), old, 3);
+		index.updateLatestRevision(makeDetachedNodeId(old, 1), recent);
+		const unknown = index.createRange(makeDetachedNodeId(undefined, 0));
+		const local = index.createRange(makeDetachedNodeId(old, 3), old, 2);
+
+		const excluded = index.getLocalOnlyFields((revision) => revision === old);
+		assert.deepEqual(excluded, new Set([index.toFieldKey(local)]));
+		const summary = index.getSummaryData(excluded);
+		assert.equal(summary.maxId, local);
+		assert.deepEqual(
+			new Set(summary.fields.map(({ root }) => root)),
+			new Set([mixed, unknown]),
+		);
+		const loaded = makeDetachedFieldIndex();
+		loaded.loadData(summary);
+		assert.equal(loaded.getLocation(makeDetachedNodeId(old, 2)).index, 2);
+		assert.equal(index.getFieldLength(local), 2);
+	});
+
 	it("preserves IDs, offsets, and lifetimes when expanding fragmented grouped fields", () => {
 		const index = makeDetachedFieldIndex();
 		const revision = mintRevisionTag();

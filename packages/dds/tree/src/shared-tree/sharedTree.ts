@@ -28,6 +28,7 @@ import {
 import {
 	type FieldKey,
 	type GraphCommit,
+	type RevisionTag,
 	type JsonableTree,
 	LeafNodeStoredSchema,
 	MapNodeStoredSchema,
@@ -361,6 +362,12 @@ export class SharedTreeKernel
 			getSharedBranchIds: this.getSharedBranchIds.bind(this),
 			kernel: this,
 		};
+	}
+
+	protected override getLocalOnlyFields(
+		isLocalOnly: (revision: RevisionTag) => boolean,
+	): ReadonlySet<FieldKey> {
+		return this.checkout.removedRoots.getLocalOnlyFields(isLocalOnly);
 	}
 
 	private registerCheckout(branchId: BranchId, checkout: TreeCheckout): void {
