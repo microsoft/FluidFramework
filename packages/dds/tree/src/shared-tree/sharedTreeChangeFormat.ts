@@ -7,7 +7,7 @@ import * as Type from "typebox/type";
 import type { Static, TSchema } from "typebox";
 
 import type { EncodedSchemaChange } from "../feature-libraries/index.js";
-import { JsonCompatibleReadOnlySchema } from "../util/index.js";
+import { JsonCompatibleReadOnlySchema, memoizeSchemaFactory } from "../util/index.js";
 
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function EncodedSharedTreeInnerChange<TEncodedSchema extends TSchema>(
@@ -23,12 +23,10 @@ export type EncodedSharedTreeInnerChange<
 	TEncodedSchema extends TSchema = typeof EncodedSchemaChange,
 > = Static<ReturnType<typeof EncodedSharedTreeInnerChange<TEncodedSchema>>>;
 
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export function EncodedSharedTreeChange<TEncodedSchema extends TSchema>(
-	encodedSchemaSchema: TEncodedSchema,
-) {
-	return Type.Array(EncodedSharedTreeInnerChange(encodedSchemaSchema));
-}
+export const EncodedSharedTreeChange = memoizeSchemaFactory(
+	<TEncodedSchema extends TSchema>(encodedSchemaSchema: TEncodedSchema) =>
+		Type.Array(EncodedSharedTreeInnerChange(encodedSchemaSchema)),
+);
 
 export type EncodedSharedTreeChange<
 	TEncodedSchema extends TSchema = typeof EncodedSchemaChange,

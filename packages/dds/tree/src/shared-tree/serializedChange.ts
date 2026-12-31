@@ -32,7 +32,11 @@ import {
 	type EncodedCustomMetadataTree as EncodedCustomMetadataTreeType,
 	encodeCustomMetadataTree,
 } from "../shared-tree-core/index.js";
-import type { JsonCompatibleReadOnly, JsonCompatibleReadOnlySchema } from "../util/index.js";
+import {
+	type JsonCompatibleReadOnly,
+	type JsonCompatibleReadOnlySchema,
+	memoizeSchemaFactory,
+} from "../util/index.js";
 
 import type { SharedTreeChange } from "./sharedTreeChangeTypes.js";
 import type { SharedTreeEditBuilder } from "./sharedTreeEditBuilder.js";
@@ -69,6 +73,11 @@ function createSerializedChangeSchema<TChangeSchema extends TSchema>(
 		{ additionalProperties: false },
 	);
 }
+
+/**
+ * Memoized {@link createSerializedChangeSchema}, so codecs built from the same change schema share one schema.
+ */
+const serializedChangeSchema = memoizeSchemaFactory(createSerializedChangeSchema);
 
 /**
  * Wire representation of a {@link SerializableChange}, derived from its TypeBox schema.
@@ -194,7 +203,7 @@ export function makeSerializedChangeCodec(
 	const changeCodec = changeFamily.codecs.resolve(
 		getLatestSharedTreeChangeFormatVersion(changeFamily.codecs.getSupportedFormats()),
 	);
-	const schema = createSerializedChangeSchema(
+	const schema = serializedChangeSchema(
 		changeCodec.encodedSchema ??
 			fail(0xd6a /* Serialized change codec requires an encoded schema */),
 	);

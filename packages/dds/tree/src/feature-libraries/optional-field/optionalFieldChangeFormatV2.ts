@@ -7,6 +7,7 @@ import * as Type from "typebox/type";
 import type { TObjectOptions, Static, TSchema } from "typebox";
 
 import { EncodedChangeAtomId } from "../../core/index.js";
+import { memoizeSchemaFactory } from "../../util/index.js";
 
 const noAdditionalProps: TObjectOptions = { additionalProperties: false };
 
@@ -15,22 +16,22 @@ const noAdditionalProps: TObjectOptions = { additionalProperties: false };
 export const EncodedRegisterId = Type.Union([EncodedChangeAtomId, Type.Null()]);
 export type EncodedRegisterId = Static<typeof EncodedRegisterId>;
 
-// Type is intentionally derived.
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export const EncodedOptionalChangeset = <Schema extends TSchema>(tNodeChange: Schema) =>
-	Type.Object(
-		{
-			// Moves between detached fields.
-			// These entries should not be interpreted as "applied one after the other", but rather as
-			// "applied simultaneously". As such, this list should not contain duplicated src or dst entries.
-			m: Type.Optional(Type.Array(EncodedMove)),
-			// Nested changes
-			c: Type.Optional(EncodedChildChanges(tNodeChange)),
-			// How to replace the current value of the field.
-			r: Type.Optional(EncodedReplace),
-		},
-		noAdditionalProps,
-	);
+export const EncodedOptionalChangeset = memoizeSchemaFactory(
+	<Schema extends TSchema>(tNodeChange: Schema) =>
+		Type.Object(
+			{
+				// Moves between detached fields.
+				// These entries should not be interpreted as "applied one after the other", but rather as
+				// "applied simultaneously". As such, this list should not contain duplicated src or dst entries.
+				m: Type.Optional(Type.Array(EncodedMove)),
+				// Nested changes
+				c: Type.Optional(EncodedChildChanges(tNodeChange)),
+				// How to replace the current value of the field.
+				r: Type.Optional(EncodedReplace),
+			},
+			noAdditionalProps,
+		),
+);
 
 export type EncodedOptionalChangeset<Schema extends TSchema> = Static<
 	ReturnType<typeof EncodedOptionalChangeset<Schema>>

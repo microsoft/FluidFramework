@@ -8,7 +8,7 @@ import * as Type from "typebox/type";
 import type { TSchema } from "typebox";
 
 import { type EncodedRevisionTag, RevisionTagSchema, SessionIdSchema } from "../core/index.js";
-import type { JsonCompatibleReadOnly } from "../util/index.js";
+import { type JsonCompatibleReadOnly, memoizeSchemaFactory } from "../util/index.js";
 
 import { EncodedCustomMetadataTree } from "./customMetadataFormat.js";
 import { MessageFormatVersion } from "./messageFormat.js";
@@ -52,31 +52,28 @@ export interface Message {
 		| typeof MessageFormatVersion.vDetachedRoots;
 }
 
-/* eslint-disable @typescript-eslint/explicit-function-return-type */
 // Return type is intentionally derived.
 // Unlike the summary formats, this schema does not set `additionalProperties: false`: the op envelope
 // has always tolerated unknown properties, and tightening it could reject ops from other versions.
-export const Message = <ChangeSchema extends TSchema>(
-	tChange: ChangeSchema,
-	includeCustomMetadata: boolean,
-) =>
-	Type.Object({
-		revision: RevisionTagSchema,
-		originatorId: SessionIdSchema,
-		changeset: tChange,
-		...(includeCustomMetadata
-			? { customMetadata: Type.Optional(EncodedCustomMetadataTree) }
-			: {}),
-		version: Type.Optional(
-			Type.Union([
-				Type.Literal(MessageFormatVersion.v1),
-				Type.Literal(MessageFormatVersion.v2),
-				Type.Literal(MessageFormatVersion.v3),
-				Type.Literal(MessageFormatVersion.v4),
-				Type.Literal(MessageFormatVersion.v6),
-				Type.Literal(MessageFormatVersion.v7),
-				Type.Literal(MessageFormatVersion.vDetachedRoots),
-			]),
-		),
-	});
-/* eslint-enable @typescript-eslint/explicit-function-return-type */
+export const Message = memoizeSchemaFactory(
+	<ChangeSchema extends TSchema>(tChange: ChangeSchema, includeCustomMetadata: boolean) =>
+		Type.Object({
+			revision: RevisionTagSchema,
+			originatorId: SessionIdSchema,
+			changeset: tChange,
+			...(includeCustomMetadata
+				? { customMetadata: Type.Optional(EncodedCustomMetadataTree) }
+				: {}),
+			version: Type.Optional(
+				Type.Union([
+					Type.Literal(MessageFormatVersion.v1),
+					Type.Literal(MessageFormatVersion.v2),
+					Type.Literal(MessageFormatVersion.v3),
+					Type.Literal(MessageFormatVersion.v4),
+					Type.Literal(MessageFormatVersion.v6),
+					Type.Literal(MessageFormatVersion.v7),
+					Type.Literal(MessageFormatVersion.vDetachedRoots),
+				]),
+			),
+		}),
+);
