@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "mocha";
 import * as websocketBindings from "../../generated/websocket/node/sea_wasm.js";
-import type { SeaSession } from "../index.js";
+import type { SeaEvent, SeaLoadResult, SeaSession, SeaStream } from "../index.js";
 import { openRemote } from "../websocket.js";
 
 describe("WebSocket compatibility", () => {
@@ -249,6 +249,13 @@ describe("WebSocket compatibility", () => {
 		const websocketUrl = process.env.SEA_NODE_TRANSPORT_URL;
 		if (!websocketUrl) this.skip();
 		const encoder = new TextEncoder();
+		const nextEvent = async (stream: SeaStream<SeaLoadResult>): Promise<SeaEvent> => {
+			for (;;) {
+				const item = await stream.next();
+				assert(item);
+				if (item.kind === "event") return item;
+			}
+		};
 		const open = async (
 			document: Uint8Array | undefined,
 			reference?: bigint,
@@ -274,15 +281,14 @@ describe("WebSocket compatibility", () => {
 			const stream = loaded.events;
 			loaded.content.cancel();
 			const position = await first.submit(undefined, encoder.encode("payload"));
-			for (;;) {
-				const item = await stream.next();
-				assert(item);
-				if (item.kind === "event") {
-					assert.equal(item.position, position);
-					assert.deepEqual(item.payload, encoder.encode("payload"));
-					break;
-				}
-			}
+			const applied = await nextEvent(stream);
+			assert.equal(applied.position, position);
+			assert.deepEqual(applied.payload, encoder.encode("payload"));
+			await second.reportProgress(position);
+			const cursor = await first.submit(position, encoder.encode("seen"));
+			const carrying = await nextEvent(stream);
+			assert.equal(carrying.position, cursor);
+			assert.equal(carrying.minimumReference, position);
 			stream.cancel();
 			const blob = await first.putBlob(encoder.encode("blob"));
 			assert.deepEqual(await second.getBlob(blob), encoder.encode("blob"));
@@ -319,20 +325,12 @@ describe("WebSocket compatibility", () => {
 				coordination.cancel();
 			}
 			assert.equal((await first.getSnapshot())?.atEvent, position);
-			const cursor = await first.submit(position, encoder.encode("seen"));
 			const resumed = await open(first.document, cursor);
 			try {
 				const suffix = resumed.read(cursor);
 				try {
 					const next = await resumed.submit(cursor, encoder.encode("new"));
-					for (;;) {
-						const item = await suffix.next();
-						assert(item);
-						if (item.kind === "event") {
-							assert.equal(item.position, next);
-							break;
-						}
-					}
+					assert.equal((await nextEvent(suffix)).position, next);
 				} finally {
 					suffix.cancel();
 				}

@@ -231,6 +231,12 @@ export interface SeaSession {
 	 * Payload encryption and compression do not protect this control metadata.
 	 */
 	announceMembership(metadata: Uint8Array): Promise<bigint>;
+	/**
+	 * Reports the lowest reference that future submissions can use, in author-call order.
+	 * Account for pending edits before reporting. The service can ignore this hint.
+	 * Reporting does not append an event or advance the durable floor by itself.
+	 */
+	reportProgress(reference: bigint): Promise<void>;
 	/** Uploads a blob through the selected stack. */
 	putBlob(payload: Uint8Array): Promise<SeaTreeId>;
 	/** Fetches and decodes a blob. */

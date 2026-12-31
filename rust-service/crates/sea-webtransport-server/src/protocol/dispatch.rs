@@ -107,6 +107,7 @@ where
             // The connection validated authority before binding this dispatcher.
             protocol::Request::OpenAuthorStream { .. } => protocol::Response::Acknowledged,
             protocol::Request::Submit { .. }
+            | protocol::Request::ReportProgress { .. }
             | protocol::Request::AnnounceMembership { .. }
             | protocol::Request::Close => match self.single_response(request).await {
                 Ok(response) | Err(response) => response,
@@ -314,6 +315,13 @@ where
                 Ok(protocol::Response::EventCommitted {
                     position: position.get(),
                 })
+            }
+            protocol::Request::ReportProgress { reference } => {
+                self.session
+                    .report_progress(EventPosition::new(reference))
+                    .await
+                    .map_err(error_response)?;
+                Ok(protocol::Response::Acknowledged)
             }
             protocol::Request::Submit { reference, event } => {
                 let receipt = self
@@ -819,6 +827,14 @@ mod tests {
             panic!("submission should commit");
         };
         assert!(position > 0);
+        assert_eq!(
+            dispatcher
+                .author_request(protocol::Request::ReportProgress {
+                    reference: position
+                })
+                .await,
+            protocol::Response::Acknowledged
+        );
 
         let mut load = dispatcher
             .event_stream(None, protocol::LoadingHint::default())

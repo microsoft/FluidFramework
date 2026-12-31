@@ -204,6 +204,7 @@ export interface SeaDriverClient {
     readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
     readProjectedRange?(from: number, to: number | undefined): Promise<ProjectedReadPage>;
     reconnect(...args: readonly unknown[]): void | Promise<void>;
+    reportProgress?(reference: Uint8Array): Promise<void>;
     resolveSnapshot(publishedRoot: Uint8Array, readSummary: boolean): Promise<{
         readonly summaryRoot: Uint8Array;
         readonly prefetchedRoot?: SeaBlobTreeItem;
@@ -258,6 +259,7 @@ export class SeaSessionDriverClient implements SeaDriverClient {
     readProjected(after?: Uint8Array): Promise<ProjectedReadPage>;
     readProjectedRange(from: number, to: number | undefined): Promise<ProjectedReadPage>;
     reconnect(..._args: readonly unknown[]): Promise<void>;
+    reportProgress(reference: Uint8Array): Promise<void>;
     resolveSnapshot(publishedRoot: Uint8Array, readSummary: boolean): ReturnType<SeaDriverClient["resolveSnapshot"]>;
     get sessionId(): Uint8Array | undefined;
     snapshot(id: Uint8Array): ReturnType<SeaDriverClient["snapshot"]>;

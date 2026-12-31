@@ -209,6 +209,8 @@ export interface SeaDriverClient {
 		  })
 		| undefined
 	>;
+	/** Reports a safe lower bound on future submission references as a canonical SEA position, without appending an event. */
+	reportProgress?(reference: Uint8Array): Promise<void>;
 	/** Submits one opaque event, optionally retaining an attachment node in direct mode, and returns its canonical position. */
 	submitEvent(
 		payload: Uint8Array,

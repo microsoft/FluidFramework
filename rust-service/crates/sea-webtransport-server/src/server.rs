@@ -2999,12 +2999,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn author_pipeline_drains_before_controls_and_clean_eof() {
-        for ending in ["eof", "close", "membership"] {
+        for ending in ["eof", "close", "membership", "progress"] {
             let mut harness = AuthorHarness::start(TransportConfig::default()).await;
             harness.request(&author_submission(0));
             harness.request(&author_submission(1));
-            if ending == "membership" {
-                harness.request(&protocol::Request::AnnounceMembership { metadata: vec![42] });
+            let control = match ending {
+                "membership" => Some(protocol::Request::AnnounceMembership { metadata: vec![42] }),
+                "progress" => Some(protocol::Request::ReportProgress { reference: 11 }),
+                _ => None,
+            };
+            if let Some(request) = &control {
+                harness.request(request);
                 harness.request(&author_submission(2));
             }
             if ending != "eof" {
@@ -3034,15 +3039,12 @@ mod tests {
                 harness.response().await,
                 protocol::Response::EventCommitted { position: 11 }
             );
-            if ending == "membership" {
+            if let Some(request) = control {
                 assert_eq!(harness.response().await, protocol::Response::Acknowledged);
                 let third = harness.submission().await;
                 {
                     let calls = harness.calls.lock().unwrap();
-                    assert!(matches!(
-                        calls[3].1,
-                        protocol::Request::AnnounceMembership { .. }
-                    ));
+                    assert_eq!(calls[3].1, request);
                     assert_eq!(calls[4].1, author_submission(2));
                 }
                 third

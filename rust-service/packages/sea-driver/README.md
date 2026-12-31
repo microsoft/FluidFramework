@@ -174,6 +174,9 @@ export function createDriver(createClient: WasmClientFactory): SeaDriver {
 
 The injected factory initializes transport and returns a fresh client for each logical Fluid client.
 `SeaSessionDriverClient` adapts a neutral `sea-typescript` session supplied by a `SeaSessionFactory`; keep service and compression settings consistent across memberships.
+Its `reportProgress` method accepts an eight-byte, big-endian SEA position, not a Fluid sequence number.
+Call it only when pending and future submissions can use that position or a later reference.
+This optional `SeaDriverClient` operation forwards a hint without submitting a Fluid operation.
 This package has no SharedTree dependency and delegates WebAssembly (WASM) loading to `sea-typescript`.
 For hosts that do not use Fluid sequencing, `openDirectSession` bypasses projection and performs no eager history reads.
 Its read results use native Sea positions.

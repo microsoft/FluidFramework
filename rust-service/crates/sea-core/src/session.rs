@@ -188,6 +188,11 @@ pub trait SeaAuthorSession: SeaArchive {
     /// Metadata is control data like session identities: payload decorators do not protect it.
     /// Sessions that never call this method produce no membership records.
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error>;
+    /// Declares that future submissions on this membership can reference at least `reference`.
+    /// Wait for earlier submissions to settle and account for unsent edits before reporting.
+    /// This is a best-effort hint, not an append or a durability barrier. A service can
+    /// discard it, and only a subsequent committed event can advance the admission floor.
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error>;
     /// Submits one event with the reference state used to construct its payload.
     /// Session order identifies the preceding local submissions; the reference identifies the
     /// sequenced history known to the author. Replay preserves both pieces of information.

@@ -628,6 +628,13 @@ impl<S: SeaSession, P: DocumentPolicy> SeaArchive for PolicySession<S, P> {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<S: SeaSession, P: DocumentPolicy> SeaAuthorSession for PolicySession<S, P> {
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+        self.source
+            .report_progress(reference)
+            .await
+            .map_err(PolicyError::Source)
+    }
+
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
         self.source
             .announce_membership(metadata)

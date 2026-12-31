@@ -559,6 +559,13 @@ export class SeaSessionDriverClient implements SeaDriverClient {
 		if (session === this.session) this.announcedPosition = position;
 	}
 
+	/** Forwards the canonical reference to the current author without projecting a Fluid operation. */
+	public async reportProgress(reference: Uint8Array): Promise<void> {
+		const position = decodePosition(reference);
+		if (position === undefined) throw new Error("progress requires a SEA position");
+		await this.current().reportProgress(position);
+	}
+
 	/** Keeps reconstruction local to this handoff. The memoized opening retains only metadata. */
 	public async loadDirectSnapshot(): Promise<
 		| (DriverSnapshot & {

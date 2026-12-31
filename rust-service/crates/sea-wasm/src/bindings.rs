@@ -431,6 +431,15 @@ impl SeaSession {
             .map_err(service_error)
     }
 
+    /// Reports a safe reference for future submissions without appending an event.
+    #[wasm_bindgen(js_name = reportProgress)]
+    pub async fn report_progress(&self, reference: u64) -> Result<(), JsValue> {
+        self.inner
+            .report_progress(EventPosition::new(reference))
+            .await
+            .map_err(service_error)
+    }
+
     /// Submits opaque application data in session order.
     ///
     /// Callers must establish author-call order as required by [`sea_core::SeaAuthorSession`].

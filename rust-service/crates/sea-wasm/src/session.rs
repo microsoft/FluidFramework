@@ -192,6 +192,12 @@ impl<Session: SeaSession> SeaAuthorSession for SessionAdapter<Session> {
             .await
             .map_err(BindingError::from_error)
     }
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+        self.inner
+            .report_progress(reference)
+            .await
+            .map_err(BindingError::from_error)
+    }
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error> {
         self.inner
             .submit(submission)

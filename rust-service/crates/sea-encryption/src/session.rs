@@ -161,6 +161,13 @@ impl<Session: SeaArchive, Keys: KeyProvider + Clone + 'static, Nonces: NonceSour
 impl<Session: SeaAuthorSession, Keys: KeyProvider + Clone + 'static, Nonces: NonceSource>
     SeaAuthorSession for EncryptionSession<Session, Keys, Nonces>
 {
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+        self.inner
+            .report_progress(reference)
+            .await
+            .map_err(EncryptionError::Store)
+    }
+
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
         let mut terminal = self.begin_append().await?;
         let position = self

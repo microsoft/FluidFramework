@@ -147,6 +147,22 @@ describe("Neutral sessions", () => {
 		await assert.rejects(sender.send(encode("closed")), { kind: "Closed" });
 	});
 
+	it("reports progress without appending and lets the next event carry the floor", async () => {
+		const { open, ownStream } = await sessionFixture();
+		const writer = await open(undefined, "writer");
+		const observer = await open(writer.document, "observer");
+		const stream = ownStream(observer.read());
+		const first = await writer.submit(undefined, encode("first"));
+		const applied = await nextMatching(stream, (item) => item.kind === "event");
+		assert.equal(applied.position, first);
+		await assert.rejects(observer.reportProgress(first + (1n << 64n)), RangeError);
+		await observer.reportProgress(first);
+		const second = await writer.submit(first, encode("second"));
+		const next = await nextMatching(stream, (item) => item.kind === "event");
+		assert.equal(next.position, second);
+		assert.equal(next.minimumReference, first);
+	});
+
 	it("invalid append input terminates the accepted prefix before queued work", async () => {
 		for (const invalidTree of [false, true]) {
 			const { open, ownStream } = await sessionFixture();
@@ -159,11 +175,12 @@ describe("Neutral sessions", () => {
 				encode("invalid"),
 				invalidTree ? { kind: "blob", bytes: new Uint8Array() } : undefined,
 			);
+			const progress = writer.reportProgress(joined);
 			const queued = writer.submit(joined, encode("must not append"));
-			const results = await Promise.allSettled([failed, queued]);
+			const results = await Promise.allSettled([failed, progress, queued]);
 			assert.deepEqual(
 				results.map((result) => result.status),
-				["rejected", "rejected"],
+				["rejected", "rejected", "rejected"],
 			);
 			await writer.close();
 			const stream = ownStream(observer.read());

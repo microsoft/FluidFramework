@@ -784,7 +784,11 @@ mod tests {
                     .await
                     .is_err()
             );
-            for version in [14, protocol::PROTOCOL_VERSION + 1] {
+            for version in [
+                14,
+                protocol::PROTOCOL_VERSION - 1,
+                protocol::PROTOCOL_VERSION + 1,
+            ] {
                 assert!(matches!(
                     host.connect(LivenessPolicy::default())
                         .open_event_stream(protocol::Request::OpenEventStream {

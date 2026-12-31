@@ -42,7 +42,7 @@ History reports `eventType: "joined"`, `"application"`, or `"left"`; joined payl
 Close, replacement, and service recovery append departures in the same order as application events.
 Exact announcement retries return the original position; changing metadata is rejected.
 Author calls are serialized in invocation order, including local identity conversion and generated-binding validation.
-The first failed author call closes append authority and prevents queued submissions from committing.
+The first failed append closes append authority and prevents queued submissions from committing.
 Recover through an independent session: replay through the old session's departure, count accepted application events, reconcile them, then transform the unaccepted suffix for a fresh session.
 Equal submissions are distinct events; there is no operation-ID lookup or automatic resubmission.
 Metadata is public control data, like session identities: compression and encryption decorators do not transform or protect it.
@@ -50,7 +50,13 @@ Unannounced sessions retain application-only history.
 `minimumReference` is the durable document-wide admission floor, not an active-member minimum.
 It never decreases, including after new membership or recovery; an absent submission reference is below every concrete floor.
 Advances commit atomically with their carrying event and arrive in the same live/replay order.
-Remote consumers must rebuild client and server together for protocol version 18.
+
+Use `reportProgress(reference)` to declare that future submissions can use at least that reference.
+Report only applied state, and account for pending edits that still need an earlier reference.
+The session orders reports with submissions and membership announcements.
+The service can ignore a report. It does not append an event, consume a submission ordinal, or advance the durable floor by itself.
+
+Remote consumers must rebuild client and server together for protocol version 19.
 Existing ordered-node storage remains compatible.
 Version 2 hints replace the boolean leaf option. Older hint versions disable prefetch.
 The sequencer allocates each session identity; opening options no longer accept one.

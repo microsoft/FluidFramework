@@ -214,6 +214,8 @@ The private [`ReferenceFloorPolicy`](src/reference_floor.rs) trait separates the
 The `ActivePolicy` alias selects the implementation at compile time.
 The sequencer shares its bounded reference validation cache with the policy and falls back to storage to validate older positions.
 The current policy combines cooperative member progress with a 1024-entry lag window, requiring 64 committed entries beyond the current floor before a window advance.
+Members can report progress between submissions. The sequencer accepts only positions in its recent committed cache and ignores older or unknown hints without reading storage.
+Reports update only the reporting membership's volatile declaration. They never append events or advance the floor by themselves.
 Positions are opaque ordered values; numeric spacing does not affect this policy.
 Only the final candidate in a storage batch may advance the floor, preventing speculative advances from rejecting another entry in that batch.
 Earlier entries carry the frozen committed floor; an invalid final candidate defers advancement.

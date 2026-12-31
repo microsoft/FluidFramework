@@ -114,7 +114,7 @@ struct Publisher {
 
 /// One logical membership; clones observe the same closure signal.
 struct Membership {
-    /// Latest history reference declared by this membership.
+    /// Reference declared on open, by the last committed submission or by a progress report.
     declared_reference: Option<EventPosition>,
     /// Membership closure ends initialized storage-backed reads.
     closed: watch::Sender<bool>,
@@ -519,7 +519,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         let failed = self
             .members
             .iter()
-            .filter(|(_, member)| member.failed.load(std::sync::atomic::Ordering::SeqCst))
+            .filter(|(_, member)| !member.active())
             .map(|(session, _)| session.clone())
             .collect::<Vec<_>>();
         for session in failed {
@@ -567,8 +567,15 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
     fn member(&self, session: &SessionId) -> Result<&Membership, SessionError<Storage::Error>> {
         self.members
             .get(session)
-            .filter(|member| !member.failed.load(std::sync::atomic::Ordering::SeqCst))
+            .filter(|member| member.active())
             .ok_or(SessionError::Closed)
+    }
+}
+
+impl Membership {
+    /// Failed appends revoke authority even before the membership is removed.
+    fn active(&self) -> bool {
+        !self.failed.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -928,10 +935,7 @@ impl<Storage: SeaStorage + 'static> LocalSession<Storage> {
         let needs_settlement = {
             let runtime = self.sequencer.runtime.lock().await;
             runtime.pending_control.is_some()
-                || runtime
-                    .members
-                    .values()
-                    .any(|member| member.failed.load(std::sync::atomic::Ordering::SeqCst))
+                || runtime.members.values().any(|member| !member.active())
         };
         if needs_settlement {
             let _barrier = self.sequencer.barrier().await;
@@ -987,6 +991,21 @@ impl<Storage: SeaStorage + 'static> sea_core::SeaService for LocalSession<Storag
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<Storage: SeaStorage + 'static> SeaAuthorSession for LocalSession<Storage> {
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+        let mut runtime = self.sequencer.runtime.lock().await;
+        // Hints never cause archive reads. Ignore stale, unknown and not-yet-settled positions.
+        let recent = runtime.recent_positions.binary_search(&reference).is_ok();
+        let member = runtime
+            .members
+            .get_mut(&self.session)
+            .filter(|member| member.active())
+            .ok_or(SessionError::Closed)?;
+        if recent {
+            member.declared_reference = member.declared_reference.max(Some(reference));
+        }
+        Ok(())
+    }
+
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
         Self::announce_membership(self, metadata).await
     }
@@ -1419,6 +1438,48 @@ mod tests {
         let mut current = submission(b"current-context");
         current.reference = minimum;
         valid.submit(current).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn progress_only_affects_subsequent_commits_and_is_scoped_to_live_members() {
+        let storage = MemoryStorage::new();
+        let (id, runtime) = create_sequencer(&storage).await;
+        let observer = member(&runtime).await;
+        let writer = member(&runtime).await;
+        let first = writer.submit(submission(b"one")).await.unwrap();
+        observer
+            .report_progress(EventPosition::new(u64::MAX))
+            .await
+            .unwrap();
+        let mut input = submission(b"two");
+        input.reference = Some(first);
+        let second = writer.submit(input).await.unwrap();
+        observer.report_progress(second).await.unwrap();
+        observer.report_progress(first).await.unwrap();
+        assert_eq!(runtime.runtime.lock().await.minimum_reference, None);
+
+        let mut next = submission(b"three");
+        next.reference = Some(second);
+        let third = writer.submit(next).await.unwrap();
+        let mut history = writer.read(None, Some(third));
+        for (position, minimum) in [(first, None), (second, None), (third, Some(second))] {
+            let event = data(&mut history).await.unwrap();
+            assert_eq!(event.committed.position, position);
+            assert_eq!(event.minimum_reference, minimum);
+        }
+        assert!(data(&mut history).await.is_none());
+        observer.close().await.unwrap();
+        assert!(matches!(
+            observer.report_progress(third).await,
+            Err(SessionError::Closed)
+        ));
+        writer.report_progress(third).await.unwrap();
+        drop((history, writer, observer, runtime));
+        let recovered = reopen(&storage, &id).await;
+        assert_eq!(
+            recovered.runtime.lock().await.minimum_reference,
+            Some(second)
+        );
     }
 
     #[tokio::test]

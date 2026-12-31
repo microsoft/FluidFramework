@@ -10,7 +10,7 @@ use thiserror::Error;
 use self::payload as wire;
 
 /// Current Sea logical-stream opening version.
-pub const PROTOCOL_VERSION: u16 = 18;
+pub const PROTOCOL_VERSION: u16 = 19;
 
 /// Charged bytes allowed in unconsumed event delivery.
 pub const LOAD_EVENT_WINDOW_BYTES: u32 = 8 * 1024 * 1024;
@@ -37,7 +37,7 @@ macro_rules! message_kinds {
 
         impl MessageKind {
             /// Every assigned message kind in numeric order.
-            pub const ALL: [Self; 38] = [$(Self::$kind),*];
+            pub const ALL: [Self; 39] = [$(Self::$kind),*];
         }
 
         impl TryFrom<u8> for MessageKind {
@@ -96,6 +96,8 @@ message_kinds! {
     CancelLoadEvents = 29,
     /// Ordered batch publication.
     PutNodes = 30,
+    /// Cooperative reference progress without an event submission.
+    ReportProgress = 31,
     /// Successful completion without a return value.
     Acknowledged = 128,
     /// Event-commit response.
@@ -189,6 +191,7 @@ impl MessageKind {
                 self,
                 Kind::OpenAuthorStream
                     | Kind::AnnounceMembership
+                    | Kind::ReportProgress
                     | Kind::Submit
                     | Kind::SubmitWithoutBlob
                     | Kind::EventCommitted
@@ -242,6 +245,7 @@ impl MessageKind {
             | Self::CancelLoadEvents => Some(StreamRole::Event),
             Self::OpenAuthorStream
             | Self::AnnounceMembership
+            | Self::ReportProgress
             | Self::Submit
             | Self::SubmitWithoutBlob
             | Self::Close => Some(StreamRole::Author),
@@ -1109,6 +1113,11 @@ pub enum Request {
         /// Immutable public metadata, not encrypted by payload decorators.
         metadata: Vec<u8>,
     },
+    /// Reports cooperative progress without sequencing an event.
+    ReportProgress {
+        /// Minimum reference the author can use for future submissions.
+        reference: u64,
+    },
     /// Submits one event in session order.
     Submit {
         /// Latest event incorporated by the author.
@@ -1327,6 +1336,7 @@ impl Request {
             Self::OpenSignalStream(_) => MessageKind::OpenSignalStream,
             Self::SendSignal(_) => MessageKind::SendSignal,
             Self::AnnounceMembership { .. } => MessageKind::AnnounceMembership,
+            Self::ReportProgress { .. } => MessageKind::ReportProgress,
             Self::OpenEventStream { .. } => MessageKind::OpenEventStream,
             Self::OpenAuthorStream { .. } => MessageKind::OpenAuthorStream,
             Self::OpenContentStream { .. } => MessageKind::OpenContentStream,
@@ -1361,6 +1371,7 @@ impl Request {
             | Self::CancelLoadEvents => StreamRole::Event,
             Self::OpenAuthorStream { .. }
             | Self::AnnounceMembership { .. }
+            | Self::ReportProgress { .. }
             | Self::Submit { .. }
             | Self::Close => StreamRole::Author,
             Self::Read { .. }
@@ -1562,6 +1573,9 @@ pub fn encode_request_frame(
             },
             limits,
         ),
+        Request::ReportProgress { reference } => {
+            encode_typed_payload(role, request.kind(), reference, limits)
+        }
         Request::Submit { reference, event } if event.blob_tree.is_none() => encode_typed_payload(
             role,
             request.kind(),
@@ -1711,6 +1725,9 @@ pub fn decode_request_frame(
                 metadata: value.metadata,
             }
         }
+        MessageKind::ReportProgress => Request::ReportProgress {
+            reference: decode_typed_payload(frame)?,
+        },
         MessageKind::SubmitWithoutBlob => {
             let value: wire::SubmitWithoutBlob = decode_typed_payload(frame)?;
             Request::Submit {
@@ -2470,7 +2487,7 @@ mod tests {
     #[test]
     fn every_message_kind_has_one_explicit_byte() {
         use MessageKind as Kind;
-        // Pin the v18 assignments independently of the generated decoder.
+        // Pin the v19 assignments independently of the generated decoder.
         let assignments = [
             (3, Kind::Submit),
             (5, Kind::Read),
@@ -2493,6 +2510,7 @@ mod tests {
             (28, Kind::CancelLoadContent),
             (29, Kind::CancelLoadEvents),
             (30, Kind::PutNodes),
+            (31, Kind::ReportProgress),
             (128, Kind::Acknowledged),
             (129, Kind::EventCommitted),
             (131, Kind::ContentStored),
@@ -2748,6 +2766,12 @@ mod tests {
                 StreamRole::Author,
                 Request::AnnounceMembership {
                     metadata: b"public member".to_vec(),
+                },
+            ),
+            (
+                StreamRole::Author,
+                Request::ReportProgress {
+                    reference: u64::MAX,
                 },
             ),
             (
@@ -3087,6 +3111,7 @@ mod tests {
     fn typed_payloads_reject_trailing_bytes_in_both_directions() {
         for request in [
             Request::Close,
+            Request::ReportProgress { reference: 0 },
             Request::Submit {
                 reference: None,
                 event: Event {
@@ -3372,7 +3397,7 @@ mod tests {
 
     #[test]
     fn event_open_requires_the_loading_hint_field() {
-        assert_eq!(PROTOCOL_VERSION, 18);
+        assert_eq!(PROTOCOL_VERSION, 19);
         let frame = NetworkFrame {
             kind: MessageKind::OpenEventStream,
             payload: postcard::to_allocvec(&(12_u16, vec![1_u8], ArchiveIntent::Open, None::<u64>))

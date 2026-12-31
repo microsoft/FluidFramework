@@ -164,6 +164,15 @@ mod tests {
         .unwrap();
     }
 
+    async fn acknowledge_author(send: &mut wtransport::SendStream) {
+        respond(
+            send,
+            protocol::StreamRole::Author,
+            &protocol::Response::Acknowledged,
+        )
+        .await;
+    }
+
     #[tokio::test]
     async fn opens_forward_document_and_reference_on_independent_connections() {
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -218,22 +227,19 @@ mod tests {
                             request(&mut author, protocol::StreamRole::Author).await,
                             protocol::Request::OpenAuthorStream { .. }
                         ));
-                        respond(
-                            &mut receipts,
-                            protocol::StreamRole::Author,
-                            &protocol::Response::Acknowledged,
-                        )
-                        .await;
+                        acknowledge_author(&mut receipts).await;
+                        if let Some(reference) = reference {
+                            assert_eq!(
+                                request(&mut author, protocol::StreamRole::Author).await,
+                                protocol::Request::ReportProgress { reference }
+                            );
+                            acknowledge_author(&mut receipts).await;
+                        }
                         assert_eq!(
                             request(&mut author, protocol::StreamRole::Author).await,
                             protocol::Request::Close
                         );
-                        respond(
-                            &mut receipts,
-                            protocol::StreamRole::Author,
-                            &protocol::Response::Acknowledged,
-                        )
-                        .await;
+                        acknowledge_author(&mut receipts).await;
                         connection.closed().await;
                     });
                 }
@@ -255,6 +261,11 @@ mod tests {
                 assert_eq!(second.session.document(), &document);
                 drop((factory, cloned));
                 first.session.close().await.unwrap();
+                second
+                    .session
+                    .report_progress(EventPosition::new(0x1234))
+                    .await
+                    .unwrap();
                 second.session.close().await.unwrap();
             };
             tokio::join!(peer, clients);

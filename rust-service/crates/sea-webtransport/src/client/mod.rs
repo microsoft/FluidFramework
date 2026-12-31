@@ -882,7 +882,10 @@ where
         if matches!(
             (&request, &response),
             (_, Response::Error { .. })
-                | (Request::Close, Response::Acknowledged)
+                | (
+                    Request::Close | Request::ReportProgress { .. },
+                    Response::Acknowledged
+                )
                 | (
                     Request::Submit { .. } | Request::AnnounceMembership { .. },
                     Response::EventCommitted { .. }
@@ -1747,6 +1750,10 @@ mod tests {
                 Response::Acknowledged,
             ),
             (Request::Close, Response::EventCommitted { position: 1 }),
+            (
+                Request::ReportProgress { reference: 1 },
+                Response::EventCommitted { position: 2 },
+            ),
         ] {
             let cancelled = Arc::new(AtomicBool::new(false));
             let mut author = super::AuthorStream {

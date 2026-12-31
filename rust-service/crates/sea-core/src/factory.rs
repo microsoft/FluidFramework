@@ -236,6 +236,17 @@ impl<S: SeaSession> SeaAuthorSession for PassThroughSession<S> {
         self.source.announce_membership(metadata)
     }
 
+    fn report_progress<'life0, 'async_trait>(
+        &'life0 self,
+        reference: EventPosition,
+    ) -> SessionFuture<'async_trait, Result<(), Self::Error>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.source.report_progress(reference)
+    }
+
     fn submit<'life0, 'async_trait>(
         &'life0 self,
         submission: EventSubmission,
@@ -599,6 +610,11 @@ mod tests {
     #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
     #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
     impl SeaAuthorSession for TestSession {
+        async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+            assert_eq!(reference, EventPosition::new(7));
+            Err(self.error.clone())
+        }
+
         async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
             assert_eq!(metadata, Bytes::from_static(b"metadata"));
             Err(self.error.clone())
@@ -823,6 +839,10 @@ mod tests {
         );
         assert_error(
             ready(session.announce_membership(Bytes::from_static(b"metadata"))),
+            &source.error,
+        );
+        assert_error(
+            ready(session.report_progress(EventPosition::new(7))),
             &source.error,
         );
         assert_error(ready(session.submit(submission())), &source.error);

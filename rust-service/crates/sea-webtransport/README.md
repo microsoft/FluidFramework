@@ -10,15 +10,15 @@ One document-bound connection supports five bidirectional logical stream roles:
 | Role | Purpose |
 | --- | --- |
 | Event | Open the session; return document ID/authority, selected snapshot, catch-up, progress, live events, and independently consumed prefetched content. |
-| Author | Ordered submissions, receipts, and close under session authority. |
+| Author | Ordered submissions, cooperative progress reports, receipts, and close under session authority. |
 | Snapshot | Coalesced notifications and policy-bound publication. |
 | Content | Ordered history, content, and snapshot lookup. Finite calls share a pool; each monitored read owns its stream. |
 | Signal | Independent live membership and messages for an existing document, without archive mutations. |
 
 ### Wire Format
 
-Rebuild client and server together for protocol version 18.
-Earlier versions are incompatible: version 17 stored the identity kind in a separate byte and version 14 used named directories.
+Rebuild client and server together for protocol version 19.
+Earlier versions do not support `ReportProgress` on the author stream.
 
 Each frame contains a four-byte big-endian length counting the kind and payload bytes, one explicit `MessageKind` byte, then a kind-specific payload.
 `PutNode` carries the [canonical node encoding](../sea-core/README.md#ordered-content) directly.
@@ -67,7 +67,11 @@ Failure or cancellation drops the stream and frees its slot for a later request.
 Only native multi-node uploads retry on a request deadline, bisecting in dependency order up to three times per path.
 This bounds one call to 15 attempts and four passes over the original bytes plus framing.
 Singleton timeouts and service failures propagate without retry.
-Author submissions remain independent of the content pool: concurrent submissions reserve their first-in, first-out turn on first poll, even when the native executor's cooperative budget is exhausted.
+Author requests remain independent of the content pool: concurrent requests reserve their first-in, first-out turn on first poll, even when the native executor's cooperative budget is exhausted.
+
+After earlier submissions settle, an author can send `ReportProgress` (kind 31) with one postcard `u64` reference.
+Report only a reference that future submissions can meet, including any unsent edits.
+`Acknowledged` does not imply a commit: the service can discard this hint, and the report itself does not append an event or advance the durable reference floor.
 
 ### Sessions And Snapshots
 

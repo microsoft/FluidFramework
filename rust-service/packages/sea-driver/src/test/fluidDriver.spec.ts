@@ -1912,6 +1912,32 @@ describe("SeaDriver", () => {
 		}
 	});
 
+	it("reports the exact eight-byte reference on the active session", async () => {
+		const service = await createMemoryService({ environment: "node" });
+		const reported: bigint[] = [];
+		const adapter = new SeaSessionDriverClient(async (document, options) => {
+			const session = await service.open(document, options);
+			return {
+				...session,
+				reportProgress: async (position) => {
+					reported.push(position);
+					await session.reportProgress(position);
+				},
+			};
+		}, "readOnly");
+		try {
+			await adapter.create();
+			const bytes = Uint8Array.of(0, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10);
+			await assert.rejects(adapter.reportProgress(bytes), /exactly eight bytes/);
+			await adapter.reportProgress(bytes.subarray(1));
+			assert.deepEqual(reported, [0xfedc_ba98_7654_3210n]);
+		} finally {
+			adapter.disconnect();
+			await adapter.reconnect();
+			service.close();
+		}
+	});
+
 	it("neutral projection preserves the durable floor across membership close and reopen", async () => {
 		const service = await createMemoryService({ environment: "node" });
 		const writer = await service.open(undefined, {});

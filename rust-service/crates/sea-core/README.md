@@ -138,6 +138,8 @@ Session publication checks expected parents and current client-selected/Sea-sele
 See [sequencer contracts](../sea-sequencer/README.md) for accepted prefixes and recovery; submissions are not deduplicated.
 
 `SeaAuthorSession::announce_membership` opts into durable joined/left records sharing the application event order.
+`SeaAuthorSession::report_progress` lets an observer declare a safe reference without appending an event or consuming a submission ordinal.
+Only report applied state after settling earlier submissions, and never advance past a pending edit's reference.
 `SessionCommittedEvent::kind` distinguishes application submissions from service-authored membership transitions.
 Snapshot publication accepts any committed session-event position, including `Joined` and `Left` membership transitions.
 Metadata is immutable public control data; payload decorators do not protect it.

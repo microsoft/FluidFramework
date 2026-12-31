@@ -39,6 +39,8 @@ Equal typed identities can be reused across sessions, but the receiving service 
 Opening options contain reference and compression settings, not a caller-selected session identity.
 `SeaSession.sessionId` exposes the allocated document-scoped `u64` as eight big-endian bytes, matching delivered event identities without JavaScript number precision loss.
 The identity is captured before compression or other decorators erase the concrete local/remote session type.
+`reportProgress` forwards a safe reference for future submissions without appending an event.
+The neutral TypeScript wrapper orders reports with submissions and membership announcements.
 
 ## Signals and Ownership
 

@@ -80,7 +80,7 @@ The shedding task does not close authors.
 
 ### Independent recovery delivery
 
-Protocol version 18 carries the ordinary and demand blob frame ceilings, recovery events and advisory snapshot content on the opening stream.
+Protocol version 19 carries the ordinary and demand blob frame ceilings, recovery events and advisory snapshot content on the opening stream.
 The host selects one load and uses that selection for both channels.
 Event delivery starts with an 8 MiB byte window and content delivery with 2 MiB; only consumption replenishes each independent window.
 Each message costs its opaque payload length plus a conservative 512-byte allowance for framing, fixed fields, allocations, and queue bookkeeping.
@@ -144,7 +144,9 @@ This lets the existing sequencer queue and batch writes without changing persist
 Policy decorators also release their admission-order turn after the source submission's first poll, rather than holding it until completion.
 Their cancellation and failure guard remains active until completion; already-entered operations retain source-owned settlement.
 Responses remain in request order and successful submission responses still wait for the storage commit.
-Membership announcements and explicit close are barriers: all earlier responses finish before the control operation starts.
+Membership announcements, cooperative progress reports, and explicit close are barriers: all earlier responses finish before the control operation starts.
+The server waits for `report_progress` and sends `Acknowledged` before admitting another request.
+The report does not create an archive event.
 Clean receive EOF drains pending submissions before closing authority.
 Malformed input, failed output, or a service error ends the stream and releases its pending futures; connection cleanup still owns settlement after transport cancellation.
 

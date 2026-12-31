@@ -556,6 +556,17 @@ where
     Transport::Stream: SessionStreamBounds + 'static,
     Transport::Error: Into<SeaClientError> + SessionStreamBounds,
 {
+    /// Reserve the author's FIFO turn on first poll, even without cooperative budget.
+    async fn lock_author(
+        &self,
+    ) -> tokio::sync::MutexGuard<'_, Option<AuthorStream<Transport::Stream>>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let lock = tokio::task::unconstrained(self.author_stream.lock());
+        #[cfg(target_arch = "wasm32")]
+        let lock = self.author_stream.lock();
+        lock.await
+    }
+
     /// Opens a typed session over a caller-owned transport configuration.
     ///
     /// # Errors
@@ -1080,8 +1091,7 @@ where
 {
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
         match self
-            .author_stream
-            .lock()
+            .lock_author()
             .await
             .as_mut()
             .ok_or(SeaClientError::new(SeaClientErrorReason::Closed))?
@@ -1094,12 +1104,27 @@ where
             response => Err(response_error(response)),
         }
     }
+
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+        match self
+            .lock_author()
+            .await
+            .as_mut()
+            .ok_or(SeaClientError::new(SeaClientErrorReason::Closed))?
+            .request(protocol::Request::ReportProgress {
+                reference: reference.get(),
+            })
+            .await?
+        {
+            protocol::Response::Acknowledged => Ok(()),
+            response => Err(response_error(response)),
+        }
+    }
+
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut author = tokio::task::unconstrained(self.author_stream.lock()).await;
-        #[cfg(target_arch = "wasm32")]
-        let mut author = self.author_stream.lock().await;
-        match author
+        match self
+            .lock_author()
+            .await
             .as_mut()
             .ok_or(SeaClientError::new(SeaClientErrorReason::Closed))?
             .request(protocol::Request::Submit {
@@ -1118,8 +1143,7 @@ where
             return Ok(());
         }
         let author = self
-            .author_stream
-            .lock()
+            .lock_author()
             .await
             .take()
             .ok_or(SeaClientError::new(SeaClientErrorReason::Closed))?;
@@ -2087,7 +2111,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn submission_reserves_fifo_even_when_cooperative_budget_is_exhausted() {
+    async fn author_requests_reserve_fifo_even_when_cooperative_budget_is_exhausted() {
         let (client, _events) = opening_client(None).await;
         let preceding = client.author_stream.lock().await;
         while tokio::task::coop::has_budget_remaining() {
@@ -2101,12 +2125,16 @@ mod tests {
             },
         });
         assert!(submit.as_mut().now_or_never().is_none());
+        let mut progress = client.report_progress(EventPosition::new(1));
+        assert!(progress.as_mut().now_or_never().is_none());
         drop(preceding);
         assert!(
             client.author_stream.try_lock().is_err(),
             "the first poll must reserve its turn"
         );
         drop(submit);
+        assert!(client.author_stream.try_lock().is_err());
+        drop(progress);
         assert!(client.author_stream.try_lock().is_ok());
     }
 

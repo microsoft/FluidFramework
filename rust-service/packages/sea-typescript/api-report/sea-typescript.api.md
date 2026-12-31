@@ -125,6 +125,7 @@ export interface SeaSession {
         readonly missing: readonly SeaTreeId[];
     }>;
     read(after?: bigint, stopAfter?: bigint): SeaStream<SeaLoadResult>;
+    reportProgress(reference: bigint): Promise<void>;
     readonly sessionId: Uint8Array;
     sizeNodeBatch(counts: readonly number[], start?: number): {
         readonly count: number;

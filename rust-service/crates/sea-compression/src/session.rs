@@ -115,6 +115,13 @@ impl<Session: SeaArchive> SeaArchive for CompressionSession<Session> {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<Session: SeaAuthorSession> SeaAuthorSession for CompressionSession<Session> {
+    async fn report_progress(&self, reference: EventPosition) -> Result<(), Self::Error> {
+        self.inner
+            .report_progress(reference)
+            .await
+            .map_err(CompressionError::Store)
+    }
+
     async fn announce_membership(&self, metadata: Bytes) -> Result<EventPosition, Self::Error> {
         self.inner
             .announce_membership(metadata)

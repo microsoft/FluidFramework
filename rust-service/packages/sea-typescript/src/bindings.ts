@@ -317,8 +317,11 @@ export function wrapSession(
 			release();
 		}
 	};
-	/** Preserves append order even when identity conversion rejects before entering WASM. */
-	const invokeAuthor = <Result>(operation: () => Promise<Result>): Promise<Result> =>
+	/** Orders hints with appends, including failures before entering WASM. */
+	const invokeAuthor = <Result>(
+		kind: "append" | "progress",
+		operation: () => Promise<Result>,
+	): Promise<Result> =>
 		invoke(() => {
 			const result = authorQueue.then(async () => {
 				if (authorTerminal) {
@@ -327,8 +330,10 @@ export function wrapSession(
 				try {
 					return await operation();
 				} catch (error) {
-					authorTerminal = true;
-					await session.close().catch(() => {});
+					if (kind === "append") {
+						authorTerminal = true;
+						await session.close().catch(() => {});
+					}
 					throw error;
 				}
 			});
@@ -350,7 +355,14 @@ export function wrapSession(
 				}
 				return signals;
 			}),
-		announceMembership: (metadata) => invokeAuthor(() => session.announceMembership(metadata)),
+		announceMembership: (metadata) =>
+			invokeAuthor("append", () => session.announceMembership(metadata)),
+		reportProgress: (reference) =>
+			invokeAuthor("progress", () => {
+				if (BigInt.asUintN(64, reference) !== reference)
+					throw new RangeError("reference must be an unsigned 64-bit integer");
+				return session.reportProgress(reference);
+			}),
 		putBlob: (payload) => invoke(async () => copyIdentity(await session.putBlob(payload))),
 		getBlobTrees(roots, options) {
 			requireOpen();
@@ -413,7 +425,7 @@ export function wrapSession(
 				}
 			}),
 		submit: (reference, payload, blobTree) =>
-			invokeAuthor(async () => {
+			invokeAuthor("append", async () => {
 				const tree =
 					blobTree === undefined ? undefined : generatedIdentity(bindings, blobTree);
 				try {
