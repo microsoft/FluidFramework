@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sea_core::BlobId;
+use sea_core::checksum;
 
 use crate::journal::FileStorageError;
 
@@ -33,11 +33,6 @@ pub(crate) fn read_checked(path: &Path) -> Result<Option<Vec<u8>>, FileStorageEr
         return Err(FileStorageError::Corrupt("atomic value checksum"));
     }
     Ok(Some(bytes[32..].to_vec()))
-}
-
-/// Hashes a metadata value for detection of incomplete or damaged files.
-fn checksum(value: &[u8]) -> [u8; 32] {
-    *BlobId::for_bytes(value).as_bytes()
 }
 
 /// The file format determines whether staging adds a checksum.

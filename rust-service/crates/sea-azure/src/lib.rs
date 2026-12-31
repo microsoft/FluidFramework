@@ -392,8 +392,8 @@ fn encode_manifest(segments: &[Segment]) -> Result<Bytes> {
         bytes.extend_from_slice(segment.id.as_bytes());
         bytes.put_u64(segment.sealed);
     }
-    let checksum = sea_core::BlobId::for_bytes(&bytes);
-    bytes.extend_from_slice(checksum.as_bytes());
+    let checksum = sea_core::checksum(&bytes);
+    bytes.extend_from_slice(&checksum);
     Ok(bytes.freeze())
 }
 
@@ -403,7 +403,7 @@ fn decode_manifest(bytes: &[u8]) -> Result<Vec<Segment>> {
         return Err(Error::corrupt("Azure manifest version"));
     }
     let (bytes, checksum) = bytes.split_at(bytes.len() - 32);
-    if sea_core::BlobId::for_bytes(bytes).as_bytes().as_slice() != checksum {
+    if sea_core::checksum(bytes) != checksum {
         return Err(Error::corrupt("Azure manifest checksum"));
     }
     let count = u32::from_be_bytes(bytes[8..12].try_into().expect("four bytes")) as usize;

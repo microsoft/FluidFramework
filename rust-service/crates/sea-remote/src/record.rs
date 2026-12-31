@@ -1,7 +1,7 @@
 //! Versioned, checked records shared by remote journal providers.
 
 use bytes::{BufMut, Bytes, BytesMut};
-use sea_core::{BlobId, BlobTreeId, BlobTreeNode, Event, EventPosition};
+use sea_core::{BlobTreeId, BlobTreeNode, Event, EventPosition, checksum};
 
 use crate::{Error, Result};
 
@@ -13,7 +13,7 @@ const MAGIC: &[u8] = b"SEAREM03";
 #[test]
 fn old_empty_node_record_is_rejected_even_with_a_valid_checksum() {
     let mut old = b"SEAREM02\x01\0\0\0\0".to_vec();
-    old.extend_from_slice(BlobId::for_bytes(&old).as_bytes());
+    old.extend_from_slice(&checksum(&old));
     assert!(Record::decode(&Bytes::from(old)).is_err());
 }
 
@@ -72,8 +72,8 @@ impl Record {
         if body.len() + 32 > MAX_RECORD_BYTES {
             return Err(Error::rejected("encoded record exceeds 4 MiB"));
         }
-        let checksum = BlobId::for_bytes(&body);
-        body.extend_from_slice(checksum.as_bytes());
+        let checksum = checksum(&body);
+        body.extend_from_slice(&checksum);
         Ok(body.freeze())
     }
 
@@ -86,7 +86,7 @@ impl Record {
             return Err(Error::corrupt("incompatible remote record format"));
         }
         let body = bytes.slice(..bytes.len() - 32);
-        if BlobId::for_bytes(&body).as_bytes().as_slice() != &bytes[body.len()..] {
+        if checksum(&body) != bytes[body.len()..] {
             return Err(Error::corrupt("record version or checksum"));
         }
         let mut payload = body.slice(MAGIC.len() + 1..);

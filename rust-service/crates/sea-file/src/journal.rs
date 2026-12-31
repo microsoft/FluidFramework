@@ -25,7 +25,7 @@
 //! owner drops the journal and a new exclusive opening recovers it.
 
 use crate::atomic_file;
-use sea_core::{BlobId, ClassifiedError, ErrorKind};
+use sea_core::{ClassifiedError, ErrorKind, checksum};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
@@ -365,7 +365,7 @@ impl Journal {
             let length = payload.len() as u64;
             frame.extend_from_slice(&length.to_be_bytes());
             frame.extend_from_slice(&(!length).to_be_bytes());
-            frame.extend_from_slice(BlobId::for_bytes(payload).as_bytes());
+            frame.extend_from_slice(&checksum(payload));
             frame.extend_from_slice(payload);
         }
         self.failed = true;
@@ -490,7 +490,7 @@ fn recover_tail(
             .map_err(|_| FileStorageError::Corrupt("frame overflow"))?;
         let mut payload = vec![0; payload_length];
         source.read_exact(&mut payload)?;
-        if BlobId::for_bytes(&payload).as_bytes() != &header[16..48] {
+        if checksum(&payload) != header[16..48] {
             return Err(FileStorageError::Corrupt("frame checksum"));
         }
         records.push(payload);
@@ -647,7 +647,7 @@ mod tests {
         let mut bytes = vec![0xff; start];
         bytes.extend_from_slice(&(payload.len() as u64).to_be_bytes());
         bytes.extend_from_slice(&(!(payload.len() as u64)).to_be_bytes());
-        bytes.extend_from_slice(BlobId::for_bytes(payload).as_bytes());
+        bytes.extend_from_slice(&checksum(payload));
         bytes.extend_from_slice(payload);
         let length = bytes.len() as u64;
         let mut observed = ObservedRead {

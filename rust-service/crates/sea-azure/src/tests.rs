@@ -109,7 +109,7 @@ fn manifest_rejects_corrupt_or_duplicate_segments() {
     assert_eq!(decode_manifest(&valid).unwrap().len(), 1);
     let mut old = valid[..valid.len() - 32].to_vec();
     old[..8].copy_from_slice(b"SEAAZR02");
-    old.extend_from_slice(sea_core::BlobId::for_bytes(&old).as_bytes());
+    old.extend_from_slice(&sea_core::checksum(&old));
     assert!(decode_manifest(&old).is_err());
     let mut damaged = valid.to_vec();
     damaged[12] ^= 1;

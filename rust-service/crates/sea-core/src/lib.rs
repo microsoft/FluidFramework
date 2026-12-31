@@ -6,6 +6,7 @@ pub mod archive;
 pub mod blob;
 pub mod blob_body;
 pub mod blob_tree;
+mod checksum;
 pub mod factory;
 pub mod monitored_stream;
 pub mod node_batch;
@@ -27,6 +28,7 @@ pub use blob_tree::{
     BlobTreeStream, MAX_BLOB_TREE_BYTES, MAX_BLOB_TREE_ITEMS, MAX_BLOB_TREE_ROOTS,
     MAX_BLOB_TREE_WORK, SeaArchiveExt,
 };
+pub use checksum::checksum;
 pub use monitored_stream::{
     BoxMonitoredStream, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
     MonitoredStreamStatus, boxed_monitored_stream, map_monitored_stream,
