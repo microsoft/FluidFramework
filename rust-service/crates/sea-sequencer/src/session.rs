@@ -37,7 +37,7 @@ mod storage_read;
 pub use live_cache::{LiveCachePressure, LiveCacheStats, LiveReadRevocation};
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -144,8 +144,12 @@ struct PendingControl<Error> {
     event: Option<Event>,
 }
 
-/// Recent positions required only by the live 1024-entry policy and its 64-entry debounce.
-const POSITION_WINDOW: usize = 1088;
+/// Number of recent positions from the lag candidate through the head.
+const REFERENCE_LAG: usize = 1024;
+/// Minimum number of committed entries per window-driven floor advance.
+const FLOOR_STEP: usize = 64;
+/// The lag and debounce windows share the candidate position.
+const POSITION_WINDOW: usize = REFERENCE_LAG + FLOOR_STEP - 1;
 
 /// Authoritative mutable session state serialized across all clients.
 struct Runtime<Storage: SeaStorage> {
@@ -158,7 +162,7 @@ struct Runtime<Storage: SeaStorage> {
     /// Persisted announcements whose departure has not committed, including recovered sessions.
     announced: BTreeMap<SessionId, SessionCommittedEvent>,
     /// Bounded recent event positions for live floor policy; reset after recovery ends old sessions.
-    recent_positions: BTreeSet<EventPosition>,
+    recent_positions: VecDeque<EventPosition>,
     /// Last event incorporated into durable sequencer state, independent of the live policy window.
     applied_through: Option<EventPosition>,
     /// Applied records since the last successful internal publication.
@@ -340,7 +344,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         if Some(position) > self.applied_through {
             return Ok(false);
         }
-        if self.recent_positions.contains(&position) {
+        if self.recent_positions.binary_search(&position).is_ok() {
             return Ok(true);
         }
         Ok(self
@@ -391,20 +395,10 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         cooperative: Option<EventPosition>,
         reference: Option<EventPosition>,
     ) -> Option<EventPosition> {
-        let window = self
-            .recent_positions
-            .iter()
-            .rev()
-            .nth(1023)
-            .copied()
-            .filter(|candidate| {
-                self.recent_positions
-                    .range(..=*candidate)
-                    .filter(|position| Some(**position) > self.minimum_reference)
-                    .take(64)
-                    .count()
-                    == 64
-            });
+        // The first FLOOR_STEP entries end at the lag candidate. All must exceed the floor.
+        let window = (self.recent_positions.len() == POSITION_WINDOW
+            && self.recent_positions.front().copied() > self.minimum_reference)
+            .then(|| self.recent_positions[FLOOR_STEP - 1]);
         self.minimum_reference
             .max(cooperative.max(window).min(reference))
     }
@@ -426,16 +420,19 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
                 "session exceeds persisted reservation",
             ));
         }
+        if Some(record.position) <= self.applied_through {
+            return Err(SessionError::Corrupt("out-of-order committed position"));
+        }
         if committed.kind == SessionEventKind::Application
             && let Some(member) = self.members.get_mut(&committed.session_id)
         {
             member.declared_reference = committed.reference;
         }
-        self.recent_positions.insert(record.position);
-        self.applied_through = Some(record.position);
-        while self.recent_positions.len() > POSITION_WINDOW {
-            self.recent_positions.pop_first();
+        if self.recent_positions.len() == POSITION_WINDOW {
+            self.recent_positions.pop_front();
         }
+        self.recent_positions.push_back(record.position);
+        self.applied_through = Some(record.position);
         self.since_checkpoint += 1;
         self.minimum_reference = committed.minimum_reference;
         match committed.kind {
@@ -747,7 +744,7 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
             view: Some(view.clone()),
             members: BTreeMap::new(),
             announced: recovered.announced,
-            recent_positions: BTreeSet::new(),
+            recent_positions: VecDeque::new(),
             applied_through: after,
             since_checkpoint: 0,
             session_id_reserved_through: recovered.session_id_reserved_through,
@@ -761,14 +758,28 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
             return Err(SessionError::Corrupt("checkpoint exceeds archive head"));
         }
         if let Some(head) = head {
+            // Each record has two references and the final batch can cross the checkpoint interval.
+            const MAX_VERIFIED: usize = 2 * (checkpoint::INTERVAL + pipeline::ENTRY_LIMIT);
             let mut records = view.read(after, Some(head));
+            // The tail can repeat a pre-checkpoint floor on every record.
+            // Keep verified positions separate from the live policy window.
+            let mut verified = BTreeSet::new();
             while let Some(item) = records.next().await {
                 if let MonitoredStreamItem::Item(record) = item.map_err(SessionError::Storage)? {
                     let event = decode_committed(&record)?;
-                    if !runtime.known_reference(event.reference).await?
-                        || !runtime.known_reference(event.minimum_reference).await?
+                    for position in [event.reference, event.minimum_reference]
+                        .into_iter()
+                        .flatten()
                     {
-                        return Err(SessionError::Corrupt("invalid recovered reference"));
+                        if verified.contains(&position) {
+                            continue;
+                        }
+                        if !runtime.known_reference(Some(position)).await? {
+                            return Err(SessionError::Corrupt("invalid recovered reference"));
+                        }
+                        if Some(position) <= after && verified.len() < MAX_VERIFIED {
+                            verified.insert(position);
+                        }
                     }
                     runtime.apply(&record)?;
                 }
@@ -1433,9 +1444,9 @@ mod tests {
         let mut runtime = sequencer.runtime.lock().await;
         for ordinal in 1..=1152_u64 {
             let position = EventPosition::new(8 + ordinal * ordinal * 4099);
-            runtime.recent_positions.insert(position);
+            runtime.recent_positions.push_back(position);
             while runtime.recent_positions.len() > POSITION_WINDOW {
-                runtime.recent_positions.pop_first();
+                runtime.recent_positions.pop_front();
             }
             runtime.minimum_reference = runtime.proposed_minimum(None, Some(position));
             let expected_ordinal = ordinal.saturating_sub(1023) / 64 * 64;
@@ -1653,7 +1664,7 @@ mod tests {
             (
                 checkpoint.applied_through.unwrap(),
                 state.minimum_reference,
-                state.recent_positions.last().copied().unwrap(),
+                state.recent_positions.back().copied().unwrap(),
             )
         };
         assert!(head.get() - boundary.get() < 2 * checkpoint::INTERVAL as u64);

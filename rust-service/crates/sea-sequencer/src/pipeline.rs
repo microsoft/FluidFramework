@@ -17,7 +17,7 @@ use tokio::sync::{Mutex, RwLock, oneshot};
 use super::{AppendGuard, MutationFuture, Runtime, SessionError, append_once};
 
 /// Maximum admitted entries, including the batch currently being persisted.
-const ENTRY_LIMIT: usize = 256;
+pub(super) const ENTRY_LIMIT: usize = 256;
 /// Maximum retained input bytes, including identities and envelope overhead.
 const BYTE_LIMIT: usize = 4 * 1024 * 1024;
 

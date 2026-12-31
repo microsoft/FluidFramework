@@ -84,6 +84,8 @@ struct Faults {
     unsupported_observer: AtomicBool,
     /// Counts archive stream construction.
     reads: AtomicUsize,
+    /// Counts individual position or blob lookups.
+    resolves: AtomicUsize,
     /// Counts every underlying archive poll, including pending polls.
     read_polls: AtomicUsize,
     /// Behavior consumed by the next append or checkpoint publication.
@@ -193,6 +195,7 @@ impl<Store: ReferenceableStore<Error = MemoryStorageError>> ReferenceableStore
     type Id = Store::Id;
     type Handle = Store::Handle;
     async fn resolve(&self, id: Self::Id) -> Result<Option<Self::Handle>, Self::Error> {
+        self.faults.resolves.fetch_add(1, Ordering::Relaxed);
         self.inner.resolve(id).await.map_err(FaultError::Backend)
     }
     async fn ensure_available(&self, handle: &Self::Handle) -> Result<(), Self::Error> {
@@ -505,6 +508,67 @@ async fn cancelled_reservations_require_recovery_before_allocating_again() {
         drop(runtime);
         let recovered = reopen(&storage, &id).await;
         assert_eq!(member(&recovered).await.session_id().get(), expected);
+    }
+}
+
+#[tokio::test]
+async fn recovery_resolves_repeated_historical_references_once_per_opening() {
+    let storage = FaultStorage::default();
+    let (id, runtime) = create_sequencer(&storage).await;
+    let writer = member(&runtime).await;
+    let mut positions = Vec::new();
+    for _ in 0..=super::checkpoint::INTERVAL {
+        positions.push(writer.submit(submission(b"seed")).await.unwrap());
+    }
+    runtime
+        .runtime
+        .lock()
+        .await
+        .publish_checkpoint()
+        .await
+        .unwrap();
+    let referencing = |position| {
+        let mut input = submission(b"reference");
+        input.reference = Some(position);
+        input
+    };
+    let split = positions.len() - 3;
+    for &position in &positions[..split] {
+        writer.submit(referencing(position)).await.unwrap();
+    }
+    // A batch can cross the checkpoint interval before the next checkpoint is due.
+    {
+        tokio::task::yield_now().await;
+        let leader = member(&runtime).await;
+        storage.events.arm(Failure::GateBefore);
+        let mut blocked = Box::pin(leader.submit(referencing(positions[split])));
+        assert!(blocked.as_mut().now_or_never().is_none());
+        let last = *positions.last().unwrap();
+        let mut batch = [positions[split + 1], last, last]
+            .map(|position| Box::pin(writer.submit(referencing(position))));
+        for entry in &mut batch {
+            assert!(entry.as_mut().now_or_never().is_none());
+        }
+        storage.events.release.notify_one();
+        settles(blocked).await.unwrap();
+        for entry in batch {
+            settles(entry).await.unwrap();
+        }
+    }
+    assert_eq!(storage.events.batches.load(Ordering::Relaxed), 1);
+    drop((writer, runtime));
+
+    for _ in 0..2 {
+        storage.events.resolves.store(0, Ordering::Relaxed);
+        let recovered = reopen(&storage, &id).await;
+        assert_eq!(
+            storage.events.resolves.load(Ordering::Relaxed),
+            positions.len()
+        );
+        assert_eq!(
+            recovered.runtime.lock().await.minimum_reference,
+            Some(positions[split])
+        );
     }
 }
 
