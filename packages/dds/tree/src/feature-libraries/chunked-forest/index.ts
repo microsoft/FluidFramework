@@ -16,6 +16,7 @@ export {
 	combineChunks,
 } from "./chunkTree.js";
 export { buildChunkedForest } from "./chunkedForest.js";
+export { type ChunkCounts, getChunkCounts } from "./chunkCounts.js";
 export {
 	FieldBatchFormatVersion,
 	type FieldBatch,
