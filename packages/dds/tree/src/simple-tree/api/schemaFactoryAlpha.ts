@@ -8,6 +8,7 @@ import {
 	normalizeAllowedTypes,
 	isTreeNode,
 	createSchemaUpgrade,
+	deprecateAllowedType,
 	unknownSchema,
 	type UnknownSchema,
 	type ImplicitAllowedTypesAlpha,
@@ -39,9 +40,11 @@ import {
 	normalizeUnknownAnnotatedAllowedTypes,
 } from "./unknownTypes.js";
 import type {
+	AnnotatedAllowedTypeUnsafe,
 	FieldSchemaAlphaUnsafe,
 	System_Unsafe,
 	Unenforced,
+	UnannotateAllowedTypeUnsafe,
 	UnannotateAllowedTypesListUnsafe,
 } from "./typesUnsafe.js";
 
@@ -398,6 +401,55 @@ export interface SchemaStaticsAlpha {
 		TCustomMetadata,
 		FieldPropsAlpha<TCustomMetadata> & { defaultProvider: DefaultProvider }
 	>;
+
+	/**
+	 * Marks the specified allowed type as deprecated in this location of the schema.
+	 *
+	 * @remarks
+	 * New documents will not permit the type at this location in the schema.
+	 * The view continues to support this type where it appears in existing documents.
+	 *
+	 * Remove the entire entry from the view only when no supported document permits it and no supported client can reintroduce it.
+	 *
+	 * Use this helper for references to already-defined schemas, even if the referenced schema is recursive.
+	 * If this declaration itself participates in a recursive definition, use {@link SchemaStaticsAlpha.deprecatedRecursive} instead.
+	 *
+	 * @param t - The allowed type to deprecate.
+	 *
+	 * @returns A new allowed-type entry that marks `t` as deprecated.
+	 *
+	 * @see {@link SchemaStaticsAlpha.deprecatedRecursive} for recursive types.
+	 */
+	readonly deprecated: <const T extends LazyItem<TreeNodeSchema>>(
+		t: T | AnnotatedAllowedType<T>,
+	) => AnnotatedAllowedType<T>;
+
+	/**
+	 * Marks the specified allowed type as deprecated in this location of a recursive schema.
+	 *
+	 * @remarks
+	 * New documents will not permit the type at this location in the schema.
+	 * The view continues to support this type where it appears in existing documents.
+	 *
+	 * Remove the entire entry from the view only when no supported document permits it and no supported client can reintroduce it.
+	 *
+	 * Use this helper inside {@link SchemaStaticsBeta.typesRecursive} for a reference to the schema being defined
+	 * (for example, `sf.deprecatedRecursive(() => Node)`) or for a reference that completes a cycle between schemas.
+	 * It has the same runtime behavior as {@link SchemaStaticsAlpha.deprecated}, but relaxes the type constraints
+	 * that can prevent TypeScript from inferring a recursive declaration. Use {@link ValidateRecursiveSchema} to check the completed schema.
+	 *
+	 * @param t - The allowed type to deprecate.
+	 *
+	 * @returns A new allowed-type entry that marks `t` as deprecated.
+	 *
+	 * @see {@link SchemaStaticsAlpha.deprecated} for non-recursive cases
+	 * @see {@link https://fluidframework.com/docs/data-structures/tree/schema-definition/#recursive-schema | Recursive schema examples}
+	 */
+	readonly deprecatedRecursive: <
+		const T extends Unenforced<AnnotatedAllowedType | LazyItem<TreeNodeSchema>>,
+	>(
+		t: T,
+	) => AnnotatedAllowedTypeUnsafe<UnannotateAllowedTypeUnsafe<T>>;
 }
 
 const withDefault = <
@@ -489,6 +541,8 @@ export const schemaStaticsAlpha: SchemaStaticsAlpha = {
 			normalizeUnknownAllowedTypes<typeof types, true>(types),
 			props,
 		),
+	deprecated: deprecateAllowedType,
+	deprecatedRecursive: deprecateAllowedType as SchemaStaticsAlpha["deprecatedRecursive"],
 	withDefault,
 	withDefaultRecursive: withDefault as SchemaStaticsAlpha["withDefaultRecursive"],
 	stagedOptional,

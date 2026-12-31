@@ -1637,6 +1637,26 @@ export class SchemaFactoryAlpha<
 	public readonly requiredRecursiveAlpha = schemaStaticsAlpha.requiredRecursiveAlpha;
 
 	/**
+	 * {@inheritDoc SchemaStaticsAlpha.deprecated}
+	 */
+	public readonly deprecated = schemaStaticsAlpha.deprecated;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.deprecated}
+	 */
+	public static readonly deprecated = schemaStaticsAlpha.deprecated;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.deprecatedRecursive}
+	 */
+	public readonly deprecatedRecursive = schemaStaticsAlpha.deprecatedRecursive;
+
+	/**
+	 * {@inheritDoc SchemaStaticsAlpha.deprecatedRecursive}
+	 */
+	public static readonly deprecatedRecursive = schemaStaticsAlpha.deprecatedRecursive;
+
+	/**
 	 * {@inheritdoc SchemaStaticsAlpha.withDefault}
 	 */
 	public readonly withDefault = schemaStaticsAlpha.withDefault;

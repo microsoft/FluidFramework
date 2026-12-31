@@ -182,6 +182,7 @@ export {
 	type VerboseTreeNode,
 	type TreeEncodingOptions,
 	type VerboseTree,
+	encodeStoredSchema,
 	extractPersistedSchema,
 	comparePersistedSchema,
 	type ConciseTree,

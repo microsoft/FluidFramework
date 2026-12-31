@@ -85,7 +85,7 @@ export function prepareForInsertion<TIn extends InsertableContent | undefined>(
  * @privateRemarks
  * This has to be done as a single operation for all items in data
  * (as opposed to mapping {@link prepareForInsertion} over the array)
- * due to how the eventing in prepareContentForHydration works.
+ * due to how the eventing in {@link scheduleHydration} works.
  */
 export function prepareArrayContentForInsertion(
 	data: readonly InsertableContent[],
@@ -168,22 +168,23 @@ function validateAndPrepare(
 	}
 
 	if (hydratedData !== undefined) {
-		// Run `prepareContentForHydration` before walking the tree in `isFieldInSchema`.
-		// This ensures that when `isFieldInSchema` requests identifiers (or any other contextual defaults),
-		// they were already creating used the more specific context we have access to from `hydratedData`.
-		prepareContentForHydration(
-			mapTrees,
-			scheduleHydrationOverride ??
-				((batch, doHydration) =>
-					scheduleHydration(batch, hydratedData.checkout.forest, doHydration)),
-			hydratedData,
-		);
+		// Resolve contextual defaults such as identifiers with the destination context before validation reads them.
+		const batches = prepareContentForHydration(mapTrees, hydratedData);
 		// TODO: AB#45723
 		// Now that staged schema rely on this validation, its a bit odd we don't do it for insertion into unhydrated contexts.
 		// We can't simply enable it for them however due to contextual default fields which would not have been created yet (see comment above).
 		// Specifically at least clone can result in unhydrated trees which can end up violating their stored schema (but not view schema) just using the type safe APIs.
 		if (validateSchema === true) {
 			isFieldInSchema(mapTrees, fieldSchema, schemaAndPolicy, throwOutOfSchema);
+		}
+
+		// Scheduling before validation would let a rejected node hydrate on the next successful insertion.
+		const { forest } = hydratedData.checkout;
+		const doHydration = hydrator(forest);
+		if (scheduleHydrationOverride === undefined) {
+			scheduleHydration(batches, forest, doHydration);
+		} else {
+			scheduleHydrationOverride(batches, doHydration);
 		}
 	}
 }
@@ -213,22 +214,12 @@ interface LocatedNodesBatch {
 const placeholderKey: DetachedField & FieldKey = brand("placeholder" as const);
 
 /**
- * Records any {@link TreeNode}s in the given `content` tree and does the necessary bookkeeping to ensure they are synchronized with subsequent reads of the tree.
- * Additionally populates any {@link UnhydratedFlexTreeField.pendingDefault}s using the provided `context`.
- *
- * @remarks If the content tree contains has any associated {@link TreeNode}s, this function must be called just prior to inserting the content into the tree.
- * Specifically, no other content may be inserted into the tree between the invocation of this function and the insertion of `content`.
- * The insertion of `content` must occur or else this function will cause memory leaks.
- *
- * Exported for testing purposes: otherwise should not be used outside this module.
- * @param content - the content subsequence to be inserted, of which might deeply contain {@link TreeNode}s which need to be hydrated.
- * @param forest - the forest the content is being inserted into.
+ * Resolves pending defaults and records the paths of {@link TreeNode}s to hydrate if validation succeeds.
  */
-export function prepareContentForHydration(
+function prepareContentForHydration(
 	content: readonly UnhydratedFlexTreeNode[],
-	scheduler: HydrationScheduler,
 	context: FlexTreeHydratedContextMinimal,
-): void {
+): readonly LocatedNodesBatch[] {
 	const batches: LocatedNodesBatch[] = [];
 	for (const item of content) {
 		const batch: LocatedNodesBatch = {
@@ -250,8 +241,7 @@ export function prepareContentForHydration(
 		);
 	}
 
-	const doHydration = hydrator(batches, context.checkout.forest);
-	scheduler(batches, doHydration);
+	return batches;
 }
 
 function walkMapTree(
@@ -340,10 +330,7 @@ function scheduleHydration(
 /**
  * Implementation of {@link Hydrator}.
  */
-function hydrator(
-	locatedNodes: readonly LocatedNodesBatch[],
-	forest: IForestSubscription,
-): (batch: LocatedNodesBatch, attachedPath: UpPath) => void {
+function hydrator(forest: IForestSubscription): Hydrator {
 	return (batch: LocatedNodesBatch, attachedPath: UpPath) => {
 		const context = forest.anchors.slots.get(ContextSlot) ?? fail(0xb41 /* missing context */);
 
