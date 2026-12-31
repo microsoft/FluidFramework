@@ -134,6 +134,8 @@ export class DocumentLifecycle implements DeltaConnectionLifecycle {
 /** Resources belonging to exactly one opening of a delta connection. */
 class DeltaMembership {
 	private ownsSession = false;
+	/** Exclusive cursor for replay including this session's join. */
+	public beforeJoin: Uint8Array | undefined;
 	public ready = false;
 	public readonly queued = new Map<
 		number,
@@ -353,11 +355,15 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 	public checkpointSequenceNumber = 0;
 	/** Submissions whose authoritative outcome is not yet known. */
 	public readonly pending = new Map<number, PendingSubmission>();
-	/** Full ordered attempt ledger, including acknowledged events needed for prefix proof. */
-	private readonly submitted: {
-		readonly session: Uint8Array;
-		readonly sequenceNumber: number;
-	}[] = [];
+	/** Attempts are contiguous. Keep the old range across reconnects until the suffix is resolved. */
+	private attempts:
+		| {
+				readonly session: Uint8Array;
+				readonly beforeJoin: Uint8Array | undefined;
+				readonly first: number;
+				count: number;
+		  }
+		| undefined;
 	/** Exact pending suffix proven against terminal history in the current fresh session. */
 	private recoveredPending: ReadonlyMap<number, PendingSubmission> | undefined;
 	/** Next local sequence number eligible for submission. */
@@ -530,9 +536,14 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 				const page = await (membership.status?.readSetup(after) ??
 					this.client.readProjected(after));
 				membership.checkActive();
-				const messages = page.operations.map((operation) =>
-					projectOperation(this.lifecycle, operation),
-				);
+				const messages = page.operations.map((operation, index) => {
+					if (
+						operation.eventType === "joined" &&
+						bytesEqual(operation.session, membership.session)
+					)
+						membership.beforeJoin = page.operations[index - 1]?.position ?? after;
+					return projectOperation(this.lifecycle, operation);
+				});
 				if (!this.opened || this.buffering) {
 					if (!this.opened) this.initialMessages.length = 0;
 					for (const message of messages) this.initialMessages.push(message);
@@ -625,6 +636,15 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 			throw new Error("recover pending submissions before submitting in a new session");
 		this.consumerActive = true;
 		this.recoveredPending = undefined;
+		if (this.attempts?.session !== membership.session) {
+			this.attempts = {
+				session: membership.session,
+				beforeJoin: membership.beforeJoin,
+				first: this.nextClientSequenceNumber,
+				count: 0,
+			};
+		}
+		const attempts = this.attempts;
 		for (const message of messages) {
 			const pending = { message, session: this.session };
 			this.pending.set(message.clientSequenceNumber, pending);
@@ -645,10 +665,7 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 				this.checkSubmitter(membership);
 				if (message.type === MessageType.Summarize && fence !== membership.status?.fence)
 					throw new Error("summary submission requires its original nomination");
-				this.submitted.push({
-					session: pending.session,
-					sequenceNumber: message.clientSequenceNumber,
-				});
+				attempts.count++;
 				const position = await this.client.submitEvent(
 					encoder.encode(JSON.stringify(message)),
 					this.client.applicationSequenceOffset === 0
@@ -908,7 +925,10 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		if (bytesEqual(oldSession, this.session))
 			throw new Error("recovery requires a fresh session after the old append stream ends");
 		this.checkSubmitter(membership);
-		const page = await this.client.readProjected();
+		const attempts = this.attempts;
+		if (attempts === undefined || !bytesEqual(attempts.session, oldSession))
+			throw new Error("missing submission attempts for pending session");
+		const page = await this.client.readProjected(attempts.beforeJoin);
 		this.checkSubmitter(membership);
 		// submit blocks fresh work until the entire old session's suffix is resolved.
 		const history = page.operations.filter((operation) =>
@@ -917,16 +937,14 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 		if (history[0]?.eventType !== "joined" || history.at(-1)?.eventType !== "left") {
 			throw new Error("old session has no terminal leave in retained history");
 		}
-		const attempted = this.submitted.filter((attempt) =>
-			bytesEqual(attempt.session, oldSession),
-		);
+		let ordinal = 0;
 		const accepted = new Map<number, ProjectedOperation>();
 		for (const operation of history) {
 			if (operation.eventType !== "application") continue;
-			const sequence = attempted[accepted.size]?.sequenceNumber;
-			if (sequence === undefined || operation.localSequenceNumber !== BigInt(sequence))
+			const sequence = attempts.first + ordinal++;
+			if (ordinal > attempts.count || operation.localSequenceNumber !== BigInt(sequence))
 				throw new Error("retained application events are not the submitted prefix");
-			accepted.set(sequence, operation);
+			if (this.pending.has(sequence)) accepted.set(sequence, operation);
 		}
 		for (const [sequenceNumber, pending] of this.pending) {
 			if (!bytesEqual(pending.session, oldSession))
@@ -964,7 +982,9 @@ export class SeaDeltaConnection extends Events implements IDocumentDeltaConnecti
 			recovered === undefined ||
 			recovered.size !== this.pending.size ||
 			[...recovered].some(([sequence, pending]) => this.pending.get(sequence) !== pending) ||
-			this.submitted.some((pending) => bytesEqual(pending.session, this.session))
+			(this.attempts !== undefined &&
+				this.attempts.count > 0 &&
+				bytesEqual(this.attempts.session, this.session))
 		) {
 			throw new Error("resubmission requires a proven suffix and an unused fresh session");
 		}

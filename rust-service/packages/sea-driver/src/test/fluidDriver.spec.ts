@@ -1762,6 +1762,11 @@ describe("SeaDriver", () => {
 		const service = await createMemoryService({ environment: "node" });
 		const adapter = new SeaSessionDriverClient(service.open, "readOnly");
 		const document = await adapter.create();
+		const previous = await service.open(document, {});
+		let beforeJoin: bigint | undefined;
+		for (let i = 0; i < 100; i++)
+			beforeJoin = await previous.submit(beforeJoin, encoder.encode('{"type":"op"}'));
+		await previous.close();
 		const connection = new SeaDeltaConnection(
 			"writer",
 			{
@@ -1813,16 +1818,18 @@ describe("SeaDriver", () => {
 				/proven suffix/,
 			);
 			const read = adapter.readProjected.bind(adapter);
-			adapter.readProjected = async () => {
-				const page = await read();
+			adapter.readProjected = async (after) => {
+				assert.ok(after !== undefined);
+				assert.equal(Buffer.from(after).readBigUInt64BE(), beforeJoin);
+				const page = await read(after);
 				return {
 					...page,
 					operations: page.operations.filter((operation) => operation.eventType !== "left"),
 				};
 			};
 			await assert.rejects(connection.recoverPending(), /terminal leave/);
-			adapter.readProjected = async () => {
-				const page = await read();
+			adapter.readProjected = async (after) => {
+				const page = await read(after);
 				return {
 					...page,
 					operations: page.operations.filter(
@@ -1833,19 +1840,22 @@ describe("SeaDriver", () => {
 			};
 			await assert.rejects(connection.recoverPending(), /submitted prefix/);
 			let inspected = 0;
-			const terminal = await read();
-			adapter.readProjected = async () => ({
-				...terminal,
-				operations: terminal.operations.map((operation) => ({
-					...operation,
-					get session() {
-						inspected++;
-						return operation.session;
-					},
-				})),
-			});
+			adapter.readProjected = async (after) => {
+				const terminal = await read(after);
+				assert.equal(terminal.operations.length, 5);
+				return {
+					...terminal,
+					operations: terminal.operations.map((operation) => ({
+						...operation,
+						get session() {
+							inspected++;
+							return operation.session;
+						},
+					})),
+				};
+			};
 			const resolutions = await connection.recoverPending();
-			assert.equal(inspected, terminal.operations.length, "inspect each history entry once");
+			assert.equal(inspected, 5, "inspect only the relevant history once");
 			assert.equal(resolutions.get(3)?.kind, "notCommitted");
 			assert.equal(resolutions.get(4)?.kind, "notCommitted");
 			adapter.readProjected = read;
@@ -1863,7 +1873,8 @@ describe("SeaDriver", () => {
 					},
 				];
 			});
-			const applications = (await read()).operations.filter(
+			assert.ok(beforeJoin !== undefined);
+			const applications = (await read(encodeU64(beforeJoin))).operations.filter(
 				(operation) => operation.eventType === "application",
 			);
 			assert.deepEqual(

@@ -257,7 +257,8 @@ Proposal submission, wrapper creation, publication and acknowledgment use the or
 Losing the session or its nomination stops the remaining steps; it cannot undo an already committed proposal or snapshot.
 Delta connections preserve pending messages and their original session across explicit recovery; they do not automatically retry or resubmit ambiguous writes.
 `recoverPending()` requires a fresh session and replays the old session through its durable leave.
-It verifies the accepted application prefix against the ordered attempt ledger once for the whole pending batch before returning the unaccepted suffix.
+It starts just before the old join when that cursor is known, otherwise at the projection base.
+It verifies the accepted application prefix against the contiguous range of attempted client sequence numbers once for the whole pending batch before returning the unaccepted suffix.
 A missing join, missing leave, or non-prefix history rejects recovery.
 The driver checks the Fluid client sequence numbers in opaque payloads; Sea does not interpret them or maintain an operation-ID index.
 `resubmitPending(transform)` invokes an application-owned transformation of that whole suffix.
