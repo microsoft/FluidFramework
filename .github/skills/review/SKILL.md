@@ -158,7 +158,7 @@ Files <=200 lines: embed in full. Store as `$EXTRACTED_SECTIONS`.
 All reviews cover these areas. The mode determines whether sub-agents handle some of them.
 
 - Correctness — Logic bugs, null/undefined dangers, race conditions, error handling, edge cases, distributed systems concerns (op ordering, eventual consistency, merge conflicts), DDS lifecycle (attach/detach, summarization), SharedTree patterns (schema validation, tree transactions)
-- API Quality — Breaking changes, release tag correctness, naming conventions, type design, ergonomics, cross-package impact, deprecation patterns (informed by `api-conventions.md`)
+- API Quality — Breaking changes, release tag correctness, naming conventions, type design, ergonomics, cross-package impact, deprecation patterns (informed by `.github/instructions/api-conventions.instructions.md`)
 - Architecture — Readability, structure, API surface, stale references
 - Tests — Coverage, edge cases, assertion quality, test-code consistency
 - Performance — Algorithmic complexity, memory leaks, telemetry correctness (are events firing with the right data?)
@@ -223,11 +223,11 @@ Two parallel tracks:
 > - "Will this deprecation path actually work for consumers?"
 > - "Is there unnecessary complexity that could be a simpler overload?"
 
-The API Analyst receives the contents of `api-conventions.md` (in this skill's directory) as part of its prompt.
+The API Analyst receives the contents of `.github/instructions/api-conventions.instructions.md` as part of its prompt.
 
-Read `api-conventions.md`:
+Read the API conventions:
 ```bash
-cat .github/skills/review/api-conventions.md
+cat .github/instructions/api-conventions.instructions.md
 ```
 
 #### The Inspector (orchestrator)
@@ -246,7 +246,7 @@ Each sub-agent prompt includes — literally pasted into the prompt text:
 2. Changed file list
 3. Full diff from Step 3 — paste the entire diff output
 4. Extracted sections from Step 5 — paste the full extracted code
-5. API conventions (API Analyst only) — paste the contents of `api-conventions.md`
+5. API conventions (API Analyst only) — paste the contents of `api-conventions.instructions.md`
 6. Output format: `[SEVERITY] file:line — description — suggested fix`
 7. Review mode instruction:
    - If `$IS_LOCAL_REVIEW` is `true`: `"This is a LOCAL review — the workspace checkout matches the code under review. You may read workspace files for additional context (callers, type definitions, adjacent logic) when the embedded material is insufficient."`
