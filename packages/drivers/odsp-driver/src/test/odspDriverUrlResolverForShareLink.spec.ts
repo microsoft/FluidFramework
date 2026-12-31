@@ -7,6 +7,7 @@
 
 import { strict as assert } from "node:assert";
 
+import { fromUtf8ToBase64 } from "@fluid-internal/client-utils";
 import type { IRequest } from "@fluidframework/core-interfaces";
 import type { IOdspResolvedUrl } from "@fluidframework/odsp-driver-definitions/internal";
 import { type SinonStub, stub } from "sinon";
@@ -430,6 +431,88 @@ describe("Tests for OdspDriverUrlResolverForShareLink resolver", () => {
 			unknown
 		>;
 		assert.deepStrictEqual(parsedContext, contextObject, "Context should be de-serializable");
+	});
+
+	/** Creates a locator link without restricting the serialized site path to a pathname. */
+	function createLinkWithSitePath(sitePath: string): URL {
+		const url = new URL(sharelink);
+		const locator = new URLSearchParams({
+			s: sitePath,
+			d: driveId,
+			f: itemId,
+			c: "",
+			fluid: "1",
+		});
+		url.searchParams.set(locatorQueryParamName, fromUtf8ToBase64(locator.toString()));
+		return url;
+	}
+
+	for (const sitePath of [
+		"https://example.invalid",
+		"//example.invalid",
+		"\\\\example.invalid",
+		"/\\example.invalid",
+		"http://microsoft.sharepoint-df.com/siteUrl",
+		"https://microsoft.sharepoint-df.com:8443/siteUrl",
+		"https://[",
+	]) {
+		it(`rejects a locator that changes the origin: ${sitePath}`, async () => {
+			const url = createLinkWithSitePath(sitePath);
+			assert.equal(getLocatorFromOdspUrl(url), undefined);
+			assert.equal(getLocatorFromOdspUrl(url, false), undefined);
+
+			let tokenFetchCount = 0;
+			const resolver = new OdspDriverUrlResolverForShareLink({
+				tokenFetcher: async (): Promise<string> => {
+					tokenFetchCount++;
+					throw new Error("Unexpected token request for an invalid locator");
+				},
+				identityType: "Enterprise",
+			});
+			await assert.rejects(resolver.resolve({ url: url.href }));
+			assert.equal(tokenFetchCount, 0);
+		});
+	}
+
+	it("retains the origin for relative locator paths and an empty data store path", () => {
+		for (const sitePath of ["/sites/team", "sites/team"]) {
+			const locator = getLocatorFromOdspUrl(createLinkWithSitePath(sitePath));
+			assert.equal(locator?.siteUrl, "https://microsoft.sharepoint-df.com/sites/team");
+			assert.equal(locator?.dataStorePath, "");
+		}
+	});
+
+	it("does not use a rejected locator when falling back to an inner driver URL", async () => {
+		const url = new URL(createOdspUrl({ siteUrl, driveId, itemId, dataStorePath }));
+		const invalidLink = createLinkWithSitePath("https://example.invalid");
+		const locator = invalidLink.searchParams.get(locatorQueryParamName);
+		assert(locator !== null);
+		url.searchParams.set(locatorQueryParamName, locator);
+
+		const resolved = await urlResolverWithoutShareLinkFetcher.resolve({ url: url.href });
+		assert.equal(resolved.siteUrl, siteUrl);
+		assert.equal(
+			new URL(resolved.endpoints.snapshotStorageUrl).origin,
+			new URL(siteUrl).origin,
+		);
+	});
+
+	it("preserves the OneDrive short-link API origin mapping", () => {
+		const url = new URL("https://1drv.ms/share");
+		storeLocatorInOdspUrl(url, {
+			siteUrl: "https://my.microsoftpersonalcontent.com/sites/team",
+			driveId,
+			itemId,
+			dataStorePath: "",
+		});
+		assert.equal(
+			getLocatorFromOdspUrl(url)?.siteUrl,
+			"https://my.microsoftpersonalcontent.com/sites/team",
+		);
+
+		const invalidLink = createLinkWithSitePath("https://example.invalid");
+		invalidLink.hostname = "1drv.ms";
+		assert.equal(getLocatorFromOdspUrl(invalidLink), undefined);
 	});
 
 	it("Check nav param removal for share link", async () => {

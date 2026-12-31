@@ -58,9 +58,10 @@ export function encodeOdspFluidDataStoreLocator(locator: OdspFluidDataStoreLocat
  * Decodes given encoded value representing Fluid data store locator extracted from ODSP Fluid file link
  * @param encodedLocatorValue - encoded Fluid data store locator value which was produced by
  * {@link encodeOdspFluidDataStoreLocator} function
- * @param siteOriginUrl - site origin that will be appended to encoded relative path to form absolute file url
+ * @param siteOriginUrl - API origin used to resolve the encoded site path.
+ * The resolved site URL must retain this origin.
  * @param requireFluidSignature - flag representing if the Fluid signature is expected in the url, default true
- * @returns object representing Fluid data store location in ODSP terms
+ * @returns The Fluid data store location, or undefined if the locator is invalid or changes the API origin.
  */
 function decodeOdspFluidDataStoreLocator(
 	encodedLocatorValue: string,
@@ -95,7 +96,7 @@ function decodeOdspFluidDataStoreLocator(
 		// Ignore failure to parse url as input might be malformed
 	}
 
-	if (!siteUrl) {
+	if (siteUrl?.origin !== siteOriginUrl) {
 		return undefined;
 	}
 
@@ -138,7 +139,8 @@ export function storeLocatorInOdspUrl(url: URL, locator: OdspFluidDataStoreLocat
  * driveId, ItemId, siteUrl etc from a url where these are encoded in nav query param.
  * @param url - ODSP url representing Fluid file link
  * @param requireFluidSignature - flag representing if the Fluid signature is expected in the url, default true
- * @returns object representing Fluid data store location in ODSP terms
+ * @returns Object representing the Fluid data store location, or undefined if the locator is invalid,
+ * including when its site path changes the expected API origin.
  * @legacy
  * @beta
  */

@@ -37,6 +37,17 @@ describe("odspUrlHelper", () => {
 			assert.equal(hasOdcOrigin(new URL("https://foo.onedrive-tst.com")), true);
 			assert.equal(hasOdcOrigin(new URL("https://onedrive-tst.com.example.com")), false);
 		});
+
+		it("rejects lookalike domains such as notonedrive.com", () => {
+			for (const domain of [
+				"onedrive.com",
+				"storage.live.com",
+				"storage.live-int.com",
+				"onedrive-tst.com",
+			]) {
+				assert.equal(hasOdcOrigin(new URL(`https://not${domain}`)), false);
+			}
+		});
 	});
 
 	describe("isSpoUrl", () => {
@@ -115,6 +126,13 @@ describe("odspUrlHelper", () => {
 	});
 
 	describe("isOdcUrl", () => {
+		it("rejects API URLs with lookalike OneDrive hostnames", () => {
+			assert.equal(
+				isOdcUrl(new URL("https://notonedrive.com/v2.1/drive/items/ABC123!123")),
+				false,
+			);
+		});
+
 		it("validates expected path formats correctly", async () => {
 			assert.equal(
 				isOdcUrl(new URL("https://foo.onedrive.com/v2.1/drive/items/ABC123!123")),

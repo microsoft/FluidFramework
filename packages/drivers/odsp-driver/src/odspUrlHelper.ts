@@ -8,21 +8,22 @@ import type { IOdspUrlParts } from "@fluidframework/odsp-driver-definitions/inte
 // Centralized store for all ODC/SPO logic
 
 /**
- * Checks whether or not the given URL has an ODC origin
+ * Checks whether the URL's hostname belongs to an ODC API domain.
+ * This classifies the service; it does not validate the scheme or port.
  * @param url - The URL to check
  * @internal
  */
 export function hasOdcOrigin(url: URL): boolean {
-	return (
+	return [
 		// Primary API endpoint and several test endpoints
-		url.origin.endsWith("onedrive.com") ||
+		"onedrive.com",
 		// *storage.live.com hostnames
-		url.origin.endsWith("storage.live.com") ||
+		"storage.live.com",
 		// live-int
-		url.origin.endsWith("storage.live-int.com") ||
+		"storage.live-int.com",
 		// Test endpoints
-		url.origin.endsWith("onedrive-tst.com")
-	);
+		"onedrive-tst.com",
+	].some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`));
 }
 
 /**
