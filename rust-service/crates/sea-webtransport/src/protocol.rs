@@ -1,7 +1,7 @@
 //! Bounded versioned wire values for Sea sessions.
 
 use sea_core::{
-    BlobTreeId, BlobTreeIdKind, BlobTreeNode,
+    BlobTreeId, BlobTreeIdKind, BlobTreeNode, CONTENT_ID_BYTES,
     node_batch::{self, UploadOutcome},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -273,8 +273,6 @@ const NETWORK_LENGTH_BYTES: usize = 4;
 const NETWORK_HEADER_BYTES: usize = 1;
 /// Smallest complete length-delimited network frame.
 pub const MIN_FRAME_BYTES: usize = NETWORK_LENGTH_BYTES + NETWORK_HEADER_BYTES;
-// Postcard encodes BlobTreeId as a fixed-width array without a length.
-const TREE_ID_BYTES: usize = 32;
 
 /// Maximum accepted encoded frame size.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -431,7 +429,7 @@ fn check_retrieval(
         MessageKind::PutBlob => {
             let payload = frame_bytes - MIN_FRAME_BYTES;
             let response = payload
-                .checked_add(TREE_ID_BYTES)
+                .checked_add(CONTENT_ID_BYTES)
                 .ok_or(ProtocolError::FrameTooLarge)?;
             if network_frame_length(response)? > limits.max_blob_frame_bytes {
                 return Err(ProtocolError::FrameTooLarge);
@@ -1290,12 +1288,12 @@ impl Request {
                 + postcard::to_slice(&(count, hint), &mut scratch)
                     .map_err(ProtocolError::InvalidPayload)?
                     .len();
-            Ok(count <= limits.max_frame_bytes.saturating_sub(overhead) / TREE_ID_BYTES)
+            Ok(count <= limits.max_frame_bytes.saturating_sub(overhead) / CONTENT_ID_BYTES)
         };
         if !fits(roots.len(), &hint)? {
             hint = LoadingHint::default();
             // Ignoring the header overestimates by at most one identity.
-            let mut count = roots.len().min(limits.max_frame_bytes / TREE_ID_BYTES);
+            let mut count = roots.len().min(limits.max_frame_bytes / CONTENT_ID_BYTES);
             while count > 0 && !fits(count, &hint)? {
                 count -= 1;
             }
@@ -1874,7 +1872,7 @@ pub fn encode_response_frame(
                         ids.push(id);
                     }
                     while ids.len() > 1
-                        && MIN_FRAME_BYTES + TREE_ID_BYTES * ids.len() > limits.max_frame_bytes
+                        && MIN_FRAME_BYTES + CONTENT_ID_BYTES * ids.len() > limits.max_frame_bytes
                     {
                         ids.pop();
                     }
@@ -2017,7 +2015,7 @@ pub fn decode_response_network_frame(
             }
         }
         MessageKind::NodesUploaded => {
-            if frame.payload.len() > TREE_ID_BYTES * node_batch::MAX_MISSING {
+            if frame.payload.len() > CONTENT_ID_BYTES * node_batch::MAX_MISSING {
                 return Err(ProtocolError::InvalidBatch("too many misses"));
             }
             let node = BlobTreeNode::decode(&frame.payload)?;

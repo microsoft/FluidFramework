@@ -33,9 +33,9 @@ use futures_util::{Stream, stream, task::AtomicWaker};
 #[cfg(debug_assertions)]
 use sea_core::blob::BlobHasher;
 use sea_core::{
-    BlobBody, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, CommittedEvent, Durability, Event,
-    EventPosition, MonitoredStream, MonitoredStreamItem, MonitoredStreamProgress,
-    MonitoredStreamStatus,
+    BlobBody, BlobId, BlobTreeId, BlobTreeNode, BlobTreeNodeId, CONTENT_ID_BYTES, CommittedEvent,
+    Durability, Event, EventPosition, MonitoredStream, MonitoredStreamItem,
+    MonitoredStreamProgress, MonitoredStreamStatus,
     storage::{
         Archive, ArchiveStream, BlobStore, CreatedDocument, DocumentId, NodePublication,
         ReferenceableStore, SeaStorage, Snapshot, SnapshotArchive, StorageComponents,
@@ -962,7 +962,7 @@ struct SnapshotRecord {
 
 impl SnapshotRecord {
     /// Payload bytes, excluding the common journal frame header; invariant across all valid snapshots.
-    const ENCODED_SIZE: usize = 1 + 8 + TREE_ID_BYTES;
+    const ENCODED_SIZE: usize = 1 + 8 + CONTENT_ID_BYTES;
 
     /// Encodes the persisted snapshot identity shared by both publication policies.
     fn encode(position: EventPosition, root: BlobTreeId) -> Vec<u8> {
@@ -980,7 +980,7 @@ impl Record for SnapshotRecord {
         }
         Ok(Self {
             position: EventPosition::new(u64::from_be_bytes(bytes[1..9].try_into().unwrap())),
-            root: decode_tree(&bytes[9..])?,
+            root: BlobTreeId::from_bytes(&bytes[9..]).unwrap(),
         })
     }
 
@@ -1160,10 +1160,8 @@ const EVENT_TAG: u8 = 3;
 const EVENT_ID_END: usize = 1 + size_of::<u64>();
 /// Event discriminator, identity, predecessor, and optional-tree presence flag.
 const EVENT_HEADER_BYTES: usize = EVENT_ID_END + size_of::<u64>() + 1;
-/// Persisted size of a content identity.
-const TREE_ID_BYTES: usize = 32;
 /// Largest framed event overhead, used for conservative admission accounting.
-const MAX_EVENT_OVERHEAD: usize = FRAME_HEADER + EVENT_HEADER_BYTES + TREE_ID_BYTES;
+const MAX_EVENT_OVERHEAD: usize = FRAME_HEADER + EVENT_HEADER_BYTES + CONTENT_ID_BYTES;
 
 /// Encodes one event identically for buffered reservation and durable append.
 fn encode_event(event: &Event, offset: u64, previous: u64) -> Vec<u8> {
@@ -1189,10 +1187,12 @@ fn decode_event(record: &[u8]) -> Result<CommittedEvent, FileStorageError> {
     let body = &record[EVENT_HEADER_BYTES..];
     let (blob_tree, payload) = match record[EVENT_HEADER_BYTES - 1] {
         0 => (None, body),
-        1 if body.len() >= TREE_ID_BYTES => (
-            Some(decode_tree(&body[..TREE_ID_BYTES])?),
-            &body[TREE_ID_BYTES..],
-        ),
+        1 => {
+            let (id, payload) = body
+                .split_first_chunk()
+                .ok_or(FileStorageError::Corrupt("event tree"))?;
+            (Some(BlobTreeId::from(*id)), payload)
+        }
         _ => return Err(FileStorageError::Corrupt("event tree")),
     };
     Ok(CommittedEvent {
@@ -1219,11 +1219,6 @@ fn event_previous(record: &[u8]) -> Result<u64, FileStorageError> {
         return Err(FileStorageError::Corrupt("event link order"));
     }
     Ok(previous)
-}
-
-/// Decodes a frame's tree identity; recovery checks actual dependency availability separately.
-fn decode_tree(bytes: &[u8]) -> Result<BlobTreeId, FileStorageError> {
-    BlobTreeId::from_bytes(bytes).map_err(|_| FileStorageError::Corrupt("tree identity"))
 }
 
 /// Independently usable immutable content component.

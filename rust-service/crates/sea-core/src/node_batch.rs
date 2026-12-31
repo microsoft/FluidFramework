@@ -1,6 +1,6 @@
 //! Shared local and wire bounds for dependency-ordered immutable publication.
 
-use crate::{BlobTreeId, BlobTreeNode, blob::CONTENT_ID_BYTES};
+use crate::{BlobTreeId, BlobTreeNode, CONTENT_ID_BYTES};
 use std::collections::HashMap;
 
 /// Includes duplicate inputs, even if only the first is published.

@@ -1,7 +1,7 @@
 //! Versioned, checked records shared by remote journal providers.
 
 use bytes::{BufMut, Bytes, BytesMut};
-use sea_core::{BlobTreeId, BlobTreeNode, Event, EventPosition, checksum};
+use sea_core::{BlobTreeId, BlobTreeNode, CONTENT_ID_BYTES, Event, EventPosition, checksum};
 
 use crate::{Error, Result};
 
@@ -129,5 +129,6 @@ fn take(bytes: &mut Bytes, count: usize) -> Result<Bytes> {
 
 /// Parses one content identity.
 fn get_tree(bytes: &mut Bytes) -> Result<BlobTreeId> {
-    BlobTreeId::from_bytes(&take(bytes, 32)?).map_err(|e| Error::corrupt(e.to_string()))
+    BlobTreeId::from_bytes(&take(bytes, CONTENT_ID_BYTES)?)
+        .map_err(|e| Error::corrupt(e.to_string()))
 }

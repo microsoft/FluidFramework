@@ -10,7 +10,7 @@ use bytes::Bytes;
 use zerocopy::{Immutable, IntoBytes};
 
 /// Encoded size of one identity, including its kind.
-pub(crate) const CONTENT_ID_BYTES: usize = 32;
+pub const CONTENT_ID_BYTES: usize = 32;
 const BLOB_DOMAIN: bool = false;
 const NODE_DOMAIN: bool = true;
 /// Bit of the first identity byte that holds the domain.
