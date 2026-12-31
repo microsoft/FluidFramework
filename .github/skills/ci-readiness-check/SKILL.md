@@ -1,8 +1,12 @@
 ---
 name: ci-readiness-check
-description: Use when the user explicitly asks for a CI check or to push their branch — e.g. "ci readiness", "check ci", "pre-push check", "ready for CI", "ci check", "ready to push", "push my changes", "push the branch", "let's push". Catches common CI failures before pushing — formatting, stale API reports, missing changesets, policy violations.
+description: Use when the user explicitly asks for a CI readiness check or a standalone branch push, such as "ready for CI", "pre-push check", or "push my changes". Not for pushes performed as part of native PR creation or Agent Merge.
 license: MIT
 ---
+
+This interactive workflow applies only to a direct user request.
+A push performed by native PR creation or an Agent Merge check-in does not trigger Step 1.
+If the user separately requests a readiness check, follow the steps below.
 
 <required>
 **You MUST ask the user the Step 1 mode-choice question before doing anything else.** Do not pick a mode for them. Do not default to a mode. Auto/autonomous mode does NOT authorize you to skip this question - being in auto mode is never a valid reason to bypass the prompt.
