@@ -227,4 +227,63 @@ describe("CollaborationSessionTracker", () => {
 			}
 		});
 	});
+
+	describe("count-only expiry checks", () => {
+		let session: ICollaborationSession;
+		let getClientCount: sinon.SinonStub<[string, string], Promise<number>>;
+
+		beforeEach(() => {
+			session = {
+				tenantId: "tenant",
+				documentId: "document",
+				firstClientJoinTime: Date.now() - 20 * 60 * 1000,
+				latestClientJoinTime: Date.now() - 20 * 60 * 1000,
+				lastClientLeaveTime: Date.now() - 15 * 60 * 1000,
+				telemetryProperties: {
+					hadWriteClient: true,
+					totalClientsJoined: 1,
+					maxConcurrentClients: 1,
+				},
+			};
+			getClientCount = sinon.stub<[string, string], Promise<number>>().resolves(0);
+			clientManager.getClientCount = getClientCount;
+			sessionManager.getSession.resolves(session);
+			sessionManager.iterateAllSessions.callsFake(async (callback) => [
+				await callback(session),
+			]);
+		});
+
+		it("uses an available count method without retrieving client details", async () => {
+			await sessionTracker.pruneInactiveSessions();
+			assert.equal(getClientCount.calledOnceWithExactly("tenant", "document"), true);
+			assert.equal(clientManager.getClients.called, false);
+			assert.equal(sessionManager.removeSession.calledOnce, true);
+		});
+
+		it("keeps a session when clients remain connected", async () => {
+			getClientCount.resolves(1);
+			await sessionTracker.pruneInactiveSessions();
+			assert.equal(clientManager.getClients.called, false);
+			assert.equal(sessionManager.removeSession.called, false);
+		});
+
+		it("still checks for a rejoin after an empty count", async () => {
+			sessionManager.getSession.resolves({
+				...session,
+				latestClientJoinTime: Date.now(),
+				lastClientLeaveTime: undefined,
+			});
+			await sessionTracker.pruneInactiveSessions();
+			assert.equal(getClientCount.calledOnce, true);
+			assert.equal(sessionManager.getSession.calledOnce, true);
+			assert.equal(sessionManager.removeSession.called, false);
+		});
+
+		it("does not remove a session when the count read fails", async () => {
+			getClientCount.rejects(new Error("Redis unavailable"));
+			await sessionTracker.pruneInactiveSessions();
+			assert.equal(clientManager.getClients.called, false);
+			assert.equal(sessionManager.removeSession.called, false);
+		});
+	});
 });

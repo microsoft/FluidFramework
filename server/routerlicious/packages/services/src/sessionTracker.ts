@@ -296,18 +296,17 @@ export class CollaborationSessionTracker implements ICollaborationSessionTracker
 		session: ICollaborationSession,
 		reason = "inactivity",
 	): Promise<void> {
-		const connectedClientsAfterTimeout = await this.clientManager.getClients(
-			session.tenantId,
-			session.documentId,
-		);
-		if (connectedClientsAfterTimeout.length > 0) {
+		const numConnectedClients = this.clientManager.getClientCount
+			? await this.clientManager.getClientCount(session.tenantId, session.documentId)
+			: (await this.clientManager.getClients(session.tenantId, session.documentId)).length;
+		if (numConnectedClients > 0) {
 			// If there are still clients connected, don't end the session.
 			// This can happen if the session end timer expires but a client reconnects before the session is ended.
 			// When that happens on a different or new Nexus instance, the session end timer is not cleared.
 			Lumberjack.verbose("Session end timer expired but clients are still connected", {
 				...getLumberBaseProperties(session.documentId, session.tenantId),
 				...session.telemetryProperties,
-				numConnectedClients: connectedClientsAfterTimeout.length,
+				numConnectedClients,
 			});
 			return;
 		}
@@ -325,7 +324,7 @@ export class CollaborationSessionTracker implements ICollaborationSessionTracker
 				...latestSessionInformation.telemetryProperties,
 				lastClientLeaveTime: latestSessionInformation.lastClientLeaveTime,
 				latestClientJoinTime: latestSessionInformation.latestClientJoinTime,
-				numConnectedClients: connectedClientsAfterTimeout.length,
+				numConnectedClients,
 			});
 			return;
 		}
