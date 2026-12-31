@@ -44,6 +44,10 @@ module.exports = (env) => {
 					{
 						test: /\.tsx?$/,
 						loader: require.resolve("ts-loader"),
+						options: {
+							// Skip declaration emit here; the separate tsc build already handles it.
+							compilerOptions: { composite: false, declaration: false, declarationMap: false },
+						},
 						resolve: {
 							// Required until all transitive dependencies are fully ESM.
 							// https://webpack.js.org/configuration/module/#resolvefullyspecified

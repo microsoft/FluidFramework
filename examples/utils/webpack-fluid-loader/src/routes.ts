@@ -15,11 +15,16 @@ import {
 	odspTokensCache,
 } from "@fluidframework/tool-utils/internal";
 import Axios from "axios";
-import express from "express";
 import nconf from "nconf";
 import type { Configuration as WebpackConfiguration } from "webpack";
 import type Server from "webpack-dev-server";
-import type { Configuration, ExpressRequestHandler, Middleware } from "webpack-dev-server";
+import type {
+	Configuration,
+	Middleware,
+	NextFunction,
+	Request,
+	Response,
+} from "webpack-dev-server";
 
 import { createBaseDevServerConfig, createBaseExampleConfig } from "./baseConfig.js";
 import { tinyliciousUrls } from "./getUrlResolver.js";
@@ -64,7 +69,7 @@ function getTestTenantCredentials(mode: "spo" | "spo-df"): {
 const beforeMiddlewares: Middleware[] = [
 	{
 		path: "/",
-		middleware: ((req, res, next) => {
+		middleware: (req: Request, res: Response, next: NextFunction) => {
 			// For some reason, this middleware is matching for other paths that it shouldn't.
 			// E.g. matching for "/new", causing infinite redirect.
 			if (req.originalUrl === "/") {
@@ -72,7 +77,7 @@ const beforeMiddlewares: Middleware[] = [
 			} else {
 				next();
 			}
-		}) as ExpressRequestHandler,
+		},
 	},
 ];
 
@@ -154,12 +159,12 @@ const makeAfterMiddlewares = (
 		);
 	}
 
-	let readyP: ((req: express.Request, res: express.Response) => Promise<boolean>) | undefined;
+	let readyP: ((req: Request, res: Response) => Promise<boolean>) | undefined;
 	if (options.mode === "spo-df" || options.mode === "spo") {
 		const { credentials, server } = getTestTenantCredentials(options.mode);
 		options.server = server;
 
-		readyP = async (req: express.Request, res: express.Response) => {
+		readyP = async (req, res) => {
 			if (req.baseUrl === "/favicon.ico") {
 				// ignore these
 				return false;
@@ -183,7 +188,7 @@ const makeAfterMiddlewares = (
 		};
 	}
 
-	const isReady = async (req, res): Promise<boolean> => {
+	const isReady = async (req: Request, res: Response): Promise<boolean> => {
 		if (readyP !== undefined) {
 			let canContinue = false;
 			try {
@@ -211,8 +216,7 @@ const makeAfterMiddlewares = (
 	const afterMiddlewares: Middleware[] = [
 		{
 			path: "/odspLogin",
-			// eslint-disable-next-line @typescript-eslint/no-misused-promises
-			middleware: async (req, res) => {
+			middleware: async (req: Request, res: Response) => {
 				if (options.mode !== "spo-df" && options.mode !== "spo") {
 					res.write("Mode must be spo or spo-df to login to ODSP.");
 					res.end();
@@ -231,8 +235,7 @@ const makeAfterMiddlewares = (
 		},
 		{
 			path: "/pushLogin",
-			// eslint-disable-next-line @typescript-eslint/no-misused-promises
-			middleware: async (req, res) => {
+			middleware: async (req: Request, res: Response) => {
 				if (options.mode !== "spo-df" && options.mode !== "spo") {
 					res.write("Mode must be spo or spo-df to login to Push.");
 					res.end();
@@ -256,8 +259,7 @@ const makeAfterMiddlewares = (
 			 * This is when user is trying to load an existing document. We try to load a Container with `id` as documentId.
 			 */
 			path: "/doc/:id",
-			// eslint-disable-next-line @typescript-eslint/no-misused-promises
-			middleware: async (req, res) => {
+			middleware: async (req: Request, res: Response) => {
 				const ready = await isReady(req, res);
 				if (ready) {
 					await fluid(req, res, baseDir, options);
@@ -267,7 +269,9 @@ const makeAfterMiddlewares = (
 		{
 			// Ignore favicon.ico urls.
 			path: "/favicon.ico",
-			middleware: ((req: express.Request, res) => res.end()) as ExpressRequestHandler,
+			middleware: (req: Request, res: Response) => {
+				res.end();
+			},
 		},
 		{
 			/**
@@ -277,8 +281,7 @@ const makeAfterMiddlewares = (
 			 * http://localhost:8080/doc/<id>.
 			 */
 			path: "/:id",
-			// eslint-disable-next-line @typescript-eslint/no-misused-promises
-			middleware: async (req: express.Request, res) => {
+			middleware: async (req: Request, res: Response) => {
 				const documentId = req.params.id;
 				// For testing orderer, we use the path: http://localhost:8080/testorderer. This will use the local storage
 				// instead of using actual storage service to which the connection is made. This will enable testing
@@ -377,6 +380,10 @@ export function commonExampleConfig(
 				{
 					test: /\.tsx?$/,
 					loader: tsLoaderPath,
+					options: {
+						// Skip declaration emit here; the separate tsc build already handles it.
+						compilerOptions: { composite: false, declaration: false, declarationMap: false },
+					},
 				},
 				{
 					test: /\.[cm]?js$/,
@@ -394,8 +401,8 @@ export function commonExampleConfig(
 }
 
 const fluid = async (
-	req: express.Request,
-	res: express.Response,
+	req: Request,
+	res: Response,
 	baseDir: string,
 	options: RouteOptions,
 ): Promise<void> => {

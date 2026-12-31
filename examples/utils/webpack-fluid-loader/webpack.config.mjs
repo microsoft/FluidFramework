@@ -28,6 +28,10 @@ export default {
 			{
 				test: /\.tsx?$/,
 				loader: "ts-loader",
+				options: {
+					// Skip declaration emit here; the separate tsc build already handles it.
+					compilerOptions: { composite: false, declaration: false, declarationMap: false },
+				},
 			},
 			{
 				test: /\.[cm]?js$/,

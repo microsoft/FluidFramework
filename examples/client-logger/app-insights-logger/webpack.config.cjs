@@ -29,6 +29,10 @@ module.exports = (env) => {
 				{
 					test: /\.tsx?$/,
 					loader: require.resolve("ts-loader"),
+					options: {
+						// Skip declaration emit here; the separate tsc build already handles it.
+						compilerOptions: { composite: false, declaration: false, declarationMap: false },
+					},
 				},
 			],
 		},

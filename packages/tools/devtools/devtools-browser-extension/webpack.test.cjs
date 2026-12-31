@@ -30,9 +30,14 @@ module.exports = (env) => {
 					test: /\.tsx?$/,
 					loader: "ts-loader",
 					options: {
-						// Test entries live outside the production rootDir and must be emitted for webpack.
 						compilerOptions: {
+							// e2e-tests/tsconfig.json is type-check only; Webpack needs JavaScript output.
 							noEmit: false,
+							// Skip declaration emit here; the separate tsc build already handles it.
+							composite: false,
+							declaration: false,
+							declarationMap: false,
+							// Use the package root so both e2e-tests/ and src/ are in scope.
 							rootDir: "..",
 						},
 					},

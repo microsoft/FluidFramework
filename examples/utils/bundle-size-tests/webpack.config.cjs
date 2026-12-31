@@ -53,6 +53,20 @@ class CompactStatsPlugin {
 const versionToReplace = process.env.SETVERSION_VERSION ?? pkg.version;
 const newVersion = versionToReplace.replace(/-\d+$/, "");
 
+const typescriptLoader = {
+	loader: "ts-loader",
+	options: {
+		compilerOptions: {
+			// Skip declaration emit here; the separate tsc build already handles it.
+			composite: false,
+			declaration: false,
+			declarationMap: false,
+			// Preserve the package root that TypeScript uses in composite mode.
+			rootDir: ".",
+		},
+	},
+};
+
 const webpackModuleRules = [
 	{
 		test: /packageVersion\.js$/,
@@ -67,7 +81,7 @@ const webpackModuleRules = [
 	},
 	{
 		test: /\.tsx?$/,
-		use: "ts-loader",
+		use: typescriptLoader,
 		exclude: /node_modules/,
 	},
 	{
@@ -78,12 +92,13 @@ const webpackModuleRules = [
 ];
 
 const forestProviderModuleRules = webpackModuleRules.map((rule) =>
-	rule.use === "ts-loader"
+	rule.use === typescriptLoader
 		? {
 				...rule,
 				use: {
-					loader: "ts-loader",
+					...typescriptLoader,
 					options: {
+						...typescriptLoader.options,
 						onlyCompileBundledFiles: true,
 					},
 				},
