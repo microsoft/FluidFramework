@@ -9,8 +9,11 @@ import type {
 	IRuntimeFactory,
 } from "@fluidframework/container-definitions/internal";
 import type { IContainerRuntime } from "@fluidframework/container-runtime-definitions/internal";
+import { createChildLogger, normalizeError } from "@fluidframework/telemetry-utils/internal";
 
 /**
+ * Creates a container runtime through separate creation and initialization hooks.
+ *
  * @legacy @beta
  */
 export abstract class RuntimeFactoryHelper<T = IContainerRuntime> implements IRuntimeFactory {
@@ -18,16 +21,37 @@ export abstract class RuntimeFactoryHelper<T = IContainerRuntime> implements IRu
 		return this;
 	}
 
+	/**
+	 * Creates and initializes a runtime for a new or existing container.
+	 * @remarks
+	 * If an initialization hook fails after {@link RuntimeFactoryHelper.preInitialize} returns,
+	 * attempts to dispose the runtime before propagating the original failure.
+	 * Disposal exceptions are logged without replacing the initialization failure.
+	 * @returns The initialized runtime. The caller takes ownership of its lifetime.
+	 */
 	public async instantiateRuntime(
 		context: IContainerContext,
 		existing: boolean,
 	): Promise<IRuntime> {
 		const runtime = await this.preInitialize(context, existing);
-		await (existing
-			? this.instantiateFromExisting(runtime)
-			: this.instantiateFirstTime(runtime));
-		await this.hasInitialized(runtime);
-		return runtime;
+		try {
+			await (existing
+				? this.instantiateFromExisting(runtime)
+				: this.instantiateFirstTime(runtime));
+			await this.hasInitialized(runtime);
+			return runtime;
+		} catch (error) {
+			// The loader cannot dispose this runtime until the factory returns it.
+			try {
+				runtime.dispose(normalizeError(error));
+			} catch (disposalError) {
+				createChildLogger({ logger: context.taggedLogger }).sendErrorEvent(
+					{ eventName: "RuntimeFactoryHelperDisposeException" },
+					disposalError,
+				);
+			}
+			throw error;
+		}
 	}
 
 	/**
