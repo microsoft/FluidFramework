@@ -404,6 +404,10 @@ export function createTreeCheckout(
 		 * Providing a newer finalized ancestor can enable optimizations that depend on finalized history.
 		 */
 		getFinalizedCommit?: () => GraphCommit<SharedTreeChange>;
+		/**
+		 * {@inheritDoc TreeCheckoutOptions.isRuntimeDisposed}
+		 */
+		isRuntimeDisposed?: () => boolean;
 	},
 ): TreeCheckout {
 	const schema = args?.schema ?? new TreeStoredSchemaRepository();
@@ -461,6 +465,7 @@ export function createTreeCheckout(
 		allowGroupedDetaches: args?.allowGroupedDetaches,
 		disposeForksAfterTransaction: true,
 		getFinalizedCommit: args?.getFinalizedCommit,
+		isRuntimeDisposed: args?.isRuntimeDisposed,
 	});
 }
 
@@ -568,6 +573,13 @@ export function assertValidConstraint(
  */
 export interface TreeCheckoutOptions {
 	/**
+	 * Checks whether the owning runtime has been disposed.
+	 * Deferred automatic schema upgrades stop when this returns true.
+	 * Forks inherit this check; standalone checkouts default to a check that returns false.
+	 */
+	readonly isRuntimeDisposed?: () => boolean;
+
+	/**
 	 * The branch whose changes are applied to the checkout's stored schema and forest.
 	 */
 	readonly branch: SharedTreeBranch<
@@ -658,6 +670,11 @@ export interface TreeCheckoutOptions {
  */
 export abstract class CheckoutBase implements ITreeCheckout {
 	public disposed = false;
+
+	/**
+	 * {@inheritDoc TreeCheckoutOptions.isRuntimeDisposed}
+	 */
+	public readonly isRuntimeDisposed: () => boolean;
 
 	/**
 	 * Logger for telemetry events related to this checkout.
@@ -817,7 +834,9 @@ export abstract class CheckoutBase implements ITreeCheckout {
 		allowGroupedDetaches = () => false,
 		disposeForksAfterTransaction = true,
 		getFinalizedCommit,
+		isRuntimeDisposed = () => false,
 	}: TreeCheckoutOptions) {
+		this.isRuntimeDisposed = isRuntimeDisposed;
 		this.#branch = branch;
 		this.isSharedBranch = isSharedBranch;
 		this.#changeFamily = changeFamily;
@@ -1804,6 +1823,7 @@ export abstract class CheckoutBase implements ITreeCheckout {
 			jsonValidator: this.#jsonValidator,
 			removedRoots: this.#removedRoots.clone(),
 			allowGroupedDetaches: this.#allowGroupedDetaches,
+			isRuntimeDisposed: this.isRuntimeDisposed,
 		});
 		this.#events.emit("fork", checkout);
 		return checkout;
