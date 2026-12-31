@@ -8,6 +8,7 @@ import { strict as assert } from "node:assert";
 import type { SessionId } from "@fluidframework/id-compressor";
 import { deepFreeze as deepFreezeBase } from "@fluidframework/test-runtime-utils/internal";
 import { BTree } from "@tylerbu/sorted-btree-es6";
+import { describeStress, StressMode } from "@fluid-private/stochastic-test-utils";
 
 import {
 	type CodecWriteOptions,
@@ -104,6 +105,16 @@ import {
 	assertModularChangesetsEqualIgnoreRebaseVersion,
 	Change,
 } from "./modularChangesetUtil.js";
+
+import {
+	atMost,
+	createNodCheckout,
+	moveAndRemoveEditGenerator,
+	numberEditGenerator,
+	rebaseOperations,
+	testSharedTreeAxioms,
+	// eslint-disable-next-line import-x/no-internal-modules
+} from "../../shared-tree/axiomatic/index.js";
 
 type SingleNodeChangeset = NodeId | undefined;
 const singleNodeRebaser: FieldChangeRebaser<SingleNodeChangeset> = {
@@ -1696,6 +1707,38 @@ describe("ModularChangeFamily", () => {
 		);
 
 		assertEqual(changes, [expectedChange.change]);
+	});
+
+	describeStress("axiom tests", ({ stressMode }) => {
+		// This suite exercises the logic that maintains additional information needed for backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
+		// Specifically, it tests edits that change the associated field of a (possibly detached) node where the associated source and destination fields may themselves be under a detached root.
+		testSharedTreeAxioms({
+			title: "move and remove over move and remove",
+			createCheckout: createNodCheckout,
+			prelude: {
+				length: 3,
+				generateOperations: atMost(1, moveAndRemoveEditGenerator),
+			},
+			generateOperations: rebaseOperations(moveAndRemoveEditGenerator, 3),
+			numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
+			numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
+			config: {},
+		});
+
+		// This suite exercises the logic that maintains additional information needed for backward compatibility with ModularChangeFamily formats older than ModularChangeFormatVersion.vDetachedRoots.
+		// Specifically, it tests nested edits under a node that may be concurrently detached (either directly or indirectly) via an operation that changes which field the node is associated with.
+		testSharedTreeAxioms({
+			createCheckout: createNodCheckout,
+			prelude: {
+				length: 3,
+				generateOperations: atMost(2, moveAndRemoveEditGenerator),
+			},
+			title: "nested changes over move and remove",
+			generateOperations: rebaseOperations(numberEditGenerator, 3),
+			numberOfEditsToVerifyCompositionApplication: stressMode === StressMode.Short ? 3 : 4,
+			numberOfEditsToVerifyCompositionAssociativity: stressMode === StressMode.Short ? 3 : 4,
+			config: {},
+		});
 	});
 });
 

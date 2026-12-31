@@ -73,6 +73,15 @@ import {
 	// eslint-disable-next-line import-x/no-internal-modules -- The feature-libraries index does not export the narrowing or widening changesets.
 } from "../../feature-libraries/schema-change-family/index.js";
 
+import {
+	and,
+	atMost,
+	createNodCheckout,
+	numberEditGenerator,
+	schemaEditGenerator,
+	testSharedTreeAxioms,
+} from "./axiomatic/index.js";
+
 const modularChanges: ModularChangeset[] = [];
 const codecOptions: CodecWriteOptions = {
 	jsonValidator: ajvValidator,
@@ -1414,5 +1423,23 @@ describe("SharedTreeChangeFamily", () => {
 		function apply(checkout: TreeCheckout, change: TaggedChange<SharedTreeChange>): void {
 			checkout.mainBranch.apply(change, CommitKind.Default, undefined);
 		}
+	});
+
+	// This suite tests the internal consistency of the SharedTreeChangeFamily rebaser layer.
+	testSharedTreeAxioms({
+		title: "axioms tests",
+		createCheckout: createNodCheckout,
+		generateOperations: and(atMost(1, schemaEditGenerator), atMost(1, numberEditGenerator)),
+		config: {},
+		knownFailures: {
+			// This failure to meet the expected axiom `B ↷ (A⁻¹ ○ A) <=> B` means that peers would be at risk of diverging if they attempted to leverage that axiom.
+			// For example, if one peer performs a rebase of `B` over `A⁻¹` then rebases the result over `A`, it may not end up with the same change as another peer that notices `(A⁻¹ ○ A)` should cancel out and thefore does not rebase `B` at all.
+			// To avoid such a divergence in practice, we ensure that all peers follow the same two rules:
+			// 1. Never rebase a branch/change over a branch that contains no concurrent edits. In other words, avoid empty sandwich rebases.
+			// 2. Always rebase a branch/change over a branch that contains concurrent edits, even when such edits may cancel out.
+			// Note: future versions of the SharedTreeChangeFamily may address this limitation. Even so, the current behavior must be preserved in order to maintain backward compatibility.
+			"rebase over empty sandwich":
+				"Rebasing a schema change (or rebasing over a schema change) drops the rebased change, so rebasing over its rollback and then the original cannot restore it.",
+		},
 	});
 });
