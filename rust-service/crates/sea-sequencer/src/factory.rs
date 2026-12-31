@@ -33,6 +33,7 @@ impl<Storage: SeaStorage> LocalSessionFactory<Storage> {
     }
 
     /// Configures structural node sizing when a host enforces its own transport limits.
+    /// Opened sessions and their clones enforce this complete frame budget before publishing any batch member.
     #[must_use]
     pub const fn with_node_frame_limit(mut self, limit: u32) -> Self {
         self.node_frame_limit = limit as usize;
@@ -146,6 +147,28 @@ mod tests {
         second.session.submit(submission(None)).await.unwrap();
         second.session.close().await.unwrap();
         first.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cloned_factory_and_session_enforce_the_host_frame_budget_before_publication() {
+        let runtime = sequencer().await;
+        let factory = LocalSessionFactory::new(runtime.clone()).with_node_frame_limit(64);
+        let opened = factory.clone().open_session(None).await.unwrap();
+        let writer = opened.session.clone();
+        let child = BlobTreeNode::default();
+        let parent = BlobTreeNode::new(vec![child.id().into(); 2]);
+        let batch = vec![child.clone(), parent];
+        assert_eq!(writer.node_frame_limit(), 64);
+        assert!(matches!(
+            writer.put_nodes(batch.clone()).await,
+            Err(SessionError::Rejected(_))
+        ));
+        let peer = runtime.open_session(None).await.unwrap();
+        assert!(peer.get_node(child.id()).await.is_err());
+        assert_eq!(
+            peer.put_nodes(batch).await.unwrap(),
+            sea_core::node_batch::UploadOutcome::Complete
+        );
     }
 
     #[tokio::test]

@@ -894,7 +894,7 @@ async fn admitted_inputs_do_not_retain_oversized_caller_backing() {
 
 #[tokio::test]
 async fn unavailable_tree_rejects_singleton_and_batch_before_storage_append() {
-    for batched in [false, true] {
+    for (batched, with_prefix) in [(false, false), (true, false), (true, true)] {
         let (storage, runtime) = fixture().await;
         let leader = member(&runtime).await;
         let writer = member(&runtime).await;
@@ -904,13 +904,21 @@ async fn unavailable_tree_rejects_singleton_and_batch_before_storage_append() {
             storage.events.arm(Failure::GateBefore);
             let mut blocked = Box::pin(leader.submit(submission(b"leader")));
             assert!(blocked.as_mut().now_or_never().is_none());
+            let mut prefix =
+                with_prefix.then(|| Box::pin(writer.submit(submission(b"valid prefix"))));
+            if let Some(pending) = &mut prefix {
+                assert!(pending.as_mut().now_or_never().is_none());
+            }
             let mut invalid = Box::pin(writer.submit(invalid));
             let mut suffix = Box::pin(writer.submit(submission(b"suffix")));
             assert!(invalid.as_mut().now_or_never().is_none());
             assert!(suffix.as_mut().now_or_never().is_none());
-            assert_eq!(runtime.pipeline.occupancy().0, 3);
+            assert_eq!(runtime.pipeline.occupancy().0, 3 + usize::from(with_prefix));
             storage.events.release.notify_one();
-            settles(blocked).await.unwrap();
+            let leader_position = settles(blocked).await.unwrap();
+            if let Some(prefix) = prefix {
+                assert!(settles(prefix).await.unwrap() > leader_position);
+            }
             assert!(matches!(
                 settles(invalid).await,
                 Err(SessionError::Rejected("event tree unavailable"))
@@ -924,7 +932,7 @@ async fn unavailable_tree_rejects_singleton_and_batch_before_storage_append() {
         }
         assert_eq!(
             storage.events.calls.load(Ordering::SeqCst),
-            usize::from(batched)
+            usize::from(batched) + usize::from(with_prefix)
         );
         assert_eq!(runtime.pipeline.occupancy(), (0, 0));
         assert!(matches!(
@@ -932,6 +940,26 @@ async fn unavailable_tree_rejects_singleton_and_batch_before_storage_append() {
             Err(SessionError::Closed)
         ));
     }
+}
+
+#[tokio::test]
+async fn oversized_charged_input_ends_only_its_membership_without_dispatch() {
+    let (storage, runtime) = fixture().await;
+    let writer = member(&runtime).await;
+    let peer = member(&runtime).await;
+    let mut input = submission(b"");
+    input.event.payload = Bytes::from(vec![0; 4 * 1024 * 1024]);
+    assert!(matches!(
+        writer.submit(input).await,
+        Err(SessionError::Rejected(_))
+    ));
+    assert!(matches!(
+        writer.clone().submit(submission(b"suffix")).await,
+        Err(SessionError::Closed)
+    ));
+    assert_eq!(storage.events.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.pipeline.occupancy(), (0, 0));
+    peer.submit(submission(b"independent")).await.unwrap();
 }
 
 #[tokio::test]
@@ -1510,6 +1538,39 @@ async fn failed_append_and_cancelled_ack_end_announced_prefix_before_later_work(
         assert_eq!(operations[0], Bytes::from_static(b"accepted"));
         assert_eq!(operations.len(), if cancelled { 2 } else { 1 });
     }
+}
+
+#[tokio::test]
+async fn unavailable_snapshot_dependencies_never_reach_publication() {
+    let (storage, runtime) = fixture().await;
+    let session = member(&runtime).await;
+    let at_event = session.submit(submission(b"boundary")).await.unwrap();
+    let root = session.put_blob(Bytes::new()).await.unwrap();
+    let _authority = session
+        .coordinate_snapshots(SnapshotParticipation::ClientSelected)
+        .await
+        .unwrap();
+    for invalid in [
+        SessionSnapshot {
+            root: BlobId::for_bytes(b"missing").into(),
+            at_event,
+        },
+        SessionSnapshot {
+            root,
+            at_event: EventPosition::new(u64::MAX),
+        },
+    ] {
+        assert!(matches!(
+            session.publish_snapshot(None, None, invalid).await,
+            Err(SessionError::InvalidSnapshotReference(_))
+        ));
+    }
+    assert_eq!(storage.snapshots.calls.load(Ordering::SeqCst), 0);
+    session
+        .publish_snapshot(None, None, SessionSnapshot { root, at_event })
+        .await
+        .unwrap();
+    assert_eq!(storage.snapshots.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

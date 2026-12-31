@@ -509,7 +509,7 @@ mod tests {
         let runtime = new_runtime().await;
         let raw = runtime.open_session(None).await.unwrap();
         let wrapped = EncryptionSession::new(raw.clone(), TestKeys::new());
-        let root = wrapped.put_blob(Bytes::new()).await.unwrap();
+        let root = wrapped.put_blob_body(Bytes::new().into()).await.unwrap();
         let submission = EventSubmission {
             reference: None,
             event: Event {
@@ -556,8 +556,20 @@ mod tests {
         assert_eq!(content.id(), root);
         assert!(matches!(content, BlobTreeItem::Blob { bytes, .. } if bytes.is_empty()));
         assert!(loaded.content.next().await.is_none());
+        let mut bodies = wrapped
+            .load_bodies(LoadStart::LatestSnapshot, BlobTreeHint::default())
+            .await
+            .unwrap();
+        let sea_core::BlobTreeBodyItem::Blob { id, body } =
+            bodies.content.next().await.unwrap().unwrap()
+        else {
+            panic!("expected snapshot leaf")
+        };
+        assert_eq!(BlobTreeId::from(id), root);
+        assert!(body.collect().await.unwrap().is_empty());
         let second = wrapped.submit(submission.clone()).await.unwrap();
         let suffix = next_event(&mut loaded.events).await;
+        assert_eq!(next_event(&mut bodies.events).await, suffix);
         assert_eq!(suffix.committed.position, second);
         assert_eq!(suffix.committed.event, submission.event);
         assert_eq!(loaded.events.progress().previous, Some(second));
@@ -690,6 +702,7 @@ mod tests {
 
     #[tokio::test]
     async fn batch_uses_stored_leaf_identities_even_after_reuploading_the_plaintext() {
+        use sea_core::factory::SessionFactory;
         use sea_core::node_batch::UploadOutcome;
 
         let runtime = new_runtime().await;
@@ -700,7 +713,10 @@ mod tests {
                 TestKeys::new(),
             ))
         };
-        let first = open(runtime.open_session(None).await.unwrap());
+        let factory =
+            sea_sequencer::factory::LocalSessionFactory::new(runtime).with_node_frame_limit(1024);
+        let first = open(factory.open_session(None).await.unwrap().session);
+        assert_eq!(first.node_frame_limit(), 1024);
         let second = open(remote.open_session(None).await.unwrap());
         let payload = Bytes::from_static(b"same plaintext");
         let original = first.put_blob(payload.clone()).await.unwrap();
@@ -818,11 +834,6 @@ mod tests {
             clone.submit(submission).await,
             Err(EncryptionError::Closed)
         ));
-        assert!(matches!(
-            session.announce_membership(Bytes::new()).await,
-            Err(EncryptionError::Closed)
-        ));
-        session.close().await.unwrap();
         let observer = runtime.open_session(None).await.unwrap();
         let mut events = observer.read(None, Some(EventPosition::new(2)));
         let mut kinds = Vec::new();
@@ -838,5 +849,10 @@ mod tests {
                 sea_core::archive::SessionEventKind::Left
             ]
         );
+        assert!(matches!(
+            session.announce_membership(Bytes::new()).await,
+            Err(EncryptionError::Closed)
+        ));
+        session.close().await.unwrap();
     }
 }

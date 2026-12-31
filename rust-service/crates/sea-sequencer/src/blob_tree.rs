@@ -354,6 +354,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn close_stops_traversal_but_not_an_already_yielded_body() {
+        let session = session().await;
+        let bytes = Bytes::from_static(b"first");
+        let first = session.put_blob_body(bytes.clone().into()).await.unwrap();
+        let second = session
+            .put_blob(Bytes::from_static(b"second"))
+            .await
+            .unwrap();
+        let mut content = session.open_blob_trees(vec![first, second], BlobTreeHint::default());
+        let BlobTreeBodyItem::Blob { body, .. } = content.next().await.unwrap().unwrap() else {
+            panic!("expected first leaf")
+        };
+        session.close().await.unwrap();
+        assert!(matches!(
+            content.next().await,
+            Some(Err(SessionError::Closed))
+        ));
+        assert!(content.next().await.is_none());
+        drop(content);
+        assert_eq!(body.collect().await.unwrap(), bytes);
+        assert!(matches!(
+            session.put_blob_body(Bytes::new().into()).await,
+            Err(sea_core::BlobUploadError::Source(SessionError::Closed))
+        ));
+    }
+
+    #[tokio::test]
     async fn oversized_first_root_makes_progress_and_later_roots_can_be_retried() {
         let session = session().await;
         let large = session
@@ -371,6 +398,12 @@ mod tests {
             .unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id(), large);
+        let mut reversed = session.open_blob_trees(vec![small, large], BlobTreeHint::default());
+        assert!(matches!(
+            reversed.next().await,
+            Some(Ok(BlobTreeBodyItem::Blob { id, .. })) if BlobTreeId::from(id) == small
+        ));
+        assert!(reversed.next().await.is_none());
         let items: Vec<_> = session
             .get_blob_trees(vec![small], BlobTreeHint::default())
             .try_collect()

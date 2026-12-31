@@ -476,6 +476,33 @@ async fn independent_invalidation_releases_unpolled_claims_and_wakes_active_read
 }
 
 #[tokio::test]
+async fn cancelled_checkpoint_terminates_cached_delivery_without_another_runtime_operation() {
+    let (storage, runtime) = fixture().await;
+    let author = member(&runtime).await;
+    let mut reader = author.read(None, None);
+    caught_up(&mut reader).await;
+    author.submit(submission(b"retained")).await.unwrap();
+    let pressure = runtime.live_cache_pressure().unwrap();
+    assert_eq!(pressure.current().unwrap().entries, 1);
+    storage.snapshots.arm(Failure::GateAfter);
+    let mut state = runtime.runtime.lock().await;
+    assert!(state.publish_checkpoint().now_or_never().is_none());
+    assert!(state.recovery_required);
+    assert!(matches!(
+        pressure.current(),
+        Err(SessionError::RecoveryRequired)
+    ));
+    assert_eq!(
+        runtime.live_cache_stats().unwrap(),
+        crate::session::LiveCacheStats::default()
+    );
+    assert!(matches!(
+        reader.next().now_or_never(),
+        Some(Some(Err(SessionError::RecoveryRequired)))
+    ));
+}
+
+#[tokio::test]
 async fn failed_reconciliation_terminates_cache_pressure_and_unpolled_retention() {
     for control in [false, true] {
         let (storage, runtime) = fixture().await;

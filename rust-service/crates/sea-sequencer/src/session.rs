@@ -1683,6 +1683,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn recovery_rejects_a_checkpoint_ahead_of_the_archive() {
+        let (_, view) = MemoryStorage::new().create_view().await.unwrap();
+        let checkpoint = checkpoint::Checkpoint {
+            applied_through: Some(EventPosition::new(1)),
+            ..checkpoint::Checkpoint::default()
+        };
+        view.publish_checkpoint(checkpoint.encode::<()>().unwrap())
+            .await
+            .unwrap();
+        assert!(matches!(
+            LocalSequencer::<MemoryStorage>::recover(view).await,
+            Err(SessionError::Corrupt("checkpoint exceeds archive head"))
+        ));
+    }
+
+    #[tokio::test]
     async fn checkpoint_at_head_recovers_without_live_policy_history() {
         let storage = MemoryStorage::new();
         let (id, runtime) = create_sequencer(&storage).await;
@@ -2100,6 +2116,7 @@ mod tests {
             .publish_snapshot(None, Some(new_fence), snapshot)
             .await
             .unwrap();
+        let skipped = second.submit(submission(b"skipped")).await.unwrap();
         let next_position = second.submit(submission(b"next")).await.unwrap();
         let next = SessionSnapshot {
             root,
@@ -2115,6 +2132,19 @@ mod tests {
             .publish_snapshot(Some(initial), Some(new_fence), next)
             .await
             .unwrap();
+        assert!(matches!(
+            first
+                .publish_snapshot(
+                    Some(next_position),
+                    Some(new_fence),
+                    SessionSnapshot {
+                        root,
+                        at_event: skipped
+                    },
+                )
+                .await,
+            Err(SessionError::Rejected(_))
+        ));
         first
             .publish_snapshot(None, Some(new_fence), snapshot)
             .await
@@ -2123,19 +2153,21 @@ mod tests {
             .put_blob(Bytes::from_static(b"different"))
             .await
             .unwrap();
-        assert!(
+        assert!(matches!(
             first
                 .publish_snapshot(
-                    None,
+                    Some(next_position),
                     Some(new_fence),
                     SessionSnapshot {
                         root: different,
                         at_event: snapshot.at_event
                     }
                 )
-                .await
-                .is_err()
-        );
+                .await,
+            Err(SessionError::Rejected(
+                "snapshot position already has a different root"
+            ))
+        ));
         assert_registration_replacement(&first, nomination, root, initial, new_fence).await;
     }
 
@@ -2155,21 +2187,77 @@ mod tests {
             .await
             .unwrap();
         drop(nomination);
-        assert!(replacement.next().await.unwrap().unwrap().fence.is_some());
+        let fence = replacement.next().await.unwrap().unwrap().fence.unwrap();
+        assert_ne!(fence, new_fence);
+        let retry = SessionSnapshot {
+            root,
+            at_event: initial,
+        };
+        first
+            .publish_snapshot(None, Some(fence), retry)
+            .await
+            .unwrap();
         drop(replacement);
         assert!(
             first
-                .publish_snapshot(
-                    None,
-                    Some(new_fence),
-                    SessionSnapshot {
-                        root,
-                        at_event: initial
-                    }
-                )
+                .publish_snapshot(None, Some(fence), retry)
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn read_only_observes_publication_without_competing_for_nomination() {
+        let (_, runtime) = create_sequencer(&MemoryStorage::new()).await;
+        let observer = member(&runtime).await;
+        let earlier = member(&runtime).await;
+        let later = member(&runtime).await;
+        let mut updates = observer
+            .coordinate_snapshots(SnapshotParticipation::ReadOnly)
+            .await
+            .unwrap();
+        let mut later_updates = later
+            .coordinate_snapshots(SnapshotParticipation::SeaSelected)
+            .await
+            .unwrap();
+        let old = later_updates.next().await.unwrap().unwrap().fence.unwrap();
+        let mut earlier_updates = earlier
+            .coordinate_snapshots(SnapshotParticipation::SeaSelected)
+            .await
+            .unwrap();
+        let fence = earlier_updates
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .fence
+            .unwrap();
+        assert_ne!(old, fence);
+        assert_eq!(later_updates.next().await.unwrap().unwrap().fence, None);
+        let snapshot = SessionSnapshot {
+            root: earlier.put_blob(Bytes::new()).await.unwrap(),
+            at_event: earlier.submit(submission(b"boundary")).await.unwrap(),
+        };
+        for supplied in [None, Some(fence)] {
+            assert!(matches!(
+                observer.publish_snapshot(None, supplied, snapshot).await,
+                Err(SessionError::Rejected(_))
+            ));
+        }
+        earlier
+            .publish_snapshot(None, Some(fence), snapshot)
+            .await
+            .unwrap();
+        let update = updates.next().await.unwrap().unwrap();
+        assert_eq!(update.latest, Some(snapshot.at_event));
+        assert_eq!(update.fence, None);
+        earlier.revoke_snapshot_publisher().await.unwrap();
+        let next = later_updates.next().await.unwrap().unwrap().fence.unwrap();
+        assert_ne!(next, old);
+        earlier
+            .submit(submission(b"author still live"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
