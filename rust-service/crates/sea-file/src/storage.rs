@@ -508,7 +508,7 @@ impl Opening {
         Ok(keys.into_iter().all(|key| pending.contains_key(&key)))
     }
     /// Rejects new mutations once factory shutdown or terminal failure has begun.
-    fn admission(&self) -> Result<(), FileStorageError> {
+    fn check_admission(&self) -> Result<(), FileStorageError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(FileStorageError::Rejected("storage is shut down"));
         }
@@ -681,7 +681,10 @@ impl Opening {
     }
 
     /// Checks document provenance before consulting membership.
-    fn compatible<Identity>(&self, handle: &FileHandle<Identity>) -> Result<(), FileStorageError> {
+    fn check_origin<Identity>(
+        &self,
+        handle: &FileHandle<Identity>,
+    ) -> Result<(), FileStorageError> {
         if handle.document == self.path {
             Ok(())
         } else {
@@ -773,7 +776,7 @@ impl State {
         }
         if let Some(head) = nonzero_position(state.snapshot_head) {
             let root = state
-                .snapshot(head)?
+                .snapshot_root(head)?
                 .ok_or(FileStorageError::Corrupt("snapshot head"))?;
             if !state.has_event(head)? || !state.contains(root)? {
                 return Err(FileStorageError::Corrupt("snapshot dependency"));
@@ -835,7 +838,10 @@ impl State {
     }
 
     /// Fetches an application snapshot root by its event position.
-    fn snapshot(&self, position: EventPosition) -> Result<Option<BlobTreeId>, FileStorageError> {
+    fn snapshot_root(
+        &self,
+        position: EventPosition,
+    ) -> Result<Option<BlobTreeId>, FileStorageError> {
         Ok(RecordArchive::<SnapshotRecord>::new(self)
             .floor(Some(position))?
             .filter(|record| record.position == position)
@@ -1274,7 +1280,7 @@ impl ReferenceableStore for FileBlobs {
         self.0.query(move || component.resolve_blocking(id)).await
     }
     async fn ensure_available(&self, handle: &Self::Handle) -> Result<(), Self::Error> {
-        self.0.compatible(handle)?;
+        self.0.check_origin(handle)?;
         if self.0.all_pending([Key::Content(handle.id)])? {
             return Ok(());
         }
@@ -1304,7 +1310,7 @@ impl BlobStore for FileBlobs {
     }
 
     async fn put_blob(&self, payload: Bytes) -> Result<Self::Handle, Self::Error> {
-        self.0.admission()?;
+        self.0.check_admission()?;
         let _preparation = self
             .0
             .preparation
@@ -1335,7 +1341,7 @@ impl BlobStore for FileBlobs {
         &self,
         node: BlobTreeNode,
     ) -> Result<NodePublication<Self::Handle, Self::Error>, Self::Error> {
-        self.0.admission()?;
+        self.0.check_admission()?;
         // A conservative charge for the node, its encoding and bookkeeping.
         let charge = node.encoded_len().saturating_mul(3).saturating_add(128);
         let preparation = self.0.preparation.reserve(charge)?;
@@ -1406,7 +1412,7 @@ impl ReferenceableStore for FileEvents {
         self.0.query(move || component.resolve_blocking(id)).await
     }
     async fn ensure_available(&self, handle: &Self::Handle) -> Result<(), Self::Error> {
-        self.0.compatible(handle)?;
+        self.0.check_origin(handle)?;
         if self.0.all_pending([Key::Event(handle.id)])? {
             return Ok(());
         }
@@ -1444,7 +1450,7 @@ impl Archive for FileEvents {
         if values.is_empty() {
             return Vec::new();
         }
-        if let Err(error) = self.0.admission() {
+        if let Err(error) = self.0.check_admission() {
             return vec![Err(error)];
         }
         let count = values.len();
@@ -1614,10 +1620,10 @@ impl Archive for FileSnapshots {
     type Append = Self::Item;
     type AppendResult = ();
     async fn append(&self, snapshot: Self::Append) -> Result<(), Self::Error> {
-        self.0.admission()?;
+        self.0.check_admission()?;
         if let Some(executor) = &self.0.buffered {
-            self.0.compatible(&snapshot.root)?;
-            self.0.compatible(&snapshot.at_event)?;
+            self.0.check_origin(&snapshot.root)?;
+            self.0.check_origin(&snapshot.at_event)?;
             let component = self.clone();
             let root = snapshot.root.id;
             let position = snapshot.at_event.id;
@@ -1705,7 +1711,7 @@ impl sea_core::storage::CheckpointStore for FileCheckpoint {
         self.0.query(move || component.checkpoint_blocking()).await
     }
     async fn publish_checkpoint(&self, checkpoint: Bytes) -> Result<(), Self::Error> {
-        self.0.admission()?;
+        self.0.check_admission()?;
         if checkpoint.is_empty() {
             return Err(FileStorageError::Rejected("empty internal checkpoint"));
         }
@@ -1848,7 +1854,7 @@ impl FileBlobs {
         &self,
         handle: &FileHandle<BlobTreeId>,
     ) -> Result<(), FileStorageError> {
-        self.0.compatible(handle)?;
+        self.0.check_origin(handle)?;
         if self.0.published()?.contains(handle.id)? {
             Ok(())
         } else {
@@ -1942,7 +1948,7 @@ impl FileEvents {
         &self,
         handle: &FileHandle<EventPosition>,
     ) -> Result<(), FileStorageError> {
-        self.0.compatible(handle)?;
+        self.0.check_origin(handle)?;
         if self.0.published()?.has_event(handle.id)? {
             Ok(())
         } else {
@@ -1954,8 +1960,8 @@ impl FileEvents {
 impl FileSnapshots {
     /// Validates dependencies and position advancement before persisting and publishing a snapshot.
     fn append_blocking(&self, snapshot: &FileSnapshot) -> Result<(), FileStorageError> {
-        self.0.compatible(&snapshot.root)?;
-        self.0.compatible(&snapshot.at_event)?;
+        self.0.check_origin(&snapshot.root)?;
+        self.0.check_origin(&snapshot.at_event)?;
         let mut state = self.0.published()?;
         let position = snapshot.at_event.id;
         if !state.contains(snapshot.root.id)? || !state.has_event(position)? {
@@ -2002,7 +2008,7 @@ impl FileSnapshots {
         Ok(self
             .0
             .published()?
-            .snapshot(position)?
+            .snapshot_root(position)?
             .map(|root| self.0.snapshot(position, root)))
     }
     /// Selects the last snapshot within an inclusive bound, or the latest when unbounded.

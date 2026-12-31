@@ -19,7 +19,7 @@ use sea_core::{
 };
 
 /// Decodes data while leaving the source's positions, progress, and error classification intact.
-fn decode<Error: sea_core::ClassifiedError>(
+fn decode_events<Error: sea_core::ClassifiedError>(
     source: ArchiveStream<SessionCommittedEvent, EventPosition, Error>,
 ) -> ArchiveStream<SessionCommittedEvent, EventPosition, CompressionError<Error>> {
     map_monitored_stream(
@@ -58,7 +58,7 @@ impl<Session: SeaArchive> SeaArchive for CompressionSession<Session> {
         after: Option<EventPosition>,
         stop: Option<EventPosition>,
     ) -> ArchiveStream<SessionCommittedEvent, EventPosition, Self::Error> {
-        decode(self.inner.read(after, stop))
+        decode_events(self.inner.read(after, stop))
     }
     async fn load(
         &self,
@@ -73,7 +73,7 @@ impl<Session: SeaArchive> SeaArchive for CompressionSession<Session> {
         Ok(SessionLoad {
             snapshot: loaded.snapshot,
             content: decode_content(loaded.content),
-            events: decode(loaded.events),
+            events: decode_events(loaded.events),
         })
     }
     async fn get_snapshot(&self, start: LoadStart) -> Result<Option<SessionSnapshot>, Self::Error> {

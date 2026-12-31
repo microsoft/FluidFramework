@@ -99,13 +99,13 @@ impl Record {
                 let tag = take(&mut payload, 1)?[0];
                 let blob_tree = match tag {
                     0 => None,
-                    1 => Some(get_tree(&mut payload)?),
+                    1 => Some(take_tree_id(&mut payload)?),
                     _ => return Err(Error::corrupt("event tree tag")),
                 };
                 Ok(Self::Event(Event { payload, blob_tree }))
             }
             3 => {
-                let root = get_tree(&mut payload)?;
+                let root = take_tree_id(&mut payload)?;
                 let number =
                     u64::from_be_bytes(take(&mut payload, 8)?[..].try_into().expect("eight bytes"));
                 if number == 0 || !payload.is_empty() {
@@ -128,7 +128,7 @@ fn take(bytes: &mut Bytes, count: usize) -> Result<Bytes> {
 }
 
 /// Parses one content identity.
-fn get_tree(bytes: &mut Bytes) -> Result<BlobTreeId> {
+fn take_tree_id(bytes: &mut Bytes) -> Result<BlobTreeId> {
     BlobTreeId::from_bytes(&take(bytes, CONTENT_ID_BYTES)?)
         .map_err(|e| Error::corrupt(e.to_string()))
 }

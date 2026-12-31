@@ -211,7 +211,7 @@ impl<J: Journal> State<J> {
             let encoded = match prepared {
                 Ok(encoded) => encoded,
                 Err(error) => {
-                    if self.commit_events(&mut group, &mut output).await {
+                    if self.flush_group(&mut group, &mut output).await {
                         output.push(Err(error));
                     }
                     return output;
@@ -220,7 +220,7 @@ impl<J: Journal> State<J> {
             if (group.len() == MAX_BATCH_RECORDS || bytes + encoded.len() + 4 > MAX_BATCH_BYTES)
                 && !group.is_empty()
             {
-                if !self.commit_events(&mut group, &mut output).await {
+                if !self.flush_group(&mut group, &mut output).await {
                     return output;
                 }
                 bytes = 0;
@@ -228,12 +228,12 @@ impl<J: Journal> State<J> {
             bytes += encoded.len() + 4;
             group.push((record, encoded));
         }
-        self.commit_events(&mut group, &mut output).await;
+        self.flush_group(&mut group, &mut output).await;
         output
     }
 
     /// Adds successful positions or the uncertain attempted prefix to the caller's results.
-    async fn commit_events(
+    async fn flush_group(
         &mut self,
         group: &mut Vec<(Record, Bytes)>,
         output: &mut Vec<Result<EventPosition>>,

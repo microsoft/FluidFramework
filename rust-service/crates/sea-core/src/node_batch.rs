@@ -35,12 +35,13 @@ pub fn fitting_prefix(
     let mut bytes = HEADER + 2;
     let mut nodes = 0;
     for count in counts.into_iter().take(MAX_NODES) {
-        let Some(next) = count.checked_mul(CONTENT_ID_BYTES).and_then(|n| {
+        let Some(next) = count.checked_mul(CONTENT_ID_BYTES).and_then(|node_len| {
             u32::try_from(count).ok()?;
-            let length = (usize::BITS - (n | 1).leading_zeros()).div_ceil(7) as usize;
-            (n.checked_add(HEADER + CONTENT_ID_BYTES + length)? <= limit).then_some(())?;
+            let varint_len = (usize::BITS - (node_len | 1).leading_zeros()).div_ceil(7) as usize;
+            (node_len.checked_add(HEADER + CONTENT_ID_BYTES + varint_len)? <= limit)
+                .then_some(())?;
             bytes
-                .checked_add(NODE_HEADER + n)
+                .checked_add(NODE_HEADER + node_len)
                 .filter(|total| *total <= limit)
         }) else {
             if nodes == 0 {

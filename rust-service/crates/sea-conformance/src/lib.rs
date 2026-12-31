@@ -164,7 +164,7 @@ pub async fn run_view_conformance<Storage: SeaStorage>(storage: &Storage) {
         .await
         .expect("empty live load");
     assert!(beginning.snapshot.is_none());
-    let root = publish_tree::<Storage>(&view).await;
+    let root = check_tree_publication::<Storage>(&view).await;
     let root_id = root.id();
     let first = view
         .append(Bytes::from_static(b"same"), None)
@@ -278,7 +278,7 @@ async fn assert_reopened_history<Storage: SeaStorage>(
 }
 
 /// Publishes and resolves a complete content tree for a direct view.
-async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<Storage> {
+async fn check_tree_publication<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<Storage> {
     let leaf = view
         .blobs()
         .put_blob(Bytes::from_static(b"state"))
@@ -289,12 +289,12 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
         .put_node(BlobTreeNode::default())
         .await
         .expect("empty node");
-    let missing = sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"missing"));
-    let incomplete = BlobTreeNode::new(vec![empty.id(), leaf.id(), missing]);
-    let absent = sea_core::BlobTreeId::from(incomplete.id());
+    let missing_blob = sea_core::BlobTreeId::from(sea_core::BlobId::for_bytes(b"missing"));
+    let incomplete = BlobTreeNode::new(vec![empty.id(), leaf.id(), missing_blob]);
+    let missing_node = sea_core::BlobTreeId::from(incomplete.id());
     assert!(view.blobs().put_node(incomplete.clone()).await.is_err());
-    let parent = BlobTreeNode::new(vec![absent, absent]);
-    for (node, expected) in [(&incomplete, missing), (&parent, absent)] {
+    let parent = BlobTreeNode::new(vec![missing_node, missing_node]);
+    for (node, expected) in [(&incomplete, missing_blob), (&parent, missing_node)] {
         assert!(
             matches!(view.blobs().publish_node(node.clone()).await.unwrap(),
             NodePublication::Missing(id, _) if id == expected)
@@ -309,7 +309,7 @@ async fn publish_tree<Storage: SeaStorage>(view: &View<Storage>) -> BlobHandle<S
     }
     assert!(
         view.blobs()
-            .resolve(absent)
+            .resolve(missing_node)
             .await
             .expect("resolve missing tree")
             .is_none()

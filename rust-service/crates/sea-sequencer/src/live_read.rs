@@ -270,7 +270,7 @@ async fn drive_retained<Storage: SeaStorage + 'static>(
         };
         // Poll an installed control once under its original serialization, then release both guards.
         let result = {
-            let mut settlement = std::pin::pin!(runtime.settle_pending());
+            let mut settlement = std::pin::pin!(runtime.settle_control());
             std::future::poll_fn(|context| {
                 std::task::Poll::Ready(std::future::Future::poll(settlement.as_mut(), context))
             })

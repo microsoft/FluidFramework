@@ -128,7 +128,7 @@ impl Drop for AppendGuard {
 }
 
 /// One retained control mutation and its optional encoded event.
-struct Pending<Error> {
+struct PendingControl<Error> {
     /// Owned backend work; never dropped merely because its requesting future was dropped.
     future: MutationFuture<Error>,
     /// Encoded event used to rebuild authoritative state after settlement.
@@ -161,7 +161,7 @@ struct Runtime<Storage: SeaStorage> {
     /// Durable document-wide admission floor restored from ordered committed metadata.
     minimum_reference: Option<EventPosition>,
     /// Retained lifecycle or snapshot mutation; application batches belong to the pipeline.
-    pending: Option<Pending<Storage::Error>>,
+    pending_control: Option<PendingControl<Storage::Error>>,
     /// A failed reconciliation prevents mutation or a false terminal departure.
     recovery_required: bool,
     /// Publisher state is synchronous so dropping a stream can revoke its authority immediately.
@@ -492,7 +492,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         };
         let view = self.view()?;
         let input = event.clone();
-        self.pending = Some(Pending {
+        self.pending_control = Some(PendingControl {
             event: Some(event),
             future: self.retain_control(Box::pin(async move {
                 append_once::<Storage>(&view, input).await
@@ -501,7 +501,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
         if let Some(cache) = &self.live_cache {
             cache.notify();
         }
-        self.settle_pending().await?;
+        self.settle_control().await?;
         Ok(self.applied_through.expect("settled membership position"))
     }
 
@@ -524,7 +524,7 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
 
     /// Drives a retained mutation to settlement before allowing another state-dependent operation.
     async fn settle(&mut self) -> Result<(), SessionError<Storage::Error>> {
-        let result = self.settle_pending().await;
+        let result = self.settle_control().await;
         if self.recovery_required {
             return result;
         }
@@ -541,13 +541,13 @@ impl<Storage: SeaStorage + 'static> Runtime<Storage> {
     }
 
     /// Settles only backend work; callers drain failed memberships before admitting new work.
-    async fn settle_pending(&mut self) -> Result<(), SessionError<Storage::Error>> {
+    async fn settle_control(&mut self) -> Result<(), SessionError<Storage::Error>> {
         if self.recovery_required {
             return Err(SessionError::RecoveryRequired);
         }
-        if let Some(pending) = &mut self.pending {
+        if let Some(pending) = &mut self.pending_control {
             let result = pending.future.as_mut().await;
-            let pending = self.pending.take().expect("settled mutation");
+            let pending = self.pending_control.take().expect("settled mutation");
             if matches!(
                 &result,
                 Err(SessionError::RecoveryRequired | SessionError::Corrupt(_))
@@ -745,7 +745,7 @@ impl<Storage: SeaStorage + 'static> LocalSequencer<Storage> {
             since_checkpoint: 0,
             session_id_reserved_through: recovered.session_id_reserved_through,
             next_session: recovered.session_id_reserved_through.checked_add(1),
-            pending: None,
+            pending_control: None,
             recovery_required: false,
             publishers: Arc::new(std::sync::Mutex::new(Publishers::default())),
         };
@@ -925,7 +925,7 @@ impl<Storage: SeaStorage + 'static> LocalSession<Storage> {
         let admission = self.admission.lock().await;
         let needs_settlement = {
             let runtime = self.sequencer.runtime.lock().await;
-            runtime.pending.is_some()
+            runtime.pending_control.is_some()
                 || runtime
                     .members
                     .values()
@@ -1253,7 +1253,7 @@ impl<Storage: SeaStorage + 'static> SeaSnapshotCoordinator for LocalSession<Stor
             ));
         }
         let input = Snapshot { root, at_event };
-        runtime.pending = Some(Pending {
+        runtime.pending_control = Some(PendingControl {
             event: None,
             future: runtime.retain_control(Box::pin(async move {
                 match view.publish_snapshot(&input).await {

@@ -102,7 +102,7 @@ where
             protocol::Request::OpenAuthorStream { .. } => protocol::Response::Acknowledged,
             protocol::Request::Submit { .. }
             | protocol::Request::AnnounceMembership { .. }
-            | protocol::Request::Close => match self.request_inner(request).await {
+            | protocol::Request::Close => match self.single_response(request).await {
                 Ok(response) | Err(response) => response,
             },
             _ => invalid("request is not valid on an open author stream"),
@@ -150,7 +150,7 @@ where
                     Ok(response) | Err(response) => response,
                 }
             }
-            protocol::Request::LatestSnapshot => match self.request_inner(request).await {
+            protocol::Request::LatestSnapshot => match self.single_response(request).await {
                 Ok(response) | Err(response) => response,
             },
             _ => invalid("request is not valid on an open snapshot stream"),
@@ -183,22 +183,22 @@ where
     ) -> Result<SeaContentStream, protocol::Response> {
         if let protocol::Request::GetBlobTrees { roots, hint } = request {
             let hint = hint.decode().map_err(|error| invalid(&error.to_string()))?;
-            let first = roots.first().copied();
+            let required_root = roots.first().copied();
             let items = self.session.open_blob_trees(roots, hint);
             return Ok(Box::pin(stream::unfold(
-                (items, first, false),
-                |(mut items, first, done)| async move {
+                (items, required_root, false),
+                |(mut items, required_root, done)| async move {
                     if done {
                         return None;
                     }
                     let error = match items.next().await {
-                        Some(Ok(item)) if first.is_none_or(|id| id == item.id()) => {
+                        Some(Ok(item)) if required_root.is_none_or(|id| id == item.id()) => {
                             let response = blob_tree_to_wire(item, usize::MAX)
                                 .unwrap_or_else(oversized_content);
                             return Some((response, (items, None, false)));
                         }
                         Some(Err(error)) => error_response(error),
-                        None if first.is_none() => return None,
+                        None if required_root.is_none() => return None,
                         _ => invalid("content traversal omitted its first root"),
                     };
                     Some((error.into(), (items, None, true)))
@@ -212,7 +212,7 @@ where
             );
             return Ok(Box::pin(stream.map(|item| event_response(item).into())));
         }
-        self.request_inner(request).await.map(|response| {
+        self.single_response(request).await.map(|response| {
             Box::pin(stream::once(async move { response.into() })) as SeaContentStream
         })
     }
@@ -291,7 +291,7 @@ where
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn request_inner(
+    async fn single_response(
         &self,
         request: protocol::Request,
     ) -> Result<protocol::Response, protocol::Response> {

@@ -310,7 +310,10 @@ fn display(error: impl std::fmt::Display) -> String {
 }
 
 /// Chooses concrete factory and session types before entering the common paced workload.
-async fn select<Storage: SeaStorage + 'static>(storage: Storage, mode: &str) -> Result<(), String> {
+async fn run_factory_mode<Storage: SeaStorage + 'static>(
+    storage: Storage,
+    mode: &str,
+) -> Result<(), String> {
     match mode {
         "direct" => exercise(storage, LocalSessionFactory::new).await,
         "pass-through" => {
@@ -351,16 +354,16 @@ async fn main() -> Result<(), String> {
     let path = Path::new(directory);
     std::fs::create_dir(path).map_err(display)?;
     match backend.as_str() {
-        "memory" => select(MemoryStorage::new(), mode).await,
+        "memory" => run_factory_mode(MemoryStorage::new(), mode).await,
         "buffered-file" => {
-            select(
+            run_factory_mode(
                 sea_file::buffered::FileStorage::open(path).map_err(display)?,
                 mode,
             )
             .await
         }
         "durable-file" => {
-            select(
+            run_factory_mode(
                 sea_file::durable::DurableStorage::open(path).map_err(display)?,
                 mode,
             )

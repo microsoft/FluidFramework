@@ -26,9 +26,9 @@ struct Service {
     /// Current exclusive owner, released only by explicit close.
     owned: bool,
     /// Commit once, then never resolve the request future.
-    pause: bool,
+    pause_after_commit: bool,
     /// Commit once, then return an uncertain result.
-    ambiguous: bool,
+    lose_ack: bool,
     /// Actual provider commit group sizes, not caller batch lengths.
     groups: Vec<usize>,
     /// Actual requested page sizes and retained bytes.
@@ -62,7 +62,7 @@ impl Service {
 impl Connection {
     /// Models an atomic provider group whose acknowledgment can be interrupted or lost.
     async fn publish(&mut self, records: Vec<Bytes>) -> Result<Vec<u64>> {
-        let (locations, pause, ambiguous) = {
+        let (locations, pause_after_commit, lose_ack) = {
             let mut service = self.0.lock().unwrap();
             let start = service.records.len() as u64;
             let locations = service
@@ -71,12 +71,12 @@ impl Connection {
                 .unwrap_or_else(|| (start..start + records.len() as u64).collect());
             service.groups.push(records.len());
             service.records.extend(records);
-            (locations, service.pause, service.ambiguous)
+            (locations, service.pause_after_commit, service.lose_ack)
         };
-        if pause {
+        if pause_after_commit {
             std::future::pending::<()>().await;
         }
-        if ambiguous {
+        if lose_ack {
             return Err(Error::new(ErrorKind::Ambiguous, "lost acknowledgment"));
         }
         Ok(locations)
@@ -286,8 +286,8 @@ async fn interrupted_group_poisons_head_and_prefetched_reads_until_recovery() {
         assert_eq!(stream.progress().previous.unwrap().get(), 1);
         {
             let mut backend = service.lock().unwrap();
-            backend.pause = cancelled;
-            backend.ambiguous = !cancelled;
+            backend.pause_after_commit = cancelled;
+            backend.lose_ack = !cancelled;
         }
         {
             let append = view.append_batch(vec![(Bytes::new(), None); 129]);
@@ -389,8 +389,8 @@ async fn uncertain_and_cancelled_appends_poison_heads_until_fenced_recovery() {
         let (id, view) = storage.create_view().await.unwrap();
         {
             let mut backend = service.lock().unwrap();
-            backend.pause = cancelled;
-            backend.ambiguous = !cancelled;
+            backend.pause_after_commit = cancelled;
+            backend.lose_ack = !cancelled;
         }
         {
             let append = view.append(Bytes::from_static(b"may commit"), None);
@@ -518,7 +518,7 @@ async fn recovery_and_page_fetch_require_live_ownership() {
 async fn flush_and_shutdown_wait_for_admitted_mutations() {
     let (service, storage) = Service::default().fixture();
     let (_, view) = storage.create_view().await.unwrap();
-    service.lock().unwrap().pause = true;
+    service.lock().unwrap().pause_after_commit = true;
     let mut shutdown = Box::pin(storage.shutdown());
     {
         let mut append = Box::pin(view.append(Bytes::new(), None));
@@ -956,7 +956,7 @@ async fn checkpoint_replacement_is_independent_and_uncertainty_requires_recovery
     let first = Bytes::from_static(b"first");
     view.publish_checkpoint(first.clone()).await.unwrap();
     assert_eq!(view.checkpoint().await.unwrap(), Some(first));
-    service.lock().unwrap().ambiguous = true;
+    service.lock().unwrap().lose_ack = true;
     let second = Bytes::from_static(b"second");
     assert_eq!(
         view.publish_checkpoint(second.clone())

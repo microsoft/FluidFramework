@@ -124,8 +124,8 @@ impl SignalRoom {
             return Err(SignalError::Invalid);
         }
         let member = SignalMember {
-            id: retain_bytes(member.id),
-            metadata: retain_bytes(member.metadata),
+            id: copy_admitted_bytes(member.id),
+            metadata: copy_admitted_bytes(member.metadata),
         };
         let (sender, receiver) = mpsc::channel(self.limits.queue_capacity);
         let (terminal, closed) = watch::channel(None);
@@ -208,7 +208,7 @@ impl SignalRoom {
 }
 
 /// Retains only the admitted bytes, not an arbitrarily large caller-owned backing allocation.
-fn retain_bytes(bytes: Bytes) -> Bytes {
+fn copy_admitted_bytes(bytes: Bytes) -> Bytes {
     let retained = Bytes::from(bytes.as_ref().to_vec().into_boxed_slice());
     drop(bytes);
     retained
@@ -286,8 +286,8 @@ impl SeaSignals for SignalConnection {
             return Err(SignalError::Closed);
         }
         let submission = SignalSubmission {
-            target: submission.target.map(retain_bytes),
-            payload: retain_bytes(submission.payload),
+            target: submission.target.map(copy_admitted_bytes),
+            payload: copy_admitted_bytes(submission.payload),
             delivery: submission.delivery,
         };
         let target = submission.target.clone();

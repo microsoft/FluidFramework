@@ -876,7 +876,7 @@ where
                     "too many blob-tree roots".to_owned(),
                 )));
             }
-            let first = roots.first().copied();
+            let required_root = roots.first().copied();
             let request = protocol::Request::demand_request(roots, hint, client.limits)?;
             let permit = permits
                 .acquire_owned()
@@ -889,12 +889,12 @@ where
                 .expect("borrowed content stream")
                 .begin_response(&request)
                 .await?;
-            Ok::<_, SeaClientError>((lease, permit, first))
+            Ok::<_, SeaClientError>((lease, permit, required_root))
         });
         Box::pin(
             initialized
                 .map_ok(|state| {
-                    stream::try_unfold(state, |(mut lease, permit, first)| async move {
+                    stream::try_unfold(state, |(mut lease, permit, required_root)| async move {
                         let response = lease
                             .stream
                             .as_mut()
@@ -903,13 +903,13 @@ where
                             .await?;
                         if let Some(response) = response {
                             let item = blob_tree_from_response(response)?;
-                            if first.is_some_and(|id| id != item.id()) {
+                            if required_root.is_some_and(|id| id != item.id()) {
                                 return Err(SeaClientError::new(
                                     SeaClientErrorReason::UnexpectedResponse,
                                 ));
                             }
                             Ok(Some((item, (lease, permit, None))))
-                        } else if first.is_none() {
+                        } else if required_root.is_none() {
                             lease.reusable = true;
                             drop(lease);
                             Ok(None)
@@ -1012,12 +1012,12 @@ where
                         && let protocol::Request::PutNodes(mut batch) = request
                         && batch.len() > 1
                     {
-                        let Ok(first) =
+                        let Ok(first_occurrences) =
                             sea_core::node_batch::validate(&batch, self.node_frame_limit())
                         else {
                             return Err(error);
                         };
-                        let mut keep = first.into_iter();
+                        let mut keep = first_occurrences.into_iter();
                         batch.retain(|_| keep.next().unwrap_or(false));
                         if batch.len() < 2 {
                             return Err(error);

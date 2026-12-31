@@ -267,7 +267,7 @@ struct Admission {
     /// Cleared after source entry so completion does not retain FIFO ownership.
     queued: bool,
     /// Armed only while a source submit might have been admitted.
-    entered: bool,
+    terminate_on_drop: bool,
 }
 
 /// Ends wrapper authority and wakes all pre-source waits without running callbacks under a lock.
@@ -303,7 +303,7 @@ impl Admission {
             state,
             waiter,
             queued: true,
-            entered: false,
+            terminate_on_drop: false,
         })
     }
 
@@ -348,7 +348,7 @@ impl Admission {
 
 impl Drop for Admission {
     fn drop(&mut self) {
-        if self.entered {
+        if self.terminate_on_drop {
             terminate(&self.state);
         }
         self.release_turn();
@@ -646,7 +646,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaAuthorSession for PolicySession<S, P> 
 
     async fn submit(&self, submission: EventSubmission) -> Result<EventPosition, Self::Error> {
         let (mut admission, _) = self.admit_write(WriteRequest::Submit(&submission)).await?;
-        admission.entered = true;
+        admission.terminate_on_drop = true;
         let mut source = self.source.submit(submission);
         let result = poll_fn(|context| {
             let result = source.as_mut().poll(context);
@@ -658,7 +658,7 @@ impl<S: SeaSession, P: DocumentPolicy> SeaAuthorSession for PolicySession<S, P> 
         .await
         .map_err(PolicyError::Source);
         if result.is_ok() {
-            admission.entered = false;
+            admission.terminate_on_drop = false;
         }
         result
     }

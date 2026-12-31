@@ -44,9 +44,9 @@ struct Queue<Error> {
     /// Undispatched inputs in admission order.
     entries: VecDeque<Entry<Error>>,
     /// Queued plus in-flight entry count.
-    count: usize,
+    outstanding: usize,
     /// Queued plus in-flight byte charge.
-    bytes: usize,
+    charged_bytes: usize,
 }
 
 /// Admission is independent of backend I/O; lifecycle changes drain under the gate.
@@ -62,14 +62,14 @@ pub(super) struct Pipeline<Storage: SeaStorage> {
 impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
     /// Checks quiescence while the caller excludes admission through the lifecycle gate.
     pub(super) fn is_empty(&self) -> bool {
-        self.queue.lock().expect("pipeline queue lock").count == 0
+        self.queue.lock().expect("pipeline queue lock").outstanding == 0
     }
 
     #[cfg(test)]
     /// Reports total charged work, including any in-flight persistence batch.
     pub(super) fn occupancy(&self) -> (usize, usize) {
         let queue = self.queue.lock().expect("pipeline queue lock");
-        (queue.count, queue.bytes)
+        (queue.outstanding, queue.charged_bytes)
     }
 
     /// Creates an empty bounded ring without starting a background task.
@@ -78,8 +78,8 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
             gate: RwLock::new(()),
             queue: Arc::new(std::sync::Mutex::new(Queue {
                 entries: VecDeque::with_capacity(ENTRY_LIMIT),
-                count: 0,
-                bytes: 0,
+                outstanding: 0,
+                charged_bytes: 0,
             })),
             driver: std::sync::Mutex::new(None),
         }
@@ -109,7 +109,7 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
             if state.recovery_required {
                 return Err(SessionError::RecoveryRequired);
             }
-            if state.pending.is_some() {
+            if state.pending_control.is_some() {
                 drop(state);
                 drop(admission);
                 let _barrier = self.gate.write().await;
@@ -124,7 +124,7 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
                     "submission exceeds pipeline byte limit",
                 ));
             }
-            if self.queue.lock().expect("pipeline queue lock").count == 0 {
+            if self.queue.lock().expect("pipeline queue lock").outstanding == 0 {
                 guard = AppendGuard(Some(failed));
                 match self
                     .start_idle(
@@ -148,10 +148,10 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
             }
             let admitted = {
                 let mut queue = self.queue.lock().expect("pipeline queue lock");
-                if queue.count < ENTRY_LIMIT && bytes <= BYTE_LIMIT - queue.bytes {
+                if queue.outstanding < ENTRY_LIMIT && bytes <= BYTE_LIMIT - queue.charged_bytes {
                     let (completion, pending) = oneshot::channel();
-                    queue.count += 1;
-                    queue.bytes += bytes;
+                    queue.outstanding += 1;
+                    queue.charged_bytes += bytes;
                     queue.entries.push_back(Entry {
                         session: session.clone(),
                         submission: retain_submission(input.take().expect("unadmitted input")),
@@ -258,8 +258,8 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
         };
         {
             let mut queue = self.queue.lock().expect("pipeline queue lock");
-            queue.count += 1;
-            queue.bytes += bytes;
+            queue.outstanding += 1;
+            queue.charged_bytes += bytes;
         }
         let runtime = runtime.clone();
         let queue = self.queue.clone();
@@ -280,7 +280,7 @@ impl<Storage: SeaStorage + 'static> Pipeline<Storage> {
     pub(super) async fn drain(&self, runtime: &Arc<Mutex<Runtime<Storage>>>) {
         loop {
             self.drive(runtime).await;
-            if self.queue.lock().expect("pipeline queue lock").count == 0 {
+            if self.queue.lock().expect("pipeline queue lock").outstanding == 0 {
                 break;
             }
         }
@@ -428,8 +428,8 @@ fn finish<Storage: SeaStorage>(
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
     let mut queue = queue.lock().expect("pipeline queue lock");
-    queue.count -= 1;
-    queue.bytes -= entry.bytes;
+    queue.outstanding -= 1;
+    queue.charged_bytes -= entry.bytes;
     let _ = entry.completion.send(result);
 }
 

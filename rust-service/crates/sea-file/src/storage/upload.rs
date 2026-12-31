@@ -180,7 +180,7 @@ impl FileBlobs {
         mut reader: BlobReader,
     ) -> Result<FileHandle<BlobTreeId>, BlobUploadError<FileStorageError>> {
         use BlobUploadError::Source;
-        self.0.admission().map_err(Source)?;
+        self.0.check_admission().map_err(Source)?;
         let charge = self.0.preparation.reserve(CHUNK + 8192).map_err(Source)?;
         let owner = self.0.clone();
         let mut stage = self

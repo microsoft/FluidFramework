@@ -80,7 +80,7 @@ impl PostgresFactory {
             client: Some(client),
             driver: Some(driver),
             document: 0,
-            records: 0,
+            record_count: 0,
         };
         if let Err(error) = journal
             .client()?
@@ -103,7 +103,7 @@ pub struct PostgresJournal {
     /// Database-assigned document identity.
     document: i64,
     /// Expected complete journal prefix discovered under the lock.
-    records: i64,
+    record_count: i64,
 }
 
 impl PostgresJournal {
@@ -218,7 +218,7 @@ impl Factory for PostgresFactory {
             return Ok(None);
         };
         journal.document = id;
-        journal.records = row.get(0);
+        journal.record_count = row.get(0);
         Ok(Some(journal))
     }
 }
@@ -252,7 +252,7 @@ impl Journal for PostgresJournal {
         }
         let count =
             i64::try_from(records.len()).map_err(|_| Error::rejected("PostgreSQL batch count"))?;
-        if self.records.checked_add(count).is_none() {
+        if self.record_count.checked_add(count).is_none() {
             return Err(Error::rejected("PostgreSQL record ordinal exhausted"));
         }
         let payloads: Vec<_> = records.iter().map(Bytes::as_ref).collect();
@@ -265,7 +265,7 @@ impl Journal for PostgresJournal {
                 FROM next, unnest($3) WITH ORDINALITY AS entry(payload,ordinal)
                 RETURNING ordinal
              ) SELECT ordinal FROM inserted ORDER BY ordinal",
-            &[(&self.document, Type::INT8), (&self.records, Type::INT8), (&payloads, Type::BYTEA_ARRAY)]
+            &[(&self.document, Type::INT8), (&self.record_count, Type::INT8), (&payloads, Type::BYTEA_ARRAY)]
         ).await.map_err(|e| Error::new(ErrorKind::Ambiguous, format!("PostgreSQL append: {e}")))?;
         if rows.len() != records.len() {
             return Err(Error::new(
@@ -274,7 +274,7 @@ impl Journal for PostgresJournal {
             ));
         }
         let mut locations = Vec::with_capacity(rows.len());
-        for (expected, row) in (self.records + 1..=self.records + count).zip(rows) {
+        for (expected, row) in (self.record_count + 1..=self.record_count + count).zip(rows) {
             let ordinal: i64 = row.get(0);
             if ordinal != expected {
                 return Err(Error::new(
@@ -287,7 +287,7 @@ impl Journal for PostgresJournal {
                     .map_err(|_| Error::new(ErrorKind::Ambiguous, "PostgreSQL record ordinal"))?,
             );
         }
-        self.records += count;
+        self.record_count += count;
         Ok(locations)
     }
     async fn read(&mut self, location: u64) -> Result<Bytes> {
@@ -351,7 +351,7 @@ impl Journal for PostgresJournal {
                 .checked_add(1)
                 .ok_or_else(|| Error::corrupt("PostgreSQL record count overflow"))?;
             let ordinal: i64 = row.get(0);
-            if ordinal != expected || ordinal > self.records {
+            if ordinal != expected || ordinal > self.record_count {
                 return Err(Error::corrupt("PostgreSQL journal gap or count mismatch"));
             }
             page.push((
@@ -360,7 +360,7 @@ impl Journal for PostgresJournal {
                 Bytes::from(row.get::<_, Vec<u8>>(1)),
             ));
         }
-        if page.is_empty() && after != self.records {
+        if page.is_empty() && after != self.record_count {
             return Err(Error::corrupt("PostgreSQL journal is truncated"));
         }
         Ok(page)

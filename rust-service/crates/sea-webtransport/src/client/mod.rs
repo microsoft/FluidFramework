@@ -746,7 +746,7 @@ where
     ) -> Result<Response, ClientError<Stream::Error>> {
         #[cfg(not(target_arch = "wasm32"))]
         let publishing = matches!(request, Request::PublishSnapshot { .. });
-        let result = self.request_inner(request).await;
+        let result = self.exchange(request).await;
         #[cfg(not(target_arch = "wasm32"))]
         if publishing {
             return result.map_err(ClientError::ambiguous_timeout);
@@ -755,10 +755,7 @@ where
     }
 
     /// Exchanges a request under terminal-by-default state and one timeout budget.
-    async fn request_inner(
-        &mut self,
-        request: Request,
-    ) -> Result<Response, ClientError<Stream::Error>> {
+    async fn exchange(&mut self, request: Request) -> Result<Response, ClientError<Stream::Error>> {
         if std::mem::replace(&mut self.terminal, true) {
             return self
                 .stream
@@ -838,7 +835,7 @@ where
             request,
             Request::Submit { .. } | Request::AnnounceMembership { .. }
         );
-        let mut result = self.request_inner(request).await;
+        let mut result = self.exchange(request).await;
         if matches!(&result, Ok(response) if !matches!(response, Response::Error { .. })) {
             self.stream.end_request();
             self.terminal = false;
@@ -860,10 +857,7 @@ where
     }
 
     /// Exchanges one request while terminal-by-default state protects cancellation.
-    async fn request_inner(
-        &mut self,
-        request: Request,
-    ) -> Result<Response, ClientError<Stream::Error>> {
+    async fn exchange(&mut self, request: Request) -> Result<Response, ClientError<Stream::Error>> {
         if request.stream_role() != StreamRole::Author
             || matches!(request, Request::OpenAuthorStream { .. })
         {

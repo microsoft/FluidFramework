@@ -28,14 +28,14 @@ fn drain_timeout(seconds: Option<u64>) -> Result<Duration> {
 }
 
 /// Endpoint ownership must survive every stream on its connection.
-struct Owner {
+struct ConnectionOwner {
     _endpoint: Endpoint<Client>,
     connection: Connection,
 }
 
 /// Samples client-side QUIC counters in writer/observer order for each document.
-fn connection_stats(owners: &[Owner]) -> Vec<Value> {
-    owners
+fn connection_stats(connection_owners: &[ConnectionOwner]) -> Vec<Value> {
+    connection_owners
         .iter()
         .map(|owner| {
             let stats = owner.connection.quic_connection().stats();
@@ -131,11 +131,11 @@ fn encode(role: protocol::StreamRole, request: &protocol::Request) -> Result<Vec
 }
 
 /// Opens a certificate-pinned connection with production defaults and waits for the live boundary.
-/// An empty document ID requests creation. Returns the owner, event stream, authority, and document ID.
+/// An empty document ID requests creation. Returns the connection owner, event stream, authority, and document ID.
 async fn open(
     configuration: &Configuration,
     document: Vec<u8>,
-) -> Result<(Owner, Responses, Vec<u8>, Vec<u8>)> {
+) -> Result<(ConnectionOwner, Responses, Vec<u8>, Vec<u8>)> {
     let endpoint = Endpoint::client(
         ClientConfig::builder()
             .with_bind_default()
@@ -204,7 +204,7 @@ async fn open(
         }
     }
     Ok((
-        Owner {
+        ConnectionOwner {
             _endpoint: endpoint,
             connection,
         },
@@ -405,10 +405,10 @@ fn completed_tasks(tasks: &mut JoinSet<Result<()>>) -> Result<()> {
 )]
 pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
     let drain_timeout = drain_timeout(configuration.drain_timeout_seconds)?;
-    let mut owners = Vec::new();
+    let mut connection_owners = Vec::new();
     let mut streams = Vec::new();
     for _ in 0..configuration.documents {
-        let (owner, echo, authority, document) =
+        let (writer, echo, authority, document) =
             tokio::time::timeout(Duration::from_secs(30), open(configuration, Vec::new()))
                 .await
                 .map_err(|error| error.to_string())??;
@@ -416,7 +416,7 @@ pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
             tokio::time::timeout(Duration::from_secs(30), open(configuration, document))
                 .await
                 .map_err(|error| error.to_string())??;
-        let (mut send, receive) = owner
+        let (mut send, receive) = writer
             .connection
             .open_bi()
             .await
@@ -439,7 +439,7 @@ pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
             echo,
             events,
         ));
-        owners.extend([owner, observer]);
+        connection_owners.extend([writer, observer]);
     }
     println!("{}", json!({"type":"ready"}));
     std::io::stdout()
@@ -522,7 +522,7 @@ pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
             backlog.push(
                 json!({"seconds":started.elapsed().as_secs_f64(),"outstanding":outstanding,
             "outstandingBytes":outstanding_bytes,"written":written,"acknowledged":acknowledged,
-            "connections":connection_stats(&owners)}),
+            "connections":connection_stats(&connection_owners)}),
             );
             tokio::time::sleep_until(tokio::time::Instant::from_std(
                 (Instant::now() + Duration::from_millis(250)).min(end),
@@ -642,8 +642,8 @@ pub(super) async fn measure(configuration: &Configuration) -> Result<Value> {
             )
             .copied()
     };
-    let transport_stats = connection_stats(&owners);
-    drop((send_owners, owners));
+    let transport_stats = connection_stats(&connection_owners);
+    drop((send_owners, connection_owners));
     Ok(
         json!({"type":"result","sent":sent,"measuredSent":measured_sent,"transportWritten":written,"acknowledged":acknowledged,"acknowledgedInWindow":acknowledged_in_window,
         "deliveredInWindow":delivered,"errors":errors,"missing":missing,"shedMissing":shed_missing,"readerOutcomes":reader_outcomes,

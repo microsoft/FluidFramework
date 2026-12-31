@@ -48,7 +48,7 @@ impl StorageSurface for ContentStore {
 
 impl ContentStore {
     /// Reports a repairable child miss only if the parent is still absent.
-    async fn after_child_miss(
+    async fn recheck_parent(
         &self,
         parent: &BlobTreeNode,
         child: BlobTreeId,
@@ -185,7 +185,7 @@ impl BlobStore for ContentStore {
             match self.verify_tree(*child, &mut visited) {
                 Err(StoreError::Missing) => {
                     return self
-                        .after_child_miss(&node, *child, crate::sync_directory)
+                        .recheck_parent(&node, *child, crate::sync_directory)
                         .await;
                 }
                 other => other?,
@@ -265,7 +265,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             store
-                .after_child_miss(&concurrent, child, |directory| {
+                .recheck_parent(&concurrent, child, |directory| {
                     assert_eq!(directory, store.nodes);
                     Err(StoreError::Io(std::io::Error::other(
                         "directory sync failed",
@@ -275,7 +275,7 @@ mod tests {
             Err(StoreError::Io(_))
         ));
         assert!(matches!(
-            store.after_child_miss(&concurrent, child, crate::sync_directory).await.unwrap(),
+            store.recheck_parent(&concurrent, child, crate::sync_directory).await.unwrap(),
             NodePublication::Stored(handle) if handle.id() == expected.id()
         ));
         let small = ContentStore::open(

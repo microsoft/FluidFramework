@@ -110,7 +110,7 @@ struct HopProbe {
 /// One author's resources in a matrix cell. Peers share only the document and sequencer.
 struct Fixture {
     /// Shared authoritative state, retained across logical reconnects.
-    runtime: Arc<LocalSequencer<MemoryStorage>>,
+    sequencer: Arc<LocalSequencer<MemoryStorage>>,
     /// Backend-assigned document identity returned by every proxy hop.
     document: Bytes,
     /// Identifies the author in hop-traffic assertion failures.
@@ -129,7 +129,7 @@ impl Fixture {
         let storage = MemoryStorage::new();
         let (document, view) = storage.create_view().await.unwrap();
         Self {
-            runtime: LocalSequencer::<MemoryStorage>::recover(view)
+            sequencer: LocalSequencer::<MemoryStorage>::recover(view)
                 .await
                 .unwrap(),
             document: document.as_bytes().clone(),
@@ -143,7 +143,7 @@ impl Fixture {
     /// Shares document state, but not author membership, wrappers, or transport resources.
     fn peer(&self, author_label: &'static str) -> Self {
         Self {
-            runtime: self.runtime.clone(),
+            sequencer: self.sequencer.clone(),
             document: self.document.clone(),
             author_label,
             generation: 0,
@@ -155,7 +155,7 @@ impl Fixture {
     /// Opens a fresh membership to avoid reusing connection-scoped authority on reconnect.
     async fn open(&mut self) -> LocalSession<MemoryStorage> {
         self.generation += 1;
-        self.runtime.open_session(None).await.unwrap()
+        self.sequencer.open_session(None).await.unwrap()
     }
 
     /// Serves an arbitrary concrete session through a real native transport hop.
@@ -785,12 +785,12 @@ async fn write_trace<Session: SeaSession>(session: &Session) -> Trace {
         leaf,
     };
     check_content(session, &trace).await;
-    check_history(session, &trace).await;
+    verify_trace_history(session, &trace).await;
     trace
 }
 
 /// A bounded read must contain exactly the two submitted events.
-async fn check_history<Session: SeaArchive>(session: &Session, trace: &Trace) {
+async fn verify_trace_history<Session: SeaArchive>(session: &Session, trace: &Trace) {
     let mut history = session.read(None, Some(trace.second));
     let first = next_event(&mut history).await;
     let second = next_event(&mut history).await;
@@ -809,7 +809,7 @@ async fn check_history<Session: SeaArchive>(session: &Session, trace: &Trace) {
 /// Verifies replay and fresh snapshot authority after the stack is rebuilt.
 async fn after_reconnect<Session: SeaSession>(session: &Session, trace: &Trace) {
     check_content(session, trace).await;
-    check_history(session, trace).await;
+    verify_trace_history(session, trace).await;
     let mut loaded = session
         .load(LoadStart::LatestSnapshot, BlobTreeHint::default())
         .await
@@ -1404,7 +1404,7 @@ macro_rules! configurations {
                     recovered.close().await.unwrap();
                 }).await.expect("transport path probe timed out");
                 probe_fixture.stop_endpoints().await;
-                probe_fixture.runtime.shutdown().await.unwrap();
+                probe_fixture.sequencer.shutdown().await.unwrap();
                 }
                 let mut membership_fixture = Fixture::new().await;
                 let mut membership_peer = membership_fixture.peer("membership-observer");
@@ -1416,7 +1416,7 @@ macro_rules! configurations {
                 }).await.expect("membership composition timed out");
                 membership_peer.stop_endpoints().await;
                 membership_fixture.stop_endpoints().await;
-                membership_fixture.runtime.shutdown().await.unwrap();
+                membership_fixture.sequencer.shutdown().await.unwrap();
                 for scenario in SCENARIOS {
                     let mut fixture = Fixture::new().await;
                     let mut peer_fixture = fixture.peer("peer");
@@ -1444,7 +1444,7 @@ macro_rules! configurations {
                     })).catch_unwind().await;
                     peer_fixture.stop_endpoints().await;
                     fixture.stop_endpoints().await;
-                    fixture.runtime.shutdown().await.unwrap();
+                    fixture.sequencer.shutdown().await.unwrap();
                     match result {
                         Ok(Ok(())) => {},
                         Ok(Err(_)) => panic!("{} / {scenario:?}: timed out", stringify!($name)),

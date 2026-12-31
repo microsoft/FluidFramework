@@ -44,9 +44,9 @@ async fn main() -> Result<(), String> {
         for (phase, opens) in [("warmup", 320), ("measured", 3200)] {
             let path = directory.join(phase);
             let mut result = match backend.as_str() {
-                "memory" => select(MemoryStorage::new(), mode, opens).await?,
+                "memory" => run_factory_mode(MemoryStorage::new(), mode, opens).await?,
                 "buffered-file" => {
-                    select(
+                    run_factory_mode(
                         sea_file::buffered::FileStorage::open(&path).map_err(display)?,
                         mode,
                         opens,
@@ -54,7 +54,7 @@ async fn main() -> Result<(), String> {
                     .await?
                 }
                 "durable-file" => {
-                    select(
+                    run_factory_mode(
                         sea_file::durable::DurableStorage::open(&path).map_err(display)?,
                         mode,
                         opens,
@@ -76,7 +76,7 @@ async fn main() -> Result<(), String> {
 }
 
 /// Selects the concrete factory once, outside all timed operations.
-async fn select<Storage: SeaStorage + 'static>(
+async fn run_factory_mode<Storage: SeaStorage + 'static>(
     storage: Storage,
     mode: &str,
     opens: usize,
@@ -331,7 +331,7 @@ mod tests {
     #[tokio::test]
     async fn both_modes_verify_exact_churn_counts_errors_and_sibling_closure() {
         for mode in ["direct", "pass-through"] {
-            let result = select(MemoryStorage::new(), mode, DOCUMENTS * 2)
+            let result = run_factory_mode(MemoryStorage::new(), mode, DOCUMENTS * 2)
                 .await
                 .unwrap();
             assert_eq!(result["successful_opens"], DOCUMENTS * 2);

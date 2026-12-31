@@ -252,7 +252,7 @@ impl AzureJournal {
     }
 
     /// Returns the opaque physical name of one segment.
-    fn name(&self, index: usize) -> String {
+    fn segment_name(&self, index: usize) -> String {
         format!("{}/{}", self.document, self.segments[index].id)
     }
 
@@ -271,7 +271,7 @@ impl AzureJournal {
             .await?;
         let bytes = Http::body(Http::expect(response, StatusCode::OK)?, MAX_MANIFEST_BYTES).await?;
         self.segments = decode_manifest(&bytes)?;
-        let active = self.name(self.segments.len() - 1);
+        let active = self.segment_name(self.segments.len() - 1);
         self.http.lease(&active, "break", "").await?;
         let id = Uuid::new_v4().to_string();
         self.http.lease(&active, "acquire", &id).await?;
@@ -322,12 +322,12 @@ impl AzureJournal {
     }
 
     /// Fetches a bounded segment and verifies its sealed boundary when applicable.
-    async fn segment(&self, index: usize) -> Result<Bytes> {
+    async fn read_segment(&self, index: usize) -> Result<Bytes> {
         let response = self
             .http
             .request(
                 Method::GET,
-                &self.name(index),
+                &self.segment_name(index),
                 &[],
                 Headers::new(),
                 Bytes::new(),
@@ -531,7 +531,7 @@ impl Journal for AzureJournal {
             .http
             .request(
                 Method::GET,
-                &self.name(index),
+                &self.segment_name(index),
                 &[],
                 Headers::from([("range".into(), format!("bytes={offset}-{}", offset + 3))]),
                 Bytes::new(),
@@ -551,7 +551,7 @@ impl Journal for AzureJournal {
             .http
             .request(
                 Method::GET,
-                &self.name(index),
+                &self.segment_name(index),
                 &[],
                 Headers::from([(
                     "range".into(),
@@ -608,7 +608,7 @@ impl Journal for AzureJournal {
                 .http
                 .request(
                     Method::GET,
-                    &self.name(index),
+                    &self.segment_name(index),
                     &[],
                     Headers::from([(
                         "range".into(),
@@ -653,7 +653,7 @@ impl Journal for AzureJournal {
             if index >= self.segments.len() {
                 return Ok(Vec::new());
             }
-            let bytes = self.segment(index).await?;
+            let bytes = self.read_segment(index).await?;
             let mut offset = 0;
             let mut page = Vec::new();
             while offset < bytes.len() {
