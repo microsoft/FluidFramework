@@ -64,6 +64,7 @@ pub fn validate(nodes: &[BlobTreeNode], limit: usize) -> Result<Vec<bool>, &'sta
     validate_order(nodes)
 }
 
+/// Requires every node to fit; the wire encoder also checks the count for an empty batch.
 fn batch_size(nodes: &[BlobTreeNode], limit: usize) -> Result<usize, &'static str> {
     let (count, size) = fitting_prefix(nodes.iter().map(|node| node.children().len()), limit)?;
     if count != nodes.len() {
@@ -111,6 +112,7 @@ fn node_header(node: &BlobTreeNode) -> [u8; NODE_HEADER] {
         .to_be_bytes()
 }
 
+/// Only the first occurrence supplies an identity to later parents.
 fn validate_order(nodes: &[BlobTreeNode]) -> Result<Vec<bool>, &'static str> {
     let mut index = HashMap::<BlobTreeId, usize>::with_capacity(nodes.len());
     let mut first = Vec::with_capacity(nodes.len());
@@ -172,10 +174,33 @@ mod tests {
         let mut expected = prefix.to_vec();
         expected.extend_from_slice(&3_u16.to_be_bytes());
         for node in nodes {
-            expected.extend_from_slice(&node_header(&node));
+            expected
+                .extend_from_slice(&u32::try_from(node.children().len()).unwrap().to_be_bytes());
             expected.extend_from_slice(&node.encode());
         }
         assert_eq!(frame, expected);
+    }
+
+    #[test]
+    fn decoding_consumes_one_counted_node_and_rejects_truncation() {
+        let child = BlobTreeId::from([0x81; 32]);
+        let leaf = BlobTreeId::from([1; 32]);
+        let mut bytes = 3_u32.to_be_bytes().to_vec();
+        for id in [child, leaf, child] {
+            bytes.extend_from_slice(id.as_bytes());
+        }
+        for end in 0..bytes.len() {
+            assert!(decode_next(&mut &bytes[..end]).is_err(), "prefix {end}");
+        }
+        bytes.extend_from_slice(&0_u32.to_be_bytes());
+        let mut input = bytes.as_slice();
+        assert_eq!(
+            decode_next(&mut input).unwrap().children(),
+            &[child, leaf, child]
+        );
+        assert_eq!(decode_next(&mut input).unwrap(), BlobTreeNode::default());
+        assert!(input.is_empty());
+        assert!(decode_next(&mut &u32::MAX.to_be_bytes()[..]).is_err());
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -198,6 +223,9 @@ mod tests {
         assert_eq!(fitting_prefix([1, 1], 79).unwrap(), (2, 79));
         assert_eq!(fitting_prefix([1, 1], 78).unwrap(), (1, 43));
         assert!(fitting_prefix([1], 69).is_err());
+        // A 128-byte node needs two length bytes in the demand response.
+        assert!(fitting_prefix([4], 166).is_err());
+        assert_eq!(fitting_prefix([4], 167).unwrap(), (1, 139));
         assert_eq!(fitting_prefix([0], 38).unwrap(), (1, 11));
         assert!(fitting_prefix([0], 37).is_err());
         assert!(validate(&vec![empty.clone(); 256], 1031).is_ok());

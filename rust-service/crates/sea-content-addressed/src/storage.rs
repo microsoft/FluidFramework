@@ -381,6 +381,18 @@ mod tests {
         let parent_handle = BlobStore::put_node(&store, parent).await.unwrap();
         alias.ensure_available(&parent_handle).await.unwrap();
         fs::write(&leaf_path, b"fake").unwrap();
+        let unpublished = BlobTreeNode::new(vec![parent_handle.id()]);
+        assert!(matches!(
+            store.publish_node(unpublished.clone()).await,
+            Err(StoreError::Corrupt("blob identity mismatch"))
+        ));
+        assert!(
+            store
+                .resolve(unpublished.id().into())
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(matches!(
             alias.ensure_available(&parent_handle).await,
             Err(StoreError::Corrupt("blob identity mismatch"))

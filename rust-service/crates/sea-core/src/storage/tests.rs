@@ -372,12 +372,13 @@ fn view_batch_dependency_error_follows_only_a_fully_successful_prefix() {
         let view = view(&state);
         let mut unavailable = snapshot().root;
         unavailable.available = false;
+        let available = snapshot().root;
         let results = view
             .append_batch(vec![
-                (Bytes::from_static(b"first"), None),
+                (Bytes::from_static(b"first"), Some(available.clone())),
                 (Bytes::from_static(b"second"), None),
                 (Bytes::new(), Some(unavailable)),
-                (Bytes::from_static(b"unattempted"), None),
+                (Bytes::from_static(b"unattempted"), Some(available.clone())),
             ])
             .now_or_never()
             .unwrap();
@@ -387,9 +388,17 @@ fn view_batch_dependency_error_follows_only_a_fully_successful_prefix() {
             &fail_at.map_or(TestError::Dependency, |_| TestError::Append)
         );
         assert!(results[..results.len() - 1].iter().all(Result::is_ok));
+        let state = state.lock().unwrap();
+        assert_eq!(state.events.len(), fail_at.map_or(2, |i| i + 1));
+        assert_eq!(state.events[0].blob_tree, Some(available.id()));
         assert_eq!(
-            state.lock().unwrap().events.len(),
-            fail_at.map_or(2, |i| i + 1)
+            state
+                .calls
+                .iter()
+                .filter(|&&call| call == "blob availability")
+                .count(),
+            2,
+            "stop checking capabilities at the first dependency failure"
         );
     }
 }

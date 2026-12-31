@@ -3021,6 +3021,7 @@ mod tests {
             let sample = pressure.current().unwrap();
             assert_eq!(sample.mutations.requests, 0);
             assert!((1..128 * 1024).contains(&sample.preparation.bytes));
+            assert_eq!(blobs.0.workers.available_permits(), 32);
             if cancel {
                 drop(upload);
             } else {
@@ -3090,6 +3091,25 @@ mod tests {
                 std::io::ErrorKind::UnexpectedEof
             );
             drop((reopened, storage));
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn opened_file_bodies_finish_after_shutdown_or_poison() {
+        for poison in [false, true] {
+            let (root, storage, created) = create_test_document(true).await;
+            let blobs = &created.components.blobs;
+            let payload = Bytes::from_static(b"retained");
+            blobs.put_blob(payload.clone()).await.unwrap();
+            let body = blobs.open_blob(BlobId::for_bytes(&payload)).await.unwrap();
+            if poison {
+                blobs.0.poison();
+            } else {
+                storage.shutdown().await.unwrap();
+            }
+            assert_eq!(body.collect().await.unwrap(), payload);
+            drop(created);
             fs::remove_dir_all(root).unwrap();
         }
     }
@@ -3613,6 +3633,22 @@ mod tests {
         assert_eq!(components.checkpoints.checkpoint().await.unwrap(), None);
         let between = EventPosition::new(positions[1].get() + 1);
         assert!(components.events.resolve(between).await.unwrap().is_none());
+        assert!(
+            components
+                .snapshots
+                .get_snapshot_at(between)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let exact = components
+            .snapshots
+            .get_snapshot_at(positions[1])
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(exact.at_event.id(), positions[1]);
+        assert_eq!(exact.root.id(), blob.id());
         let mut events = components.events.read(Some(between), Some(positions[3]));
         let mut delivered = Vec::new();
         while let Some(item) = events.next().await {
@@ -3637,6 +3673,27 @@ mod tests {
             );
         }
         drop((events, components));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn event_resolution_checks_the_entire_frame_after_a_matching_prefix() {
+        let (root, storage, created) = create_test_document(true).await;
+        let events = &created.components.events;
+        let first = events.append(batch_event()).await.unwrap();
+        let second = events.append(batch_event()).await.unwrap();
+        let path = events.0.path.clone();
+        drop(created.components);
+        let mut bytes = fs::read(&*path).unwrap();
+        bytes[usize::try_from(second.id().get()).unwrap() - 1] ^= 1;
+        fs::write(&*path, bytes).unwrap();
+        let reopened = storage.open_document(&created.id).await.unwrap().unwrap();
+        assert_eq!(reopened.events.head().await.unwrap(), Some(second.id()));
+        assert!(matches!(
+            reopened.events.resolve(first.id()).await,
+            Err(FileStorageError::Corrupt(_))
+        ));
+        drop(reopened);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3862,6 +3919,38 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn node_miss_identifies_the_absent_child_and_allows_ordered_retry() {
+        for durable in [false, true] {
+            let (root, storage, created) = create_test_document(durable).await;
+            let blobs = &created.components.blobs;
+            let present = blobs.put_blob(Bytes::new()).await.unwrap();
+            let leaf = Bytes::from_static(b"missing");
+            let child = BlobTreeNode::new(vec![BlobId::for_bytes(&leaf).into()]);
+            let parent = BlobTreeNode::new(vec![present.id(), present.id(), child.id().into()]);
+            for (node, missing) in [
+                (&parent, parent.children()[2]),
+                (&child, child.children()[0]),
+            ] {
+                assert!(matches!(
+                    blobs.publish_node(node.clone()).await.unwrap(),
+                    NodePublication::Missing(id, FileStorageError::Rejected(_)) if id == missing
+                ));
+                assert!(blobs.resolve(node.id().into()).await.unwrap().is_none());
+            }
+            blobs.put_blob(leaf).await.unwrap();
+            blobs.put_node(child).await.unwrap();
+            let handle = blobs.put_node(parent.clone()).await.unwrap();
+            assert_eq!(handle.id(), BlobTreeId::from(parent.id()));
+            storage.flush().await.unwrap();
+            drop(created.components);
+            let reopened = storage.open_document(&created.id).await.unwrap().unwrap();
+            assert_eq!(reopened.blobs.get_node(parent.id()).await.unwrap(), parent);
+            drop(reopened);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn node_publication_preserves_closure_and_failed_deduplication_is_rejected() {
         let (root, storage, created) = create_test_document(true).await;
         let blobs = &created.components.blobs;
@@ -4368,6 +4457,86 @@ mod tests {
             };
             assert_eq!(view.head().await.unwrap(), expected);
             drop(view);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_publication_failure_poisons_a_synced_batch_until_recovery() {
+        let (root, storage, created) = create_test_document(true).await;
+        let events = &created.components.events;
+        let first = events.append(batch_event()).await.unwrap();
+        let staging = events.0.path.with_extension("cursor.pending");
+        fs::create_dir(&staging).unwrap();
+        let results = events.append_batch(batch()).await;
+        assert_eq!(results.len(), 2);
+        assert!(
+            results
+                .iter()
+                .all(|item| matches!(item, Err(FileStorageError::Ambiguous)))
+        );
+        assert_eq!(events.0.state.lock().unwrap().event_head, first.id().get());
+        assert!(matches!(
+            events.head().await,
+            Err(FileStorageError::Ambiguous)
+        ));
+        drop(created.components);
+        fs::remove_dir(staging).unwrap();
+        let reopened = storage.open_document(&created.id).await.unwrap().unwrap();
+        let head = reopened.events.head().await.unwrap().unwrap();
+        let mut suffix = reopened.events.read(Some(first.id()), Some(head));
+        let mut positions = Vec::new();
+        while let Some(item) = suffix.next().await {
+            if let MonitoredStreamItem::Item(event) = item.unwrap() {
+                positions.push(event.position);
+            }
+        }
+        assert_eq!(positions.len(), 2);
+        assert_eq!(positions[1], head);
+        drop((suffix, reopened));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn publication_and_poison_wake_registered_readers_without_worker_wakes() {
+        for durable in [false, true] {
+            let (root, storage, created) = create_test_document(durable).await;
+            let events = &created.components.events;
+            let counter = Arc::new(WakeCount(AtomicU64::new(0)));
+            let waker = futures_util::task::waker(counter.clone());
+            // Count only notifications from the opening, not blocking-read task completion.
+            let reader = Arc::new(AtomicWaker::new());
+            events
+                .0
+                .lock()
+                .unwrap()
+                .readers
+                .push(Arc::downgrade(&reader));
+            reader.register(&waker);
+            let at_event = events.append(batch_event()).await.unwrap();
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+            let root_handle = created
+                .components
+                .blobs
+                .put_blob(Bytes::new())
+                .await
+                .unwrap();
+            reader.register(&waker);
+            created
+                .components
+                .snapshots
+                .append(Snapshot {
+                    root: root_handle,
+                    at_event,
+                })
+                .await
+                .unwrap();
+            assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+            storage.flush().await.unwrap();
+            reader.register(&waker);
+            events.0.poison();
+            assert_eq!(counter.0.load(Ordering::Relaxed), 3);
+            drop(created);
             fs::remove_dir_all(root).unwrap();
         }
     }

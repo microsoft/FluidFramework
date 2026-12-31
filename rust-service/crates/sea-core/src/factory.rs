@@ -429,6 +429,10 @@ mod tests {
         successful_submit: Arc<std::sync::atomic::AtomicBool>,
         /// Records the load hint without consuming the independently polled content stream.
         load_hint: Arc<Mutex<BlobTreeHint>>,
+        /// Supplies an explicit response instead of the default source error.
+        content: Option<Vec<BlobTreeItem>>,
+        /// Holds a node batch after source entry to observe policy ownership.
+        pending_batch: bool,
         #[cfg(target_arch = "wasm32")]
         /// Demonstrates that neither the factory nor decorator adds native bounds in browsers.
         local: std::rc::Rc<()>,
@@ -447,6 +451,8 @@ mod tests {
                 failed_load: Arc::default(),
                 successful_submit: Arc::default(),
                 load_hint: Arc::default(),
+                content: None,
+                pending_batch: false,
                 #[cfg(target_arch = "wasm32")]
                 local: std::rc::Rc::default(),
             }
@@ -564,6 +570,11 @@ mod tests {
         ) -> BlobTreeStream<Self::Error> {
             assert_eq!(hint, BlobTreeHint::default());
             assert_eq!(roots.len(), 1);
+            if let Some(items) = &self.content {
+                return Box::pin(futures_util::stream::iter(
+                    items.clone().into_iter().map(Ok),
+                ));
+            }
             let error = self.error.clone();
             Box::pin(futures_util::stream::once(async { Err(error) }))
         }
@@ -574,11 +585,20 @@ mod tests {
             Err(self.error.clone())
         }
 
+        fn node_frame_limit(&self) -> usize {
+            512
+        }
+
         async fn put_nodes(
             &self,
-            _: Vec<BlobTreeNode>,
+            nodes: Vec<BlobTreeNode>,
         ) -> Result<crate::node_batch::UploadOutcome, Self::Error> {
             self.calls.lock().unwrap().push("put_nodes");
+            if self.pending_batch {
+                assert_eq!(nodes.len(), 2);
+                assert_eq!(nodes[0], nodes[1]);
+                self.pending_operation().await?;
+            }
             Err(self.error.clone())
         }
     }
@@ -712,6 +732,47 @@ mod tests {
     }
 
     #[test]
+    fn single_root_reads_reject_missing_and_mismatched_first_items() {
+        use crate::{BlobTreeReadError, SeaArchiveExt};
+
+        let mut source = TestSession::new();
+        let blob = BlobId::for_bytes(b"requested");
+        let node = BlobTreeNode::default();
+        assert_eq!(
+            ready(source.get_blob(blob)).unwrap_err().kind(),
+            ErrorKind::Ambiguous
+        );
+        source.content = Some(Vec::new());
+        assert!(matches!(
+            ready(source.get_blob(blob)),
+            Err(BlobTreeReadError::MissingRoot)
+        ));
+        assert!(matches!(
+            ready(source.get_node(node.id())),
+            Err(BlobTreeReadError::MissingRoot)
+        ));
+        let other = BlobId::for_bytes(b"other");
+        source.content = Some(vec![BlobTreeItem::Blob {
+            id: other,
+            bytes: Bytes::from_static(b"decoded"),
+        }]);
+        assert_eq!(ready(source.get_blob(other)).unwrap(), b"decoded"[..]);
+        let error = ready(source.get_blob(blob)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Corrupt);
+        assert!(matches!(error, BlobTreeReadError::UnexpectedItem));
+        let different = BlobTreeNode::new(vec![other.into()]);
+        source.content = Some(vec![BlobTreeItem::Node {
+            id: different.id(),
+            node: different.clone(),
+        }]);
+        assert_eq!(ready(source.get_node(different.id())).unwrap(), different);
+        assert!(matches!(
+            ready(source.get_node(node.id())),
+            Err(BlobTreeReadError::UnexpectedItem)
+        ));
+    }
+
+    #[test]
     fn factory_and_dynamic_facets_preserve_identities_and_errors() {
         let source = TestSession::new();
         let factory = PassThroughFactory::new(TestFactory(source.clone()));
@@ -722,6 +783,11 @@ mod tests {
         let clone = opened.session.clone();
         drop(opened);
         let session = session_object(&clone);
+        assert_eq!(session.node_frame_limit(), source.node_frame_limit());
+        assert_error(
+            ready(session.put_nodes(vec![BlobTreeNode::default()])),
+            &source.error,
+        );
         assert_error(
             ready(session.get_snapshot(LoadStart::Beginning)),
             &source.error,

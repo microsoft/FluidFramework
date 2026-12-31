@@ -156,6 +156,9 @@ impl<E: ClassifiedError> ClassifiedError for BlobTreeReadError<E> {
 }
 
 /// Single-item reads built on the session's content-stream primitive.
+///
+/// A missing first item or a different typed identity is a corrupt response.
+/// Source errors keep their classification. The stored identity need not hash the decoded payload.
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait SeaArchiveExt: SeaArchive {

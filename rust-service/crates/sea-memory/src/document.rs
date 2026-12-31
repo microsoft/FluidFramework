@@ -1845,11 +1845,21 @@ mod tests {
         ));
         assert!(other.resolve(handle.id()).await.unwrap().is_none());
         let node = BlobTreeNode::new(vec![handle.id()]);
+        let missing = BlobTreeId::from(node.id());
+        let parent = BlobTreeNode::new(vec![handle.id(), handle.id(), missing]);
+        assert!(matches!(
+            store.publish_node(parent.clone()).await.unwrap(),
+            NodePublication::Missing(id, MemoryStorageError::MissingContent) if id == missing
+        ));
+        assert!(store.resolve(parent.id().into()).await.unwrap().is_none());
         assert!(matches!(
             other.put_node(node.clone()).await,
             Err(MemoryStorageError::MissingContent)
         ));
         let tree = store.put_node(node.clone()).await.unwrap();
+        let published = store.put_node(parent.clone()).await.unwrap();
+        assert_eq!(published.id(), BlobTreeId::from(parent.id()));
+        assert_eq!(store.get_node(parent.id()).await.unwrap(), parent);
         let BlobTreeIdKind::Node(id) = tree.id().kind() else {
             panic!("node handle");
         };
