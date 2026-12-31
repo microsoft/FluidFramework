@@ -25,7 +25,7 @@ import type {
 import type {
 	IDocumentMessage,
 	ISequencedDocumentMessage,
-	RegistryKey,
+	DataStoreKind,
 } from "@fluidframework/driver-definitions/internal";
 import {
 	type IExperimentalIncrementalSummaryContext,
@@ -39,6 +39,7 @@ import {
 } from "@fluidframework/runtime-definitions/internal";
 import {
 	toDeltaManagerInternal,
+	DataStoreKindImplementation,
 	type TelemetryContext,
 } from "@fluidframework/runtime-utils/internal";
 import {
@@ -52,7 +53,6 @@ import {
 	type ICustomData,
 	type IFluidErrorBase,
 	LoggingError,
-	UsageError,
 	extractTelemetryLoggerExt,
 } from "@fluidframework/telemetry-utils/internal";
 // eslint-disable-next-line import-x/no-internal-modules -- Needed to avoid specialized /internal ITelemetryLoggerExt
@@ -134,6 +134,7 @@ export abstract class SharedObjectCore<
 	 * True if the dds is bound to its parent.
 	 */
 	private _isBoundToContext: boolean = false;
+	private bindingToContext = false;
 
 	/**
 	 * Tracks error that closed this object.
@@ -326,14 +327,18 @@ export abstract class SharedObjectCore<
 	}
 
 	public bindToContext(): void {
-		// ensure the method only runs once by removing the implementation
-		// without this the method suffers from re-entrancy issues
-		this.bindToContext = () => {};
-		if (!this._isBoundToContext) {
+		if (this._isBoundToContext || this.bindingToContext) {
+			return;
+		}
+		// Binding the handle graph can re-enter this method. A rejected bind must remain retryable.
+		this.bindingToContext = true;
+		try {
 			this.runtime.bindChannel(this);
 			// must set after bind channel so isAttached doesn't report true
 			// before binding is complete
 			this.setBoundAndHandleAttach();
+		} finally {
+			this.bindingToContext = false;
 		}
 	}
 
@@ -978,29 +983,14 @@ export interface SharedObjectKind<out TSharedObject = unknown>
 }
 
 /**
- * A {@link @fluidframework/driver-definitions#RegistryKey} for a {@link SharedObjectKind}.
- * @remarks
- * This is implemented by {@link SharedObjectKind}, but alternative implementations can be used if needed.
- *
- * If you want lazy loading and need a key that does not eagerly load the {@link SharedObjectKind}, an alternative {@link SharedObjectKey} can be implemented.
- * @privateRemarks
- * TODO: A built in common pattern for the lazy key case should be provided.
- * TODO: things probably break if "adapt" does anything except throw or return the result from the input promise.
- * @input
- * @alpha
- */
-export type SharedObjectKey<T> = RegistryKey<SharedObjectKindAlpha<T>, SharedObjectKindAlpha>;
-
-/**
- * A {@link SharedObjectKind} that also implements {@link SharedObjectKey}.
+ * A {@link SharedObjectKind} that also implements {@link @fluidframework/driver-definitions#DataStoreKind}.
  * @privateRemarks
  * All concrete shared object kinds (produced by {@link createSharedObjectKind}) implement this interface.
  * @sealed
- * @alpha
+ * @internal
  */
-export interface SharedObjectKindAlpha<out TSharedObject = unknown>
-	extends SharedObjectKind<TSharedObject>,
-		SharedObjectKey<TSharedObject> {}
+export type SharedObjectKindAlpha<TSharedObject = unknown> = SharedObjectKind<TSharedObject> &
+	DataStoreKind<TSharedObject>;
 
 /**
  * Utility for creating ISharedObjectKind instances.
@@ -1029,34 +1019,27 @@ export function createSharedObjectKind<TSharedObject>(
 export function createSharedObjectKindAlpha<TSharedObject>(
 	factory: (new () => IChannelFactory<TSharedObject>) & { readonly Type: string },
 ): ISharedObjectKind<TSharedObject> & SharedObjectKindAlpha<TSharedObject> {
-	const result: ISharedObjectKind<TSharedObject> &
-		Omit<SharedObjectKindAlpha<TSharedObject>, "brand"> = {
-		getFactory(): IChannelFactory<TSharedObject> {
-			return new factory();
-		},
+	const result = Object.assign(
+		new DataStoreKindImplementation<TSharedObject>({
+			type: factory.Type,
+			channelFactory: new factory(),
+		}),
+		{
+			getFactory(): IChannelFactory<TSharedObject> {
+				return new factory();
+			},
 
-		create(runtime: IFluidDataStoreRuntime, id?: string): TSharedObject {
-			return runtime.createChannel(id, factory.Type) as TSharedObject;
-		},
+			create(runtime: IFluidDataStoreRuntime, id?: string): TSharedObject {
+				return runtime.createChannel(id, factory.Type) as TSharedObject;
+			},
 
-		is(value: IFluidLoadable): value is IFluidLoadable & TSharedObject {
-			return isChannel(value) && value.attributes.type === factory.Type;
-		},
+			is(value: IFluidLoadable): value is IFluidLoadable & TSharedObject {
+				return isChannel(value) && value.attributes.type === factory.Type;
+			},
 
-		type: factory.Type,
-
-		adapt: (value: SharedObjectKindAlpha): SharedObjectKindAlpha<TSharedObject> => {
-			if (value === resultFinal) {
-				return resultFinal;
-			}
-			if (value.type === result.type) {
-				throw new UsageError(`Conflicting SharedObjectKinds with same type: ${result.type}`);
-			}
-			throw new UsageError(
-				`Mismatched SharedObjectKind type. Expected: ${result.type}, got: ${value.type}`,
-			);
+			type: factory.Type,
 		},
-	};
+	);
 
 	const resultFinal = result as typeof result & SharedObjectKindAlpha<TSharedObject>;
 

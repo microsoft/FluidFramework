@@ -38,6 +38,8 @@ Read the **@fluidframework/runtime-utils** API documentation at <https://fluidfr
 <!-- prettier-ignore-end -->
 <!-- markdown-magic:end -->
 
+From `@fluidframework/runtime-utils/legacy/alpha`, use [`dataStoreKindFromFactory`](./src/serviceClientBase.ts#L163) to adapt a legacy data store factory, or [`fluidContainerFromLegacy`](./src/serviceClientBase.ts#L332) to expose an attached container through the alpha API after resolving its root with legacy APIs.
+
 <!-- markdown-magic:begin {"transform":"readme-footer","headingLevel":2} -->
 <!-- prettier-ignore-start -->
 <!-- NOTE: This section is automatically generated using @fluid-tools/markdown-magic. Do not update these generated contents directly. -->

@@ -13,7 +13,6 @@ export {
 	type SharedObjectKindAlpha,
 	createSharedObjectKind,
 	createSharedObjectKindAlpha,
-	type SharedObjectKey,
 } from "./sharedObject.js";
 export type { ISharedObject, ISharedObjectEvents } from "./types.js";
 export {
@@ -35,15 +34,9 @@ export {
 	type SharedObjectOptions,
 	mergeAPIs,
 } from "./sharedObjectKernel.js";
-export {
-	dataStoreRegistryFromIterable,
-	defineDataStore,
-	sharedObjectRegistryFromIterable,
-} from "./dataStoreKind.js";
+export { dataStoreRegistryFromIterable, defineDataStore } from "./dataStoreKind.js";
 export { makeStubDataStoreKind } from "./stubSharedObject.js";
 export type {
 	DataStoreOptions,
-	SharedObjectCreator,
-	SharedObjectRegistry,
 	DataStoreContext,
 } from "./dataStoreKind.js";

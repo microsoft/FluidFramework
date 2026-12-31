@@ -125,7 +125,17 @@ class DataStore implements IDataStore {
 		this.#aliasState = AliasState.Aliasing;
 		this.#aliasResult = this.trySetAliasInternal(alias);
 		this.#pendingAliases.set(alias, this.#aliasResult);
-		return this.#aliasResult;
+		try {
+			const result = await this.#aliasResult;
+			if (result === "Success") {
+				this.#alias = alias;
+			}
+			return result;
+		} finally {
+			this.#pendingAliases.delete(alias);
+			this.#aliasResult = undefined;
+			this.#aliasState = this.#alias === undefined ? AliasState.None : AliasState.Aliased;
+		}
 	}
 
 	async trySetAliasInternal(alias: string): Promise<AliasResult> {
@@ -140,9 +150,6 @@ class DataStore implements IDataStore {
 				this.#internalId,
 				alias,
 			);
-			// Explicitly lock-out future attempts of aliasing,
-			// regardless of result
-			this.#aliasState = AliasState.Aliased;
 			return localResult ? "Success" : "Conflict";
 		}
 
@@ -151,38 +158,26 @@ class DataStore implements IDataStore {
 				{ type: ContainerMessageType.Alias, contents: message },
 				resolve,
 			);
-		})
-			.catch((error) => {
-				this.#logger.sendErrorEvent(
-					{
-						eventName: "AliasingException",
-						alias: {
-							value: alias,
-							tag: TelemetryDataTag.UserData,
-						},
-						internalId: {
-							value: this.#internalId,
-							tag: TelemetryDataTag.CodeArtifact,
-						},
+		}).catch((error) => {
+			this.#logger.sendErrorEvent(
+				{
+					eventName: "AliasingException",
+					alias: {
+						value: alias,
+						tag: TelemetryDataTag.UserData,
 					},
-					error,
-				);
+					internalId: {
+						value: this.#internalId,
+						tag: TelemetryDataTag.CodeArtifact,
+					},
+				},
+				error,
+			);
 
-				return false;
-			})
-			.finally(() => {
-				this.#pendingAliases.delete(alias);
-			});
+			return false;
+		});
 
-		if (!aliased) {
-			this.#aliasState = AliasState.None;
-			this.#aliasResult = undefined;
-			return "Conflict";
-		}
-
-		this.#alias = alias;
-		this.#aliasState = AliasState.Aliased;
-		return "Success";
+		return aliased ? "Success" : "Conflict";
 	}
 
 	get entryPoint(): IFluidHandleInternal<FluidObject> {

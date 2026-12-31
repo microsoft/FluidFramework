@@ -10,10 +10,10 @@ import { ContainerRuntime } from "@fluidframework/container-runtime/internal";
 import type { IFluidLoadable } from "@fluidframework/core-interfaces";
 import {
 	createSingleBlobSummary,
+	dataStoreRegistryFromIterable,
 	defineDataStore,
 	makeSharedObjectKind,
 	makeStubDataStoreKind,
-	sharedObjectRegistryFromIterable,
 	type SharedKernel,
 } from "@fluidframework/shared-object-base/internal";
 
@@ -94,8 +94,8 @@ describe("EphemeralService", () => {
 				let fail = phase === "create";
 				const kind = defineDataStore({
 					type: "failing-entry-point",
-					registry: sharedObjectRegistryFromIterable([sharedObject]),
-					instantiateFirstTime: async (creator) => creator.createSharedObject(sharedObject),
+					registry: dataStoreRegistryFromIterable([sharedObject]),
+					instantiateFirstTime: async (creator) => creator.createDataStore(sharedObject),
 					async view(root) {
 						if (fail) {
 							throw error;
