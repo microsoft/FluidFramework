@@ -46,13 +46,23 @@ impl ReferenceFloorPolicy for CooperativeWindow {
     fn propose(
         floor: Option<EventPosition>,
         recent: &VecDeque<EventPosition>,
-        members: impl Iterator<Item = Option<EventPosition>>,
+        mut members: impl Iterator<Item = Option<EventPosition>>,
     ) -> Option<EventPosition> {
-        let cooperative = members.min().flatten();
         // Count actual entries, not the numeric distance between opaque positions.
         let window = recent.len().checked_sub(Self::HISTORY).and_then(|start| {
             (Some(recent[start]) > floor).then(|| recent[start + FLOOR_STEP - 1])
         });
+        // A single observer at or behind the floor rules out a cooperative advance.
+        let mut cooperative = members.next().flatten();
+        if cooperative <= floor {
+            return window;
+        }
+        for member in members {
+            if member <= floor {
+                return window;
+            }
+            cooperative = cooperative.min(member);
+        }
         cooperative.max(window)
     }
 }
@@ -60,6 +70,21 @@ impl ReferenceFloorPolicy for CooperativeWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_member_stops_the_scan_without_blocking_the_window() {
+        let recent: VecDeque<_> = (1..=1200).map(EventPosition::new).collect();
+        let floor = Some(EventPosition::new(64));
+        let members = [recent.back().copied(), floor]
+            .into_iter()
+            .chain(std::iter::from_fn(|| {
+                panic!("scanned beyond a pinned member")
+            }));
+        assert_eq!(
+            CooperativeWindow::propose(floor, &recent, members),
+            Some(EventPosition::new(177))
+        );
+    }
 
     #[test]
     fn cooperative_progress_is_not_debounced() {

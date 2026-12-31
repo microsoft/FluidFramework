@@ -32,6 +32,8 @@ class FaultClient extends SeaSessionDriverClient {
 	/** Failure point for the next submission. */
 	public failNext: "before" | "after" | undefined;
 	public cancellation: Promise<void> | undefined;
+	/** Schedules the receipt immediately before the matching canonical delivery. */
+	public beforeDelivery: ((position: Uint8Array) => void) | undefined;
 	/** Releases held subscription delivery after transport is cancelled. */
 	private release: (() => void) | undefined;
 	/** Blocks delivery independently of service acceptance. */
@@ -58,6 +60,8 @@ class FaultClient extends SeaSessionDriverClient {
 			next: async () => {
 				const operation = await subscription.next();
 				await this.delivery;
+				this.beforeDelivery?.(operation.position);
+				this.beforeDelivery = undefined;
 				return operation;
 			},
 			cancel: () => {
@@ -148,6 +152,7 @@ function remapPositions(
 			},
 			submit: async (reference, payload, tree) =>
 				toPosition(await session.submit(fromOptionalPosition(reference), payload, tree)),
+			reportProgress: async (reference) => session.reportProgress(fromPosition(reference)),
 			announceMembership: async (metadata) =>
 				toPosition(await session.announceMembership(metadata)),
 			getSnapshot: async (required) => {
@@ -208,6 +213,94 @@ describe("DirectSharedTreeClient recovery", () => {
 		}
 		return { driver, host, view };
 	}
+
+	it("reports a due opening backlog before any live edits", async () => {
+		const writer = await open();
+		for (let i = 0; i < 64; i++) writer.view.root.items.insertAtEnd(String(i));
+		await writer.host.waitForIdle();
+		const driver = new FaultClient(service.open);
+		const read = driver.readProjected.bind(driver);
+		driver.readProjected = async (after) => {
+			await delay(110);
+			return read(after);
+		};
+		let reported: Uint8Array | undefined;
+		driver.reportProgress = async (reference) => {
+			reported = reference;
+		};
+		const observer = await DirectSharedTreeClient.create(
+			driver,
+			writer.host.documentId,
+			4,
+			1024 * 1024,
+			false,
+		);
+		clients.push(observer);
+		await until(() => reported !== undefined, "opening progress was not reported");
+		assert.ok(reported !== undefined);
+		assert.equal(
+			Buffer.from(reported).readBigUInt64BE(),
+			BigInt(observer.lastAppliedSequenceNumber),
+		);
+	});
+
+	it("reports applied progress only after outstanding local edits settle", async () => {
+		const writer = await open();
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const reports: bigint[] = [];
+		const observer = await open(writer.host.documentId, {}, async (document, options) => {
+			const session = await service.open(document, options);
+			return {
+				...session,
+				reportProgress: async (reference) => {
+					await session.reportProgress(reference);
+					reports.push(reference);
+				},
+			};
+		});
+		const submit = observer.driver.submitEvent.bind(observer.driver);
+		observer.driver.submitEvent = (payload, reference) =>
+			new Promise<Uint8Array>((resolve, reject) => {
+				void held
+					.then(async () => {
+						// Queue the acknowledgment between the sender's final check and its cleanup.
+						observer.driver.beforeDelivery = resolve;
+						await submit(payload, reference);
+					})
+					.catch(reject);
+			});
+		observer.view.root.items.insertAtEnd("pending");
+		const before = reports.length;
+		try {
+			// Allow the minimum reporting interval to elapse while the local edit is held.
+			await delay(110);
+			for (let i = 0; i < 65; i++) writer.view.root.items.insertAtEnd(String(i));
+			await writer.host.waitForIdle();
+			await until(
+				() => observer.view.root.items.length === 66,
+				"observer missed remote edits",
+			);
+			assert.equal(reports.length, before);
+		} finally {
+			release();
+		}
+		await observer.host.waitForIdle();
+		await until(() => reports.length > before, "observer did not report after acknowledgment");
+		const reported = reports.at(-1);
+		assert.equal(reported, BigInt(observer.host.lastAppliedSequenceNumber));
+		await until(() => writer.view.root.items.length === 66, "writer missed local edit");
+		writer.view.root.items.insertAtEnd("after progress");
+		await writer.host.waitForIdle();
+		const history = await writer.driver.readProjected();
+		const minimum = history.operations.at(-1)?.minimumReference;
+		assert.ok(minimum !== undefined);
+		assert.equal(Buffer.from(minimum).readBigUInt64BE(), reported);
+		await until(() => observer.view.root.items.length === 67, "observer missed final edit");
+		assert.deepEqual([...observer.view.root.items], [...writer.view.root.items]);
+	});
 
 	it("loads a full summary, replays its suffix, and continues collaborating", async () => {
 		const writer = await open();

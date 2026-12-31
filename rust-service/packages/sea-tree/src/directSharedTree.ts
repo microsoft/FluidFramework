@@ -42,6 +42,28 @@ const decoder = new TextDecoder();
 const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const metadataPath = ".sea-direct";
 
+/** Coalesce observer progress on delivery, without polling idle documents. */
+class ProgressPolicy {
+	private unreported = 0;
+	private lastReport = performance.now();
+
+	public observe(): void {
+		this.unreported++;
+	}
+
+	public get due(): boolean {
+		if (this.unreported === 0) return false;
+		// Bound fan-in even when many observers consume a large burst together.
+		return performance.now() - this.lastReport >= (this.unreported >= 64 ? 100 : 1_000);
+	}
+
+	/** A local edit already carries the reference captured at its creation. */
+	public reset(): void {
+		this.unreported = 0;
+		this.lastReport = performance.now();
+	}
+}
+
 /** Scheduling policy for the runtime-free host. @internal */
 export interface DirectSharedTreeClientOptions {
 	/**
@@ -152,6 +174,7 @@ export class DirectSharedTreeClient {
 	private subscription: ProjectedOperationSubscription | undefined;
 	private subscriptionPump: Promise<void> | undefined;
 	private sending: Promise<void> | undefined;
+	private readonly progress = new ProgressPolicy();
 	private recovery: Promise<void> | undefined;
 	/** Coalesces a new transport failure while the previous recovery is finishing. */
 	private recoveryRequested = false;
@@ -213,6 +236,7 @@ export class DirectSharedTreeClient {
 			lastSequenceNumber: () => this.lastAppliedSequenceNumber,
 			submitLocalMessage: (contents, localOpMetadata) => {
 				const encoded = this.blobs.encodeMessage(contents);
+				this.progress.reset();
 				this.pending.push({
 					handles: encoded.handles,
 					payload: {
@@ -373,6 +397,7 @@ export class DirectSharedTreeClient {
 			}
 			await host.catchUp();
 			await host.startSubscription();
+			if (host.progressReference !== undefined) host.sendPending();
 			host.scheduleSummary();
 			return host;
 		} catch (error) {
@@ -474,6 +499,7 @@ export class DirectSharedTreeClient {
 
 	private stopTransport(): void {
 		const generation = this.generation;
+		this.progress.reset();
 		clearTimeout(this.summaryTimer);
 		this.summaryTimer = undefined;
 		const subscription = this.subscription;
@@ -488,6 +514,15 @@ export class DirectSharedTreeClient {
 		this.client.disconnect();
 	}
 
+	private get progressReference(): Uint8Array | undefined {
+		return this.subscription !== undefined &&
+			this.client.reportProgress !== undefined &&
+			this.pending.length === 0 &&
+			this.progress.due
+			? this.cursor
+			: undefined;
+	}
+
 	private sendPending(): void {
 		if (this.connectionState !== "connected" || this.sending !== undefined) return;
 		const generation = this.generation;
@@ -495,7 +530,15 @@ export class DirectSharedTreeClient {
 			for (;;) {
 				if (generation !== this.generation || this.connectionState !== "connected") return;
 				const pending = this.pending.find((message) => message.session === undefined);
-				if (pending === undefined) return;
+				if (pending === undefined) {
+					// Only report after both submission and canonical acknowledgment. The next
+					// local edit will reference this cursor or a later one.
+					const reference = this.progressReference;
+					if (reference === undefined) return;
+					this.progress.reset();
+					await this.client.reportProgress?.(reference);
+					continue;
+				}
 				const blobReferences = await this.blobs.uploadReferences(pending.handles);
 				const attachments = Object.values(blobReferences);
 				const blobTree =
@@ -524,7 +567,11 @@ export class DirectSharedTreeClient {
 		this.sending = work().then(
 			() => {
 				this.sending = undefined;
-				if (this.pending.some((message) => message.session === undefined)) this.sendPending();
+				if (
+					this.pending.some((message) => message.session === undefined) ||
+					this.progressReference !== undefined
+				)
+					this.sendPending();
 			},
 			(error: unknown) => {
 				this.sending = undefined;
@@ -594,6 +641,7 @@ export class DirectSharedTreeClient {
 				) as DirectSharedTreePayload;
 				this.blobs.registerReferences(payload.blobReferences);
 				const local = this.localSessions.has(byteKey(operation.session));
+				if (!local) this.progress.observe();
 				if (local) {
 					const first = this.pending[0];
 					if (
@@ -622,6 +670,7 @@ export class DirectSharedTreeClient {
 			this.peakDeliveredBatchOperations = Math.max(this.peakDeliveredBatchOperations, applied);
 			this.dirtyOperations += applied;
 			this.scheduleSummary();
+			if (this.progressReference !== undefined) this.sendPending();
 		}
 		this.notify();
 	}

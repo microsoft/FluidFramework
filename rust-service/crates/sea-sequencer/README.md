@@ -216,6 +216,7 @@ The sequencer shares its bounded reference validation cache with the policy and 
 The current policy combines cooperative member progress with a 1024-entry lag window, requiring 64 committed entries beyond the current floor before a window advance.
 Members can report progress between submissions. The sequencer accepts only positions in its recent committed cache and ignores older or unknown hints without reading storage.
 Reports update only the reporting membership's volatile declaration. They never append events or advance the floor by themselves.
+Once a member at or behind the floor rules out cooperative advancement, the policy skips the rest of the membership scan and still considers the lag window.
 Positions are opaque ordered values; numeric spacing does not affect this policy.
 Only the final candidate in a storage batch may advance the floor, preventing speculative advances from rejecting another entry in that batch.
 Earlier entries carry the frozen committed floor; an invalid final candidate defers advancement.

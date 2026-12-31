@@ -49,6 +49,10 @@ Invalid canonical history or a failed kernel transformation stops the host in th
 Pending edits are held only in memory.
 Closing or reloading a tab before its edits synchronize loses those edits; this is not offline stashing or crash recovery.
 
+The direct host checks progress on delivery. It reports applied remote edits on the author stream after one second since the last declaration, or after 100 ms when at least 64 remote edits have accumulated.
+Local edits carry their reference instead. Reports wait for outstanding edits to be acknowledged, coalesce during backpressure and require no idle timer.
+Reports do not append events. They allow the next committed event to advance the collaboration window even when some users only observe.
+
 The nominated client publishes a SharedTree summary after 100 applied application operations or five seconds without new application operations.
 The optional sixth argument to `create()` configures `summaryMaxOperations`, `summaryIdleMs`, and `shouldEncodeIncrementally`.
 Only acknowledged state is summarized; local pending edits defer publication.
