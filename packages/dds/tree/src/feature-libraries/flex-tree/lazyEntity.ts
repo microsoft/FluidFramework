@@ -72,6 +72,28 @@ export abstract class LazyEntity<TAnchor = unknown> implements FlexTreeEntity, I
 	}
 
 	/**
+	 * Restores a cleared cursor from a current cursor positioned at this entity in the same context.
+	 * Does not take ownership of or move the supplied cursor.
+	 */
+	public restoreCursor(cursor: ITreeSubscriptionCursor): void {
+		this.ensureValidForAccess();
+		if (this.#lazyCursor.state === ITreeSubscriptionCursorState.Cleared) {
+			this.#lazyCursor.copyFrom(cursor);
+			this.context.withCursors.add(this);
+		}
+	}
+
+	/**
+	 * Returns the current cursor without recovering its position.
+	 * The caller must validate the entity's lifetime before using it.
+	 */
+	protected get cursorIfCurrent(): ITreeSubscriptionCursor | undefined {
+		return this.#lazyCursor.state === ITreeSubscriptionCursorState.Current
+			? this.#lazyCursor
+			: undefined;
+	}
+
+	/**
 	 * Validates this entity's derived state and external references can be safely used.
 	 * {@link LazyEntity.cursor} does sufficient validation on its own, so only cases which don't use the cursor must call this.
 	 * @remarks

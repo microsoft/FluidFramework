@@ -17,9 +17,17 @@ import {
 	rootFieldKey,
 } from "../../../core/index.js";
 import { Context } from "../../../feature-libraries/flex-tree/context.js";
-import { LazyTreeNode } from "../../../feature-libraries/flex-tree/lazyNode.js";
+import { getCachedField, LazyField } from "../../../feature-libraries/flex-tree/lazyField.js";
+import {
+	LazyTreeNode,
+	getOrCreateHydratedFlexTreeNode,
+} from "../../../feature-libraries/flex-tree/lazyNode.js";
 import { withObservation } from "../../../feature-libraries/flex-tree/observer.js";
-import type { FlexTreeField, FlexTreeNode } from "../../../feature-libraries/index.js";
+import {
+	FieldKinds,
+	type FlexTreeField,
+	type FlexTreeNode,
+} from "../../../feature-libraries/index.js";
 import { JsonAsTree } from "../../../jsonDomainSchema.js";
 import {
 	SchemaFactory,
@@ -62,6 +70,141 @@ describe("LazyNode", () => {
 		["ChunkedForest", ForestTypeOptimized],
 		["ObjectForest", ForestTypeReference],
 	] as const) {
+		for (const boxed of [false, true]) {
+			it(`hands off cached ${boxed ? "boxed" : "unboxed"} child cursors after edits (${name})`, () => {
+				const sf = new SchemaFactory("cursor-handoff");
+				class Item extends sf.object("Item", { value: sf.number }) {}
+				class Items extends sf.array("Items", Item) {}
+				const view = createIndependentTreeAlpha({ forest }).viewWith(
+					new TreeViewConfiguration({ schema: Items }),
+				);
+				view.initialize([{ value: 1 }, { value: 2 }]);
+				const array = view.root;
+				const item = array[1];
+				const node = getInnerNode(item);
+				assert(node instanceof LazyTreeNode);
+				const retained = node.cursor;
+				const sequence = getInnerNode(array).getBoxed(EmptyKey);
+				assert(sequence.is(FieldKinds.sequence));
+				array.moveToStart(1);
+				assert(!node.context.withCursors.has(node));
+				const result = boxed ? sequence.boxedAt(0) : sequence.atIndex(0);
+				assert.equal(result, node);
+				assert(node.context.withCursors.has(node));
+				assert.equal(node.cursor, retained);
+				assert.equal(item.value, 2);
+				item.value = 3;
+				assert(!node.context.withCursors.has(node));
+				assert.equal(array[0], item);
+				assert.equal(item.value, 3);
+				const checkout = node.context.checkout;
+				view.dispose();
+				assert(node.isFreed());
+				assert.equal(node.context.withCursors.size, 0);
+				assert.throws(() => node.restoreCursor(retained));
+				checkout.dispose();
+			});
+		}
+
+		it(`hands off cached field cursors only when the parent position is known (${name})`, () => {
+			const sf = new SchemaFactory("field-cursor-handoff");
+			class Item extends sf.object("Item", { value: sf.number }) {}
+			const view = createIndependentTreeAlpha({ forest }).viewWith(
+				new TreeViewConfiguration({ schema: Item }),
+			);
+			view.initialize({ value: 1 });
+			const node = getInnerNode(view.root);
+			assert(node instanceof LazyTreeNode);
+			const key: FieldKey = brand("value");
+			const field = node.getBoxed(key);
+			assert(field instanceof LazyField);
+			const retained = field.cursor;
+			view.root.value = 2;
+			for (const entity of node.context.withCursors) entity.prepareForEdit();
+			assert.equal(node.getBoxed(key), field);
+			assert(!node.context.withCursors.has(field));
+			const cursor = node.context.checkout.forest.allocateCursor();
+			node.context.checkout.forest.tryMoveCursorToNode(node.anchor, cursor);
+			assert.equal(getOrCreateHydratedFlexTreeNode(node.context, cursor), node);
+			cursor.free();
+			assert.equal(node.getBoxed(key), field);
+			assert(node.context.withCursors.has(field));
+			assert.equal(field.cursor, retained);
+			field.prepareForEdit();
+			assert.equal(node.tryGetField(key), field);
+			assert(node.context.withCursors.has(field));
+			assert.equal(field.cursor.getFieldLength(), 1);
+			field.prepareForEdit();
+			assert.deepEqual([...node], [field]);
+			assert(node.context.withCursors.has(field));
+			assert.equal(field.cursor, retained);
+			assert.equal(view.root.value, 2);
+			const checkout = node.context.checkout;
+			view.dispose();
+			checkout.dispose();
+		});
+
+		it(`reads public object properties without boxing fields and preserves observations (${name})`, () => {
+			const sf = new SchemaFactory("direct-field-read");
+			class Item extends sf.object("Item", { value: sf.number }) {}
+			class Root extends sf.object("Root", {
+				child: sf.optional(Item),
+				value: sf.required(sf.number, { key: "stored-value" }),
+				empty: sf.optional(sf.string),
+				id: sf.identifier,
+			}) {}
+			const view = createIndependentTreeAlpha({ forest }).viewWith(
+				new TreeViewConfiguration({ schema: Root }),
+			);
+			view.initialize({ child: { value: 1 }, value: 2, id: "synthetic-id" });
+			const root = view.root;
+			const node = getInnerNode(root);
+			assert(node instanceof LazyTreeNode);
+			const observed: FieldKey[] = [];
+			withObservation(
+				{
+					observeNodeDeep: () => assert.fail("unexpected deep observation"),
+					observeNodeFields: () => assert.fail("unexpected fields observation"),
+					observeParentOf: () => assert.fail("unexpected parent observation"),
+					observeNodeField: (parent, key) => {
+						assert.equal(parent, node);
+						observed.push(key);
+					},
+				},
+				() => {
+					assert.equal(root.value, 2);
+					assert.equal(root.empty, undefined);
+					assert.equal(root.id, "synthetic-id");
+					assert(root.child instanceof Item);
+				},
+			);
+			assert.deepEqual(observed, ["stored-value", "empty", "id", "child"]);
+			for (const key of observed) assert.equal(getCachedField(node, key), undefined);
+			const child = root.child;
+			assert(child !== undefined);
+			root.value = 4;
+			assert.equal(root.child, child);
+			assert.equal(child.value, 1);
+			Tree.runTransaction(view, () => {
+				root.child = undefined;
+				assert.equal(root.child, undefined);
+				root.value = 9;
+				assert.equal(root.value, 9);
+				return Tree.runTransaction.rollback;
+			});
+			assert.equal(root.child, child);
+			assert.equal(root.value, 4);
+			root.child = undefined;
+			assert.equal(root.child, undefined);
+			root.child = new Item({ value: 5 });
+			assert.notEqual(root.child, child);
+			assert.equal(root.child.value, 5);
+			const checkout = node.context.checkout;
+			view.dispose();
+			assert.throws(() => root.value);
+			checkout.dispose();
+		});
+
 		it(`cached parents follow moves and removal without cursor recovery (${name})`, () => {
 			const sf = new SchemaFactory("cached-parents");
 			class Item extends sf.object("Item", { value: sf.number }) {}
