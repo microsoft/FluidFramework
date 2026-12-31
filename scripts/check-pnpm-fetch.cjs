@@ -6,7 +6,8 @@
 // Pipelines use this script to save platform-specific package variants to the public azure artifacts feed.
 // Experimentally, pnpm's default behavior can exit successfully even if some optional dependencies fail to download.
 // This script ensures such failures are reported as a CI failure by processing pnpm's ndjson (newline deliminated json) output.
-// Usage: pnpm fetch --ignore-scripts --reporter=ndjson | node scripts/check-pnpm-fetch.cjs
+// Usage: pnpm fetch --ignore-scripts --reporter=ndjson 2>&1 | node scripts/check-pnpm-fetch.cjs
+// TODO: Delete this script and its legacy-path tests once all workspaces use pnpm 12.11.1+ frozen store-only installs.
 const readline = require("node:readline");
 const pending = new Set();
 const downloaded = new Set();

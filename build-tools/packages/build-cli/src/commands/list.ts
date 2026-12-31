@@ -19,7 +19,7 @@ import {
 	isFeed,
 	packagePublishesToFeed,
 } from "../library/repoPolicyCheck/npmPackages.js";
-import { type PnpmListEntry, pnpmList } from "../pnpm.js";
+import { type PnpmListEntry, pnpmList, sortPnpmPackages } from "../pnpm.js";
 
 interface ListItem extends PnpmListEntry {
 	tarball?: string;
@@ -102,10 +102,17 @@ export default class ListCommand extends BaseCommand<typeof ListCommand> {
 		}
 
 		const filterOptions = parsePackageFilterFlags(this.flags);
-		const packageList = await pnpmList(rgOrPackage.repoPath);
+		// pnpm versions before 12.22.0 do not guarantee the dependency-first order required for publishing.
+		// TODO: Once all workspaces use pnpm 12.22.0+, use pnpmList directly.
+		// Remove sortPnpmPackages and its tests at the same time.
+		const packageList = sortPnpmPackages(
+			await pnpmList(rgOrPackage.repoPath),
+			new Map(
+				[rgOrPackage.pkg, ...rgOrPackage.packages].map((pkg) => [pkg.name, pkg.packageJson]),
+			),
+		);
 		const filteredPackages = await filterPackages(packageList, filterOptions);
 		const filtered = filteredPackages
-			.reverse()
 			.filter((item): item is ListItem => {
 				const config = context.flubConfig?.policy?.packageNames;
 				if (config === undefined) {
