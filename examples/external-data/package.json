@@ -65,7 +65,7 @@
 		"@fluidframework/map": "workspace:~",
 		"@fluidframework/sequence": "workspace:~",
 		"cors": "^2.8.4",
-		"css-loader": "^7.1.2",
+		"css-loader": "catalog:webpack",
 		"express": "^4.21.2",
 		"lodash.isequal": "^4.5.0",
 		"react": "^18.3.1",
@@ -96,7 +96,7 @@
 		"eslint": "catalog:eslint",
 		"eslint-config-prettier": "catalog:eslint",
 		"good-fences": "^1.1.1",
-		"html-webpack-plugin": "^5.6.0",
+		"html-webpack-plugin": "catalog:webpack",
 		"jiti": "^2.6.1",
 		"mocha": "^11.7.5",
 		"mocha-multi-reporters": "^1.5.1",
@@ -105,11 +105,11 @@
 		"start-server-and-test": "^2.0.3",
 		"supertest": "^3.4.2",
 		"tinylicious": "^7.0.1",
-		"ts-loader": "^9.5.1",
+		"ts-loader": "catalog:webpack",
 		"typescript": "catalog:TypeScript",
-		"webpack": "^5.94.0",
-		"webpack-cli": "^5.1.4",
-		"webpack-dev-server": "~5.2.6"
+		"webpack": "catalog:webpack",
+		"webpack-cli": "catalog:webpack",
+		"webpack-dev-server": "catalog:webpack"
 	},
 	"fluidBuild": {
 		"tasks": {

@@ -33,8 +33,8 @@
 		"lint:fix": "fluid-build . --task eslint:fix --task format"
 	},
 	"dependencies": {
-		"webpack": "^5.94.0",
-		"webpack-dev-server": "~5.2.6"
+		"webpack": "catalog:webpack",
+		"webpack-dev-server": "catalog:webpack"
 	},
 	"devDependencies": {
 		"@arethetypeswrong/cli": "^0.18.5",

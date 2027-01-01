@@ -145,8 +145,8 @@
 		"sinon": "^18.0.1",
 		"ts-node": "^10.9.2",
 		"typescript": "catalog:TypeScript",
-		"webpack": "^5.94.0",
-		"webpack-cli": "^5.1.4"
+		"webpack": "catalog:webpack",
+		"webpack-cli": "catalog:webpack"
 	},
 	"fluidBuild": {
 		"tasks": {

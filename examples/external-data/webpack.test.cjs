@@ -24,10 +24,14 @@ module.exports = (env) => {
 					test: /\.tsx?$/,
 					loader: "ts-loader",
 					options: {
-						// Test entries live outside the production rootDir and must be emitted for webpack.
 						compilerOptions: {
 							noEmit: false,
-							rootDir: ".",
+							// Skip declaration emit here; the separate tsc build already handles it.
+							composite: false,
+							declaration: false,
+							declarationMap: false,
+							// Anchor both the test and app sources to the package root.
+							rootDir: __dirname,
 						},
 					},
 				},
