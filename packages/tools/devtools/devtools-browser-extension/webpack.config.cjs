@@ -68,6 +68,10 @@ module.exports = {
 			{
 				test: /\.tsx?$/,
 				loader: "ts-loader",
+				options: {
+					// Skip declaration emit here; the separate tsc build already handles it.
+					compilerOptions: { composite: false, declaration: false, declarationMap: false },
+				},
 				exclude: /node_modules/,
 				resolve: {
 					// Required until all transitive dependencies are fully ESM.

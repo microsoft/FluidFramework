@@ -33,6 +33,16 @@ export default (env) => {
 				{
 					test: /\.tsx?$/,
 					loader: "ts-loader",
+					options: {
+						compilerOptions: {
+							// Skip declaration emit here; the separate tsc build already handles it.
+							composite: false,
+							declaration: false,
+							declarationMap: false,
+							// Preserve the package root that TypeScript uses in composite mode.
+							rootDir: ".",
+						},
+					},
 				},
 				// This example currently has missing sourcemap issues.
 				// Disabling source mapping allows it to be runnable with these issues.

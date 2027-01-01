@@ -26,7 +26,17 @@ const config = {
 			},
 			{
 				test: /\.tsx?$/,
-				use: "ts-loader",
+				loader: "ts-loader",
+				options: {
+					compilerOptions: {
+						// Skip declaration emit here; the separate tsc build already handles it.
+						composite: false,
+						declaration: false,
+						declarationMap: false,
+						// Preserve the package root that TypeScript uses in composite mode.
+						rootDir: ".",
+					},
+				},
 				exclude: /node_modules/,
 			},
 		],
